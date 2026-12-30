@@ -2,24 +2,24 @@
 // WHEN `if`, array, non-optional field, and plain generic calls settle and run
 // THEN every held argument is placed back into TIR and produces its real runtime value
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     _v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     _a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 struct Two2<A, B> {
     _a: A?
     b: B
 }
-type TwoItem2<T> = Two2<T, T.Item>
+type TwoItem2<T> = Two2<T, T.Part>
 
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(_a: a, b: b)
 }
 

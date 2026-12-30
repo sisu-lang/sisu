@@ -11122,15 +11122,15 @@ type OwnedAssocNeedleRow = (&'static str, String, &'static [(Code, &'static str)
 )]
 fn expected_type_should_infer_generic_param_for_assoc_return() {
     const PRELUDE: &str = "\
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 ";
@@ -11152,11 +11152,11 @@ fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
             &[],
         ),
         (
-            "reversed assoc return Rev<T.Item, T> infers T",
+            "reversed assoc return Rev<T.Part, T> infers T",
             format!(
                 "{PRELUDE}struct Rev<B, A: Has> {{ b: B?; a: A? }}\n\
-                 type RevItem<T> = Rev<T.Item, T>\n\
-                 fn rev<T: Has>(b: T.Item?, a: T?) -> Rev<T.Item, T> {{ Rev(b: b, a: a) }}\n\
+                 type RevItem<T> = Rev<T.Part, T>\n\
+                 fn rev<T: Has>(b: T.Part?, a: T?) -> Rev<T.Part, T> {{ Rev(b: b, a: a) }}\n\
                  fn main() {{\n\
                  \x20   let _r1: Rev<i64, Wrap<i64>> = rev(Some(5), None)\n\
                  \x20   let _r2: Rev<i64, Wrap<i64>> = RevItem(b: Some(5), a: None)\n\
@@ -11218,7 +11218,7 @@ fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
             "generic enum variant alias with assoc return infers T",
             format!(
                 "{PRELUDE}enum Box2<A: Has, B> {{ Pair(A?, B?) }}\n\
-                 type Box2Item<T> = Box2<T, T.Item>\n\
+                 type Box2Item<T> = Box2<T, T.Part>\n\
                  fn main() {{\n\
                  \x20   let _e: Box2<Wrap<i64>, i64> = Box2Item.Pair(None, Some(5))\n\
                  }}"
@@ -11236,9 +11236,9 @@ fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
             &[],
         ),
         (
-            "generic relay returns Two<T, T.Item> from open alias call",
+            "generic relay returns Two<T, T.Part> from open alias call",
             format!(
-                "{PRELUDE}fn relay<T: Has>() -> Two<T, T.Item> {{\n\
+                "{PRELUDE}fn relay<T: Has>() -> Two<T, T.Part> {{\n\
                  \x20   TwoItem(a: None, b: None)\n\
                  }}\n\
                  fn main() {{\n\
@@ -11250,13 +11250,13 @@ fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
         (
             "parameterized bound Has<U> infers T and U in all slot orders",
             String::from(
-                "interface Has<U> { type Item }\n\
+                "interface Has<U> { type Part }\n\
                  struct A {}\n\
-                 extend A: Has<i64?> { type Item = i64 }\n\
+                 extend A: Has<i64?> { type Part = i64 }\n\
                  struct P3<X, Y, Z> { x: X?; y: Y?; z: Z? }\n\
-                 fn mk_t_u_item<T: Has<U>, U>(x: T?, y: U?, z: T.Item?) -> P3<T, U, T.Item> { P3(x: x, y: y, z: z) }\n\
-                 fn mk_t_item_u<T: Has<U>, U>(x: T?, y: T.Item?, z: U?) -> P3<T, T.Item, U> { P3(x: x, y: y, z: z) }\n\
-                 fn mk_item_u_t<T: Has<U>, U>(x: T.Item?, y: U?, z: T?) -> P3<T.Item, U, T> { P3(x: x, y: y, z: z) }\n\
+                 fn mk_t_u_item<T: Has<U>, U>(x: T?, y: U?, z: T.Part?) -> P3<T, U, T.Part> { P3(x: x, y: y, z: z) }\n\
+                 fn mk_t_item_u<T: Has<U>, U>(x: T?, y: T.Part?, z: U?) -> P3<T, T.Part, U> { P3(x: x, y: y, z: z) }\n\
+                 fn mk_item_u_t<T: Has<U>, U>(x: T.Part?, y: U?, z: T?) -> P3<T.Part, U, T> { P3(x: x, y: y, z: z) }\n\
                  fn main() {\n\
                  \x20   let _p1: P3<A, i64?, i64> = mk_t_u_item(None, None, Some(5))\n\
                  \x20   let _p2: P3<A, i64, i64?> = mk_t_item_u(None, Some(5), None)\n\
@@ -11290,7 +11290,7 @@ fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
             format!(
                 "{PRELUDE}struct Holder {{}}\n\
                  extend Holder {{\n\
-                 \x20   fn make<T: Has>(self, a: T?, b: T.Item?) -> Two<T, T.Item> {{ Two(a: a, b: b) }}\n\
+                 \x20   fn make<T: Has>(self, a: T?, b: T.Part?) -> Two<T, T.Part> {{ Two(a: a, b: b) }}\n\
                  }}\n\
                  fn main() {{\n\
                  \x20   let h: Holder? = Some(Holder())\n\
@@ -11318,7 +11318,7 @@ fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
             &[(Code::Mismatch, "TwoItem(a: None, b: Some(5))")],
         ),
         (
-            "mismatched argument against inferred T.Item reports E0032 at argument",
+            "mismatched argument against inferred T.Part reports E0032 at argument",
             format!(
                 "{PRELUDE}fn main() {{\n\
                  \x20   let _p: Two<Wrap<i64>, i64> = TwoItem(a: None, b: Some(\"wrong\"))\n\
@@ -11358,7 +11358,7 @@ fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
             format!(
                 "{PRELUDE}struct Holder {{}}\n\
                  extend Holder {{\n\
-                 \x20   fn make<T: Has>(self, a: T?, b: T.Item?) -> Two<T, T.Item> {{ Two(a: a, b: b) }}\n\
+                 \x20   fn make<T: Has>(self, a: T?, b: T.Part?) -> Two<T, T.Part> {{ Two(a: a, b: b) }}\n\
                  }}\n\
                  fn main() {{\n\
                  \x20   let h: Holder? = Some(Holder())\n\
@@ -11372,7 +11372,7 @@ fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
             format!(
                 "{PRELUDE}struct Holder {{}}\n\
                  extend Holder {{\n\
-                 \x20   fn make<T: Has>(self, a: T?, b: T.Item?) -> Two<T, T.Item> {{ Two(a: a, b: b) }}\n\
+                 \x20   fn make<T: Has>(self, a: T?, b: T.Part?) -> Two<T, T.Part> {{ Two(a: a, b: b) }}\n\
                  }}\n\
                  fn main() {{\n\
                  \x20   let h: Holder? = Some(Holder())\n\
@@ -11418,11 +11418,11 @@ fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
         (
             "parameterized P3 assoc mismatch reports E0032 at call",
             String::from(
-                "interface Has<U> { type Item }\n\
+                "interface Has<U> { type Part }\n\
                  struct A {}\n\
-                 extend A: Has<i64?> { type Item = i64 }\n\
+                 extend A: Has<i64?> { type Part = i64 }\n\
                  struct P3<X, Y, Z> { x: X?; y: Y?; z: Z? }\n\
-                 fn mk_t_u_item<T: Has<U>, U>(x: T?, y: U?, z: T.Item?) -> P3<T, U, T.Item> { P3(x: x, y: y, z: z) }\n\
+                 fn mk_t_u_item<T: Has<U>, U>(x: T?, y: U?, z: T.Part?) -> P3<T, U, T.Part> { P3(x: x, y: y, z: z) }\n\
                  fn main() {\n\
                  \x20   let _bad: P3<A, i64?, string> = mk_t_u_item(None, None, Some(5))\n\
                  }",
@@ -11432,7 +11432,7 @@ fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
         (
             "generic relay with distinct assoc param reports E0032",
             format!(
-                "{PRELUDE}fn relay_bad<T: Has, U: Has>() -> Two<T, U.Item> {{\n\
+                "{PRELUDE}fn relay_bad<T: Has, U: Has>() -> Two<T, U.Part> {{\n\
                  \x20   two(None, None)\n\
                  }}\n\
                  fn main() {{}}"
@@ -11451,9 +11451,9 @@ fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
         (
             "unbounded RawTwo<Bad, i64> rejects non-conforming assoc return with E0032",
             String::from(
-                "interface Has { type Item }\n\
+                "interface Has { type Part }\n\
                  struct RawTwo<A, B> { a: A?; b: B? }\n\
-                 fn raw_two<T: Has>(a: T?, b: T.Item?) -> RawTwo<T, T.Item> { RawTwo(a: a, b: b) }\n\
+                 fn raw_two<T: Has>(a: T?, b: T.Part?) -> RawTwo<T, T.Part> { RawTwo(a: a, b: b) }\n\
                  struct Bad { v: i64 }\n\
                  fn main() {\n\
                  \x20   let _b: RawTwo<Bad, i64> = raw_two(None, Some(5))\n\
@@ -11464,9 +11464,9 @@ fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
         (
             "unbounded RawTwo<Bad, i64>? rejects non-conforming assoc return with E0032",
             String::from(
-                "interface Has { type Item }\n\
+                "interface Has { type Part }\n\
                  struct RawTwo<A, B> { a: A?; b: B? }\n\
-                 fn raw_two<T: Has>(a: T?, b: T.Item?) -> RawTwo<T, T.Item> { RawTwo(a: a, b: b) }\n\
+                 fn raw_two<T: Has>(a: T?, b: T.Part?) -> RawTwo<T, T.Part> { RawTwo(a: a, b: b) }\n\
                  struct Bad { v: i64 }\n\
                  fn main() {\n\
                  \x20   let _c: RawTwo<Bad, i64>? = raw_two(None, Some(5))\n\
@@ -11475,10 +11475,10 @@ fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
             &[(Code::Mismatch, "raw_two(None, Some(5))")],
         ),
         (
-            "unbound sibling U.Item in expected Triple reports E0032",
+            "unbound sibling U.Part in expected Triple reports E0032",
             format!(
                 "{PRELUDE}struct Triple<A, B, C> {{ a: A?; b: B?; c: C? }}\n\
-                 fn mk3<T: Has, U: Has>(a: T?, b: T.Item?, c: U.Item?) -> Triple<T, T.Item, U.Item> {{\n\
+                 fn mk3<T: Has, U: Has>(a: T?, b: T.Part?, c: U.Part?) -> Triple<T, T.Part, U.Part> {{\n\
                  \x20   Triple(a: a, b: b, c: c)\n\
                  }}\n\
                  fn main() {{\n\
@@ -11506,14 +11506,14 @@ fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
 #[test]
 fn expected_type_assoc_return_controls_should_keep_existing_errors() {
     const PRELUDE: &str = "\
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 ";
 
     let rows: Vec<OwnedAssocNeedleRow> = vec![
@@ -11527,9 +11527,9 @@ type TwoItem<T> = Two<T, T.Item>
             &[(Code::CannotInfer, "TwoItem(a: None, b: Some(5))")],
         ),
         (
-            "un-invertible direct T.Item return reports E0050, unchanged",
+            "un-invertible direct T.Part return reports E0050, unchanged",
             format!(
-                "{PRELUDE}fn lone_item<T: Has>(_x: T?) -> T.Item {{\n\
+                "{PRELUDE}fn lone_item<T: Has>(_x: T?) -> T.Part {{\n\
                  \x20   panic(\"unused\")\n\
                  }}\n\
                  fn main() {{\n\
@@ -11553,7 +11553,7 @@ type TwoItem<T> = Two<T, T.Item>
             format!(
                 "{PRELUDE}struct Holder {{}}\n\
                  extend Holder {{\n\
-                 \x20   fn make<T: Has>(self, a: T?, b: T.Item?) -> Two<T, T.Item> {{ Two(a: a, b: b) }}\n\
+                 \x20   fn make<T: Has>(self, a: T?, b: T.Part?) -> Two<T, T.Part> {{ Two(a: a, b: b) }}\n\
                  }}\n\
                  fn main() {{\n\
                  \x20   let h: Holder? = Some(Holder())\n\

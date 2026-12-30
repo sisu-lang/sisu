@@ -618,12 +618,12 @@ fn a_bound_in_an_alias_body_should_be_checked_at_each_use() {
         ),
         (
             "a constructor of an alias whose body takes an associated type of an argument that does not conform",
-            "interface Has {\n    type Item\n}\nstruct Bad {}\nstruct Box<A, B> {\n    a: A\n}\ntype Alias<T> = Box<T, T.Item>\nfn main() {\n    let _v = Alias(a: Bad())\n}".to_string(),
+            "interface Has {\n    type Part\n}\nstruct Bad {}\nstruct Box<A, B> {\n    a: A\n}\ntype Alias<T> = Box<T, T.Part>\nfn main() {\n    let _v = Alias(a: Bad())\n}".to_string(),
             vec![(Code::NotConform, (10, 14))],
         ),
         (
             "a variant of an alias whose body takes an associated type of an argument that does not conform",
-            "interface Has {\n    type Item\n}\nstruct Bad {}\nenum Two<A, B> {\n    V(A)\n    W(B)\n}\ntype Alias<T> = Two<T, T.Item>\nfn main() {\n    let _v = Alias.V(Bad())\n}".to_string(),
+            "interface Has {\n    type Part\n}\nstruct Bad {}\nenum Two<A, B> {\n    V(A)\n    W(B)\n}\ntype Alias<T> = Two<T, T.Part>\nfn main() {\n    let _v = Alias.V(Bad())\n}".to_string(),
             vec![(Code::NotConform, (11, 14))],
         ),
         (
@@ -641,41 +641,41 @@ fn a_bound_in_an_alias_body_should_be_checked_at_each_use() {
     }
 }
 
-/// `T.Item` in an alias body names the one interface that declares `Item`, and each use checks
-/// that its argument conforms to it, then gives the type that the conformance chose.
+/// `T.Part` in an alias body names the one interface that declares `Part`. Each use checks that
+/// its argument conforms to that interface, then gives the type the conformance chose.
 #[test]
 fn an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it() {
-    const ITER: &str = "interface Iter {\n    type Item\n    fn first(self) -> Item\n}\nstruct Ints: Iter {\n    type Item = i64\n    n: i64\n    fn first(self) -> Item { self.n }\n}\n";
-    const OTHER: &str = "interface Keyed {\n    type Item\n}\n";
+    const ITER: &str = "interface Iter {\n    type Part\n    fn first(self) -> Part\n}\nstruct Ints: Iter {\n    type Part = i64\n    n: i64\n    fn first(self) -> Part { self.n }\n}\n";
+    const OTHER: &str = "interface Keyed {\n    type Part\n}\n";
     for (row, src, expected) in [
         (
             "a use whose argument conforms, in a signature",
-            format!("{ITER}type X<T> = T.Item\nfn f(x: X<Ints>) -> i64 {{ x }}\nfn main() {{}}"),
+            format!("{ITER}type X<T> = T.Part\nfn f(x: X<Ints>) -> i64 {{ x }}\nfn main() {{}}"),
             vec![],
         ),
         (
             "a use whose argument conforms, in a body",
             format!(
-                "{ITER}type X<T> = T.Item\nfn main() {{\n    let x: X<Ints> = 1\n    print(x)\n}}"
+                "{ITER}type X<T> = T.Part\nfn main() {{\n    let x: X<Ints> = 1\n    print(x)\n}}"
             ),
             vec![],
         ),
         (
             "a use through a type parameter that has the bound",
             format!(
-                "{ITER}type X<T> = T.Item\nfn f<S: Iter>(x: X<S>) -> S.Item {{ x }}\nfn main() {{}}"
+                "{ITER}type X<T> = T.Part\nfn f<S: Iter>(x: X<S>) -> S.Part {{ x }}\nfn main() {{}}"
             ),
             vec![],
         ),
         (
             "a use whose argument does not conform",
-            format!("{ITER}type X<T> = T.Item\nfn f(x: X<string>) {{}}\nfn main() {{}}"),
+            format!("{ITER}type X<T> = T.Part\nfn f(x: X<string>) {{}}\nfn main() {{}}"),
             vec![(Code::NotConform, (11, 9))],
         ),
         (
             "a use in a body whose argument does not conform",
             format!(
-                "{ITER}type X<T> = T.Item\nfn main() {{\n    let x: X<string> = 1\n    print(x)\n}}"
+                "{ITER}type X<T> = T.Part\nfn main() {{\n    let x: X<string> = 1\n    print(x)\n}}"
             ),
             vec![(Code::NotConform, (12, 12))],
         ),
@@ -686,17 +686,17 @@ fn an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_d
         ),
         (
             "an associated type that two interfaces declare",
-            format!("{ITER}{OTHER}type Z<T> = T.Item\nfn main() {{}}"),
+            format!("{ITER}{OTHER}type Z<T> = T.Part\nfn main() {{}}"),
             vec![(Code::Ambiguous, (13, 15))],
         ),
         (
             "an associated type of an associated type",
-            format!("{ITER}type Y<T> = T.Item.Item\nfn main() {{}}"),
+            format!("{ITER}type Y<T> = T.Part.Part\nfn main() {{}}"),
             vec![(Code::UnknownType, (10, 13))],
         ),
         (
             "an associated type that a generic interface declares",
-            "interface Gen<K> {\n    type Item\n}\ntype G<T> = T.Item\nfn main() {}".to_string(),
+            "interface Gen<K> {\n    type Part\n}\ntype G<T> = T.Part\nfn main() {}".to_string(),
             vec![(Code::UnknownType, (4, 15))],
         ),
     ] {
@@ -1603,7 +1603,7 @@ fn a_limit_report_that_the_rollback_does_not_cut_should_stay_once_holds_before_a
     reason = "table test keeps failing-at-base and must-pass rows together"
 )]
 fn an_associated_type_alias_in_a_struct_field_should_normalize_after_conformances() {
-    const SEQ_INTS: &str = "interface Seq {\n    type Item\n    fn head(self) -> Self.Item\n}\nstruct Ints: Seq {\n    type Item = i64\n    v: i64\n    fn head(self) -> i64 { self.v }\n}\ntype Elem<T> = T.Item\n";
+    const SEQ_INTS: &str = "interface Seq {\n    type Part\n    fn head(self) -> Self.Part\n}\nstruct Ints: Seq {\n    type Part = i64\n    v: i64\n    fn head(self) -> i64 { self.v }\n}\ntype Elem<T> = T.Part\n";
 
     // Must-pass rows that hold before and after the fix.
     for (row, src, expected) in [
@@ -1616,7 +1616,7 @@ fn an_associated_type_alias_in_a_struct_field_should_normalize_after_conformance
         ),
         (
             "cyclic associated type in struct field alias, unchanged",
-            "interface Seq {\n    type Item\n}\nstruct Loop: Seq {\n    type Item = Elem<Loop>\n}\ntype Elem<T> = T.Item\nstruct Holder {\n    x: Elem<Loop>\n}\nfn main() {}"
+            "interface Seq {\n    type Part\n}\nstruct Loop: Seq {\n    type Part = Elem<Loop>\n}\ntype Elem<T> = T.Part\nstruct Holder {\n    x: Elem<Loop>\n}\nfn main() {}"
                 .to_string(),
             vec![(Code::UnknownType, (5, 17))],
         ),
@@ -1683,13 +1683,13 @@ fn an_associated_type_alias_in_a_struct_field_should_normalize_after_conformance
         ),
         (
             "struct method returning Leaf through alias",
-            "interface Seq {\n    type Item\n}\nstruct Leaf {\n    n: i64\n}\nstruct Boxed: Seq {\n    type Item = Leaf\n}\ntype Elem<T> = T.Item\nstruct Holder {\n    x: Elem<Boxed>\n    fn get(self) -> Leaf { self.x }\n}\nfn main() {\n    let h = Holder(x: Leaf(n: 7))\n    print(h.get().n)\n}"
+            "interface Seq {\n    type Part\n}\nstruct Leaf {\n    n: i64\n}\nstruct Boxed: Seq {\n    type Part = Leaf\n}\ntype Elem<T> = T.Part\nstruct Holder {\n    x: Elem<Boxed>\n    fn get(self) -> Leaf { self.x }\n}\nfn main() {\n    let h = Holder(x: Leaf(n: 7))\n    print(h.get().n)\n}"
                 .to_string(),
             vec![],
         ),
         (
-            "generated Eq with non-Eq Item",
-            "interface Seq {\n    type Item\n}\nstruct Plain { d: any Display }\nstruct Ints: Seq {\n    type Item = Plain\n}\ntype Elem<T> = T.Item\nstruct Holder: Eq {\n    x: Elem<Ints>\n}\nfn main() {\n    let a = Holder(x: Plain(d: 1))\n    let b = Holder(x: Plain(d: 1))\n    print(a == b)\n}"
+            "generated Eq with non-Eq Part",
+            "interface Seq {\n    type Part\n}\nstruct Plain { d: any Display }\nstruct Ints: Seq {\n    type Part = Plain\n}\ntype Elem<T> = T.Part\nstruct Holder: Eq {\n    x: Elem<Ints>\n}\nfn main() {\n    let a = Holder(x: Plain(d: 1))\n    let b = Holder(x: Plain(d: 1))\n    print(a == b)\n}"
                 .to_string(),
             vec![(Code::ConformanceBody, (9, 16)), (Code::NoOperator, (15, 11))],
         ),
@@ -1705,7 +1705,7 @@ fn an_associated_type_alias_in_a_struct_field_should_normalize_after_conformance
     }
 
     // Unused struct still normalizes its field type in TIR.
-    let unused_src = "interface Seq {\n    type Item\n    fn head(self) -> Self.Item\n}\nstruct _Ints: Seq {\n    type Item = i64\n    v: i64\n    fn head(self) -> i64 { self.v }\n}\ntype Elem<T> = T.Item\nstruct _Holder {\n    x: Elem<_Ints>\n}\nfn main() {\n    print(1)\n}";
+    let unused_src = "interface Seq {\n    type Part\n    fn head(self) -> Self.Part\n}\nstruct _Ints: Seq {\n    type Part = i64\n    v: i64\n    fn head(self) -> i64 { self.v }\n}\ntype Elem<T> = T.Part\nstruct _Holder {\n    x: Elem<_Ints>\n}\nfn main() {\n    print(1)\n}";
     let (program, ds) = checked(unused_src);
     if !ds.is_empty() {
         red.push(format!("row `unused struct`: unexpected {ds:?}"));
@@ -1791,46 +1791,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic(\"unreachable\")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -1977,9 +1977,9 @@ fn open_form_bounded_alias_joins_should_succeed() {
 
 #[test]
 fn assoc_alias_joins_should_normalize_and_preserve_bounds() {
-    // GIVEN associated-type aliases joined with concrete or generic `U.Item` peers
+    // GIVEN associated-type aliases joined with concrete or generic `U.Part` peers
     // WHEN checked in either order
-    // THEN concrete `Assoc` types normalize and generic `U.Item` joins preserve bounds
+    // THEN concrete `Assoc` types normalize and generic `U.Part` joins preserve bounds
     let mut red = Vec::new();
     for (row, body, wanted) in [
         (
@@ -2030,16 +2030,16 @@ fn assoc_alias_joins_should_normalize_and_preserve_bounds() {
 
     for (row, body) in [
         (
-            "TwoItem before generic U.Item",
+            "TwoItem before generic U.Part",
             "let x = [TwoItem(a: None, b: None), v]",
         ),
         (
-            "generic U.Item before TwoItem",
+            "generic U.Part before TwoItem",
             "let x = [v, TwoItem(a: None, b: None)]",
         ),
     ] {
         let src = format!(
-            "{BOUNDED_ALIAS_JOIN_DECLS}fn f<U: Has>(v: Two<U, U.Item>) -> [Two<U, U.Item>] {{\n    {body}\n    x\n}}\nfn main() {{}}\n"
+            "{BOUNDED_ALIAS_JOIN_DECLS}fn f<U: Has>(v: Two<U, U.Part>) -> [Two<U, U.Part>] {{\n    {body}\n    x\n}}\nfn main() {{}}\n"
         );
         let (_, ds) = checked(&src);
         let found = errors(&src, &ds);
@@ -2048,9 +2048,9 @@ fn assoc_alias_joins_should_normalize_and_preserve_bounds() {
             continue;
         }
         let ty = alias_join_local_type(&src, "x");
-        if ty != "[Two<U, U.Item>]" {
+        if ty != "[Two<U, U.Part>]" {
             red.push(format!(
-                "row `{row}`: type `{ty}`, wanted `[Two<U, U.Item>]`"
+                "row `{row}`: type `{ty}`, wanted `[Two<U, U.Part>]`"
             ));
         }
     }
@@ -2068,7 +2068,7 @@ fn bounded_generic_alias_open_form_should_report_mismatch_and_implied_bound() {
     // GIVEN bounded generic aliases that reject invalid widening or fail an associated-type bound
     // WHEN checked in joins
     // THEN invalid widening reports E0032 (matching direct Box) and associated-type failure keeps
-    //      its secondary implied-bound span on `T.Item`
+    //      its secondary implied-bound span on `T.Part`
     let mut red = Vec::new();
     for (row, body) in [
         (
@@ -2092,7 +2092,7 @@ fn bounded_generic_alias_open_form_should_report_mismatch_and_implied_bound() {
         }
     }
 
-    // `let _ = [TwoItem(a: Some(1), b: None)]` reports E0154 with secondary span at `T.Item`.
+    // `let _ = [TwoItem(a: Some(1), b: None)]` reports E0154 with secondary span at `T.Part`.
     let implied_src = format!(
         "{BOUNDED_ALIAS_JOIN_DECLS}fn main() {{\n    let _ = [TwoItem(a: Some(1), b: None)]\n}}\n"
     );
@@ -2100,10 +2100,10 @@ fn bounded_generic_alias_open_form_should_report_mismatch_and_implied_bound() {
     let found = errors(&implied_src, &ds);
     let alias_line = "type TwoItem<T> = Two<T, ";
     let item_start = implied_src
-        .find("type TwoItem<T> = Two<T, T.Item>")
+        .find("type TwoItem<T> = Two<T, T.Part>")
         .expect("`TwoItem` alias should exist")
         + alias_line.len();
-    let want_span = Span::new(item_start, item_start + "T.Item".len());
+    let want_span = Span::new(item_start, item_start + "T.Part".len());
     if found.len() != 1 || found[0].0 != Code::NotConform {
         red.push(format!(
             "row `TwoItem implied bound`: found {found:?}, wanted single E0154"
@@ -2239,7 +2239,7 @@ fn bounded_generic_alias_open_form_should_reject_enum_any_and_assoc_widening() {
             vec![Code::Mismatch],
         ),
         (
-            "associated-type alias with failing defaulted Int bound on Item",
+            "associated-type alias with failing defaulted Int bound on Part",
             "let _ = [TwoMarkItem(a: Some(Wrap(v: 1)), b: None)]",
             vec![Code::NotConform],
         ),
@@ -2397,19 +2397,19 @@ fn assoc_alias_joins_and_deferred_uses_should_normalize() {
 
     for (row, body) in [
         (
-            "deferred format precision on settled Wrap<f64>.Item",
+            "deferred format precision on settled Wrap<f64>.Part",
             "let x = Some(Wrap(v: 1.5))\n    let y = None\n    let ps = [TwoItem(a: y, b: None)]\n    if let Some(f) = ps[0].b {\n        print(\"{f:.2}\")\n    }\n    let _s = if true { x } else { y }",
         ),
         (
-            "deferred array fill on settled Wrap<i64>.Item",
+            "deferred array fill on settled Wrap<i64>.Part",
             "let x = Some(Wrap(v: 42))\n    let y = None\n    let ps = [TwoItem(a: y, b: None)]\n    if let Some(item) = ps[0].b {\n        let _arr = [item; 3]\n    }\n    let _s = if true { x } else { y }",
         ),
         (
-            "coalesce on settled Wrap<i64>.Item",
+            "coalesce on settled Wrap<i64>.Part",
             "let x = None\n    let ps = [TwoItem(a: x, b: None)]\n    let _s: Wrap<i64>? = x\n    print(ps[0].b ?? 7)",
         ),
         (
-            "arithmetic and negation on settled Wrap<i64>.Item",
+            "arithmetic and negation on settled Wrap<i64>.Part",
             "let x = None\n    let p = TwoItem(a: x, b: Some(7))\n    let _s: Wrap<i64>? = x\n    let n = -(p.b ?? 0)\n    print((p.b ?? 0) + n)",
         ),
     ] {
@@ -2429,23 +2429,23 @@ fn assoc_alias_joins_and_deferred_uses_should_normalize() {
 #[test]
 fn dbg_and_print_of_assoc_alias_should_normalize_shown_types() {
     // GIVEN `dbg(x)` or `print(x)` on `TwoItem` before a settling annotation, where `Shown` lives
-    //       only inside `Wrap<Shown>.Item`
+    //       only inside `Wrap<Shown>.Part`
     // WHEN unused-name analysis checks `Shown.field`
     // THEN `dbg` attaches its secondary label and `print` marks `Shown.field` read
     judge_unused();
     let decls = "\
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     _v: i64
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     _a: A?
     _b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 struct Shown {
     field: i64
 }
@@ -2476,23 +2476,23 @@ struct Shown {
 fn specialized_conformance_assoc_alias_join_should_succeed() {
     // GIVEN a specialized conformance `extend Wrap<i64>: Has` and an open `TwoItem` call with `1`
     // WHEN joined with `TwoItem(a: None, b: None)`
-    // THEN `Wrap<?int>.Item` stays open until `1` defaults to `i64` and settles
+    // THEN `Wrap<?int>.Part` stays open until `1` defaults to `i64` and settles
     //      `[Two<Wrap<i64>, i64>]`
     let src = "\
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T> {
     v: T
 }
 extend Wrap<i64>: Has {
-    type Item = i64
+    type Part = i64
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn main() {
     let x = [TwoItem(a: Some(Wrap(v: 1)), b: None), TwoItem(a: None, b: None)]
 }
@@ -2502,19 +2502,19 @@ fn main() {
 
     let ret_src = "\
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T> {
     v: T
 }
 extend Wrap<i64>: Has {
-    type Item = i64
+    type Part = i64
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn make_twos() -> [Two<Wrap<i64>, i64>] {
     let x = [TwoItem(a: Some(Wrap(v: 1)), b: None), TwoItem(a: None, b: None)]
     x
@@ -2529,14 +2529,14 @@ fn main() {
 
 #[test]
 fn assoc_type_parameter_operators_should_reject_invalid_uses() {
-    // GIVEN a generic function taking a type parameter's associated type `x: T.Item`
+    // GIVEN a generic function taking a type parameter's associated type `x: T.Part`
     // WHEN used in unary negation or binary addition
     // THEN each invalid use reports its expected error instead of staying deferred
     let neg_src = "\
 interface Has {
-    type Item
+    type Part
 }
-fn bad_neg<T: Has>(x: T.Item) {
+fn bad_neg<T: Has>(x: T.Part) {
     let _ = -x
 }
 fn main() {}
@@ -2544,14 +2544,14 @@ fn main() {}
     let (_, neg_ds) = checked(neg_src);
     assert!(
         !neg_ds.is_empty(),
-        "negation of T.Item should report an error"
+        "negation of T.Part should report an error"
     );
 
     let add_src = "\
 interface Has {
-    type Item
+    type Part
 }
-fn bad_add<T: Has>(x: T.Item) {
+fn bad_add<T: Has>(x: T.Part) {
     let _ = x + x
 }
 fn main() {}
@@ -2560,7 +2560,7 @@ fn main() {}
     assert_eq!(
         add_ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
         [Code::ParamLacks],
-        "addition of T.Item should report E0152, got {add_ds:?}"
+        "addition of T.Part should report E0152, got {add_ds:?}"
     );
 }
 
@@ -2589,19 +2589,19 @@ fn main() {
 
     let cmp_settled_src = "\
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T> {
     v: T
 }
 extend<T> Wrap<T>: Has {
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn main() {
     let x = None
     let ps = [TwoItem(a: x, b: None)]
@@ -2615,13 +2615,13 @@ fn main() {
 
     let cmp_unsettled_src = "\
 interface Has {
-    type Item
+    type Part
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn main() {
     let x = None
     let ps = [TwoItem(a: x, b: None)]
@@ -2640,14 +2640,14 @@ fn main() {
 
 #[test]
 fn bound_with_assoc_type_argument_and_multi_param_any_should_check() {
-    // GIVEN a bounded struct whose bound takes `A.Item` behind an alias and a 2-parameter `any`
+    // GIVEN a bounded struct whose bound takes `A.Part` behind an alias and a 2-parameter `any`
     //       interface with a bound
     // WHEN joined in open form against a concrete `Wrap<i64>`
-    // THEN `subst_args` normalizes `A.Item` in bound args and `for_each_applied_bound`
+    // THEN `subst_args` normalizes `A.Part` in bound args and `for_each_applied_bound`
     //      handles `args.len() >= 2`
     let bound_assoc_src = "\
 interface Has {
-    type Item
+    type Part
 }
 interface Takes<U> {
     fn take(self, u: U) -> i64
@@ -2656,16 +2656,16 @@ struct Wrap<T> {
     v: T
 }
 extend<T> Wrap<T>: Has {
-    type Item = T
+    type Part = T
 }
 extend<T> Wrap<T>: Takes<T> {
     fn take(self, u: T) -> i64 { 1 }
 }
-struct Pair<A: Has & Takes<A.Item>, B> {
+struct Pair<A: Has & Takes<A.Part>, B> {
     a: A?
     b: B?
 }
-type BoundAssoc<T> = Pair<T, T.Item>
+type BoundAssoc<T> = Pair<T, T.Part>
 fn main() {
     let w: Wrap<i64> = Wrap(v: 1)
     let x = [BoundAssoc(a: Some(w), b: None), BoundAssoc(a: None, b: None)]
@@ -2757,7 +2757,7 @@ fn held_assoc_argument_join_should_reject_mismatched_item_type() {
 
 #[test]
 fn settled_assoc_local_should_normalize_in_member_index_for_and_match_lookups() {
-    // GIVEN a local whose `Wrap<...>.Item` type settled from a later push or annotation
+    // GIVEN a local whose `Wrap<...>.Part` type settled from a later push or annotation
     // WHEN used in method, field, index, `for`, `match`, numeric method, and plain generic lookups
     // THEN every lookup sees the normalized concrete type with zero errors
     let extra_decls = "\
@@ -2768,10 +2768,10 @@ enum Kind {
     One
     Two
 }
-fn mk_two<T: Has>() -> Two<T, T.Item> {
+fn mk_two<T: Has>() -> Two<T, T.Part> {
     Two(a: None, b: None)
 }
-fn item_opt<T: Has>(_x: T?) -> T.Item? {
+fn item_opt<T: Has>(_x: T?) -> T.Part? {
     None
 }
 ";
@@ -2781,27 +2781,27 @@ fn item_opt<T: Has>(_x: T?) -> T.Item? {
             "let mut x = [TwoItem(a: None, b: None)]\n    x.push(TwoItem(a: Some(Wrap(v: \"q\")), b: Some(\"abc\")))\n    print(x[1].b?.len() ?? 0)",
         ),
         (
-            "coalesced Wrap<string>.Item method len",
+            "coalesced Wrap<string>.Part method len",
             "let x = None\n    let p = TwoItem(a: x, b: Some(\"abc\"))\n    let _s: Wrap<string>? = x\n    print((p.b ?? \"\").len())",
         ),
         (
-            "settled Wrap<Pt>.Item field read",
+            "settled Wrap<Pt>.Part field read",
             "let x = None\n    let p = TwoItem(a: x, b: Some(Pt(px: 7)))\n    let _s: Wrap<Pt>? = x\n    if let Some(b) = p.b {\n        print(b.px)\n    }",
         ),
         (
-            "settled Wrap<[i64]>.Item index read",
+            "settled Wrap<[i64]>.Part index read",
             "let x = None\n    let p = TwoItem(a: x, b: Some([10, 20]))\n    let _s: Wrap<[i64]>? = x\n    if let Some(b) = p.b {\n        print(b[1])\n    }",
         ),
         (
-            "settled Wrap<[i64]>.Item for loop",
+            "settled Wrap<[i64]>.Part for loop",
             "let x = None\n    let p = TwoItem(a: x, b: Some([10, 20]))\n    let _s: Wrap<[i64]>? = x\n    if let Some(b) = p.b {\n        for e in b {\n            print(e)\n        }\n    }",
         ),
         (
-            "settled Wrap<Kind>.Item match expression",
+            "settled Wrap<Kind>.Part match expression",
             "let x = None\n    let p = TwoItem(a: x, b: Some(Kind.One))\n    let _s: Wrap<Kind>? = x\n    if let Some(b) = p.b {\n        let _n = match b {\n            Kind.One => 1\n            Kind.Two => 2\n        }\n    }",
         ),
         (
-            "settled Wrap<f64>.Item numeric method floor",
+            "settled Wrap<f64>.Part numeric method floor",
             "let x = None\n    let p = TwoItem(a: x, b: Some(1.5))\n    let _s: Wrap<f64>? = x\n    if let Some(b) = p.b {\n        print(b.floor())\n    }",
         ),
         (
@@ -2853,7 +2853,7 @@ fn open_local_assoc_argument_mismatch_should_report_e0032_without_panicking() {
 
 #[test]
 fn held_assoc_argument_should_accept_u8_f64_and_local_wrap_int_joins() {
-    // GIVEN held `T.Item` arguments of type `u8` or `f64` beside `Wrap(v: 1)`, and joins with a
+    // GIVEN held `T.Part` arguments of type `u8` or `f64` beside `Wrap(v: 1)`, and joins with a
     //       local or `??` operand holding `Wrap<?integer>`
     // WHEN checked in array, `if`, `??`, non-optional `TwoItem2`, and plain generic `two` forms
     // THEN every valid form checks clean without prematurely defaulting `?int` to `i64`
@@ -2862,8 +2862,8 @@ struct Two2<A, B> {
     a: A?
     b: B
 }
-type TwoItem2<T> = Two2<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem2<T> = Two2<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 ";
@@ -2912,19 +2912,19 @@ fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
 
 #[test]
 fn subst_args_should_normalize_concrete_sibling_beside_unresolved_assoc() {
-    // GIVEN an interface `Has` with `type Item`, `Wrap<T>: Has { type Item = T }`, and `Bad`
+    // GIVEN an interface `Has` with `type Part`, `Wrap<T>: Has { type Part = T }`, and `Bad`
     //       with no `Has` conformance
-    // WHEN `subst_args` substitutes `[Wrap<i64>, Bad]` into `[A.Item, B.Item]`
-    // THEN `Wrap<i64>.Item` normalizes to `i64` while `Bad.Item` stays unchanged
+    // WHEN `subst_args` substitutes `[Wrap<i64>, Bad]` into `[A.Part, B.Part]`
+    // THEN `Wrap<i64>.Part` normalizes to `i64` while `Bad.Part` stays unchanged
     let decls = "\
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T> {
     v: T
 }
 extend<T> Wrap<T>: Has {
-    type Item = T
+    type Part = T
 }
 struct Bad {}
 ";
@@ -2986,28 +2986,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -3135,9 +3135,9 @@ type SConc = SBox
 fn held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking() {
     let base = "\
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -3149,7 +3149,7 @@ fn id<T>(v: T) -> T {
 ";
     let named = "\
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 "; // spellchecker:disable-line
     let choice_loops = "\
@@ -3258,42 +3258,42 @@ fn put_b<T: Base>(_v: T.B) -> T? {
         (
             "unknown assoc choice on method",
             format!(
-                "{base}{named}struct Caller {{}}\nextend Caller {{\n    fn put<S: Source>(self, _v: S.Item) -> S? {{ None }}\n}}\nfn f(os: Named?) {{ let _a = [Caller().put(1), os] }}\nfn main() {{}}\n"
+                "{base}{named}struct Caller {{}}\nextend Caller {{\n    fn put<S: Source>(self, _v: S.Part) -> S? {{ None }}\n}}\nfn f(os: Named?) {{ let _a = [Caller().put(1), os] }}\nfn main() {{}}\n"
             ),
             vec![Code::UnknownType],
         ),
         (
             "unknown assoc choice on struct constructor",
             format!(
-                "{base}{named}struct Box<S: Source> {{\n    v: S.Item?\n}}\nfn f(b: Box<Named>) {{ let _a = [Box(v: Some(1)), b] }}\nfn main() {{}}\n"
+                "{base}{named}struct Box<S: Source> {{\n    v: S.Part?\n}}\nfn f(b: Box<Named>) {{ let _a = [Box(v: Some(1)), b] }}\nfn main() {{}}\n"
             ),
             vec![Code::UnknownType],
         ),
         (
             "unknown assoc choice on enum variant constructor",
             format!(
-                "{base}{named}enum E<S: Source> {{\n    A(S.Item)\n    B\n}}\nfn f(e: E<Named>) {{ let _a = [E.A(1), e] }}\nfn main() {{}}\n"
+                "{base}{named}enum E<S: Source> {{\n    A(S.Part)\n    B\n}}\nfn f(e: E<Named>) {{ let _a = [E.A(1), e] }}\nfn main() {{}}\n"
             ),
             vec![Code::UnknownType],
         ),
         (
             "unknown assoc choice on struct constructor",
             format!(
-                "{base}{named}struct CBox<S: Source> {{\n    v: S.Item?\n}}\nfn f(b: CBox<Named>) {{ let _a = [CBox(v: Some(1)), b] }}\nfn main() {{}}\n"
+                "{base}{named}struct CBox<S: Source> {{\n    v: S.Part?\n}}\nfn f(b: CBox<Named>) {{ let _a = [CBox(v: Some(1)), b] }}\nfn main() {{}}\n"
             ),
             vec![Code::UnknownType],
         ),
         (
             "compound array broken assoc",
             format!(
-                "{base}struct Named: Source {{\n    type Item = [ctring]\n}}\nfn f(os: Named?) {{ let _a = [put(1), os] }}\nfn main() {{}}\n" // spellchecker:disable-line
+                "{base}struct Named: Source {{\n    type Part = [ctring]\n}}\nfn f(os: Named?) {{ let _a = [put(1), os] }}\nfn main() {{}}\n" // spellchecker:disable-line
             ),
             vec![Code::UnknownType],
         ),
         (
             "compound optional broken assoc",
             format!(
-                "{base}struct Named: Source {{\n    type Item = ctring?\n}}\nfn f(os: Named?) {{ let _a = [put(1), os] }}\nfn main() {{}}\n" // spellchecker:disable-line
+                "{base}struct Named: Source {{\n    type Part = ctring?\n}}\nfn f(os: Named?) {{ let _a = [put(1), os] }}\nfn main() {{}}\n" // spellchecker:disable-line
             ),
             vec![Code::UnknownType],
         ),
@@ -3340,15 +3340,15 @@ interface HasVal {
     type Val
 }
 interface Outer {
-    type Item: HasVal
+    type Part: HasVal
 }
 struct BadInner: HasVal {
     type Val = missing
 }
 struct WrapBad: Outer {
-    type Item = BadInner
+    type Part = BadInner
 }
-fn put_val<S: Outer>(_v: S.Item.Val) -> S? {
+fn put_val<S: Outer>(_v: S.Part.Val) -> S? {
     None
 }
 fn f(x: WrapBad?) {
@@ -3390,14 +3390,14 @@ fn main() {}
         (
             "defaulted int conformance with broken assoc",
             format!(
-                "{base}struct Wrap<T> {{\n    v: T\n}}\nextend Wrap<i64>: Source {{\n    type Item = ctring\n}}\nfn f() {{ let _a = [put(1), Some(Wrap(v: 1))] }}\nfn main() {{}}\n" // spellchecker:disable-line
+                "{base}struct Wrap<T> {{\n    v: T\n}}\nextend Wrap<i64>: Source {{\n    type Part = ctring\n}}\nfn f() {{ let _a = [put(1), Some(Wrap(v: 1))] }}\nfn main() {{}}\n" // spellchecker:disable-line
             ),
             vec![Code::UnknownType],
         ),
         (
             "u8 conformance with broken assoc",
             format!(
-                "{base}struct Wrap<T> {{\n    v: T\n}}\nextend Wrap<u8>: Source {{\n    type Item = ctring\n}}\nfn f(u: u8) {{ let _a = [put(1), Some(Wrap(v: u))] }}\nfn main() {{}}\n" // spellchecker:disable-line
+                "{base}struct Wrap<T> {{\n    v: T\n}}\nextend Wrap<u8>: Source {{\n    type Part = ctring\n}}\nfn f(u: u8) {{ let _a = [put(1), Some(Wrap(v: u))] }}\nfn main() {{}}\n" // spellchecker:disable-line
             ),
             vec![Code::UnknownType],
         ),
@@ -3461,21 +3461,21 @@ fn main() {}
 fn nested_held_assoc_arguments_should_settle_outer_before_inner() {
     let base = "\
 interface Source {
-    type Item
+    type Part
 }
 struct Good: Source {
-    type Item = i64
+    type Part = i64
 }
 struct Pair: Source {
-    type Item = bool
+    type Part = bool
 }
 struct Str: Source {
-    type Item = string
+    type Part = string
 }
 struct Wrap<T> {
     v: T
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 ";
@@ -3489,7 +3489,7 @@ fn put<S: Source>(_v: S.Item) -> S? {
         (
             "valid nested defaulted-int outer and open-local inner",
             format!(
-                "{base}extend Wrap<i64>: Source {{\n    type Item = i64\n}}\nfn f(p: Pair?) {{ let mut y = None; let _a = [put({{ y = put(true); 1 }}), Some(Wrap(v: 1))]; y = p }}\nfn main() {{}}\n"
+                "{base}extend Wrap<i64>: Source {{\n    type Part = i64\n}}\nfn f(p: Pair?) {{ let mut y = None; let _a = [put({{ y = put(true); 1 }}), Some(Wrap(v: 1))]; y = p }}\nfn main() {{}}\n"
             ),
         ),
         (
@@ -3502,15 +3502,15 @@ fn put<S: Source>(_v: S.Item) -> S? {
             "valid nested inner-unlocks-outer open-local",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct Good: Source {
-    type Item = i64
+    type Part = i64
 }
 struct Pair: Source {
-    type Item = Good?
+    type Part = Good?
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f(p: Pair?) {
@@ -3527,18 +3527,18 @@ fn main() {}
             "valid nested inner-unlocks-outer int wrap",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct Pair: Source {
-    type Item = u8
+    type Part = u8
 }
 struct Wrap<T> {
     v: T
 }
 extend Wrap<u8>: Source {
-    type Item = i64
+    type Part = i64
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f(p: Pair?) {
@@ -3555,18 +3555,18 @@ fn main() {}
             "valid 3-level inner-unlocks-middle-unlocks-outer",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct Good: Source {
-    type Item = i64
+    type Part = i64
 }
 struct Mid: Source {
-    type Item = Good?
+    type Part = Good?
 }
 struct Outer: Source {
-    type Item = Mid?
+    type Part = Mid?
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f(o: Outer?) {
@@ -3622,18 +3622,18 @@ fn final_held_assoc_settlement_should_not_default_before_concrete_or_defaulted_u
             "non-nested invalid argument beside ByteWrap unlocked by concrete sibling",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct BytePair: Source {
-    type Item = u8
+    type Part = u8
 }
 struct ByteWrap<T> {
     v: T
 }
 extend ByteWrap<u8>: Source {
-    type Item = i64
+    type Part = i64
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f(p: BytePair?) {
@@ -3651,21 +3651,21 @@ fn main() {}
             "2-hop int chain invalid argument beside HopA unlocked by HopB",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct HopA<T> {
     v: T
 }
 extend HopA<u8>: Source {
-    type Item = i64
+    type Part = i64
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f() {
@@ -3682,18 +3682,18 @@ fn main() {}
             "f64 unlocker via non-local Kind::Int invalid argument",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct FloatPair: Source {
-    type Item = f64
+    type Part = f64
 }
 struct FloatWrap<T> {
     v: T
 }
 extend FloatWrap<f64>: Source {
-    type Item = i64
+    type Part = i64
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn tie<T>(_w: [FloatWrap<T>?], v: T) -> T {
@@ -3712,15 +3712,15 @@ fn main() {}
             "reported_open unlocked by concrete sibling still checks argument",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct Good: Source {
-    type Item = i64
+    type Part = i64
 }
 struct Pair: Source {
-    type Item = Good?
+    type Part = Good?
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f(p: Pair?) {
@@ -3750,21 +3750,21 @@ fn main() {}
             "nested distinct Wrap<i64> vs Wrap<u8>",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct BytePair: Source {
-    type Item = u8
+    type Part = u8
 }
 struct Wrap<T> {
     v: T
 }
 extend Wrap<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Wrap<u8>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f(p: BytePair?) {
@@ -3781,21 +3781,21 @@ fn main() {}
             "2-hop int chain valid argument places 42 into HopA<u8>",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct HopA<T> {
     v: T
 }
 extend HopA<u8>: Source {
-    type Item = i64
+    type Part = i64
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f() {
@@ -3812,31 +3812,31 @@ fn main() {}
             "3-stage Pair + HopA + HopB resets to Concrete before defaulting Pair",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct Pair<A, B> {
     a: A
     b: B
 }
 extend Pair<u8, i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Pair<u8, u8>: Source {
-    type Item = u8
+    type Part = u8
 }
 struct HopA<T> {
     v: T
 }
 extend HopA<u8>: Source {
-    type Item = u8
+    type Part = u8
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f() {
@@ -3855,18 +3855,18 @@ fn main() {}
             "f64 unlocker via non-local Kind::Int places 42 into FloatWrap<f64>",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct FloatPair: Source {
-    type Item = f64
+    type Part = f64
 }
 struct FloatWrap<T> {
     v: T
 }
 extend FloatWrap<f64>: Source {
-    type Item = i64
+    type Part = i64
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn tie<T>(_w: [FloatWrap<T>?], v: T) -> T {
@@ -3902,21 +3902,21 @@ fn main() {}
 fn nested_held_argument_inside_a_dropped_outer_should_report_only_the_source_error() {
     let base = "\
 interface Source {
-    type Item
+    type Part
 }
 struct Pair: Source {
-    type Item = bool
+    type Part = bool
 }
 struct Wrap<T> {
     v: T
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 ";
     let named = "\
 struct Named: Source {
-    type Item = ctring
+    type Part = ctring
 }
 "; // spellchecker:disable-line
     let choice_loops = "\
@@ -4021,22 +4021,22 @@ fn put_b<T: Base>(_v: T.B) -> T? {
 fn held_assoc_argument_should_keep_its_report_when_the_target_normalizes() {
     let base = "\
 interface Source {
-    type Item
+    type Part
 }
 struct Pair: Source {
-    type Item = bool
+    type Part = bool
 }
 struct IntPair: Source {
-    type Item = i64
+    type Part = i64
 }
 struct Plain {}
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 ";
     let named = "\
 struct Named: Source {
-    type Item = ctring
+    type Part = ctring
 }
 "; // spellchecker:disable-line
     let rows: [(&str, String, Vec<Code>); 7] = [
@@ -4064,7 +4064,7 @@ struct Named: Source {
         (
             "valid generic parameter, unchanged",
             format!(
-                "{base}fn f<T: Source>(v: T.Item, x: T?) {{ let _a = [put(v), x] }}\nfn main() {{}}\n"
+                "{base}fn f<T: Source>(v: T.Part, x: T?) {{ let _a = [put(v), x] }}\nfn main() {{}}\n"
             ),
             vec![],
         ),
@@ -4103,8 +4103,8 @@ interface Boxed<T> {
     fn get(self) -> T
 }
 interface Source {
-    type Item
-    fn show_item(self, v: Self.Item)
+    type Part
+    fn show_item(self, v: Self.Part)
 }
 struct S {}
 extend S: Boxed<i64> {
@@ -4114,7 +4114,7 @@ struct Wrap<T> {
     v: T
 }
 extend<T: Display> Wrap<T>: Source {
-    type Item = any Boxed<T>
+    type Part = any Boxed<T>
     fn show_item(self, v: any Boxed<T>) {
         print(v.get())
     }
@@ -4123,14 +4123,14 @@ struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
     fn show_item(self, v: u8) { print(v) }
 }
 struct Carrier<X: Source> {
-    item: X.Item?
+    item: X.Part?
     host: X?
 }
-fn put<X: Source>(v: X.Item) -> Carrier<X> {
+fn put<X: Source>(v: X.Part) -> Carrier<X> {
     Carrier(item: Some(v), host: None)
 }
 fn main() {
@@ -4155,7 +4155,7 @@ interface Boxed<T> {
     fn get(self) -> T
 }
 interface Source {
-    type Item
+    type Part
 }
 struct S {}
 extend S: Boxed<i64> {
@@ -4165,15 +4165,15 @@ struct Wrap<T> {
     v: T
 }
 extend<T: Display> Wrap<T>: Source {
-    type Item = (any Boxed<T>)?
+    type Part = (any Boxed<T>)?
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<X: Source>(_v: X.Item) -> X? {
+fn put<X: Source>(_v: X.Part) -> X? {
     None
 }
 fn main() {
@@ -4224,24 +4224,24 @@ fn final_held_default_should_preserve_pre_existing_conflicting_later_u8_rejectio
     // Control rows that pass both before and after `#905`.
     let base = "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -4266,25 +4266,25 @@ fn main() {{
             "two_open_int_assoc",
             "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Pair<A, B> {
     a: A
     b: B
 }
 extend Pair<i64, i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Pair<i64, u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -4307,7 +4307,7 @@ interface Inner {
     type Out: Display
 }
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Box1<T> {
     v: T
@@ -4322,15 +4322,15 @@ struct Outer<T> {
     v: T
 }
 extend<T: Inner> Outer<T>: Source {
-    type Item = T.Out
+    type Part = T.Out
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -4413,24 +4413,24 @@ fn main() {{
 fn final_held_default_should_accept_chained_and_ordered_settlement() {
     let base = "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -4457,7 +4457,7 @@ struct OnlyU8<T> {{
     v: T
 }}
 extend OnlyU8<u8>: Source {{
-    type Item = u8
+    type Part = u8
 }}
 fn main() {{
     let n1 = 5
@@ -4477,8 +4477,8 @@ interface Boxed<T> {
     fn get(self) -> T
 }
 interface Source {
-    type Item
-    fn show_item(self, v: Self.Item)
+    type Part
+    fn show_item(self, v: Self.Part)
 }
 struct S {}
 extend S: Boxed<u8> {
@@ -4488,7 +4488,7 @@ struct Wrap<T> {
     v: T
 }
 extend<T: Display> Wrap<T>: Source {
-    type Item = any Boxed<T>
+    type Part = any Boxed<T>
     fn show_item(self, v: any Boxed<T>) {
         print(v.get())
     }
@@ -4497,14 +4497,14 @@ struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
     fn show_item(self, v: u8) { print(v) }
 }
 struct Carrier<X: Source> {
-    item: X.Item?
+    item: X.Part?
     host: X?
 }
-fn put<X: Source>(v: X.Item) -> Carrier<X> {
+fn put<X: Source>(v: X.Part) -> Carrier<X> {
     Carrier(item: Some(v), host: None)
 }
 fn main() {
@@ -4530,7 +4530,7 @@ struct Pair<A, B> {{
     b: B
 }}
 extend Pair<u8, i64>: Source {{
-    type Item = u8
+    type Part = u8
 }}
 fn main() {{
     let x = 1
@@ -4563,7 +4563,7 @@ struct Outer<T> {{
     v: T
 }}
 extend<T: Inner> Outer<T>: Source {{
-    type Item = T.Out
+    type Part = T.Out
 }}
 fn main() {{
     let x = 1
@@ -4587,7 +4587,7 @@ struct Pair<A, B> {{
     b: B
 }}
 extend<T: Display> Pair<T, T>: Source {{
-    type Item = T
+    type Part = T
 }}
 fn main() {{
     let x: u8 = 1
@@ -4606,28 +4606,28 @@ fn main() {{
             "generic_interface_arg_retry_priority",
             "\
 interface Source<T> {
-    type Item: Display
+    type Part: Display
 }
 struct Tag {}
 extend Tag: Source<u8> {
-    type Item = u8
+    type Part = u8
 }
 struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Source<i64> {
-    type Item = u8
+    type Part = u8
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source<i64> {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source<i64> {
-    type Item = string
+    type Part = string
 }
-fn put<T, S: Source<T>>(_t: T, _v: S.Item) -> S? {
+fn put<T, S: Source<T>>(_t: T, _v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -4665,7 +4665,7 @@ struct Wrap<T> {{
     v: T
 }}
 extend<T: Display> Wrap<T>: Source {{
-    type Item = T
+    type Part = T
 }}
 fn main() {{
     let n1 = 5
@@ -4680,21 +4680,21 @@ fn main() {{
             "non_assoc_literal_beside_final_concrete_u8",
             "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Wrap<T> {
     v: T
 }
 extend<T: Display> Wrap<T>: Source {
-    type Item = T
+    type Part = T
 }
 struct ConstU8<T> {
     v: T
 }
 extend ConstU8<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -4792,24 +4792,24 @@ fn main() {{
 fn final_held_default_should_settle_unconstrained_roots_before_constrained() {
     let base = "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -4822,24 +4822,24 @@ fn text<T>(_x: T) -> string {
             "3a_astra2_order1",
             "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = string
+    type Part = string
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -4861,24 +4861,24 @@ fn main() {
             "3b_astra2_order2",
             "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = string
+    type Part = string
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -4935,7 +4935,7 @@ struct Pair<A, B> {{
     b: B
 }}
 extend Pair<u8, i64>: Source {{
-    type Item = u8
+    type Part = u8
 }}
 fn main() {{
     let x = 1
@@ -5049,7 +5049,7 @@ interface Boxed<T> {
     fn get(self) -> T
 }
 interface Source {
-    type Item
+    type Part
 }
 struct S {}
 extend S: Boxed<i64> {
@@ -5059,15 +5059,15 @@ struct Wrap<T> {
     v: T
 }
 extend<T: Display> Wrap<T>: Source {
-    type Item = any Boxed<T>
+    type Part = any Boxed<T>
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<X: Source>(_v: X.Item) -> X? {
+fn put<X: Source>(_v: X.Part) -> X? {
     None
 }
 fn main() {
@@ -5104,22 +5104,22 @@ interface Boxed<T> {
     fn get(self) -> T
 }
 interface Has<U> {
-    type Item
+    type Part
 }
 struct Wrap<T> {
     v: T
 }
 extend<T: Display> Wrap<T>: Has<i64> {
-    type Item = any Boxed<T>
+    type Part = any Boxed<T>
 }
 struct GiveU8 {}
 extend GiveU8: Has<i64> {
-    type Item = u8
+    type Part = u8
 }
-fn put<X: Has<i64>>(_v: X.Item) -> X? {
+fn put<X: Has<i64>>(_v: X.Part) -> X? {
     None
 }
-fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) {
+fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Part) {
     c = c
 }
 ";
@@ -5168,28 +5168,28 @@ fn main() {{
             "cycle_clash_default_i64_before_deferred_mut_u8",
             "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 interface Has<U> {
-    type Item
+    type Part
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct GiveU8 {}
 extend GiveU8: Has<i64> {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
-fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) {
+fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Part) {
     c = c
 }
 fn main() {
@@ -5264,21 +5264,21 @@ fn main() {
         "generic_param_preserved_on_default should check clean: {ds:?}"
     );
 
-    // Self-referential `Clash<?n1>.Item` binds `n1 = i64`, so passing `n1` to `Item = u8` fails.
+    // Self-referential `Clash<?n1>.Part` binds `n1 = i64`, so passing `n1` to `Part = u8` fails.
     let self_ref_src = "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -5302,24 +5302,24 @@ fn main() {
 fn final_held_default_should_preserve_existing_valid_and_waiting_cases() {
     let base = "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -5333,7 +5333,7 @@ struct OnlyU8<T> {{
     v: T
 }}
 extend OnlyU8<u8>: Source {{
-    type Item = string
+    type Part = string
 }}
 fn main() {{
     let n1 = 5
@@ -5363,7 +5363,7 @@ fn main() {{
             "partial_phase1b_two_field_pair, unchanged",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct Pair<A, B> {
     a: A
@@ -5374,21 +5374,21 @@ struct Gate<K, V> {
     v: V
 }
 extend<V> Gate<u8, V>: Source {
-    type Item = V
+    type Part = V
 }
 struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
 struct OnlyU8<T> {
     v: T
 }
 extend OnlyU8<u8>: Source {
-    type Item = string
+    type Part = string
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -5448,7 +5448,7 @@ struct Wrap<T> {{
     v: T
 }}
 extend<T: Display> Wrap<T>: Source {{
-    type Item = T
+    type Part = T
 }}
 fn main() {{
     let n1 = 5
@@ -5468,7 +5468,7 @@ struct OnlyU8<T> {{
     v: T
 }}
 extend OnlyU8<u8>: Source {{
-    type Item = string
+    type Part = string
 }}
 fn main() {{
     let n1 = 5
@@ -5497,26 +5497,26 @@ fn main() {{
             "concrete_conflict_during_final_drops_dependent_held_cleanly, unchanged",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct ConstU8 {}
 extend ConstU8: Source {
-    type Item = u8
+    type Part = u8
 }
 struct ConstF64 {}
 extend ConstF64: Source {
-    type Item = f64
+    type Part = f64
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64?
+    type Part = i64?
 }
 extend Clash<u8>: Source {
-    type Item = string?
+    type Part = string?
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -5542,7 +5542,7 @@ struct Wrap<T> {{
     v: T
 }}
 extend<T: Display> Wrap<T>: Source {{
-    type Item = T
+    type Part = T
 }}
 fn main() {{
     let n1 = 5
@@ -5560,20 +5560,20 @@ fn main() {{
             "pair_any_and_int_unlocked_by_concrete_any, unchanged",
             "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Pair<A, B> {
     a: A
     b: B
 }
 extend Pair<i64?, i64>: Source {
-    type Item = string
+    type Part = string
 }
 struct ConstOpt {}
 extend ConstOpt: Source {
-    type Item = i64?
+    type Part = i64?
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -5593,22 +5593,22 @@ fn main() {
             "pair_int_and_any_open_conformance_wakes_on_u8, unchanged",
             "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Pair<A, B> {
     a: A
     b: B
 }
 extend<T> Pair<u8, T>: Source {
-    type Item = i64?
+    type Part = i64?
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -5639,20 +5639,20 @@ fn final_held_default_should_wake_on_closed_children_and_union_bind_batches() {
             "1a_pair_opt_any_int",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct Pair<A, B> {
     a: A
     b: B
 }
 extend<A, B> Pair<A, B>: Source {
-    type Item = Pair<A, B>
+    type Part = Pair<A, B>
 }
 struct ConstOpt {}
 extend ConstOpt: Source {
-    type Item = i64?
+    type Part = i64?
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -5669,20 +5669,20 @@ fn main() {
             "1b_pair_arr_any_int",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct Pair<A, B> {
     a: A
     b: B
 }
 extend<A, B> Pair<A, B>: Source {
-    type Item = Pair<A, B>
+    type Part = Pair<A, B>
 }
 struct ConstArr {}
 extend ConstArr: Source {
-    type Item = [i64]
+    type Part = [i64]
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -5699,20 +5699,20 @@ fn main() {
             "1c_pair_nested_any_int",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct Pair<A, B> {
     a: A
     b: B
 }
 extend<A, B> Pair<A, B>: Source {
-    type Item = Pair<A, B>
+    type Part = Pair<A, B>
 }
 struct ConstNested {}
 extend ConstNested: Source {
-    type Item = [[i64]?]
+    type Part = [[i64]?]
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -5732,7 +5732,7 @@ interface Inner {
     type Out
 }
 interface Source {
-    type Item
+    type Part
 }
 struct Box<T> {
     v: T
@@ -5748,15 +5748,15 @@ struct Pair<A, B> {
     b: B
 }
 extend<T: Inner, N> Pair<T, N>: Source {
-    type Item = Pair<T.Out, N>
+    type Part = Pair<T.Out, N>
 }
 struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -5772,7 +5772,7 @@ fn main() {
             "2_union_then_bind_batch",
             "\
 interface Plain {
-    type Item
+    type Part
 }
 struct Box<T> {
     v: T
@@ -5789,7 +5789,7 @@ struct BoxWrap<T> {
     v: T
 }
 extend<T> BoxWrap<T>: Plain {
-    type Item = Box<T>
+    type Part = Box<T>
 }
 struct GiveTwo<G, N, M> {
     g: G
@@ -5797,15 +5797,15 @@ struct GiveTwo<G, N, M> {
     m: M
 }
 extend<N, M> GiveTwo<u8, N, M>: Plain {
-    type Item = Two<Pair<N, M>, N>
+    type Part = Two<Pair<N, M>, N>
 }
 struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Plain {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Plain>(_v: S.Item) -> S? {
+fn put<S: Plain>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -5852,10 +5852,10 @@ fn final_held_default_should_accept_shared_same_pair_dag_and_exact_box_retry() {
 
     // 5_same_pair_dag_26: 26-deep shared Pair DAG checks in milliseconds via `seen_eq`.
     let mut dag = String::from(
-        "interface Source {\n    type Item\n}\n\
+        "interface Source {\n    type Part\n}\n\
          struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
-         extend<T> Pair<T, T>: Source {\n    type Item = i64\n}\n\
-         fn put<S: Source>(_v: S.Item) -> S? {\n    None\n}\n\
+         extend<T> Pair<T, T>: Source {\n    type Part = i64\n}\n\
+         fn put<S: Source>(_v: S.Part) -> S? {\n    None\n}\n\
          fn dup<T>(x: T) -> Pair<T, T> {\n    Pair(a: x, b: x)\n}\n\
          fn main() {\n    let a0 = 1\n    let b0 = 2\n",
     );
@@ -5878,7 +5878,7 @@ fn final_held_default_should_accept_shared_same_pair_dag_and_exact_box_retry() {
     // Retries held target when `Box<?x>` binds to `Box<u8>` while `y` stays open.
     let retry_box = "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Box<T> {
     v: T
@@ -5888,24 +5888,24 @@ struct Pair<A, B> {
     b: B
 }
 extend Pair<Box<u8>, i64>: Source {
-    type Item = u8
+    type Part = u8
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -5937,10 +5937,10 @@ interface I0 {
     type Out
 }
 interface I1 {
-    type Item: Display
+    type Part: Display
 }
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Box2<A, B> {
     a: A
@@ -5954,21 +5954,21 @@ struct Box1<A, B> {
     b: B
 }
 extend Box1<u8, u8>: I1 {
-    type Item = u8
+    type Part = u8
 }
 struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
 fn mk_box1<T: I0, Z>(_t: T, _z: Z) -> Box1<T.Out, Z>? {
     None
 }
-fn put1<S: I1>(_v: S.Item) -> S? {
+fn put1<S: I1>(_v: S.Part) -> S? {
     None
 }
-fn puts<S: Source>(_v: S.Item) -> S? {
+fn puts<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -5988,10 +5988,10 @@ interface I0 {
     type Out
 }
 interface I1<A, B> {
-    type Item: Display
+    type Part: Display
 }
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Box2<A, B> {
     a: A
@@ -6002,18 +6002,18 @@ extend Box2<u8, i64>: I0 {
 }
 struct Tag {}
 extend Tag: I1<u8, u8> {
-    type Item = u8
+    type Part = u8
 }
 struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put1<T: I0, Z, S: I1<T.Out, Z>>(_t: T, _z: Z, _v: S.Item) -> S? {
+fn put1<T: I0, Z, S: I1<T.Out, Z>>(_t: T, _z: Z, _v: S.Part) -> S? {
     None
 }
-fn puts<S: Source>(_v: S.Item) -> S? {
+fn puts<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -6033,10 +6033,10 @@ interface I0 {
     type Out
 }
 interface I1 {
-    type Item: Display
+    type Part: Display
 }
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Box<T> {
     v: T
@@ -6053,21 +6053,21 @@ struct Box1<A, B> {
     b: B
 }
 extend Box1<u8, Box<u8>>: I1 {
-    type Item = u8
+    type Part = u8
 }
 struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
 fn mk_box1<T: I0, Z>(_t: T, _z: Z) -> Box1<T.Out, Box<Z>>? {
     None
 }
-fn put1<S: I1>(_v: S.Item) -> S? {
+fn put1<S: I1>(_v: S.Part) -> S? {
     None
 }
-fn puts<S: Source>(_v: S.Item) -> S? {
+fn puts<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -6109,7 +6109,7 @@ interface Into<U> {
     type Out
 }
 interface Source {
-    type Item
+    type Part
 }
 struct Box<T> {
     v: T
@@ -6121,12 +6121,12 @@ struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
 fn put_into<U, S: Into<U>>(_u: U, _v: S.Out) -> S? {
     None
 }
-fn puts<S: Source>(_v: S.Item) -> S? {
+fn puts<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -6150,10 +6150,10 @@ interface Inner {
     type Out
 }
 interface Outer {
-    type Item
+    type Part
 }
 interface Source {
-    type Item
+    type Part
 }
 struct InnerBox<A, B> {
     a: A
@@ -6167,21 +6167,21 @@ struct OuterBox<A, B> {
     b: B
 }
 extend<U> OuterBox<i64, U>: Outer {
-    type Item = u8
+    type Part = u8
 }
 struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Source {
-    type Item = u8?
+    type Part = u8?
 }
 fn mk_outer<T: Inner, Z>(_t: T, _z: Z) -> OuterBox<T.Out, Z>? {
     None
 }
-fn put_outer<S: Outer>(_v: S.Item) -> S? {
+fn put_outer<S: Outer>(_v: S.Part) -> S? {
     None
 }
-fn puts<S: Source>(_v: S.Item) -> S? {
+fn puts<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -6202,15 +6202,15 @@ fn main() {
     // Poisoned held argument with a `DefaultAssoc` target reports only the argument error.
     let errored_default_assoc_src = "\
 interface Source {
-    type Item
+    type Part
 }
 struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -6235,12 +6235,12 @@ fn final_held_default_should_preserve_generic_int_params_in_nested_default_assoc
         "nested_generic_param_preserved_for_u8_arg",
         "\
 interface I0 { type Out }
-interface I1 { type Item }
+interface I1 { type Part }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 struct Outer<T> { v: T }
-extend<T: I0> Outer<T>: I1 { type Item = T.Out }
-fn put<S: I1>(_v: S.Item) -> S? { None }
+extend<T: I0> Outer<T>: I1 { type Part = T.Out }
+fn put<S: I1>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let y = 1
@@ -6255,17 +6255,17 @@ fn main() {
             "wrap_generic_outer",
             "\
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 struct Outer<A, B> { a: A; b: B }
-extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+extend<Z> Outer<u8, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let y = 1
@@ -6280,17 +6280,17 @@ fn main() {
             "wrap_exact_outer",
             "\
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<u8, i64>: I1 { type Item = u8 }
+extend Outer<u8, i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let y = 1
@@ -6305,18 +6305,18 @@ fn main() {
             "box_wrap_exact_outer",
             "\
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 struct Box<T> { v: T }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<Box<u8>, i64>: I1 { type Item = u8 }
+extend Outer<Box<u8>, i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<Box<T.Out>, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let y = 1
@@ -6332,20 +6332,20 @@ fn main() {
             "\
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = i64 }
 extend<B> Wrap<u8, B>: I0 { type Out = u8 }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, B> { a: A; b: B }
-extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+extend<Z> Outer<u8, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let g = 1
     let k = 1
@@ -6362,20 +6362,20 @@ fn main() {
             "\
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = i64 }
 extend<B> Wrap<u8, B>: I0 { type Out = u8 }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<u8, i64>: I1 { type Item = u8 }
+extend Outer<u8, i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let g = 1
     let k = 1
@@ -6392,20 +6392,20 @@ fn main() {
             "\
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, B> { a: A; b: B }
-extend<Z> Outer<string, Z>: I1 { type Item = u8 }
+extend<Z> Outer<string, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let g = 1
     let k = 1
@@ -6422,20 +6422,20 @@ fn main() {
             "\
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<string, i64>: I1 { type Item = u8 }
+extend Outer<string, i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let g = 1
     let k = 1
@@ -6451,17 +6451,17 @@ fn main() {
             "exact_no_i64_wrap",
             "\
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<u8, string>: I1 { type Item = u8 }
+extend Outer<u8, string>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0>(_t: T) -> Outer<T.Out, string>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let y = 1
@@ -6475,17 +6475,17 @@ fn main() {
             "exact_iface_arg_i64",
             "\
 interface I0 { type Out }
-interface I1<Arg> { type Item: Display }
-interface Source { type Item: Display }
+interface I1<Arg> { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 struct Tag<T> { v: T }
-extend Tag<u8>: I1<i64> { type Item = u8 }
+extend Tag<u8>: I1<i64> { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_tag<T: I0>(_t: T) -> Tag<T.Out>? { None }
-fn put1<A, S: I1<A>>(_v: S.Item, _a: A) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<A, S: I1<A>>(_v: S.Part, _a: A) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let y = 1
@@ -6500,17 +6500,17 @@ fn main() {
             "same3_i64_xy",
             "\
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Same3<K, A, B> { k: K; a: A; b: B }
 extend<T> Same3<i64, T, T>: I0 { type Out = T }
 struct Outer<A, B> { a: A; b: B }
-extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+extend<Z> Outer<u8, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let x = 1
@@ -6528,17 +6528,17 @@ fn main() {
             "same3_i64_yx",
             "\
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Same3<K, A, B> { k: K; a: A; b: B }
 extend<T> Same3<i64, T, T>: I0 { type Out = T }
 struct Outer<A, B> { a: A; b: B }
-extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+extend<Z> Outer<u8, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let x = 1
@@ -6556,17 +6556,17 @@ fn main() {
             "param_target_and_iface_arg",
             "\
 interface I0<Arg> { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Box2<K, T> { k: K; v: T }
 extend<T> Box2<i64, T>: I0<T> { type Out = T }
 struct Outer<A, B> { a: A; b: B }
-extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+extend<Z> Outer<u8, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<A, T: I0<A>, Z>(_t: T, _a: A, _z: Z) -> Outer<T.Out, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let x = 1
@@ -6585,20 +6585,20 @@ fn main() {
             "\
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend Wrap<i64, i64>: I0 { type Out = string }
 extend<B> Wrap<u8, B>: I0 { type Out = u8 }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<u8, i64>: I1 { type Item = u8 }
+extend Outer<u8, i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let g = 1
     let k = 1
@@ -6615,20 +6615,20 @@ fn main() {
             "\
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend Wrap<i64, i64>: I0 { type Out = string }
 extend<B> Wrap<u8, B>: I0 { type Out = u8 }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<u8, i64>: I1 { type Item = u8 }
+extend Outer<u8, i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let g = 1
     let k = 1
@@ -6646,17 +6646,17 @@ fn main() {
             "exact_conformance_array",
             "\
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<[u8], i64>: I1 { type Item = u8 }
+extend Outer<[u8], i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<[T.Out], Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let y = 1
@@ -6671,17 +6671,17 @@ fn main() {
             "exact_conformance_optional",
             "\
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<u8?, i64>: I1 { type Item = u8 }
+extend Outer<u8?, i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out?, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let y = 1
@@ -6696,19 +6696,19 @@ fn main() {
             "exact_conformance_enum_any",
             "\
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 interface Tag<T> {}
 enum BoxE<T> { One(T) }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<BoxE<any Tag<u8>>, i64>: I1 { type Item = u8 }
+extend Outer<BoxE<any Tag<u8>>, i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<BoxE<any Tag<T.Out>>, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let y = 1
@@ -6744,17 +6744,17 @@ fn final_held_default_should_accept_competing_exact_conformance_and_same_param_c
             "same_u8_xy_order",
             "\
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Same<A, B> { a: A; b: B }
 extend<T> Same<T, T>: I0 { type Out = T }
 struct Outer<A, B> { a: A; b: B }
-extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+extend<Z> Outer<u8, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let x = 1
     let y = 1
@@ -6771,17 +6771,17 @@ fn main() {
             "same_u8_yx_order",
             "\
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Same<A, B> { a: A; b: B }
 extend<T> Same<T, T>: I0 { type Out = T }
 struct Outer<A, B> { a: A; b: B }
-extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+extend<Z> Outer<u8, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let x = 1
     let y = 1
@@ -6798,17 +6798,17 @@ fn main() {
             "same_i64_z_u8",
             "\
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Same<A, B> { a: A; b: B }
 extend<T> Same<T, T>: I0 { type Out = T }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<i64, u8>: I1 { type Item = u8 }
+extend Outer<i64, u8>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let x = 1
     let y = 1
@@ -6822,15 +6822,15 @@ fn main() {
         (
             "competing_exact_z_string",
             "\
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<i64, string>: I1 { type Item = u8 }
-extend Outer<u8, i64>: I1 { type Item = string }
+extend Outer<i64, string>: I1 { type Part = u8 }
+extend Outer<u8, i64>: I1 { type Part = string }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = string }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+extend Hop<i64>: Source { type Part = string }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let x = 1
     let z = None
@@ -6845,15 +6845,15 @@ fn main() {
         (
             "competing_exact_x_u8",
             "\
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<i64, string>: I1 { type Item = string }
-extend Outer<u8, i64>: I1 { type Item = u8 }
+extend Outer<i64, string>: I1 { type Part = string }
+extend Outer<u8, i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+extend Hop<i64>: Source { type Part = u8 }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let x = 1
     let z = 1
@@ -6866,15 +6866,15 @@ fn main() {
         (
             "competing_exact_z_u8_both_int",
             "\
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<i64, u8>: I1 { type Item = u8 }
-extend Outer<u8, i64>: I1 { type Item = string }
+extend Outer<i64, u8>: I1 { type Part = u8 }
+extend Outer<u8, i64>: I1 { type Part = string }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+extend Hop<i64>: Source { type Part = u8 }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let x = 1
     let z = 1
@@ -6887,15 +6887,15 @@ fn main() {
         (
             "default_exact_vs_generic",
             "\
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<i64, u8>: I1 { type Item = string }
-extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+extend Outer<i64, u8>: I1 { type Part = string }
+extend<Z> Outer<u8, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+extend Hop<i64>: Source { type Part = u8 }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let x = 1
     let z = 1
@@ -6910,20 +6910,20 @@ fn main() {
             "\
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, B> { a: A; b: B }
-extend<Z> Outer<string, Z>: I1 { type Item = u8 }
+extend<Z> Outer<string, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let g = 1
     let k1 = 1
@@ -6963,8 +6963,8 @@ fn final_held_default_should_retry_multi_branch_open_argument_controls() {
             "\
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Pair<A, B> { a: A; b: B }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = bool }
@@ -6972,13 +6972,13 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, B> { a: A; c: C; b: B }
-extend Outer<Pair<i64, i64>, bool, i64>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, string>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, i64>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, string>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<A, X, T: IMid>(_p: Pair<A, X>, _c: u8, _t: T) -> Outer<Pair<A, X>, u8, T.Mid>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let a = 1
     let x = 1
@@ -6998,8 +6998,8 @@ fn main() {
             "\
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Pair<A, B> { a: A; b: B }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
@@ -7007,13 +7007,13 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, B> { a: A; c: C; b: B }
-extend Outer<Pair<i64, i64>, bool, i64>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, string>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, i64>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, string>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<A, X, T: IMid>(_p: Pair<A, X>, _c: u8, _t: T) -> Outer<Pair<A, X>, u8, T.Mid>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let a = 1
     let x = 1
@@ -7033,8 +7033,8 @@ fn main() {
             "\
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Pair<A, B> { a: A; b: B }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = bool }
@@ -7042,13 +7042,13 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, D, E> { a: A; c: C; d: D; e: E }
-extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, string, string>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, string, string>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<A, X, T1: IMid, T2: IMid>(_p: Pair<A, X>, _c: u8, _t1: T1, _t2: T2) -> Outer<Pair<A, X>, u8, T1.Mid, T2.Mid>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let a = 1
     let x = 1
@@ -7073,8 +7073,8 @@ fn main() {
             "\
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Pair<A, B> { a: A; b: B }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = bool }
@@ -7082,13 +7082,13 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, D, E> { a: A; c: C; d: D; e: E }
-extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, string, string>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, string, string>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<A, X, T1: IMid, T2: IMid>(_p: Pair<A, X>, _c: u8, _t1: T1, _t2: T2) -> Outer<Pair<A, X>, u8, T1.Mid, T2.Mid>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let a = 1
     let x = 1
@@ -7113,8 +7113,8 @@ fn main() {
             "\
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Pair<A, B> { a: A; b: B }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = bool }
@@ -7122,13 +7122,13 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, D, E> { a: A; c: C; d: D; e: E }
-extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, bool, string>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, bool, string>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<A, X, T1: IMid, T2: IMid>(_p: Pair<A, X>, _c: u8, _t1: T1, _t2: T2) -> Outer<Pair<A, X>, u8, T1.Mid, T2.Mid>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let a = 1
     let x = 1
@@ -7151,8 +7151,8 @@ fn main() {
             "\
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Pair<A, B> { a: A; b: B }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = bool }
@@ -7160,14 +7160,14 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, D, B, C2, E> { a: A; c: C; d: D; b: B; c2: C2; e: E }
-extend Outer<Pair<i64, i64>, bool, bool, Pair<i64, i64>, bool, char>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, bool, Pair<i64, i64>, bool, char>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, bool, Pair<u8, i64>, u8, string>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, bool, Pair<i64, i64>, bool, char>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, bool, Pair<i64, i64>, bool, char>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, bool, Pair<u8, i64>, u8, string>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<A, X, T1: IMid, B, Y, T2: IMid>(_p: Pair<A, X>, _c: u8, _t1: T1, _q: Pair<B, Y>, _c2: u8, _t2: T2) -> Outer<Pair<A, X>, u8, T1.Mid, Pair<B, Y>, u8, T2.Mid>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let a = 1
     let x = 1
@@ -7194,8 +7194,8 @@ fn main() {
             "\
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Pair<A, B> { a: A; b: B }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = bool }
@@ -7203,15 +7203,15 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, D, B, E> { a: A; c: C; d: D; b: B; e: E }
-extend Outer<Pair<i64, i64>, bool, bool, Pair<i64, i64>, char>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, bool, Pair<i64, i64>, char>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, bool, Pair<u8, i64>, char>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, string, Pair<u8, i64>, string>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, bool, Pair<i64, i64>, char>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, bool, Pair<i64, i64>, char>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, bool, Pair<u8, i64>, char>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, string, Pair<u8, i64>, string>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<A, X, T1: IMid, B, Y, T2: IMid>(_p: Pair<A, X>, _c: u8, _t1: T1, _q: Pair<B, Y>, _t2: T2) -> Outer<Pair<A, X>, u8, T1.Mid, Pair<B, Y>, T2.Mid>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let a = 1
     let x = 1
@@ -7276,14 +7276,14 @@ fn final_held_default_should_accept_depth_26_shared_dag_exact_conformances() {
     let q26_u8 = dag_defs("Q", "u8", 26);
 
     let dag_exact_valid_26 = format!(
-        "interface Source {{ type Item: Display }}\n\
+        "interface Source {{ type Part: Display }}\n\
          interface Feed {{ type Out }}\n\
          struct Pair<A, B> {{ a: A; b: B }}\n\
          struct Hop<T> {{ v: T }}\n\
          {p26_i64}\
-         extend P26: Source {{ type Item = u8 }}\n\
+         extend P26: Source {{ type Part = u8 }}\n\
          extend Hop<i64>: Feed {{ type Out = P25 }}\n\
-         fn put<S: Source>(_v: S.Item) -> S? {{ None }}\n\
+         fn put<S: Source>(_v: S.Part) -> S? {{ None }}\n\
          fn feed<F: Feed>(_v: F.Out) -> F? {{ None }}\n\
          fn mk<T>(_x: T) -> Pair<P25, T>? {{ None }}\n\
          fn main() {{\n\
@@ -7297,14 +7297,14 @@ fn final_held_default_should_accept_depth_26_shared_dag_exact_conformances() {
     );
 
     let dag_exact_u8_26 = format!(
-        "interface Source {{ type Item: Display }}\n\
+        "interface Source {{ type Part: Display }}\n\
          interface Feed {{ type Out }}\n\
          struct Pair<A, B> {{ a: A; b: B }}\n\
          struct Hop<T> {{ v: T }}\n\
          {p26_u8}\
-         extend P26: Source {{ type Item = u8 }}\n\
+         extend P26: Source {{ type Part = u8 }}\n\
          extend Hop<i64>: Feed {{ type Out = P25 }}\n\
-         fn put<S: Source>(_v: S.Item) -> S? {{ None }}\n\
+         fn put<S: Source>(_v: S.Part) -> S? {{ None }}\n\
          fn feed<F: Feed>(_v: F.Out) -> F? {{ None }}\n\
          fn mk<T>(_x: T) -> Pair<P25, T>? {{ None }}\n\
          fn main() {{\n\
@@ -7318,15 +7318,15 @@ fn final_held_default_should_accept_depth_26_shared_dag_exact_conformances() {
     );
 
     let dag_exact_competing_26 = format!(
-        "interface Source {{ type Item: Display }}\n\
+        "interface Source {{ type Part: Display }}\n\
          interface Feed {{ type Out }}\n\
          struct Pair<A, B> {{ a: A; b: B }}\n\
          struct Hop<T> {{ v: T }}\n\
          {p26_i64}{q26_u8}\
-         extend P26: Source {{ type Item = string }}\n\
-         extend Q26: Source {{ type Item = u8 }}\n\
+         extend P26: Source {{ type Part = string }}\n\
+         extend Q26: Source {{ type Part = u8 }}\n\
          extend Hop<i64>: Feed {{ type Out = Q25 }}\n\
-         fn put<S: Source>(_v: S.Item) -> S? {{ None }}\n\
+         fn put<S: Source>(_v: S.Part) -> S? {{ None }}\n\
          fn feed<F: Feed>(_v: F.Out) -> F? {{ None }}\n\
          fn mk<T>(_x: T) -> Pair<Q25, T>? {{ None }}\n\
          fn main() {{\n\
@@ -7345,11 +7345,11 @@ fn final_held_default_should_accept_depth_26_shared_dag_exact_conformances() {
             .expect("writing to a string should not fail");
     }
     let dag_exact_open_got_26 = format!(
-        "interface Source {{ type Item: Display }}\n\
+        "interface Source {{ type Part: Display }}\n\
          struct Pair<A, B> {{ a: A; b: B }}\n\
          {p26_i64}\
-         extend P26: Source {{ type Item = u8 }}\n\
-         fn put<S: Source>(_v: S.Item) -> S? {{ None }}\n\
+         extend P26: Source {{ type Part = u8 }}\n\
+         fn put<S: Source>(_v: S.Part) -> S? {{ None }}\n\
          fn dup<T>(x: T) -> Pair<T, T> {{ Pair(a: x, b: x) }}\n\
          fn main() {{\n\
          {dup_chain}\
@@ -7358,15 +7358,15 @@ fn final_held_default_should_accept_depth_26_shared_dag_exact_conformances() {
     );
 
     let dag_exact_right_diff_26 = format!(
-        "interface Source {{ type Item: Display }}\n\
+        "interface Source {{ type Part: Display }}\n\
          interface Feed {{ type Out }}\n\
          struct Pair<A, B> {{ a: A; b: B }}\n\
          struct Hop<T> {{ v: T }}\n\
          {p26_i64}{q26_u8}\
-         extend Pair<P26, P26>: Source {{ type Item = string }}\n\
-         extend Pair<P26, Q26>: Source {{ type Item = u8 }}\n\
+         extend Pair<P26, P26>: Source {{ type Part = string }}\n\
+         extend Pair<P26, Q26>: Source {{ type Part = u8 }}\n\
          extend Hop<i64>: Feed {{ type Out = Q26 }}\n\
-         fn put<S: Source>(_v: S.Item) -> S? {{ None }}\n\
+         fn put<S: Source>(_v: S.Part) -> S? {{ None }}\n\
          fn feed<F: Feed>(_v: F.Out) -> F? {{ None }}\n\
          fn mk<T>(_x: T) -> Pair<P26, T>? {{ None }}\n\
          fn main() {{\n\

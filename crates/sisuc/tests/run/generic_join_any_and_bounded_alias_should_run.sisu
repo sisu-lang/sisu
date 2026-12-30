@@ -49,12 +49,12 @@ enum Choice<T: Eq> {
 type ChoiceAlias<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 
 struct Two<A, B> {
@@ -62,8 +62,8 @@ struct Two<A, B> {
     b: B?
 }
 
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 
 interface J {
     fn j(self) -> i64
@@ -76,7 +76,7 @@ struct C: J {
 }
 
 struct HasInt: Has {
-    type Item = i64
+    type Part = i64
 }
 
 type OptBox<T> = Box<T>?
