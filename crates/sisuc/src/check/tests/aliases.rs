@@ -8719,6 +8719,10 @@ fn non_conforming_associated_type_alias_fields_should_stay_unchanged() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single scaling test checks all normalization shapes on one step counter"
+)]
 fn normalize_declarations_should_scale_near_linearly_across_choices_and_dags() {
     use std::fmt::Write;
 
@@ -8727,6 +8731,51 @@ fn normalize_declarations_should_scale_near_linearly_across_choices_and_dags() {
         let (_, ds) = checked(src);
         assert!(ds.is_empty(), "unexpected diagnostics: {ds:?}");
         conformance::NORMALIZED.get()
+    };
+
+    let shared_tree_src = |n: usize, generic: bool| {
+        let mut src = String::from(
+            "interface Source {\n    type Item\n}\ntype It<T> = T.Item\nstruct Good: Source {\n    type Item = i64\n}\nstruct Pair<A, B> {\n    a: A\n    b: B\n}\n",
+        );
+        for i in 0..n {
+            let _ = writeln!(src, "struct T{i} {{}}");
+        }
+        let mut level = Vec::with_capacity(n);
+        for i in 0..n {
+            let _ = writeln!(src, "type L{i} = Pair<T{i}, It<Good>>");
+            level.push(format!("L{i}"));
+        }
+        let mut next_id = 0usize;
+        while level.len() > 1 {
+            let mut next = Vec::with_capacity(level.len().div_ceil(2));
+            for pair in level.chunks(2) {
+                if let [left, right] = pair {
+                    let name = format!("N{next_id}");
+                    next_id += 1;
+                    let _ = writeln!(src, "type {name} = Pair<{left}, {right}>");
+                    next.push(name);
+                } else {
+                    next.push(pair[0].clone());
+                }
+            }
+            level = next;
+        }
+        let root = &level[0];
+        for i in 0..n {
+            if generic {
+                let _ = writeln!(
+                    src,
+                    "struct W{i}<U>: Source {{\n    type Item = Pair<U, Pair<T{i}, {root}>>\n    u: U\n}}"
+                );
+            } else {
+                let _ = writeln!(
+                    src,
+                    "struct W{i}: Source {{\n    type Item = Pair<T{i}, {root}>\n}}"
+                );
+            }
+        }
+        src.push_str("fn main() {}\n");
+        src
     };
 
     // Base 16 checks 16..256 (~16x the smallest size `n = 1` that runs the loop).
@@ -8775,5 +8824,41 @@ fn normalize_declarations_should_scale_near_linearly_across_choices_and_dags() {
             "struct W: Source {{\n    type Item = D{depth}\n}}\nfn main() {{}}"
         );
         measure(&src)
+    });
+
+    // Base 8 checks 8..128 (~8x..128x the 1-leaf tree; quadratic without shared `Normalizer.memo`).
+    assert_near_linear_for_at("multi-root concrete shared tree: ", 8, |n| {
+        measure(&shared_tree_src(n, false))
+    });
+
+    // Base 8 checks 8..128 (~8x..128x the 1-leaf tree; quadratic without shared `Normalizer.memo`).
+    assert_near_linear_for_at("multi-root generic shared tree: ", 8, |n| {
+        measure(&shared_tree_src(n, true))
+    });
+
+    // Base 8 checks 8..128 (well under `MAX_DEPTH = 256`; quadratic without shared failure cache).
+    assert_near_linear_for_at("multi-root failing shared chain: ", 8, |n| {
+        let mut src = String::from(
+            "interface Source {\n    type Item\n}\ntype It<T> = T.Item\nstruct Bad {}\nstruct Box<T> {\n    v: T\n}\nstruct Pair<A, B> {\n    a: A\n    b: B\n}\n",
+        );
+        for i in 0..n {
+            let _ = writeln!(src, "struct T{i} {{}}");
+        }
+        src.push_str("type C0 = It<Bad>\n");
+        for k in 0..n {
+            let _ = writeln!(src, "type C{} = Box<C{k}>", k + 1);
+        }
+        for i in 0..n {
+            let _ = writeln!(
+                src,
+                "struct W{i}: Source {{\n    type Item = Pair<T{i}, C{n}>\n}}"
+            );
+        }
+        src.push_str("fn main() {}\n");
+        conformance::NORMALIZED.set(0);
+        let (_, ds) = checked(&src);
+        assert_eq!(ds.len(), 1, "expected one E0154 diagnostic, got: {ds:?}");
+        assert_eq!(ds[0].code(), Code::NotConform);
+        conformance::NORMALIZED.get()
     });
 }
