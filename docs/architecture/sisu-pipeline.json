@@ -18,7 +18,7 @@
   "components": [
     { "id": "source", "type": "external", "label": "Source file", "sublabel": "program.sisu", "pos": [40, 200], "size": [130, 60] },
     { "id": "lexer", "type": "backend", "label": "Lexer", "sublabel": "lexer/", "pos": [280, 200], "size": [130, 60] },
-    { "id": "parser", "type": "backend", "label": "Parser", "sublabel": "parser.rs", "pos": [470, 200], "size": [130, 60] },
+    { "id": "parser", "type": "backend", "label": "Parser", "sublabel": "parser.rs, parser/", "pos": [470, 200], "size": [130, 60] },
     { "id": "checker", "type": "backend", "label": "Checker", "sublabel": "check/", "pos": [660, 200], "size": [130, 60] },
     { "id": "mono", "type": "backend", "label": "mono", "sublabel": "mono.rs", "pos": [850, 200], "size": [130, 60] },
     { "id": "mir", "type": "backend", "label": "mir", "sublabel": "mir/", "pos": [1040, 200], "size": [130, 60] },
