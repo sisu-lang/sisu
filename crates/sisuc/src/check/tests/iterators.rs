@@ -583,4 +583,164 @@ fn main() {
     assert_eq!(line_col(int_open, d.span().start()), (3, 14));
     assert!(!d.fixes().is_empty(), "expected 0.. fix: {d:?}");
     assert_eq!(d.fixes()[0].edits()[0].replacement(), "0..");
+
+    let iter_fixes_array = "\
+fn main() {
+    let xs = [1, 2]
+    for x in xs.iter() {
+        let b: u8 = x
+        print(b)
+    }
+}
+";
+    clean(iter_fixes_array);
+
+    let array_fixes_iter = "\
+fn main() {
+    let ys = [1, 2]
+    for y in ys.iter() {
+        print(y)
+    }
+    let b: u8 = ys[0]
+    print(b)
+}
+";
+    clean(array_fixes_iter);
+
+    let open_range_struct = "\
+fn main() {
+    let n = 3
+    for x in Range(start: 0, end: n, inclusive: false, done: false) {
+        print(x)
+    }
+}
+";
+    clean(open_range_struct);
+}
+
+#[test]
+fn for_open_conditional_iter_should_reject_no_copy_when_settled() {
+    let iterable_src = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+struct Wrap<T: NoCopy> {
+    v: T
+}
+
+extend<T> Wrap<T>: Iterable {
+    type Item = i64
+    type Iter = Range<i64>
+    fn iter(self) -> Range<i64> {
+        0..1
+    }
+}
+
+fn main() {
+    let mut w = Wrap(v: None)
+    let mut i = 0
+    while i < 2 {
+        for x in w {
+            print(x)
+        }
+        w = Wrap(v: Some(File(fd: 7)))
+        i += 1
+    }
+}
+";
+    let iterable_ds = diags(iterable_src);
+    assert!(
+        iterable_ds
+            .iter()
+            .any(|d| d.severity() == Severity::Error && d.code() == Code::NotConform),
+        "expected NotConform on conditional Iterable settling to NoCopy: {iterable_ds:?}"
+    );
+
+    let iterator_src = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+struct Wrap<T: NoCopy> {
+    v: T
+}
+
+extend<T> Wrap<T>: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? {
+        None
+    }
+}
+
+fn main() {
+    let mut w = Wrap(v: None)
+    let mut i = 0
+    while i < 2 {
+        for x in move w {
+            print(x)
+        }
+        w = Wrap(v: Some(File(fd: 7)))
+        i += 1
+    }
+}
+";
+    let iterator_ds = diags(iterator_src);
+    assert!(
+        iterator_ds
+            .iter()
+            .any(|d| d.severity() == Severity::Error && d.code() == Code::NotConform),
+        "expected NotConform on conditional Iterator settling to NoCopy: {iterator_ds:?}"
+    );
+}
+
+#[test]
+fn for_open_shared_dag_iterator_should_check_linearly() {
+    use std::fmt::Write as _;
+    let mut src = String::from(
+        "\
+struct File: NoCopy {
+    fd: i64
+}
+
+struct Pair<A, B>: Iterator {
+    type Item = i64
+    a: A
+    b: B
+
+    fn next(mut self) -> i64? {
+        None
+    }
+}
+
+type P0<T> = T
+",
+    );
+    let depth = 22usize;
+    for k in 1..=depth {
+        let _ = writeln!(src, "type P{k}<T> = Pair<P{}<T>, P{}<T>>", k - 1, k - 1);
+    }
+    let _ = write!(
+        src,
+        "\
+fn mk<T>(x: T) -> P{depth}<T> {{
+    panic(\"x\")
+}}
+
+fn main() {{
+    let v = 1
+    let p = mk(v)
+    for x in p {{
+        print(x)
+    }}
+}}
+"
+    );
+    let before = crate::check::enums::TYPE_WALK_STEPS.get();
+    drop(diags(&src));
+    let steps = crate::check::enums::TYPE_WALK_STEPS.get() - before;
+    assert!(
+        steps < 10_000,
+        "open shared-DAG iterator should stay linear, took {steps} TYPE_WALK_STEPS"
+    );
 }

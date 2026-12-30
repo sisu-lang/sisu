@@ -17,12 +17,12 @@ struct Lines: NoCopy, Iterator {
     }
 }
 
-fn open_lines() -> Lines {
-    Lines(items: ["alpha", "beta", "gamma"], idx: 0)
+fn open_lines(seed: string) -> Lines {
+    Lines(items: ["{seed}-alpha", "{seed}-beta", "{seed}-gamma"], idx: 0)
 }
 
-fn first_line() -> string {
-    for s in open_lines() {
+fn first_line(seed: string) -> string {
+    for s in open_lines(seed) {
         return s
     }
     ""
@@ -39,27 +39,28 @@ struct Bag: NoCopy, Iterable {
 }
 
 fn main() {
-    for s in open_lines() {
+    let seed = read_line() ?? "ok"
+    for s in open_lines(seed) {
         print(s)
     }
 
-    let lines = open_lines()
+    let lines = open_lines(seed)
     for s in move lines {
         print(s)
     }
 
-    let early = open_lines()
+    let early = open_lines(seed)
     for s in move early {
         print(s)
         break
     }
 
-    for s in open_lines() {
+    for s in open_lines(seed) {
         print(s)
         break
     }
 
-    print(first_line())
+    print(first_line(seed))
 
     let bag = Bag(count: 3)
     for x in bag {
