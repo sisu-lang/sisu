@@ -847,7 +847,6 @@ pub(super) fn normalize_unify_budgeted(
                 }
             })
             .transpose()?
-            .filter(|&done| done != ty)
     };
     record_stuck_in(loops, stuck);
     Ok(normal)

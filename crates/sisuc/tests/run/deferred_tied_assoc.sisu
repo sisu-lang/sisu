@@ -2,7 +2,7 @@
 // WHEN the compiled program runs
 // THEN it prints each expected value
 interface Has {
-    type Item
+    type Elem
 }
 
 interface HasU<U> {
@@ -37,11 +37,11 @@ extend ADual: HasU<u8> {
 }
 
 struct AStr: Has {
-    type Item = string
+    type Elem = string
 }
 
 struct AIntOpt: Has {
-    type Item = i64?
+    type Elem = i64?
 }
 
 struct C {
@@ -98,7 +98,7 @@ struct Box<U> {
 
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Elem = T
 }
 
 struct TwoOpt<A, B> {
@@ -106,26 +106,26 @@ struct TwoOpt<A, B> {
     b: B?
 }
 
-type TwoItem<T> = TwoOpt<T, T.Item>
+type TwoItem<T> = TwoOpt<T, T.Elem>
 
 fn take_tied<T: HasU<U>, U, V>(_a: T, _u: U, t: Two<V, T.Out>) -> T.Out {
     let _first = t.a
     t.b
 }
 
-fn take_concrete_tied<T: Has, V>(_a: T, t: Two<V, T.Item>) -> Two<V, T.Item> {
+fn take_concrete_tied<T: Has, V>(_a: T, t: Two<V, T.Elem>) -> Two<V, T.Elem> {
     t
 }
 
-fn take_concrete_tied_arr<T: Has, V>(_a: T, ts: [Two<V, T.Item>]) -> Two<V, T.Item> {
+fn take_concrete_tied_arr<T: Has, V>(_a: T, ts: [Two<V, T.Elem>]) -> Two<V, T.Elem> {
     ts[0]
 }
 
-fn get_item_opt<T: Has>(_a: T?) -> T.Item? {
+fn get_item_opt<T: Has>(_a: T?) -> T.Elem? {
     None
 }
 
-fn take_late_item<T: Has, V, W>(_a: T?, t: Two<V, Two<W, T.Item>>?) -> T.Item? {
+fn take_late_item<T: Has, V, W>(_a: T?, t: Two<V, Two<W, T.Elem>>?) -> T.Elem? {
     if let Some(outer) = t {
         let _first = outer.a
         let _second = outer.b.a
