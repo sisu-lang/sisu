@@ -1,0 +1,51 @@
+// GIVEN a generic function bounded by `Iterator<Item = i64>` and an `Iterable` wrapper over `Fib`
+// WHEN the program is built and run
+// THEN it prints the sum from `sum_all` and the first value from `first`
+struct Fib: Iterator {
+    type Item = i64
+    a: i64
+    b: i64
+    left: i64
+
+    fn next(mut self) -> i64? {
+        if self.left == 0 {
+            return None
+        }
+        let value = self.a
+        let next_value = self.a + self.b
+        self.a = self.b
+        self.b = next_value
+        self.left -= 1
+        Some(value)
+    }
+}
+
+struct Bag: Iterable {
+    type Item = i64
+    type Iter = Fib
+    left: i64
+
+    fn iter(self) -> Fib {
+        Fib(a: 1, b: 1, left: self.left)
+    }
+}
+
+fn sum_all<I: Iterator<Item = i64>>(mut it: I) -> i64 {
+    let mut total = 0
+    while let n = it.next() {
+        total += n
+    }
+    total
+}
+
+fn first<S: Iterable>(s: S) -> S.Item? {
+    let mut it = s.iter()
+    it.next()
+}
+
+fn main() {
+    let fib = Fib(a: 1, b: 1, left: 5)
+    print(sum_all(fib))
+    let bag = Bag(left: 4)
+    print(first(bag) ?? -1)
+}

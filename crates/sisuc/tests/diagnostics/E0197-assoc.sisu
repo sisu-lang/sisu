@@ -1,0 +1,7 @@
+// GIVEN an associated type bound that names `Iter.Item` inside `Item = Iter.Item`
+// WHEN checked
+// THEN it reports E0197 at 6:32
+interface Bad {
+    type Item
+    type Iter: Iterator<Item = Iter.Item>
+}

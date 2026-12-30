@@ -12,6 +12,7 @@ mod aliases;
 mod any;
 mod any_edges;
 mod arrays;
+mod assoc_bindings;
 mod attributes;
 mod bitwise;
 mod chars;
