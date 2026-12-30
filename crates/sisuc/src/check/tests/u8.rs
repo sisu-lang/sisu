@@ -4,85 +4,6 @@ use std::fmt::Write as _;
 
 use super::*;
 
-#[test]
-fn u8_literal_from_each_source_should_type_as_u8() {
-    contains("fn main() { let x: u8 = 200 }", &["200u8"]);
-    contains(
-        "fn f(b: u8) -> u8 { b }\nfn main() { print(f(7)) }",
-        &["(call f 7u8)"],
-    );
-    contains("fn g() -> u8 { 3 }\nfn main() {}", &["3u8"]);
-    contains(
-        "struct P {\n    b: u8\n}\nfn main() { let p = P(b: 1) }",
-        &["(struct P 1u8)"],
-    );
-    contains(
-        "fn main() {\n    let mut y: u8 = 0\n    y = 5\n}",
-        &["(= y#0 5u8)"],
-    );
-}
-
-#[test]
-fn expected_flows_into_arithmetic() {
-    contains("fn main() { let x: u8 = 1 + 2 }", &["(+ 1u8 2u8)"]);
-}
-
-#[test]
-fn literal_typed_by_sibling() {
-    contains(
-        "fn f(b: u8, m: u8?, c: bool) {\n    print(b + 1)\n    print(1 + b)\n    print(b != 0)\n    print(0 < b < 10)\n    print(m == 5)\n    print(1 + 2 + b)\n    print(if c { 1 } else { b })\n}\nfn main() {}",
-        &[
-            "(+ b#0 1u8)",
-            "(+ 1u8 b#0)",
-            "(!= b#0 0u8)",
-            "(< 0u8 b#0 < 10u8)",
-            "(== m#1 (wrap 5u8))",
-            "(+ (+ 1u8 2u8) b#0)",
-            "(block 1u8)",
-        ],
-    );
-}
-
-#[test]
-fn optional_literal() {
-    contains("fn main() { let m: u8? = 1 }", &["(wrap 1u8)"]);
-}
-
-#[test]
-fn branch_order() {
-    contains(
-        "fn f(c: bool, m: u8?) {\n    let a = if c { 1 } else { None }\n    let b = if c { None } else { 1 }\n    print(5 == m)\n}\nfn main() {}",
-        &[
-            "(let a#2 (if c#0 (block (wrap 1)) (block None)))",
-            "(let b#3 (if c#0 (block None) (block (wrap 1))))",
-            "(== (wrap 5u8) m#1)",
-        ],
-    );
-}
-
-#[test]
-fn u8_compound_assign_should_type_its_literal() {
-    contains(
-        "fn main() {\n    let mut c: u8 = 0\n    c += 250\n}",
-        &["(= c#0 (+ c#0 250u8))"],
-    );
-    contains(
-        "struct P {\n    b: u8\n}\nfn main() {\n    let mut p = P(b: 0)\n    p.b += 250\n}",
-        &["(= (. p#0 b) (+ (. p#0 b) 250u8))"],
-    );
-}
-
-#[test]
-fn conversions() {
-    contains(
-        "fn f(b: u8, n: i64) -> i64 { i64(b) + i64(u8(n) ?? 0) }\nfn main() {}",
-        &[
-            "(i64 b#0)",
-            "(i64 (if-some #2 (u8? n#1) (block #2) (block 0u8)))",
-        ],
-    );
-}
-
 /// A conversion that can fail is an optional of its target; one that cannot is the target.
 #[test]
 fn conversion_types() {
@@ -135,12 +56,6 @@ fn a_conversion_as_its_payload_should_get_help_and_no_fix() {
     }
 }
 
-/// Under SE-0213, a direct literal argument gives the plain target type.
-#[test]
-fn literal_argument_should_give_plain_type() {
-    clean("fn main() {\n    let b = u8(65)\n    let c: u8 = b\n    print(c)\n}");
-}
-
 /// Optional and narrowing mismatches report E0032 without attaching an autofix.
 #[test]
 fn optional_and_narrowing_mismatches_should_not_attach_an_autofix() {
@@ -169,69 +84,6 @@ fn optional_and_narrowing_mismatches_should_not_attach_an_autofix() {
     let src = "fn f(o: u8?, n: i64) {\n    print(o ?? n)\n}\nfn main() {}";
     let d = diagnostic(src, Code::Mismatch, (2, 13, "??"), &[(2, 11), (2, 16)]);
     assert_eq!(fixes(src, &d), []);
-}
-
-#[test]
-fn literal_does_not_fit() {
-    codes(
-        "fn main() { let x: u8 = 300 }",
-        &[(Code::IntegerDoesNotFit, (1, 25))],
-    );
-    codes(
-        "fn f(b: u8) { print(b + 300) }\nfn main() {}",
-        &[(Code::IntegerDoesNotFit, (1, 25))],
-    );
-}
-
-#[test]
-fn hex_literal_follows_the_u8_rules() {
-    contains("fn main() { let b: u8 = 0xFF }", &["255u8"]);
-    // The error quotes the literal as written.
-    codes(
-        "fn main() { let b: u8 = 0x100 }",
-        &[(Code::IntegerDoesNotFit, (1, 25))],
-    );
-}
-
-#[test]
-fn u8_cannot_be_negative() {
-    codes(
-        "fn main() { let x: u8 = -1 }",
-        &[(Code::NegatedU8, (1, 25))],
-    );
-    // One diagnostic: the literal's size is not reported as well.
-    codes(
-        "fn main() { let x: u8 = -300 }",
-        &[(Code::NegatedU8, (1, 25))],
-    );
-    // The smallest `i64` is one literal that is negative, not a `u8` that does not fit.
-    codes(
-        "fn main() { let x: u8 = -9223372036854775808 }",
-        &[(Code::NegatedU8, (1, 25))],
-    );
-    // Parenthesized, it is reported at the whole expression, the `(`, not at the literal.
-    codes(
-        "fn main() { let x: u8 = (-9223372036854775808) }",
-        &[(Code::NegatedU8, (1, 25))],
-    );
-    codes(
-        "fn f(b: u8) { print(-b) }\nfn main() {}",
-        &[(Code::NegatedU8, (1, 21))],
-    );
-}
-
-#[test]
-fn integer_operands_of_two_types_should_report_at_the_operator() {
-    let src = "fn f(b: u8, x: i64) {\n    print(b + x)\n    print(x + b)\n    print(b == x)\n    print(b < x)\n}\nfn main() {}";
-    codes(
-        src,
-        &[
-            (Code::Mismatch, (2, 13)),
-            (Code::Mismatch, (3, 13)),
-            (Code::Mismatch, (4, 13)),
-            (Code::Mismatch, (5, 13)),
-        ],
-    );
 }
 
 /// Each row covers a mismatch site: argument, return value, field, annotated binding, branch,
@@ -327,73 +179,6 @@ fn same_type_conversion_should_report_e0054() {
         fix_removes_its_code(&src, d);
     }
     clean("fn main() { print(i64(5)) }\n");
-}
-
-#[test]
-fn conversion_argument_type() {
-    codes(
-        "fn main() { print(u8(true)) }",
-        &[(Code::Mismatch, (1, 22))],
-    );
-}
-
-#[test]
-fn conversion_arity() {
-    codes(
-        "fn main() { print(u8(1, 2)) }",
-        &[(Code::ArgumentCount, (1, 19))],
-    );
-}
-
-#[test]
-fn built_in_names_should_reject_redeclaration() {
-    for (src, col) in [
-        ("fn u8() {}", 4),
-        ("fn i64() {}", 4),
-        ("fn bool() {}", 4),
-        ("struct u8 {}", 8),
-    ] {
-        codes(
-            &format!("{src}\nfn main() {{}}"),
-            &[(Code::BuiltInName, (1, col))],
-        );
-    }
-}
-
-#[test]
-fn print_takes_u8() {
-    clean("fn f(b: u8) { print(b) }\nfn main() {}");
-}
-
-/// An operand that holds only an integer literal takes the `u8` of the other, whether it is a
-/// block, a call, an `if` or a `dbg`, and on either side of `+`, `<` and `==`. Before, such an
-/// operand counted as concrete, was checked first as an `i64`, and was reported against the `u8`
-/// (#289).
-#[test]
-fn an_operand_that_holds_a_literal_should_take_the_type_of_the_other_operand() {
-    with_prelude();
-    let decls = "fn id<T>(x: T) -> T { x }\n";
-    for statement in [
-        "let _a = { 1 } + x",
-        "let _a = x + { 1 }",
-        "let _a = id(1) + x",
-        "let _a = x + id(1)",
-        "let _a = (if c { 1 } else { 2 }) + x",
-        "let _a = x + (if c { 1 } else { 2 })",
-        "let _a = { 1 } < x",
-        "let _a = x < { 1 }",
-        "let _a = { 1 } == x",
-        "let _a = x == { 1 }",
-        "let _a = id(1) == x",
-        "let _a = dbg({ 1 }) == x",
-        "let _a = ({ ({ 1 }) }) + x",
-        "let _a = (match c {\n        true => 1\n        false => 2\n    }) + x",
-    ] {
-        let src = format!(
-            "{decls}fn main() {{\n    let c = true\n    let x: u8 = 3\n    {statement}\n}}"
-        );
-        clean_row(statement, &src);
-    }
 }
 
 /// A string join under an expected `u8` is checked once: its operands are members, and no

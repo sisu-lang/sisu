@@ -148,6 +148,12 @@ The end-to-end cases are files. The `cases` test binary runs one test per
 | `run-fail/` | panic with exit code 101, the same in a plain and an `-O2` build | `<name>.out`: stdout; `<name>.err`: stderr |
 | `diagnostics/` | report diagnostics under `sisu check` (`sisu build --emit mir` for a code that only `mono` reports, such as E0163, because `check` does not run `mono`), exiting 1 if one is an error and 0 if all are warnings; a case named `<CODE>.sisu` or `<CODE>-<case>.sisu` reports that code | `<name>.err`: the diagnostics; `<name>.json`: the same under `--format json` |
 
+Black-box checker unit tests also live in sharded `.check` fixture files under
+`crates/sisuc/src/check/tests/cases/`. The unit-test runner in
+`crates/sisuc/src/check/tests/cases.rs` runs one test per shard in process, so
+all shards stay in `cargo test --lib` and pass 1 of `make mutation-test`.
+Editing a `.check` file needs no Rust recompile.
+
 Each `run/` case also has a memory test, `memory::<name>.sisu`, which writes no file.
 On Linux, it runs three ASan builds (plain, `-O2` and `--rc-checks`) and an `-O2` build on the System allocator.
 Then it runs that `-O2` build once under Valgrind.

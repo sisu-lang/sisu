@@ -1,0 +1,4825 @@
+=== case coalesce_lhs_guided_generic_late_join_should_reject_incompatible_arguments [1: first with Some array of plain val and Some opt_dbl array re] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _x: [i64?]? = first(Some([s.val(), 1]), Some([s.opt_dbl()])) ?? None
+}
+
+=== expect codes ===
+E0032 145:35
+E0032 145:44
+=== case coalesce_lhs_guided_generic_late_join_should_reject_incompatible_arguments [2: first with Some if of plain val and Some opt_dbl reports E00] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _x: i64?? = first(Some(if c { s.val() } else { 1 }), Some(s.opt_dbl())) ?? None
+}
+
+=== expect codes ===
+E0032 145:39
+E0032 145:56
+=== case coalesce_lhs_guided_generic_late_join_should_reject_incompatible_arguments [3: first with Some array of open-assoc plain mk and opt_dbl rep] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface Assoc {
+    type Item
+    fn item(self) -> Self.Item
+}
+struct AI {}
+extend AI: Assoc {
+    type Item = i64
+    fn item(self) -> i64 { 42 }
+}
+fn mk<T: Assoc>(a: T, _k: i64) -> T.Item { a.item() }
+fn mk_opt<T: Assoc>(a: T, _k: i64) -> T.Item? { Some(a.item()) }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _xs: [i64??] = first(Some([mk(AI(), 0), s.val()]), Some([s.opt_dbl()])) ?? []
+}
+
+=== expect codes ===
+E0032 156:36
+E0032 156:49
+=== case coalesce_lhs_guided_generic_late_join_should_reject_incompatible_arguments [4: closed late-join param reports E0032 while sibling return pa] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+fn second_of<T, U>(a: T, b: T, c: U) -> U { c }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let oi_dbl: i64?? = Some(Some(5))
+    let _ = [second_of(Some([s.val(), 1]), Some([s.opt_nest(), oi_dbl]), 1), u]
+}
+
+=== expect codes ===
+E0032 147:30
+E0032 147:39
+=== case inner_generic_late_join_controls_should_stay_unchanged [0: late-wrapped take_opt argument stays closed in array join, u] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _ = [take_opt([s.val(), 1]), Some([Some(2)])][0]
+}
+
+=== expect codes ===
+E0032 188:13
+=== case inner_generic_late_join_controls_should_stay_unchanged [1: late-wrapped take_opt array-fill argument stays closed in ar] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _ = [take_opt([if c { s.val() } else { 1 }; 2]), Some([Some(2)])][0]
+}
+
+=== expect codes ===
+E0032 188:13
+=== case inner_generic_late_join_controls_should_stay_unchanged [2: bounded id_bad over Some array keeps E0154, unchanged] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _ = [id_bad(Some([s.val(), 1])), Some([Some(2)])]
+}
+
+=== expect codes ===
+E0154 188:21
+=== case inner_generic_late_join_controls_should_stay_unchanged [3: needs-target late join stays closed in outer array join, unc] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _ = [first(Some([take_i64(s.val()), 1]), Some([opt_none(s.val())])), Some([Some(Some(2))])][0] ?? []
+}
+
+=== expect codes ===
+E0032 188:13
+=== case inner_generic_late_join_controls_should_stay_unchanged [4: callee with missing return type reports E0001 and settles la] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+fn bad_ret<T>(_x: T) -> Missing {}
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _ = [bad_ret(Some([s.val(), 1])), 1]
+}
+
+=== expect codes ===
+E0030 181:25
+=== case multi_argument_late_nested_join_should_reject_invalid_arguments [0: two_opt_b string first argument rejects mismatched int in se] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+interface StrValA {
+    fn sval(self) -> string
+}
+interface StrValB {
+    fn sval(self) -> i64
+}
+extend S: StrValA {
+    fn sval(self) -> string { "a" }
+}
+extend S: StrValB {
+    fn sval(self) -> i64 { 2 }
+}
+interface FValA {
+    fn fval(self) -> f64
+}
+interface FValB {
+    fn fval(self) -> string
+}
+extend S: FValA {
+    fn fval(self) -> f64 { 1.5 }
+}
+extend S: FValB {
+    fn fval(self) -> string { "a" }
+}
+fn take_str(x: string) -> string { x }
+fn second<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T?) -> T? { x }
+fn two_opt_a<T>(a: T?, _b: T?) -> T? { a }
+fn two_opt_b<T>(_a: T?, b: T?) -> T? { b }
+fn two_arr_b<T>(_a: [T], b: [T]) -> [T] { b }
+fn three_arr_c<T>(_a: [T], _b: [T], c: [T]) -> [T] { c }
+fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> { Pair(x: a, y: c) }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _r: string = [two_opt_b(Some(if c { s.sval() } else { "x" }), Some(if c { take_str(s.sval()) } else { 42 })), None][0] ?? ""
+}
+
+=== expect codes ===
+E0032 220:76
+=== case multi_argument_late_nested_join_should_reject_invalid_arguments [1: two_opt_b i64 first argument rejects mismatched string in se] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+interface StrValA {
+    fn sval(self) -> string
+}
+interface StrValB {
+    fn sval(self) -> i64
+}
+extend S: StrValA {
+    fn sval(self) -> string { "a" }
+}
+extend S: StrValB {
+    fn sval(self) -> i64 { 2 }
+}
+interface FValA {
+    fn fval(self) -> f64
+}
+interface FValB {
+    fn fval(self) -> string
+}
+extend S: FValA {
+    fn fval(self) -> f64 { 1.5 }
+}
+extend S: FValB {
+    fn fval(self) -> string { "a" }
+}
+fn take_str(x: string) -> string { x }
+fn second<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T?) -> T? { x }
+fn two_opt_a<T>(a: T?, _b: T?) -> T? { a }
+fn two_opt_b<T>(_a: T?, b: T?) -> T? { b }
+fn two_arr_b<T>(_a: [T], b: [T]) -> [T] { b }
+fn three_arr_c<T>(_a: [T], _b: [T], c: [T]) -> [T] { c }
+fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> { Pair(x: a, y: c) }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _r: i64 = [two_opt_b(Some(if c { s.val() } else { 1 }), Some(if c { take_i64(s.val()) } else { "hello" })), None][0] ?? 0
+}
+
+=== expect codes ===
+E0032 220:70
+=== case multi_argument_late_nested_join_should_reject_invalid_arguments [2: two_opt_b rejects optional second argument after non-optiona] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+interface StrValA {
+    fn sval(self) -> string
+}
+interface StrValB {
+    fn sval(self) -> i64
+}
+extend S: StrValA {
+    fn sval(self) -> string { "a" }
+}
+extend S: StrValB {
+    fn sval(self) -> i64 { 2 }
+}
+interface FValA {
+    fn fval(self) -> f64
+}
+interface FValB {
+    fn fval(self) -> string
+}
+extend S: FValA {
+    fn fval(self) -> f64 { 1.5 }
+}
+extend S: FValB {
+    fn fval(self) -> string { "a" }
+}
+fn take_str(x: string) -> string { x }
+fn second<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T?) -> T? { x }
+fn two_opt_a<T>(a: T?, _b: T?) -> T? { a }
+fn two_opt_b<T>(_a: T?, b: T?) -> T? { b }
+fn two_arr_b<T>(_a: [T], b: [T]) -> [T] { b }
+fn three_arr_c<T>(_a: [T], _b: [T], c: [T]) -> [T] { c }
+fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> { Pair(x: a, y: c) }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _r: i64 = [two_opt_b(Some(if c { s.val() } else { 1 }), Some(if c { s.val() } else { Some(2) })), None][0] ?? 0
+}
+
+=== expect codes ===
+E0032 220:94
+=== case multi_argument_late_nested_join_should_reject_invalid_arguments [3: two_opt_a rejects valueless if branch beside typed branch wi] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+interface StrValA {
+    fn sval(self) -> string
+}
+interface StrValB {
+    fn sval(self) -> i64
+}
+extend S: StrValA {
+    fn sval(self) -> string { "a" }
+}
+extend S: StrValB {
+    fn sval(self) -> i64 { 2 }
+}
+interface FValA {
+    fn fval(self) -> f64
+}
+interface FValB {
+    fn fval(self) -> string
+}
+extend S: FValA {
+    fn fval(self) -> f64 { 1.5 }
+}
+extend S: FValB {
+    fn fval(self) -> string { "a" }
+}
+fn take_str(x: string) -> string { x }
+fn second<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T?) -> T? { x }
+fn two_opt_a<T>(a: T?, _b: T?) -> T? { a }
+fn two_opt_b<T>(_a: T?, b: T?) -> T? { b }
+fn two_arr_b<T>(_a: [T], b: [T]) -> [T] { b }
+fn three_arr_c<T>(_a: [T], _b: [T], c: [T]) -> [T] { c }
+fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> { Pair(x: a, y: c) }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let _r: i64 = [two_opt_a(Some(if c { s.val() } else { 1 }), Some(if c { if d { 1 } } else { take_i64(s.val()) })), None][0] ?? 0
+}
+
+=== expect codes ===
+E0032 221:70
+=== case multi_argument_late_nested_join_should_reject_invalid_arguments [4: two_opt_a rejects valueless if branch beside unit branch wit] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+interface StrValA {
+    fn sval(self) -> string
+}
+interface StrValB {
+    fn sval(self) -> i64
+}
+extend S: StrValA {
+    fn sval(self) -> string { "a" }
+}
+extend S: StrValB {
+    fn sval(self) -> i64 { 2 }
+}
+interface FValA {
+    fn fval(self) -> f64
+}
+interface FValB {
+    fn fval(self) -> string
+}
+extend S: FValA {
+    fn fval(self) -> f64 { 1.5 }
+}
+extend S: FValB {
+    fn fval(self) -> string { "a" }
+}
+fn take_str(x: string) -> string { x }
+fn second<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T?) -> T? { x }
+fn two_opt_a<T>(a: T?, _b: T?) -> T? { a }
+fn two_opt_b<T>(_a: T?, b: T?) -> T? { b }
+fn two_arr_b<T>(_a: [T], b: [T]) -> [T] { b }
+fn three_arr_c<T>(_a: [T], _b: [T], c: [T]) -> [T] { c }
+fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> { Pair(x: a, y: c) }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let _r: i64 = [two_opt_a(Some(if c { s.val() } else { 1 }), Some(if c { if d { 1 } } else { noop_arg(s.val()) })), None][0] ?? 0
+}
+
+=== expect codes ===
+E0043 221:70
+=== case multi_argument_late_nested_join_should_reject_invalid_arguments [5: two_arr_b rejects mismatched bool in second array argument] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+interface StrValA {
+    fn sval(self) -> string
+}
+interface StrValB {
+    fn sval(self) -> i64
+}
+extend S: StrValA {
+    fn sval(self) -> string { "a" }
+}
+extend S: StrValB {
+    fn sval(self) -> i64 { 2 }
+}
+interface FValA {
+    fn fval(self) -> f64
+}
+interface FValB {
+    fn fval(self) -> string
+}
+extend S: FValA {
+    fn fval(self) -> f64 { 1.5 }
+}
+extend S: FValB {
+    fn fval(self) -> string { "a" }
+}
+fn take_str(x: string) -> string { x }
+fn second<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T?) -> T? { x }
+fn two_opt_a<T>(a: T?, _b: T?) -> T? { a }
+fn two_opt_b<T>(_a: T?, b: T?) -> T? { b }
+fn two_arr_b<T>(_a: [T], b: [T]) -> [T] { b }
+fn three_arr_c<T>(_a: [T], _b: [T], c: [T]) -> [T] { c }
+fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> { Pair(x: a, y: c) }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _ = [two_arr_b([s.val(), 1], [take_i64(s.val()), true]), [2]][0]
+}
+
+=== expect codes ===
+E0032 220:38
+=== case multi_argument_late_nested_join_should_reject_invalid_arguments [6: two_arr_b rejects optional element in second argument after] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+interface StrValA {
+    fn sval(self) -> string
+}
+interface StrValB {
+    fn sval(self) -> i64
+}
+extend S: StrValA {
+    fn sval(self) -> string { "a" }
+}
+extend S: StrValB {
+    fn sval(self) -> i64 { 2 }
+}
+interface FValA {
+    fn fval(self) -> f64
+}
+interface FValB {
+    fn fval(self) -> string
+}
+extend S: FValA {
+    fn fval(self) -> f64 { 1.5 }
+}
+extend S: FValB {
+    fn fval(self) -> string { "a" }
+}
+fn take_str(x: string) -> string { x }
+fn second<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T?) -> T? { x }
+fn two_opt_a<T>(a: T?, _b: T?) -> T? { a }
+fn two_opt_b<T>(_a: T?, b: T?) -> T? { b }
+fn two_arr_b<T>(_a: [T], b: [T]) -> [T] { b }
+fn three_arr_c<T>(_a: [T], _b: [T], c: [T]) -> [T] { c }
+fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> { Pair(x: a, y: c) }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _ = [two_arr_b([s.val(), 1], [s.val(), Some(2)])][0]
+}
+
+=== expect codes ===
+E0032 220:48
+=== case bare_optional_late_nested_join_should_reject_mismatch_and_double_wrap [0: two_dbl_opt_a rejects mismatched string second argument afte] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+interface StrValA {
+    fn sval(self) -> string
+}
+interface StrValB {
+    fn sval(self) -> i64
+}
+extend S: StrValA {
+    fn sval(self) -> string { "a" }
+}
+extend S: StrValB {
+    fn sval(self) -> i64 { 2 }
+}
+interface FValA {
+    fn fval(self) -> f64
+}
+interface FValB {
+    fn fval(self) -> string
+}
+extend S: FValA {
+    fn fval(self) -> f64 { 1.5 }
+}
+extend S: FValB {
+    fn fval(self) -> string { "a" }
+}
+fn take_str(x: string) -> string { x }
+fn second<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T?) -> T? { x }
+fn two_opt_a<T>(a: T?, _b: T?) -> T? { a }
+fn two_opt_b<T>(_a: T?, b: T?) -> T? { b }
+fn two_arr_b<T>(_a: [T], b: [T]) -> [T] { b }
+fn three_arr_c<T>(_a: [T], _b: [T], c: [T]) -> [T] { c }
+fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> { Pair(x: a, y: c) }
+fn two_dbl_opt_a<T>(a: T??, _b: T??) -> T?? { a }
+fn two_dbl_opt_b<T>(_a: T??, b: T??) -> T?? { b }
+fn dbl_and_plain<T>(a: T??, _b: [T]) -> T?? { a }
+fn two_tri_opt_a<T>(a: T???, _b: T???) -> T??? { a }
+fn dbl_opt_id<T>(a: T??) -> T?? { a }
+fn dbl_opt_box<T>(a: T??) -> Boxed<T??> { Boxed(v: a) }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _r: string?? = [two_dbl_opt_a(Some(if c { take_i64(s.val()) } else { 1 }), Some(if c { take_str(s.sval()) } else { Some("z" + "w") }))][0]
+}
+
+=== expect codes ===
+E0032 226:96
+E0032 226:129
+=== case bare_optional_late_nested_join_should_reject_mismatch_and_double_wrap [1: dbl_and_plain rejects mismatched string array after i64 doub] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+interface StrValA {
+    fn sval(self) -> string
+}
+interface StrValB {
+    fn sval(self) -> i64
+}
+extend S: StrValA {
+    fn sval(self) -> string { "a" }
+}
+extend S: StrValB {
+    fn sval(self) -> i64 { 2 }
+}
+interface FValA {
+    fn fval(self) -> f64
+}
+interface FValB {
+    fn fval(self) -> string
+}
+extend S: FValA {
+    fn fval(self) -> f64 { 1.5 }
+}
+extend S: FValB {
+    fn fval(self) -> string { "a" }
+}
+fn take_str(x: string) -> string { x }
+fn second<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T?) -> T? { x }
+fn two_opt_a<T>(a: T?, _b: T?) -> T? { a }
+fn two_opt_b<T>(_a: T?, b: T?) -> T? { b }
+fn two_arr_b<T>(_a: [T], b: [T]) -> [T] { b }
+fn three_arr_c<T>(_a: [T], _b: [T], c: [T]) -> [T] { c }
+fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> { Pair(x: a, y: c) }
+fn two_dbl_opt_a<T>(a: T??, _b: T??) -> T?? { a }
+fn two_dbl_opt_b<T>(_a: T??, b: T??) -> T?? { b }
+fn dbl_and_plain<T>(a: T??, _b: [T]) -> T?? { a }
+fn two_tri_opt_a<T>(a: T???, _b: T???) -> T??? { a }
+fn dbl_opt_id<T>(a: T??) -> T?? { a }
+fn dbl_opt_box<T>(a: T??) -> Boxed<T??> { Boxed(v: a) }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _r: string?? = [dbl_and_plain(Some(if c { take_i64(s.val()) } else { 1 }), [take_str(s.sval()), "x" + "y"])][0]
+}
+
+=== expect codes ===
+E0032 226:85
+E0032 226:105
+=== case bare_optional_late_nested_join_should_reject_mismatch_and_double_wrap [2: two_tri_opt_a rejects two-layer lift from single optional to] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+interface StrValA {
+    fn sval(self) -> string
+}
+interface StrValB {
+    fn sval(self) -> i64
+}
+extend S: StrValA {
+    fn sval(self) -> string { "a" }
+}
+extend S: StrValB {
+    fn sval(self) -> i64 { 2 }
+}
+interface FValA {
+    fn fval(self) -> f64
+}
+interface FValB {
+    fn fval(self) -> string
+}
+extend S: FValA {
+    fn fval(self) -> f64 { 1.5 }
+}
+extend S: FValB {
+    fn fval(self) -> string { "a" }
+}
+fn take_str(x: string) -> string { x }
+fn second<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T?) -> T? { x }
+fn two_opt_a<T>(a: T?, _b: T?) -> T? { a }
+fn two_opt_b<T>(_a: T?, b: T?) -> T? { b }
+fn two_arr_b<T>(_a: [T], b: [T]) -> [T] { b }
+fn three_arr_c<T>(_a: [T], _b: [T], c: [T]) -> [T] { c }
+fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> { Pair(x: a, y: c) }
+fn two_dbl_opt_a<T>(a: T??, _b: T??) -> T?? { a }
+fn two_dbl_opt_b<T>(_a: T??, b: T??) -> T?? { b }
+fn dbl_and_plain<T>(a: T??, _b: [T]) -> T?? { a }
+fn two_tri_opt_a<T>(a: T???, _b: T???) -> T??? { a }
+fn dbl_opt_id<T>(a: T??) -> T?? { a }
+fn dbl_opt_box<T>(a: T??) -> Boxed<T??> { Boxed(v: a) }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _r: i64??? = [two_tri_opt_a(Some(if c { take_i64(s.val()) } else { 1 }), Some(if c { Some(Some(take_i64(s.val()))) } else { Some(Some(2)) }))][0]
+}
+
+=== expect codes ===
+E0032 226:37
+=== case bare_optional_late_nested_join_should_reject_mismatch_and_double_wrap [3: two_dbl_opt_a rejects two-layer lift from plain dbg-if to do] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+interface StrValA {
+    fn sval(self) -> string
+}
+interface StrValB {
+    fn sval(self) -> i64
+}
+extend S: StrValA {
+    fn sval(self) -> string { "a" }
+}
+extend S: StrValB {
+    fn sval(self) -> i64 { 2 }
+}
+interface FValA {
+    fn fval(self) -> f64
+}
+interface FValB {
+    fn fval(self) -> string
+}
+extend S: FValA {
+    fn fval(self) -> f64 { 1.5 }
+}
+extend S: FValB {
+    fn fval(self) -> string { "a" }
+}
+fn take_str(x: string) -> string { x }
+fn second<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T?) -> T? { x }
+fn two_opt_a<T>(a: T?, _b: T?) -> T? { a }
+fn two_opt_b<T>(_a: T?, b: T?) -> T? { b }
+fn two_arr_b<T>(_a: [T], b: [T]) -> [T] { b }
+fn three_arr_c<T>(_a: [T], _b: [T], c: [T]) -> [T] { c }
+fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> { Pair(x: a, y: c) }
+fn two_dbl_opt_a<T>(a: T??, _b: T??) -> T?? { a }
+fn two_dbl_opt_b<T>(_a: T??, b: T??) -> T?? { b }
+fn dbl_and_plain<T>(a: T??, _b: [T]) -> T?? { a }
+fn two_tri_opt_a<T>(a: T???, _b: T???) -> T??? { a }
+fn dbl_opt_id<T>(a: T??) -> T?? { a }
+fn dbl_opt_box<T>(a: T??) -> Boxed<T??> { Boxed(v: a) }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _r: i64?? = [two_dbl_opt_a(dbg(if c { take_i64(s.val()) } else { 1 }), Some(if c { take_i64(s.val()) } else { Some(2) }))][0]
+}
+
+=== expect codes ===
+E0032 226:36
+=== case bare_optional_late_nested_join_should_reject_mismatch_and_double_wrap [4: dbl_opt_id closed by target rejects four-layer optional sibl] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+interface StrValA {
+    fn sval(self) -> string
+}
+interface StrValB {
+    fn sval(self) -> i64
+}
+extend S: StrValA {
+    fn sval(self) -> string { "a" }
+}
+extend S: StrValB {
+    fn sval(self) -> i64 { 2 }
+}
+interface FValA {
+    fn fval(self) -> f64
+}
+interface FValB {
+    fn fval(self) -> string
+}
+extend S: FValA {
+    fn fval(self) -> f64 { 1.5 }
+}
+extend S: FValB {
+    fn fval(self) -> string { "a" }
+}
+fn take_str(x: string) -> string { x }
+fn second<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T?) -> T? { x }
+fn two_opt_a<T>(a: T?, _b: T?) -> T? { a }
+fn two_opt_b<T>(_a: T?, b: T?) -> T? { b }
+fn two_arr_b<T>(_a: [T], b: [T]) -> [T] { b }
+fn three_arr_c<T>(_a: [T], _b: [T], c: [T]) -> [T] { c }
+fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> { Pair(x: a, y: c) }
+fn two_dbl_opt_a<T>(a: T??, _b: T??) -> T?? { a }
+fn two_dbl_opt_b<T>(_a: T??, b: T??) -> T?? { b }
+fn dbl_and_plain<T>(a: T??, _b: [T]) -> T?? { a }
+fn two_tri_opt_a<T>(a: T???, _b: T???) -> T??? { a }
+fn dbl_opt_id<T>(a: T??) -> T?? { a }
+fn dbl_opt_box<T>(a: T??) -> Boxed<T??> { Boxed(v: a) }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _r = [dbl_opt_id(Some(if c { take_i64(s.val()) } else { 1 })), Some(Some(Some(Some(2))))][0]
+}
+
+=== expect codes ===
+E0032 226:14
+=== case bare_optional_late_nested_join_should_reject_mismatch_and_double_wrap [5: dbl_opt_box closed by target rejects reopening in outer arra] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+interface StrValA {
+    fn sval(self) -> string
+}
+interface StrValB {
+    fn sval(self) -> i64
+}
+extend S: StrValA {
+    fn sval(self) -> string { "a" }
+}
+extend S: StrValB {
+    fn sval(self) -> i64 { 2 }
+}
+interface FValA {
+    fn fval(self) -> f64
+}
+interface FValB {
+    fn fval(self) -> string
+}
+extend S: FValA {
+    fn fval(self) -> f64 { 1.5 }
+}
+extend S: FValB {
+    fn fval(self) -> string { "a" }
+}
+fn take_str(x: string) -> string { x }
+fn second<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T?) -> T? { x }
+fn two_opt_a<T>(a: T?, _b: T?) -> T? { a }
+fn two_opt_b<T>(_a: T?, b: T?) -> T? { b }
+fn two_arr_b<T>(_a: [T], b: [T]) -> [T] { b }
+fn three_arr_c<T>(_a: [T], _b: [T], c: [T]) -> [T] { c }
+fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> { Pair(x: a, y: c) }
+fn two_dbl_opt_a<T>(a: T??, _b: T??) -> T?? { a }
+fn two_dbl_opt_b<T>(_a: T??, b: T??) -> T?? { b }
+fn dbl_and_plain<T>(a: T??, _b: [T]) -> T?? { a }
+fn two_tri_opt_a<T>(a: T???, _b: T???) -> T??? { a }
+fn dbl_opt_id<T>(a: T??) -> T?? { a }
+fn dbl_opt_box<T>(a: T??) -> Boxed<T??> { Boxed(v: a) }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _r = [dbl_opt_box(Some(if c { take_i64(s.val()) } else { 1 })), Boxed(v: Some(Some(Some(2))))][0]
+}
+
+=== expect codes ===
+E0032 226:14
+=== case bare_optional_late_nested_join_should_reject_mismatch_and_double_wrap [6: dbl_opt_id closed by target rejects reopening array element] ===
+prelude: std
+=== source ===
+interface Show {}
+struct BoxS {}
+extend BoxS: Show {}
+interface A {
+    fn opt(self) -> i64?
+    fn opt2(self) -> i64?
+    fn opt_iu(self) -> i64?
+    fn fopt(self) -> f64?
+    fn sopt(self) -> string?
+    fn val(self) -> i64
+    fn val_opt(self) -> i64
+    fn val_dbl(self) -> i64
+    fn opt_nest(self) -> i64?
+    fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
+    fn opt_arr(self) -> [i64]?
+    fn opt_u(self) -> unit?
+    fn tri(self) -> i64?
+    fn opt_n(self, n: i64) -> i64?
+}
+interface B {
+    fn opt(self) -> string
+    fn opt2(self) -> string?
+    fn opt_iu(self) -> u8?
+    fn fopt(self) -> string
+    fn sopt(self) -> i64
+    fn val(self) -> string
+    fn val_opt(self) -> i64?
+    fn val_dbl(self) -> i64??
+    fn opt_nest(self) -> i64??
+    fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
+    fn opt_arr(self) -> [string]?
+    fn opt_u(self) -> string
+    fn tri(self) -> string?
+    fn opt_n(self, n: i64) -> string?
+    fn mk_any(self) -> string
+    fn mk_conc(self) -> string
+}
+interface C {
+    fn tri(self) -> bool?
+}
+interface Conv<T> {
+    fn conv(self) -> T?
+}
+interface OtherConv {
+    fn conv(self) -> string
+}
+interface MkAny {
+    fn mk_any(self) -> (any Show)?
+}
+interface MkConcrete {
+    fn mk_conc(self) -> BoxS?
+}
+interface HasItem {
+    type Item
+    fn item_opt(self) -> Self.Item?
+}
+interface OtherItem {
+    fn item_opt(self) -> string
+}
+struct S {}
+extend S: A {
+    fn opt(self) -> i64? { Some(1) }
+    fn opt2(self) -> i64? { Some(1) }
+    fn opt_iu(self) -> i64? { Some(1) }
+    fn fopt(self) -> f64? { Some(1.0) }
+    fn sopt(self) -> string? { Some("x") }
+    fn val(self) -> i64 { 1 }
+    fn val_opt(self) -> i64 { 1 }
+    fn val_dbl(self) -> i64 { 1 }
+    fn opt_nest(self) -> i64? { Some(1) }
+    fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
+    fn opt_arr(self) -> [i64]? { Some([1]) }
+    fn opt_u(self) -> unit? { Some(g()) }
+    fn tri(self) -> i64? { Some(1) }
+    fn opt_n(self, n: i64) -> i64? { Some(n) }
+}
+extend S: B {
+    fn opt(self) -> string { "a" }
+    fn opt2(self) -> string? { Some("a") }
+    fn opt_iu(self) -> u8? { Some(1) }
+    fn fopt(self) -> string { "a" }
+    fn sopt(self) -> i64 { 1 }
+    fn val(self) -> string { "a" }
+    fn val_opt(self) -> i64? { Some(1) }
+    fn val_dbl(self) -> i64?? { Some(Some(2)) }
+    fn opt_nest(self) -> i64?? { Some(Some(1)) }
+    fn opt_dbl(self) -> string?? { Some(Some("a")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some("a"))) }
+    fn opt_arr(self) -> [string]? { Some(["a"]) }
+    fn opt_u(self) -> string { "a" }
+    fn tri(self) -> string? { Some("a") }
+    fn opt_n(self, n: i64) -> string? { let _ = n; Some("a") }
+    fn mk_any(self) -> string { "a" }
+    fn mk_conc(self) -> string { "a" }
+}
+extend S: C {
+    fn tri(self) -> bool? { Some(true) }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend S: Conv<string> {
+    fn conv(self) -> string? { Some("a") }
+}
+extend S: MkAny {
+    fn mk_any(self) -> (any Show)? { Some(BoxS()) }
+}
+extend S: MkConcrete {
+    fn mk_conc(self) -> BoxS? { Some(BoxS()) }
+}
+extend S: HasItem {
+    type Item = i64
+    fn item_opt(self) -> i64? { Some(1) }
+}
+extend S: OtherItem {
+    fn item_opt(self) -> string { "a" }
+}
+struct UConv {}
+extend UConv: Conv<i64> {
+    fn conv(self) -> i64? { Some(1) }
+}
+extend UConv: OtherConv {
+    fn conv(self) -> string { "a" }
+}
+struct BoxI { v: i64 }
+enum OptE { One(i64) }
+fn g() {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(a: T, b: T) -> T { a }
+fn pick<T>(a: T, b: T) -> T { a }
+fn open_none<T>() -> T? { None }
+fn bump<T>(mut x: T, y: T) -> T { x = y; x }
+fn pair_pick<T, U>(a: T, b: U, c: T, d: U) -> T { a }
+fn take_i64(x: i64) -> i64 { x }
+interface StrExtA {
+    fn sval_dbl(self) -> string
+    fn sopt_nest(self) -> string?
+}
+interface StrExtB {
+    fn sval_dbl(self) -> string??
+    fn sopt_nest(self) -> string??
+}
+extend S: StrExtA {
+    fn sval_dbl(self) -> string { "c" + "d" }
+    fn sopt_nest(self) -> string? { Some("c") }
+}
+extend S: StrExtB {
+    fn sval_dbl(self) -> string?? { Some(Some("x" + "y")) }
+    fn sopt_nest(self) -> string?? { Some(Some("x")) }
+}
+interface ValIuA {
+    fn val_iu(self) -> i64
+}
+interface ValIuB {
+    fn val_iu(self) -> u8
+}
+extend S: ValIuA {
+    fn val_iu(self) -> i64 { 1 }
+}
+extend S: ValIuB {
+    fn val_iu(self) -> u8 { 2 }
+}
+struct Boxed<T> { v: T }
+enum Wrap<T> { One(T) }
+struct Pair<T, U> { x: T; y: U }
+fn id_eq<T: Eq>(x: T) -> T { x }
+fn id_bad<T: Show>(x: T) -> T { x }
+fn opt_none<T>(_x: i64) -> T? { None }
+fn drop_it<T>(_x: T) {}
+fn to_i64<T>(_x: T) -> i64 { 42 }
+fn to_i64_two<T>(_a: T, _b: T) -> i64 { 42 }
+fn fst<T, U>(p: Pair<T, U>?) -> T? { if let Some(v) = p { Some(v.x) } else { None } }
+fn f_pair<T, U>(_a: T, b: Pair<T, U>?) -> Pair<T, U>? { b }
+fn f_pair2<T, U>(a: T, b: [U]?) -> Pair<T, [U]?> { Pair(x: a, y: b) }
+fn with_assoc_ret<U: HasItem, T>(_u: U, x: Pair<[T], U.Item>?) -> [T]? { if let Some(p) = x { Some(p.x) } else { None } }
+fn take_opt<T>(x: T?) -> T? { x }
+fn noop_arg(_x: i64) {}
+interface StrValA {
+    fn sval(self) -> string
+}
+interface StrValB {
+    fn sval(self) -> i64
+}
+extend S: StrValA {
+    fn sval(self) -> string { "a" }
+}
+extend S: StrValB {
+    fn sval(self) -> i64 { 2 }
+}
+interface FValA {
+    fn fval(self) -> f64
+}
+interface FValB {
+    fn fval(self) -> string
+}
+extend S: FValA {
+    fn fval(self) -> f64 { 1.5 }
+}
+extend S: FValB {
+    fn fval(self) -> string { "a" }
+}
+fn take_str(x: string) -> string { x }
+fn second<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T?) -> T? { x }
+fn two_opt_a<T>(a: T?, _b: T?) -> T? { a }
+fn two_opt_b<T>(_a: T?, b: T?) -> T? { b }
+fn two_arr_b<T>(_a: [T], b: [T]) -> [T] { b }
+fn three_arr_c<T>(_a: [T], _b: [T], c: [T]) -> [T] { c }
+fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> { Pair(x: a, y: c) }
+fn two_dbl_opt_a<T>(a: T??, _b: T??) -> T?? { a }
+fn two_dbl_opt_b<T>(_a: T??, b: T??) -> T?? { b }
+fn dbl_and_plain<T>(a: T??, _b: [T]) -> T?? { a }
+fn two_tri_opt_a<T>(a: T???, _b: T???) -> T??? { a }
+fn dbl_opt_id<T>(a: T??) -> T?? { a }
+fn dbl_opt_box<T>(a: T??) -> Boxed<T??> { Boxed(v: a) }
+fn main() {
+    let s = S()
+    let os: S? = Some(s)
+    let u: u8 = 1
+    let k: i64 = 7
+    let xs: [i64] = [1, 2]
+    let c = [1].len() == 1
+    let _r = [dbl_opt_id(Some(if c { [s.val(), 1] } else { [2] })), Some(Some([Some(2)]))][0]
+}
+
+=== expect codes ===
+E0032 226:14

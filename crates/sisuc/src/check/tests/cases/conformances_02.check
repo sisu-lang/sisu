@@ -1,0 +1,2986 @@
+=== case to_string_with_an_argument_should_report_the_count [1: a class] ===
+=== source ===
+struct C {}
+enum E {
+    A
+}
+fn f(x: C) -> string {
+    x.to_string(1)
+}
+fn main() {}
+=== expect codes ===
+E0053 6:5
+=== case to_string_with_an_argument_should_report_the_count [2: an enum] ===
+=== source ===
+struct C {}
+enum E {
+    A
+}
+fn f(x: E) -> string {
+    x.to_string(1)
+}
+fn main() {}
+=== expect codes ===
+E0053 6:5
+=== case to_string_with_an_argument_should_report_the_count [3: an optional] ===
+=== source ===
+struct C {}
+enum E {
+    A
+}
+fn f(x: i64?) -> string {
+    x.to_string(1)
+}
+fn main() {}
+=== expect codes ===
+E0053 6:5
+=== case to_string_with_an_argument_should_report_the_count [4: an array] ===
+=== source ===
+struct C {}
+enum E {
+    A
+}
+fn f(x: [i64]) -> string {
+    x.to_string(1)
+}
+fn main() {}
+=== expect codes ===
+E0053 6:5
+=== case to_string_with_an_argument_should_report_the_count [5: a type parameter] ===
+=== source ===
+struct C {}
+enum E {
+    A
+}
+fn f<T>(x: T) -> string {
+    x.to_string(1)
+}
+fn main() {}
+=== expect codes ===
+E0053 6:5
+=== case to_string_with_type_arguments_should_report_the_list [0: a bool with <Missing>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: bool) -> string {
+    x.to_string<Missing>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [1: a bool with <i64>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: bool) -> string {
+    x.to_string<i64>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [2: a char with <Missing>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: char) -> string {
+    x.to_string<Missing>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [3: a char with <i64>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: char) -> string {
+    x.to_string<i64>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [4: a u8 with <Missing>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: u8) -> string {
+    x.to_string<Missing>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [5: a u8 with <i64>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: u8) -> string {
+    x.to_string<i64>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [6: a number with <Missing>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: i64) -> string {
+    x.to_string<Missing>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [7: a number with <i64>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: i64) -> string {
+    x.to_string<i64>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [8: an f64 with <Missing>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: f64) -> string {
+    x.to_string<Missing>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [9: an f64 with <i64>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: f64) -> string {
+    x.to_string<i64>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [10: a string with <Missing>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: string) -> string {
+    x.to_string<Missing>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [11: a string with <i64>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: string) -> string {
+    x.to_string<i64>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [12: an array with <Missing>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: [i64]) -> string {
+    x.to_string<Missing>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [13: an array with <i64>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: [i64]) -> string {
+    x.to_string<i64>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [14: an optional with <Missing>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: i64?) -> string {
+    x.to_string<Missing>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [15: an optional with <i64>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: i64?) -> string {
+    x.to_string<i64>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [16: a class with <Missing>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: C) -> string {
+    x.to_string<Missing>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [17: a class with <i64>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: C) -> string {
+    x.to_string<i64>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [18: an enum with <Missing>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: E) -> string {
+    x.to_string<Missing>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [19: an enum with <i64>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: E) -> string {
+    x.to_string<i64>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [20: an unbounded type parameter with <Missing>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f<T>(x: T) -> string {
+    x.to_string<Missing>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [21: an unbounded type parameter with <i64>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f<T>(x: T) -> string {
+    x.to_string<i64>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [22: a class with a written to_string with <Missing>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: W) -> string {
+    x.to_string<Missing>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [23: a class with a written to_string with <i64>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: W) -> string {
+    x.to_string<i64>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [24: a class with a Display block with <Missing>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: B) -> string {
+    x.to_string<Missing>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [25: a class with a Display block with <i64>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: B) -> string {
+    x.to_string<i64>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [26: a class whose plain block's bounds fail with <Missing>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: Plain<Node>) -> string {
+    x.to_string<Missing>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [27: a class whose plain block's bounds fail with <i64>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: Plain<Node>) -> string {
+    x.to_string<i64>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [28: a type parameter whose plain block's bounds fail with <Missi] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f<T>(x: Plain<T>) -> string {
+    x.to_string<Missing>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [29: a type parameter whose plain block's bounds fail with <i64>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f<T>(x: Plain<T>) -> string {
+    x.to_string<i64>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [30: a class whose Display block's bounds fail with <Missing>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: Boxed<Node>) -> string {
+    x.to_string<Missing>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_list [31: a class whose Display block's bounds fail with <i64>] ===
+=== source ===
+struct C {}
+struct W {}
+extend W {
+    fn to_string(self) -> string { "w" }
+}
+struct B {}
+extend B: Display {
+    fn to_string(self) -> string { "b" }
+}
+enum E {
+    A
+}
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Boxed<T> {
+    _value: T
+}
+extend<T: Eq> Boxed<T>: Display {
+    fn to_string(self) -> string { "boxed" }
+}
+fn f(x: Boxed<Node>) -> string {
+    x.to_string<i64>()
+}
+fn main() {}
+=== expect codes ===
+E0137 27:16
+=== case to_string_with_type_arguments_should_report_the_failed_bound_of_a_masked_generic_method [0: a plain block] ===
+=== source ===
+struct Node { d: any Display }
+struct Own<T> {
+    _value: T
+}
+extend<T: Eq> Own<T> {
+    fn to_string<U>(self) -> string { "own" }
+}
+fn main() {
+    print(Own(_value: Node(d: 1)).to_string<i64>())
+}
+=== expect codes ===
+E0152 6:8
+E0154 9:11
+=== case to_string_with_type_arguments_should_report_the_failed_bound_of_a_masked_generic_method [1: a plain block with two type parameters] ===
+=== source ===
+struct Node { d: any Display }
+struct Own<T> {
+    _value: T
+}
+extend<T: Eq> Own<T> {
+    fn to_string<U, V>(self) -> string { "own" }
+}
+fn main() {
+    print(Own(_value: Node(d: 1)).to_string<i64>())
+}
+=== expect codes ===
+E0152 6:8
+E0154 9:11
+=== case to_string_with_type_arguments_should_report_the_failed_bound_of_a_masked_generic_method [2: a Display block] ===
+=== source ===
+struct Node { d: any Display }
+struct Own<T> {
+    _value: T
+}
+extend<T: Eq> Own<T>: Display {
+    fn to_string<U>(self) -> string { "own" }
+}
+fn main() {
+    print(Own(_value: Node(d: 1)).to_string<i64>())
+}
+=== expect codes ===
+E0152 6:8
+E0154 9:11
+=== case to_string_should_fall_back_to_generated_display_when_a_bound_fails ===
+=== source ===
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn to_string(self) -> string { "plain" }
+}
+struct Box<T> {
+    _value: T
+}
+extend<T: Eq> Box<T>: Display {
+    fn to_string(self) -> string { "box" }
+}
+fn main() {
+    print(Plain(_value: Node(d: 1)).to_string())
+    print(Plain(_value: 1).to_string())
+    print(Box(_value: Node(d: 1)).to_string())
+    print(Box(_value: 1).to_string())
+}
+=== expect clean ===
+=== case a_method_other_than_to_string_should_keep_the_failed_bound_report [0: name of a plain block] ===
+=== source ===
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn name(self) -> string { "plain" }
+    fn to_string(self) -> string { "plain" }
+}
+fn main() {
+    print(Plain(_value: Node(d: 1)).name())
+}
+=== expect codes ===
+E0154 10:11
+=== case a_method_other_than_to_string_should_keep_the_failed_bound_report [1: to_string with an argument, of a plain block] ===
+=== source ===
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T> {
+    fn name(self) -> string { "plain" }
+    fn to_string(self) -> string { "plain" }
+}
+fn main() {
+    print(Plain(_value: Node(d: 1)).to_string(1))
+}
+=== expect codes ===
+E0154 10:11
+=== case a_method_other_than_to_string_should_keep_the_failed_bound_report [2: to_string with an argument, of a block of Display] ===
+=== source ===
+struct Node { d: any Display }
+struct Plain<T> {
+    _value: T
+}
+extend<T: Eq> Plain<T>: Display {
+    fn to_string(self) -> string { "plain" }
+}
+fn main() {
+    print(Plain(_value: Node(d: 1)).to_string(1))
+}
+=== expect codes ===
+E0154 9:11
+=== case to_string_should_not_answer_a_call_of_a_field_of_that_name ===
+=== source ===
+struct C {
+    to_string: i64
+}
+fn main() {
+    print(C(to_string: 1).to_string())
+}
+=== expect codes ===
+E0058 5:27
+=== case to_string_on_a_receiver_that_failed_should_report_only_the_receiver ===
+=== source ===
+fn f() {
+    print("{if true { 1 }}".to_string())
+}
+fn main() {}
+=== expect codes ===
+E0043 2:13
+=== case a_precision_on_a_part_that_is_not_an_f64_should_be_reported [0] ===
+=== source ===
+enum E {
+    A
+}
+fn f(e: E) -> string {
+    "{e:.2}"
+}
+fn main() {}
+=== expect codes ===
+E0111 5:8
+=== case a_precision_on_a_part_that_is_not_an_f64_should_be_reported [1] ===
+=== source ===
+fn f<T>(x: T) -> string {
+    "{x:.2}"
+}
+fn main() {}
+=== expect codes ===
+E0111 2:8
+=== case generated_eq_of_an_enum_that_shrinks_through_an_associated_type_should_hold ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+interface Seq {
+    type Item: Seq
+}
+struct Wrap<T> {
+    v: T
+}
+extend<T: Seq> Wrap<T>: Seq {
+    type Item = T
+}
+struct Stop {}
+extend Stop: Seq {
+    type Item = Stop
+}
+enum Peel<S: Seq> {
+    End
+    Next(Peel<S.Item>)
+}
+fn f(x: Peel<Wrap<Stop>>) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_eq_of_an_enum_with_a_payload_that_has_no_choice_should_hold ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+interface Plain {
+    type Item
+}
+struct Bare: Plain {}
+enum W<S: Plain> {
+    A(S.Item)
+}
+fn f(x: W<Bare>) {
+    need_eq(x)
+}
+fn main() {}
+=== expect codes ===
+E0152 7:14
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [0: struct Display] ===
+=== source ===
+struct Display {}
+fn main() {}
+=== expect codes ===
+E0026 1:8
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [1: enum Display] ===
+=== source ===
+enum Display {
+    A
+}
+fn main() {}
+=== expect codes ===
+E0026 1:6
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [2: interface Display] ===
+=== source ===
+interface Display {}
+fn main() {}
+=== expect codes ===
+E0026 1:11
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [3: function Display] ===
+=== source ===
+fn Display() {}
+fn main() {}
+=== expect codes ===
+E0026 1:4
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [4: constant Display] ===
+=== source ===
+const Display = 1
+fn main() {}
+=== expect codes ===
+E0026 1:7
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [5: type parameter Display] ===
+=== source ===
+fn g<Display>() {}
+fn main() {}
+=== expect codes ===
+E0026 1:6
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [6: struct Eq] ===
+=== source ===
+struct Eq {}
+fn main() {}
+=== expect codes ===
+E0026 1:8
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [7: enum Eq] ===
+=== source ===
+enum Eq {
+    A
+}
+fn main() {}
+=== expect codes ===
+E0026 1:6
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [8: interface Eq] ===
+=== source ===
+interface Eq {}
+fn main() {}
+=== expect codes ===
+E0026 1:11
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [9: function Eq] ===
+=== source ===
+fn Eq() {}
+fn main() {}
+=== expect codes ===
+E0026 1:4
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [10: constant Eq] ===
+=== source ===
+const Eq = 1
+fn main() {}
+=== expect codes ===
+E0026 1:7
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [11: type parameter Eq] ===
+=== source ===
+fn g<Eq>() {}
+fn main() {}
+=== expect codes ===
+E0026 1:6
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [12: struct Ord] ===
+=== source ===
+struct Ord {}
+fn main() {}
+=== expect codes ===
+E0026 1:8
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [13: enum Ord] ===
+=== source ===
+enum Ord {
+    A
+}
+fn main() {}
+=== expect codes ===
+E0026 1:6
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [14: interface Ord] ===
+=== source ===
+interface Ord {}
+fn main() {}
+=== expect codes ===
+E0026 1:11
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [15: function Ord] ===
+=== source ===
+fn Ord() {}
+fn main() {}
+=== expect codes ===
+E0026 1:4
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [16: constant Ord] ===
+=== source ===
+const Ord = 1
+fn main() {}
+=== expect codes ===
+E0026 1:7
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [17: type parameter Ord] ===
+=== source ===
+fn g<Ord>() {}
+fn main() {}
+=== expect codes ===
+E0026 1:6
+=== case a_top_level_item_should_not_take_the_name_of_a_language_interface [18] ===
+=== source ===
+interface Eq {}
+enum C: Ord {
+    A
+    fn less(self, other: Self) -> bool { true }
+}
+fn main() {}
+=== expect codes ===
+E0026 1:11
+=== case the_uses_of_an_item_that_took_the_name_of_a_language_interface_should_add_no_error [0: a struct as a type and a constructor Display] ===
+=== source ===
+struct Display {
+    w: i64
+}
+fn width(d: Display) -> i64 { d.w }
+fn main() {
+    print(width(Display(w: 1)))
+}
+=== expect codes ===
+E0026 1:8
+=== case the_uses_of_an_item_that_took_the_name_of_a_language_interface_should_add_no_error [1: an enum as a type and a variant Display] ===
+=== source ===
+enum Display {
+    A
+}
+fn f(e: Display) {}
+fn main() {
+    f(Display.A)
+}
+=== expect codes ===
+E0026 1:6
+=== case the_uses_of_an_item_that_took_the_name_of_a_language_interface_should_add_no_error [2: a function called Display] ===
+=== source ===
+fn Display() -> i64 { 1 }
+fn main() {
+    print(Display())
+}
+=== expect codes ===
+E0026 1:4
+=== case the_uses_of_an_item_that_took_the_name_of_a_language_interface_should_add_no_error [3: a constant read Display] ===
+=== source ===
+const Display = 1
+fn main() {
+    print(Display)
+}
+=== expect codes ===
+E0026 1:7
+=== case the_uses_of_an_item_that_took_the_name_of_a_language_interface_should_add_no_error [4: a struct as the target of an extend block Display] ===
+=== source ===
+struct Display {
+    w: i64
+}
+extend Display {
+    fn get(self) -> i64 { self.w }
+}
+fn main() {
+    print(Display(w: 1).get())
+}
+=== expect codes ===
+E0026 1:8
+=== case the_uses_of_an_item_that_took_the_name_of_a_language_interface_should_add_no_error [5: a struct as a type and a constructor Eq] ===
+=== source ===
+struct Eq {
+    w: i64
+}
+fn width(d: Eq) -> i64 { d.w }
+fn main() {
+    print(width(Eq(w: 1)))
+}
+=== expect codes ===
+E0026 1:8
+=== case the_uses_of_an_item_that_took_the_name_of_a_language_interface_should_add_no_error [6: an enum as a type and a variant Eq] ===
+=== source ===
+enum Eq {
+    A
+}
+fn f(e: Eq) {}
+fn main() {
+    f(Eq.A)
+}
+=== expect codes ===
+E0026 1:6
+=== case the_uses_of_an_item_that_took_the_name_of_a_language_interface_should_add_no_error [7: a function called Eq] ===
+=== source ===
+fn Eq() -> i64 { 1 }
+fn main() {
+    print(Eq())
+}
+=== expect codes ===
+E0026 1:4
+=== case the_uses_of_an_item_that_took_the_name_of_a_language_interface_should_add_no_error [8: a constant read Eq] ===
+=== source ===
+const Eq = 1
+fn main() {
+    print(Eq)
+}
+=== expect codes ===
+E0026 1:7
+=== case the_uses_of_an_item_that_took_the_name_of_a_language_interface_should_add_no_error [9: a struct as the target of an extend block Eq] ===
+=== source ===
+struct Eq {
+    w: i64
+}
+extend Eq {
+    fn get(self) -> i64 { self.w }
+}
+fn main() {
+    print(Eq(w: 1).get())
+}
+=== expect codes ===
+E0026 1:8
+=== case the_uses_of_an_item_that_took_the_name_of_a_language_interface_should_add_no_error [10: a struct as a type and a constructor Ord] ===
+=== source ===
+struct Ord {
+    w: i64
+}
+fn width(d: Ord) -> i64 { d.w }
+fn main() {
+    print(width(Ord(w: 1)))
+}
+=== expect codes ===
+E0026 1:8
+=== case the_uses_of_an_item_that_took_the_name_of_a_language_interface_should_add_no_error [11: an enum as a type and a variant Ord] ===
+=== source ===
+enum Ord {
+    A
+}
+fn f(e: Ord) {}
+fn main() {
+    f(Ord.A)
+}
+=== expect codes ===
+E0026 1:6
+=== case the_uses_of_an_item_that_took_the_name_of_a_language_interface_should_add_no_error [12: a function called Ord] ===
+=== source ===
+fn Ord() -> i64 { 1 }
+fn main() {
+    print(Ord())
+}
+=== expect codes ===
+E0026 1:4
+=== case the_uses_of_an_item_that_took_the_name_of_a_language_interface_should_add_no_error [13: a constant read Ord] ===
+=== source ===
+const Ord = 1
+fn main() {
+    print(Ord)
+}
+=== expect codes ===
+E0026 1:7
+=== case the_uses_of_an_item_that_took_the_name_of_a_language_interface_should_add_no_error [14: a struct as the target of an extend block Ord] ===
+=== source ===
+struct Ord {
+    w: i64
+}
+extend Ord {
+    fn get(self) -> i64 { self.w }
+}
+fn main() {
+    print(Ord(w: 1).get())
+}
+=== expect codes ===
+E0026 1:8
+=== case a_binding_member_or_variant_should_still_take_the_name_of_a_language_interface ===
+=== source ===
+struct C {
+    Eq: i64
+    fn Ord(self) {}
+}
+enum E {
+    Display
+}
+fn f(Display: i64) {
+    print(Display)
+}
+fn main() {}
+=== expect clean ===
+=== case a_payload_that_fails_its_bound_should_be_unknown_to_every_query_in_any_order [0: a signature asks, order 0] ===
+=== source ===
+struct NeedEq<T: Eq> {}
+struct NeedOrd<T: Ord> {}
+enum Wrap<T: Eq> {
+    W(T)
+}
+fn user(x: NeedEq<E>) {}
+enum E: Eq {
+    A(NeedOrd<bool>)
+}
+fn main() {}
+=== expect codes ===
+E0154 8:15
+=== case a_payload_that_fails_its_bound_should_be_unknown_to_every_query_in_any_order [1: a signature asks, order 1] ===
+=== source ===
+struct NeedEq<T: Eq> {}
+struct NeedOrd<T: Ord> {}
+enum Wrap<T: Eq> {
+    W(T)
+}
+enum E: Eq {
+    A(NeedOrd<bool>)
+}
+fn user(x: NeedEq<E>) {}
+fn main() {}
+=== expect codes ===
+E0154 7:15
+=== case a_payload_that_fails_its_bound_should_be_unknown_to_every_query_in_any_order [2: a payload of another enum asks, order 0] ===
+=== source ===
+struct NeedEq<T: Eq> {}
+struct NeedOrd<T: Ord> {}
+enum Wrap<T: Eq> {
+    W(T)
+}
+enum E1 {
+    A(Wrap<E2>)
+}
+enum E2 {
+    B(NeedOrd<bool>)
+}
+fn main() {}
+=== expect codes ===
+E0154 10:15
+=== case a_payload_that_fails_its_bound_should_be_unknown_to_every_query_in_any_order [3: a payload of another enum asks, order 1] ===
+=== source ===
+struct NeedEq<T: Eq> {}
+struct NeedOrd<T: Ord> {}
+enum Wrap<T: Eq> {
+    W(T)
+}
+enum E2 {
+    B(NeedOrd<bool>)
+}
+enum E1 {
+    A(Wrap<E2>)
+}
+fn main() {}
+=== expect codes ===
+E0154 7:15
+=== case a_payload_that_fails_its_bound_should_be_unknown_to_every_query_in_any_order [4: enums that ask each other, the mistake in the second payload] ===
+=== source ===
+struct NeedEq<T: Eq> {}
+struct NeedOrd<T: Ord> {}
+enum Wrap<T: Eq> {
+    W(T)
+}
+enum E1 {
+    A(Wrap<E2>)
+}
+enum E2 {
+    B(Wrap<E1>)
+    C(NeedOrd<bool>)
+}
+fn main() {}
+=== expect codes ===
+E0154 11:15
+=== case a_payload_that_fails_its_bound_should_be_unknown_to_every_query_in_any_order [5: enums that ask each other, the mistake in the second payload] ===
+=== source ===
+struct NeedEq<T: Eq> {}
+struct NeedOrd<T: Ord> {}
+enum Wrap<T: Eq> {
+    W(T)
+}
+enum E2 {
+    B(Wrap<E1>)
+    C(NeedOrd<bool>)
+}
+enum E1 {
+    A(Wrap<E2>)
+}
+fn main() {}
+=== expect codes ===
+E0154 8:15
+=== case a_payload_that_fails_its_bound_should_be_unknown_to_every_query_in_any_order [6: a field asks, order 0] ===
+=== source ===
+struct NeedEq<T: Eq> {}
+struct NeedOrd<T: Ord> {}
+enum Wrap<T: Eq> {
+    W(T)
+}
+struct K {
+    f: NeedEq<E>
+}
+enum E {
+    A(NeedOrd<bool>)
+}
+fn main() {}
+=== expect codes ===
+E0154 10:15
+=== case a_payload_that_fails_its_bound_should_be_unknown_to_every_query_in_any_order [7: a field asks, order 1] ===
+=== source ===
+struct NeedEq<T: Eq> {}
+struct NeedOrd<T: Ord> {}
+enum Wrap<T: Eq> {
+    W(T)
+}
+enum E {
+    A(NeedOrd<bool>)
+}
+struct K {
+    f: NeedEq<E>
+}
+fn main() {}
+=== expect codes ===
+E0154 7:15
+=== case a_payload_that_fails_its_bound_should_be_unknown_to_every_query_in_any_order [8: an interface requirement asks, order 0] ===
+=== source ===
+struct NeedEq<T: Eq> {}
+struct NeedOrd<T: Ord> {}
+enum Wrap<T: Eq> {
+    W(T)
+}
+interface I {
+    fn m(self, x: NeedEq<E>)
+}
+enum E {
+    A(NeedOrd<bool>)
+}
+fn main() {}
+=== expect codes ===
+E0154 10:15
+=== case a_payload_that_fails_its_bound_should_be_unknown_to_every_query_in_any_order [9: an interface requirement asks, order 1] ===
+=== source ===
+struct NeedEq<T: Eq> {}
+struct NeedOrd<T: Ord> {}
+enum Wrap<T: Eq> {
+    W(T)
+}
+enum E {
+    A(NeedOrd<bool>)
+}
+interface I {
+    fn m(self, x: NeedEq<E>)
+}
+fn main() {}
+=== expect codes ===
+E0154 7:15
+=== case operators_should_check_through_eq_and_ord ===
+prelude: std
+=== source ===
+struct Circle: Eq, Ord {
+    r: i64
+    fn eq(self, other: Self) -> bool { self.r == other.r }
+    fn less(self, other: Self) -> bool { self.r < other.r }
+}
+enum Pick {
+    One(Circle)
+    Two
+}
+enum Expr: Eq {
+    Num(i64)
+    Add(Expr, Expr)
+}
+fn largest<T: Ord>(xs: [T]) -> T? {
+    let mut best: T? = None
+    for x in xs {
+        if let b = best {
+            if x > b {
+                best = x
+            }
+        } else {
+            best = x
+        }
+    }
+    best
+}
+fn same<T: Eq>(a: T, b: T) -> bool {
+    a == b && !(a != b)
+}
+fn same_items<T: Eq>(a: [T], b: [T]) -> bool {
+    a == b
+}
+fn via_eq<T: Eq>(a: T, b: T) -> bool {
+    a.eq(b)
+}
+fn via_less<T: Ord>(a: T, b: T) -> bool {
+    a.less(b)
+}
+fn none_test<T>(x: T?) -> bool {
+    x == None
+}
+fn main() {
+    let c1 = Circle(r: 1)
+    let c2 = Circle(r: 2)
+    let c3 = Circle(r: 3)
+    let x = 1.5
+    let y = 2.5
+    let e1 = Expr.Num(1)
+    let e2 = Expr.Num(2)
+    let rows = [c1 == c2, c1 < c2, c1 >= c2, c1 < c2 < c3, [c1] == [c2], Pick.One(c1) == Pick.One(c2), 5.eq(5), x.less(y), [c1].contains(c2), e1 == e2]
+    let best = largest([c1, c2])
+    print(rows.len())
+    print(none_test(best))
+    print(same(c1, c2) || same_items([c1], [c2]) || via_eq(c1, c2) || via_less(c1, c2))
+}
+=== expect clean ===
+=== case operators_should_report_a_missing_bound [0: order on a bare parameter] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+struct Box<T> {
+    v: T
+}
+enum Wrap<T> {
+    One(T)
+}
+fn f<T>(a: T, b: T) -> bool { a < b }
+fn main() {}
+=== expect codes ===
+E0139 8:31
+=== case operators_should_report_a_missing_bound [1: equality on a bare parameter] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+struct Box<T> {
+    v: T
+}
+enum Wrap<T> {
+    One(T)
+}
+fn f<T>(a: T, b: T) -> bool { a == b }
+fn main() {}
+=== expect codes ===
+E0139 8:31
+=== case operators_should_report_a_missing_bound [2: equality of two parameters] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+struct Box<T> {
+    v: T
+}
+enum Wrap<T> {
+    One(T)
+}
+fn f<T, U>(a: T, b: U) -> bool { a == b }
+fn main() {}
+=== expect codes ===
+E0047 8:34
+=== case operators_should_report_a_missing_bound [3: order of two parameters] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+struct Box<T> {
+    v: T
+}
+enum Wrap<T> {
+    One(T)
+}
+fn f<T, U>(a: T, b: U) -> bool { a < b < a }
+fn main() {}
+=== expect codes ===
+E0047 8:34
+=== case operators_should_report_a_missing_bound [4: contains of another parameter] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+struct Box<T> {
+    v: T
+}
+enum Wrap<T> {
+    One(T)
+}
+fn f<T, U>(a: [T], b: U) -> bool { a.contains(b) }
+fn main() {}
+=== expect codes ===
+E0032 8:47
+=== case operators_should_report_a_missing_bound [5: equality of arrays of a parameter] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+struct Box<T> {
+    v: T
+}
+enum Wrap<T> {
+    One(T)
+}
+fn f<T>(a: [T], b: [T]) -> bool { a == b }
+fn main() {}
+=== expect codes ===
+E0139 8:35
+=== case operators_should_report_a_missing_bound [6: contains on an array of a parameter] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+struct Box<T> {
+    v: T
+}
+enum Wrap<T> {
+    One(T)
+}
+fn f<T>(a: [T], x: T) -> bool { a.contains(x) }
+fn main() {}
+=== expect codes ===
+E0154 8:33
+=== case operators_should_report_a_missing_bound [7: equality of an enum of a parameter] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+struct Box<T> {
+    v: T
+}
+enum Wrap<T> {
+    One(T)
+}
+fn f<T>(a: Wrap<T>, b: Wrap<T>) -> bool { a == b }
+fn main() {}
+=== expect codes ===
+E0139 8:43
+=== case operators_should_report_a_missing_bound [8: order beside Display] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+struct Box<T> {
+    v: T
+}
+enum Wrap<T> {
+    One(T)
+}
+fn f<T: Display>(a: T, b: T) -> bool { a < b }
+fn main() {}
+=== expect codes ===
+E0139 8:40
+=== case operators_should_report_a_missing_bound [9: order beside Eq] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+struct Box<T> {
+    v: T
+}
+enum Wrap<T> {
+    One(T)
+}
+fn f<T: Eq>(a: T, b: T) -> bool { a < b }
+fn main() {}
+=== expect codes ===
+E0139 8:35
+=== case operators_should_report_a_missing_bound [10] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+struct Box<T> {
+    v: T
+}
+enum Wrap<T> {
+    One(T)
+}
+fn largest<T: Ord>(xs: [T]) -> T? {
+    None
+}
+fn main() {
+    let n1 = Node(d: 1)
+    let best = largest([n1])
+    print(best == None)
+}
+=== expect codes ===
+E0154 13:16
+=== case equality_should_report_a_part_that_cannot_hold_before_a_type_parameter [0: parameter first] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+enum Mix<T> {
+    A(T)
+    B(Node)
+}
+enum Flip<T> {
+    B(Node)
+    A(T)
+}
+enum Deep<T> {
+    A(Mix<T>)
+    C(T)
+}
+enum Only<T> {
+    A(T)
+    B(i64)
+}
+fn f<T>(a: Mix<T>, b: Mix<T>) -> bool { a == b }
+fn main() {}
+=== expect codes ===
+E0159 18:41
+=== case equality_should_report_a_part_that_cannot_hold_before_a_type_parameter [1: parameter last] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+enum Mix<T> {
+    A(T)
+    B(Node)
+}
+enum Flip<T> {
+    B(Node)
+    A(T)
+}
+enum Deep<T> {
+    A(Mix<T>)
+    C(T)
+}
+enum Only<T> {
+    A(T)
+    B(i64)
+}
+fn f<T>(a: Flip<T>, b: Flip<T>) -> bool { a == b }
+fn main() {}
+=== expect codes ===
+E0159 18:43
+=== case equality_should_report_a_part_that_cannot_hold_before_a_type_parameter [2: part nested in a payload] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+enum Mix<T> {
+    A(T)
+    B(Node)
+}
+enum Flip<T> {
+    B(Node)
+    A(T)
+}
+enum Deep<T> {
+    A(Mix<T>)
+    C(T)
+}
+enum Only<T> {
+    A(T)
+    B(i64)
+}
+fn f<T>(a: Deep<T>, b: Deep<T>) -> bool { a == b }
+fn main() {}
+=== expect codes ===
+E0159 18:43
+=== case equality_should_report_a_part_that_cannot_hold_before_a_type_parameter [3: optional of a parameter] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+enum Mix<T> {
+    A(T)
+    B(Node)
+}
+enum Flip<T> {
+    B(Node)
+    A(T)
+}
+enum Deep<T> {
+    A(Mix<T>)
+    C(T)
+}
+enum Only<T> {
+    A(T)
+    B(i64)
+}
+fn f<T>(a: [Mix<T>?], b: [Mix<T>?]) -> bool { a == b }
+fn main() {}
+=== expect codes ===
+E0159 18:47
+=== case equality_should_report_a_part_that_cannot_hold_before_a_type_parameter [4: only a parameter fails] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+enum Mix<T> {
+    A(T)
+    B(Node)
+}
+enum Flip<T> {
+    B(Node)
+    A(T)
+}
+enum Deep<T> {
+    A(Mix<T>)
+    C(T)
+}
+enum Only<T> {
+    A(T)
+    B(i64)
+}
+fn f<T>(a: Only<T>, b: Only<T>) -> bool { a == b }
+fn main() {}
+=== expect codes ===
+E0139 18:43
+=== case equality_should_report_a_part_that_cannot_hold_before_a_type_parameter [5] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+enum Mix<T> {
+    A(T)
+    B(Node)
+}
+enum Flip<T> {
+    B(Node)
+    A(T)
+}
+enum Deep<T> {
+    A(Mix<T>)
+    C(T)
+}
+enum Only<T> {
+    A(T)
+    B(i64)
+}
+fn f<T: Eq>(a: Mix<T>, b: Mix<T>) -> bool { a == b }
+fn main() {}
+=== expect codes ===
+E0159 18:45
+=== case cycle_through_a_language_interface_should_be_reported_at_the_spelling_of_the_call [0] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+extend<T: Eq> W<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        [W(v: [self.v])] == [W(v: [other.v])]
+    }
+}
+fn main() {
+    print(W(v: 1) == W(v: 1))
+}
+
+=== expect found ===
+E0140 6:9
+=== case cycle_through_a_language_interface_should_be_reported_at_the_spelling_of_the_call [1] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+extend<T: Eq> W<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        [W(v: [self.v])] != [W(v: [other.v])]
+    }
+}
+fn main() {
+    print(W(v: 1) == W(v: 1))
+}
+
+=== expect found ===
+E0140 6:9
+=== case cycle_through_a_language_interface_should_be_reported_at_the_spelling_of_the_call [2] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+extend<T: Eq> W<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        [W(v: [self.v])].contains(W(v: [other.v]))
+    }
+}
+fn main() {
+    print(W(v: 1) == W(v: 1))
+}
+
+=== expect found ===
+E0140 6:9
+=== case cycle_through_a_language_interface_should_be_reported_at_the_spelling_of_the_call [3] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+extend<T: Display> W<T>: Display {
+    fn to_string(self) -> string {
+        print(W(v: [self.v]))
+        "w"
+    }
+}
+fn main() {
+    print(W(v: 1))
+}
+
+=== expect found ===
+E0140 6:9
+=== case cycle_through_a_language_interface_should_be_reported_at_the_spelling_of_the_call [4] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+extend<T: Display> W<T>: Display {
+    fn to_string(self) -> string {
+        eprint(W(v: [self.v]))
+        "w"
+    }
+}
+fn main() {
+    print(W(v: 1))
+}
+
+=== expect found ===
+E0140 6:9
+=== case cycle_through_a_language_interface_should_be_reported_at_the_spelling_of_the_call [5] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+extend<T: Display> W<T>: Display {
+    fn to_string(self) -> string {
+        "{W(v: [self.v])}"
+    }
+}
+fn main() {
+    print(W(v: 1))
+}
+
+=== expect found ===
+E0140 6:11
+=== case cycle_through_a_language_interface_should_be_reported_at_the_spelling_of_the_call [6] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+enum E<T> {
+    Has(W<T>)
+}
+extend<T: Eq> W<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        E.Has(W(v: [self.v])) == E.Has(W(v: [other.v]))
+    }
+}
+fn main() {
+    print(W(v: 1) == W(v: 1))
+}
+
+=== expect found ===
+E0140 5:9 | 9:9
+=== case cycle_through_a_language_interface_should_be_reported_at_the_spelling_of_the_call [7] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+enum E<T> {
+    Has(W<T>)
+}
+extend<T: Display> W<T>: Display {
+    fn to_string(self) -> string {
+        "{E.Has(W(v: [self.v]))}"
+    }
+}
+fn main() {
+    print(W(v: 1))
+}
+
+=== expect found ===
+E0140 5:9 | 9:11
+=== case cycle_through_a_language_interface_should_be_reported_at_the_spelling_of_the_call [8] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+fn same<T: Eq>(x: T) -> bool {
+    x == x
+}
+extend<T: Eq> W<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        same(W(v: [self.v]))
+    }
+}
+fn main() {
+    print(W(v: 1) == W(v: 1))
+}
+
+=== expect found ===
+E0140 9:9 | 5:5
+=== case cycle_through_a_language_interface_should_be_reported_at_the_spelling_of_the_call [9] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+struct V<T> {
+    v: T
+}
+fn lt<T: Ord>(x: T, y: T) -> bool {
+    x < y
+}
+extend<T: Ord> V<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+extend<T: Ord> V<T>: Ord {
+    fn less(self, other: Self) -> bool { true }
+}
+extend<T: Ord> W<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+extend<T: Ord> W<T>: Ord {
+    fn less(self, other: Self) -> bool {
+        lt(W(v: V(v: self.v)), W(v: V(v: other.v)))
+    }
+}
+fn main() {
+    print(W(v: 1) < W(v: 1))
+}
+
+=== expect found ===
+E0140 21:9 | 8:5
+=== case cycle_through_a_language_interface_should_be_reported_at_the_spelling_of_the_call [10] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+struct V<T> {
+    v: T
+}
+fn lt<T: Ord>(x: T, y: T) -> bool {
+    x <= y
+}
+extend<T: Ord> V<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+extend<T: Ord> V<T>: Ord {
+    fn less(self, other: Self) -> bool { true }
+}
+extend<T: Ord> W<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+extend<T: Ord> W<T>: Ord {
+    fn less(self, other: Self) -> bool {
+        lt(W(v: V(v: self.v)), W(v: V(v: other.v)))
+    }
+}
+fn main() {
+    print(W(v: 1) < W(v: 1))
+}
+
+=== expect found ===
+E0140 21:9 | 8:5
+=== case cycle_through_a_language_interface_should_be_reported_at_the_spelling_of_the_call [11] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+struct V<T> {
+    v: T
+}
+fn lt<T: Ord>(x: T, y: T) -> bool {
+    x > y
+}
+extend<T: Ord> V<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+extend<T: Ord> V<T>: Ord {
+    fn less(self, other: Self) -> bool { true }
+}
+extend<T: Ord> W<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+extend<T: Ord> W<T>: Ord {
+    fn less(self, other: Self) -> bool {
+        lt(W(v: V(v: self.v)), W(v: V(v: other.v)))
+    }
+}
+fn main() {
+    print(W(v: 1) < W(v: 1))
+}
+
+=== expect found ===
+E0140 21:9 | 8:5
+=== case cycle_through_a_language_interface_should_be_reported_at_the_spelling_of_the_call [12] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+struct V<T> {
+    v: T
+}
+fn lt<T: Ord>(x: T, y: T) -> bool {
+    x >= y
+}
+extend<T: Ord> V<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+extend<T: Ord> V<T>: Ord {
+    fn less(self, other: Self) -> bool { true }
+}
+extend<T: Ord> W<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+extend<T: Ord> W<T>: Ord {
+    fn less(self, other: Self) -> bool {
+        lt(W(v: V(v: self.v)), W(v: V(v: other.v)))
+    }
+}
+fn main() {
+    print(W(v: 1) < W(v: 1))
+}
+
+=== expect found ===
+E0140 21:9 | 8:5
+=== case cycle_through_a_language_interface_should_be_reported_at_the_spelling_of_the_call [13] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+fn show<T: Display>(x: T) -> string {
+    "{x}"
+}
+extend<T: Display> W<T>: Display {
+    fn to_string(self) -> string {
+        show(W(v: [self.v]))
+    }
+}
+fn main() {
+    print(W(v: 1))
+}
+
+=== expect found ===
+E0140 9:9 | 5:7
+=== case cycle_through_a_language_interface_should_be_reported_at_the_spelling_of_the_call [14] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+extend<T: Eq> W<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        E.Has(W(v: [self.v])) == E.Has(W(v: [other.v]))
+    }
+}
+enum E<T> {
+    Has(W<T>)
+}
+fn main() {
+    print(W(v: 1) == W(v: 1))
+}
+
+=== expect found ===
+E0140 6:9 | 10:9
+=== case cycle_through_a_lowered_call_should_be_reported_at_the_spelling_of_the_call [0: `.to_string()` on an array] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+extend<T: Display> W<T>: Display {
+    fn to_string(self) -> string {
+        [W(v: [self.v])].to_string()
+    }
+}
+fn main() {
+    print(W(v: 1))
+}
+
+=== expect diagnostic ===
+E0140 6:9 "[W(v: [self.v])].to_string()"
+=== case cycle_through_a_lowered_call_should_be_reported_at_the_spelling_of_the_call [1: `.to_string()` on an optional] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+extend<T: Display> W<T>: Display {
+    fn to_string(self) -> string {
+        let x: W<[T]>? = W(v: [self.v])
+        x.to_string()
+    }
+}
+fn main() {
+    print(W(v: 1))
+}
+
+=== expect diagnostic ===
+E0140 7:9 "x.to_string()"
+=== case cycle_through_a_lowered_call_should_be_reported_at_the_spelling_of_the_call [2: `.to_string()` on an enum declared after its use] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+extend<T: Display> W<T>: Display {
+    fn to_string(self) -> string {
+        E.Has(W(v: [self.v])).to_string()
+    }
+}
+enum E<T> {
+    Has(W<T>)
+}
+fn main() {
+    print(W(v: 1))
+}
+
+=== expect diagnostic ===
+E0140 6:9 "E.Has(W(v: [self.v])).to_string()"
+secondary: 10:9
+=== case cycle_through_a_lowered_call_should_be_reported_at_the_spelling_of_the_call [3: `.eq()` on an array] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+extend<T: Eq> W<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        [W(v: [self.v])].eq([W(v: [other.v])])
+    }
+}
+fn main() {
+    print(W(v: 1) == W(v: 1))
+}
+
+=== expect diagnostic ===
+E0140 6:9 "[W(v: [self.v])].eq([W(v: [other.v])])"
+=== case cycle_through_a_lowered_call_should_be_reported_at_the_spelling_of_the_call [4: `.eq()` on an optional] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+extend<T: Eq> W<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        let x: W<[T]>? = W(v: [self.v])
+        x.eq(x)
+    }
+}
+fn main() {
+    print(W(v: 1) == W(v: 1))
+}
+
+=== expect diagnostic ===
+E0140 7:9 "x.eq(x)"
+=== case cycle_through_a_lowered_call_should_be_reported_at_the_spelling_of_the_call [5: `.eq()` on an enum declared after its use] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+extend<T: Eq> W<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        E.Has(W(v: [self.v])).eq(E.Has(W(v: [other.v])))
+    }
+}
+enum E<T> {
+    Has(W<T>)
+}
+fn main() {
+    print(W(v: 1) == W(v: 1))
+}
+
+=== expect diagnostic ===
+E0140 6:9 "E.Has(W(v: [self.v])).eq(E.Has(W(v: [other.v])))"
+secondary: 10:9
+=== case cycle_through_a_lowered_call_should_be_reported_at_the_spelling_of_the_call [6: `==` on a class with a written `eq`] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+extend<T: Eq> W<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        W(v: [self.v]) == W(v: [other.v])
+    }
+}
+fn main() {
+    print(W(v: 1) == W(v: 1))
+}
+
+=== expect diagnostic ===
+E0140 6:9 "W(v: [self.v]) == W(v: [other.v])"
+=== case cycle_through_a_lowered_call_should_be_reported_at_the_spelling_of_the_call [7: `!=` on a class with a written `eq`] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+extend<T: Eq> W<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        W(v: [self.v]) != W(v: [other.v])
+    }
+}
+fn main() {
+    print(W(v: 1) == W(v: 1))
+}
+
+=== expect diagnostic ===
+E0140 6:9 "W(v: [self.v]) != W(v: [other.v])"
+=== case cycle_through_a_lowered_call_should_be_reported_at_the_spelling_of_the_call [8: `<` on a class with a written `less`] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+struct V<T> {
+    v: T
+}
+extend<T: Ord> V<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+extend<T: Ord> V<T>: Ord {
+    fn less(self, other: Self) -> bool {
+        true
+    }
+}
+extend<T: Ord> W<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+extend<T: Ord> W<T>: Ord {
+    fn less(self, other: Self) -> bool {
+        W(v: V(v: self.v)) < W(v: V(v: other.v))
+    }
+}
+fn main() {
+    print(W(v: 1) < W(v: 1))
+}
+
+=== expect diagnostic ===
+E0140 20:9 "W(v: V(v: self.v)) < W(v: V(v: other.v))"
+=== case cycle_through_a_lowered_call_should_be_reported_at_the_spelling_of_the_call [9: a chain on a class with a written `less`] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+struct V<T> {
+    v: T
+}
+extend<T: Ord> V<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+extend<T: Ord> V<T>: Ord {
+    fn less(self, other: Self) -> bool {
+        true
+    }
+}
+extend<T: Ord> W<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+extend<T: Ord> W<T>: Ord {
+    fn less(self, other: Self) -> bool {
+        W(v: V(v: self.v)) < W(v: V(v: other.v)) <= W(v: V(v: self.v))
+    }
+}
+fn main() {
+    print(W(v: 1) < W(v: 1))
+}
+
+=== expect diagnostic ===
+E0140 20:9 "W(v: V(v: self.v)) < W(v: V(v: other.v)) <= W(v: V(v: self.v))"
+=== case cycle_through_a_lowered_call_should_be_reported_at_the_spelling_of_the_call [10: `print` of an enum declared after its use] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+extend<T: Display> W<T>: Display {
+    fn to_string(self) -> string {
+        print(E.Has(W(v: [self.v])))
+        ""
+    }
+}
+enum E<T> {
+    Has(W<T>)
+}
+fn main() {
+    print(W(v: 1))
+}
+
+=== expect diagnostic ===
+E0140 6:9 "print(E.Has(W(v: [self.v])))"
+secondary: 11:9
+=== case cycle_through_a_lowered_call_should_be_reported_at_the_spelling_of_the_call [11: `contains` on an enum declared after its use] ===
+prelude: std
+=== source ===
+struct W<T> {
+    v: T
+}
+extend<T: Eq> W<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        [E.Has(W(v: [self.v]))].contains(E.Has(W(v: [other.v])))
+    }
+}
+enum E<T> {
+    Has(W<T>)
+}
+fn main() {
+    print(W(v: 1) == W(v: 1))
+}
+
+=== expect diagnostic ===
+E0140 6:9 "[E.Has(W(v: [self.v]))].contains(E.Has(W(v: [other.v])))"
+=== case implicit_eq_call_should_close_an_instantiation_cycle [0: an operand of a class that grows] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+extend<T: Eq> W<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        W(x: [self.x]) == W(x: [other.x])
+    }
+}
+fn main() {
+    print(W(x: 1) == W(x: 2))
+}
+=== expect codes ===
+E0140 6:9
+=== case implicit_eq_call_should_close_an_instantiation_cycle [1: an operand of an enum, reached through its generated Eq] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+enum Pick<U> {
+    One(U)
+}
+extend<T: Eq> W<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        Pick.One(W(x: [self.x])) == Pick.One(W(x: [other.x]))
+    }
+}
+fn main() {
+    print(W(x: 1) == W(x: 2))
+}
+=== expect codes ===
+E0140 9:9
+=== case implicit_eq_call_should_close_an_instantiation_cycle [2: an array of an operand that grows, reached through the hub] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+extend<T: Eq> W<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        [W(x: [self.x])] == [W(x: [other.x])]
+    }
+}
+fn main() {
+    print(W(x: 1) == W(x: 2))
+}
+=== expect codes ===
+E0140 6:9
+=== case implicit_eq_call_should_close_an_instantiation_cycle [3: an operand that does not grow] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+extend<T: Eq> W<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        [self.x] == [other.x]
+    }
+}
+fn main() {
+    print(W(x: 1) == W(x: 2))
+}
+=== expect clean ===
+=== case implicit_print_should_close_an_instantiation_cycle [0: a print of a class that grows] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+extend<T> W<T>: Display {
+    fn to_string(self) -> string {
+        print(W(x: [self.x]))
+        "w"
+    }
+}
+fn main() {
+    print(W(x: 1))
+}
+=== expect codes ===
+E0140 6:9
+=== case implicit_print_should_close_an_instantiation_cycle [1: a print of an enum payload, reached through its generated Di] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+enum Pick<U> {
+    One(U)
+}
+extend<T> W<T>: Display {
+    fn to_string(self) -> string {
+        print(Pick.One(W(x: [self.x])))
+        "w"
+    }
+}
+fn main() {
+    print(W(x: 1))
+}
+=== expect codes ===
+E0140 9:9
+=== case implicit_print_should_close_an_instantiation_cycle [2: a print that does not grow] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+extend<T> W<T>: Display {
+    fn to_string(self) -> string {
+        print([self.x])
+        "w"
+    }
+}
+fn main() {
+    print(W(x: 1))
+}
+=== expect clean ===
+=== case implicit_dbg_should_close_an_instantiation_cycle [0: a dbg of a class that grows] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+struct Wrap<T> {
+    v: W<T>
+}
+struct Hold<T> {
+    v: W<[T]>
+}
+enum Pick<U> {
+    One(U)
+}
+enum Pair<U> {
+    Two(U, U)
+}
+enum Tree<U> {
+    Leaf(U)
+    Node(Tree<U>, Tree<U>)
+}
+enum Both<U> {
+    One(Hold<U>)
+}
+enum PassOn<U> {
+    One(Wrap<U>)
+}
+enum NestW<U> {
+    One(Pick<Wrap<U>>)
+}
+enum Grow<U> {
+    One(Wrap<[U]>)
+}
+enum Nest<U> {
+    One(Pick<Pick<U>>)
+}
+enum NestPhantom<U> {
+    One(Phantom<i64, Pick<U>>)
+}
+enum Phantom<U, P> {
+    One(U)
+}
+enum Bag<U> {
+    Many([U])
+    Maybe(U?)
+}
+extend<T> W<T>: Display {
+    fn to_string(self) -> string {
+        dbg(W(x: [self.x]))
+        "w"
+    }
+}
+fn main() {
+    print(W(x: 1))
+}
+=== expect codes ===
+E0140 47:9
+=== case implicit_dbg_should_close_an_instantiation_cycle [1: a dbg of a class whose field type grows] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+struct Wrap<T> {
+    v: W<T>
+}
+struct Hold<T> {
+    v: W<[T]>
+}
+enum Pick<U> {
+    One(U)
+}
+enum Pair<U> {
+    Two(U, U)
+}
+enum Tree<U> {
+    Leaf(U)
+    Node(Tree<U>, Tree<U>)
+}
+enum Both<U> {
+    One(Hold<U>)
+}
+enum PassOn<U> {
+    One(Wrap<U>)
+}
+enum NestW<U> {
+    One(Pick<Wrap<U>>)
+}
+enum Grow<U> {
+    One(Wrap<[U]>)
+}
+enum Nest<U> {
+    One(Pick<Pick<U>>)
+}
+enum NestPhantom<U> {
+    One(Phantom<i64, Pick<U>>)
+}
+enum Phantom<U, P> {
+    One(U)
+}
+enum Bag<U> {
+    Many([U])
+    Maybe(U?)
+}
+extend<T> W<T>: Display {
+    fn to_string(self) -> string {
+        let _ = dbg(Hold(v: W(x: [self.x])))
+        "w"
+    }
+}
+fn main() {
+    print(W(x: 1))
+}
+=== expect codes ===
+E0140 8:8
+=== case implicit_dbg_should_close_an_instantiation_cycle [2: a dbg of an array of such a class] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+struct Wrap<T> {
+    v: W<T>
+}
+struct Hold<T> {
+    v: W<[T]>
+}
+enum Pick<U> {
+    One(U)
+}
+enum Pair<U> {
+    Two(U, U)
+}
+enum Tree<U> {
+    Leaf(U)
+    Node(Tree<U>, Tree<U>)
+}
+enum Both<U> {
+    One(Hold<U>)
+}
+enum PassOn<U> {
+    One(Wrap<U>)
+}
+enum NestW<U> {
+    One(Pick<Wrap<U>>)
+}
+enum Grow<U> {
+    One(Wrap<[U]>)
+}
+enum Nest<U> {
+    One(Pick<Pick<U>>)
+}
+enum NestPhantom<U> {
+    One(Phantom<i64, Pick<U>>)
+}
+enum Phantom<U, P> {
+    One(U)
+}
+enum Bag<U> {
+    Many([U])
+    Maybe(U?)
+}
+extend<T> W<T>: Display {
+    fn to_string(self) -> string {
+        let _ = dbg([Hold(v: W(x: [self.x]))])
+        "w"
+    }
+}
+fn main() {
+    print(W(x: 1))
+}
+=== expect codes ===
+E0140 8:8

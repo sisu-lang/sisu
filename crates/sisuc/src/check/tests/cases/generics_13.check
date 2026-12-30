@@ -1,0 +1,3728 @@
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [7: u8_item_reversed_sub] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = 20 - get(U8Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [8: u8_item_literal_overflow] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(U8Clash(v: n)) - 256
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0040 28:34
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [9: u8_item_open_local_overflow] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let a = 256
+    let r = get(U8Clash(v: n)) - a
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0040 28:13
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [10: u8_item_compound_overflow] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let mut r = get(U8Clash(v: n))
+    r += 256
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0040 29:10
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [11: f64_item_settled_sub_int] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(F64Clash(v: n)) - 1
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [12: f64_item_settled_int_sub] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = 1 - get(F64Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [13: f64_item_settled_float_sub] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = 1.5 - get(F64Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [14: f64_item_defaulted_via_final_kahn] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r1 = get(F64Def(v: n)) - 1
+    let r2 = 1 - get(F64Def(v: n))
+    print(r1)
+    print(r2)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [15: f64_item_inexact_literal] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(F64Clash(v: n)) - 9007199254740993
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0104 28:35
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [16: i64_item_with_float_literal] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) - 1.5
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0032 28:30
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [17: string_default_add_rhs] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) + "!"
+    print(r)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [18: string_default_add_lhs] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = "!" + get(Clash(v: n))
+    print(r)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [19: string_default_chained_add] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = (get(Clash(v: n)) + "a") + "b"
+    print(r)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [20: string_default_side_effect_add] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) + side("!")
+    print(r)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [21: same_assoc_both_sides_settled] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) - get(Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [22: same_assoc_both_sides_defaulted_single_error] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) - get(Clash(v: n))
+    print(r)
+}
+
+=== expect codes ===
+E0032 28:13
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [23: two_distinct_locals_numeric] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let m = 6
+    let r = get(Clash(v: n)) - get(Clash(v: m))
+    let x: u8 = n
+    let y: u8 = m
+    print(r)
+    print(x)
+    print(y)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [24: two_distinct_locals_string_add] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let m = 6
+    let r = get(Clash(v: n)) + get(Clash(v: m))
+    print(r)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [25: two_distinct_locals_second_defaults_string] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let m = 6
+    let r = get(Clash(v: n)) - get(Clash(v: m))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0032 29:32
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [26: defaulted_string_add_int] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) + 1
+    print(r)
+}
+
+=== expect codes ===
+E0032 28:32
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [27: defaulted_int_add_string] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = 1 + get(Clash(v: n))
+    print(r)
+}
+
+=== expect codes ===
+E0032 28:13
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [28: settled_u8_i64_mismatch] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let a: u8 = 1
+    let r = get(Clash(v: n)) - a
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0032 29:30
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [29: settled_compound_mismatch] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let mut r = get(Clash(v: n))
+    let a: u8 = 1
+    r -= a
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0032 30:7
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [30: settled_char_arithmetic] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(CharClash(v: n)) - 1
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0094 28:34
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [31: generic_fn_positive_default_i64] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+struct GenClash<T, P> { v: T; p: P }
+extend<P> GenClash<i64, P>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend<P> GenClash<u8, P>: Source { type Item = P; fn get(self) -> P { self.p } }
+fn f<P>(p: P) {
+let n = 5
+let r = get(GenClash(v: n, p: p)) - 1
+print(r)
+}
+fn main() { f(1) }
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [32: compound_lhs_local_sub] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let mut r = get(Clash(v: n))
+    r -= 1
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [33: compound_lhs_local_str_add] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let mut r = get(Clash(v: n))
+    r += "!"
+    print(r)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [34: compound_lhs_field_sub] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let mut b = Box(f: get(Clash(v: n)))
+    b.f -= 1
+    let x: u8 = n
+    print(b.f)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [35: compound_lhs_field_str_add] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let mut b = Box(f: get(Clash(v: n)))
+    b.f += "!"
+    print(b.f)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [36: compound_lhs_index_sub] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let mut arr = [get(Clash(v: n))]
+    arr[0] -= 1
+    let x: u8 = n
+    print(arr[0])
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [37: compound_lhs_index_str_add] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let mut arr = [get(Clash(v: n))]
+    arr[0] += "!"
+    print(arr[0])
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [38: compound_rhs_open_int_add] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let mut r = 1
+    r += get(Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [39: compound_rhs_closed_i64_sub] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let mut r: i64 = 100
+    r -= get(Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [40: compound_rhs_closed_str_add] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let mut r: string = "a"
+    r += get(Clash(v: n))
+    print(r)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [41: compound_rhs_field_sub] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let mut b = Box(f: 100)
+    b.f -= get(Clash(v: n))
+    let x: u8 = n
+    print(b.f)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [42: compound_rhs_index_add] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let mut arr: [i64] = [100]
+    arr[0] += get(Clash(v: n))
+    let x: u8 = n
+    print(arr[0])
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [43: compound_i64_add_string_error] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let mut r = get(Clash(v: n))
+    r += "!"
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0032 29:10
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [44: any_local_none_settled] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = None
+    let r = get(Clash(v: n)) - 1
+    let x: i64? = n
+    print(r)
+    print(x ?? 0)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [45: any_local_none_unsettled] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = None
+    let r = get(Clash(v: n)) - 1
+    print(r)
+}
+
+=== expect codes ===
+E0050 28:17
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [46: open_local_partner_n_before_a] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let a = 1
+    let r = get(U8Clash(v: n)) - a
+    let x: u8 = n
+    let y: u8 = a
+    print(r)
+    print(x)
+    print(y)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [47: open_local_partner_a_before_n] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let a = 1
+    let r = get(U8Clash(v: n)) - a
+    let y: u8 = a
+    let x: u8 = n
+    print(r)
+    print(x)
+    print(y)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [48: open_local_partner_conflict] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let a = 1
+    let r = get(U8Clash(v: n)) - a
+    let x: u8 = n
+    let y: i64 = a
+    print(r)
+    print(x)
+    print(y)
+}
+
+=== expect codes ===
+E0032 31:18
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [49: for_any_local_numeric_n_before_a] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let a = []
+    for x in a {
+        let r = x - get(Clash(v: n))
+        print(r)
+    }
+    let u: u8 = n
+    let _k: [i64] = a
+    print(u)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [50: for_any_local_numeric_a_before_n] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let a = []
+    for x in a {
+        let r = x - get(Clash(v: n))
+        print(r)
+    }
+    let _k: [i64] = a
+    let u: u8 = n
+    print(u)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [51: for_any_local_string_add] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let a = []
+    for x in a {
+        let r = x + get(Clash(v: n))
+        print(r)
+    }
+    let _k: [string] = a
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [52: open_generic_call_partner] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = mk() - get(Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [53: chained_deferred_arithmetic] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) - 1
+    let r2 = r + 2
+    let x: u8 = n
+    print(r2)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [54: nested_if_partner_valid] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = (if true { 1 } else { 2 }) - get(Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [55: nested_match_partner_valid] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = (match 0 { 0 => 1; _ => 2 }) - get(Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [56: nested_if_partner_f64] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = (if true { 1 } else { 2 }) - get(F64Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [57: nested_if_partner_u8_overflow] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = (if true { 1 } else { 256 }) - get(U8Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0040 28:35
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [58: nested_if_return_branch_partner] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) - (if true { return } else { 1 })
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [59: nested_if_partner_conflicting] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = (if true { 1 } else { "no" }) - get(Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0032 28:14
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [60: nested_match_partner_conflicting] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = (match 0 { 0 => 1; _ => "no" }) - get(Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0032 28:14
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [61: concrete_base_open_interface_arg] ===
+=== source ===
+interface Has<U> { type Item; fn item(self, _u: U) -> Self.Item }
+struct A {}
+extend A: Has<i64> { type Item = string; fn item(self, _u: i64) -> string { "hi" } }
+extend A: Has<u8> { type Item = i64; fn item(self, _u: u8) -> i64 { 42 } }
+fn get_item<T: Has<U>, U>(t: T, u: U) -> T.Item { t.item(u) }
+fn main() {
+    let n = 5
+    let r = get_item(A(), n) - 1
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [62: nested_assoc_projection] ===
+=== source ===
+interface Inner { type Out; fn out(self) -> Self.Out }
+interface Outer { type Mid: Inner; fn mid(self) -> Self.Mid }
+struct SStr {}
+struct SInt {}
+extend SStr: Inner { type Out = string; fn out(self) -> string { "hi" } }
+extend SInt: Inner { type Out = i64; fn out(self) -> i64 { 42 } }
+struct OuterBox<T> { v: T }
+extend OuterBox<i64>: Outer { type Mid = SStr; fn mid(self) -> SStr { SStr() } }
+extend OuterBox<u8>: Outer { type Mid = SInt; fn mid(self) -> SInt { SInt() } }
+fn get_out<T: Outer>(t: T) -> T.Mid.Out { t.mid().out() }
+fn main() {
+    let n = 5
+    let r = get_out(OuterBox(v: n)) - 1
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [63: ambiguous_method_in_scope] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct Dup {}
+extend Dup: A1 { fn dup(self) -> i64 { 1 } }
+extend Dup: B1 { fn dup(self) -> string { "a" } }
+fn main() {
+let n = 5
+let m = 6
+let r1 = get(Clash(v: n)) - 1
+let r2 = 1 - get(Clash(v: n))
+let r3 = get(Clash(v: m)) + "!"
+let x: u8 = n
+print(r1)
+print(r2)
+print(r3)
+print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [64: compound_array_shape_single_error] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = [get(Clash(v: n))] + [get(Clash(v: n))]
+    print(r)
+}
+
+=== expect codes ===
+E0032 28:13
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [65: unary_neg_some_no_warning] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = -Some(get(Clash(v: n)))
+    print(r)
+}
+
+=== expect codes ===
+E0032 28:14
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [66: two_stage_nested_assoc_rewatches_second_local] ===
+=== source ===
+interface Inner<V> { type Out; fn out(self, _v: V) -> Self.Out }
+struct Fixed {}
+extend Fixed: Inner<i64> { type Out = string; fn out(self, _v: i64) -> string { "no" } }
+extend Fixed: Inner<u8> { type Out = string; fn out(self, _v: u8) -> string { "no" } }
+struct M {}
+extend M: Inner<i64> { type Out = string; fn out(self, _v: i64) -> string { "no" } }
+extend M: Inner<u8> { type Out = i64; fn out(self, _v: u8) -> i64 { 42 } }
+interface Outer { type Mid; fn mid(self) -> Self.Mid }
+struct Two<U> { u: U }
+extend Two<i64>: Outer { type Mid = Fixed; fn mid(self) -> Fixed { Fixed() } }
+extend Two<u8>: Outer { type Mid = M; fn mid(self) -> M { M() } }
+fn step1<T: Outer>(t: T) -> T.Mid { t.mid() }
+fn step2<X: Inner<V>, V>(x: X, v: V) -> X.Out { x.out(v) }
+fn main() {
+let n = 5
+let m = 6
+let r = step2(step1(Two(u: n)), m) - 1
+let x: u8 = n
+let y: u8 = m
+print(r)
+print(x)
+print(y)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [67: partner_conflict_keeps_deferred_binary_op_quiet] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let mut a = []
+    for x in a {
+        let _ = get(Clash(v: n)) - x
+    }
+    a.push(1)
+    a.push("hi")
+    let x: u8 = n
+    print(x)
+}
+
+=== expect codes ===
+E0032 33:12
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [68: compound_add_int_on_defaulted_string_place] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let mut r = get(Clash(v: n))
+    r += 1
+    print(r)
+}
+
+=== expect codes ===
+E0032 29:10
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [69: open_generic_call_partner_on_rhs] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) - mk()
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [70: id_open_assoc_sub_literal] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = id(get(Clash(v: n))) - 1
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [71: id_literal_sub_open_assoc_i64] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = id(1) - get(Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [72: id_literal_sub_open_assoc_u8] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = id(20) - get(U8Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [73: id_literal_sub_open_assoc_f64] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = id(1) - get(F64Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [74: id_open_assoc_defaulted_str_add] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = id(get(Clash(v: n))) + "!"
+    print(r)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [75: same_assoc_type_param_reports_e0139] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+struct GenClash<T, P> { v: T; p: P }
+extend<P> GenClash<i64, P>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend<P> GenClash<u8, P>: Source { type Item = P; fn get(self) -> P { self.p } }
+fn f<P>(p: P) {
+let n = 5
+let r = get(GenClash(v: n, p: p)) - get(GenClash(v: n, p: p))
+let x: u8 = n
+print(x)
+let _ = r
+}
+fn main() { f(1) }
+
+=== expect codes ===
+E0139 31:9
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [76: same_if_assoc] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = (if true { get(Clash(v: n)) } else { get(Clash(v: n)) }) - (if true { get(Clash(v: n)) } else { get(Clash(v: n)) })
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [0: neg_settled, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct S {}
+extend S: A1 { fn dup(self) -> i64 { 1 } }
+extend S: B1 { fn dup(self) -> string { "a" } }
+fn main() {
+    let n = 5
+    let r = -get(Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [1: neg_defaulted, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct S {}
+extend S: A1 { fn dup(self) -> i64 { 1 } }
+extend S: B1 { fn dup(self) -> string { "a" } }
+fn main() {
+    let n = 5
+    let r = -get(Clash(v: n))
+    print(r)
+}
+
+=== expect codes ===
+E0032 17:14
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [2: non_local_literal, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct S {}
+extend S: A1 { fn dup(self) -> i64 { 1 } }
+extend S: B1 { fn dup(self) -> string { "a" } }
+fn main() {
+    let r = get(Clash(v: 5)) - 1
+    print(r)
+}
+
+=== expect codes ===
+E0032 16:13
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [3: sub_bool, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct S {}
+extend S: A1 { fn dup(self) -> i64 { 1 } }
+extend S: B1 { fn dup(self) -> string { "a" } }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) - true
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0032 17:32
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [4: sub_string, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct S {}
+extend S: A1 { fn dup(self) -> i64 { 1 } }
+extend S: B1 { fn dup(self) -> string { "a" } }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) - "!"
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0032 17:32
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [5: sub_none_rhs, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct S {}
+extend S: A1 { fn dup(self) -> i64 { 1 } }
+extend S: B1 { fn dup(self) -> string { "a" } }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) - None
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0032 17:32
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [6: sub_none_lhs, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct S {}
+extend S: A1 { fn dup(self) -> i64 { 1 } }
+extend S: B1 { fn dup(self) -> string { "a" } }
+fn main() {
+    let n = 5
+    let r = None - get(Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0032 17:13
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [7: sub_return, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct S {}
+extend S: A1 { fn dup(self) -> i64 { 1 } }
+extend S: B1 { fn dup(self) -> string { "a" } }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) - return
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0043 17:32
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [8: add_ambiguous_method, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct S {}
+extend S: A1 { fn dup(self) -> i64 { 1 } }
+extend S: B1 { fn dup(self) -> string { "a" } }
+fn main() {
+    let n = 5
+    let _r = get(Clash(v: n)) + S().dup()
+    let x: u8 = n
+    print(x)
+}
+
+=== expect codes ===
+E0156 17:37
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [9: annotated_let_i64, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct S {}
+extend S: A1 { fn dup(self) -> i64 { 1 } }
+extend S: B1 { fn dup(self) -> string { "a" } }
+fn main() {
+    let n = 5
+    let r: i64 = get(Clash(v: n)) - 1
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+E0032 17:18
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [10: annotated_let_i64_opt, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct S {}
+extend S: A1 { fn dup(self) -> i64 { 1 } }
+extend S: B1 { fn dup(self) -> string { "a" } }
+fn main() {
+    let n = 5
+    let _r: i64? = get(Clash(v: n)) - 1
+    let x: u8 = n
+    print(x)
+}
+
+=== expect codes ===
+E0032 17:20
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [11: annotated_let_string_opt, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct S {}
+extend S: A1 { fn dup(self) -> i64 { 1 } }
+extend S: B1 { fn dup(self) -> string { "a" } }
+fn main() {
+    let n = 5
+    let _r: string? = get(Clash(v: n)) + "!"
+}
+
+=== expect codes ===
+E0032 17:23
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [12: annotated_let_i64_double_opt, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct S {}
+extend S: A1 { fn dup(self) -> i64 { 1 } }
+extend S: B1 { fn dup(self) -> string { "a" } }
+fn main() {
+    let n = 5
+    let _r: i64?? = get(Clash(v: n)) - 1
+    let x: u8 = n
+    print(x)
+}
+
+=== expect codes ===
+E0032 17:21
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [13: annotated_let_open_interface_arg, unchanged] ===
+=== source ===
+interface Has<U> { type Item; fn item(self, _u: U) -> Self.Item }
+struct A {}
+extend A: Has<i64> { type Item = string; fn item(self, _u: i64) -> string { "hi" } }
+extend A: Has<u8> { type Item = i64; fn item(self, _u: u8) -> i64 { 42 } }
+fn get_item<T: Has<U>, U>(t: T, u: U) -> T.Item { t.item(u) }
+fn main() {
+    let n = 5
+    let _x: i64 = get_item(A(), n)
+    let u: u8 = n
+    print(u)
+}
+
+=== expect codes ===
+E0032 8:19
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [14: two_stage_nested_assoc_quiet_after_reported_open_second_loca] ===
+=== source ===
+interface Inner<V> { type Out; fn out(self, _v: V) -> Self.Out }
+struct M {}
+extend M: Inner<i64?> { type Out = i64; fn out(self, _v: i64?) -> i64 { 42 } }
+interface Outer { type Mid; fn mid(self) -> Self.Mid }
+struct Two<U> { u: U }
+extend Two<i64>: Outer { type Mid = M; fn mid(self) -> M { M() } }
+extend Two<u8>: Outer { type Mid = M; fn mid(self) -> M { M() } }
+fn step1<T: Outer>(t: T) -> T.Mid { t.mid() }
+fn step2<X: Inner<V>, V>(x: X, v: V) -> X.Out { x.out(v) }
+fn main() {
+let n = 5
+let m = None
+let _ = m?.foo()
+let r = step2(step1(Two(u: n)), m) - 1
+let x: u8 = n
+print(r)
+print(x)
+}
+
+=== expect codes ===
+E0050 13:9
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [15: non_deferrable_open_optional_partner_on_rhs, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct S {}
+extend S: A1 { fn dup(self) -> i64 { 1 } }
+extend S: B1 { fn dup(self) -> string { "a" } }
+fn main() {
+    let n = 5
+    let o = Some(n)
+    let _a = get(Clash(v: n)) - o
+    let x: u8 = n
+    print(x)
+}
+
+=== expect codes ===
+E0032 18:14
+E0032 18:33
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [16: non_deferrable_open_optional_partner_on_lhs, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct S {}
+extend S: A1 { fn dup(self) -> i64 { 1 } }
+extend S: B1 { fn dup(self) -> string { "a" } }
+fn main() {
+    let n = 5
+    let o = Some(n)
+    let _b = o - get(Clash(v: n))
+    let x: u8 = n
+    print(x)
+}
+
+=== expect codes ===
+E0032 18:14
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [17: pair_conflict_lhs_open_assoc_rhs, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct S {}
+extend S: A1 { fn dup(self) -> i64 { 1 } }
+extend S: B1 { fn dup(self) -> string { "a" } }
+fn main() {
+    let n = 5
+    let r = pair(1, "a") - get(Clash(v: n))
+    print(r)
+}
+
+=== expect codes ===
+E0032 17:13
+=== case open_assoc_arithmetic_controls_should_keep_existing_behavior [18: open_assoc_lhs_pair_conflict_rhs, unchanged] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct S {}
+extend S: A1 { fn dup(self) -> i64 { 1 } }
+extend S: B1 { fn dup(self) -> string { "a" } }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) - pair(1, "a")
+    print(r)
+}
+
+=== expect codes ===
+E0032 17:32
+=== case open_assoc_compare_equal_should_accept_settled_shapes [0: lt_assoc_before_lit] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = get(Clash(v: n)) < 1
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [1: lt_lit_before_assoc] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = 1 < get(Clash(v: n))
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [2: eq_assoc_before_lit] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = get(Clash(v: n)) == 1
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [3: eq_lit_before_assoc] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = 1 == get(Clash(v: n))
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [4: ne_assoc_lit] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = get(Clash(v: n)) != 1
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [5: lt_same_assoc] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = get(Clash(v: n)) < get(Clash(v: n))
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [6: eq_same_assoc] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = get(Clash(v: n)) == get(Clash(v: n))
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [7: lt_same_assoc_default_string] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = get(Clash(v: n)) < get(Clash(v: n))
+    print(a)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [8: lt_three_operand_chain] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = 0 < get(Clash(v: n)) < 100
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [9: lt_three_operand_string_chain] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = "a" < get(Clash(v: n)) < "z"
+    let b = get(Clash(v: n)) <= get(Clash(v: n)) <= get(Clash(v: n))
+    print(a)
+    print(b)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [10: lt_custom_ord_and_eq] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct Custom { v: i64 }
+extend Custom: Eq { fn eq(self, other: Custom) -> bool { self.v == other.v } }
+extend Custom: Ord { fn less(self, other: Custom) -> bool { self.v < other.v } }
+struct CustomClash<T> { v: T }
+extend CustomClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CustomClash<u8>: Source { type Item = Custom; fn get(self) -> Custom { Custom(v: 7) } }
+fn main() {
+let n = 5
+let a = get(CustomClash(v: n)) < get(CustomClash(v: n))
+let b = get(CustomClash(v: n)) == get(CustomClash(v: n))
+let x: u8 = n
+print(a)
+print(b)
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [11: lt_move_only_ord_and_eq] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct MoveBox<T>: NoCopy { v: T }
+extend<T: Eq> MoveBox<T>: Eq { fn eq(self, other: MoveBox<T>) -> bool { self.v == other.v } }
+extend<T: Ord> MoveBox<T>: Ord { fn less(self, other: MoveBox<T>) -> bool { self.v < other.v } }
+fn main() {
+let n = 5
+let a = MoveBox(v: get(Clash(v: n))) < MoveBox(v: 100)
+let b = MoveBox(v: get(Clash(v: n))) == MoveBox(v: 42)
+assert(MoveBox(v: get(Clash(v: n))) < MoveBox(v: 100))
+assert(MoveBox(v: get(Clash(v: n))) == MoveBox(v: 42))
+let x: u8 = n
+print(a)
+print(b)
+print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [12: assert_cmp_and_eq] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct OptClash<T> { v: T }
+extend OptClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend OptClash<u8>: Source { type Item = i64?; fn get(self) -> i64? { None } }
+fn main() {
+let n = 5
+assert(get(Clash(v: n)) < 100)
+assert(get(Clash(v: n)) == 42)
+assert(get(OptClash(v: n)) == None)
+let x: u8 = n
+print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [13: eq_optional_none] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct OptClash<T> { v: T }
+extend OptClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend OptClash<u8>: Source { type Item = i64?; fn get(self) -> i64? { Some(1) } }
+fn main() {
+let n = 5
+let a = get(OptClash(v: n)) == None
+let b = None == get(OptClash(v: n))
+let x: u8 = n
+print(a)
+print(b)
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [14: eq_optional_none_no_eq_payload] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct NoEq { _d: any Display }
+struct OptNoEq<T> { v: T }
+extend OptNoEq<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend OptNoEq<u8>: Source { type Item = NoEq?; fn get(self) -> NoEq? { Some(NoEq(_d: 1)) } }
+fn main() {
+let n = 5
+let a = get(OptNoEq(v: n)) == None
+let x: u8 = n
+print(a)
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [15: eq_optional_one_layer_wrap] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = get(Clash(v: n)) == Some(42)
+    let b = Some(42) == get(Clash(v: n))
+    let x: u8 = n
+    print(a)
+    print(b)
+    print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [16: eq_nested_optional_and_array] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = Some(get(Clash(v: n))) == Some(42)
+    let b = [get(Clash(v: n))] == [42]
+    let c = Some(get(Clash(v: n))) == Some(get(Clash(v: n)))
+    let d = [get(Clash(v: n))] == [get(Clash(v: n))]
+    let x: u8 = n
+    print(a)
+    print(b)
+    print(c)
+    print(d)
+    print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [17: lt_nested_box_ord] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct Box<T> { v: T }
+extend<T: Ord> Box<T>: Ord { fn less(self, other: Box<T>) -> bool { self.v < other.v } }
+fn main() {
+let n = 5
+let a = Box(v: get(Clash(v: n))) < Box(v: 100)
+let x: u8 = n
+print(a)
+print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [18: lt_unit_and_char] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct UnitClash<T> { v: T }
+extend UnitClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend UnitClash<u8>: Source { type Item = unit; fn get(self) {} }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'z' } }
+fn make_unit() {}
+fn main() {
+let n = 5
+let m = 6
+let a = make_unit() < get(UnitClash(v: n))
+let b = 'a' < get(CharClash(v: m))
+let x: u8 = n
+let y: u8 = m
+print(a)
+print(b)
+print(x)
+print(y)
+let _ = get(Clash(v: 5))
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [19: lt_f64_int_literal] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+fn main() {
+let n = 5
+let a = get(F64Clash(v: n)) < 1
+let x: u8 = n
+print(a)
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [20: eq_open_any_local_partner] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn mk<T>() -> T { panic("mk") }
+fn main() {
+let n = 5
+let y = mk()
+let a = get(Clash(v: n)) == y
+let x: u8 = n
+print(a)
+print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [21: lt_and_eq_chained_with_deferred_add] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let m = 6
+    let a = get(Clash(v: n)) + 1 < 50
+    let b = get(Clash(v: m)) + "!" == "hi!"
+    let x: u8 = n
+    print(a)
+    print(b)
+    print(x)
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [22: eq_early_exit_spill] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct DynStr<T> { v: T }
+extend DynStr<i64>: Source { type Item = string; fn get(self) -> string { let a = "h"; a + "i" } }
+extend DynStr<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn check_early(flag: bool) {
+let n = 5
+let a = get(DynStr(v: n)) == (if flag { return } else { "hi" })
+print(a)
+}
+fn main() {
+check_early(true)
+let _ = get(Clash(v: 5))
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_accept_settled_shapes [23: lt_default_param_i64_clean] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct GenClash<T, U> { v: T; _p: U }
+extend<U> GenClash<i64, U>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend<U> GenClash<u8, U>: Source { type Item = U; fn get(self) -> U { self._p } }
+fn f<U>(u: U) {
+let n = 5
+let a = get(GenClash(v: n, _p: u)) < 1
+print(a)
+}
+fn main() {
+f(1)
+let _ = get(Clash(v: 5))
+}
+
+=== expect clean ===
+=== case open_assoc_compare_equal_should_report_settled_errors [0: lt_u8_literal_overflow] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+fn main() {
+let n = 5
+let a = get(U8Clash(v: n)) < 256
+let x: u8 = n
+print(a)
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect codes ===
+E0040 14:30
+=== case open_assoc_compare_equal_should_report_settled_errors [1: eq_f64_nan_warning] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+fn main() {
+let n = 5
+let a = get(F64Clash(v: n)) == f64.nan
+let x: u8 = n
+print(a)
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect codes ===
+W0005 14:9
+=== case open_assoc_compare_equal_should_report_settled_errors [2: lt_unsettled_any_local] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn mk<T>() -> T { panic("mk") }
+fn main() {
+let n = mk()
+let a = get(Clash(v: n)) < 1
+print(a)
+}
+
+=== expect codes ===
+E0050 11:9
+=== case open_assoc_compare_equal_should_report_settled_errors [3: eq_beyond_one_layer_settled] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = get(Clash(v: n)) == Some(Some(42))
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect codes ===
+E0032 11:13
+=== case open_assoc_compare_equal_should_report_settled_errors [4: eq_settled_no_eq] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct NoEq { _d: any Display }
+struct NoEqClash<T> { v: T }
+extend NoEqClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend NoEqClash<u8>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(_d: 1) } }
+fn main() {
+let n = 5
+let a = get(NoEqClash(v: n)) == get(NoEqClash(v: n))
+let x: u8 = n
+print(a)
+print(x)
+let _ = get(Clash(v: 5))
+}
+
+=== expect codes ===
+E0159 15:9
+=== case open_assoc_compare_equal_should_report_settled_errors [5: lt_settled_param_missing_ord] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct GenClash<T, U> { v: T; p: U }
+extend<U> GenClash<i64, U>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend<U> GenClash<u8, U>: Source { type Item = U; fn get(self) -> U { self.p } }
+fn cmp_param<U>(u: U) {
+let n = 5
+let a = get(GenClash(v: n, p: u)) < u
+let x: u8 = n
+print(a)
+print(x)
+}
+fn main() {
+cmp_param(1)
+let _ = get(Clash(v: 5))
+}
+
+=== expect codes ===
+E0139 14:9
+=== case open_assoc_compare_equal_should_report_settled_errors [6: eq_settled_param_missing_eq] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+struct GenClash<T, U> { v: T; p: U }
+extend<U> GenClash<i64, U>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend<U> GenClash<u8, U>: Source { type Item = U; fn get(self) -> U { self.p } }
+fn eq_param<U>(u: U) {
+let n = 5
+let a = get(GenClash(v: n, p: u)) == u
+let x: u8 = n
+print(a)
+print(x)
+}
+fn main() {
+eq_param(1)
+let _ = get(Clash(v: 5))
+}
+
+=== expect codes ===
+E0139 14:9
+=== case open_assoc_compare_equal_should_report_settled_errors [7: eq_settled_number_mismatch] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let k: u8 = 1
+    let a = get(Clash(v: n)) == k
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect codes ===
+E0032 12:30
+=== case open_assoc_compare_equal_should_report_settled_errors [8: lt_optional_settled_mismatch] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let a = Some(get(Clash(v: n))) < Some(1)
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+=== expect codes ===
+E0032 11:13

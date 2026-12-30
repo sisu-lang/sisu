@@ -1,0 +1,1249 @@
+=== case panic_argument_count [0] ===
+=== source ===
+fn f() {
+    panic()
+}
+fn main() {}
+=== expect codes ===
+E0053 2:5
+=== case panic_argument_count [1] ===
+=== source ===
+fn f() {
+    panic("a", "b")
+}
+fn main() {}
+=== expect codes ===
+E0053 2:5
+=== case panic_is_never [0] ===
+=== source ===
+fn f() {
+    let n: i64? = None
+    let m = n ?? panic("x")
+}
+fn main() {}
+=== expect clean ===
+=== case panic_is_never [1] ===
+=== source ===
+fn f(c: bool) {
+    let n = if c { 1 } else { panic("x") }
+}
+fn main() {}
+=== expect clean ===
+=== case panic_is_never [2] ===
+=== source ===
+fn f() -> i64 {
+    panic("x")
+}
+fn main() {}
+=== expect clean ===
+=== case panic_is_never [3] ===
+=== source ===
+fn f() {
+    panic("x")
+    print(1)
+}
+fn main() {}
+=== expect codes ===
+W0001 3:5
+=== case panic_is_not_a_value [0] ===
+=== source ===
+fn g(n: i64) {}
+fn f() {
+    let x = panic("x")
+}
+fn main() {}
+=== expect codes ===
+E0043 3:13
+=== case panic_is_not_a_value [1] ===
+=== source ===
+fn g(n: i64) {}
+fn f() {
+    g(panic("x"))
+}
+fn main() {}
+=== expect codes ===
+E0043 3:7
+=== case panic_is_not_a_value [2] ===
+=== source ===
+fn g(n: i64) {}
+fn f() {
+    let y = 1 + panic("x")
+}
+fn main() {}
+=== expect codes ===
+E0043 3:17
+=== case a_panic_with_a_broken_message_should_keep_its_type [0] ===
+=== source ===
+fn g(n: i64) {}
+fn f() {
+    let x = panic(missing)
+}
+fn main() {}
+=== expect codes ===
+E0043 3:13
+E0033 3:19
+=== case a_panic_with_a_broken_message_should_keep_its_type [1] ===
+=== source ===
+fn g(n: i64) {}
+fn f() {
+    let x = panic("{missing}")
+}
+fn main() {}
+=== expect codes ===
+E0043 3:13
+E0033 3:21
+=== case a_panic_with_a_broken_message_should_keep_its_type [2] ===
+=== source ===
+fn g(n: i64) {}
+fn f() {
+    let x = panic(panic("x"))
+}
+fn main() {}
+=== expect codes ===
+E0043 3:13
+E0043 3:19
+=== case a_panic_with_a_broken_message_should_keep_its_type [3] ===
+=== source ===
+fn g(n: i64) {}
+fn f() {
+    let x = panic(1)
+}
+fn main() {}
+=== expect codes ===
+E0043 3:13
+E0032 3:19
+=== case a_panic_with_a_broken_message_should_keep_its_type [4] ===
+=== source ===
+fn g(n: i64) {}
+fn f() {
+    g(panic(1))
+}
+fn main() {}
+=== expect codes ===
+E0043 3:7
+E0032 3:13
+=== case a_panic_with_a_broken_message_should_keep_its_type [5] ===
+=== source ===
+fn g(n: i64) {}
+fn f() {
+    let y = 1 + panic(1)
+}
+fn main() {}
+=== expect codes ===
+E0043 3:17
+E0032 3:23
+=== case a_panic_with_a_broken_message_should_keep_its_type [6] ===
+=== source ===
+fn g(n: i64) {}
+fn f() {
+    let n: i64? = None
+    let m = n ?? panic(1)
+}
+fn main() {}
+=== expect codes ===
+E0032 4:24
+=== case eprint_should_report_the_argument_errors_of_print [0] ===
+=== source ===
+struct P {
+    x: i64
+}
+fn nothing() {}
+fn main() {
+    eprint()
+}
+=== expect codes ===
+E0059 6:5
+=== case eprint_should_report_the_argument_errors_of_print [1] ===
+=== source ===
+struct P {
+    x: i64
+}
+fn nothing() {}
+fn main() {
+    eprint(1, 2)
+}
+=== expect codes ===
+E0059 6:5
+=== case eprint_should_report_the_argument_errors_of_print [2] ===
+=== source ===
+struct P {
+    x: i64
+}
+fn nothing() {}
+fn main() {
+    eprint(if true { 1 })
+}
+=== expect codes ===
+E0043 6:12
+=== case eprint_should_report_the_argument_errors_of_print [3] ===
+=== source ===
+struct P {
+    x: i64
+}
+fn nothing() {}
+fn main() {
+    eprint(panic("x"))
+}
+=== expect codes ===
+E0061 6:12
+=== case eprint_should_accept_an_object_and_an_array ===
+=== source ===
+struct P {
+    x: i64
+}
+fn main() {
+    eprint(P(x: 1))
+    eprint([1])
+}
+=== expect clean ===
+=== case read_line_argument_count ===
+=== source ===
+fn f() {
+    read_line(1)
+}
+fn main() {}
+=== expect codes ===
+E0053 2:5
+=== case prelude_defined_twice_should_report_redeclaration [0] ===
+=== source ===
+fn panic() {}
+fn main() {}
+=== expect diagnostic ===
+E0034 1:4 "panic"
+=== case prelude_defined_twice_should_report_redeclaration [1] ===
+=== source ===
+struct panic {}
+fn main() {}
+=== expect diagnostic ===
+E0034 1:8 "panic"
+=== case prelude_defined_twice_should_report_redeclaration [2] ===
+=== source ===
+const panic = 1
+fn main() {}
+=== expect diagnostic ===
+E0034 1:7 "panic"
+=== case prelude_defined_twice_should_report_redeclaration [3] ===
+=== source ===
+fn print() {}
+fn main() {}
+=== expect diagnostic ===
+E0034 1:4 "print"
+=== case prelude_defined_twice_should_report_redeclaration [4] ===
+=== source ===
+struct print {}
+fn main() {}
+=== expect diagnostic ===
+E0034 1:8 "print"
+=== case prelude_defined_twice_should_report_redeclaration [5] ===
+=== source ===
+const print = 1
+fn main() {}
+=== expect diagnostic ===
+E0034 1:7 "print"
+=== case prelude_defined_twice_should_report_redeclaration [6] ===
+=== source ===
+fn eprint() {}
+fn main() {}
+=== expect diagnostic ===
+E0034 1:4 "eprint"
+=== case prelude_defined_twice_should_report_redeclaration [7] ===
+=== source ===
+struct eprint {}
+fn main() {}
+=== expect diagnostic ===
+E0034 1:8 "eprint"
+=== case prelude_defined_twice_should_report_redeclaration [8] ===
+=== source ===
+const eprint = 1
+fn main() {}
+=== expect diagnostic ===
+E0034 1:7 "eprint"
+=== case prelude_defined_twice_should_report_redeclaration [9] ===
+=== source ===
+fn read_line() {}
+fn main() {}
+=== expect diagnostic ===
+E0034 1:4 "read_line"
+=== case prelude_defined_twice_should_report_redeclaration [10] ===
+=== source ===
+struct read_line {}
+fn main() {}
+=== expect diagnostic ===
+E0034 1:8 "read_line"
+=== case prelude_defined_twice_should_report_redeclaration [11] ===
+=== source ===
+const read_line = 1
+fn main() {}
+=== expect diagnostic ===
+E0034 1:7 "read_line"
+=== case exchange_should_be_a_prelude_name_for_top_level_items [0: fn exchange() {}] ===
+prelude: std
+=== source ===
+fn exchange() {}
+fn main() {}
+=== expect diagnostic ===
+E0034 1:4 "exchange"
+=== case exchange_should_be_a_prelude_name_for_top_level_items [1: struct exchange {}] ===
+prelude: std
+=== source ===
+struct exchange {}
+fn main() {}
+=== expect diagnostic ===
+E0034 1:8 "exchange"
+=== case exchange_should_be_a_prelude_name_for_top_level_items [2: const exchange = 1] ===
+prelude: std
+=== source ===
+const exchange = 1
+fn main() {}
+=== expect diagnostic ===
+E0034 1:7 "exchange"
+=== case exchange_should_be_a_prelude_name_for_top_level_items [3] ===
+prelude: std
+=== source ===
+struct P {
+    fn exchange(self) {}
+}
+fn f(exchange: i64) {
+    let exchange = 1
+}
+fn main() {}
+=== expect clean ===
+=== case an_item_with_a_prelude_function_name_should_poison_its_uses [0: function print] ===
+prelude: std
+=== source ===
+fn print(x: i64, y: i64) -> i64 {
+    x
+}
+
+fn main() {
+    print(1, 2)
+}
+=== expect codes ===
+E0034 1:4
+=== case an_item_with_a_prelude_function_name_should_poison_its_uses [1: struct print] ===
+prelude: std
+=== source ===
+struct print {
+    x: i64
+}
+
+fn main() {
+    print(x: 1)
+}
+=== expect codes ===
+E0034 1:8
+=== case an_item_with_a_prelude_function_name_should_poison_its_uses [2: struct exchange] ===
+prelude: std
+=== source ===
+struct exchange {
+    x: i64
+}
+
+fn main() {
+    let e = exchange(x: 1)
+    print(e.x)
+}
+=== expect codes ===
+E0034 1:8
+=== case an_item_with_a_prelude_function_name_should_poison_its_uses [3: constant print] ===
+prelude: std
+=== source ===
+const print = 1
+
+fn main() {
+    print(print)
+}
+=== expect codes ===
+E0034 1:7
+=== case an_item_with_a_prelude_function_name_should_poison_its_uses [4: function exchange] ===
+prelude: std
+=== source ===
+fn exchange(a: i64) -> i64 {
+    a
+}
+
+fn main() {
+    print(exchange(1))
+}
+=== expect codes ===
+E0034 1:4
+=== case an_item_with_a_prelude_function_name_should_poison_its_uses [5: struct print as a type] ===
+prelude: std
+=== source ===
+struct print {
+    x: i64
+}
+
+fn f(p: print) {}
+fn main() {}
+=== expect codes ===
+E0034 1:8
+=== case an_item_with_a_prelude_function_name_should_poison_its_uses [6: enum dbg as a type] ===
+prelude: std
+=== source ===
+enum dbg {
+    A
+}
+
+fn f(d: dbg) {}
+fn main() {}
+=== expect codes ===
+E0034 1:6
+=== case an_item_with_a_prelude_function_name_should_poison_its_uses [7: alias read_line as a type] ===
+prelude: std
+=== source ===
+type read_line = i64
+
+fn main() {
+    let x: read_line = 1
+}
+=== expect codes ===
+E0034 1:6
+=== case an_item_with_a_prelude_function_name_should_poison_its_uses [8: interface panic] ===
+prelude: std
+=== source ===
+interface panic {
+    fn f(self)
+}
+
+fn main() {
+    panic(1, 2)
+}
+=== expect codes ===
+E0034 1:11
+=== case an_item_with_a_prelude_function_name_should_poison_its_uses [9: struct dbg] ===
+prelude: std
+=== source ===
+struct dbg {}
+fn main() {
+    let v = dbg([])
+}
+=== expect codes ===
+E0034 1:8
+=== case an_item_named_option_or_result_should_leave_it_to_the_built_in [0: struct Result] ===
+prelude: std
+=== source ===
+struct Result {}
+
+fn f() -> Result<i64, string> {
+    Ok(1)
+}
+
+fn main() {
+    print(1)
+}
+=== expect codes ===
+E0026 1:8
+=== case an_item_named_option_or_result_should_leave_it_to_the_built_in [1: enum Result] ===
+prelude: std
+=== source ===
+enum Result {
+    A
+}
+
+fn f() -> Result<i64, string> {
+    Ok(1)
+}
+
+fn main() {
+    print(1)
+}
+=== expect codes ===
+E0026 1:6
+=== case an_item_named_option_or_result_should_leave_it_to_the_built_in [2: interface Result] ===
+prelude: std
+=== source ===
+interface Result {}
+
+fn f() -> Result<i64, string> {
+    Ok(1)
+}
+
+fn main() {
+    print(1)
+}
+=== expect codes ===
+E0026 1:11
+=== case an_item_named_option_or_result_should_leave_it_to_the_built_in [3: constant Result] ===
+prelude: std
+=== source ===
+const Result = 1
+
+fn f() -> Result<i64, string> {
+    Ok(1)
+}
+
+fn main() {
+    print(1)
+}
+=== expect codes ===
+E0026 1:7
+=== case an_item_named_option_or_result_should_leave_it_to_the_built_in [4: struct Option] ===
+prelude: std
+=== source ===
+struct Option {}
+
+fn f() -> i64? {
+    None
+}
+
+fn main() {
+    let o: Option<i64> = Some(1)
+}
+=== expect codes ===
+E0026 1:8
+=== case an_item_named_option_or_result_should_leave_it_to_the_built_in [5: enum Result, an Ok with no context] ===
+prelude: std
+=== source ===
+enum Result {
+    A
+}
+fn f() {
+    let r = Ok(1)
+}
+fn main() {}
+=== expect codes ===
+E0026 1:6
+E0050 5:13
+=== case prelude_names_should_be_free_elsewhere ===
+=== source ===
+struct P {
+    fn print(self) {}
+}
+fn f(panic: i64) {
+    let print = 1
+}
+fn main() {}
+=== expect clean ===
+=== case todo_is_never [0] ===
+=== source ===
+fn f() {
+    let n: i64? = None
+    print(n ?? todo)
+}
+fn main() {}
+=== expect codes ===
+W0003 3:16
+=== case todo_is_never [1] ===
+=== source ===
+fn f(c: bool) {
+    let n = if c { 1 } else { todo }
+}
+fn main() {}
+=== expect codes ===
+W0003 2:31
+=== case todo_is_never [2] ===
+=== source ===
+fn f() {
+    todo
+    print(1)
+}
+fn main() {}
+=== expect codes ===
+W0003 2:5
+W0001 3:5
+=== case todo_is_not_a_value [0] ===
+=== source ===
+fn g(n: i64) {}
+fn f() {
+    let x = todo
+}
+fn main() {}
+=== expect codes ===
+W0003 3:13
+E0043 3:13
+=== case todo_is_not_a_value [1] ===
+=== source ===
+fn g(n: i64) {}
+fn f() {
+    g(todo)
+}
+fn main() {}
+=== expect codes ===
+W0003 3:7
+E0043 3:7
+=== case todo_is_not_a_value [2] ===
+=== source ===
+fn g(n: i64) {}
+fn f() {
+    let y = 1 + todo
+}
+fn main() {}
+=== expect codes ===
+W0003 3:17
+E0043 3:17
+=== case a_todo_with_a_label_should_keep_its_type ===
+=== source ===
+fn f() {
+    let x = todo(m: "x")
+}
+fn main() {}
+=== expect codes ===
+W0003 2:13
+E0043 2:13
+E0055 2:18
+=== case todo_ends_at_the_line ===
+=== source ===
+fn f() {
+    todo
+    (1)
+}
+fn main() {}
+=== expect codes ===
+W0003 2:5
+W0001 3:5
+W0004 3:5
+=== case result_should_wait_for_its_context_whatever_its_argument [0] ===
+prelude: std
+=== source ===
+fn g() {
+    let r: Result<i64, string> = id(Ok(1))
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types id ===
+["Result<i64, string>", "Result<i64, string>"]
+=== case result_should_wait_for_its_context_whatever_its_argument [1] ===
+prelude: std
+=== source ===
+fn g() {
+    let r: Result<i64, string> = id(Err("x"))
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types id ===
+["Result<i64, string>", "Result<i64, string>"]
+=== case result_should_wait_for_its_context_whatever_its_argument [2] ===
+prelude: std
+=== source ===
+fn f() {
+    let r: Result<Result<i64, string>, string> = Ok(Err("x"))
+}
+fn main() {}
+=== expect tir ===
+"(variant Result.Ok (variant Result.Err \"x\"))"
+=== case dbg_should_wait_for_its_context_when_its_argument_does [0: let v: Result<[f64], [char]> = Ok(dbg([]))] ===
+prelude: std
+=== source ===
+fn f() {
+    let v: Result<[f64], [char]> = Ok(dbg([]))
+}
+fn main() {}
+fn id<T>(x: T) -> T { x }
+=== expect clean ===
+=== case dbg_should_wait_for_its_context_when_its_argument_does [1: let v: Result<i64, [f64]> = Err(dbg([]))] ===
+prelude: std
+=== source ===
+fn f() {
+    let v: Result<i64, [f64]> = Err(dbg([]))
+}
+fn main() {}
+fn id<T>(x: T) -> T { x }
+=== expect clean ===
+=== case dbg_should_wait_for_its_context_when_its_argument_does [2: let v: Result<[f64], i64> = Ok(dbg(dbg([])))] ===
+prelude: std
+=== source ===
+fn f() {
+    let v: Result<[f64], i64> = Ok(dbg(dbg([])))
+}
+fn main() {}
+fn id<T>(x: T) -> T { x }
+=== expect clean ===
+=== case dbg_should_wait_for_its_context_when_its_argument_does [3: let v: [f64] = id(dbg([]))] ===
+prelude: std
+=== source ===
+fn f() {
+    let v: [f64] = id(dbg([]))
+}
+fn main() {}
+fn id<T>(x: T) -> T { x }
+=== expect clean ===
+=== case dbg_should_wait_for_its_context_when_its_argument_does [4: let v: Result<i64, string> = Ok(dbg(1))] ===
+prelude: std
+=== source ===
+fn f() {
+    let v: Result<i64, string> = Ok(dbg(1))
+}
+fn main() {}
+fn id<T>(x: T) -> T { x }
+=== expect clean ===
+=== case result_should_not_be_inferred_from_its_argument_alone ===
+prelude: std
+=== source ===
+fn f() {
+    let r = id(Ok(1))
+}
+fn main() {}
+fn id<T>(x: T) -> T { x }
+=== expect codes ===
+E0050 2:13
+=== case result_should_be_matched_with_bare_names ===
+prelude: std
+=== source ===
+fn f(r: Result<i64, string>) {
+    let n = match r {
+        Ok(n) => n
+        Err(e) => 0
+    }
+}
+fn main() {}
+=== expect clean ===
+=== case result_should_report_what_it_cannot_decide [0] ===
+prelude: std
+=== source ===
+fn f() {
+    let r = Ok(1)
+}
+fn main() {}
+=== expect codes ===
+E0050 2:13
+=== case result_should_report_what_it_cannot_decide [1] ===
+prelude: std
+=== source ===
+fn f() {
+    let r = Err("x")
+}
+fn main() {}
+=== expect codes ===
+E0050 2:13
+=== case result_should_report_what_it_cannot_decide [2] ===
+prelude: std
+=== source ===
+fn f(r: Result<i64, string>) {
+    let n = match r {
+        Ok(n) => n
+    }
+}
+fn main() {}
+=== expect codes ===
+E0130 2:13
+=== case result_should_report_what_it_cannot_decide [3] ===
+prelude: std
+=== source ===
+fn f() {
+    let r = Ok
+}
+fn main() {}
+=== expect codes ===
+E0119 2:13
+=== case result_should_report_what_it_cannot_decide [4] ===
+prelude: std
+=== source ===
+fn f() {
+    let r: Result<i64, string> = Ok(1, 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 2:34
+=== case ok_should_name_nothing_when_no_result_declares_it ===
+=== source ===
+fn f() {
+    let r = Ok(1)
+}
+fn main() {}
+=== expect codes ===
+E0052 2:13
+=== case dbg_should_lower_to_a_node_with_the_source_text ===
+=== source ===
+fn f(x: i64) -> i64 {
+    x
+}
+fn main() {
+    let y = dbg(f(1 +   2)) + 1
+    print(y)
+}
+=== expect tir ===
+"(dbg \"f(1 +   2)\" (call f (+ 1 2)))"
+=== case dbg_should_check_clean_with_the_type_of_its_argument [0: a sum] ===
+=== source ===
+fn f(x: i64) -> i64 {
+    x
+}
+fn main() {
+    let y = dbg(f(1)) + 1
+    print(y)
+}
+=== expect clean ===
+=== case dbg_should_check_clean_with_the_type_of_its_argument [1: an expected u8] ===
+=== source ===
+fn f(x: i64) -> i64 {
+    x
+}
+fn main() {
+    let b: u8 = dbg(200)
+    print(b)
+}
+=== expect clean ===
+=== case dbg_should_check_clean_with_the_type_of_its_argument [2: an expected array] ===
+=== source ===
+fn f(x: i64) -> i64 {
+    x
+}
+fn main() {
+    let xs: [u8] = dbg([1, 2])
+    print(xs)
+}
+=== expect clean ===
+=== case dbg_should_check_clean_with_the_type_of_its_argument [3: an optional] ===
+=== source ===
+fn f(x: i64) -> i64 {
+    x
+}
+fn main() {
+    let name: string? = None
+    let _ = dbg(name)
+}
+=== expect clean ===
+=== case dbg_should_check_clean_with_the_type_of_its_argument [4: a local named dbg] ===
+=== source ===
+fn f(x: i64) -> i64 {
+    x
+}
+fn main() {
+    let dbg = 1
+    print(dbg)
+}
+=== expect clean ===
+=== case dbg_should_check_clean_with_the_type_of_its_argument [5: a statement] ===
+=== source ===
+fn f(x: i64) -> i64 {
+    x
+}
+fn main() {
+    dbg(f(1))
+    dbg(dbg(2))
+    print(1)
+}
+=== expect clean ===
+=== case dbg_should_report_the_argument_errors_of_print [0: dbg(if true { 1 })] ===
+=== source ===
+fn greet() {}
+fn main() {
+    dbg(if true { 1 })
+}
+=== expect codes ===
+E0043 3:9
+=== case dbg_should_report_the_argument_errors_of_print [1: dbg(panic("x"))] ===
+=== source ===
+fn greet() {}
+fn main() {
+    dbg(panic("x"))
+}
+=== expect codes ===
+E0061 3:9
+=== case dbg_should_report_the_argument_errors_of_print [2: dbg()] ===
+=== source ===
+fn greet() {}
+fn main() {
+    dbg()
+}
+=== expect codes ===
+E0059 3:5
+=== case dbg_should_report_the_argument_errors_of_print [3: dbg(1, 2)] ===
+=== source ===
+fn greet() {}
+fn main() {
+    dbg(1, 2)
+}
+=== expect codes ===
+E0059 3:5
+=== case dbg_should_be_a_prelude_name [0] ===
+=== source ===
+fn dbg() {}
+fn main() {}
+=== expect diagnostic ===
+E0034 1:4 "dbg"
+=== case dbg_should_be_a_prelude_name [1] ===
+=== source ===
+struct dbg {}
+fn main() {}
+=== expect diagnostic ===
+E0034 1:8 "dbg"
+=== case dbg_should_be_a_prelude_name [2] ===
+=== source ===
+const dbg = 1
+fn main() {}
+=== expect diagnostic ===
+E0034 1:7 "dbg"
+=== case dbg_should_report_a_broken_argument_once [0: dbg(missing)] ===
+=== source ===
+fn f() {
+    dbg(missing)
+}
+fn main() {}
+=== expect codes ===
+E0033 2:9
+=== case dbg_should_report_a_broken_argument_once [1: dbg(1 + "a")] ===
+=== source ===
+fn f() {
+    dbg(1 + "a")
+}
+fn main() {}
+=== expect codes ===
+E0032 2:9
+=== case a_method_written_as_a_function_should_report_the_array_that_lacks_it [0: an array of u8] ===
+prelude: std
+=== source ===
+fn f(xs: [u8]) {
+    let _ = sum(xs)
+}
+fn main() {}
+=== expect codes ===
+E0070 2:13
+=== case a_method_written_as_a_function_should_report_the_array_that_lacks_it [1: an optional array] ===
+prelude: std
+=== source ===
+fn f(xs: [u8]?) {
+    let _ = sum(xs)
+}
+fn main() {}
+=== expect codes ===
+E0070 2:13
+=== case a_method_written_as_a_function_should_report_the_array_that_lacks_it [2: an array of bool] ===
+prelude: std
+=== source ===
+fn f(xs: [bool]) {
+    let _ = sum(xs)
+}
+fn main() {}
+=== expect codes ===
+E0069 2:13
+=== case a_method_written_as_a_function_should_report_the_array_that_lacks_it [3: a number] ===
+prelude: std
+=== source ===
+fn f(xs: [u8]) {
+    let _ = sum(5)
+}
+fn main() {}
+=== expect codes ===
+E0052 2:13
+=== case a_method_written_as_a_function_should_report_the_array_that_lacks_it [4: an unknown name] ===
+prelude: std
+=== source ===
+fn f(xs: [u8]) {
+    let _ = total(xs)
+}
+fn main() {}
+=== expect codes ===
+E0052 2:13
+=== case a_method_written_as_a_function_should_report_the_array_that_lacks_it [5: an array that has it] ===
+prelude: std
+=== source ===
+fn f(xs: [i64]) {
+    let _ = sum(xs)
+}
+fn main() {}
+=== expect codes ===
+E0070 2:13
+=== case a_method_written_as_a_function_should_report_the_array_that_lacks_it [6] ===
+prelude: std
+=== source ===
+fn f(xs: [bool]) {
+    let _ = sum(xs, missing)
+}
+fn main() {}
+=== expect codes ===
+E0069 2:13
+E0033 2:21
+=== case unsigned_abs_should_report_e0063 [0: u8] ===
+prelude: std
+=== source ===
+fn main() {
+    let u: u8 = 5
+    print(u.abs())
+}
+
+=== expect codes ===
+E0063 3:13
+=== case unsigned_abs_should_report_e0063 [1] ===
+prelude: std
+=== source ===
+fn main() {
+    let u: u8 = 5
+    print(u.min(1))
+}
+
+=== expect clean ===
+=== case unsigned_abs_should_report_e0063 [2: u16] ===
+prelude: std
+=== source ===
+fn main() {
+    let u: u16 = 5
+    print(u.abs())
+}
+
+=== expect codes ===
+E0063 3:13
+=== case unsigned_abs_should_report_e0063 [3] ===
+prelude: std
+=== source ===
+fn main() {
+    let u: u16 = 5
+    print(u.min(1))
+}
+
+=== expect clean ===
+=== case unsigned_abs_should_report_e0063 [4: u32] ===
+prelude: std
+=== source ===
+fn main() {
+    let u: u32 = 5
+    print(u.abs())
+}
+
+=== expect codes ===
+E0063 3:13
+=== case unsigned_abs_should_report_e0063 [5] ===
+prelude: std
+=== source ===
+fn main() {
+    let u: u32 = 5
+    print(u.min(1))
+}
+
+=== expect clean ===
+=== case unsigned_abs_should_report_e0063 [6: u64] ===
+prelude: std
+=== source ===
+fn main() {
+    let u: u64 = 5
+    print(u.abs())
+}
+
+=== expect codes ===
+E0063 3:13
+=== case unsigned_abs_should_report_e0063 [7] ===
+prelude: std
+=== source ===
+fn main() {
+    let u: u64 = 5
+    print(u.min(1))
+}
+
+=== expect clean ===
+=== case unsigned_abs_should_report_e0063 [8] ===
+prelude: std
+=== source ===
+fn main() {
+    let s: i32 = -5
+    print(s.abs())
+}
+
+=== expect clean ===
+=== case user_type_with_integer_width_name_should_report_e0026 [0: i32] ===
+=== source ===
+struct i32 { x: i64 }
+fn main() {}
+
+=== expect codes ===
+E0026 1:8
+=== case user_type_with_integer_width_name_should_report_e0026 [1: u64] ===
+=== source ===
+enum u64 { A }
+fn main() {}
+
+=== expect codes ===
+E0026 1:6
+=== case const_int_abs_should_report_e0086 ===
+prelude: std
+=== source ===
+const C: i8 = (-5).abs()
+fn main() {
+    print(C)
+}
+
+=== expect codes ===
+E0086 1:15
+=== case integer_constant_before_less_than_should_report_e0137 ===
+=== source ===
+fn h(_b: bool) {}
+fn main() {
+    let x: i32 = 1
+    h(i32.max < x, x > (1))
+}
+
+=== expect codes ===
+E0137 4:7
+=== case assert_should_check_arguments_never_const_and_hints [0: one bool] ===
+=== source ===
+fn main() { assert(true) }
+=== expect codes ===
+=== case assert_should_check_arguments_never_const_and_hints [1: two args] ===
+=== source ===
+fn main() { assert(1 < 2, "ordered") }
+=== expect codes ===
+=== case assert_should_check_arguments_never_const_and_hints [2: optional no W0015] ===
+=== source ===
+fn main() { let o: i64? = None; assert(o == None) }
+=== expect codes ===
+=== case assert_should_check_arguments_never_const_and_hints [3: zero args] ===
+=== source ===
+fn main() { assert() }
+=== expect codes ===
+E0053 1:13
+=== case assert_should_check_arguments_never_const_and_hints [4: three args] ===
+=== source ===
+fn main() { assert(true, "a", "b") }
+=== expect codes ===
+E0053 1:13
+=== case assert_should_check_arguments_never_const_and_hints [5: labeled arg] ===
+=== source ===
+fn main() { assert(cond: true) }
+=== expect codes ===
+E0055 1:20
+=== case assert_should_check_arguments_never_const_and_hints [6: mut arg] ===
+=== source ===
+fn main() { let mut b = true; assert(mut b) }
+=== expect codes ===
+E0167 1:38
+=== case assert_should_check_arguments_never_const_and_hints [7: non-bool condition] ===
+=== source ===
+fn main() { assert(1) }
+=== expect codes ===
+E0032 1:20
+=== case assert_should_check_arguments_never_const_and_hints [8: non-string message] ===
+=== source ===
+fn main() { assert(true, 42) }
+=== expect codes ===
+E0032 1:26
+=== case assert_should_check_arguments_never_const_and_hints [9: never condition] ===
+=== source ===
+fn main() { assert(panic("x")) }
+=== expect codes ===
+E0043 1:20
+=== case assert_should_check_arguments_never_const_and_hints [10: never message] ===
+=== source ===
+fn main() { assert(false, panic("x")) }
+=== expect codes ===
+E0043 1:27
+=== case assert_should_check_arguments_never_const_and_hints [11: in const] ===
+=== source ===
+const X = assert(true)
+fn main() {}
+=== expect codes ===
+E0086 1:11
+=== case assert_should_check_arguments_never_const_and_hints [12: assert_eq hint] ===
+=== source ===
+fn main() { assert_eq(1, 2) }
+=== expect codes ===
+E0052 1:13
+=== case assert_should_check_arguments_never_const_and_hints [13: assert_ne hint] ===
+=== source ===
+fn main() { assert_ne(1, 2) }
+=== expect codes ===
+E0052 1:13
+=== case assert_name_should_reject_top_level_shadowing_and_allow_locals [0: top-level fn] ===
+=== source ===
+fn assert(x: bool) {}
+fn main() {}
+=== expect codes ===
+E0034 1:4
+=== case assert_name_should_reject_top_level_shadowing_and_allow_locals [1: top-level struct] ===
+=== source ===
+struct assert { x: i64 }
+fn main() {}
+=== expect codes ===
+E0034 1:8
+=== case assert_name_should_reject_top_level_shadowing_and_allow_locals [2: top-level enum] ===
+=== source ===
+enum assert { A }
+fn main() {}
+=== expect codes ===
+E0034 1:6
+=== case assert_name_should_reject_top_level_shadowing_and_allow_locals [3: top-level const] ===
+=== source ===
+const assert = 1
+fn main() {}
+=== expect codes ===
+E0034 1:7
+=== case assert_name_should_reject_top_level_shadowing_and_allow_locals [4: local and field] ===
+=== source ===
+struct S { assert: i64 }
+fn main() { let assert = S(assert: 1); print(assert.assert) }
+=== expect codes ===

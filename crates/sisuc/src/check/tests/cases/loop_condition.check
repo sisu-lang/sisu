@@ -1,0 +1,539 @@
+=== case while_should_warn_when_nothing_changes_its_condition ===
+=== source ===
+fn f(n: i64) {
+    let mut i = 0
+    while i < n { print(i) }
+}
+fn main() {}
+=== expect diagnostic ===
+W0011 3:11 "i < n"
+=== case while_should_warn_when_its_local_is_immutable ===
+=== source ===
+fn f(n: i64) {
+    let i = 0
+    while i < n { print(i) }
+}
+fn main() {}
+=== expect diagnostic ===
+W0011 3:11 "i < n"
+=== case while_should_not_warn_when_its_body_writes_what_its_condition_reads [0: compound assign to the local] ===
+=== source ===
+fn f(n: i64) {
+    let mut i = 0
+    while i < n { i += 1 }
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_not_warn_when_its_body_writes_what_its_condition_reads [1: assign to the local] ===
+=== source ===
+fn f(n: i64) {
+    let mut i = 0
+    while i < n { i = i + 1 }
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_not_warn_when_its_body_writes_what_its_condition_reads [2: write to an element] ===
+=== source ===
+fn f(n: i64) {
+    let mut xs = [n]
+    while xs[0] > 0 { xs[0] -= 1 }
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_not_warn_when_its_body_writes_what_its_condition_reads [3: append to the local] ===
+=== source ===
+fn f(n: i64) {
+    let mut s = ""
+    while s.len() < 3 { s += "a" }
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_not_warn_when_its_condition_reads_a_field ===
+=== source ===
+struct P {
+    x: i64
+}
+fn f(p: P) {
+    while p.x < 3 { print(1) }
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_not_warn_when_its_condition_calls_a_function ===
+=== source ===
+fn next(i: i64) -> i64 { i }
+fn f(n: i64) {
+    while next(n) < n { }
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_warn_when_it_compares_generic_enums_of_numbers ===
+=== source ===
+enum Opt<T> {
+    Has(T)
+    Empty
+}
+fn f(a: Opt<i64>, b: Opt<i64>) {
+    while a != b { print(1) }
+}
+fn main() {}
+=== expect diagnostic ===
+W0011 6:11 "a != b"
+=== case while_should_warn_when_it_compares_an_object_with_none ===
+=== source ===
+struct Node {
+    v: i64
+}
+fn f(node: Node?) {
+    while node != None { print(1) }
+}
+fn main() {}
+=== expect diagnostic ===
+W0011 5:11 "node != None"
+=== case while_should_not_warn_when_its_body_can_leave_the_loop [0: break] ===
+=== source ===
+fn f(n: i64) {
+    let i = 0
+    while i < n { if n > 5 { break } }
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_not_warn_when_its_body_can_leave_the_loop [1: return] ===
+=== source ===
+fn f(n: i64) {
+    let i = 0
+    while i < n { if n > 5 { return } }
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_not_warn_when_its_body_can_leave_the_loop [2: panic] ===
+=== source ===
+fn f(n: i64) {
+    let i = 0
+    while i < n { if n > 5 { panic("x") } }
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_not_warn_when_its_body_continues_an_outer_loop ===
+=== source ===
+fn f(n: i64) {
+    outer: for k in 0..n {
+        let i = 0
+        while i < n { continue outer }
+    }
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_warn_when_its_body_only_calls_a_function ===
+=== source ===
+fn step() { }
+fn f(n: i64) {
+    let i = 0
+    while i < n { step() }
+}
+fn main() {}
+=== expect diagnostic ===
+W0011 4:11 "i < n"
+=== case outer_while_should_warn_when_only_the_inner_loop_changes_its_own_local ===
+=== source ===
+fn f(n: i64, m: i64) {
+    let i = 0
+    while i < n {
+        let mut j = 0
+        while j < m { j += 1 }
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+W0011 3:11 "i < n"
+=== case while_should_not_warn_when_an_inner_loop_writes_its_local ===
+=== source ===
+fn f(n: i64) {
+    let mut i = 0
+    while i < n {
+        while n > 5 { i += 1 }
+    }
+}
+fn main() {}
+=== expect codes ===
+W0011 4:15
+=== case while_should_not_warn_when_its_condition_reads_no_local ===
+=== source ===
+fn f(n: i64) {
+    while 1 < 2 { }
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_warn_when_a_local_switch_is_off ===
+=== source ===
+fn f() {
+    let running = false
+    while running { print(1) }
+}
+fn main() {}
+=== expect diagnostic ===
+W0011 3:11 "running"
+=== case while_should_not_warn_when_its_condition_reads_a_constant ===
+=== source ===
+const RUNNING = false
+fn f() {
+    while RUNNING { print(1) }
+}
+fn main() {}
+=== expect clean ===
+=== case while_true_should_get_only_its_own_warning ===
+=== source ===
+fn f() {
+    while true { }
+}
+fn main() {}
+=== expect codes ===
+W0009 2:5
+=== case while_should_warn_when_its_local_is_written_only_before_the_loop ===
+=== source ===
+fn f(n: i64) {
+    let mut i = 0
+    i = 1
+    while i < n { print(i) }
+}
+fn main() {}
+=== expect diagnostic ===
+W0011 4:11 "i < n"
+=== case while_should_warn_when_its_body_shadows_its_local ===
+=== source ===
+fn f(n: i64) {
+    let i = 0
+    while i < n {
+        let i = i + 1
+        print(i)
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+W0011 3:11 "i < n"
+=== case while_should_not_warn_when_its_body_writes_an_immutable_local ===
+=== source ===
+fn f(n: i64) {
+    let i = 0
+    while i < n { i += 1 }
+}
+fn main() {}
+=== expect codes ===
+E0001 3:19
+=== case while_should_not_warn_when_its_body_writes_an_unknown_name ===
+=== source ===
+fn f(n: i64) {
+    let i = 0
+    while i < n { j += 1 }
+}
+fn main() {}
+=== expect codes ===
+E0033 3:19
+=== case while_should_not_warn_when_its_body_writes_a_field_of_an_unknown_name ===
+=== source ===
+fn f(n: i64) {
+    while n > 0 { q.x = 1 }
+}
+fn main() {}
+=== expect codes ===
+E0033 2:19
+=== case while_should_not_warn_when_its_condition_calls_a_user_len ===
+=== source ===
+struct Q {
+    n: i64
+    fn len(self) -> i64 { self.n }
+    fn pop(self) { print(1) }
+}
+fn f(q: Q) {
+    while q.len() > 0 { q.pop() }
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_not_warn_when_its_local_has_an_unknown_type ===
+=== source ===
+fn f(a: Fooo, b: Fooo) {
+    while a != b { print(1) }
+}
+fn main() {}
+=== expect codes ===
+E0030 1:9
+E0030 1:18
+=== case while_should_not_warn_when_it_compares_a_chain_of_strings ===
+=== source ===
+fn f(a: string, b: string, c: string) {
+    while a < b < c { print(1) }
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_warn_when_it_compares_a_value_with_an_optional ===
+=== source ===
+fn f(i: i64, limit: i64?) {
+    while i != limit { print(i) }
+}
+fn main() {}
+=== expect diagnostic ===
+W0011 2:11 "i != limit"
+=== case never_reassigned_should_warn_when_the_loop_does_not_name_its_binding ===
+=== source ===
+fn f(n: i64) {
+    let mut k = 0
+    print(k)
+    while n > 0 { print(n) }
+}
+fn main() {}
+=== expect codes ===
+W0002 2:13
+W0011 4:11
+=== case while_let_and_for_should_not_warn ===
+=== source ===
+fn f(o: i64?) {
+    while let x = o { print(x) }
+    for i in 0..3 { print(i) }
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_not_warn_when_its_body_has_an_error ===
+=== source ===
+enum Color { Red }
+fn f(n: i64) {
+    while n > 0 { let Color = 1 }
+}
+fn main() {}
+=== expect codes ===
+E0116 3:23
+=== case while_should_not_warn_when_its_body_writes_a_field_of_an_element ===
+=== source ===
+struct Node {
+    v: i64
+}
+fn f(mut xs: [Node]) {
+    while xs.len() > 0 { xs[0].v = 1 }
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_not_warn_when_its_local_holds_an_unknown_type ===
+=== source ===
+enum Choice {
+    Missing(Fooo)
+    Empty
+}
+fn f(item: Choice?) {
+    while item != None { print(1) }
+}
+fn main() {}
+=== expect codes ===
+E0030 2:13
+=== case while_should_not_warn_when_its_body_reaches_todo ===
+=== source ===
+fn f(n: i64) {
+    let i = 0
+    while i < n { if n > 5 { todo } }
+}
+fn main() {}
+=== expect codes ===
+W0003 3:30
+=== case while_should_not_warn_when_its_class_field_has_an_unknown_type ===
+=== source ===
+struct Node {
+    value: Fooo
+}
+fn f(node: Node?) {
+    while node != None { print(1) }
+}
+fn main() {}
+=== expect codes ===
+E0030 2:12
+=== case while_should_not_warn_when_its_enum_holds_a_class_with_an_unknown_type ===
+=== source ===
+struct Node {
+    value: Fooo
+}
+enum Choice {
+    SomeNode(Node)
+    Empty
+}
+fn f(item: Choice?) {
+    while item != None { print(1) }
+}
+fn main() {}
+=== expect codes ===
+E0030 2:12
+=== case while_should_warn_when_its_condition_reads_a_length_and_an_element ===
+=== source ===
+fn f(n: i64) {
+    let xs = [n]
+    while xs.len() > 0 { print(xs[0]) }
+}
+fn main() {}
+=== expect diagnostic ===
+W0011 3:11 "xs.len() > 0"
+=== case never_reassigned_should_skip_a_named_binding_when_a_later_let_shadows_it ===
+=== source ===
+fn f(n: i64) {
+    let mut i = 0
+    while i < n { print(i) }
+    let i = 5
+    print(i)
+}
+fn main() {}
+=== expect codes ===
+W0011 3:11
+=== case while_should_warn_when_its_condition_concatenates_strings ===
+=== source ===
+fn f(t: string) {
+    let s = "a"
+    while s + "b" != t { print(s) }
+}
+fn main() {}
+=== expect diagnostic ===
+W0011 3:11 "s + \"b\" != t"
+=== case while_should_warn_when_its_condition_adds_to_an_element ===
+=== source ===
+fn f(n: i64) {
+    let xs = [n]
+    let i = 0
+    while xs[i] + 1 != n { print(i) }
+}
+fn main() {}
+=== expect diagnostic ===
+W0011 4:11 "xs[i] + 1 != n"
+=== case while_should_not_warn_when_an_operand_calls_a_function ===
+=== source ===
+fn g() -> i64 { 1 }
+fn f(n: i64) {
+    let i = 0
+    while i + g() < n { print(i) }
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_not_warn_when_its_second_class_has_a_field_of_an_unknown_type ===
+=== source ===
+struct Other {
+    v: i64
+}
+struct Node {
+    value: Fooo
+}
+fn f(node: Node?) {
+    while node != None { print(1) }
+}
+fn main() {}
+=== expect codes ===
+E0030 5:12
+=== case while_should_not_warn_when_its_condition_compares_with_nan ===
+=== source ===
+fn f(n: i64) {
+    let x = 0.5
+    while x != f64.nan { print(x) }
+}
+fn main() {}
+=== expect codes ===
+W0005 3:11
+=== case while_should_not_warn_when_an_optional_compares_with_nan [0] ===
+=== source ===
+fn f(o: f64?, b: bool) {
+    while o != f64.nan { print(1) }
+}
+fn main() {}
+=== expect codes ===
+W0005 2:11
+=== case while_should_not_warn_when_an_optional_compares_with_nan [1] ===
+=== source ===
+fn f(o: f64?, b: bool) {
+    while f64.nan != o { print(1) }
+}
+fn main() {}
+=== expect codes ===
+W0005 2:11
+=== case while_should_not_warn_when_an_optional_compares_with_nan [2] ===
+=== source ===
+fn f(o: f64?, b: bool) {
+    while (o != f64.nan) { print(1) }
+}
+fn main() {}
+=== expect codes ===
+W0005 2:12
+=== case while_should_not_warn_when_an_optional_compares_with_nan [3] ===
+=== source ===
+fn f(o: f64?, b: bool) {
+    while b && o != f64.nan { print(1) }
+}
+fn main() {}
+=== expect codes ===
+W0005 2:16
+=== case while_should_warn_when_it_compares_with_a_nan_that_w0005_does_not_name [0] ===
+=== source ===
+const NAN = f64.nan
+fn f(n: f64) {
+    while n != NAN { print(n) }
+}
+fn main() {}
+=== expect diagnostic ===
+W0011 3:11 "n != NAN"
+=== case while_should_warn_when_it_compares_with_a_nan_that_w0005_does_not_name [1] ===
+=== source ===
+fn f(n: f64) {
+    while n != -f64.nan { print(n) }
+}
+fn main() {}
+=== expect diagnostic ===
+W0011 2:11 "n != -f64.nan"
+=== case while_should_warn_when_only_its_body_compares_with_nan ===
+=== source ===
+fn f(n: i64) {
+    let x = 0.5
+    let i = 0
+    while i < n { print(x == f64.nan) }
+}
+fn main() {}
+=== expect codes ===
+W0011 4:11
+W0005 4:25
+=== case while_should_not_warn_when_its_body_pushes_onto_what_its_condition_reads ===
+=== source ===
+fn f() {
+    let mut xs = [1]
+    while xs.len() < 3 { xs.push(1) }
+    print(xs)
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_warn_when_slice_condition_locals_do_not_change [0] ===
+=== source ===
+fn f(s: string, i: i64) {
+    while s[i..1] == "a" { print(1) }
+}
+fn main() {}
+=== expect diagnostic ===
+W0011 2:11 "s[i..1] == \"a\""
+=== case while_should_warn_when_slice_condition_locals_do_not_change [1] ===
+=== source ===
+fn f(s: string, j: i64) {
+    while s[0..j] == "a" { print(1) }
+}
+fn main() {}
+=== expect diagnostic ===
+W0011 2:11 "s[0..j] == \"a\""
+=== case while_should_not_warn_when_slice_condition_bound_changes [0] ===
+=== source ===
+fn f(s: string) {
+    let mut i = 0
+    while s[i..1] == "a" { i += 1 }
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_not_warn_when_slice_condition_bound_changes [1] ===
+=== source ===
+fn f(s: string) {
+    let mut j = 1
+    while s[0..j] == "a" { j -= 1 }
+}
+fn main() {}
+=== expect clean ===
+=== case while_should_not_warn_when_slice_condition_bound_changes [2] ===
+=== source ===
+fn get_str() -> string { "abc" }
+fn f(i: i64) {
+    while get_str()[i..1] == "a" { print(1) }
+}
+fn main() {}
+=== expect clean ===

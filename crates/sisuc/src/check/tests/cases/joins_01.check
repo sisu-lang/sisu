@@ -1,0 +1,5771 @@
+=== case generic_call_with_no_taker_should_stay_an_error [0: let x = f(xs, Some(1))] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = f(xs, Some(1))
+}
+
+=== expect errors ===
+E0032 63:13
+=== case generic_call_with_no_taker_should_stay_an_error [1: let t: Two<u8?, u8> = Two(a: Some(a), b: a) let x = if c { t] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let t: Two<u8?, u8> = Two(a: Some(a), b: a)
+    let x = if c { t } else { dup(a) }
+}
+
+=== expect errors ===
+E0032 64:13
+=== case generic_call_with_no_taker_should_stay_an_error [2: let t: Two<u8?, u8> = Two(a: Some(a), b: a) let x = if c { d] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let t: Two<u8?, u8> = Two(a: Some(a), b: a)
+    let x = if c { dup(a) } else { t }
+}
+
+=== expect errors ===
+E0032 64:13
+=== case one_wrap_through_a_call_should_hold [0: let q: i64?? = 1] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let q: i64?? = 1
+}
+
+=== expect errors ===
+E0032 63:20
+=== case one_wrap_through_a_call_should_hold [1: let v: i64?? = h(1, Some(2))] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let v: i64?? = h(1, Some(2))
+}
+
+=== expect errors ===
+E0032 63:20
+=== case one_wrap_through_a_call_should_hold [2: let s: u8?? = id(1)] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let s: u8?? = id(1)
+}
+
+=== expect errors ===
+E0032 63:19
+=== case one_wrap_through_a_call_should_hold [3: let v: i64?? = Some(h(1, Some(2)))] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let v: i64?? = Some(h(1, Some(2)))
+}
+
+=== expect errors ===
+=== case one_wrap_through_a_call_should_hold [4: let v: i64?? = h(1, Some(Some(2)))] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let v: i64?? = h(1, Some(Some(2)))
+}
+
+=== expect errors ===
+=== case poisoned_member_should_report_nothing_more [0: let x = if c { nope } else { 1 } let y: u8 = x] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = if c { nope } else { 1 }
+    let y: u8 = x
+}
+
+=== expect errors ===
+E0033 63:20
+=== case poisoned_member_should_report_nothing_more [1: let x = if c { nope } else { None } print(x ?? 0)] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = if c { nope } else { None }
+    print(x ?? 0)
+}
+
+=== expect errors ===
+E0033 63:20
+=== case poisoned_member_should_report_nothing_more [2: let x = if c { bad(nope) } else { 1 } let y: string = x] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = if c { bad(nope) } else { 1 }
+    let y: string = x
+}
+
+=== expect errors ===
+E0033 63:24
+E0032 64:21
+=== case poisoned_member_should_report_nothing_more [3: let x = if c { bad(nope) } else { bad(nope2) } let y: string] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = if c { bad(nope) } else { bad(nope2) }
+    let y: string = x
+}
+
+=== expect errors ===
+E0033 63:24
+E0033 63:43
+E0032 64:21
+=== case poisoned_member_should_report_nothing_more [4: let x = loop { let z: string = 1; break a }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = loop { let z: string = 1; break a }
+}
+
+=== expect errors ===
+E0032 63:36
+=== case poisoned_member_should_report_nothing_more [5: let x = loop { if c { break bad(nope) }; break 1 } let y: st] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = loop { if c { break bad(nope) }; break 1 }
+    let y: string = x
+}
+
+=== expect errors ===
+E0033 63:37
+E0032 64:21
+=== case poisoned_member_should_report_nothing_more [6: let x = if c { loop { prnt("a"); break a } } else { 1 } let] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = if c { loop { prnt("a"); break a } } else { 1 }
+    let y: u8 = x
+}
+
+=== expect errors ===
+E0052 63:27
+=== case poisoned_member_should_report_nothing_more [7: let x = loop { prnt("a"); break None } let y = x ?? 0] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = loop { prnt("a"); break None }
+    let y = x ?? 0
+}
+
+=== expect errors ===
+E0052 63:20
+E0050 63:37
+=== case poisoned_member_should_report_nothing_more [8: let x = loop { prnt("a"); break if d { a } else { o } } let] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = loop { prnt("a"); break if d { a } else { o } }
+    let y: string = x
+}
+
+=== expect errors ===
+E0052 63:20
+E0032 64:21
+=== case poisoned_member_should_report_nothing_more [9: let x = loop { prnt("a"); if c { break [o] }; break id([1])] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = loop { prnt("a"); if c { break [o] }; break id([1]) }
+    let y: string = x
+}
+
+=== expect errors ===
+E0052 63:20
+E0032 64:21
+=== case poisoned_member_should_report_nothing_more [10: let x = loop { prnt("a"); if c { break if d { a } else { 2 }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = loop { prnt("a"); if c { break if d { a } else { 2 } }; break 1 }
+    let y: string = x
+}
+
+=== expect errors ===
+E0052 63:20
+E0032 64:21
+=== case poisoned_member_should_report_nothing_more [11: let x = loop { prnt("a"); break if d { None } else { None }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = loop { prnt("a"); break if d { None } else { None } }
+    let y = x ?? 0
+}
+
+=== expect errors ===
+E0052 63:20
+E0050 63:44
+=== case poisoned_member_should_report_nothing_more [12: let x = loop { prnt("a"); if c { break }; break None }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = loop { prnt("a"); if c { break }; break None }
+}
+
+=== expect errors ===
+E0052 63:20
+E0043 63:38
+=== case poisoned_member_should_report_nothing_more [13: let x = [loop { prnt("a"); break a }, 1] let y: [u8] = x] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = [loop { prnt("a"); break a }, 1]
+    let y: [u8] = x
+}
+
+=== expect errors ===
+E0052 63:21
+=== case poisoned_member_should_report_nothing_more [14: let x = pick(loop { prnt("a"); break a }, 1) let y: u8 = x] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = pick(loop { prnt("a"); break a }, 1)
+    let y: u8 = x
+}
+
+=== expect errors ===
+E0052 63:25
+=== case poisoned_member_should_report_nothing_more [15: let x = [loop { prnt("a"); break a }, o] let y: [u8?] = x] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = [loop { prnt("a"); break a }, o]
+    let y: [u8?] = x
+}
+
+=== expect errors ===
+E0052 63:21
+=== case poisoned_member_should_report_nothing_more [16: let x = if c { if d { prnt("a"); a } else { a } } else { 1 }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = if c { if d { prnt("a"); a } else { a } } else { 1 }
+    let y: u8 = x
+}
+
+=== expect errors ===
+E0052 63:27
+=== case bound_breaking_member_of_a_closed_call_should_give_only_its_bound_error [0: let x = big(Eye(v: 1), a)] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = big(Eye(v: 1), a)
+}
+
+=== expect errors ===
+E0154 63:17
+=== case bound_breaking_member_of_a_closed_call_should_give_only_its_bound_error [1: let x = big(a, Eye(v: 1))] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = big(a, Eye(v: 1))
+}
+
+=== expect errors ===
+E0154 63:20
+=== case bound_breaking_member_of_a_closed_call_should_give_only_its_bound_error [2: let x = look(a, Eye(v: 2))] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = look(a, Eye(v: 2))
+}
+
+=== expect errors ===
+E0154 63:18
+=== case bound_breaking_member_of_a_closed_call_should_give_only_its_bound_error [3: let x = big(Eye(v: 1), 2)] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = big(Eye(v: 1), 2)
+}
+
+=== expect errors ===
+E0154 63:17
+=== case bound_breaking_member_of_a_closed_call_should_give_only_its_bound_error [4: let x = big(Boxed(v: 1), 2)] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = big(Boxed(v: 1), 2)
+}
+
+=== expect errors ===
+E0154 63:17
+=== case bound_breaking_member_of_a_closed_call_should_give_only_its_bound_error [5: let x = a == big(Eye(v: 1), a)] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = a == big(Eye(v: 1), a)
+}
+
+=== expect errors ===
+E0154 63:22
+=== case bound_breaking_member_of_a_closed_call_should_give_only_its_bound_error [6: let x = if c { big(Eye(v: 1), a) } else { a }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = if c { big(Eye(v: 1), a) } else { a }
+}
+
+=== expect errors ===
+E0154 63:24
+=== case closed_part_of_another_member_should_decide_a_part_that_holds_a_literal ===
+=== source ===
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Boxed<T> {
+    v: T
+}
+extend Boxed<u8>: Seen {
+    fn seen(self) -> i64 { 1 }
+}
+fn big<T: Seen>(a: T, _b: T) -> T { a }
+fn main() {
+    let b: Boxed<u8> = Boxed(v: 2)
+    let x = big(Boxed(v: 1), b)
+    print(x.seen())
+}
+
+=== expect clean ===
+=== case open_call_whose_candidate_breaks_its_bound_should_stay_closed [0: let ys: [Eye?] = [None] let x = pick(ys, keep(Eye(v: 1)))] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let ys: [Eye?] = [None]
+    let x = pick(ys, keep(Eye(v: 1)))
+}
+
+=== expect errors ===
+E0032 64:13
+=== case open_call_whose_candidate_breaks_its_bound_should_stay_closed [1: let ys: [Eye?] = [None] let x = pick(keep(Eye(v: 1)), ys)] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let ys: [Eye?] = [None]
+    let x = pick(keep(Eye(v: 1)), ys)
+}
+
+=== expect errors ===
+E0032 64:13
+=== case poisoned_member_should_poison_its_type_parameter [0: call] ===
+mode: checked_with_prelude
+=== source ===
+fn none_of<X>() -> X? { None }
+fn f<T>(a: T, d: [T?], e: T?) {}
+fn main() {
+    f(nope, [none_of()], 1)
+}
+
+=== expect errors ===
+E0033 4:7
+=== case bare_break_in_a_member_loop_should_keep_its_report [0: let x = if c { loop { if d { break }; break 1 } } else { a }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = if c { loop { if d { break }; break 1 } } else { a }
+}
+
+=== expect errors ===
+E0043 63:34
+=== case bare_break_in_a_member_loop_should_keep_its_report [1: let x = pick(loop { if d { break }; break 1 }, a)] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = pick(loop { if d { break }; break 1 }, a)
+}
+
+=== expect errors ===
+E0043 63:32
+=== case bare_break_in_a_member_loop_should_keep_its_report [2: let x = [loop { if d { break }; break 1 }, a]] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = [loop { if d { break }; break 1 }, a]
+}
+
+=== expect errors ===
+E0043 63:28
+=== case bare_break_in_a_member_loop_should_keep_its_report [3: let x: u8 = if c { loop { if d { break }; break 1 } } else {] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: u8 = if c { loop { if d { break }; break 1 } } else { 2 }
+}
+
+=== expect errors ===
+E0043 63:38
+=== case bare_break_in_a_member_loop_should_keep_its_report [4: let x: u8? = loop { if d { break }; break None }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: u8? = loop { if d { break }; break None }
+}
+
+=== expect errors ===
+E0043 63:32
+=== case bare_break_in_a_member_loop_should_keep_its_report [5: let x = [loop { if d { break }; break 1 }, loop { if c { bre] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = [loop { if d { break }; break 1 }, loop { if c { break }; break a }]
+}
+
+=== expect errors ===
+E0043 63:28
+E0043 63:62
+=== case bare_break_in_a_member_loop_should_keep_its_report [6: let x = if c { a } else { outer: loop { loop { if d { break] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = if c { a } else { outer: loop { loop { if d { break outer }; break outer 1 } } }
+}
+
+=== expect errors ===
+E0043 63:59
+=== case bare_break_in_a_member_loop_should_keep_its_report [7: let x: u8 = loop { break }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: u8 = loop { break }
+}
+
+=== expect errors ===
+E0043 63:17
+=== case bare_break_in_a_member_loop_should_keep_its_report [8: let x = [loop { break }, 1]] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = [loop { break }, 1]
+}
+
+=== expect errors ===
+E0043 63:14
+=== case literal_check_should_wait_for_the_join [0: let x: u8 = loop { prnt("a"); if c { break 300 }; break a }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: u8 = loop { prnt("a"); if c { break 300 }; break a }
+}
+
+=== expect errors ===
+E0052 63:24
+E0040 63:48
+=== case literal_check_should_wait_for_the_join [1: let x: u8 = loop { prnt("a"); break -1 }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: u8 = loop { prnt("a"); break -1 }
+}
+
+=== expect errors ===
+E0052 63:24
+E0042 63:41
+=== case literal_check_should_wait_for_the_join [2: let x = [a, 300]] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = [a, 300]
+}
+
+=== expect errors ===
+E0040 63:17
+=== case literal_check_should_wait_for_the_join [3: let x = [300, a]] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = [300, a]
+}
+
+=== expect errors ===
+E0040 63:14
+=== case literal_check_should_wait_for_the_join [4: let x = if c { a } else { -1 }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = if c { a } else { -1 }
+}
+
+=== expect errors ===
+E0042 63:31
+=== case literal_check_should_wait_for_the_join [5: let x = if c { -1 } else { a }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = if c { -1 } else { a }
+}
+
+=== expect errors ===
+E0042 63:20
+=== case literal_check_should_wait_for_the_join [6: let x = if c { a } else { 256 / 2 }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = if c { a } else { 256 / 2 }
+}
+
+=== expect errors ===
+E0040 63:31
+=== case literal_check_should_wait_for_the_join [7: let x = if c { 256 / 2 } else { a }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = if c { 256 / 2 } else { a }
+}
+
+=== expect errors ===
+E0040 63:20
+=== case join_after_a_conflict_should_be_untyped [0: let bi: i64 = 4 let x = if c { a } else { bi } let y: u8 = x] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let bi: i64 = 4
+    let x = if c { a } else { bi }
+    let y: u8 = x
+}
+
+=== expect errors ===
+E0032 64:13
+=== case coalesce_should_join_its_right_side_with_the_payload [0: let x = o ?? 1 let y: u8 = x] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = o ?? 1
+    let y: u8 = x
+}
+
+=== expect errors ===
+=== case inner_call_at_a_place_of_two_parameters_should_stay_closed [0: let x = ff(dup(1), m, 2)] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = ff(dup(1), m, 2)
+}
+
+=== expect errors ===
+E0032 63:13
+=== case inner_call_at_a_place_of_two_parameters_should_stay_closed [1: let x = ff(dup(1), 2, m)] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = ff(dup(1), 2, m)
+}
+
+=== expect errors ===
+E0032 63:13
+=== case call_under_a_required_type_should_report_once_when_the_arguments_agree [0: let x: string = pick(a, b)] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: string = pick(a, b)
+}
+
+=== expect errors ===
+E0032 63:21
+=== case call_with_an_unknown_and_a_never_argument_should_report_only_the_unknown_name [0: let x = pick(nope, panic("x"))] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = pick(nope, panic("x"))
+}
+
+=== expect errors ===
+E0033 63:18
+=== case shared_none_under_a_failed_parameter_type_should_report_only_the_type [0: call] ===
+mode: checked_with_prelude
+=== source ===
+fn f(x: Nope) {}
+fn main() {
+    let c = [1].len() == 1
+    f(if c { None } else { None })
+}
+
+=== expect errors ===
+E0030 1:9
+=== case shared_none_under_a_failed_parameter_type_should_report_only_the_type [1: build] ===
+mode: checked_with_prelude
+=== source ===
+struct P { v: Nope }
+fn main() {
+    let c = [1].len() == 1
+    let p = P(v: if c { None } else { None })
+}
+
+=== expect errors ===
+E0030 1:15
+=== case call_whose_own_join_fails_should_report_once_when_no_candidate_opens_it [0: let x = if c { 1 } else { pick(a, "s") }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = if c { 1 } else { pick(a, "s") }
+}
+
+=== expect errors ===
+E0032 63:31
+=== case call_whose_own_join_fails_should_report_once_when_no_candidate_opens_it [1: let x: Nope = if c { 1 } else { pick(a, "s") }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: Nope = if c { 1 } else { pick(a, "s") }
+}
+
+=== expect errors ===
+E0030 63:12
+E0032 63:37
+=== case call_whose_own_join_fails_should_report_once_when_no_candidate_opens_it [2: if c { 1 } else { pick(a, "s") }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    if c { 1 } else { pick(a, "s") }
+}
+
+=== expect errors ===
+E0032 63:23
+=== case call_whose_own_join_fails_should_report_once_when_no_candidate_opens_it [3: let x = id(pick(a, "s"))] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = id(pick(a, "s"))
+}
+
+=== expect errors ===
+E0032 63:16
+=== case call_whose_own_join_fails_should_report_once_when_no_candidate_opens_it [4: let x = pick(None, Some(pick(a, "s")))] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = pick(None, Some(pick(a, "s")))
+}
+
+=== expect errors ===
+E0032 63:29
+=== case call_whose_own_join_fails_should_report_once_when_no_candidate_opens_it [5: let x = pick(Some(pick(1, "s")), None)] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = pick(Some(pick(1, "s")), None)
+}
+
+=== expect errors ===
+E0032 63:23
+=== case call_whose_own_join_fails_should_report_once_when_no_candidate_opens_it [6: let x = pick(pick(a, "s"), nope)] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = pick(pick(a, "s"), nope)
+}
+
+=== expect errors ===
+E0032 63:18
+E0033 63:32
+=== case if_in_a_failed_context_should_keep_its_literal_and_stay_silent [0: let x: Nope = if c { a } else { "s" }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: Nope = if c { a } else { "s" }
+}
+
+=== expect errors ===
+E0030 63:12
+E0032 63:19
+=== case if_in_a_failed_context_should_keep_its_literal_and_stay_silent [1: let x: Nope = if c { None } else { 1 }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: Nope = if c { None } else { 1 }
+}
+
+=== expect errors ===
+E0030 63:12
+=== case if_in_a_failed_context_should_keep_its_literal_and_stay_silent [2: let x: Nope = if c { None } else { None }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: Nope = if c { None } else { None }
+}
+
+=== expect errors ===
+E0030 63:12
+=== case if_in_a_failed_context_should_keep_its_literal_and_stay_silent [3: let x: Nope = if c { 300 } else { a }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: Nope = if c { 300 } else { a }
+}
+
+=== expect errors ===
+E0030 63:12
+E0040 63:26
+=== case if_in_a_failed_context_should_keep_its_literal_and_stay_silent [4: let x: Nope = if c { [] } else { loop { break [] } }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: Nope = if c { [] } else { loop { break [] } }
+}
+
+=== expect errors ===
+E0030 63:12
+=== case loop_under_a_required_type_should_report_once_when_the_break_values_agree [0: let x: string = loop { if c { break a }; break b }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: string = loop { if c { break a }; break b }
+}
+
+=== expect errors ===
+E0032 63:21
+=== case negation_of_an_open_integer_should_wait_for_its_type ===
+=== source ===
+fn id<T>(v: T) -> T { v }
+fn mk<T>() -> T { panic("no") }
+fn main() {
+    let r1: u8? = Some(-loop { break 2 })
+    let r2: u8? = Some(-id(2))
+    let r3: u8 = id(-mk())
+    let r4: u8 = -id(2)
+}
+
+=== expect codes ===
+E0042 4:24
+E0042 5:24
+E0042 6:21
+E0042 7:18
+=== case pending_join_should_keep_its_literal_open [0: let s: f64 = loop { if c { break 1 }; break 2.5 }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let s: f64 = loop { if c { break 1 }; break 2.5 }
+}
+
+=== expect errors ===
+=== case pending_join_should_keep_its_literal_open [1: let s: f64 = 1 + (1 + (1 + loop { break 1 }))] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let s: f64 = 1 + (1 + (1 + loop { break 1 }))
+}
+
+=== expect errors ===
+=== case pending_join_should_keep_its_literal_open [2: let t: f64 = { if c { 1 } else { 2.5 } }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let t: f64 = { if c { 1 } else { 2.5 } }
+}
+
+=== expect errors ===
+=== case bare_break_should_require_a_unit_of_each_break_value [0: let x = loop { if c { break }; break None }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = loop { if c { break }; break None }
+}
+
+=== expect errors ===
+E0043 63:27
+=== case bare_break_should_require_a_unit_of_each_break_value [1: let x = if c { loop { if d { break }; break None } } else {] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = if c { loop { if d { break }; break None } } else { Some(u()) }
+}
+
+=== expect errors ===
+E0043 63:34
+=== case bare_break_should_require_a_unit_of_each_break_value [2: let x = if c { loop { if c { break }; break None } } else {] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = if c { loop { if c { break }; break None } } else { o }
+}
+
+=== expect errors ===
+E0043 63:34
+=== case bare_break_should_require_a_unit_of_each_break_value [3: let x = loop { if c { break }; break if d { None } else { So] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = loop { if c { break }; break if d { None } else { Some(print("a")) } }
+}
+
+=== expect errors ===
+E0043 63:27
+=== case bare_break_should_require_a_unit_of_each_break_value [4: let x: string = loop { if c { break }; if d { break a }; bre] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x: string = loop { if c { break }; if d { break a }; break a }
+}
+
+=== expect errors ===
+E0043 63:35
+=== case bare_break_should_require_a_unit_of_each_break_value [5: let x = loop { if c { break }; break if d { 1 } else { "s" }] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn first<T>(xs: [T]) -> T? { if xs.len() > 0 { Some(xs[0]) } else { None } }
+fn last<T>(xs: [T]) -> T { xs[xs.len() - 1] }
+fn big<T: Ord>(a: T, b: T) -> T { a }
+fn bump<T>(mut x: T, y: T) -> T { y }
+fn need<T: Seen>(x: T) -> T { x }
+fn g<T>(x: T?, y: T) -> T { y }
+fn f<T>(x: [T], y: T) -> T { y }
+fn h<T>(a: T, b: T?) -> T { a }
+fn bad(x: i64) -> u8 { 1 }
+fn show(r: Result<u8, bool>) {}
+fn u() {}
+interface Seen {
+fn seen(self) -> i64
+}
+struct Eye: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Lid: Seen {
+v: i64
+fn seen(self) -> i64 { self.v }
+}
+struct Stack<T> {
+items: [T]
+fn top(self) -> T { self.items[0] }
+}
+struct Two<A, B> {
+a: A
+b: B
+}
+fn dup<T>(x: T) -> Two<T, T> { Two(a: x, b: x) }
+fn ff<T, U>(x: Two<T, U>, y: T, z: U) -> T { y }
+fn none<T>() -> T? { None }
+fn look<T: Seen>(a: T, b: T) -> i64 { a.seen() }
+fn index_of<T: Eq>(xs: [T], x: T) -> i64 { 0 }
+fn index_last<T: Eq>(x: T, xs: [T]) -> i64 { 0 }
+fn keep<T: Seen>(x: T) -> [T] { [x] }
+struct Boxed<T> {
+v: T
+}
+enum Tree<T> {
+Leaf
+Node(v: T)
+}
+struct Sw {
+fn wrap<T>(self, v: T) -> T { v }
+fn nothing<T>(self) -> T? { None }
+fn wrap2<T>(self, a: T, b: T) -> T { a }
+}
+fn osw() -> Sw? { Some(Sw()) }
+fn main() {
+    let c = [1].len() == 1
+    let d = [1].len() == 2
+    let a: u8 = 3
+    let b: u8 = 4
+    let o: u8? = None
+    let m: u8? = Some(3)
+    let n: i64 = 1
+    let xs: [u8] = [1]
+    let e: any Seen = Eye(v: 3)
+    let x = loop { if c { break }; break if d { 1 } else { "s" } }
+}
+
+=== expect errors ===
+E0043 63:27
+=== case a_block_argument_should_see_its_own_names_in_a_nested_block [0: call] ===
+mode: checked_with_prelude
+=== source ===
+fn k(s: string) -> string { s }
+fn id<T>(a: T) -> T { a }
+enum G { V(string) }
+struct P { s: string }
+fn main() {
+    let x = id({
+        let v = "ab"
+        k({ let a = v; a })
+    })
+    let _ = x
+}
+
+=== expect errors ===
+=== case a_block_argument_should_see_its_own_names_in_a_nested_block [1: variant] ===
+mode: checked_with_prelude
+=== source ===
+fn k(s: string) -> string { s }
+fn id<T>(a: T) -> T { a }
+enum G { V(string) }
+struct P { s: string }
+fn main() {
+    let x = id({
+        let v = "ab"
+        G.V({ let a = v; a })
+    })
+    let _ = x
+}
+
+=== expect errors ===
+=== case a_block_argument_should_see_its_own_names_in_a_nested_block [2: construction] ===
+mode: checked_with_prelude
+=== source ===
+fn k(s: string) -> string { s }
+fn id<T>(a: T) -> T { a }
+enum G { V(string) }
+struct P { s: string }
+fn main() {
+    let x = id({
+        let v = "ab"
+        P(s: { let a = v; a })
+    })
+    let _ = x
+}
+
+=== expect errors ===
+=== case a_block_argument_should_see_its_own_names_in_a_nested_block [3: dbg] ===
+mode: checked_with_prelude
+=== source ===
+fn k(s: string) -> string { s }
+fn id<T>(a: T) -> T { a }
+enum G { V(string) }
+struct P { s: string }
+fn main() {
+    let x = id({
+        let v = "ab"
+        dbg(G.V({ let a = v; a }))
+    })
+    let _ = x
+}
+
+=== expect errors ===
+=== case a_block_argument_should_see_its_own_names_in_a_nested_block [4: some] ===
+mode: checked_with_prelude
+=== source ===
+fn k(s: string) -> string { s }
+fn id<T>(a: T) -> T { a }
+enum G { V(string) }
+struct P { s: string }
+fn main() {
+    let x = Some({
+        let v = "ab"
+        k({ let a = v; a })
+    })
+    let _ = x
+}
+
+=== expect errors ===
+=== case a_closed_call_whose_known_part_clashes_should_blame_its_argument [0: closed call at a closed place] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+interface It5 {}
+fn none<T>() -> T? { None }
+fn py<X, Y>(_y: Y, _x: X) -> Two<X, Y> { panic("no") }
+fn g0<T>(_a: Two<T, i64>) {}
+fn gn<T>(_a: Two<T?, i64>, _b: T) {}
+fn gb<T: It5>(_a: Two<T?, i64>, _b: T) {}
+fn main() {
+    let k = 2
+    g0(py(true, 2))
+}
+
+=== expect errors ===
+E0032 13:11
+=== case a_closed_call_whose_known_part_clashes_should_blame_its_argument [1: closed call beside a literal] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+interface It5 {}
+fn none<T>() -> T? { None }
+fn py<X, Y>(_y: Y, _x: X) -> Two<X, Y> { panic("no") }
+fn g0<T>(_a: Two<T, i64>) {}
+fn gn<T>(_a: Two<T?, i64>, _b: T) {}
+fn gb<T: It5>(_a: Two<T?, i64>, _b: T) {}
+fn main() {
+    let k = 2
+    gn(py(true, k), 1)
+}
+
+=== expect errors ===
+E0032 13:11
+=== case a_closed_call_whose_known_part_clashes_should_blame_its_argument [2: closed call beside a local] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+interface It5 {}
+fn none<T>() -> T? { None }
+fn py<X, Y>(_y: Y, _x: X) -> Two<X, Y> { panic("no") }
+fn g0<T>(_a: Two<T, i64>) {}
+fn gn<T>(_a: Two<T?, i64>, _b: T) {}
+fn gb<T: It5>(_a: Two<T?, i64>, _b: T) {}
+fn main() {
+    let k = 2
+    gn(py(true, 2), k)
+}
+
+=== expect errors ===
+E0032 13:11

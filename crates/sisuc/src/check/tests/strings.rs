@@ -13,40 +13,6 @@ fn body(params: &str, body: &str) -> String {
     with_main(&format!("fn f({params}) {{\n    {body}\n}}"))
 }
 
-#[test]
-fn string_values() {
-    contains(
-        "fn f(s: string, m: string?) {\n    print(s.len())\n    print(s == \"x\")\n    print(s < \"b\" <= s)\n    print(m?.len() ?? 0)\n    let xs: [string] = [s, \"y\"]\n    let ys = [\"a\"; 3]\n}\nfn main() {\n    let s = \"ab\" + \"c\"\n}",
-        &["(concat \"ab\" \"c\")", "(len s#0)"],
-    );
-}
-
-/// A chain over `string`s binds each operand once, and stops at the first pair that fails.
-#[test]
-fn chain_binds_each_operand() {
-    contains(
-        "fn f(a: string, b: string, c: string) {\n    print(a < b < c)\n}\nfn main() {}",
-        &[
-            "(print (block (let #3 a#0) (let #4 b#1) (&& (< #3 #4) (block (let #5 c#2) (< #4 #5)))))",
-        ],
-    );
-}
-
-/// A `+` that an `i64` context wants and that has a `string` operand reports the nested `f64`
-/// sum or join against the `string`: an operand is a member of the operator's join (Task 5d-2),
-/// so the context does not reach it.
-#[test]
-fn plus_under_i64_should_report_the_nested_float_against_the_string() {
-    codes(
-        "fn main() {\n    let n: i64 = (1.0 + 2.0) + \"a\"\n    print(n)\n}",
-        &[(Code::Mismatch, (2, 18))],
-    );
-    codes(
-        "fn main() {\n    let n: i64 = if true { 2.5 } else { 1 } + \"x\"\n    print(n)\n}",
-        &[(Code::Mismatch, (2, 18))],
-    );
-}
-
 /// Asserts that `src`, whose `f` takes `c: bool, a: string`, binds `a` to one temporary and
 /// then the `if` over `c` to another, and applies `op` to the two in that order.
 fn spills(src: &str, op: &str) {
@@ -90,28 +56,6 @@ fn interpolation_spills() {
     spills(
         "fn f(c: bool, a: string) -> string {\n    \"{a}{ if c { return \"\" } else { 1 } }\"\n}\nfn main() {}",
         "interp",
-    );
-}
-
-/// A `unit` part prints. A part with no value is reported at the part; one whose type is unknown
-/// reports nothing more. Every other type interpolates (`interpolation_should_take_every_type`),
-/// an optional with a warning (`printing_an_optional_should_warn_only_at_the_top_level`).
-#[test]
-fn interpolating_a_unit_should_print_it() {
-    let params = "xs: [i64], m: [i64]?, n: i64?, p: P";
-    clean(&with_items(&body(params, "print(\"a{print(1)}\")")));
-    codes(
-        &with_items(&body(params, "print(\"a{if true { 1 }}\")")),
-        &[(Code::NoValue, (2, 14))],
-    );
-    codes(
-        &with_items(&body(params, "print(\"a{nope}\")")),
-        &[(Code::BindingNotFound, (2, 14))],
-    );
-    // A part that never finishes is accepted, and makes the interpolation never finish.
-    codes(
-        &with_items(&body(params, "print(\"a{ { return } }\")")),
-        &[(Code::PrintNever, (2, 15))],
     );
 }
 
@@ -299,66 +243,9 @@ fn format_spec_should_default_its_alignment_by_type_and_take_a_precision_for_an_
     );
 }
 
-/// A `#` part keeps its row only if its type may make a group: an array, an enum or a type
-/// parameter. A part that writes one piece has the `tir` of the part without `#`.
-#[test]
-fn a_hash_part_should_keep_its_row_only_if_its_type_may_make_a_group() {
-    let params = "n: i64, s: string, xs: [i64]";
-    for (statement, expected) in [
-        ("print(\"{n:#}\")", "(interp n#0)"),
-        ("print(\"{s:#}\")", "(interp s#1)"),
-        ("print(\"{xs:#}\")", "(interp (fmt xs#2 \"#\"))"),
-        (
-            "print(\"{n:5}{xs:#}\")",
-            "(interp (fmt n#0 \">5\") (fmt xs#2 \"#\"))",
-        ),
-    ] {
-        contains(&body(params, statement), &[expected]);
-    }
-    contains(
-        "fn g<T>(x: T) {\n    print(\"{x:#}\")\n}\nfn main() {}",
-        &["(interp (fmt x#0 \"#\"))"],
-    );
-}
-
-/// A precision on an optional gives E0111 alone, so a part that is reported once gets no second
-/// report. A width, `print`, and a precision after `??` do not give E0111.
-#[test]
-fn a_precision_on_an_optional_should_give_one_error_and_no_warning() {
-    const E0111: (Code, (usize, usize)) = (Code::PrecisionNeedsF64, (2, 14));
-    let params = "f: f64?, g: f64??, n: i64?, s: string?, p: P?";
-    for (row, statement, expected) in [
-        ("precision", "print(\"{f:.2}\")", vec![E0111]),
-        ("width and precision", "print(\"{f:8.2}\")", vec![E0111]),
-        ("optional of an optional", "print(\"{g:.2}\")", vec![E0111]),
-        ("optional `i64`", "print(\"{n:.2}\")", vec![E0111]),
-        ("optional `string`", "print(\"{s:.2}\")", vec![E0111]),
-        ("optional class", "print(\"{p:.2}\")", vec![E0111]),
-        (
-            "width only",
-            "print(\"{f:8}\")",
-            vec![(Code::PrintsOptional, (2, 13))],
-        ),
-        ("print", "print(f)", vec![(Code::PrintsOptional, (2, 11))]),
-        ("default first", "print(\"{f ?? 0.0:.2}\")", vec![]),
-    ] {
-        codes_row(row, &with_items(&body(params, statement)), &expected);
-    }
-}
-
 /// `src` with a struct `P` and a function `g` after it, on lines that come after `body`'s.
 fn with_items(src: &str) -> String {
     format!("{src}\nstruct P {{\n    name: string\n}}\nfn g(x: i64) -> i64 {{\n    x\n}}")
-}
-
-/// An array, a class, an enum and a type parameter interpolate as the types of `print` do, and
-/// take a width: the text of any type pads.
-#[test]
-fn interpolation_should_take_every_type() {
-    contains(
-        "struct P {\n    _name: string\n}\nenum E {\n    A\n}\nfn f<T>(xs: [i64], p: P, e: E, t: T) {\n    print(\"{xs}{p}{e:>30}{t}\")\n}\nfn main() {}",
-        &["(interp xs#0 p#1 (fmt e#2 \">30\") t#3)"],
-    );
 }
 
 /// A `string` joined to a `print`ed value that is not one: in each row, the statement on line 2,
@@ -507,39 +394,6 @@ fn optional_string_after_literal_should_be_the_one_reported() {
     }
 }
 
-/// A `None` beside a `string` that holds a mismatch of its own gets the label, and that
-/// mismatch is left as it is.
-#[test]
-fn a_none_beside_a_mismatched_string_should_get_the_label() {
-    let src = with_items(&body(
-        "s: string",
-        "print({ let x: i64 = true\n s } + None)",
-    ));
-    assert_eq!(
-        found(&src),
-        [
-            (Code::Mismatch, (2, 26), vec![(2, 20)]),
-            (Code::Mismatch, (3, 8), vec![(2, 11)]),
-        ]
-    );
-}
-
-/// A compound `+=` on an element joins as `+` does: the `None` or `[]` points at the element.
-#[test]
-fn join_literal_in_element_compound() {
-    let src = with_items(&body(
-        "",
-        "let mut xs = [\"a\"]\n    xs[0] += None\n    xs[0] += []",
-    ));
-    assert_eq!(
-        found(&src),
-        [
-            (Code::Mismatch, (3, 14), vec![(3, 5)]),
-            (Code::Mismatch, (4, 14), vec![(4, 5)]),
-        ]
-    );
-}
-
 /// Literals, comments, line breaks and statements around the operands decide the unsafe fix.
 #[test]
 fn concat_mismatch_should_keep_its_layout() {
@@ -621,71 +475,6 @@ fn nested_joins_check_in_quadratic_time() {
     assert!(ds.iter().all(|d| d.code() == Code::Mismatch), "{ds:?}");
 }
 
-/// A join with a mismatched operand in either place is untyped. So an expected type, a `char`
-/// beside it and its uses report nothing more. The operand may have been meant as a number. A
-/// `string` decides the join in either place ("Poisoned members": a join has no direction). So
-/// a join with an unknown operand beside a `string` is a `string`, and its uses are checked.
-#[test]
-fn a_join_with_a_failed_operand_should_be_typed_only_by_a_string() {
-    let params = "s: string, xs: [i64]?, n: i64, c: char";
-    for (statement, expected) in [
-        // The join has no direction (Task 5d-2): a `string` right decides it as a left does.
-        (
-            "let b: u8 = nope + s",
-            vec![(Code::BindingNotFound, (2, 17)), (Code::Mismatch, (2, 17))],
-        ),
-        (
-            "let b: u8 = None + s",
-            vec![(Code::Mismatch, (2, 17)), (Code::Mismatch, (2, 17))],
-        ),
-        (
-            "let b: u8 = s + nope",
-            vec![(Code::Mismatch, (2, 17)), (Code::BindingNotFound, (2, 21))],
-        ),
-        // The inner join is untyped, and the `string` beside it types the outer one.
-        (
-            "let b: u8 = ((1 + n) + s) + s",
-            vec![(Code::Mismatch, (2, 17)), (Code::Mismatch, (2, 18))],
-        ),
-        ("print(s + 1 + c)", vec![(Code::Mismatch, (2, 15))]),
-        (
-            "print(s + nope + c)",
-            vec![(Code::BindingNotFound, (2, 15)), (Code::Mismatch, (2, 22))],
-        ),
-    ] {
-        codes(&body(params, statement), &expected);
-    }
-    codes(
-        &with_main(&format!(
-            "fn f({params}) {{\n    let t = s + nope\n    print(t - 1)\n}}"
-        )),
-        &[(Code::BindingNotFound, (2, 17)), (Code::Mismatch, (3, 11))],
-    );
-    codes(
-        &with_main(&format!(
-            "fn f({params}) {{\n    let t = nope + s\n    print(t - 1)\n}}"
-        )),
-        &[(Code::BindingNotFound, (2, 13)), (Code::Mismatch, (3, 11))],
-    );
-    codes(
-        &with_main(&format!(
-            "fn f({params}) {{\n    let t = s + xs\n    print(t - 1)\n}}"
-        )),
-        &[(Code::Mismatch, (2, 17))],
-    );
-    // An operand that failed but kept its type, `string`, leaves the join a `string`, so a
-    // `char` beside it is still reported.
-    codes(
-        &body(params, "print(s + \"{if true { 1 }}\" + c)"),
-        &[(Code::NoValue, (2, 17)), (Code::Mismatch, (2, 35))],
-    );
-    // A value appended to a field that already failed is not the join's mistake.
-    codes(
-        &with_items(&body("mut p: P", "p.name += -true")),
-        &[(Code::Mismatch, (2, 16))],
-    );
-}
-
 /// The operands of an ordering join, and a conflict reports at the operator (Task 5d-2); `==`
 /// reports the pair.
 #[test]
@@ -701,16 +490,6 @@ fn a_string_compared_with_another_type_should_report_at_the_operator() {
         let d = diagnostic(&src, code, pos, labels);
         assert_eq!(fixes(&src, &d), [], "{src}");
     }
-}
-
-/// `-=` on a string field is a mismatch: `-` takes numbers, so nothing here reaches the append
-/// recognition that `places::recognises_appends` covers for `+=`.
-#[test]
-fn minus_assign_on_string_field_should_be_reported() {
-    codes(
-        &with_main("struct P {\n    name: string\n}\nfn f(mut p: P) {\n    p.name -= \"x\"\n}"),
-        &[(Code::Mismatch, (5, 5))],
-    );
 }
 
 /// `len()`, `chars()`, `bytes()` and `words()` are the methods; a near miss offers one of them.
@@ -739,40 +518,6 @@ fn string_methods() {
     }
 }
 
-/// `chars()` is a `[char]` and `bytes()` a `[u8]`, so milestone 3's array methods apply to them
-/// and `?.` gives an optional array.
-#[test]
-fn chars_and_bytes_should_be_arrays() {
-    with_prelude();
-    contains(
-        "fn f(s: string, m: string?) {\n    let cs: [char] = s.chars()\n    let bs: [u8] = s.bytes()\n    let o: [char]? = m?.chars()\n    print(s.chars().contains('a'))\n    print(s.bytes().len())\n}\nfn main() {}",
-        &["(chars s#0)", "(bytes s#0)"],
-    );
-    // A `[char]` has no sum.
-    codes(
-        "fn f(s: string) { print(s.chars().sum()) }\nfn main() {}",
-        &[(Code::SumNeedsNumbers, (1, 35))],
-    );
-}
-
-/// `words()` is a `[string]`, so the array methods apply to it.
-#[test]
-fn words_lowers() {
-    contains(
-        "fn f(s: string) {\n    let ws: [string] = s.words()\n    print(s.words().len())\n}\nfn main() {}",
-        &["(words s#0)", "(len (words s#0))"],
-    );
-}
-
-/// `s.words(1)` is a wrong argument count.
-#[test]
-fn words_takes_no_arguments() {
-    codes(
-        "fn f(s: string) { print(s.words(1).len()) }\nfn main() {}",
-        &[(Code::ArgumentCount, (1, 25))],
-    );
-}
-
 /// `?.` gives an optional array.
 #[test]
 fn safe_words() {
@@ -783,27 +528,6 @@ fn safe_words() {
     assert_eq!(
         program.functions[0].locals.last().expect("a local").ty,
         Type::optional(Type::array(Type::STRING))
-    );
-}
-
-/// `string(cs)` takes a `[char]` and is a `string`.
-#[test]
-fn string_from_chars() {
-    contains(
-        "fn f(s: string, cs: [char]) {\n    let t: string = string(cs)\n    print(string(s.chars()) == s)\n    print(string([]))\n}\nfn main() {}",
-        &["(string cs#1)", "(string (chars s#0))"],
-    );
-}
-
-#[test]
-fn string_built_in_name_should_be_rejected() {
-    codes(
-        "fn string() {}\nfn main() {}",
-        &[(Code::BuiltInName, (1, 4))],
-    );
-    codes(
-        "struct string {}\nfn main() {}",
-        &[(Code::BuiltInName, (1, 8))],
     );
 }
 
@@ -921,27 +645,6 @@ fn string_of_a_parenthesized_literal_should_be_already_converted() {
     assert_eq!(found.len(), 1, "{src}");
     assert!(found[0].0, "{src}");
     assert_eq!(applied(&src, &d), with_items(&body("", "print((\"a\"))")));
-}
-
-/// `string` takes exactly one argument, and a label on it is E0055 as for `u8(x)`.
-#[test]
-fn string_call_arguments() {
-    codes(
-        "fn main() {\n    print(string())\n    print(string([], []))\n}",
-        &[
-            (Code::ArgumentCount, (2, 11)),
-            (Code::ArgumentCount, (3, 11)),
-        ],
-    );
-    codes(
-        "fn main() {\n    print(string(cs: []))\n}",
-        &[(Code::LabeledArgument, (2, 18))],
-    );
-    // A broken argument is reported once, and nothing follows from it.
-    codes(
-        "fn main() {\n    print(string(nope))\n}",
-        &[(Code::BindingNotFound, (2, 18))],
-    );
 }
 
 /// A string literal that never finishes, as an argument of a call that fails for it, is

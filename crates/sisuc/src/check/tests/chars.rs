@@ -26,27 +26,6 @@ fn only_fix<'a>(
     (d, found)
 }
 
-#[test]
-fn char_values() {
-    contains(
-        "fn f(c: char, m: char?) {\n    print(c)\n    print(i64(c))\n    let _ = char(228)\n    print(c < 'z' <= c)\n    print(m == 'a')\n    let cs: [char] = ['a']\n}\nfn main() {\n    let c = 'ä'\n}",
-        &["'ä'", "(i64 c#0)", "(char? 228)"],
-    );
-}
-
-#[test]
-fn char_comparison_takes_chars() {
-    contains(
-        "fn f(c: char, d: char) {\n    print(c == d)\n    print(c != d)\n    print(c < d)\n    print(c >= d)\n}\nfn main() {}",
-        &[
-            "(== c#0 d#1)",
-            "(!= c#0 d#1)",
-            "(< c#0 d#1)",
-            "(>= c#0 d#1)",
-        ],
-    );
-}
-
 /// Arithmetic on a `char` has no fix: converting the result back gives a `char?`.
 #[test]
 fn arithmetic_on_a_char_should_have_no_fix() {
@@ -107,134 +86,6 @@ fn arithmetic_on_a_char_should_have_no_fix() {
         let (_, found) = only_fix(&src, Code::ArithmeticOnChar, pos, &[]);
         assert_eq!(found, [], "{src}");
     }
-}
-
-/// A compound assignment inside an ordinary `+` is reported as well as the `+`.
-#[test]
-fn char_compound_inside_arithmetic() {
-    codes(
-        &with_main(
-            "fn f(c: char) {\n    let mut n = 1\n    print(c + {\n        n += c\n        1\n    })\n}",
-        ),
-        &[
-            (Code::ArithmeticOnChar, (3, 13)),
-            (Code::ArithmeticOnChar, (4, 11)),
-        ],
-    );
-}
-
-/// A `char` value in a compound assignment to an element or a field is reported alone, at the
-/// operator, as it is for a local: the place's own mismatch is not reported beside it.
-#[test]
-fn char_value_on_element_or_field_should_be_reported_alone() {
-    let rows = [
-        ("string?", "+="),
-        ("bool", "+="),
-        ("bool", "-="),
-        ("f64?", "*="),
-        ("string", "-="),
-    ];
-    for (ty, op) in rows {
-        for (place, local) in [
-            ("xs[0]", format!("    let mut xs: [{ty}] = []\n")),
-            ("p.f", String::new()),
-        ] {
-            for value in ["'x'", "c"] {
-                let p_param = if place == "p.f" { "mut p: P" } else { "p: P" };
-                let src = with_main(&format!(
-                    "struct P {{\n    f: {ty}\n}}\nfn f(c: char, {p_param}) {{\n{local}    {place} {op} {value}\n}}"
-                ));
-                // Past the struct, the function, the local if any, four spaces, the place, a space.
-                codes(
-                    &src,
-                    &[(
-                        Code::ArithmeticOnChar,
-                        (5 + usize::from(!local.is_empty()), 6 + place.len()),
-                    )],
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn arithmetic_on_a_char_should_be_reported_once() {
-    // A longer expression reports the operator of its first `char` operand, and nothing above
-    // it.
-    codes(
-        &with_main("fn f(c: char) {\n    print(c + 1 + 2)\n}"),
-        &[(Code::ArithmeticOnChar, (2, 13))],
-    );
-    // A float sum or a float block beside the `char` is one diagnostic, at the operator: the
-    // operands are members of one join, so no operand expects the type of another (Task 5d-2).
-    codes(
-        &with_main(
-            "fn f(c: char) {\n    print(c + (1.0 + 2.0))\n    print(c + { let k = 1.5\n k })\n}",
-        ),
-        &[
-            (Code::ArithmeticOnChar, (2, 13)),
-            (Code::ArithmeticOnChar, (3, 13)),
-        ],
-    );
-    // An open `None` or `[]` local inside a block beside a `char` reports the `char` operator,
-    // which poisons the open local. A mixed `if` joins to `f64`, and the `char` beside it is the
-    // operator's mistake.
-    codes(
-        &with_main(
-            "fn f(c: char) {\n    print(c + { let k = None; k })\n    print(c + { let k = []; k })\n    print(c + if true { 1.0 } else { 2 })\n}",
-        ),
-        &[
-            (Code::ArithmeticOnChar, (2, 13)),
-            (Code::ArithmeticOnChar, (3, 13)),
-            (Code::ArithmeticOnChar, (4, 13)),
-        ],
-    );
-    // A block that ends in a `None` or `[]` waits for a type as the bare value does, so the
-    // operator is the mistake.
-    codes(
-        &with_main("fn f(c: char) {\n    print(c + { None })\n    print(c + { [] })\n}"),
-        &[
-            (Code::ArithmeticOnChar, (2, 13)),
-            (Code::ArithmeticOnChar, (3, 13)),
-        ],
-    );
-    // A `u8` or an `i64` beside the `char` is not reported as well, on either side.
-    codes(
-        &with_main(
-            "fn f(c: char, b: u8, n: i64) {\n    print(b + c)\n    print(n * c)\n    print(c + b)\n    print(c - n)\n    print(b + c + b)\n}",
-        ),
-        &[
-            (Code::ArithmeticOnChar, (2, 13)),
-            (Code::ArithmeticOnChar, (3, 13)),
-            (Code::ArithmeticOnChar, (4, 13)),
-            (Code::ArithmeticOnChar, (5, 13)),
-            (Code::ArithmeticOnChar, (6, 13)),
-        ],
-    );
-    // Nor is a `bool` or a `None`, on either side, nor a literal that a `u8` context types.
-    codes(
-        &with_main(
-            "fn f(c: char) {\n    print(true + c)\n    print(c + true)\n    print(None + c)\n    print(c + None)\n    let y: u8 = None + c\n    let z: u8 = 300 + c\n}",
-        ),
-        &[
-            (Code::ArithmeticOnChar, (2, 16)),
-            (Code::ArithmeticOnChar, (3, 13)),
-            (Code::ArithmeticOnChar, (4, 16)),
-            (Code::ArithmeticOnChar, (5, 13)),
-            (Code::ArithmeticOnChar, (6, 22)),
-            (Code::ArithmeticOnChar, (7, 21)),
-        ],
-    );
-    // An unknown name is its own mistake, and the only one reported: beside an `Error` the
-    // operator may be the mistake, as for any other type.
-    codes(
-        &with_main("fn f(c: char) {\n    print(c + z)\n    print(z + c)\n    print([z] + c)\n}"),
-        &[
-            (Code::BindingNotFound, (2, 15)),
-            (Code::BindingNotFound, (3, 11)),
-            (Code::BindingNotFound, (4, 12)),
-        ],
-    );
 }
 
 #[test]
@@ -445,34 +296,6 @@ fn char_not() {
     let src = scalars("print(!c)");
     let d = diagnostic(&src, Code::Mismatch, (2, 12, "c"), &[]);
     assert_eq!(fixes(&src, &d), []);
-}
-
-/// An optional `char` is the optional's mistake, and its arithmetic is not reported.
-#[test]
-fn optional_char_arithmetic() {
-    codes(
-        &with_main("fn f(m: char?) {\n    print(m + 1)\n}"),
-        &[(Code::Mismatch, (2, 11))],
-    );
-}
-
-/// A copy of a `char` is a `char`: it is not assignable, and not arithmetic.
-#[test]
-fn char_copy_compound_assignment() {
-    codes(
-        &with_main("fn f(c: char) {\n    let d = c\n    d += 1\n}"),
-        &[
-            (Code::AssignToImmutable, (3, 5)),
-            (Code::ArithmeticOnChar, (3, 7)),
-        ],
-    );
-}
-
-#[test]
-fn char_built_in_name_should_be_rejected() {
-    for (src, col) in [("fn char() {}", 4), ("struct char {}", 8)] {
-        codes(&with_main(src), &[(Code::BuiltInName, (1, col))]);
-    }
 }
 
 #[test]

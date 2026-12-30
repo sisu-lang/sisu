@@ -1,0 +1,1738 @@
+=== case implicit_dbg_should_close_an_instantiation_cycle [3: a dbg of an optional of such a class] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+struct Wrap<T> {
+    v: W<T>
+}
+struct Hold<T> {
+    v: W<[T]>
+}
+enum Pick<U> {
+    One(U)
+}
+enum Pair<U> {
+    Two(U, U)
+}
+enum Tree<U> {
+    Leaf(U)
+    Node(Tree<U>, Tree<U>)
+}
+enum Both<U> {
+    One(Hold<U>)
+}
+enum PassOn<U> {
+    One(Wrap<U>)
+}
+enum NestW<U> {
+    One(Pick<Wrap<U>>)
+}
+enum Grow<U> {
+    One(Wrap<[U]>)
+}
+enum Nest<U> {
+    One(Pick<Pick<U>>)
+}
+enum NestPhantom<U> {
+    One(Phantom<i64, Pick<U>>)
+}
+enum Phantom<U, P> {
+    One(U)
+}
+enum Bag<U> {
+    Many([U])
+    Maybe(U?)
+}
+extend<T> W<T>: Display {
+    fn to_string(self) -> string {
+        let _ = dbg(Some(Hold(v: W(x: [self.x]))))
+        "w"
+    }
+}
+fn main() {
+    print(W(x: 1))
+}
+=== expect codes ===
+E0140 8:8
+=== case implicit_dbg_should_close_an_instantiation_cycle [4: a dbg that does not grow] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+struct Wrap<T> {
+    v: W<T>
+}
+struct Hold<T> {
+    v: W<[T]>
+}
+enum Pick<U> {
+    One(U)
+}
+enum Pair<U> {
+    Two(U, U)
+}
+enum Tree<U> {
+    Leaf(U)
+    Node(Tree<U>, Tree<U>)
+}
+enum Both<U> {
+    One(Hold<U>)
+}
+enum PassOn<U> {
+    One(Wrap<U>)
+}
+enum NestW<U> {
+    One(Pick<Wrap<U>>)
+}
+enum Grow<U> {
+    One(Wrap<[U]>)
+}
+enum Nest<U> {
+    One(Pick<Pick<U>>)
+}
+enum NestPhantom<U> {
+    One(Phantom<i64, Pick<U>>)
+}
+enum Phantom<U, P> {
+    One(U)
+}
+enum Bag<U> {
+    Many([U])
+    Maybe(U?)
+}
+extend<T> W<T>: Display {
+    fn to_string(self) -> string {
+        dbg(self.x)
+        "w"
+    }
+}
+fn main() {
+    print(W(x: 1))
+}
+=== expect clean ===
+=== case implicit_dbg_should_close_an_instantiation_cycle_through_an_enum [0: a dbg of an enum that holds no value of the class] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+struct Wrap<T> {
+    v: W<T>
+}
+struct Hold<T> {
+    v: W<[T]>
+}
+enum Pick<U> {
+    One(U)
+}
+enum Pair<U> {
+    Two(U, U)
+}
+enum Tree<U> {
+    Leaf(U)
+    Node(Tree<U>, Tree<U>)
+}
+enum Both<U> {
+    One(Hold<U>)
+}
+enum PassOn<U> {
+    One(Wrap<U>)
+}
+enum NestW<U> {
+    One(Pick<Wrap<U>>)
+}
+enum Grow<U> {
+    One(Wrap<[U]>)
+}
+enum Nest<U> {
+    One(Pick<Pick<U>>)
+}
+enum NestPhantom<U> {
+    One(Phantom<i64, Pick<U>>)
+}
+enum Phantom<U, P> {
+    One(U)
+}
+enum Bag<U> {
+    Many([U])
+    Maybe(U?)
+}
+extend<T> W<T>: Display {
+    fn to_string(self) -> string {
+        let p: Phantom<i64, Hold<T>> = Phantom.One(1)
+        dbg(p)
+        "w"
+    }
+}
+fn main() {
+    print(W(x: 1))
+}
+=== expect clean ===
+=== case implicit_dbg_should_close_an_instantiation_cycle_through_an_enum [1: a dbg of an enum that names the class in an argument that is] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+struct Wrap<T> {
+    v: W<T>
+}
+struct Hold<T> {
+    v: W<[T]>
+}
+enum Pick<U> {
+    One(U)
+}
+enum Pair<U> {
+    Two(U, U)
+}
+enum Tree<U> {
+    Leaf(U)
+    Node(Tree<U>, Tree<U>)
+}
+enum Both<U> {
+    One(Hold<U>)
+}
+enum PassOn<U> {
+    One(Wrap<U>)
+}
+enum NestW<U> {
+    One(Pick<Wrap<U>>)
+}
+enum Grow<U> {
+    One(Wrap<[U]>)
+}
+enum Nest<U> {
+    One(Pick<Pick<U>>)
+}
+enum NestPhantom<U> {
+    One(Phantom<i64, Pick<U>>)
+}
+enum Phantom<U, P> {
+    One(U)
+}
+enum Bag<U> {
+    Many([U])
+    Maybe(U?)
+}
+extend<T> W<T>: Display {
+    fn to_string(self) -> string {
+        let p: NestPhantom<Hold<T>> = NestPhantom.One(Phantom.One(1))
+        dbg(p)
+        "w"
+    }
+}
+fn main() {
+    print(W(x: 1))
+}
+=== expect clean ===
+=== case implicit_dbg_should_close_an_instantiation_cycle_through_an_enum [2: a dbg of an enum whose payload is such a class] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+struct Wrap<T> {
+    v: W<T>
+}
+struct Hold<T> {
+    v: W<[T]>
+}
+enum Pick<U> {
+    One(U)
+}
+enum Pair<U> {
+    Two(U, U)
+}
+enum Tree<U> {
+    Leaf(U)
+    Node(Tree<U>, Tree<U>)
+}
+enum Both<U> {
+    One(Hold<U>)
+}
+enum PassOn<U> {
+    One(Wrap<U>)
+}
+enum NestW<U> {
+    One(Pick<Wrap<U>>)
+}
+enum Grow<U> {
+    One(Wrap<[U]>)
+}
+enum Nest<U> {
+    One(Pick<Pick<U>>)
+}
+enum NestPhantom<U> {
+    One(Phantom<i64, Pick<U>>)
+}
+enum Phantom<U, P> {
+    One(U)
+}
+enum Bag<U> {
+    Many([U])
+    Maybe(U?)
+}
+extend<T> W<T>: Display {
+    fn to_string(self) -> string {
+        let _ = dbg(Both.One(Hold(v: W(x: [self.x]))))
+        "w"
+    }
+}
+fn main() {
+    print(W(x: 1))
+}
+=== expect codes ===
+E0140 8:8
+=== case dbg_should_skip_a_field_and_a_payload_that_did_not_check [0: a field] ===
+=== source ===
+struct Bad<T> {
+    v: Missing
+    w: T
+}
+fn look<T>(x: Bad<T>) {
+    dbg(x)
+}
+fn main() {
+    look(Bad(v: 1, w: 2))
+}
+=== expect codes ===
+E0030 2:8
+=== case dbg_should_skip_a_field_and_a_payload_that_did_not_check [1: a payload] ===
+=== source ===
+enum Bad<T> {
+    A(Missing)
+    B(T)
+}
+fn look<T>(x: Bad<T>) {
+    dbg(x)
+}
+fn main() {
+    look(Bad.B(1))
+}
+=== expect codes ===
+E0030 2:7
+=== case implicit_interpolation_should_close_an_instantiation_cycle [0: an interpolation of a class that grows] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+extend<T> W<T>: Display {
+    fn to_string(self) -> string {
+        "{W(x: [self.x])}"
+    }
+}
+fn main() {
+    print(W(x: 1))
+}
+=== expect codes ===
+E0140 6:11
+=== case implicit_interpolation_should_close_an_instantiation_cycle [1: an interpolation of an enum payload, reached through its gen] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+enum Pick<U> {
+    One(U)
+}
+extend<T> W<T>: Display {
+    fn to_string(self) -> string {
+        "{Pick.One(W(x: [self.x]))}"
+    }
+}
+fn main() {
+    print(W(x: 1))
+}
+=== expect codes ===
+E0140 9:11
+=== case implicit_interpolation_should_close_an_instantiation_cycle [2: an interpolation that does not grow] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+extend<T> W<T>: Display {
+    fn to_string(self) -> string {
+        "{[self.x]}"
+    }
+}
+fn main() {
+    print(W(x: 1))
+}
+=== expect clean ===
+=== case to_string_call_should_close_an_instantiation_cycle [0: a to_string of a class that grows] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+extend<T> W<T>: Display {
+    fn to_string(self) -> string {
+        W(x: [self.x]).to_string()
+    }
+}
+fn main() {
+    print(W(x: 1))
+}
+=== expect codes ===
+E0140 6:9
+=== case to_string_call_should_close_an_instantiation_cycle [1: a to_string of an enum payload, reached through its generate] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+enum Pick<U> {
+    One(U)
+}
+extend<T> W<T>: Display {
+    fn to_string(self) -> string {
+        Pick.One(W(x: [self.x])).to_string()
+    }
+}
+fn main() {
+    print(W(x: 1))
+}
+=== expect codes ===
+E0140 9:9
+=== case to_string_call_should_close_an_instantiation_cycle [2: a to_string of a parameter that holds a class that grows] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+fn text<A>(a: A) -> string {
+    a.to_string()
+}
+extend<T> W<T>: Display {
+    fn to_string(self) -> string {
+        text(W(x: [self.x]))
+    }
+}
+fn main() {
+    print(W(x: 1))
+}
+=== expect codes ===
+E0140 9:9
+=== case to_string_call_should_close_an_instantiation_cycle [3: a to_string that does not grow] ===
+=== source ===
+struct W<T> {
+    x: T
+}
+extend<T> W<T>: Display {
+    fn to_string(self) -> string {
+        [self.x].to_string()
+    }
+}
+fn main() {
+    print(W(x: 1))
+}
+=== expect clean ===
+=== case operand_under_arrays_of_a_parameter_should_not_close_a_cycle [0: arrays of the parameter, through a bare parameter's second n] ===
+=== source ===
+fn same<A: Eq>(a: A, b: A) -> bool {
+    a == b
+}
+struct Grid<T> {
+    rows: [[T]]
+}
+extend<T: Eq> Grid<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        same(self.rows, other.rows)
+    }
+}
+fn main() {
+    print(Grid(rows: [[1]]) == Grid(rows: [[2]]))
+}
+=== expect clean ===
+=== case operand_under_arrays_of_a_parameter_should_not_close_a_cycle [1: arrays under an enum's generated Eq] ===
+=== source ===
+struct G2<T> {
+    x: T
+}
+enum Q<V> {
+    A(V)
+}
+extend<T: Eq> G2<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        Q.A([[self.x]]) == Q.A([[other.x]])
+    }
+}
+fn main() {
+    print(G2(x: 1) == G2(x: 2))
+}
+=== expect clean ===
+=== case operand_under_arrays_of_a_parameter_should_not_close_a_cycle [2: arrays of the parameter, interpolated through a bare paramet] ===
+=== source ===
+struct Grid<T> {
+    rows: [[T]]
+}
+fn text<A>(a: A) -> string {
+    "{a}"
+}
+extend<T> Grid<T>: Display {
+    fn to_string(self) -> string {
+        text(self.rows)
+    }
+}
+fn main() {
+    print(Grid(rows: [[1]]))
+}
+=== expect clean ===
+=== case operand_under_arrays_of_a_parameter_should_not_close_a_cycle [3: arrays of the parameter, through the to_string of a bare par] ===
+=== source ===
+struct Grid<T> {
+    rows: [[T]]
+}
+fn text<A>(a: A) -> string {
+    a.to_string()
+}
+extend<T> Grid<T>: Display {
+    fn to_string(self) -> string {
+        text(self.rows)
+    }
+}
+fn main() {
+    print(Grid(rows: [[1]]))
+}
+=== expect clean ===
+=== case operand_under_arrays_of_a_parameter_should_not_close_a_cycle [4: arrays of the parameter, printed through a bare parameter's] ===
+=== source ===
+struct Grid<T> {
+    rows: [[T]]
+}
+fn show<A>(a: A) {
+    print(a)
+}
+extend<T> Grid<T>: Display {
+    fn to_string(self) -> string {
+        show(self.rows)
+        "g"
+    }
+}
+fn main() {
+    print(Grid(rows: [[1]]))
+}
+=== expect clean ===
+=== case operand_under_arrays_of_a_parameter_should_not_close_a_cycle [5: a second node that comes from the node of the element, not o] ===
+=== source ===
+fn same<A: Eq>(a: A, b: A) -> bool {
+    a == b
+}
+struct Tree<T> {
+    value: T
+    children: [Tree<T>]
+}
+extend<T: Eq> Tree<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        self.value == other.value && same(self.children, other.children)
+    }
+}
+fn main() {
+    print(Tree(value: 1, children: []) == Tree(value: 2, children: []))
+}
+=== expect clean ===
+=== case growing_declaration_should_give_one_diagnostic [0] ===
+=== source ===
+enum Nest<T> {
+    End
+    Next(Nest<[T]>)
+}
+fn f(a: Nest<i64>, b: Nest<i64>) -> bool {
+    a == b
+}
+fn p(n: Nest<i64>) {
+    print(n)
+}
+fn t(n: Nest<i64>) -> string {
+    "{n}"
+}
+fn main() {}
+=== expect codes ===
+E0140 3:10
+=== case growing_declaration_should_give_one_diagnostic [1] ===
+=== source ===
+enum Dead<T> {
+    Again(Dead<[T]>)
+}
+fn f(a: Dead<i64>, b: Dead<i64>) -> bool {
+    a == b
+}
+fn main() {}
+=== expect codes ===
+E0027 1:6
+=== case eq_and_less_calls_should_check_their_receiver_and_argument [0: an argument of the wrong type] ===
+=== source ===
+fn f() -> bool { 5.eq("a") }
+fn main() {}
+=== expect codes ===
+E0032 1:23
+=== case eq_and_less_calls_should_check_their_receiver_and_argument [1: a receiver that is unknown] ===
+=== source ===
+fn f() -> bool { missing.eq(1) }
+fn main() {}
+=== expect codes ===
+E0033 1:18
+=== case eq_and_less_calls_should_check_their_receiver_and_argument [2: two arguments are too many] ===
+=== source ===
+fn f() -> bool { 5.eq(5, 6) }
+fn main() {}
+=== expect codes ===
+E0053 1:18
+=== case eq_and_less_calls_should_check_their_receiver_and_argument [3: no argument is too few] ===
+=== source ===
+fn f() -> bool { 5.less() }
+fn main() {}
+=== expect codes ===
+E0053 1:18
+=== case eq_and_less_calls_should_check_their_receiver_and_argument [4: a label is no label of a method] ===
+=== source ===
+fn f() -> bool { 5.eq(other: 5) }
+fn main() {}
+=== expect codes ===
+E0055 1:23
+=== case eq_and_less_calls_should_check_their_receiver_and_argument [5: a label on an enum's generated `eq`] ===
+=== source ===
+enum E {
+    A
+}
+fn f(a: E) -> bool { a.eq(other: a) }
+fn main() {}
+=== expect codes ===
+E0055 4:27
+=== case eq_and_less_calls_should_check_their_receiver_and_argument [6: an argument that fails keeps the type of the call] ===
+=== source ===
+fn f() {
+    let x: i64 = 5.eq("a")
+}
+fn main() {}
+=== expect codes ===
+E0032 2:18
+E0032 2:23
+=== case a_written_eq_or_less_method_should_win_over_the_generated_one [0: an inherent `eq` of an enum] ===
+=== source ===
+enum E {
+    A
+    fn eq(self, n: i64) -> bool { n == 0 }
+}
+fn f(x: E) -> bool { x.eq(0) }
+fn main() {}
+=== expect clean ===
+=== case a_written_eq_or_less_method_should_win_over_the_generated_one [1: an `eq` of a plain `extend` of an enum] ===
+=== source ===
+enum E {
+    A
+}
+extend E {
+    fn eq(self, n: i64) -> bool { n == 0 }
+}
+fn f(x: E) -> bool { x.eq(0) }
+fn main() {}
+=== expect clean ===
+=== case a_written_eq_or_less_method_should_win_over_the_generated_one [2: an `eq` of a generic enum] ===
+=== source ===
+enum P<T> {
+    A(T)
+    fn eq(self, n: i64) -> bool { n == 0 }
+}
+fn f(x: P<i64>) -> bool { x.eq(0) }
+fn main() {}
+=== expect clean ===
+=== case a_written_eq_or_less_method_should_win_over_the_generated_one [3: an `eq` that a conformance of another interface writes] ===
+=== source ===
+interface Same {
+    fn eq(self, n: i64) -> bool
+}
+enum E {
+    A
+}
+extend E: Same {
+    fn eq(self, n: i64) -> bool { n == 0 }
+}
+fn f(x: E) -> bool { x.eq(0) }
+fn main() {}
+=== expect clean ===
+=== case a_written_eq_or_less_method_should_win_over_the_generated_one [4: a `less` of an enum] ===
+=== source ===
+enum E {
+    A
+    fn less(self, n: i64) -> bool { n == 0 }
+}
+fn f(x: E) -> bool { x.less(0) }
+fn main() {}
+=== expect clean ===
+=== case a_written_eq_or_less_method_should_win_over_the_generated_one [5: an `eq` for `P<i64>` called on a `P<i64>`] ===
+=== source ===
+enum P<T> {
+    A(T)
+}
+extend P<i64> {
+    fn eq(self, n: i64) -> bool { n == 0 }
+}
+fn f(x: P<i64>) -> bool { x.eq(0) }
+fn main() {}
+=== expect clean ===
+=== case a_written_eq_or_less_method_should_win_over_the_generated_one [6: an `eq` for `P<i64>` called on a `P<string>`: the generated] ===
+=== source ===
+enum P<T> {
+    A(T)
+}
+extend P<i64> {
+    fn eq(self, n: i64) -> bool { n == 0 }
+}
+fn f(x: P<string>) -> bool { x.eq(P.A("s")) }
+fn main() {}
+=== expect clean ===
+=== case a_written_eq_or_less_method_should_win_over_the_generated_one [7: an `eq` of a conformance for `P<i64>` called on a `P<string>] ===
+=== source ===
+interface Same {
+    fn eq(self, n: i64) -> bool
+}
+enum P<T> {
+    A(T)
+}
+extend P<i64>: Same {
+    fn eq(self, n: i64) -> bool { n == 0 }
+}
+fn f(x: P<string>) -> bool { x.eq(P.A("s")) }
+fn main() {}
+=== expect clean ===
+=== case a_written_eq_or_less_whose_block_bounds_fail_should_report_the_bound [0: a plain block `eq` with its own signature] ===
+=== source ===
+interface Flag {}
+interface Same {
+    fn eq(self, n: i64) -> bool
+    fn less(self, n: i64) -> bool
+}
+enum P<T> {
+    A(T)
+}
+extend<T: Flag> P<T> {
+    fn eq(self, n: i64) -> bool { n == 0 }
+}
+fn f(x: P<i64>) -> bool { x.eq(0) }
+fn main() {}
+=== expect codes ===
+E0154 12:27
+=== case a_written_eq_or_less_whose_block_bounds_fail_should_report_the_bound [1: a plain block `eq` with the generated signature] ===
+=== source ===
+interface Flag {}
+interface Same {
+    fn eq(self, n: i64) -> bool
+    fn less(self, n: i64) -> bool
+}
+enum P<T> {
+    A(T)
+}
+extend<T: Flag> P<T> {
+    fn eq(self, other: Self) -> bool { true }
+}
+fn f(x: P<i64>) -> bool { x.eq(P.A(0)) }
+fn main() {}
+=== expect codes ===
+E0154 12:27
+=== case a_written_eq_or_less_whose_block_bounds_fail_should_report_the_bound [2: a plain block `less` with its own signature] ===
+=== source ===
+interface Flag {}
+interface Same {
+    fn eq(self, n: i64) -> bool
+    fn less(self, n: i64) -> bool
+}
+enum P<T> {
+    A(T)
+}
+extend<T: Flag> P<T> {
+    fn less(self, n: i64) -> bool { n == 0 }
+}
+fn f(x: P<i64>) -> bool { x.less(0) }
+fn main() {}
+=== expect codes ===
+E0154 12:27
+=== case a_written_eq_or_less_whose_block_bounds_fail_should_report_the_bound [3: a plain block `less` with the generated signature] ===
+=== source ===
+interface Flag {}
+interface Same {
+    fn eq(self, n: i64) -> bool
+    fn less(self, n: i64) -> bool
+}
+enum P<T> {
+    A(T)
+}
+extend<T: Flag> P<T> {
+    fn less(self, other: Self) -> bool { true }
+}
+fn f(x: P<i64>) -> bool { x.less(P.A(0)) }
+fn main() {}
+=== expect codes ===
+E0154 12:27
+=== case a_written_eq_or_less_whose_block_bounds_fail_should_report_the_bound [4: a conformance block `eq` of another interface] ===
+=== source ===
+interface Flag {}
+interface Same {
+    fn eq(self, n: i64) -> bool
+    fn less(self, n: i64) -> bool
+}
+enum P<T> {
+    A(T)
+}
+extend<T: Flag> P<T>: Same {
+    fn eq(self, n: i64) -> bool { n == 0 }
+    fn less(self, n: i64) -> bool { n == 0 }
+}
+fn f(x: P<i64>) -> bool { x.eq(0) }
+fn main() {}
+=== expect codes ===
+E0154 13:27
+=== case a_written_eq_or_less_whose_block_bounds_fail_should_report_the_bound [5: a conformance block `less` of another interface] ===
+=== source ===
+interface Flag {}
+interface Same {
+    fn eq(self, n: i64) -> bool
+    fn less(self, n: i64) -> bool
+}
+enum P<T> {
+    A(T)
+}
+extend<T: Flag> P<T>: Same {
+    fn eq(self, n: i64) -> bool { n == 0 }
+    fn less(self, n: i64) -> bool { n == 0 }
+}
+fn f(x: P<i64>) -> bool { x.less(0) }
+fn main() {}
+=== expect codes ===
+E0154 13:27
+=== case a_written_eq_or_less_whose_block_bounds_fail_should_report_the_bound [6: a written `Eq` of a class] ===
+=== source ===
+interface Flag {}
+struct C<T> {
+    x: T
+}
+extend<T: Flag> C<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+fn f(x: C<i64>) -> bool { x.eq(x) }
+fn main() {}
+=== expect codes ===
+E0154 8:27
+=== case a_written_eq_or_less_whose_block_bounds_fail_should_report_the_bound [7: a written `Eq` that no fallback to the generated rule replac] ===
+=== source ===
+enum Pair<T> {
+    X(T)
+}
+extend<T: Ord> Pair<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+fn f(p: Pair<bool>, q: Pair<bool>) -> bool { p.eq(q) }
+fn main() {}
+=== expect codes ===
+E0154 7:46
+=== case operators_should_report_a_type_with_no_operator [0: equality of enums that hold a non-Eq struct] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+enum H {
+    N(Node)
+}
+fn f(n1: Node, n2: Node) -> bool { H.N(n1) == H.N(n2) }
+fn main() {}
+=== expect codes ===
+E0159 5:36
+=== case operators_should_report_a_type_with_no_operator [1: equality of enums that need each other, one of which holds a] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+enum A {
+    X(B)
+    Y(Node)
+}
+enum B {
+    Z(A)
+}
+fn f(b1: B, b2: B) -> bool { b1 == b2 }
+fn main() {}
+=== expect codes ===
+E0159 9:30
+=== case operators_should_report_a_type_with_no_operator [2: equality through a written `Display` bound] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+struct Box<T> {
+    v: T
+}
+struct Wr<T> {
+    v: T
+}
+extend<T: Display> Box<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+extend<T: Eq> Wr<T>: Display {
+    fn to_string(self) -> string { "w" }
+}
+enum H {
+    P(Box<Wr<A>>)
+}
+enum A {
+    X(B)
+    Y(Node)
+}
+enum B {
+    Z(A)
+    M(H)
+}
+fn f(b1: B, b2: B) -> bool { b1 == b2 }
+fn main() {}
+=== expect codes ===
+E0159 25:30
+=== case operators_should_report_a_type_with_no_operator [3: equality of a listed `Eq` that no method meets] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+enum Wrap<T>: Eq {
+    A(T)
+}
+fn f(n1: Node, n2: Node) -> bool { Wrap.A(n1) == Wrap.A(n2) }
+fn g() -> bool { Wrap.A(1) == Wrap.A(2) }
+fn main() {}
+=== expect codes ===
+E0159 5:36
+=== case operators_should_report_a_type_with_no_operator [4: order of an enum] ===
+prelude: std
+=== source ===
+enum E {
+    A
+    B
+}
+fn f() -> bool { E.A < E.B }
+fn main() {}
+=== expect codes ===
+E0159 5:18
+=== case operators_should_report_a_type_with_no_operator [5: order of two `bool`s] ===
+prelude: std
+=== source ===
+fn f() -> bool { true < false }
+fn main() {}
+=== expect codes ===
+E0159 1:18
+=== case operators_should_report_a_type_with_no_operator [6: order of two arrays] ===
+prelude: std
+=== source ===
+fn f() -> bool { [1] < [2] }
+fn main() {}
+=== expect codes ===
+E0159 1:18
+=== case operators_should_report_a_type_with_no_operator [7: equality under a written `Eq` whose bound fails] ===
+prelude: std
+=== source ===
+enum Pair<T> {
+    X(T)
+}
+extend<T: Ord> Pair<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+enum Outer<T> {
+    A(Pair<T>)
+}
+fn f(p: Pair<bool>, q: Pair<bool>) -> bool { p == q }
+fn main() {}
+=== expect codes ===
+E0159 10:46
+=== case operators_should_report_a_type_with_no_operator [8: equality of an enum that holds a written `Eq` whose bound fa] ===
+prelude: std
+=== source ===
+enum Pair<T> {
+    X(T)
+}
+extend<T: Ord> Pair<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+enum Outer<T> {
+    A(Pair<T>)
+}
+fn f(o1: Outer<bool>, o2: Outer<bool>) -> bool { o1 == o2 }
+fn main() {}
+=== expect codes ===
+E0159 10:50
+=== case operators_should_report_a_type_with_no_operator [9: equality of an enum of a parameter that holds a non-Eq struc] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+enum W<T> {
+    A(T)
+    B(W<Node>)
+}
+fn f<T: Eq>(a: W<T>, b: W<T>) -> bool { a == b }
+fn main() {}
+=== expect codes ===
+E0159 6:41
+=== case operators_should_report_a_failed_operand_alone [0: a misspelt `None` on the right] ===
+prelude: std
+=== source ===
+struct Node {
+    next: Node?
+}
+fn f(n: Node) -> bool { n.next == Non }
+fn main() {}
+=== expect codes ===
+E0033 4:35
+=== case operators_should_report_a_failed_operand_alone [1: an unknown name on the left] ===
+prelude: std
+=== source ===
+struct Node {
+    next: Node?
+}
+fn f(n: Node) -> bool { missing == n }
+fn main() {}
+=== expect codes ===
+E0033 4:25
+=== case operators_should_report_a_failed_operand_alone [2: inequality with an unknown name] ===
+prelude: std
+=== source ===
+struct Node {
+    next: Node?
+}
+fn f(a: Node) -> bool { a != bad }
+fn main() {}
+=== expect codes ===
+E0033 4:30
+=== case operators_should_report_a_failed_operand_alone [3: an optional class and an unknown name] ===
+prelude: std
+=== source ===
+struct Node {
+    next: Node?
+}
+fn f(a: Node?) -> bool { a == bad }
+fn main() {}
+=== expect codes ===
+E0033 4:31
+=== case operators_should_report_a_failed_operand_alone [4: an array of classes and an unknown name] ===
+prelude: std
+=== source ===
+struct Node {
+    next: Node?
+}
+fn f(a: [Node]) -> bool { a == bad }
+fn main() {}
+=== expect codes ===
+E0033 4:32
+=== case operators_should_report_a_failed_operand_alone [5: an enum that holds a class and an unknown name] ===
+prelude: std
+=== source ===
+struct Node {
+    next: Node?
+}
+enum H {
+    N(Node)
+}
+fn f(a: H) -> bool { a == bad }
+fn main() {}
+=== expect codes ===
+E0033 7:27
+=== case operators_should_report_a_failed_operand_alone [6: contains of an unknown name] ===
+prelude: std
+=== source ===
+struct Node {
+    next: Node?
+}
+fn f(xs: [Node]) -> bool { xs.contains(bad) }
+fn main() {}
+=== expect codes ===
+E0033 4:40
+=== case operators_should_report_a_failed_operand_alone [7: a type parameter and an unknown name] ===
+prelude: std
+=== source ===
+fn f<T>(a: T) -> bool { a == bad }
+fn main() {}
+=== expect codes ===
+E0139 1:25
+E0033 1:30
+=== case equality_should_report_operands_of_two_types_before_a_missing_operator [0: equality of a parameter and a number] ===
+=== source ===
+fn f<T>(a: T) -> bool { a == 5 }
+fn main() {}
+=== expect codes ===
+E0047 1:25
+=== case equality_should_report_operands_of_two_types_before_a_missing_operator [1: equality of a number and a parameter] ===
+=== source ===
+fn f<T>(a: T) -> bool { 5 == a }
+fn main() {}
+=== expect codes ===
+E0047 1:25
+=== case equality_should_report_operands_of_two_types_before_a_missing_operator [2: inequality of a parameter and a number] ===
+=== source ===
+fn f<T>(a: T) -> bool { a != 5 }
+fn main() {}
+=== expect codes ===
+E0047 1:25
+=== case equality_should_report_operands_of_two_types_before_a_missing_operator [3: equality of arrays of two types] ===
+=== source ===
+fn f<T>(a: [T], b: [i64]) -> bool { a == b }
+fn main() {}
+=== expect codes ===
+E0047 1:37
+=== case equality_should_report_operands_of_two_types_before_a_missing_operator [4: equality of arrays of two parameters] ===
+=== source ===
+fn f<T, U>(a: [T], b: [U]) -> bool { a == b }
+fn main() {}
+=== expect codes ===
+E0047 1:38
+=== case comparisons_should_report_operands_of_two_types_before_a_missing_operator [0: order of two parameters that have Ord] ===
+=== source ===
+fn f<T: Ord, U: Ord>(a: T, b: U) -> bool { a < b }
+fn main() {}
+=== expect codes ===
+E0047 1:44
+=== case comparisons_should_report_operands_of_two_types_before_a_missing_operator [1: at-least order of two parameters that have Ord] ===
+=== source ===
+fn f<T: Ord, U: Ord>(a: T, b: U) -> bool { a >= b }
+fn main() {}
+=== expect codes ===
+E0047 1:44
+=== case comparisons_should_report_operands_of_two_types_before_a_missing_operator [2: a chain with a third operand of another parameter] ===
+=== source ===
+fn f<T: Ord, U: Ord>(a: T, b: T, c: U) -> bool { a < b < c }
+fn main() {}
+=== expect codes ===
+E0047 1:50
+=== case comparisons_should_report_operands_of_two_types_before_a_missing_operator [3: order of a number and a parameter that has Ord] ===
+=== source ===
+fn f<U: Ord>(a: i64, b: U) -> bool { a < b }
+fn main() {}
+=== expect codes ===
+E0047 1:38
+=== case comparisons_should_report_operands_of_two_types_before_a_missing_operator [4: order of a parameter and a number] ===
+=== source ===
+fn f<T>(a: T) -> bool { a < 5 }
+fn main() {}
+=== expect codes ===
+E0047 1:25
+=== case comparisons_should_report_operands_of_two_types_before_a_missing_operator [5: order of a number and a parameter] ===
+=== source ===
+fn f<T>(a: T) -> bool { 5 < a }
+fn main() {}
+=== expect codes ===
+E0047 1:25
+=== case comparisons_should_report_operands_of_two_types_before_a_missing_operator [6: order of two parameters that have no Ord] ===
+=== source ===
+fn f<T, U>(a: T, b: U) -> bool { a < b }
+fn main() {}
+=== expect codes ===
+E0047 1:34
+=== case comparisons_should_report_operands_of_two_types_before_a_missing_operator [7: order of an enum with no Ord and a number] ===
+=== source ===
+enum L {
+    A
+}
+fn f() -> bool { L.A < 5 }
+fn main() {}
+=== expect codes ===
+E0032 4:22
+=== case comparisons_should_report_operands_of_two_types_before_a_missing_operator [8: order of a bool and a number] ===
+=== source ===
+fn f() -> bool { true < 5 }
+fn main() {}
+=== expect codes ===
+E0032 1:23
+=== case comparisons_should_report_operands_of_two_types_before_a_missing_operator [9: order of a class of a parameter and a number] ===
+=== source ===
+struct Box<T> {
+    v: T
+}
+fn f<T>(a: Box<T>, n: i64) -> bool { a < n }
+fn main() {}
+=== expect codes ===
+E0047 4:38
+=== case comparisons_should_report_operands_of_two_types_before_a_missing_operator [10: order of arrays of two parameters] ===
+=== source ===
+fn f<T, U>(a: [T], b: [U]) -> bool { a < b }
+fn main() {}
+=== expect codes ===
+E0047 1:38
+=== case comparisons_should_report_operands_of_two_types_before_a_missing_operator [11: order of a string and a parameter] ===
+=== source ===
+fn f<T>(a: T) -> bool { "x" < a }
+fn main() {}
+=== expect codes ===
+E0047 1:25
+=== case comparisons_should_report_operands_of_two_types_before_a_missing_operator [12: order of a parameter that has Ord and a parameter with none] ===
+=== source ===
+fn f<T: Ord, U>(a: T, b: U) -> bool { b < a }
+fn main() {}
+=== expect codes ===
+E0047 1:39
+=== case comparisons_should_report_operands_of_two_types_before_a_missing_operator [13: a chain of a parameter and a number] ===
+=== source ===
+fn f<T>(a: T, b: T) -> bool { a < b < 5 }
+fn main() {}
+=== expect codes ===
+E0047 1:31
+=== case comparisons_should_report_a_missing_operator_for_operands_of_one_type [0: equality of one parameter] ===
+=== source ===
+fn f<T>(a: T, b: T) -> bool { a == b }
+fn main() {}
+=== expect codes ===
+E0139 1:31
+=== case comparisons_should_report_a_missing_operator_for_operands_of_one_type [1: order of one parameter] ===
+=== source ===
+fn f<T>(a: T, b: T) -> bool { a < b }
+fn main() {}
+=== expect codes ===
+E0139 1:31
+=== case comparisons_should_report_a_missing_operator_for_operands_of_one_type [2: order of one class with no Ord] ===
+=== source ===
+struct Node { d: any Display }
+fn f(n: Node) -> bool { n < n }
+fn main() {}
+=== expect codes ===
+E0159 2:25
+=== case comparisons_should_report_a_missing_operator_for_operands_of_one_type [3: order of a parameter and an unknown name] ===
+=== source ===
+fn f<T>(a: T) -> bool { a < bad }
+fn main() {}
+=== expect codes ===
+E0139 1:25
+E0033 1:29
+=== case comparisons_should_report_a_missing_operator_for_operands_of_one_type [4: equality of a parameter and an unknown name] ===
+=== source ===
+fn f<T>(a: T) -> bool { a == bad }
+fn main() {}
+=== expect codes ===
+E0139 1:25
+E0033 1:30
+=== case contains_should_report_an_element_without_eq_as_not_conforming_at_the_call [0: a class] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(nodes: [Node], n: Node) -> bool { nodes.contains(n) }
+fn main() {}
+=== expect diagnostic ===
+E0154 2:40 "nodes.contains(n)"
+=== case contains_should_report_an_element_without_eq_as_not_conforming_at_the_call [1: an optional class and `None`] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(xs: [Node?]) -> bool { xs.contains(None) }
+fn main() {}
+=== expect diagnostic ===
+E0154 2:29 "xs.contains(None)"
+=== case contains_should_report_an_element_without_eq_as_not_conforming_at_the_call [2: a type parameter] ===
+prelude: std
+=== source ===
+fn has<T>(xs: [T], x: T) -> bool { xs.contains(x) }
+fn main() {}
+=== expect diagnostic ===
+E0154 1:36 "xs.contains(x)"
+=== case contains_should_report_an_element_without_eq_as_not_conforming_at_the_call [3: an optional type parameter] ===
+prelude: std
+=== source ===
+fn has<T>(xs: [T?], x: T?) -> bool { xs.contains(x) }
+fn main() {}
+=== expect diagnostic ===
+E0154 1:38 "xs.contains(x)"
+=== case contains_should_report_an_element_without_eq_as_not_conforming_at_the_call [4: an optional associated type] ===
+prelude: std
+=== source ===
+interface Plain {
+    type Item
+}
+fn has<X: Plain>(xs: [X.Item?]) -> bool { xs.contains(None) }
+fn main() {}
+=== expect diagnostic ===
+E0154 4:43 "xs.contains(None)"
+=== case contains_should_report_an_element_without_eq_as_not_conforming_at_the_call [5: an array of arrays of an associated type] ===
+prelude: std
+=== source ===
+interface Plain {
+    type Item
+}
+fn has<X: Plain>(xs: [[X.Item]], x: [X.Item]) -> bool { xs.contains(x) }
+fn main() {}
+=== expect diagnostic ===
+E0154 4:57 "xs.contains(x)"
+=== case contains_should_report_an_argument_that_is_not_an_element_first [0: a number for classes] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(xs: [Node]) -> bool { xs.contains(5) }
+fn main() {}
+=== expect codes ===
+E0032 2:40
+=== case contains_should_report_an_argument_that_is_not_an_element_first [1: a number for optional classes] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(xs: [Node?]) -> bool { xs.contains(5) }
+fn main() {}
+=== expect codes ===
+E0032 2:41
+=== case contains_should_report_an_argument_that_is_not_an_element_first [2: a class for optional classes] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(xs: [Node?], n: Node) -> bool { xs.contains(n) }
+fn main() {}
+=== expect codes ===
+E0154 2:38
+=== case contains_should_report_an_argument_that_is_not_an_element_first [3: `None` for optional classes] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(xs: [Node?]) -> bool { xs.contains(None) }
+fn main() {}
+=== expect codes ===
+E0154 2:29
+=== case contains_should_report_an_argument_that_is_not_an_element_first [4: `None` for classes] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(xs: [Node]) -> bool { xs.contains(None) }
+fn main() {}
+=== expect codes ===
+E0032 2:40
+=== case contains_should_report_an_argument_that_is_not_an_element_first [5: `None` for enums that hold a class] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+enum H {
+    N(Node)
+}
+fn f(xs: [H]) -> bool { xs.contains(None) }
+fn main() {}
+=== expect codes ===
+E0032 5:37
+=== case contains_should_report_an_argument_that_is_not_an_element_first [6: `None` for arrays of classes] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(xs: [[Node]]) -> bool { xs.contains(None) }
+fn main() {}
+=== expect codes ===
+E0032 2:42
+=== case contains_should_report_an_argument_that_is_not_an_element_first [7: a number for a type parameter] ===
+prelude: std
+=== source ===
+fn f<T>(xs: [T]) -> bool { xs.contains(5) }
+fn main() {}
+=== expect codes ===
+E0032 1:40
+=== case contains_should_report_an_argument_that_is_not_an_element_first [8: another type parameter for a type parameter] ===
+prelude: std
+=== source ===
+fn f<T, U>(xs: [T], x: U) -> bool { xs.contains(x) }
+fn main() {}
+=== expect codes ===
+E0032 1:49
+=== case contains_should_report_an_argument_that_is_not_an_element_first [9: an optional type parameter for a type parameter] ===
+prelude: std
+=== source ===
+fn f<T>(xs: [T], x: T?) -> bool { xs.contains(x) }
+fn main() {}
+=== expect codes ===
+E0032 1:47
+=== case contains_should_report_an_argument_that_is_not_an_element_first [10: `None` for a type parameter] ===
+prelude: std
+=== source ===
+fn f<T>(xs: [T]) -> bool { xs.contains(None) }
+fn main() {}
+=== expect codes ===
+E0032 1:40
+=== case contains_should_report_an_argument_that_is_not_an_element_first [11: `None` in a block for classes] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(xs: [Node]) -> bool { xs.contains({ None }) }
+fn main() {}
+=== expect codes ===
+E0032 2:42
+=== case contains_should_report_an_argument_that_is_not_an_element_first [12: `None` in a branch for classes] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(xs: [Node], n: Node, c: bool) -> bool { xs.contains(if c { n } else { None }) }
+fn main() {}
+=== expect codes ===
+E0032 2:76
+=== case contains_should_report_an_argument_that_is_not_an_element_first [13: an empty array for classes] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(xs: [Node]) -> bool { xs.contains([]) }
+fn main() {}
+=== expect codes ===
+E0032 2:40
+=== case contains_should_report_an_argument_that_is_not_an_element_first [14: `None` in a block for optional classes] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(xs: [Node?]) -> bool { xs.contains({ None }) }
+fn main() {}
+=== expect codes ===
+E0154 2:29
+=== case contains_should_report_an_argument_that_is_not_an_element_first [15: an empty array for arrays of classes] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(xs: [[Node]]) -> bool { xs.contains([]) }
+fn main() {}
+=== expect codes ===
+E0154 2:30
+=== case contains_should_report_an_argument_that_is_not_an_element_first [16: a type parameter for optional type parameters] ===
+prelude: std
+=== source ===
+fn f<T>(xs: [T?], x: T) -> bool { xs.contains(x) }
+fn main() {}
+=== expect codes ===
+E0154 1:35
+=== case operators_should_report_only_a_mismatch_inside_an_operand [0: equality of arrays of two element types] ===
+prelude: std
+=== source ===
+fn f() -> bool { [1] == [true] }
+fn main() {}
+=== expect codes ===
+E0047 1:18
+=== case operators_should_report_only_a_mismatch_inside_an_operand [1: inequality of arrays of two element types] ===
+prelude: std
+=== source ===
+fn f() -> bool { [1] != [true] }
+fn main() {}
+=== expect codes ===
+E0047 1:18
+=== case operators_should_report_only_a_mismatch_inside_an_operand [2: order of arrays of two element types] ===
+prelude: std
+=== source ===
+fn f() -> bool { [1] < [true] }
+fn main() {}
+=== expect codes ===
+E0032 1:22
+=== case operators_should_report_only_a_mismatch_inside_an_operand [3: order of an array of a parameter and an array of a number] ===
+prelude: std
+=== source ===
+fn f<T>(a: [T]) -> bool { a < [5] }
+fn main() {}
+=== expect codes ===
+E0047 1:27
+=== case operators_should_report_only_a_mismatch_inside_an_operand [4: order of nested arrays of two element types] ===
+prelude: std
+=== source ===
+fn f() -> bool { [[1]] < [[true]] }
+fn main() {}
+=== expect codes ===
+E0032 1:24
+=== case operators_should_report_only_a_mismatch_inside_an_operand [5: a chain with an inner mismatch in the middle operand] ===
+prelude: std
+=== source ===
+fn f<T>(a: [T]) -> bool { a < [5] < a }
+fn main() {}
+=== expect codes ===
+E0047 1:27
+=== case operators_should_report_only_a_mismatch_inside_an_operand [6: a chain of three arrays with an inner mismatch in the middle] ===
+prelude: std
+=== source ===
+fn f() -> bool { [1] < [true] < [2] }
+fn main() {}
+=== expect codes ===
+E0032 1:22
+=== case operators_should_report_only_a_mismatch_inside_an_operand [7: arrays of another element type for arrays of numbers] ===
+prelude: std
+=== source ===
+fn f(xs: [[i64]]) -> bool { xs.contains([true]) }
+fn main() {}
+=== expect codes ===
+E0032 1:42
+=== case operators_should_report_only_a_mismatch_inside_an_operand [8: an array of a number for arrays of a parameter] ===
+prelude: std
+=== source ===
+fn f<T>(xs: [[T]]) -> bool { xs.contains([5]) }
+fn main() {}
+=== expect codes ===
+E0032 1:43
+=== case operators_should_report_only_a_mismatch_inside_an_operand [9: equality of an array of a parameter and an array of a number] ===
+prelude: std
+=== source ===
+fn f<T>(a: [T]) -> bool { a == [true] }
+fn main() {}
+=== expect codes ===
+E0047 1:27
+=== case operators_should_report_only_a_mismatch_inside_an_operand [10: order with a branch of another type] ===
+prelude: std
+=== source ===
+fn f<T>(a: [T], c: bool) -> bool { a < if c { true } else { a } }
+fn main() {}
+=== expect codes ===
+E0032 1:38
+=== case operators_should_report_only_a_mismatch_inside_an_operand [11: order with a branch that holds a number that does not fit] ===
+prelude: std
+=== source ===
+fn f(a: [u8], c: bool) -> bool { a < if c { [300] } else { a } }
+fn main() {}
+=== expect codes ===
+E0040 1:46
+=== case operators_should_report_only_a_mismatch_inside_an_operand [12: order of bytes and a number that does not fit] ===
+prelude: std
+=== source ===
+fn f(b: [u8]) -> bool { b < [300] }
+fn main() {}
+=== expect codes ===
+E0040 1:30
+=== case operators_should_report_only_a_mismatch_inside_an_operand [13: order of bytes and a negated number] ===
+prelude: std
+=== source ===
+fn f(b: [u8]) -> bool { b < [-1] }
+fn main() {}
+=== expect codes ===
+E0042 1:30
+=== case operators_should_report_only_a_mismatch_inside_an_operand [14: order of arrays of bytes and a number that does not fit] ===
+prelude: std
+=== source ===
+fn f(b: [[u8]]) -> bool { b <= [[256]] }
+fn main() {}
+=== expect codes ===
+E0040 1:34
+=== case operators_should_report_only_a_mismatch_inside_an_operand [15: a chain with a number that does not fit in the last operand] ===
+prelude: std
+=== source ===
+fn f(b: [u8]) -> bool { b < b < [1, 300] }
+fn main() {}
+=== expect codes ===
+E0040 1:37
+=== case operators_should_report_only_a_mismatch_inside_an_operand [16: order of floats and an integer that a float cannot hold] ===
+prelude: std
+=== source ===
+fn f(a: [f64]) -> bool { a < [9007199254740993] }
+fn main() {}
+=== expect codes ===
+E0104 1:31
+=== case a_call_with_a_number_that_does_not_fit_should_keep_its_result_type [0: a call with a number that does not fit, bound to a string] ===
+=== source ===
+fn g(x: u8) -> u8 { x }
+fn f() -> bool { let s: string = g(300); true }
+fn main() {}
+=== expect codes ===
+E0032 2:34
+E0040 2:36
+=== case operators_should_report_a_missing_operator_beside_an_error_that_is_not_about_the_type [0: order of a class and a block with a wrong binding] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(a: Node) -> bool { a < { let x: i64 = true; a } }
+fn main() {}
+=== expect codes ===
+E0159 2:25
+E0032 2:44
+=== case operators_should_report_a_missing_operator_beside_an_error_that_is_not_about_the_type [1: order of a parameter and a block with a wrong binding] ===
+prelude: std
+=== source ===
+fn f<T>(a: T) -> bool { a < { let x: i64 = true; a } }
+fn main() {}
+=== expect codes ===
+E0139 1:25
+E0032 1:44
+=== case operators_should_report_a_missing_operator_beside_an_error_that_is_not_about_the_type [2: equality of a class and a block with a wrong binding] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(a: Node) -> bool { a == { let x: i64 = true; a } }
+fn main() {}
+=== expect codes ===
+E0159 2:25
+E0032 2:45
+=== case operators_should_report_a_missing_operator_beside_an_error_that_is_not_about_the_type [3: order of a class and a call with a wrong argument] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn g(x: i64) -> i64 { x }
+fn f(a: Node) -> bool { a < g(true) }
+fn main() {}
+=== expect codes ===
+E0032 3:27
+E0032 3:31
+=== case operators_should_report_a_missing_operator_beside_an_error_that_is_not_about_the_type [4: contains of a parameter and a block with a wrong binding] ===
+prelude: std
+=== source ===
+fn f<T>(xs: [T], a: T) -> bool { xs.contains({ let x: i64 = true; a }) }
+fn main() {}
+=== expect codes ===
+E0154 1:34
+E0032 1:61
+=== case operators_should_report_a_missing_operator_beside_an_error_that_is_not_about_the_type [5: contains of a class and a block with a wrong binding] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(xs: [Node], a: Node) -> bool { xs.contains({ let x: i64 = true; a }) }
+fn main() {}
+=== expect codes ===
+E0154 2:37
+E0032 2:64
+=== case operators_should_report_a_missing_operator_beside_an_error_that_is_not_about_the_type [6: contains of an optional parameter and a block with a wrong b] ===
+prelude: std
+=== source ===
+fn f<T>(xs: [T?], a: T) -> bool { xs.contains({ let x: i64 = true; a }) }
+fn main() {}
+=== expect codes ===
+E0154 1:35
+E0032 1:62
+=== case operators_should_report_a_missing_operator_beside_a_warning_in_an_operand [0: contains of a parameter] ===
+prelude: std
+=== source ===
+fn f<T>(xs: [T], x: T) -> bool { xs.contains({ let mut y = x; y }) }
+fn main() {}
+=== expect codes ===
+E0154 1:34
+W0002 1:56
+=== case operators_should_report_a_missing_operator_beside_a_warning_in_an_operand [1: contains of a class] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(xs: [Node], n: Node) -> bool { xs.contains({ let mut y = n; y }) }
+fn main() {}
+=== expect codes ===
+E0154 2:37
+W0002 2:59
+=== case operators_should_report_a_missing_operator_beside_a_warning_in_an_operand [2: equality of a parameter] ===
+prelude: std
+=== source ===
+fn f<T>(a: T, b: T) -> bool { a == { let mut y = b; y } }
+fn main() {}
+=== expect codes ===
+E0139 1:31
+W0002 1:46
+=== case operators_should_report_a_missing_operator_beside_a_warning_in_an_operand [3: order of a parameter] ===
+prelude: std
+=== source ===
+fn f<T>(a: T, b: T) -> bool { a < { let mut y = b; y } }
+fn main() {}
+=== expect codes ===
+E0139 1:31
+W0002 1:45
+=== case operators_should_check_without_eq_where_none_is_needed [0: an optional non-Eq struct against `None`] ===
+=== source ===
+struct Node { d: any Display }
+fn f(n: Node?) -> bool { n == None }
+fn main() {}
+=== expect clean ===
+=== case operators_should_check_without_eq_where_none_is_needed [1: `None` on the left] ===
+=== source ===
+struct Node { d: any Display }
+fn f(n: Node?) -> bool { None != n }
+fn main() {}
+=== expect clean ===
+=== case operators_should_check_without_eq_where_none_is_needed [2: an optional array of non-Eq structs against `None`] ===
+=== source ===
+struct Node { d: any Display }
+fn f(xs: [Node]?) -> bool { xs == None }
+fn main() {}
+=== expect clean ===
+=== case a_comparison_chain_with_an_exiting_operand_should_bind_its_operands_first ===
+=== source ===
+struct Circle: Eq, Ord {
+    r: i64
+    fn eq(self, other: Self) -> bool { self.r == other.r }
+    fn less(self, other: Self) -> bool { self.r < other.r }
+}
+fn f(c: Circle, d: Circle?) -> bool {
+    c < (if let x = d { x } else { return true })
+}
+fn main() {}
+=== expect clean ===
+=== case an_enum_with_an_unconditional_written_eq_should_take_only_the_hub_edge ===
+=== source ===
+enum Wrap<T> {
+    One(T)
+}
+extend<T> Wrap<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+fn same<U: Eq>(a: [Wrap<[U]>], b: [Wrap<[U]>]) -> bool {
+    a == b
+}
+fn main() {}
+=== expect clean ===
+=== case a_cycle_through_the_generated_eq_of_an_enum_should_name_the_enum ===
+=== source ===
+struct Wrap<T> {
+    x: T
+}
+enum Pick<U> {
+    One(Wrap<[U]>)
+}
+extend<T: Eq> Wrap<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        Pick.One(Wrap(x: [self.x])) == Pick.One(Wrap(x: [other.x]))
+    }
+}
+fn main() {
+    print(Wrap(x: 1) == Wrap(x: 2))
+}
+=== expect codes ===
+E0140 5:9
+=== case an_operator_should_reach_a_written_method_through_its_hub_edge [0: equality with `None` calls nothing] ===
+prelude: std
+=== source ===
+struct W<T> {
+    x: T
+}
+fn go<A>(a: A?) -> bool {
+    a == None
+}
+extend<T: Eq> W<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        go(W(x: [self.x]))
+    }
+}
+fn main() {
+    print(W(x: 1) == W(x: 2))
+}
+=== expect codes ===
+=== case an_operator_should_reach_a_written_method_through_its_hub_edge [1: order on a parameter] ===
+prelude: std
+=== source ===
+struct W<T> {
+    x: T
+}
+extend<T> W<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+fn go<A: Ord>(a: A, b: A) -> bool {
+    a < b
+}
+extend<T> W<T>: Ord {
+    fn less(self, other: Self) -> bool {
+        go(W(x: [self.x]), W(x: [other.x]))
+    }
+}
+fn main() {
+    print(W(x: 1) < W(x: 2))
+}
+=== expect codes ===
+E0140 12:9
+=== case an_operator_should_reach_a_written_method_through_its_hub_edge [2: contains on an array of a parameter] ===
+prelude: std
+=== source ===
+struct W<T> {
+    x: T
+}
+fn has<A: Eq>(xs: [A], x: A) -> bool {
+    xs.contains(x)
+}
+extend<T: Eq> W<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        has([W(x: [self.x])], W(x: [other.x]))
+    }
+}
+fn main() {
+    print(W(x: 1) == W(x: 2))
+}
+=== expect codes ===
+E0140 9:9
+=== case eq_and_less_through_a_bound_should_stay_interface_calls ===
+=== source ===
+fn same<T: Eq>(a: T, b: T) -> bool { a.eq(b) }
+fn below<T: Ord>(a: T, b: T) -> bool { a.less(b) }
+fn main() {
+    print(same(1, 2))
+    print(below(1, 2))
+}
+=== expect tir ===
+"(call Eq.eq a#0 b#1)"
+"(call Ord.less a#0 b#1)"
+=== case printing_an_optional_should_warn_only_at_the_top_level [0: print] ===
+=== source ===
+fn f(name: string?) {
+    print(name)
+}
+fn main() {}
+=== expect diagnostic ===
+W0015 2:11 "name"

@@ -1,7 +1,6 @@
 //! The prelude: `print`, `eprint`, `panic` and `read_line`, the names no top-level item can take,
 //! and `todo`.
 
-use super::generics::infers;
 use super::*;
 use crate::front_end::{self, LANG_SOURCE};
 use crate::lexer::{self, TokenKind};
@@ -75,81 +74,6 @@ fn panic_message_must_be_string() {
     }
 }
 
-#[test]
-fn panic_argument_count() {
-    for statement in ["panic()", "panic(\"a\", \"b\")"] {
-        codes(&body("", statement), &[(Code::ArgumentCount, (2, 5))]);
-    }
-}
-
-/// `panic` never finishes: a branch, a body's tail and the right side of `??` take it.
-#[test]
-fn panic_is_never() {
-    for src in [
-        body("", "let n: i64? = None\n    let m = n ?? panic(\"x\")"),
-        body("c: bool", "let n = if c { 1 } else { panic(\"x\") }"),
-        "fn f() -> i64 {\n    panic(\"x\")\n}\nfn main() {}".to_string(),
-    ] {
-        clean(&src);
-    }
-    codes(
-        &body("", "panic(\"x\")\n    print(1)"),
-        &[(Code::UnreachableCode, (3, 5))],
-    );
-}
-
-/// Anywhere else a value is used, `panic` is the "no value" error, as a `return` is.
-#[test]
-fn panic_is_not_a_value() {
-    for (statement, col) in [
-        ("let x = panic(\"x\")", 13),
-        ("g(panic(\"x\"))", 7),
-        ("let y = 1 + panic(\"x\")", 17),
-    ] {
-        let src = format!("fn g(n: i64) {{}}\n{}", body("", statement));
-        codes(&src, &[(Code::NoValue, (3, col))]);
-    }
-}
-
-/// A message that fails to check leaves the `panic` call its type `never`, as a failed argument
-/// rule leaves a call its type: a `let` that holds the call reports "no value" too.
-#[test]
-fn a_panic_with_a_broken_message_should_keep_its_type() {
-    for (statement, expected) in [
-        (
-            "let x = panic(missing)",
-            &[(Code::NoValue, (3, 13)), (Code::BindingNotFound, (3, 19))][..],
-        ),
-        (
-            "let x = panic(\"{missing}\")",
-            &[(Code::NoValue, (3, 13)), (Code::BindingNotFound, (3, 21))],
-        ),
-        (
-            "let x = panic(panic(\"x\"))",
-            &[(Code::NoValue, (3, 13)), (Code::NoValue, (3, 19))],
-        ),
-        (
-            "let x = panic(1)",
-            &[(Code::NoValue, (3, 13)), (Code::Mismatch, (3, 19))],
-        ),
-        (
-            "g(panic(1))",
-            &[(Code::NoValue, (3, 7)), (Code::Mismatch, (3, 13))],
-        ),
-        (
-            "let y = 1 + panic(1)",
-            &[(Code::NoValue, (3, 17)), (Code::Mismatch, (3, 23))],
-        ),
-        (
-            "let n: i64? = None\n    let m = n ?? panic(1)",
-            &[(Code::Mismatch, (4, 24))],
-        ),
-    ] {
-        let src = format!("fn g(n: i64) {{}}\n{}", body("", statement));
-        codes(&src, expected);
-    }
-}
-
 /// A `unit` right side of `??` is the "no value" error, reported once.
 #[test]
 fn a_unit_right_of_coalesce_should_report_no_value() {
@@ -171,29 +95,6 @@ fn eprint_lowers() {
     assert!(program.to_string().contains("(eprint 1)"), "{program}");
 }
 
-/// `eprint`'s argument errors are `print`'s: in each row, the body, the code, and where it is
-/// reported (the call for a count, the argument otherwise). An object and an array print.
-#[test]
-fn eprint_should_report_the_argument_errors_of_print() {
-    let class = "struct P {\n    x: i64\n}\nfn nothing() {}\n";
-    for (statement, code, pos) in [
-        ("eprint()", Code::PrintArgument, (6, 5)),
-        ("eprint(1, 2)", Code::PrintArgument, (6, 5)),
-        ("eprint(if true { 1 })", Code::NoValue, (6, 12)),
-        ("eprint(panic(\"x\"))", Code::PrintNever, (6, 12)),
-    ] {
-        codes(
-            &format!("{class}fn main() {{\n    {statement}\n}}"),
-            &[(code, pos)],
-        );
-    }
-}
-
-#[test]
-fn eprint_should_accept_an_object_and_an_array() {
-    clean("struct P {\n    x: i64\n}\nfn main() {\n    eprint(P(x: 1))\n    eprint([1])\n}");
-}
-
 #[test]
 fn read_line_lowers() {
     let (program, ds) = checked("fn main() {\n    let s = read_line()\n}");
@@ -204,11 +105,6 @@ fn read_line_lowers() {
         program.functions[0].locals[0].ty,
         Type::optional(Type::STRING)
     );
-}
-
-#[test]
-fn read_line_argument_count() {
-    codes(&body("", "read_line(1)"), &[(Code::ArgumentCount, (2, 5))]);
 }
 
 /// A name from another language, near a prelude name or on its alias list, gets the
@@ -225,102 +121,6 @@ fn renamed_functions() {
         let src = body("", call);
         codes(&src, &[(Code::FunctionNotFound, (2, 5))]);
         assert_eq!(applied(&src, &diags(&src)[0]), body("", fixed));
-    }
-}
-
-/// No top-level function, struct or constant takes a prelude name.
-#[test]
-fn prelude_defined_twice_should_report_redeclaration() {
-    for name in ["panic", "print", "eprint", "read_line"] {
-        for (item, col) in [
-            (format!("fn {name}() {{}}"), 4),
-            (format!("struct {name} {{}}"), 8),
-            (format!("const {name} = 1"), 7),
-        ] {
-            let src = format!("{item}\nfn main() {{}}");
-            diagnostic(&src, Code::DefinedTwice, (1, col, name), &[]);
-        }
-    }
-}
-
-/// A prelude function that `prelude.sisu` writes, such as `exchange`, takes a name from every
-/// top-level item in the same way as `print`: the item gets "is a built-in function". A local, a
-/// parameter and a method may take the name still.
-#[test]
-fn exchange_should_be_a_prelude_name_for_top_level_items() {
-    with_prelude();
-    for (item, col) in [
-        ("fn exchange() {}", 4),
-        ("struct exchange {}", 8),
-        ("const exchange = 1", 7),
-    ] {
-        let src = format!("{item}\nfn main() {{}}");
-        diagnostic_row(item, &src, Code::DefinedTwice, (1, col, "exchange"), &[]);
-    }
-    clean(
-        "struct P {\n    fn exchange(self) {}\n}\nfn f(exchange: i64) {\n    let exchange = 1\n}\nfn main() {}",
-    );
-}
-
-/// A top-level item that a prelude function's name rejects poisons the name: its uses read neither
-/// the built-in nor the item, so they add no error beside the rejection. In each row: the program
-/// and the place of the rejection, the only error.
-#[test]
-fn an_item_with_a_prelude_function_name_should_poison_its_uses() {
-    with_prelude();
-    for (row, src, at) in [
-        (
-            "function print",
-            "fn print(x: i64, y: i64) -> i64 {\n    x\n}\n\nfn main() {\n    print(1, 2)\n}",
-            (1, 4),
-        ),
-        (
-            "struct print",
-            "struct print {\n    x: i64\n}\n\nfn main() {\n    print(x: 1)\n}",
-            (1, 8),
-        ),
-        (
-            "struct exchange",
-            "struct exchange {\n    x: i64\n}\n\nfn main() {\n    let e = exchange(x: 1)\n    print(e.x)\n}",
-            (1, 8),
-        ),
-        (
-            "constant print",
-            "const print = 1\n\nfn main() {\n    print(print)\n}",
-            (1, 7),
-        ),
-        (
-            "function exchange",
-            "fn exchange(a: i64) -> i64 {\n    a\n}\n\nfn main() {\n    print(exchange(1))\n}",
-            (1, 4),
-        ),
-        (
-            "struct print as a type",
-            "struct print {\n    x: i64\n}\n\nfn f(p: print) {}\nfn main() {}",
-            (1, 8),
-        ),
-        (
-            "enum dbg as a type",
-            "enum dbg {\n    A\n}\n\nfn f(d: dbg) {}\nfn main() {}",
-            (1, 6),
-        ),
-        (
-            "alias read_line as a type",
-            "type read_line = i64\n\nfn main() {\n    let x: read_line = 1\n}",
-            (1, 6),
-        ),
-        (
-            "interface panic",
-            "interface panic {\n    fn f(self)\n}\n\nfn main() {\n    panic(1, 2)\n}",
-            (1, 11),
-        ),
-        (
-            "struct dbg",
-            "struct dbg {}\nfn main() {\n    let v = dbg([])\n}",
-            (1, 8),
-        ),
-    ] {
-        codes_row(row, src, &[(Code::DefinedTwice, at)]);
     }
 }
 
@@ -1564,44 +1364,6 @@ fn a_poisoned_constant_in_a_failed_pattern_should_give_no_second_error() {
     }
 }
 
-/// A user's item named `Option` or `Result` leaves the name to the built-in type, as an item
-/// named `i64` does: the built-in type and its constructors keep their meaning, so the uses of the
-/// name add no error beside `E0026`. In each row: the program and the place of `E0026`.
-#[test]
-fn an_item_named_option_or_result_should_leave_it_to_the_built_in() {
-    with_prelude();
-    let uses = "\n\nfn f() -> Result<i64, string> {\n    Ok(1)\n}\n\nfn main() {\n    print(1)\n}";
-    for (row, src, at) in [
-        ("struct Result", format!("struct Result {{}}{uses}"), (1, 8)),
-        (
-            "enum Result",
-            format!("enum Result {{\n    A\n}}{uses}"),
-            (1, 6),
-        ),
-        (
-            "interface Result",
-            format!("interface Result {{}}{uses}"),
-            (1, 11),
-        ),
-        ("constant Result", format!("const Result = 1{uses}"), (1, 7)),
-        (
-            "struct Option",
-            "struct Option {}\n\nfn f() -> i64? {\n    None\n}\n\nfn main() {\n    let o: Option<i64> = Some(1)\n}"
-                .to_string(),
-            (1, 8),
-        ),
-    ] {
-        codes_row(row, &src, &[(Code::BuiltInName, at)]);
-    }
-    // `Ok` names the variant of the built-in `Result`, which has no context here.
-    let src = format!("enum Result {{\n    A\n}}\n{}", body("", "let r = Ok(1)"));
-    codes_row(
-        "enum Result, an Ok with no context",
-        &src,
-        &[(Code::BuiltInName, (1, 6)), (Code::CannotInfer, (5, 13))],
-    );
-}
-
 /// Every free function of the prelude's source is a prelude name, whatever its name: the check
 /// reads the names from the prelude, not from a list. The prelude here is `fn
 /// reserved_by_prelude() {}`.
@@ -1624,14 +1386,6 @@ fn a_free_function_of_the_prelude_should_be_a_prelude_name_for_top_level_items()
     }
     clean(
         "fn f(reserved_by_prelude: i64) {\n    let x = reserved_by_prelude\n    print(x)\n}\nfn main() {}",
-    );
-}
-
-/// A local, a parameter and a method may take a prelude name.
-#[test]
-fn prelude_names_should_be_free_elsewhere() {
-    clean(
-        "struct P {\n    fn print(self) {}\n}\nfn f(panic: i64) {\n    let print = 1\n}\nfn main() {}",
     );
 }
 
@@ -1723,56 +1477,6 @@ fn a_todo_message_should_follow_the_rules_of_panic() {
     );
 }
 
-/// `todo` never finishes, as `panic` does: only the warning is reported.
-#[test]
-fn todo_is_never() {
-    for (src, expected) in [
-        (
-            body("", "let n: i64? = None\n    print(n ?? todo)"),
-            &[(Code::TodoLeft, (3, 16))][..],
-        ),
-        (
-            body("c: bool", "let n = if c { 1 } else { todo }"),
-            &[(Code::TodoLeft, (2, 31))],
-        ),
-        (
-            body("", "todo\n    print(1)"),
-            &[(Code::TodoLeft, (2, 5)), (Code::UnreachableCode, (3, 5))],
-        ),
-    ] {
-        codes(&src, expected);
-    }
-}
-
-/// Anywhere else a value is used, `todo` is the "no value" error, as `panic` is.
-#[test]
-fn todo_is_not_a_value() {
-    for (statement, col) in [
-        ("let x = todo", 13),
-        ("g(todo)", 7),
-        ("let y = 1 + todo", 17),
-    ] {
-        let src = format!("fn g(n: i64) {{}}\n{}", body("", statement));
-        codes(
-            &src,
-            &[(Code::TodoLeft, (3, col)), (Code::NoValue, (3, col))],
-        );
-    }
-}
-
-/// A labelled message is reported once, and the `todo` keeps its type `never`, as a `panic` does.
-#[test]
-fn a_todo_with_a_label_should_keep_its_type() {
-    codes(
-        &body("", "let x = todo(m: \"x\")"),
-        &[
-            (Code::TodoLeft, (2, 13)),
-            (Code::NoValue, (2, 13)),
-            (Code::LabeledArgument, (2, 18)),
-        ],
-    );
-}
-
 /// The warning, and the panic's location, are the keyword's, not the parentheses' around it. A
 /// comment between them must not split the span.
 #[test]
@@ -1790,19 +1494,6 @@ fn todo_in_parentheses() {
             .expect("the `todo` should be the body's value");
         assert_eq!(&src[panic.span.start()..][..4], "todo", "{src}");
     }
-}
-
-/// A line break ends a bare `todo`: `(1)` on the next line is a statement, not its message.
-#[test]
-fn todo_ends_at_the_line() {
-    codes(
-        &body("", "todo\n    (1)"),
-        &[
-            (Code::TodoLeft, (2, 5)),
-            (Code::UnreachableCode, (3, 5)),
-            (Code::UnusedValue, (3, 5)),
-        ],
-    );
 }
 
 /// A user's item that takes a name which the prelude declares is one E0026, at the user's name.
@@ -1850,48 +1541,6 @@ fn result_should_be_built_with_bare_names() {
     ] {
         let printed = lowered(&src);
         assert!(printed.contains(part), "{part} in {printed}");
-    }
-}
-
-/// `Ok` and `Err` need their context whatever their argument is, as each variant names one of
-/// the two parameters of `Result`: inside a generic call, or inside another `Result`.
-#[test]
-fn result_should_wait_for_its_context_whatever_its_argument() {
-    with_prelude();
-    let r = "Result<i64, string>";
-    infers(&[
-        (
-            &format!("fn g() {{\n    let r: {r} = id(Ok(1))\n}}"),
-            "id",
-            &[r, r],
-        ),
-        (
-            &format!("fn g() {{\n    let r: {r} = id(Err(\"x\"))\n}}"),
-            "id",
-            &[r, r],
-        ),
-    ]);
-    let nested = "let r: Result<Result<i64, string>, string> = Ok(Err(\"x\"))";
-    contains(
-        &body("", nested),
-        &["(variant Result.Ok (variant Result.Err \"x\"))"],
-    );
-}
-
-/// `dbg(x)` has the type of `x`. So it needs its context exactly when `x` does: a `Result` or
-/// a generic call around it hands that context to `x`.
-#[test]
-fn dbg_should_wait_for_its_context_when_its_argument_does() {
-    with_prelude();
-    for statement in [
-        "let v: Result<[f64], [char]> = Ok(dbg([]))",
-        "let v: Result<i64, [f64]> = Err(dbg([]))",
-        "let v: Result<[f64], i64> = Ok(dbg(dbg([])))",
-        "let v: [f64] = id(dbg([]))",
-        "let v: Result<i64, string> = Ok(dbg(1))",
-    ] {
-        let src = format!("{}\nfn id<T>(x: T) -> T {{ x }}", body("", statement));
-        clean_row(statement, &src);
     }
 }
 
@@ -2100,76 +1749,6 @@ fn a_labeled_dbg_with_more_than_one_argument_should_keep_all_its_errors() {
     assert_eq!(found, [Code::LabeledArgument, Code::CannotInfer], "{src}");
 }
 
-/// With no annotation, `id(Ok(1))` has no context to fix `E`, and `id` cannot infer `T`.
-#[test]
-fn result_should_not_be_inferred_from_its_argument_alone() {
-    with_prelude();
-    let src = format!(
-        "{}\nfn id<T>(x: T) -> T {{ x }}",
-        body("", "let r = id(Ok(1))")
-    );
-    codes(&src, &[(Code::CannotInfer, (2, 13))]);
-}
-
-/// A `match` takes `Ok` and `Err` as the variants of the `Result` it matches.
-#[test]
-fn result_should_be_matched_with_bare_names() {
-    with_prelude();
-    clean(&body(
-        "r: Result<i64, string>",
-        "let n = match r {\n        Ok(n) => n\n        Err(e) => 0\n    }",
-    ));
-}
-
-/// What a `Result` cannot decide: in each row, the program, the code and where it is reported.
-#[test]
-fn result_should_report_what_it_cannot_decide() {
-    with_prelude();
-    for (src, expected) in [
-        (
-            body("", "let r = Ok(1)"),
-            &[(Code::CannotInfer, (2, 13))][..],
-        ),
-        (
-            body("", "let r = Err(\"x\")"),
-            &[(Code::CannotInfer, (2, 13))],
-        ),
-        (
-            body(
-                "r: Result<i64, string>",
-                "let n = match r {\n        Ok(n) => n\n    }",
-            ),
-            &[(Code::NonExhaustive, (2, 13))],
-        ),
-        (body("", "let r = Ok"), &[(Code::VariantForm, (2, 13))]),
-        (
-            body("", "let r: Result<i64, string> = Ok(1, 2)"),
-            &[(Code::ArgumentCount, (2, 34))],
-        ),
-    ] {
-        codes(&src, expected);
-    }
-}
-
-/// `Ok` and `Err` name the variants of a `Result` that declares them: with no prelude, a call of
-/// either names nothing.
-#[test]
-fn ok_should_name_nothing_when_no_result_declares_it() {
-    codes(
-        &body("", "let r = Ok(1)"),
-        &[(Code::FunctionNotFound, (2, 13))],
-    );
-}
-
-/// `dbg(e)` is a node that holds the argument's source text as written, and has its type.
-#[test]
-fn dbg_should_lower_to_a_node_with_the_source_text() {
-    contains(
-        "fn f(x: i64) -> i64 {\n    x\n}\nfn main() {\n    let y = dbg(f(1 +   2)) + 1\n    print(y)\n}",
-        &["(dbg \"f(1 +   2)\" (call f (+ 1 2)))"],
-    );
-}
-
 /// A `dbg` in a function of the prelude holds the text of its argument, which the checker reads
 /// from the prelude's text and not from the user's file: a span of the prelude lies outside the
 /// user's text. The program calls the function, which a prelude with a method, a free function, a
@@ -2202,67 +1781,6 @@ fn dbg_in_a_prelude_function_should_hold_the_text_of_its_argument() {
         assert!(ds.is_empty(), "{prelude}: {ds:?}");
         let printed = program.expect("no errors").to_string();
         assert!(printed.contains(part), "{part} in {printed}");
-    }
-}
-
-/// `dbg(e)` has the type of `e`, checked against the expected type as `e` alone is, and gives no
-/// warning, an optional included.
-#[test]
-fn dbg_should_check_clean_with_the_type_of_its_argument() {
-    for (row, statements) in [
-        ("a sum", "let y = dbg(f(1)) + 1\n    print(y)"),
-        ("an expected u8", "let b: u8 = dbg(200)\n    print(b)"),
-        (
-            "an expected array",
-            "let xs: [u8] = dbg([1, 2])\n    print(xs)",
-        ),
-        (
-            "an optional",
-            "let name: string? = None\n    let _ = dbg(name)",
-        ),
-        ("a local named dbg", "let dbg = 1\n    print(dbg)"),
-        ("a statement", "dbg(f(1))\n    dbg(dbg(2))\n    print(1)"),
-    ] {
-        let src = format!("fn f(x: i64) -> i64 {{\n    x\n}}\nfn main() {{\n    {statements}\n}}");
-        clean_row(row, &src);
-    }
-}
-
-/// `dbg` reports an argument that has no value, never finishes or is not one as `print` does.
-#[test]
-fn dbg_should_report_the_argument_errors_of_print() {
-    for (statement, code, pos) in [
-        ("dbg(if true { 1 })", Code::NoValue, (3, 9)),
-        ("dbg(panic(\"x\"))", Code::PrintNever, (3, 9)),
-        ("dbg()", Code::PrintArgument, (3, 5)),
-        ("dbg(1, 2)", Code::PrintArgument, (3, 5)),
-    ] {
-        let src = format!("fn greet() {{}}\nfn main() {{\n    {statement}\n}}");
-        codes_row(statement, &src, &[(code, pos)]);
-    }
-}
-
-/// No top-level function, class or constant takes the name `dbg`.
-#[test]
-fn dbg_should_be_a_prelude_name() {
-    for (item, col) in [
-        ("fn dbg() {}", 4),
-        ("struct dbg {}", 8),
-        ("const dbg = 1", 7),
-    ] {
-        let src = format!("{item}\nfn main() {{}}");
-        diagnostic(&src, Code::DefinedTwice, (1, col, "dbg"), &[]);
-    }
-}
-
-/// An argument that fails to check is reported once, and `dbg` adds no error of its own.
-#[test]
-fn dbg_should_report_a_broken_argument_once() {
-    for (statement, code, pos) in [
-        ("dbg(missing)", Code::BindingNotFound, (2, 9)),
-        ("dbg(1 + \"a\")", Code::Mismatch, (2, 9)),
-    ] {
-        codes_row(statement, &body("", statement), &[(code, pos)]);
     }
 }
 
@@ -2308,59 +1826,6 @@ fn an_array_sum_of_the_prelude_should_keep_its_suggestion_and_codes() {
     codes(
         "fn f<T>(xs: [T]) {\n    let _ = xs.sum()\n}\nfn main() {}",
         &[(Code::SumNeedsNumbers, (2, 16))],
-    );
-}
-
-/// A method of the prelude that no block gives the array, written as a function, is the
-/// missing-method error of the method call `xs.sum()` and not a missing function. A number or a
-/// name that is no array method keeps E0052; an array that has the method keeps the method-call
-/// fix.
-#[test]
-fn a_method_written_as_a_function_should_report_the_array_that_lacks_it() {
-    with_prelude();
-    for (row, params, call, code) in [
-        (
-            "an array of u8",
-            "xs: [u8]",
-            "sum(xs)",
-            Code::MethodAsFunction,
-        ),
-        (
-            "an optional array",
-            "xs: [u8]?",
-            "sum(xs)",
-            Code::MethodAsFunction,
-        ),
-        (
-            "an array of bool",
-            "xs: [bool]",
-            "sum(xs)",
-            Code::SumNeedsNumbers,
-        ),
-        ("a number", "xs: [u8]", "sum(5)", Code::FunctionNotFound),
-        (
-            "an unknown name",
-            "xs: [u8]",
-            "total(xs)",
-            Code::FunctionNotFound,
-        ),
-        (
-            "an array that has it",
-            "xs: [i64]",
-            "sum(xs)",
-            Code::MethodAsFunction,
-        ),
-    ] {
-        let src = body(params, &format!("let _ = {call}"));
-        codes_row(row, &src, &[(code, (2, 13))]);
-    }
-    // The other arguments are still checked, once.
-    codes(
-        &body("xs: [bool]", "let _ = sum(xs, missing)"),
-        &[
-            (Code::SumNeedsNumbers, (2, 13)),
-            (Code::BindingNotFound, (2, 21)),
-        ],
     );
 }
 
@@ -2531,149 +1996,6 @@ fn a_print_of_several_values_should_offer_one_string() {
             join("print((1), (2))", "(1), (2)", "\"{(1)} {(2)}\""),
         ),
     ]);
-}
-
-#[test]
-fn unsigned_abs_should_report_e0063() {
-    with_prelude();
-    for ty in ["u8", "u16", "u32", "u64"] {
-        let src = format!("fn main() {{\n    let u: {ty} = 5\n    print(u.abs())\n}}\n");
-        codes_row(ty, &src, &[(Code::NoMember, (3, 13))]);
-        // Confirm the prelude is loaded for each unsigned width.
-        clean(&format!(
-            "fn main() {{\n    let u: {ty} = 5\n    print(u.min(1))\n}}\n"
-        ));
-    }
-    clean("fn main() {\n    let s: i32 = -5\n    print(s.abs())\n}\n");
-}
-
-#[test]
-fn user_type_with_integer_width_name_should_report_e0026() {
-    for (name, src, col) in [
-        ("i32", "struct i32 { x: i64 }\nfn main() {}\n", 8),
-        ("u64", "enum u64 { A }\nfn main() {}\n", 6),
-    ] {
-        codes_row(name, src, &[(Code::BuiltInName, (1, col))]);
-    }
-}
-
-#[test]
-fn const_int_abs_should_report_e0086() {
-    with_prelude();
-    let src = "const C: i8 = (-5).abs()\nfn main() {\n    print(C)\n}\n";
-    codes(src, &[(Code::ConstantNotKnown, (1, 15))]);
-}
-
-#[test]
-fn integer_constant_before_less_than_should_report_e0137() {
-    let src =
-        "fn h(_b: bool) {}\nfn main() {\n    let x: i32 = 1\n    h(i32.max < x, x > (1))\n}\n";
-    codes(src, &[(Code::TypeArguments, (4, 7))]);
-}
-
-#[test]
-fn assert_should_check_arguments_never_const_and_hints() {
-    let rows: &[(&str, &str, &[Wanted])] = &[
-        ("one bool", "fn main() { assert(true) }", &[]),
-        ("two args", "fn main() { assert(1 < 2, \"ordered\") }", &[]),
-        (
-            "optional no W0015",
-            "fn main() { let o: i64? = None; assert(o == None) }",
-            &[],
-        ),
-        (
-            "zero args",
-            "fn main() { assert() }",
-            &[(Code::ArgumentCount, (1, 13))],
-        ),
-        (
-            "three args",
-            "fn main() { assert(true, \"a\", \"b\") }",
-            &[(Code::ArgumentCount, (1, 13))],
-        ),
-        (
-            "labeled arg",
-            "fn main() { assert(cond: true) }",
-            &[(Code::LabeledArgument, (1, 20))],
-        ),
-        (
-            "mut arg",
-            "fn main() { let mut b = true; assert(mut b) }",
-            &[(Code::MutMarkerNotMut, (1, 38))],
-        ),
-        (
-            "non-bool condition",
-            "fn main() { assert(1) }",
-            &[(Code::Mismatch, (1, 20))],
-        ),
-        (
-            "non-string message",
-            "fn main() { assert(true, 42) }",
-            &[(Code::Mismatch, (1, 26))],
-        ),
-        (
-            "never condition",
-            "fn main() { assert(panic(\"x\")) }",
-            &[(Code::NoValue, (1, 20))],
-        ),
-        (
-            "never message",
-            "fn main() { assert(false, panic(\"x\")) }",
-            &[(Code::NoValue, (1, 27))],
-        ),
-        (
-            "in const",
-            "const X = assert(true)\nfn main() {}",
-            &[(Code::ConstantNotKnown, (1, 11))],
-        ),
-        (
-            "assert_eq hint",
-            "fn main() { assert_eq(1, 2) }",
-            &[(Code::FunctionNotFound, (1, 13))],
-        ),
-        (
-            "assert_ne hint",
-            "fn main() { assert_ne(1, 2) }",
-            &[(Code::FunctionNotFound, (1, 13))],
-        ),
-    ];
-    for &(row, src, expected) in rows {
-        codes_row(row, src, expected);
-    }
-}
-
-#[test]
-fn assert_name_should_reject_top_level_shadowing_and_allow_locals() {
-    let rows: &[(&str, &str, &[Wanted])] = &[
-        (
-            "top-level fn",
-            "fn assert(x: bool) {}\nfn main() {}",
-            &[(Code::DefinedTwice, (1, 4))],
-        ),
-        (
-            "top-level struct",
-            "struct assert { x: i64 }\nfn main() {}",
-            &[(Code::DefinedTwice, (1, 8))],
-        ),
-        (
-            "top-level enum",
-            "enum assert { A }\nfn main() {}",
-            &[(Code::DefinedTwice, (1, 6))],
-        ),
-        (
-            "top-level const",
-            "const assert = 1\nfn main() {}",
-            &[(Code::DefinedTwice, (1, 7))],
-        ),
-        (
-            "local and field",
-            "struct S { assert: i64 }\nfn main() { let assert = S(assert: 1); print(assert.assert) }",
-            &[],
-        ),
-    ];
-    for &(row, src, expected) in rows {
-        codes_row(row, src, expected);
-    }
 }
 
 #[test]

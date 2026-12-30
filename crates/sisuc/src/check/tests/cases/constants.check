@@ -1,0 +1,662 @@
+=== case folds [0] ===
+=== source ===
+const L = 100
+const A = L * L
+fn main() { print(A) }
+=== expect tir ===
+"(print 10000)"
+=== case folds [1] ===
+=== source ===
+const A: u8 = 0xF0
+fn main() { print(A) }
+=== expect tir ===
+"(print 240u8)"
+=== case folds [2] ===
+=== source ===
+const M: u8 = 0xF0
+const A = M + 1
+fn main() { print(A) }
+=== expect tir ===
+"(print 241u8)"
+=== case folds [3] ===
+=== source ===
+const A = 7 - 9
+fn main() { print(A) }
+=== expect tir ===
+"(print -2)"
+=== case folds [4] ===
+=== source ===
+const A = -7 / 2
+fn main() { print(A) }
+=== expect tir ===
+"(print -3)"
+=== case folds [5] ===
+=== source ===
+const A = -7 % 2
+fn main() { print(A) }
+=== expect tir ===
+"(print -1)"
+=== case folds [6] ===
+=== source ===
+const A: u8 = 200 / 3
+fn main() { print(A) }
+=== expect tir ===
+"(print 66u8)"
+=== case folds [7] ===
+=== source ===
+const A: u8 = 200 % 3
+fn main() { print(A) }
+=== expect tir ===
+"(print 2u8)"
+=== case folds [8] ===
+=== source ===
+const A = 1 < 3 < 2
+fn main() { print(A) }
+=== expect tir ===
+"(print false)"
+=== case folds [9] ===
+=== source ===
+const A = 3 > 2 > 1
+fn main() { print(A) }
+=== expect tir ===
+"(print true)"
+=== case folds [10] ===
+=== source ===
+const A = 1 <= 1
+fn main() { print(A) }
+=== expect tir ===
+"(print true)"
+=== case folds [11] ===
+=== source ===
+const A = 2 >= 3
+fn main() { print(A) }
+=== expect tir ===
+"(print false)"
+=== case folds [12] ===
+=== source ===
+const A = 1 < 2
+fn main() { print(A) }
+=== expect tir ===
+"(print true)"
+=== case folds [13] ===
+=== source ===
+const A = 1 < 1
+fn main() { print(A) }
+=== expect tir ===
+"(print false)"
+=== case folds [14] ===
+=== source ===
+const A = 2 > 2
+fn main() { print(A) }
+=== expect tir ===
+"(print false)"
+=== case folds [15] ===
+=== source ===
+const A = 2 <= 1
+fn main() { print(A) }
+=== expect tir ===
+"(print false)"
+=== case folds [16] ===
+=== source ===
+const A = 2 >= 2
+fn main() { print(A) }
+=== expect tir ===
+"(print true)"
+=== case folds [17] ===
+=== source ===
+const A = 1 != 2
+fn main() { print(A) }
+=== expect tir ===
+"(print true)"
+=== case folds [18] ===
+=== source ===
+const A = 1 == 1
+fn main() { print(A) }
+=== expect tir ===
+"(print true)"
+=== case folds [19] ===
+=== source ===
+const A = true == false
+fn main() { print(A) }
+=== expect tir ===
+"(print false)"
+=== case folds [20] ===
+=== source ===
+const A = !false && 1 < 2
+fn main() { print(A) }
+=== expect tir ===
+"(print true)"
+=== case folds [21] ===
+=== source ===
+const A = true && false
+fn main() { print(A) }
+=== expect tir ===
+"(print false)"
+=== case folds [22] ===
+=== source ===
+const A = false || true
+fn main() { print(A) }
+=== expect tir ===
+"(print true)"
+=== case folds [23] ===
+=== source ===
+const A = false || false
+fn main() { print(A) }
+=== expect tir ===
+"(print false)"
+=== case folds [24] ===
+=== source ===
+const A = false && 1 / 0 == 1
+fn main() { print(A) }
+=== expect tir ===
+"(print false)"
+=== case folds [25] ===
+=== source ===
+const A = true || 1 / 0 == 1
+fn main() { print(A) }
+=== expect tir ===
+"(print true)"
+=== case folds [26] ===
+=== source ===
+const A = 2 < 1 < 9223372036854775807 + 1
+fn main() { print(A) }
+=== expect tir ===
+"(print false)"
+=== case folds [27] ===
+=== source ===
+const M: u8 = 7
+const A = i64(M) - 8
+fn main() { print(A) }
+=== expect tir ===
+"(print -1)"
+=== case folds [28] ===
+=== source ===
+const A = -9223372036854775807 - 1
+fn main() { print(A) }
+=== expect tir ===
+"(print -9223372036854775808)"
+=== case folds [29] ===
+=== source ===
+const A: u8 = 255
+fn main() { print(A) }
+=== expect tir ===
+"(print 255u8)"
+=== case folds [30] ===
+=== source ===
+const A = 3 - 2 - 1
+fn main() { print(A) }
+=== expect tir ===
+"(print 0)"
+=== case folds [31] ===
+=== source ===
+const B = true
+const A = !B
+fn main() { print(A) }
+=== expect tir ===
+"(print false)"
+=== case uses_lower_to_literals [0] ===
+=== source ===
+const A = 2
+fn main() { print(A * 3) }
+=== expect tir ===
+"(print (* 2 3))"
+=== case uses_lower_to_literals [1] ===
+=== source ===
+const A: u8 = 1
+fn main() {
+    let b: u8 = A + 1
+    print(b)
+}
+=== expect tir ===
+"(let b#0 (+ 1u8 1u8))"
+=== case uses_lower_to_literals [2] ===
+=== source ===
+const A = true
+fn f() -> bool { A }
+fn main() { print(f()) }
+=== expect clean ===
+=== case local_shadows_const [0] ===
+=== source ===
+const A = 1
+fn main() { let A = 2
+ print(A) }
+=== expect tir ===
+"(let A#0 2)"
+"(print A#0)"
+=== case local_shadows_const [1] ===
+=== source ===
+const A = 1
+fn f(A: bool) { print(A) }
+fn main() { f(true) }
+=== expect tir ===
+"(print A#0)"
+=== case local_shadows_const [2] ===
+=== source ===
+const A = 1
+fn main() { let A: Foo = 1
+ print(A) }
+=== expect codes ===
+E0030 2:20
+=== case local_shadows_const [3] ===
+=== source ===
+const A = 1
+fn main() { let mut A = 2
+ A = 3
+ print(A) }
+=== expect clean ===
+=== case gate_errors [0] ===
+=== source ===
+const A = f()
+fn main() {}
+=== expect codes ===
+E0086 1:11
+=== case gate_errors [1] ===
+=== source ===
+const A = [1]
+fn main() {}
+=== expect codes ===
+E0086 1:11
+=== case gate_errors [2] ===
+=== source ===
+const A = true || f()
+fn main() {}
+=== expect codes ===
+E0086 1:19
+=== case gate_errors [3] ===
+=== source ===
+const A = f() + g()
+fn main() {}
+=== expect codes ===
+E0086 1:11
+E0086 1:17
+=== case gate_errors [4] ===
+=== source ===
+const A = if true { 1 } else { 2 }
+fn main() {}
+=== expect codes ===
+E0086 1:11
+=== case gate_errors [5] ===
+=== source ===
+const A = { 1 }
+fn main() {}
+=== expect codes ===
+E0086 1:11
+=== case gate_errors [6] ===
+=== source ===
+const A = len([1])
+fn main() {}
+=== expect codes ===
+E0086 1:11
+=== case gate_errors [7] ===
+=== source ===
+const A = 1 < A
+fn main() {}
+=== expect codes ===
+E0087 1:15
+=== case gate_errors [8] ===
+=== source ===
+const A = i64(B)
+const B = 1
+fn main() {}
+=== expect codes ===
+E0087 1:15
+=== case gate_errors [9] ===
+=== source ===
+const A = B
+const B = A
+fn main() {}
+=== expect codes ===
+E0087 1:11
+=== case type_list_errors [0] ===
+=== source ===
+const A: [i64] = [1]
+fn main() {}
+=== expect codes ===
+E0085 1:10
+=== case type_list_errors [1] ===
+=== source ===
+const A: i64? = 1
+fn main() {}
+=== expect codes ===
+E0085 1:10
+=== case type_list_errors [2] ===
+=== source ===
+const A: Foo = 1
+fn main() {}
+=== expect codes ===
+E0030 1:10
+=== case typing_errors [0] ===
+=== source ===
+const A = true || 5
+fn main() {}
+=== expect codes ===
+E0032 1:19
+=== case typing_errors [1] ===
+=== source ===
+const A: bool = 1
+fn main() {}
+=== expect codes ===
+E0032 1:17
+=== case typing_errors [2] ===
+=== source ===
+const A = true + 1
+fn main() {}
+=== expect codes ===
+E0032 1:11
+=== case typing_errors [3] ===
+=== source ===
+const A: u8 = 300
+fn main() {}
+=== expect codes ===
+E0040 1:15
+=== case typing_errors [4] ===
+=== source ===
+const A: u8 = -1
+fn main() {}
+=== expect codes ===
+E0042 1:15
+=== case typing_errors [5] ===
+=== source ===
+const A = 1 == true
+fn main() {}
+=== expect codes ===
+E0047 1:11
+=== case typing_errors [6] ===
+=== source ===
+const A = x
+fn main() {}
+=== expect codes ===
+E0033 1:11
+=== case fold_errors [0] ===
+=== source ===
+const A = 9223372036854775807 + 1
+fn main() {}
+=== expect codes ===
+E0088 1:11
+=== case fold_errors [1] ===
+=== source ===
+const A = 2 * 4611686018427387904
+fn main() {}
+=== expect codes ===
+E0088 1:11
+=== case fold_errors [2] ===
+=== source ===
+const A = -9223372036854775807 - 2
+fn main() {}
+=== expect codes ===
+E0088 1:11
+=== case fold_errors [3] ===
+=== source ===
+const A: u8 = 250 + 10 - 10
+fn main() {}
+=== expect codes ===
+E0088 1:15
+=== case fold_errors [4] ===
+=== source ===
+const A: u8 = 1 - 2
+fn main() {}
+=== expect codes ===
+E0088 1:15
+=== case fold_errors [5] ===
+=== source ===
+const A: u8 = 16 * 16
+fn main() {}
+=== expect codes ===
+E0088 1:15
+=== case fold_errors [6] ===
+=== source ===
+const A: u8 = 1 / 0
+fn main() {}
+=== expect codes ===
+E0088 1:15
+=== case fold_errors [7] ===
+=== source ===
+const A = 1 / 0
+fn main() {}
+=== expect codes ===
+E0088 1:11
+=== case fold_errors [8] ===
+=== source ===
+const A = 1 % 0
+fn main() {}
+=== expect codes ===
+E0088 1:11
+=== case fold_errors [9] ===
+=== source ===
+const A = 1 < 2 < 1 / 0
+fn main() {}
+=== expect codes ===
+E0088 1:19
+=== case fold_errors [10] ===
+=== source ===
+const A = 1 < 2 && 1 / 0 == 1
+fn main() {}
+=== expect codes ===
+E0088 1:20
+=== case fold_errors [11] ===
+=== source ===
+const A = (1 / 0) + (9223372036854775807 + 1)
+fn main() {}
+=== expect codes ===
+E0088 1:11
+=== case fold_errors [12] ===
+=== source ===
+const A = 1 / 0 == 9223372036854775807 + 1
+fn main() {}
+=== expect codes ===
+E0088 1:11
+=== case fold_errors [13] ===
+=== source ===
+const A = 1 / 0 < 9223372036854775807 + 1
+fn main() {}
+=== expect codes ===
+E0088 1:11
+=== case fold_errors [14] ===
+=== source ===
+const A = 1 < 1 / 0 < 9223372036854775807 + 1
+fn main() {}
+=== expect codes ===
+E0088 1:15
+=== case fold_errors [15] ===
+=== source ===
+const MIN = -9223372036854775807 - 1
+const A = MIN / -1
+fn main() {}
+=== expect codes ===
+E0088 2:11
+=== case fold_errors [16] ===
+=== source ===
+const MIN = -9223372036854775807 - 1
+const A = MIN % -1
+fn main() {}
+=== expect codes ===
+E0088 2:11
+=== case fold_errors [17] ===
+=== source ===
+const MIN = -9223372036854775807 - 1
+const A = -MIN
+fn main() {}
+=== expect codes ===
+E0088 2:11
+=== case fold_errors [18] ===
+=== source ===
+const MIN = -9223372036854775807 - 1
+const A = MIN - 1
+fn main() {}
+=== expect codes ===
+E0088 2:11
+=== case const_char [0] ===
+=== source ===
+const C = 'ä'
+const LESS = 'a' < 'b'
+const MORE = 'a' > 'b'
+const SAME = C == 'ä'
+const OTHER = C == 'a'
+const DIFFERS = C != 'a'
+const EQUAL = C != 'ä'
+const BELOW = '\u{D7FF}' < '\u{E000}'
+const ABOVE = '\u{E000}' < '\u{D7FF}'
+const TOP = '\u{10FFFF}' >= '\u{E000}'
+const CHAIN = 'a' < 'b' <= 'b'
+const NEXT = i64(C) + 1
+const N = 'x'
+const CODE = i64(C)
+fn main() {
+    print(C)
+    print(LESS)
+    print(MORE)
+    print(SAME)
+    print(OTHER)
+    print(DIFFERS)
+    print(EQUAL)
+    print(BELOW)
+    print(ABOVE)
+    print(TOP)
+    print(CHAIN)
+    print(NEXT)
+    print(N)
+    print(CODE)
+}
+=== expect tir ===
+"(block (print '\u00e4') (print true) (print false) (print true) (print false) (print true) (print false) (print true) (print false) (print true) (print true) (print 229) (print 'x') (print 228))"
+=== case const_char [1] ===
+=== source ===
+const C = 'ä'
+const D = C + 1
+fn main() {}
+=== expect codes ===
+E0094 2:13
+=== case constant_name_errors_should_report_at_the_declaration [0] ===
+=== source ===
+const A = 1
+const A = 1 / 0
+fn main() {}
+=== expect codes ===
+E0034 2:7
+E0088 2:11
+=== case constant_name_errors_should_report_at_the_declaration [1] ===
+=== source ===
+const A = 1
+const A = true
+fn main() { let b: i64 = A }
+=== expect codes ===
+E0034 2:7
+=== case constant_name_errors_should_report_at_the_declaration [2] ===
+=== source ===
+struct A {}
+const A = 1
+fn main() {}
+=== expect codes ===
+E0034 2:7
+=== case constant_name_errors_should_report_at_the_declaration [3] ===
+=== source ===
+const A = 1
+fn A() {}
+fn main() {}
+=== expect codes ===
+E0034 2:4
+=== case constant_name_errors_should_report_at_the_declaration [4] ===
+=== source ===
+const i64 = 1
+fn main() {}
+=== expect codes ===
+E0026 1:7
+=== case use_errors [0] ===
+=== source ===
+const A = 1
+fn main() { A[0] = 1 }
+=== expect codes ===
+E0001 2:13
+E0068 2:13
+=== case use_errors [1] ===
+=== source ===
+const A = 1
+fn main() { A() }
+=== expect codes ===
+E0052 2:13
+=== case use_errors [2] ===
+=== source ===
+const A = f()
+const B = A + 1
+fn main() {
+    print(A)
+    print(B)
+}
+=== expect codes ===
+E0086 1:11
+=== case use_errors [3] ===
+=== source ===
+const A: u8 = 1 / 0
+fn main() { let b: bool = A }
+=== expect codes ===
+E0088 1:15
+E0032 2:27
+=== case const_diagnostics [0] ===
+=== source ===
+const A = B
+const B = 1
+fn main() {}
+=== expect diagnostic ===
+E0087 1:11 "B"
+secondary: 2:7
+=== case const_diagnostics [1] ===
+=== source ===
+const A = A + 1
+fn main() {}
+=== expect diagnostic ===
+E0087 1:11 "A"
+secondary: 1:7
+=== case const_diagnostics [2] ===
+=== source ===
+const A = 1
+const A = 2
+fn main() {}
+=== expect diagnostic ===
+E0034 2:7 "A"
+secondary: 1:7
+=== case const_diagnostics [3] ===
+=== source ===
+const A = 1
+fn main() { A = 2 }
+=== expect diagnostic ===
+E0001 2:13 "A = 2"
+secondary: 1:7
+=== case const_diagnostics [4] ===
+=== source ===
+const A = 1
+fn main() { A += 2 }
+=== expect diagnostic ===
+E0001 2:13 "A += 2"
+secondary: 1:7
+=== case const_diagnostics [5] ===
+=== source ===
+const A: u8 = 250 + 10 - 10
+fn main() {}
+=== expect diagnostic ===
+E0088 1:15 "250 + 10"
+=== case main_beside_a_constant_named_main_is_not_missing [0] ===
+=== source ===
+const main = 1
+fn main() {}
+=== expect diagnostic ===
+E0034 2:4 "main"
+secondary: 1:7
+=== case main_beside_a_constant_named_main_is_not_missing [1] ===
+=== source ===
+fn main() {}
+const main = 1
+=== expect diagnostic ===
+E0034 2:7 "main"
+secondary: 1:4
+=== case integer_width_constant_overflow_should_be_e0088 [0] ===
+=== source ===
+const C: i8 = 100 + 100
+fn main() { print(C) }
+=== expect codes ===
+E0088 1:15
+=== case integer_width_constant_overflow_should_be_e0088 [1] ===
+=== source ===
+const C: u32 = 0 - 1
+fn main() { print(C) }
+=== expect codes ===
+E0088 1:16

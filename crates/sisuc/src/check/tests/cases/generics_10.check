@@ -1,0 +1,2255 @@
+=== case tied_assoc_arg_controls_should_stay_unchanged [1] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64?> { type Item = string }
+struct Two<X, Y> { a: X; b: Y }
+fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}
+fn main() {
+let n = None
+take(A(), n, Two(a: true, b: false))
+}
+
+=== expect codes ===
+E0050 6:9
+=== case tied_assoc_arg_controls_should_stay_unchanged [2] ===
+=== source ===
+interface Has { type Item }
+interface Marker {}
+struct A: Has { type Item = string }
+struct Bad {}
+struct Three<X, Y, Z> { a: X; b: Y; c: Z }
+fn take<T: Has, U, V: Marker>(_a: T, mut _v: V, _t: Three<U, V, T.Item>) { _v = _v }
+fn main() {
+let mut b = Bad()
+take(A(), mut b, Three(a: true, b: b, c: "ok"))
+let _ub = b
+}
+
+=== expect codes ===
+E0154 9:15
+=== case tied_assoc_arg_controls_should_stay_unchanged [3] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = i64? }
+struct Two<X, Y> { a: X; b: Y }
+fn take<T: Has, V>(_a: T, _t: Two<V, T.Item>) {}
+fn main() {
+take(A(), if true { Two(a: true, b: 1) } else { Two(a: false, b: 2) })
+}
+
+=== expect codes ===
+=== case openable_call_controls_should_stay_unchanged [0] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = i64 }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, 999), b]
+}
+
+=== expect codes ===
+=== case openable_call_controls_should_stay_unchanged [1] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = i64 }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _ys = [b, make(A(), x, 999)]
+}
+
+=== expect codes ===
+=== case openable_call_controls_should_stay_unchanged [2] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64?> { type Item = string }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }
+fn main() {
+let b: Box<i64?> = Box(v: None)
+let _xs: [Box<i64?>] = [make(A(), 1, "ok"), b]
+}
+
+=== expect codes ===
+=== case openable_call_controls_should_stay_unchanged [3] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = string }
+struct Box<U> { v: U }
+fn make_mut<T: Has<U>, U>(_a: T, u: U, mut v: T.Item) -> Box<U> { v = v; Box(v: u) }
+fn main() {
+let x: i64 = 1
+let mut v = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make_mut(A(), x, mut v), b]
+let _uv = v
+}
+
+=== expect codes ===
+E0032 10:11
+=== case openable_call_controls_should_stay_unchanged [4] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64?> { type Item = i64 }
+struct Box<W> { v: W }
+fn make3_mut<T: Has<U>, U, W>(_a: T, _u: U, mut v: T.Item, w: W) -> Box<W> { v = v; Box(v: w) }
+fn main() {
+let n = None
+let mut v = "wrong"
+let _xs = [make3_mut(A(), n, mut v, 1), Box(v: Some(2))]
+let _k: i64? = n
+let _uv = v
+}
+
+=== expect codes ===
+E0032 8:11
+E0170 8:34
+=== case openable_call_controls_should_stay_unchanged [5] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64?> { type Item = bool }
+struct Two<X, Y> { a: X; b: Y }
+struct Box<V> { v: V }
+fn make_v<T: Has<U>, U, V>(_a: T, _u: U, t: Two<V, T.Item>) -> Box<V> { Box(v: t.a) }
+fn main() {
+let n = None
+let _xs = [make_v(A(), n, Two(a: 1, b: false)), Box(v: Some(2))]
+let _k: i64? = n
+}
+
+=== expect codes ===
+E0032 8:11
+=== case openable_call_controls_should_stay_unchanged [6] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let z: i64? = None
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, z), b]
+}
+
+=== expect codes ===
+E0032 10:11
+=== case openable_call_controls_should_stay_unchanged [7] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = [i64?] }
+extend A: Has<i64?> { type Item = [i64??] }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, [Some(1)]), b]
+}
+
+=== expect codes ===
+E0032 9:11
+=== case openable_call_controls_should_stay_unchanged [8] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64? }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item?) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, Some(None)), b]
+}
+
+=== expect codes ===
+=== case openable_call_controls_should_stay_unchanged [9] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = i64? }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item?) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, Option.Some(1)), b]
+}
+
+=== expect codes ===
+=== case openable_call_controls_should_stay_unchanged [10] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = i64? }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item?) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, Option<i64>.Some(1)), b]
+}
+
+=== expect codes ===
+=== case openable_call_controls_should_stay_unchanged [11] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = i64? }
+struct Box<U> { v: U }
+type Opt<X> = X?
+fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item?) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, Opt.Some(1)), b]
+}
+
+=== expect codes ===
+=== case openable_call_controls_should_stay_unchanged [12] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Box<U> { v: U }
+struct S { fn val(self) -> i64 { 1 } }
+fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let s = S()
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, s.val()), b]
+}
+
+=== expect codes ===
+E0032 11:11
+=== case openable_call_controls_should_stay_unchanged [13] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, 1), b]
+}
+
+=== expect codes ===
+E0032 9:11
+=== case openable_call_controls_should_stay_unchanged [14] ===
+=== source ===
+interface Has { type Item }
+struct Wrap<T>: Has { v: T; type Item = T }
+struct Two<A, B> { a: A?; b: B? }
+type TwoItem<T> = Two<T, T.Item>
+fn main() {
+let _xs = [TwoItem(a: Some(Wrap(v: 1)), b: 1), Two<Wrap<i64?>, i64?>(a: None, b: None)]
+}
+
+=== expect codes ===
+E0032 6:11
+=== case openable_call_controls_should_stay_unchanged [15] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64? }
+struct Two<X, Y> { a: X; b: Y }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _item: Two<V, T.Item>) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, Two(a: true, b: 1)), b]
+}
+
+=== expect codes ===
+=== case openable_call_controls_should_stay_unchanged [16] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64? }
+struct Two<X, Y> { a: X; b: Y }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _item: Two<V, T.Item?>) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, Two(a: true, b: Some(None))), b]
+}
+
+=== expect codes ===
+=== case tied_arg_final_kahn_should_order_producers_before_consumers [0] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = u8 }
+struct B: Has<i64> { type Item = string }
+extend B: Has<u8> { type Item = bool }
+struct Two<X, Y> { a: X; b: Y }
+fn bump<T: Has<U>, U>(_a: T, _u: U, mut c: T.Item) { c = c }
+fn take_h<T: Has<U>, U>(_a: T, _u: U, _c: T.Item) {}
+fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}
+fn main() {
+let n = 1
+let mut m = 2
+bump(A(), n, mut m)
+take(B(), m, Two(a: true, b: false))
+let _um = m
+}
+
+=== expect codes ===
+=== case tied_arg_final_kahn_should_order_producers_before_consumers [1] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = u8 }
+struct B: Has<i64> { type Item = string }
+extend B: Has<u8> { type Item = bool }
+struct Two<X, Y> { a: X; b: Y }
+fn bump<T: Has<U>, U>(_a: T, _u: U, mut c: T.Item) { c = c }
+fn take_h<T: Has<U>, U>(_a: T, _u: U, _c: T.Item) {}
+fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}
+fn main() {
+let n = 1
+let mut m = 2
+take(B(), m, Two(a: true, b: false))
+bump(A(), n, mut m)
+let _um = m
+}
+
+=== expect codes ===
+=== case tied_arg_final_kahn_should_order_producers_before_consumers [2] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = u8 }
+struct B: Has<i64> { type Item = string }
+extend B: Has<u8> { type Item = bool }
+struct Two<X, Y> { a: X; b: Y }
+fn bump<T: Has<U>, U>(_a: T, _u: U, mut c: T.Item) { c = c }
+fn take_h<T: Has<U>, U>(_a: T, _u: U, _c: T.Item) {}
+fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}
+fn main() {
+let n = 1
+let m = 2
+let mut w = true
+take(A(), n, Two(a: true, b: m))
+bump(B(), m, mut w)
+let _uw = w
+}
+
+=== expect codes ===
+=== case tied_arg_final_kahn_should_order_producers_before_consumers [3] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = u8 }
+struct B: Has<i64> { type Item = string }
+extend B: Has<u8> { type Item = bool }
+struct Two<X, Y> { a: X; b: Y }
+fn bump<T: Has<U>, U>(_a: T, _u: U, mut c: T.Item) { c = c }
+fn take_h<T: Has<U>, U>(_a: T, _u: U, _c: T.Item) {}
+fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}
+fn main() {
+let n = 1
+let m = 2
+let mut w = true
+bump(B(), m, mut w)
+take(A(), n, Two(a: true, b: m))
+let _uw = w
+}
+
+=== expect codes ===
+=== case tied_arg_final_kahn_should_order_producers_before_consumers [4] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = u8 }
+struct B: Has<i64> { type Item = string }
+extend B: Has<u8> { type Item = bool }
+struct Two<X, Y> { a: X; b: Y }
+fn bump<T: Has<U>, U>(_a: T, _u: U, mut c: T.Item) { c = c }
+fn take_h<T: Has<U>, U>(_a: T, _u: U, _c: T.Item) {}
+fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}
+fn main() {
+let n = 1
+let m = 2
+take(A(), n, Two(a: true, b: m))
+take_h(B(), m, true)
+}
+
+=== expect codes ===
+=== case tied_arg_final_kahn_should_order_producers_before_consumers [5] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = u8 }
+struct B: Has<i64> { type Item = string }
+extend B: Has<u8> { type Item = bool }
+struct Two<X, Y> { a: X; b: Y }
+fn bump<T: Has<U>, U>(_a: T, _u: U, mut c: T.Item) { c = c }
+fn take_h<T: Has<U>, U>(_a: T, _u: U, _c: T.Item) {}
+fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}
+fn main() {
+let n = 1
+let m = 2
+take_h(B(), m, true)
+take(A(), n, Two(a: true, b: m))
+}
+
+=== expect codes ===
+=== case tied_arg_left_waiting_should_poison_non_local_open_vars [0] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64?> { type Item = string? }
+struct Two<X, Y> { a: X; b: Y }
+fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}
+fn main() {
+let n = None
+take(A(), n, Two(a: true, b: None))
+}
+
+=== expect codes ===
+E0050 6:9
+=== case tied_arg_left_waiting_should_poison_non_local_open_vars [1] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = string? }
+struct Two<X, Y> { a: X; b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take<T: Has, V>(_a: T, _t: Two<V, T.Item>) {}
+fn main() {
+let a = None
+take(A(), Two(a: true, b: get_item(a)))
+}
+
+=== expect codes ===
+E0050 8:11
+=== case openable_call_should_reject_explicit_some_with_optional_payload [0] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item?) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, Some(None)), b]
+}
+
+=== expect codes ===
+E0032 9:11
+=== case openable_call_should_reject_explicit_some_with_optional_payload [1] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item?) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _ys = [b, make(A(), x, Some(None))]
+}
+
+=== expect codes ===
+E0032 9:11
+=== case openable_call_should_reject_explicit_some_with_optional_payload [2] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item?) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, Some(1)), b]
+}
+
+=== expect codes ===
+E0032 9:11
+=== case openable_call_should_reject_explicit_some_with_optional_payload [3] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item?) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, Option.Some(1)), b]
+}
+
+=== expect codes ===
+E0032 9:11
+=== case openable_call_should_reject_explicit_some_with_optional_payload [4] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item?) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, Some(if true { 1 } else { 2 })), b]
+}
+
+=== expect codes ===
+E0032 9:11
+=== case openable_call_should_reject_explicit_some_with_optional_payload [5] ===
+=== source ===
+interface Has { type Item }
+struct Wrap<T>: Has { v: T; type Item = T }
+struct Two<A, B> { a: A?; b: B? }
+type TwoItem<T> = Two<T, T.Item>
+fn main() {
+let _xs = [TwoItem(a: Some(Wrap(v: Some(1))), b: Some(1)), Two<Wrap<i64??>, i64??>(a: None, b: None)]
+}
+
+=== expect codes ===
+E0032 6:11
+=== case tied_owner_open_assoc_should_defer_until_owner_settles [0] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = i64 }
+struct Two<X, Y> { a: X; b: Y }
+struct BoxU<U> {
+u: U
+fn take<V>(self, _t: [Two<V, U>]) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+let a = None
+let b = BoxU(u: get_item(a))
+b.take([Two(a: true, b: Some(1))])
+let _k: A? = a
+}
+
+=== expect codes ===
+=== case tied_owner_open_assoc_should_defer_until_owner_settles [1] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = string }
+struct Two<X, Y> { a: X; b: Y }
+struct BoxU<U> {
+u: U
+fn take<V>(self, _t: [Two<V, U>]) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+let a = None
+let b = BoxU(u: get_item(a))
+b.take([Two(a: true, b: Some(1))])
+let _k: A? = a
+}
+
+=== expect codes ===
+E0032 12:8
+=== case deferred_tied_arg_should_reregister_across_two_open_stages [0] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = string? }
+struct B: Has { type Item = string }
+struct Two<X, Y> { a: X; b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take<T: Has, V>(_a: T?, _t: Two<V, T.Item>) {}
+fn main() {
+let a = None
+let b = None
+take(a, Two(a: true, b: get_item(b)))
+let _ka: A? = a
+let _kb: B? = b
+}
+
+=== expect codes ===
+=== case deferred_tied_arg_should_reregister_across_two_open_stages [1] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = string? }
+struct B: Has { type Item = i64 }
+struct Two<X, Y> { a: X; b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take<T: Has, V>(_a: T?, _t: Two<V, T.Item>) {}
+fn main() {
+let a = None
+let b = None
+take(a, Two(a: true, b: get_item(b)))
+let _ka: A? = a
+let _kb: B? = b
+}
+
+=== expect codes ===
+E0032 10:9
+=== case deferred_tied_arg_should_skip_when_open_var_already_reported [0] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = string? }
+struct B: Has { type Item = i64 }
+struct Two<X, Y> { a: X; b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take<T: Has, V>(_a: T?, _t: Two<V, T.Item>) {}
+fn main() {
+let a = None
+let b = None
+take(a, Two(a: true, b: get_item(b)))
+let _bad: bool = b
+let _ka: A? = a
+let _kb: B? = b
+}
+
+=== expect codes ===
+E0032 11:18
+=== case deferred_tied_arg_should_skip_when_open_var_already_reported [1] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64?> { type Item = string }
+struct Two<X, Y> { a: X; b: Y }
+fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}
+fn main() {
+let n = None
+let _bad: bool = n
+take(A(), n, Two(a: true, b: false))
+let _k: i64? = n
+}
+
+=== expect codes ===
+E0032 7:18
+=== case deferred_tied_arg_should_skip_when_open_var_already_reported [2] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64?> { type Item = string }
+struct Two<X, Y> { a: X; b: Y }
+fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}
+fn main() {
+let n = None
+let _bad: bool = n
+take(A(), n, if true { Two(a: true, b: false) } else { Two(a: false, b: true) })
+let _k: i64? = n
+}
+
+=== expect codes ===
+E0032 7:18
+=== case deferred_tied_arg_mismatch_should_poison_open_local_in_want ===
+=== source ===
+interface Has<U> { type Item }
+struct Two<X, Y> { a: X; b: Y }
+struct WrapA<X>: Has<i64?> { x: X; type Item = Two<X, string> }
+fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}
+fn main() {
+let n = None
+let x = None
+take(WrapA(x: x), n, Two(a: true, b: Two(a: 1, b: false)))
+let _k: i64? = n
+}
+
+=== expect codes ===
+E0032 8:22
+=== case openable_call_should_reject_widening_nested_calls_and_joins [0] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Two<X, Y> { a: X; b: Y }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _item: Two<V, T.Item?>) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, Two(a: true, b: Some(None))), b]
+}
+
+=== expect codes ===
+E0032 10:11
+=== case openable_call_should_reject_widening_nested_calls_and_joins [1] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Two<X, Y> { a: X; b: Y }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _item: Two<V, T.Item?>) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _ys = [b, make(A(), x, Two(a: true, b: Some(None)))]
+}
+
+=== expect codes ===
+E0032 10:11
+=== case openable_call_should_reject_widening_nested_calls_and_joins [2] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Two<X, Y> { a: X; b: Y }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _item: Two<V, T.Item>) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, Two(a: true, b: 1)), b]
+}
+
+=== expect codes ===
+E0032 10:11
+=== case openable_call_should_reject_widening_nested_calls_and_joins [3] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Two<X, Y> { a: X; b: Y }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _item: Two<V, T.Item?>) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, Two(a: true, b: Some(1))), b]
+}
+
+=== expect codes ===
+E0032 10:11
+=== case openable_call_should_reject_widening_nested_calls_and_joins [4] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Two<X, Y> { a: X; b: Y }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _item: [Two<V, T.Item>]) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, [Two(a: true, b: 1)]), b]
+}
+
+=== expect codes ===
+E0032 10:11
+=== case openable_call_should_reject_widening_nested_calls_and_joins [5] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Two<X, Y> { a: X; b: Y }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _item: Two<V, T.Item>) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, if true { Two(a: true, b: 1) } else { Two(a: false, b: 2) }), b]
+}
+
+=== expect codes ===
+E0032 10:11
+=== case openable_call_should_reject_widening_nested_calls_and_joins [6] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Two<X, Y> { a: X; b: Y }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _item: Two<V, T.Item>) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, { Two(a: true, b: 1) }), b]
+}
+
+=== expect codes ===
+E0032 10:11
+=== case openable_call_should_reject_widening_nested_calls_and_joins [7] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Two<X, Y> { a: X; b: Y }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _item: Two<V, T.Item>) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, dbg(Two(a: true, b: 1))), b]
+}
+
+=== expect codes ===
+E0032 10:11
+=== case openable_call_should_reject_widening_nested_calls_and_joins [8] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Two<X, Y> { a: X; b: Y }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _item: Two<V, T.Item>) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, match true { true => Two(a: true, b: 1); false => Two(a: false, b: 2) }), b]
+}
+
+=== expect codes ===
+E0032 10:11
+=== case openable_call_should_reject_widening_nested_calls_and_joins [9] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Two<X, Y> { a: X; b: Y }
+struct Box<U> { v: U }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _item: Two<V, T.Item>) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let o: i64? = Some(1)
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, if let Some(n) = o { Two(a: true, b: n) } else { Two(a: false, b: 2) }), b]
+}
+
+=== expect codes ===
+E0032 11:11
+=== case openable_call_should_reject_widening_nested_calls_and_joins [10] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Two<X, Y> { a: X; b: Y }
+struct Box<U> { v: U }
+struct C {
+fn mk<Y>(self, y: Y) -> Two<bool, Y> { Two(a: true, b: y) }
+}
+fn make<T: Has<U>, U, V>(_a: T, u: U, _item: Two<V, T.Item>) -> Box<U> { Box(v: u) }
+fn main() {
+let x: i64 = 1
+let c = C()
+let b: Box<i64?> = Box(v: None)
+let _xs = [make(A(), x, c.mk(1)), b]
+}
+
+=== expect codes ===
+E0032 14:11
+=== case openable_call_should_reject_widening_nested_calls_and_joins [11] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Two<X, Y> { a: X; b: Y }
+struct Box2<U, V> { u: U; v: V }
+fn make<T: Has<U>, U, V>(_a: T, u: U, v: V, _item: Two<V, T.Item?>?) -> Box2<U, V> { Box2(u: u, v: v) }
+fn main() {
+let x: i64 = 1
+let b: Box2<i64?, i64> = Box2(u: None, v: 2)
+let _xs = [make(A(), x, x, Some(Two(a: x, b: Some(None)))), b]
+}
+
+=== expect codes ===
+E0032 10:11
+=== case paired_place_normalization_should_guide_concrete_assoc_beside_open_assoc [0] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = i64? }
+struct B: Has { type Item = string }
+struct Two<X, Y> { a: X; b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take<T: Has, V>(_a: T, _t: Two<V, T.Item>) {}
+fn main() {
+let b = None
+take(A(), Two(a: get_item(b), b: 1))
+let _k: B? = b
+}
+
+=== expect codes ===
+=== case paired_place_normalization_should_guide_concrete_assoc_beside_open_assoc [1] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = i64? }
+struct B: Has { type Item = string }
+struct Two<X, Y> { a: X; b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take<T: Has, V>(_a: T, _t: Two<V, T.Item>?) {}
+fn main() {
+let b = None
+take(A(), Some(Two(a: get_item(b), b: 1)))
+let _k: B? = b
+}
+
+=== expect codes ===
+=== case paired_place_normalization_should_guide_concrete_assoc_beside_open_assoc [2] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = i64? }
+struct B: Has { type Item = string }
+struct Two<X, Y> { a: X; b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn mk_arr<X>(x: X) -> [X] { [x] }
+fn take<T: Has, V>(_a: T, _t: [Two<V, T.Item>]) {}
+fn main() {
+let b = None
+take(A(), mk_arr(Two(a: get_item(b), b: 1)))
+let _k: B? = b
+}
+
+=== expect codes ===
+=== case paired_place_normalization_should_guide_concrete_assoc_beside_open_assoc [3] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = i64? }
+struct B: Has { type Item = string }
+struct Pair<X, Y> { a: X; b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take<T: Has, V>(_a: T, _t: Pair<V, T.Item>) {}
+fn main() {
+let b = None
+take(A(), Pair(a: get_item(b), b: 1))
+let _k: B? = b
+}
+
+=== expect codes ===
+=== case paired_place_normalization_should_guide_concrete_assoc_beside_open_assoc [4] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = i64? }
+struct B: Has { type Item = string }
+enum Pair<X, Y> { Both(X, Y) }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take<T: Has, V>(_a: T, _t: Pair<V, T.Item>) {}
+fn main() {
+let b = None
+take(A(), Pair.Both(get_item(b), 1))
+let _k: B? = b
+}
+
+=== expect codes ===
+=== case paired_place_normalization_should_guide_concrete_assoc_beside_open_assoc [5] ===
+=== source ===
+interface Has { type Item }
+interface PairI<X, Y> { fn ok(self) -> bool }
+struct A: Has { type Item = i64? }
+struct B: Has { type Item = string }
+struct P<X, Y>: PairI<X, Y> {
+a: X
+b: Y
+fn ok(self) -> bool { true }
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn mk_any<X, Y>(x: X, y: Y) -> any PairI<X, Y> { P(a: x, b: y) }
+fn take<T: Has, V>(_a: T, _t: any PairI<V, T.Item>) {}
+fn main() {
+let b = None
+take(A(), mk_any(get_item(b), 1))
+let _k: B? = b
+}
+
+=== expect codes ===
+=== case paired_place_normalization_should_guide_concrete_assoc_beside_open_assoc [6] ===
+=== source ===
+interface Has { type Item }
+interface Show<X> { fn ok(self) -> bool }
+struct A: Has { type Item = i64? }
+struct B: Has { type Item = string }
+struct S: Show<i64?> { fn ok(self) -> bool { true } }
+struct Two<X, Y> { a: X; b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take<T: Has, V>(_a: T, _t: Two<V, any Show<T.Item>>) {}
+fn main() {
+let b = None
+take(A(), Two(a: get_item(b), b: S()))
+let _k: B? = b
+}
+
+=== expect codes ===
+=== case paired_place_normalization_should_guide_concrete_assoc_beside_open_assoc [7] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = i64? }
+struct B: Has { type Item = string }
+struct C: Has { type Item = string? }
+struct Two<X, Y> { a: X; b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take<T: Has, U: Has, V>(_a: T, _c: U?, _t: Two<V, Two<T.Item, U.Item>>) {}
+fn main() {
+let b = None
+let c = None
+take(A(), c, Two(a: true, b: Two(a: 1, b: get_item(b))))
+let _kb: B? = b
+let _kc: C? = c
+}
+
+=== expect codes ===
+=== case paired_place_normalization_should_guide_concrete_assoc_beside_open_assoc [8] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = i64? }
+struct B: Has { type Item = string }
+struct C: Has { type Item = bool }
+struct Three<X, Y, Z> { a: X; b: Y; c: Z }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take<T: Has, U: Has, V>(_a: T, _c: U?, _t: Three<V, T.Item, U.Item>) {}
+fn main() {
+let b = None
+let c = None
+take(A(), c, Three(a: get_item(b), b: 1, c: true))
+let _kb: B? = b
+let _kc: C? = c
+}
+
+=== expect codes ===
+=== case paired_place_normalization_controls_should_stay_unchanged [0] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = string }
+struct B: Has { type Item = string }
+struct Two<X, Y> { a: X; b: Y }
+fn get_item_nonopt<T: Has>(_a: T?) -> T.Item { panic("unused") }
+fn take<T: Has, V>(_a: T, _t: Two<V, T.Item?>) {}
+fn main() {
+let b = None
+take(A(), Two(a: true, b: get_item_nonopt(b)))
+let _k: B? = b
+}
+
+=== expect codes ===
+=== case paired_place_normalization_controls_should_stay_unchanged [1] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = i64? }
+struct B: Has { type Item = string }
+struct Two<X, Y> { a: X; b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take<T: Has, V>(_a: T, _t: [Two<V, T.Item>]) {}
+fn main() {
+let b = None
+take(A(), Two(a: get_item(b), b: 1))
+let _k: B? = b
+}
+
+=== expect codes ===
+E0032 9:11
+=== case tied_duplicate_arguments_should_report_once_per_argument [0] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = string }
+struct Three<X, Y, Z> { a: X; b: Y; c: Z }
+fn take<T: Has, V, W>(_a: T?, _x: Three<V, W, T.Item>, _y: Three<V, W, T.Item>) {}
+fn main() {
+let a = None
+take(a, Three(a: 1, b: true, c: 2), Three(a: 3, b: false, c: 4))
+let _k: A? = a
+}
+
+=== expect codes ===
+E0032 7:9
+E0032 7:37
+=== case tied_duplicate_arguments_should_report_once_per_argument [1] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = string }
+struct Four<W, X, Y, Z> { a: W; b: X; c: Y; d: Z }
+fn take<T: Has, V, W, Z>(_a: T?, _x: Four<V, W, Z, T.Item>, _y: Four<V, W, Z, T.Item>) {}
+fn main() {
+let a = None
+take(a, Four(a: 1, b: true, c: 2, d: 3), Four(a: 4, b: false, c: 5, d: 6))
+let _k: A? = a
+}
+
+=== expect codes ===
+E0032 7:9
+E0032 7:42
+=== case deferred_final_settlement_should_order_int_woken_producer_before_consumer [0] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = u8 }
+struct B: Has<u8> { type Item = bool }
+struct Two<X, Y> { _a: X; _b: Y }
+fn take_h<T: Has<U>, U>(_a: T, _u: U, _c: T.Item) {}
+fn take_t<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}
+fn main() {
+let m = 1
+let n = 2
+take_t(B(), m, Two(_a: true, _b: false))
+take_h(A(), n, m)
+}
+
+=== expect codes ===
+=== case deferred_final_settlement_should_order_int_woken_producer_before_consumer [1] ===
+=== source ===
+interface Has<U> { type Item }
+struct Two<X, Y> { _x: X; _y: Y }
+struct A: Has<i64> { type Item = bool? }
+extend A: Has<u8> { type Item = string? }
+struct B: Has<Two<bool?, i64>> { type Item = u8 }
+extend B: Has<Two<bool?, u8>> { type Item = i64 }
+extend B: Has<Two<string?, i64>> { type Item = bool }
+struct C: Has<u8> { type Item = string }
+extend C: Has<i64> { type Item = bool }
+fn take_h<T: Has<U>, U>(_a: T, _u: U, _c: T.Item) {}
+fn bump<T: Has<U>, U>(_a: T, _u: U, mut c: T.Item) { c = c }
+fn main() {
+let a = None
+let m = 1
+let mut k = 2
+let n = 3
+take_h(C(), k, "ok")
+bump(B(), Two(_x: a, _y: m), mut k)
+take_h(A(), n, a)
+let _uk = k
+}
+
+=== expect codes ===
+=== case tied_loop_should_skip_when_call_already_failed [0] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = string }
+struct Two<X, Y> { _a: X; _b: Y }
+fn take<T: Has, W, V>(_a: T?, _t: Two<W, T.Item>, _v1: V, _v2: V) {}
+fn main() {
+let a = None
+take(a, Two(_a: true, _b: 99), 1, "bad")
+let _ka: A? = a
+}
+
+=== expect codes ===
+E0032 7:1
+=== case tied_loop_should_skip_when_call_already_failed [1] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = string }
+struct NoHas {}
+struct Two<X, Y> { _a: X; _b: Y }
+fn take<T: Has, W, U: Has>(_a: T?, _t: Two<W, T.Item>, _u: U) {}
+fn main() {
+let a = None
+take(a, Two(_a: true, _b: 99), NoHas())
+let _ka: A? = a
+}
+
+=== expect codes ===
+E0154 8:32
+=== case tied_match_should_reject_optional_widening [0] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Box<U> { _v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(_v: None)
+let _xs = [make(A(), x, match true { true => Some(1); false => Some(2) }), b]
+}
+
+=== expect codes ===
+E0032 9:11
+=== case tied_match_should_reject_optional_widening [1] ===
+=== source ===
+interface Has<U> { type Item }
+struct Two<X, Y> { _a: X; _b: Y }
+struct A: Has<i64> { type Item = Two<bool, i64?> }
+extend A: Has<i64?> { type Item = Two<bool, i64??> }
+struct Box<U> { _v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }
+fn main() {
+let x: i64 = 1
+let b: Box<i64?> = Box(_v: None)
+let _xs = [make(A(), x, match true { true => Two(_a: true, _b: 1); false => Two(_a: false, _b: 2) }), b]
+}
+
+=== expect codes ===
+E0032 10:11
+=== case openable_should_skip_mut_held_and_late_wrapped_dependents [0] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = i64 }
+struct Box<U> { _v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, mut c: T.Item) -> Box<U> { c = c; Box(_v: u) }
+fn main() {
+let x: i64 = 1
+let mut v: i64 = 2
+let b: Box<i64?> = Box(_v: None)
+let _xs = [make(A(), x, mut v), b]
+let _uv = v
+}
+
+=== expect codes ===
+E0032 10:11
+=== case openable_should_skip_mut_held_and_late_wrapped_dependents [1] ===
+=== source ===
+interface Has2<U, V> { type Item }
+struct A: Has2<i64, i64> { type Item = i64 }
+extend A: Has2<i64, u8> { type Item = i64 }
+extend A: Has2<i64?, i64> { type Item = i64 }
+extend A: Has2<i64?, u8> { type Item = i64 }
+struct Box<U> { _v: U }
+fn make<T: Has2<U, V>, U, V>(_a: T, u: U, _v: V, _w: T.Item) -> Box<U> { Box(_v: u) }
+fn main() {
+let x: i64 = 1
+let n = 2
+let b: Box<i64?> = Box(_v: None)
+let _xs = [make(A(), x, n, 3), b]
+}
+
+=== expect codes ===
+E0032 12:11
+=== case openable_should_skip_mut_held_and_late_wrapped_dependents [2] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = i64 }
+struct Box<U> { _v: U }
+struct Two<X, Y> { _x: X; _y: Y }
+interface PickI { fn mk(self) -> i64 }
+interface PickS { fn mk(self) -> string }
+struct S {}
+extend S: PickI { fn mk(self) -> i64 { 1 } }
+extend S: PickS { fn mk(self) -> string { "no" } }
+fn make_two(n: i64) -> Two<bool, Two<i64, i64>> { Two(_x: true, _y: Two(_x: n, _y: 2)) }
+fn make<T: Has<U>, U, V, W>(_a: T, u: U, _w: Two<V, Two<W, T.Item>>?) -> Box<U> { Box(_v: u) }
+fn main() {
+let s = S()
+let x: i64 = 1
+let b: Box<i64?> = Box(_v: None)
+let _xs = [make(A(), x, make_two(s.mk())), b]
+}
+
+=== expect codes ===
+E0032 17:11
+=== case late_argument_with_open_assoc_should_check_against_plain_expected_type [0] ===
+=== source ===
+interface Has { type Item }
+struct B: Has { type Item = string }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn main() {
+let b = None
+take(if true { Two(_a: true, _b: Two(_a: 1, _b: get_item(b))) } else { Two(_a: false, _b: Two(_a: 2, _b: None)) })
+let _k: B? = b
+let _b = B()
+}
+
+=== expect codes ===
+=== case late_argument_with_open_assoc_should_check_against_plain_expected_type [1] ===
+=== source ===
+interface Has { type Item }
+struct B: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn main() {
+let b = None
+take(if true { Two(_a: true, _b: Two(_a: 1, _b: get_item(b))) } else { Two(_a: false, _b: Two(_a: 2, _b: None)) })
+let _k: B? = b
+}
+
+=== expect codes ===
+E0032 8:6
+=== case openable_call_should_allow_single_wrap_for_plain_compound_dependents [0] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = i64? }
+struct Box<U> { _v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }
+fn main() {
+    let x: i64 = 1
+    let y: i64 = 2
+    let b: Box<i64?> = Box(_v: None)
+    let _xs = [make(A(), x, { y }), b]
+}
+
+=== expect codes ===
+=== case openable_call_should_allow_single_wrap_for_plain_compound_dependents [1] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = i64? }
+struct Box<U> { _v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }
+fn main() {
+    let x: i64 = 1
+    let y: i64 = 2
+    let b: Box<i64?> = Box(_v: None)
+    let _xs = [b, make(A(), x, { y })]
+}
+
+=== expect codes ===
+=== case openable_call_should_allow_single_wrap_for_plain_compound_dependents [2] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = i64? }
+struct Box<U> { _v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }
+fn main() {
+    let x: i64 = 1
+    let b: Box<i64?> = Box(_v: None)
+    let _xs = [make(A(), x, match true { true => 1; false => 2 }), b]
+}
+
+=== expect codes ===
+=== case openable_call_should_allow_single_wrap_for_plain_compound_dependents [3] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = i64? }
+struct Box<U> { _v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }
+fn main() {
+    let x: i64 = 1
+    let b: Box<i64?> = Box(_v: None)
+    let _xs = [make(A(), x, if true { 1 } else { 2 }), b]
+}
+
+=== expect codes ===
+=== case openable_call_should_allow_single_wrap_for_plain_compound_dependents [4] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = i64? }
+struct Box<U> { _v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }
+fn main() {
+    let x: i64 = 1
+    let y: i64 = 2
+    let b: Box<i64?> = Box(_v: None)
+    let _xs = [make(A(), x, dbg(y)), b]
+}
+
+=== expect codes ===
+=== case openable_call_should_allow_single_wrap_for_plain_compound_dependents [5] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = i64? }
+struct Box<U> { _v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }
+fn main() {
+    let x: i64 = 1
+    let y: i64 = 2
+    let b: Box<i64?> = Box(_v: None)
+    let _xs = [make(A(), x, loop { break y }), b]
+}
+
+=== expect codes ===
+=== case openable_call_should_allow_single_wrap_for_plain_compound_dependents [6] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = [i64] }
+extend A: Has<i64?> { type Item = [i64?] }
+struct Box<U> { _v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }
+fn main() {
+    let x: i64 = 1
+    let y: i64 = 2
+    let b: Box<i64?> = Box(_v: None)
+    let _xs = [make(A(), x, [y]), b]
+}
+
+=== expect codes ===
+=== case openable_call_should_allow_single_wrap_for_plain_compound_dependents [7] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = [i64] }
+extend A: Has<i64?> { type Item = [i64?] }
+struct Box<U> { _v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }
+fn main() {
+    let x: i64 = 1
+    let y: i64 = 2
+    let b: Box<i64?> = Box(_v: None)
+    let _xs = [b, make(A(), x, [y])]
+}
+
+=== expect codes ===
+=== case openable_call_should_allow_single_wrap_for_plain_compound_dependents [8] ===
+=== source ===
+interface Has<U> { type Item }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+struct Box<U> { _v: U }
+fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }
+fn main() {
+    let x: i64 = 1
+    let y: i64 = 2
+    let b: Box<i64?> = Box(_v: None)
+    let _xs = [make(A(), x, Some({ y })), b]
+}
+
+=== expect codes ===
+=== case openable_call_should_allow_single_wrap_for_plain_compound_dependents [9] ===
+=== source ===
+interface Has<U> { type Item }
+struct Box<U> { _v: U }
+struct A: Has<i64> { type Item = Box<i64> }
+extend A: Has<i64?> { type Item = Box<i64>? }
+fn make<T: Has<U>, U>(_a: T, _x: T.Item, u: U) -> Box<U> { Box(_v: u) }
+fn main() {
+let x: i64 = 1
+let z: i64 = 2
+let y: Box<i64> = Box(_v: 3)
+let b: Box<i64?> = Box(_v: None)
+let _xs = [make(A(), loop { let _u = loop { break Box(_v: z) }; break y }, x), b]
+}
+
+=== expect codes ===
+=== case nested_join_tied_assoc_should_normalize_concrete_slots_beside_open_assoc [0] ===
+=== source ===
+interface Has { type Item }
+struct AStr: Has { type Item = string }
+struct AIntOpt: Has { type Item = i64? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item_opt<T: Has>(_a: T?) -> T.Item? { None }
+fn take_two<T: Has, V>(_a: T, _t: Two<V, T.Item>) {}
+fn take_arr<T: Has, V>(_a: T, _ts: [Two<V, T.Item>]) {}
+fn main() {
+    let b = None
+    take_two(AIntOpt(), if true { Two(_a: get_item_opt(b), _b: 1) } else { Two(_a: None, _b: 2) })
+    let _k: AStr? = b
+}
+
+=== expect codes ===
+=== case nested_join_tied_assoc_should_normalize_concrete_slots_beside_open_assoc [1] ===
+=== source ===
+interface Has { type Item }
+struct AStr: Has { type Item = string }
+struct AIntOpt: Has { type Item = i64? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item_opt<T: Has>(_a: T?) -> T.Item? { None }
+fn take_two<T: Has, V>(_a: T, _t: Two<V, T.Item>) {}
+fn take_arr<T: Has, V>(_a: T, _ts: [Two<V, T.Item>]) {}
+fn main() {
+    let b = None
+    take_arr(AIntOpt(), [Two(_a: get_item_opt(b), _b: 1)])
+    let _k: AStr? = b
+}
+
+=== expect codes ===
+=== case nested_join_tied_assoc_should_normalize_concrete_slots_beside_open_assoc [2] ===
+=== source ===
+interface Has { type Item }
+struct AStr: Has { type Item = string }
+struct AIntOpt: Has { type Item = i64? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item_opt<T: Has>(_a: T?) -> T.Item? { None }
+fn take_two<T: Has, V>(_a: T, _t: Two<V, T.Item>) {}
+fn take_arr<T: Has, V>(_a: T, _ts: [Two<V, T.Item>]) {}
+fn main() {
+    let b = None
+    take_arr(AIntOpt(), if true { [Two(_a: get_item_opt(b), _b: 1)] } else { [Two(_a: None, _b: 2)] })
+    let _k: AStr? = b
+}
+
+=== expect codes ===
+=== case nested_join_tied_assoc_should_normalize_concrete_slots_beside_open_assoc [3] ===
+=== source ===
+interface Has { type Item }
+struct AStr: Has { type Item = string }
+struct AIntOpt: Has { type Item = i64? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item_opt<T: Has>(_a: T?) -> T.Item? { None }
+fn take_two<T: Has, V>(_a: T, _t: Two<V, T.Item>) {}
+fn take_arr<T: Has, V>(_a: T, _ts: [Two<V, T.Item>]) {}
+fn main() {
+    let b = None
+    take_two(AIntOpt(), loop { break Two(_a: get_item_opt(b), _b: 1) })
+    let _k: AStr? = b
+}
+
+=== expect codes ===
+=== case nested_join_tied_assoc_should_normalize_concrete_slots_beside_open_assoc [4] ===
+=== source ===
+interface Has { type Item }
+struct AStr: Has { type Item = string }
+struct AIntOpt: Has { type Item = i64? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item_opt<T: Has>(_a: T?) -> T.Item? { None }
+fn take_two<T: Has, V>(_a: T, _t: Two<V, T.Item>) {}
+fn take_arr<T: Has, V>(_a: T, _ts: [Two<V, T.Item>]) {}
+fn main() {
+    let b = None
+    take_two(AIntOpt(), match true { true => Two(_a: get_item_opt(b), _b: 1); false => Two(_a: None, _b: 2) })
+    let _k: AStr? = b
+}
+
+=== expect codes ===
+=== case nested_join_tied_assoc_should_normalize_concrete_slots_beside_open_assoc [5] ===
+=== source ===
+interface Has { type Item }
+struct AStr: Has { type Item = string }
+struct AIntOpt: Has { type Item = i64? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item_opt<T: Has>(_a: T?) -> T.Item? { None }
+fn take_two<T: Has, V>(_a: T, _t: Two<V, T.Item>) {}
+fn take_arr<T: Has, V>(_a: T, _ts: [Two<V, T.Item>]) {}
+fn take_two_opt<T: Has, V>(_a: T, _t: Two<V, T.Item?>) {}
+fn main() {
+    let a = None
+    take_two_opt(AStr(), if true { Two(_a: true, _b: get_item_opt(a)) } else { Two(_a: false, _b: None) })
+    let _k: AStr? = a
+}
+
+=== expect codes ===
+=== case holds_open_or_wrap_should_reject_open_call_in_if_match_and_loop [0] ===
+=== source ===
+interface Has<U> { type Item }
+struct Box<U> { _v: U }
+struct Two<X, Y> { _a: X; _b: Y }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = i64? }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _x: Two<V, T.Item>) -> Box<U> { Box(_v: u) }
+fn main() {
+    let x: i64 = 1
+    let b: Box<i64?> = Box(_v: None)
+    let _xs = [make(A(), x, if true { Two(_a: true, _b: 1) } else { panic("x") }), b]
+}
+
+=== expect codes ===
+E0032 10:15
+=== case holds_open_or_wrap_should_reject_open_call_in_if_match_and_loop [1] ===
+=== source ===
+interface Has<U> { type Item }
+struct Box<U> { _v: U }
+struct Two<X, Y> { _a: X; _b: Y }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = i64? }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _x: Two<V, T.Item>) -> Box<U> { Box(_v: u) }
+fn main() {
+    let x: i64 = 1
+    let b: Box<i64?> = Box(_v: None)
+    let _xs = [make(A(), x, if true { panic("x") } else { Two(_a: true, _b: 1) }), b]
+}
+
+=== expect codes ===
+E0032 10:15
+=== case holds_open_or_wrap_should_reject_open_call_in_if_match_and_loop [2] ===
+=== source ===
+interface Has<U> { type Item }
+struct Box<U> { _v: U }
+struct Two<X, Y> { _a: X; _b: Y }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = i64? }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _x: Two<V, T.Item>) -> Box<U> { Box(_v: u) }
+fn main() {
+    let x: i64 = 1
+    let b: Box<i64?> = Box(_v: None)
+    let _xs = [make(A(), x, match true { true => Two(_a: true, _b: 1); false => panic("x") }), b]
+}
+
+=== expect codes ===
+E0032 10:15
+=== case holds_open_or_wrap_should_reject_open_call_in_if_match_and_loop [3] ===
+=== source ===
+interface Has<U> { type Item }
+struct Box<U> { _v: U }
+struct Two<X, Y> { _a: X; _b: Y }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = i64? }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _x: Two<V, T.Item>) -> Box<U> { Box(_v: u) }
+fn main() {
+    let x: i64 = 1
+    let b: Box<i64?> = Box(_v: None)
+    let _xs = [make(A(), x, loop { break Two(_a: true, _b: 1) }), b]
+}
+
+=== expect codes ===
+E0032 10:15
+=== case holds_open_or_wrap_should_reject_open_call_in_if_match_and_loop [4] ===
+=== source ===
+interface Has<U> { type Item }
+struct Box<U> { _v: U }
+struct Two<X, Y> { _a: X; _b: Y }
+struct A: Has<i64> { type Item = i64 }
+extend A: Has<i64?> { type Item = i64? }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _x: Two<V, T.Item>) -> Box<U> { Box(_v: u) }
+fn main() {
+    let x: i64 = 1
+    let b: Box<i64?> = Box(_v: None)
+    let _xs = [make(A(), x, { outer: loop { let _u = loop { if true { break outer Two(_a: true, _b: 1) }; break 0 }; break panic("x") } }), b]
+}
+
+=== expect codes ===
+E0032 10:15
+=== case openable_loop_break_in_break_should_reject_widening [0] ===
+=== source ===
+interface Has<U> { type Item }
+struct Box<U> { _v: U }
+struct Two<X, Y> { _a: X; _b: Y }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _x: Two<V, T.Item>) -> Box<U> { Box(_v: u) }
+fn main() {
+    let x: i64 = 1
+    let b: Box<i64?> = Box(_v: None)
+    let _xs = [make(A(), x, loop { break (break Two(_a: true, _b: None)) }), b]
+}
+
+=== expect codes ===
+E0032 10:15
+=== case openable_loop_break_in_break_should_reject_widening [1] ===
+=== source ===
+interface Has<U> { type Item }
+struct Box<U> { _v: U }
+struct Two<X, Y> { _a: X; _b: Y }
+struct A: Has<i64> { type Item = i64? }
+extend A: Has<i64?> { type Item = i64?? }
+fn make<T: Has<U>, U, V>(_a: T, u: U, _x: Two<V, T.Item>) -> Box<U> { Box(_v: u) }
+fn main() {
+    let x: i64 = 1
+    let b: Box<i64?> = Box(_v: None)
+    let _xs = [make(A(), x, { outer: loop { let _u = inner: loop { if false { break inner 0 }; break inner { break outer Two(_a: true, _b: None) } }; break outer panic("x") } }), b]
+}
+
+=== expect codes ===
+E0032 10:15
+=== case tied_join_block_with_repeated_assoc_slots_should_not_leak_wildcard [0] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = i64 }
+struct B: Has { type Item = i64 }
+struct Bad: Has { type Item = string }
+struct Triple<X, Y, Z> { _x: X; _y: Y; _z: Z }
+fn get<T: Has>(_a: T?) -> T.Item? { None }
+fn take<T: Has, V>(_a: T?, _v: V, _t: Triple<V, T.Item?, T.Item?>) {}
+fn main() {
+    let a = None
+    let b = None
+    let c = None
+    let x: i64? = Some(1)
+    take(a, None, { Triple(_x: x, _y: get(b), _z: get(c)) })
+    let _ka: A? = a
+    let _kb: A? = b
+    let _kc: B? = c
+}
+
+=== expect codes ===
+=== case tied_join_block_with_repeated_assoc_slots_should_not_leak_wildcard [1] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = i64 }
+struct B: Has { type Item = i64 }
+struct Bad: Has { type Item = string }
+struct Triple<X, Y, Z> { _x: X; _y: Y; _z: Z }
+fn get<T: Has>(_a: T?) -> T.Item? { None }
+fn take<T: Has, V>(_a: T?, _v: V, _t: Triple<V, T.Item?, T.Item?>) {}
+fn main() {
+    let a = None
+    let b = None
+    let c = None
+    let x: i64? = Some(1)
+    take(a, None, if true { Triple(_x: x, _y: get(b), _z: get(c)) } else { Triple(_x: x, _y: get(b), _z: get(c)) })
+    let _ka: A? = a
+    let _kb: A? = b
+    let _kc: B? = c
+}
+
+=== expect codes ===
+=== case tied_join_block_with_repeated_assoc_slots_should_not_leak_wildcard [2] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = i64 }
+struct B: Has { type Item = i64 }
+struct Bad: Has { type Item = string }
+struct Triple<X, Y, Z> { _x: X; _y: Y; _z: Z }
+fn get<T: Has>(_a: T?) -> T.Item? { None }
+fn take<T: Has, V>(_a: T?, _v: V, _t: Triple<V, T.Item?, T.Item?>) {}
+fn main() {
+    let a = None
+    let b = None
+    let c = None
+    let x: i64? = Some(1)
+    take(a, None, { Triple(_x: x, _y: get(b), _z: get(c)) })
+    let _ka: A? = a
+    let _kb: A? = b
+    let _kc: Bad? = c
+}
+
+=== expect codes ===
+E0032 13:19
+=== case tied_join_block_with_repeated_assoc_slots_should_not_leak_wildcard [3] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = i64 }
+struct B: Has { type Item = i64 }
+struct Bad: Has { type Item = string }
+struct Triple<X, Y, Z> { _x: X; _y: Y; _z: Z }
+fn get<T: Has>(_a: T?) -> T.Item? { None }
+fn take<T: Has, V>(_a: T?, _v: V, _t: Triple<V, T.Item?, T.Item?>) {}
+fn main() {
+    let a = None
+    let b = None
+    let c = None
+    let x: i64? = Some(1)
+    take(a, None, if true { Triple(_x: x, _y: Some(1), _z: Some(1)) } else { Triple(_x: x, _y: Some("bad"), _z: Some("bad")) })
+    let _ka: A? = a
+    let _kb: A? = b
+    let _kc: B? = c
+}
+
+=== expect codes ===
+E0032 13:19
+=== case tied_join_block_with_repeated_assoc_slots_should_not_leak_wildcard [4] ===
+=== source ===
+interface Has { type Item }
+struct A: Has { type Item = i64 }
+struct B: Has { type Item = i64 }
+struct Bad: Has { type Item = string }
+struct Triple<X, Y, Z> { _x: X; _y: Y; _z: Z }
+fn get<T: Has>(_a: T?) -> T.Item? { None }
+fn take<T: Has, V>(_a: T?, _v: V, _t: Triple<V, T.Item?, T.Item?>) {}
+fn main() {
+    let a = None
+    let b = None
+    let c = None
+    let x: i64? = Some(1)
+    take(a, None, if true { Triple(_x: x, _y: get(b), _z: get(b)) } else { Triple(_x: x, _y: get(c), _z: get(c)) })
+    let _ka: A? = a
+    let _kb: A? = b
+    let _kc: Bad? = c
+}
+
+=== expect codes ===
+E0050 13:5
+E0032 13:19
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [0: outer type parameter passed into deferred bound conforms] ===
+=== source ===
+interface Has<X> {}
+fn require<T: Has<X>, X>(_t: T?, _x: X) {}
+struct Wrap<U>: Has<U> {}
+fn make<U>(x: U) {
+    let t = None
+    require(t, x)
+    let _k: Wrap<U>? = t
+}
+fn main() {
+    make(1)
+}
+=== expect codes ===
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [1: outer type parameter passed into deferred bound reports E015] ===
+=== source ===
+interface Has<X> {}
+fn require<T: Has<X>, X>(_t: T?, _x: X) {}
+struct Bad {}
+fn make<U>(x: U) {
+    let t = None
+    require(t, x)
+    let _k: Bad? = t
+}
+fn main() {
+    make(1)
+}
+=== expect codes ===
+E0154 6:5
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [2: deferred associated-type bound conforms after base settles] ===
+=== source ===
+interface Elem { type Item }
+interface Has<X> {}
+struct S: Elem { type Item = i64 }
+struct A: Has<i64> {}
+fn require<T: Elem, U: Has<T.Item>>(_t: T?, _u: U) {}
+fn main() {
+    let t = None
+    require(t, A())
+    let _k: S? = t
+}
+=== expect codes ===
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [3: deferred associated-type bound reports E0154 when settled it] ===
+=== source ===
+interface Elem { type Item }
+interface Has<X> {}
+struct S: Elem { type Item = string }
+struct A: Has<i64> {}
+fn require<T: Elem, U: Has<T.Item>>(_t: T?, _u: U) {}
+fn main() {
+    let t = None
+    require(t, A())
+    let _k: S? = t
+}
+=== expect codes ===
+E0154 8:16
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [4: mixed concrete and open associated-type bound conforms after] ===
+=== source ===
+interface Elem { type Item }
+interface PairHas<X, Y> {}
+struct S1: Elem { type Item = string }
+struct S2: Elem { type Item = i64 }
+struct A: PairHas<string, i64> {}
+fn require<T: Elem, V: Elem, U: PairHas<T.Item, V.Item>>(_t: T, _v: V?, _u: U) {}
+fn main() {
+    let v = None
+    require(S1(), v, A())
+    let _k: S2? = v
+}
+=== expect codes ===
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [5: mixed concrete and open associated-type bound reports E0154] ===
+=== source ===
+interface Elem { type Item }
+interface PairHas<X, Y> {}
+struct S1: Elem { type Item = string }
+struct S2: Elem { type Item = bool }
+struct A: PairHas<string, i64> {}
+fn require<T: Elem, V: Elem, U: PairHas<T.Item, V.Item>>(_t: T, _v: V?, _u: U) {}
+fn main() {
+    let v = None
+    require(S1(), v, A())
+    let _k: S2? = v
+}
+=== expect codes ===
+E0154 9:22
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [6: left-waiting open Int inside associated-type bound defaults] ===
+=== source ===
+interface Elem { type Item }
+interface Has<X> {}
+struct Clash<N> { _n: N }
+extend Clash<i64>: Elem { type Item = string }
+extend Clash<u8>: Elem { type Item = bool }
+struct A: Has<string> {}
+fn require<S: Elem, U: Has<S.Item>>(_s: S, _u: U) {}
+fn main() {
+    let n = 1
+    require(Clash(_n: n), A())
+}
+=== expect codes ===
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [7: left-waiting open Int inside associated-type bound defaults] ===
+=== source ===
+interface Elem { type Item }
+interface Has<X> {}
+struct Clash<N> { _n: N }
+extend Clash<i64>: Elem { type Item = string }
+extend Clash<u8>: Elem { type Item = bool }
+struct A: Has<bool> {}
+fn require<S: Elem, U: Has<S.Item>>(_s: S, _u: U) {}
+fn main() {
+    let n = 1
+    require(Clash(_n: n), A())
+}
+=== expect codes ===
+E0154 10:27
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [8: left-waiting open Int bound argument without assoc defaults] ===
+=== source ===
+interface Has<X> {}
+struct A: Has<i64> {}
+fn require<T: Has<N>, N>(_t: T, _n: N) {}
+fn main() {
+    let n = 1
+    require(A(), n)
+}
+=== expect codes ===
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [9: left-waiting open Int bound argument without assoc defaults] ===
+=== source ===
+interface Has<X> {}
+struct A: Has<u8> {}
+fn require<T: Has<N>, N>(_t: T, _n: N) {}
+fn main() {
+    let n = 1
+    require(A(), n)
+}
+=== expect codes ===
+E0154 6:13
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [10: left-waiting open Any bound argument reports E0050 instead o] ===
+=== source ===
+interface Has<X> {}
+struct A: Has<i64> {}
+fn require<T: Has<U>, U>(_t: T, _u: U?) {}
+fn main() {
+    let u = None
+    require(A(), u)
+}
+=== expect codes ===
+E0050 5:13
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [11: deferred interface argument check on applied any type confor] ===
+=== source ===
+interface Tag {}
+struct Good: Tag {}
+interface Iface<T: Tag> { fn ping(self) -> i64 }
+struct Holder<A, B> { _a: A?; _b: B? }
+type AnyHolder<T> = Holder<T, any Iface<T>>
+fn main() {
+    let t = None
+    let _h = AnyHolder(_a: t, _b: None)
+    let _k: Good? = t
+}
+=== expect codes ===
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [12: deferred interface argument check on applied any type report] ===
+=== source ===
+interface Tag {}
+struct Bad {}
+interface Iface<T: Tag> { fn ping(self) -> i64 }
+struct Holder<A, B> { _a: A?; _b: B? }
+type AnyHolder<T> = Holder<T, any Iface<T>>
+fn main() {
+    let t = None
+    let _h = AnyHolder(_a: t, _b: None)
+    let _k: Bad? = t
+}
+=== expect codes ===
+E0154 8:14
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [13: deferred implied alias bound conforms after open base settle] ===
+=== source ===
+interface Elem { type Item }
+struct Good: Elem { type Item = i64 }
+struct Two<A, B> { a: A?; b: B? }
+type TwoItem<T> = Two<T, T.Item>
+fn main() {
+    let t = None
+    let _x = TwoItem(a: t, b: None)
+    let _k: Good? = t
+}
+=== expect codes ===
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [14: deferred implied alias bound reports E0154 after open base s] ===
+=== source ===
+interface Elem { type Item }
+struct Bad {}
+struct Two<A, B> { a: A?; b: B? }
+type TwoItem<T> = Two<T, T.Item>
+fn main() {
+    let t = None
+    let _x = TwoItem(a: t, b: None)
+    let _k: Bad? = t
+}
+=== expect codes ===
+E0154 7:14
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [15: rejected early binding on mut places skips dependent bound w] ===
+=== source ===
+interface Has<X> {}
+interface Dep<X> {}
+struct Bad {}
+struct A {}
+fn need<T: Has<i64>, U: Dep<T>>(mut t: T?, mut u: U?) {
+    t = None
+    u = None
+}
+fn main() {
+    let mut t = Some(Bad())
+    let mut u = Some(A())
+    need(mut t, mut u)
+}
+=== expect codes ===
+E0154 12:14
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [16: failed generic call defaults open Int to i64 and reports E01] ===
+=== source ===
+interface Has<X> {}
+struct A: Has<u8> {}
+fn f<T: Has<N>, N, P>(_t: T, _n: N, _p: P, _q: P) {}
+fn main() {
+    let n = 1
+    f(A(), n, true, "z")
+    let _later: u8 = n
+}
+=== expect codes ===
+E0032 6:5
+E0154 6:7
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [17: failed generic call defaults open Int to i64 and satisfies H] ===
+=== source ===
+interface Has<X> {}
+struct A: Has<i64> {}
+fn f<T: Has<N>, N, P>(_t: T, _n: N, _p: P, _q: P) {}
+fn main() {
+    let n = 1
+    f(A(), n, true, "z")
+    let _later: u8 = n
+}
+=== expect codes ===
+E0032 6:5
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [18: obsolete closed-form bound obligation is skipped after open] ===
+=== source ===
+interface Has<X> {}
+struct A: Has<i64?> {}
+struct Box<U> { _v: U }
+fn make<T: Has<U>, U>(_t: T, u: U) -> Box<U> { Box(_v: u) }
+fn main() {
+    let _w = if true {
+        make(A(), 1)
+    } else {
+        Box<i64?>(_v: Some(2))
+    }
+}
+=== expect codes ===
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [19: open_at_ty rejects candidate with broken parameterized candi] ===
+=== source ===
+interface Has<X> {}
+struct A: Has<i64> {}
+struct P2<X, Y> { a: X; b: Y }
+fn f3<T: Has<U>, U>(t: T, u: U) -> P2<[T], [U]> { P2(a: [t], b: [u]) }
+fn ep<X, Y>() -> P2<[X?], [Y?]> { P2(a: [], b: []) }
+fn main() {
+    let _w = [ep(), f3(A(), 3), P2<[A?], [u8?]>(a: [], b: [])]
+}
+=== expect codes ===
+E0032 7:14
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [20: open_wrap_if_needed rejects candidate with broken open-wait] ===
+=== source ===
+interface Tag {}
+struct Good: Tag {}
+interface Iface<T: Tag> { fn ping(self) -> i64 }
+struct P2<X, Y> { a: X; b: Y }
+type OptAny<T> = P2<[T], [any Iface<T>]>?
+fn ep<X, Y>() -> P2<[X?], [Y]>? { None }
+fn main() {
+    let _w = [ep(), OptAny.Some(P2(a: [Good()], b: [])), Some(P2(a: [Some(Good())], b: []))]
+}
+=== expect codes ===
+E0032 8:14
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [21: wide bound with closed subject settles args in forward order] ===
+=== source ===
+interface Has<X, Y, Z> {}
+struct A: Has<i64?, string?, bool?> {}
+fn require<T: Has<U0, U1, U2>, U0, U1, U2>(_t: T, _x0: U0, _x1: U1, _x2: U2) {}
+fn main() {
+    let x0 = None
+    let x1 = None
+    let x2 = None
+    require(A(), x0, x1, x2)
+    let _k0: i64? = x0
+    let _k1: string? = x1
+    let _k2: bool? = x2
+}
+=== expect codes ===
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [22: wide bound with closed subject settles args in reverse order] ===
+=== source ===
+interface Has<X, Y, Z> {}
+struct A: Has<i64?, string?, bool?> {}
+fn require<T: Has<U0, U1, U2>, U0, U1, U2>(_t: T, _x0: U0, _x1: U1, _x2: U2) {}
+fn main() {
+    let x0 = None
+    let x1 = None
+    let x2 = None
+    require(A(), x0, x1, x2)
+    let _k2: bool? = x2
+    let _k1: string? = x1
+    let _k0: i64? = x0
+}
+=== expect codes ===
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [23: wide bound with closed subject settles args in reverse order] ===
+=== source ===
+interface Has<X, Y, Z> {}
+struct A: Has<i64?, string?, bool?> {}
+fn require<T: Has<U0, U1, U2>, U0, U1, U2>(_t: T, _x0: U0, _x1: U1, _x2: U2) {}
+fn main() {
+    let x0 = None
+    let x1 = None
+    let x2 = None
+    require(A(), x0, x1, x2)
+    let _k2: bool? = x2
+    let _k1: i64? = x1
+    let _k0: i64? = x0
+}
+=== expect codes ===
+E0154 8:13
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [24: wide bound with open subject skips pre-settled first arg and] ===
+=== source ===
+interface Has<X, Y> {}
+struct A: Has<i64?, bool?> {}
+fn require<T: Has<U0, U1>, U0, U1>(_t: T?, _x0: U0, _x1: U1) {}
+fn main() {
+    let t = None
+    let x0 = None
+    let x1 = None
+    require(t, x0, x1)
+    let _k0: i64? = x0
+    let _kt: A? = t
+    let _k1: bool? = x1
+}
+=== expect codes ===
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [25: wide bound with open subject skips pre-settled first arg and] ===
+=== source ===
+interface Has<X, Y> {}
+struct A: Has<i64?, bool?> {}
+fn require<T: Has<U0, U1>, U0, U1>(_t: T?, _x0: U0, _x1: U1) {}
+fn main() {
+    let t = None
+    let x0 = None
+    let x1 = None
+    require(t, x0, x1)
+    let _k0: i64? = x0
+    let _kt: A? = t
+    let _k1: string? = x1
+}
+=== expect codes ===
+E0154 8:5
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [26: extension block with closed and open receiver params defers] ===
+=== source ===
+interface Has<X> {}
+struct A: Has<i64> {}
+struct Bad {}
+struct Pair<T, U> { _a: T; _b: U? }
+extend<T: Has<i64>, U: Has<i64>> Pair<T, U> {
+    fn touch(self) {}
+}
+fn main() {
+    let u = None
+    let p = Pair(_a: A(), _b: u)
+    p.touch()
+    let _k: Bad? = u
+}
+=== expect codes ===
+E0154 11:5
+=== case applied_bound_should_preserve_semantics_across_deferred_paths [27: deferred early bound on open mut argument reports E0154 afte] ===
+=== source ===
+interface Has<X> {}
+struct Bad {}
+fn need<T: Has<i64>>(mut x: T?) { x = None }
+fn main() {
+    let mut a = None
+    need(mut a)
+    let _k: Bad? = a
+}
+=== expect codes ===
+E0154 6:14
+=== case generic_nested_optional_calls_should_report_e0032_instead_of_e0050_for_nested_misfits [0: array_arg_missing_two_optionals] ===
+=== source ===
+fn g<T>(_x: [T]??) -> i64 { 1 }
+fn main() { print(g([1])) }
+=== expect diagnostic ===
+E0032 2:21 "[1]"
+=== case generic_nested_optional_calls_should_report_e0032_instead_of_e0050_for_nested_misfits [1: some_array_missing_two_optionals] ===
+=== source ===
+fn g3<T>(_x: [T]???) -> i64 { 1 }
+fn main() { print(g3(Some([1]))) }
+=== expect diagnostic ===
+E0032 2:27 "[1]"
+=== case generic_nested_optional_calls_should_report_e0032_instead_of_e0050_for_nested_misfits [2: branch_mixing_double_optional_and_int] ===
+=== source ===
+fn f<T>(_x: T??) -> i64 { 1 }
+fn main() { let o2: i64?? = Some(Some(1)); print(f(if true { o2 } else { 1 })) }
+=== expect diagnostic ===
+E0032 2:50 "f"
+secondary: 2:62
+=== case generic_nested_optional_calls_should_report_e0032_instead_of_e0050_for_nested_misfits [3: array_mixing_double_optional_and_int] ===
+=== source ===
+fn f_arr<T>(_x: [T??]) -> i64 { 1 }
+fn main() { let o2: i64?? = Some(Some(1)); print(f_arr([o2, 1])) }
+=== expect diagnostic ===
+E0032 2:50 "f_arr"
+secondary: 2:57 2:61
+=== case generic_nested_optional_calls_should_report_e0032_instead_of_e0050_for_nested_misfits [4: array_mixing_double_optional_and_string] ===
+=== source ===
+fn f_arr<T>(_x: [T??]) -> i64 { 1 }
+fn main() { let o2: i64?? = Some(Some(1)); print(f_arr([o2, "bad"])) }
+=== expect diagnostic ===
+E0032 2:50 "f_arr"
+secondary: 2:57 2:61
+=== case generic_nested_optional_calls_should_report_e0032_instead_of_e0050_for_nested_misfits [5: some_branch_mixing_double_optional_and_int] ===
+=== source ===
+fn f3<T>(_x: T???) -> i64 { 1 }
+fn main() { let o2: i64?? = Some(Some(1)); print(f3(Some(if true { o2 } else { 1 }))) }
+=== expect diagnostic ===
+E0032 2:50 "f3"
+secondary: 2:68 2:80
+=== case generic_nested_optional_calls_should_report_e0032_instead_of_e0050_for_nested_misfits [6: array_mixing_some_none_and_int] ===
+=== source ===
+fn f_arr<T>(_x: [T??]) -> i64 { 1 }
+fn main() { print(f_arr([Some(None), 1])) }
+=== expect diagnostic ===
+E0032 2:19 "f_arr"
+secondary: 2:31 2:38
+=== case generic_nested_optional_calls_should_report_e0032_instead_of_e0050_for_nested_misfits [7: branch_mixing_single_optional_and_int] ===
+=== source ===
+fn f<T>(_x: T??) -> i64 { 1 }
+fn main() { let o: i64? = Some(1); print(f(if true { o } else { 1 })) }
+=== expect diagnostic ===
+E0032 2:42 "f"
+secondary: 2:54
+=== case generic_nested_optional_calls_should_report_e0032_instead_of_e0050_for_nested_misfits [8: array_mixing_single_optional_and_int_literal] ===
+=== source ===
+fn f_arr<T>(_x: [T??]) -> i64 { 1 }
+fn main() { let o: i64? = Some(1); print(f_arr([o, 1])) }
+=== expect diagnostic ===
+E0032 2:42 "f_arr"
+secondary: 2:49 2:52
+=== case generic_nested_optional_calls_should_report_e0032_instead_of_e0050_for_nested_misfits [9: array_mixing_single_optional_and_typed_int] ===
+=== source ===
+fn f_arr<T>(_x: [T??]) -> i64 { 1 }
+fn main() { let o: i64? = Some(1); let x: i64 = 1; print(f_arr([o, x])) }
+=== expect diagnostic ===
+E0032 2:58 "f_arr"
+secondary: 2:65 2:68
+=== case generic_nested_optional_calls_should_report_e0032_instead_of_e0050_for_nested_misfits [10: second_arg_missing_two_optionals] ===
+=== source ===
+fn f_two<T>(_x: T??, _y: T??) -> i64 { 1 }
+fn main() { let o: i64? = Some(1); print(f_two(o, 2)) }
+=== expect diagnostic ===
+E0032 2:51 "2"
+secondary: 2:48
+=== case generic_nested_optional_calls_should_report_e0032_instead_of_e0050_for_nested_misfits [11: single_optional_target_from_double_optional_return] ===
+=== source ===
+fn f_id2<T>(x: T??) -> T?? { x }
+fn main() { let o: i64? = Some(1); let _v: i64? = f_id2(o) }
+=== expect diagnostic ===
+E0032 2:51 "f_id2(o)"
+secondary: 2:44
+=== case generic_deferred_bounds_and_symbolic_assoc_should_check_cleanly [0] ===
+=== source ===
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<T: Source<u8>>(t: T, v: T.Item) {
+    let x = 1
+    let _a = [put(x, v), Some(t)]
+    let _y: u8 = x
+}
+fn main() {}
+
+=== expect clean ===
+=== case generic_deferred_bounds_and_symbolic_assoc_should_check_cleanly [1] ===
+=== source ===
+interface Source {
+    type Item: Display
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+extend<T> Pair<u8, T>: Source {
+    type Item = i64?
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(v: S.Item) -> S? {
+    print(v)
+    None
+}
+fn take_mut<S: Source>(mut x: S.Item) -> S? {
+    x = x
+    None
+}
+fn main() {
+    let mut n1 = 5
+    let n2 = 1
+    let opt = None
+    let _a = [put(opt), Some(Pair(a: n1, b: opt))]
+    let _b = [take_mut(mut n1), Some(HopB(v: n2))]
+}
+
+=== expect clean ===
+=== case generic_deferred_bounds_and_symbolic_assoc_should_check_cleanly [2] ===
+=== source ===
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<T: Source<i64>>(t: T, v: T.Item) {
+    let x = 1
+    let _a = [put(x, v), Some(t)]
+}
+fn main() {}
+
+=== expect clean ===
+=== case generic_deferred_bounds_and_symbolic_assoc_should_check_cleanly [3] ===
+=== source ===
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<T: Source<i64>>(t: T, v: T.Item) {
+    let x = 1
+    let _a = [Some(t), put(x, v)]
+}
+fn main() {}
+
+=== expect clean ===
