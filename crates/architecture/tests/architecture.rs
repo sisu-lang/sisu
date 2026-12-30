@@ -7,6 +7,7 @@
 //! matches outside `check/infer`. Wildcard ratchets also cap `match` wildcard arms over
 //! `TypeKind`, `tir::ExprKind`, `mir::Projection`, and `mir::Terminator`. It also forbids rest
 //! patterns in `coverage.rs` walkers and raw optional-chain or comment `find` calls in `check/`.
+//! It also checks that every entry in `fuzz/known_gaps.txt` names an existing non-test function.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -3984,4 +3985,419 @@ fn coverage_rest_pattern_and_check_raw_find_guards_should_reject_violations() {
             .iter()
             .any(|v| v.contains("check/probe.rs") && v.contains(".find(\"//\")"))
     );
+}
+
+const KNOWN_GAPS_OUT_OF_SCOPE_FILES: &[&str] = &[
+    "fuzz.rs",
+    "fuzz_program.rs",
+    "report.rs",
+    "diagnostic/json.rs",
+    "diagnostic/render.rs",
+];
+
+#[derive(Default)]
+struct GapFileSymbols {
+    free_fns: BTreeSet<String>,
+    inherent_methods: BTreeSet<(String, String)>,
+    trait_methods: BTreeSet<(String, String, String)>,
+    derived_traits: BTreeSet<(String, String)>,
+}
+
+struct GapIndex {
+    types: BTreeSet<String>,
+    files: BTreeMap<String, GapFileSymbols>,
+}
+
+fn file_module_prefix(relative: &str) -> Vec<String> {
+    let mut path = vec!["sisuc".to_owned()];
+    if relative == "lib.rs" {
+        return path;
+    }
+    let stem = relative
+        .strip_suffix("/mod.rs")
+        .or_else(|| relative.strip_suffix(".rs"))
+        .unwrap_or(relative);
+    path.extend(stem.split('/').map(str::to_owned));
+    path
+}
+
+fn type_last_ident(ty: &syn::Type) -> Option<String> {
+    match ty {
+        syn::Type::Path(tp) => tp.path.segments.last().map(|s| s.ident.to_string()),
+        syn::Type::Group(g) => type_last_ident(&g.elem),
+        _ => None,
+    }
+}
+
+fn collect_derives(
+    attrs: &[syn::Attribute],
+    type_ident: &str,
+    out: &mut BTreeSet<(String, String)>,
+) {
+    for attr in attrs {
+        if !attr.path().is_ident("derive") {
+            continue;
+        }
+        drop(attr.parse_nested_meta(|meta| {
+            if let Some(seg) = meta.path.segments.last() {
+                out.insert((type_ident.to_owned(), seg.ident.to_string()));
+            }
+            Ok(())
+        }));
+    }
+}
+
+fn skip_token(input: syn::parse::ParseStream<'_>) {
+    drop(input.step(|c| c.token_tree().ok_or_else(|| c.error("expected token"))));
+}
+
+fn collect_macro_items(
+    input: syn::parse::ParseStream<'_>,
+    mod_path: &[String],
+    types: &mut BTreeSet<String>,
+    syms: &mut GapFileSymbols,
+) -> syn::Result<()> {
+    while !input.is_empty() {
+        if input.peek(syn::Token![struct])
+            || input.peek(syn::Token![enum])
+            || input.peek(syn::Token![union])
+        {
+            skip_token(input);
+            if let Ok(ident) = input.parse::<syn::Ident>() {
+                types.insert(format!("{}::{ident}", mod_path.join("::")));
+            }
+        } else if input.peek(syn::Token![impl]) {
+            skip_token(input);
+            if let Ok(self_ident) = input.parse::<syn::Ident>()
+                && input.peek(syn::token::Brace)
+            {
+                let content;
+                syn::braced!(content in input);
+                while !content.is_empty() {
+                    if content.peek(syn::Token![fn]) {
+                        skip_token(&content);
+                        if let Ok(method) = content.parse::<syn::Ident>() {
+                            syms.inherent_methods
+                                .insert((self_ident.to_string(), method.to_string()));
+                        }
+                    } else {
+                        skip_token(&content);
+                    }
+                }
+            }
+        } else if input.peek(syn::token::Brace) {
+            let content;
+            syn::braced!(content in input);
+            collect_macro_items(&content, mod_path, types, syms)?;
+        } else {
+            skip_token(input);
+        }
+    }
+    Ok(())
+}
+
+fn collect_gap_items(
+    items: &[syn::Item],
+    mod_path: &mut Vec<String>,
+    types: &mut BTreeSet<String>,
+    syms: &mut GapFileSymbols,
+) {
+    for item in items {
+        if item_attrs(item).is_some_and(is_test) {
+            continue;
+        }
+        match item {
+            syn::Item::Mod(m) => {
+                if let Some((_, inner)) = &m.content {
+                    mod_path.push(m.ident.to_string());
+                    collect_gap_items(inner, mod_path, types, syms);
+                    mod_path.pop();
+                }
+            }
+            syn::Item::Fn(func) => {
+                syms.free_fns
+                    .insert(format!("{}::{}", mod_path.join("::"), func.sig.ident));
+            }
+            syn::Item::Struct(s) => {
+                let ident = s.ident.to_string();
+                types.insert(format!("{}::{ident}", mod_path.join("::")));
+                collect_derives(&s.attrs, &ident, &mut syms.derived_traits);
+            }
+            syn::Item::Enum(e) => {
+                let ident = e.ident.to_string();
+                types.insert(format!("{}::{ident}", mod_path.join("::")));
+                collect_derives(&e.attrs, &ident, &mut syms.derived_traits);
+            }
+            syn::Item::Union(u) => {
+                let ident = u.ident.to_string();
+                types.insert(format!("{}::{ident}", mod_path.join("::")));
+                collect_derives(&u.attrs, &ident, &mut syms.derived_traits);
+            }
+            syn::Item::Impl(imp) => {
+                let Some(self_ident) = type_last_ident(&imp.self_ty) else {
+                    continue;
+                };
+                for impl_item in &imp.items {
+                    if impl_item_attrs(impl_item).is_some_and(is_test) {
+                        continue;
+                    }
+                    let syn::ImplItem::Fn(func) = impl_item else {
+                        continue;
+                    };
+                    let method = func.sig.ident.to_string();
+                    if let Some((trait_path, _)) = &imp.trait_ {
+                        if let Some(seg) = trait_path.segments.last() {
+                            syms.trait_methods.insert((
+                                self_ident.clone(),
+                                seg.ident.to_string(),
+                                method,
+                            ));
+                        }
+                    } else {
+                        syms.inherent_methods.insert((self_ident.clone(), method));
+                    }
+                }
+            }
+            syn::Item::Macro(m) if m.mac.path.is_ident("macro_rules") => {
+                let parser = |input: syn::parse::ParseStream<'_>| {
+                    collect_macro_items(input, mod_path, types, syms)
+                };
+                drop(syn::parse::Parser::parse2(parser, m.mac.tokens.clone()));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn build_gap_index(parsed_files: &[(String, syn::File)]) -> GapIndex {
+    let mut types = BTreeSet::new();
+    let mut files = BTreeMap::new();
+    for (relative, ast) in parsed_files {
+        let mut mod_path = file_module_prefix(relative);
+        let mut syms = GapFileSymbols::default();
+        collect_gap_items(&ast.items, &mut mod_path, &mut types, &mut syms);
+        files.insert(relative.clone(), syms);
+    }
+    GapIndex { types, files }
+}
+
+/// Checks one `(file, symbol)` entry against `index` and returns the mismatch, if any.
+fn check_known_gap_symbol(
+    line_no: usize,
+    file: &str,
+    symbol: &str,
+    syms: &GapFileSymbols,
+    index: &GapIndex,
+) -> Option<String> {
+    let Some(rest) = symbol.strip_prefix('<') else {
+        return (!syms.free_fns.contains(symbol))
+            .then(|| format!("line {line_no}: `{file}` has no function `{symbol}`"));
+    };
+    let Some((header, method)) = rest.split_once(">::") else {
+        return Some(format!(
+            "line {line_no}: `{symbol}` is not a valid `<Type>::method` symbol"
+        ));
+    };
+    if method.is_empty() {
+        return Some(format!(
+            "line {line_no}: `{symbol}` has an empty method name"
+        ));
+    }
+    if let Some((type_path, trait_path)) = header.split_once(" as ") {
+        if !index.types.contains(type_path) {
+            return Some(format!(
+                "line {line_no}: type `{type_path}` is not defined at that path"
+            ));
+        }
+        let type_ident = type_path.rsplit("::").next().unwrap_or(type_path);
+        let trait_ident = trait_path.rsplit("::").next().unwrap_or(trait_path);
+        let has_impl = syms.trait_methods.contains(&(
+            type_ident.to_owned(),
+            trait_ident.to_owned(),
+            method.to_owned(),
+        ));
+        let has_derive = syms
+            .derived_traits
+            .contains(&(type_ident.to_owned(), trait_ident.to_owned()));
+        return (!has_impl && !has_derive).then(|| {
+            format!(
+                "line {line_no}: `{file}` has no `{trait_ident}::{method}` impl or derive for \
+                 `{type_ident}`"
+            )
+        });
+    }
+    if !index.types.contains(header) {
+        return Some(format!(
+            "line {line_no}: type `{header}` is not defined at that path"
+        ));
+    }
+    let type_ident = header.rsplit("::").next().unwrap_or(header);
+    (!syms
+        .inherent_methods
+        .contains(&(type_ident.to_owned(), method.to_owned())))
+    .then(|| format!("line {line_no}: `{file}` has no inherent method `{type_ident}::{method}`"))
+}
+
+/// Checks every line of `fuzz/known_gaps.txt` against `index` and returns each mismatch.
+fn check_known_gaps(text: &str, index: &GapIndex) -> Vec<String> {
+    let mut errors = Vec::new();
+    let mut seen_section = false;
+    let mut seen_keys = BTreeSet::new();
+
+    for (idx, line) in text.lines().enumerate() {
+        let line_no = idx + 1;
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("##") {
+            if rest.trim().is_empty() {
+                errors.push(format!("line {line_no}: section header needs a reason"));
+            } else {
+                seen_section = true;
+            }
+            continue;
+        }
+        if !seen_section {
+            errors.push(format!(
+                "line {line_no}: entry appears before any `##` section header"
+            ));
+            continue;
+        }
+        let Some((file, symbol)) = line.split_once('\t') else {
+            errors.push(format!("line {line_no}: entry needs `<file><TAB><symbol>`"));
+            continue;
+        };
+        if file.is_empty() || symbol.is_empty() || symbol.contains('\t') {
+            errors.push(format!("line {line_no}: entry needs `<file><TAB><symbol>`"));
+            continue;
+        }
+        if !seen_keys.insert((file, symbol)) {
+            errors.push(format!(
+                "line {line_no}: duplicate entry `{file}\t{symbol}`"
+            ));
+            continue;
+        }
+        if file.starts_with("generate/") || KNOWN_GAPS_OUT_OF_SCOPE_FILES.contains(&file) {
+            errors.push(format!(
+                "line {line_no}: `{file}` is out of scope for `fuzz_gaps.py`"
+            ));
+            continue;
+        }
+        let Some(syms) = index.files.get(file) else {
+            errors.push(format!(
+                "line {line_no}: `{file}` is not a non-test file under `crates/sisuc/src/`"
+            ));
+            continue;
+        };
+        if let Some(err) = check_known_gap_symbol(line_no, file, symbol, syms, index) {
+            errors.push(err);
+        }
+    }
+
+    errors
+}
+
+/// GIVEN every non-test file under `crates/sisuc/src/` and `fuzz/known_gaps.txt`
+/// WHEN each known-gap row is resolved against the parsed syntax trees
+/// THEN every file, type path, and function or method exists outside `#[cfg(test)]`
+#[test]
+fn known_gaps_should_name_existing_functions() {
+    let src = sisuc_src();
+    let parsed = non_test_files(&src, &[lib()]);
+    let index = build_gap_index(&parsed);
+    let known = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/known_gaps.txt");
+    let text = fs::read_to_string(&known).expect("fuzz/known_gaps.txt should be readable");
+    let errors = check_known_gaps(&text, &index);
+    assert!(
+        errors.is_empty(),
+        "update stale entries in fuzz/known_gaps.txt:\n{}",
+        errors.join("\n")
+    );
+}
+
+/// GIVEN synthetic `sisuc` modules and a `known_gaps.txt` with valid and stale entries
+/// WHEN `check_known_gaps` validates the list
+/// THEN valid free, inherent, trait, derived, and inline-mod rows pass and every stale row fails
+#[test]
+fn known_gaps_guard_should_reject_stale_files_types_and_functions() {
+    let files = vec![
+        (
+            "check/infer.rs".to_owned(),
+            syn::parse_file(
+                "pub struct Table;
+                 #[derive(Clone)]
+                 pub struct Key;
+                 macro_rules! make_code {
+                     () => {
+                         pub enum Code { A }
+                         impl Code { pub fn explanation(self) {} }
+                     };
+                 }
+                 impl PartialEq for Key {
+                     fn eq(&self, _: &Self) -> bool { true }
+                 }
+                 mod inner {
+                     pub struct Helper;
+                     impl Helper { pub fn run(&self) {} }
+                 }
+                 #[cfg(test)]
+                 fn test_only() {}",
+            )
+            .expect("synthetic infer.rs should parse"),
+        ),
+        (
+            "check/infer/sub.rs".to_owned(),
+            syn::parse_file(
+                "pub struct Moved;
+                 impl Moved { pub fn work(&self) {} }
+                 impl Table { pub fn moved_method(&self) {} }
+                 pub fn moved_free() {}",
+            )
+            .expect("synthetic sub.rs should parse"),
+        ),
+    ];
+    let index = build_gap_index(&files);
+
+    let valid = "\
+## Valid entries
+check/infer.rs\t<sisuc::check::infer::Code>::explanation
+check/infer.rs\t<sisuc::check::infer::Key as core::cmp::PartialEq>::eq
+check/infer.rs\t<sisuc::check::infer::Key as core::clone::Clone>::clone
+check/infer.rs\t<sisuc::check::infer::inner::Helper>::run
+check/infer/sub.rs\t<sisuc::check::infer::Table>::moved_method
+check/infer/sub.rs\t<sisuc::check::infer::sub::Moved>::work
+check/infer/sub.rs\tsisuc::check::infer::sub::moved_free
+";
+    assert_eq!(check_known_gaps(valid, &index), Vec::<String>::new());
+
+    let stale = "\
+check/infer.rs\t<sisuc::check::infer::Table>::moved_method
+##
+## Broken entries
+no_tab_here
+check/missing.rs\tsisuc::check::missing::f
+fuzz.rs\tsisuc::fuzz::run
+check/infer.rs\t<sisuc::check::infer::Table>
+check/infer.rs\tsisuc::check::infer::test_only
+check/infer.rs\t<sisuc::check::infer::Table>::moved_method
+check/infer/sub.rs\t<sisuc::check::infer::Moved>::work
+check/infer/sub.rs\tsisuc::check::infer::moved_free
+check/infer.rs\t<sisuc::check::infer::Key as core::hash::Hash>::hash
+check/infer/sub.rs\tsisuc::check::infer::sub::moved_free
+check/infer/sub.rs\tsisuc::check::infer::sub::moved_free
+";
+    let errors = check_known_gaps(stale, &index);
+    assert_eq!(errors.len(), 12, "unexpected errors: {errors:?}");
+    assert!(errors[0].contains("before any `##`"));
+    assert!(errors[1].contains("needs a reason"));
+    assert!(errors[2].contains("<file><TAB><symbol>"));
+    assert!(errors[3].contains("check/missing.rs"));
+    assert!(errors[4].contains("out of scope"));
+    assert!(errors[5].contains("not a valid `<Type>::method`"));
+    assert!(errors[6].contains("test_only"));
+    assert!(errors[7].contains("Table::moved_method"));
+    assert!(errors[8].contains("sisuc::check::infer::Moved"));
+    assert!(errors[9].contains("sisuc::check::infer::moved_free"));
+    assert!(errors[10].contains("Hash::hash"));
+    assert!(errors[11].contains("duplicate"));
 }
