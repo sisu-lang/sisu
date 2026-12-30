@@ -187,3 +187,5 @@ check/infer/checker.rs	<sisuc::check::Checker>::try_unify_speculative
 check/infer/unify.rs	<sisuc::check::infer::Table>::unify_speculative
 ## Only `assert` with an interpolated string reaches `AssertTextScan::at_interp_end`. The generator does not emit interpolated strings inside `assert`.
 check/prelude.rs	<sisuc::check::prelude::AssertTextScan>::at_interp_end
+## Only a call with two `mut` arguments sharing a struct-field prefix on one root reaches `Step::eq`. The generator does not emit sibling `mut` paths under one field. `plain_receiver_should_borrow_nocopy_receivers.sisu` reaches it.
+check/mut_args.rs	<sisuc::check::mut_args::Step as core::cmp::PartialEq>::eq
