@@ -811,3 +811,38 @@ fn a_generic_constructor_should_give_the_origin_of_each_field() {
         ),
     ]);
 }
+
+#[test]
+fn a_closed_enum_alias_labeled_variant_should_give_field_origin() {
+    origin_rows(&[
+        (
+            "labeled closed enum alias in generic fn",
+            "type Age = i64\nenum Wrap<T> {\n    Named(x: T, a: Age)\n}\ntype MW<T> = Wrap<T>\nfn f<U>(x: U) {\n    let _w = MW<U>.Named(x: x, a: \"bad\")\n}\nfn main() {}\n",
+            (7, 35),
+            Explained::Label(3, 20),
+        ),
+        (
+            "concrete closed enum alias, unchanged",
+            "type Age = i64\nenum Wrap<T> {\n    Named(x: T, a: Age)\n}\ntype IntWrap = Wrap<i64>\nfn main() {\n    let _w = IntWrap.Named(x: 1, a: \"bad\")\n}\n",
+            (7, 37),
+            Explained::Label(3, 20),
+        ),
+    ]);
+    // Equal-length alias and enum names align spans to verify the `Age` alias display name.
+    assert_eq!(
+        parity::parity_found(
+            "type Age = i64\nenum En<T> {\n    Named(x: T, a: Age)\n}\ntype Al<T> = En<T>\nfn f<U>(x: U) {\n    let _w = Al<U>.Named(x: x, a: \"bad\")\n}\nfn main() {}\n"
+        ),
+        parity::parity_found(
+            "type Age = i64\nenum En<T> {\n    Named(x: T, a: Age)\n}\ntype Al<T> = En<T>\nfn f<U>(x: U) {\n    let _w = En<U>.Named(x: x, a: \"bad\")\n}\nfn main() {}\n"
+        ),
+    );
+    assert_eq!(
+        parity::parity_found(
+            "type Age = i64\nenum En<T> {\n    Named(x: T, a: Age)\n}\ntype In = En<i64>\nfn main() {\n    let _w = In.Named(x: 1, a: \"bad\")\n}\n"
+        ),
+        parity::parity_found(
+            "type Age = i64\nenum En<T> {\n    Named(x: T, a: Age)\n}\ntype In = En<i64>\nfn main() {\n    let _w = En.Named(x: 1, a: \"bad\")\n}\n"
+        ),
+    );
+}

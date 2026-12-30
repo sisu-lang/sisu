@@ -1,0 +1,73 @@
+// GIVEN generic functions that build enum variants through closed type aliases
+// WHEN instantiated with `i64` and `string` and run
+// THEN each matched variant prints its expected value
+
+interface Has {
+    type Item: Display
+}
+
+struct Boxed<T: Display>: Has {
+    type Item = T
+    v: T
+}
+
+enum Wrap<T> {
+    One(T)
+    Empty
+    Named(v: T)
+}
+
+enum Pair<A, B> {
+    Both(A, B)
+}
+
+type MW<T> = Wrap<T>
+type MP<A, B> = Pair<A, B>
+type MA<T> = Wrap<T.Item>
+
+fn build_one<U>(x: U) -> Wrap<U> {
+    MW<U>.One(x)
+}
+
+fn build_empty<U>() -> Wrap<U> {
+    MW<U>.Empty
+}
+
+fn build_named<U>(x: U) -> Wrap<U> {
+    MW<U>.Named(v: x)
+}
+
+fn build_pair<U, V>(x: U, y: V) -> Pair<U, V> {
+    MP<U, V>.Both(x, y)
+}
+
+fn build_assoc<U: Has>(_b: U, x: U.Item) -> Wrap<U.Item> {
+    MA<U>.One(x)
+}
+
+fn unwrap_wrap<U: Display>(w: Wrap<U>) -> string {
+    match w {
+        One(v) => v.to_string()
+        Empty => "empty"
+        Named(v) => v.to_string()
+    }
+}
+
+fn main() {
+    print(unwrap_wrap(build_one(42))) // 42
+    print(unwrap_wrap(build_empty<i64>())) // empty
+    print(unwrap_wrap(build_named(7))) // 7
+    print(unwrap_wrap(build_one("hi"))) // hi
+    print(unwrap_wrap(build_empty<string>())) // empty
+    print(unwrap_wrap(build_named("ok"))) // ok
+
+    match build_pair(9, "pair") {
+        Both(a, b) => {
+            print(a) // 9
+            print(b) // pair
+        }
+    }
+
+    print(unwrap_wrap(build_assoc(Boxed(v: 11), 11))) // 11
+    print(unwrap_wrap(build_assoc(Boxed(v: "item"), "item"))) // item
+}
