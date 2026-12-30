@@ -1,3 +1,6 @@
+// GIVEN a conditional conformance `Box<I>: Summable` requiring `I: Iterator<Item = i64>`
+// WHEN `generic_caller<I: Iterator>` calls `run(b)`
+// THEN E0154 names `I: Iterator<Item = i64>` in both the label and the `add a bound` help
 interface Summable { fn total(self) -> i64 }
 struct Box<T> { v: T }
 extend<I: Iterator<Item = i64>> Box<I>: Summable { fn total(self) -> i64 { 42 } }

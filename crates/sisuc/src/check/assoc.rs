@@ -497,7 +497,15 @@ impl Checker<'_> {
             [(interface, args, k)] => {
                 let k = u32::try_from(k).expect("an interface should have fewer than 2^32 types");
                 let assoc = Type::intern(TypeKind::Assoc(base_ty, interface, args, k));
-                if self.pass1b.is_none() {
+                if self.pass1b.is_none()
+                    && (base_ty.has_assoc()
+                        || self
+                            .body
+                            .types
+                            .bounds
+                            .iter()
+                            .any(|b| b.list.iter().any(|x| x.bindings.is_some())))
+                {
                     Some(reduce_assoc_with(
                         &self.interfaces,
                         &self.body.types.bounds,
@@ -635,25 +643,33 @@ impl Checker<'_> {
             // The declaration's bounds are over the interface's parameters, `Self` first.
             let mut with = vec![base];
             with.extend_from_slice(args.get());
+            let is_identity = is_identity_subst(&with, &self.interfaces[interface.0].type_params);
             let bounds: Vec<Bound> = (self.interfaces[interface.0].assoc[k as usize]
                 .bounds
                 .list
                 .iter())
-            .map(|b| Bound {
-                interface: b.interface,
-                args: b.args.subst(&with),
-                bindings: b.bindings.as_ref().map(|list| {
-                    list.iter()
-                        .map(|eq| super::interface::BoundBinding {
-                            declarer: eq.declarer,
-                            iargs: eq.iargs.subst(&with),
-                            k: eq.k,
-                            ty: eq.ty.subst(&with),
-                            at: eq.at,
-                        })
-                        .collect()
-                }),
-                at: b.at,
+            .map(|b| {
+                if is_identity {
+                    return b.clone();
+                }
+                Bound {
+                    interface: b.interface,
+                    args: self.subst_args(b.args, &with),
+                    bindings: b.bindings.as_ref().map(|list| {
+                        list.iter()
+                            .map(|eq| super::interface::BoundBinding {
+                                declarer: eq.declarer,
+                                iargs: self.subst_args(eq.iargs, &with),
+                                k: eq.k,
+                                ty: self
+                                    .subst(eq.ty, &with)
+                                    .unwrap_or_else(|| eq.ty.subst(&with)),
+                                at: eq.at,
+                            })
+                            .collect()
+                    }),
+                    at: b.at,
+                }
             })
             .collect();
             let mut out = Vec::new();
@@ -692,6 +708,16 @@ impl Checker<'_> {
 }
 
 pub(super) const REDUCE_CHAIN_LIMIT: usize = 512;
+
+fn is_identity_subst(with: &[Type], type_params: &[Symbol]) -> bool {
+    with.iter().enumerate().all(|(i, &t)| {
+        if let TypeKind::Param(name, p) = t.kind() {
+            p as usize == i && type_params.get(i).copied() == Some(name)
+        } else {
+            false
+        }
+    })
+}
 
 #[cfg(test)]
 thread_local! {
@@ -737,7 +763,7 @@ pub(super) fn reduce_assoc_budgeted(
     }
 }
 
-struct AssocReducer<'a, 'b> {
+pub(super) struct AssocReducer<'a, 'b> {
     interfaces: &'a [super::interface::InterfaceInfo],
     scope_bounds: &'a [super::interface::Bounds],
     active: rustc_hash::FxHashSet<Type>,
@@ -745,6 +771,27 @@ struct AssocReducer<'a, 'b> {
     chain_depth: usize,
     exhausted: bool,
     budget: Option<&'b mut usize>,
+}
+
+impl<'a> AssocReducer<'a, '_> {
+    pub(super) fn new(
+        interfaces: &'a [super::interface::InterfaceInfo],
+        scope_bounds: &'a [super::interface::Bounds],
+    ) -> Self {
+        AssocReducer {
+            interfaces,
+            scope_bounds,
+            active: rustc_hash::FxHashSet::default(),
+            memo: FxHashMap::default(),
+            chain_depth: 0,
+            exhausted: false,
+            budget: None,
+        }
+    }
+
+    pub(super) fn reduce(&mut self, ty: Type) -> Type {
+        self.step(ty).0
+    }
 }
 
 impl AssocReducer<'_, '_> {
@@ -803,7 +850,7 @@ impl AssocReducer<'_, '_> {
         (result, tainted)
     }
 
-    fn reduce_args(&mut self, args: TypeArgs) -> (TypeArgs, bool) {
+    pub(super) fn reduce_args(&mut self, args: TypeArgs) -> (TypeArgs, bool) {
         if !args.has_assoc() {
             return (args, false);
         }
@@ -847,17 +894,17 @@ impl AssocReducer<'_, '_> {
                 };
                 (&bounds.list, None)
             } else if let TypeKind::Assoc(owner, owner_iface, owner_args, owner_k) = base.kind() {
-                let Some(assoc) = self
-                    .interfaces
-                    .get(owner_iface.0)
-                    .and_then(|i| i.assoc.get(owner_k as usize))
-                else {
+                let Some(iface_info) = self.interfaces.get(owner_iface.0) else {
+                    return (None, false);
+                };
+                let Some(assoc) = iface_info.assoc.get(owner_k as usize) else {
                     return (None, false);
                 };
                 let mut with = Vec::with_capacity(1 + owner_args.get().len());
                 with.push(owner);
                 with.extend_from_slice(owner_args.get());
-                (&assoc.bounds.list, Some(with))
+                let is_identity = is_identity_subst(&with, &iface_info.type_params);
+                (&assoc.bounds.list, (!is_identity).then_some(with))
             } else {
                 return (None, false);
             };

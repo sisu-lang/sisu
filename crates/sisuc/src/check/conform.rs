@@ -734,76 +734,86 @@ impl Checker<'_> {
     fn meet_requirements(&mut self, p: &Pending, others: &[Source]) {
         let info = &self.interfaces[p.interface.interface.0];
         let (ty, interface) = (self.type_name(p.target), info.name.name.to_string());
+        let (params, bounds) = self.source_params(p.source);
         let mut base = vec![p.target];
         base.extend_from_slice(p.interface.args.get());
         let mut methods = Vec::new();
         let mut missing = Vec::new();
         let mut reports = Vec::new();
-        for requirement in &info.requirements {
-            let name = requirement.name.name;
-            let found = self.written_method(p.source, name);
-            record_requirement_method(
-                &mut self.named_for_requirement,
-                &mut self.plain_self_requirement,
-                found,
-                requirement.self_mut.is_none(),
-            );
-            let elsewhere = others
-                .iter()
-                .any(|&o| self.written_method(o, name).is_some());
-            match found {
-                None if elsewhere => {}
-                None => missing.push(self.required_text(p.source, &p.interface, requirement)),
-                // Its own error is reported.
-                Some(Declared::Poisoned(_)) => {}
-                Some(Declared::Known(f)) if self.meets(requirement, f, &base) => methods.push(f),
-                Some(Declared::Known(_)) if elsewhere => {}
-                Some(Declared::Known(f)) => {
-                    let sig = &self.signatures[f.0];
-                    // The first parameter whose `mut` the requirement does not share: its own
-                    // note on the requirement. With another count the parameters do not
-                    // correspond, so there is no note.
-                    let differs = (requirement.modes.len() == sig.modes.len())
-                        .then(|| {
-                            (requirement.modes.iter().zip(&sig.modes))
-                                .position(|(want, found)| want != found)
-                        })
-                        .flatten()
-                        .map(|i| {
-                            (
-                                requirement.param_names[i].clone(),
-                                requirement.modes[i],
-                                sig.modes[i],
-                            )
+        let requirements = info.requirements.clone();
+        self.with_body(Body::default(), |checker| {
+            checker.body.types.set_type_scope(&params, bounds);
+            for requirement in &requirements {
+                let name = requirement.name.name;
+                let found = checker.written_method(p.source, name);
+                record_requirement_method(
+                    &mut checker.named_for_requirement,
+                    &mut checker.plain_self_requirement,
+                    found,
+                    requirement.self_mut.is_none(),
+                );
+                let elsewhere = others
+                    .iter()
+                    .any(|&o| checker.written_method(o, name).is_some());
+                match found {
+                    None if elsewhere => {}
+                    None => {
+                        missing.push(checker.required_text(p.source, &p.interface, requirement));
+                    }
+                    // Its own error is reported.
+                    Some(Declared::Poisoned(_)) => {}
+                    Some(Declared::Known(f)) if checker.meets(requirement, f, &base) => {
+                        methods.push(f);
+                    }
+                    Some(Declared::Known(_)) if elsewhere => {}
+                    Some(Declared::Known(f)) => {
+                        let sig = &checker.signatures[f.0];
+                        // The first parameter whose `mut` the requirement does not share: its own
+                        // note on the requirement. With another count the parameters do not
+                        // correspond, so there is no note.
+                        let differs = (requirement.modes.len() == sig.modes.len())
+                            .then(|| {
+                                (requirement.modes.iter().zip(&sig.modes))
+                                    .position(|(want, found)| want != found)
+                            })
+                            .flatten()
+                            .map(|i| {
+                                (
+                                    requirement.param_names[i].clone(),
+                                    requirement.modes[i],
+                                    sig.modes[i],
+                                )
+                            });
+                        reports.push(DiagnosticKind::ConformanceBody {
+                            ty: ty.clone(),
+                            interface: interface.clone(),
+                            at: sig.span,
+                            form: ConformanceForm::Wrong {
+                                method: name.to_string(),
+                                found: checker.source_text(sig.header).trim_end().to_string(),
+                                want: checker.required_text(p.source, &p.interface, requirement),
+                                mut_self: sig.self_mode.is_mut() && requirement.self_mut.is_none(),
+                                self_move: sig.self_mode.is_move(),
+                                mut_differs: differs.map(|(param, want, found)| {
+                                    let kind = |m| match m {
+                                        ast::ParamMode::Plain => ParamKind::Plain,
+                                        ast::ParamMode::Mut => ParamKind::Mut,
+                                        ast::ParamMode::Move => ParamKind::Move,
+                                    };
+                                    MutDiffers {
+                                        at: param.span,
+                                        name: param.name.to_string(),
+                                        want: kind(want),
+                                        found: kind(found),
+                                    }
+                                }),
+                            },
                         });
-                    reports.push(DiagnosticKind::ConformanceBody {
-                        ty: ty.clone(),
-                        interface: interface.clone(),
-                        at: sig.span,
-                        form: ConformanceForm::Wrong {
-                            method: name.to_string(),
-                            found: self.source_text(sig.header).trim_end().to_string(),
-                            want: self.required_text(p.source, &p.interface, requirement),
-                            mut_self: sig.self_mode.is_mut() && requirement.self_mut.is_none(),
-                            self_move: sig.self_mode.is_move(),
-                            mut_differs: differs.map(|(param, want, found)| {
-                                let kind = |m| match m {
-                                    ast::ParamMode::Plain => ParamKind::Plain,
-                                    ast::ParamMode::Mut => ParamKind::Mut,
-                                    ast::ParamMode::Move => ParamKind::Move,
-                                };
-                                MutDiffers {
-                                    at: param.span,
-                                    name: param.name.to_string(),
-                                    want: kind(want),
-                                    found: kind(found),
-                                }
-                            }),
-                        },
-                    });
+                    }
                 }
             }
-        }
+        });
+        let info = &self.interfaces[p.interface.interface.0];
         // The choices come after the methods in the help, as the interface's types do in its text.
         for declared in &info.assoc {
             let name = declared.name.name;

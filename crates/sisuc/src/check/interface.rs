@@ -241,6 +241,7 @@ pub(super) struct AssocInfo {
 }
 
 /// A requirement's signature, over the interface's parameters (`Self` first) and then its own.
+#[derive(Clone)]
 pub(super) struct RequirementInfo {
     pub(super) name: ast::Ident,
     /// `fn` through the return type.
@@ -374,37 +375,11 @@ fn same_bindings(a: Option<&[BoundBinding]>, b: Option<&[BoundBinding]>) -> bool
         })
 }
 
-fn reduce_bound_list(
-    interfaces: &[InterfaceInfo],
-    scope_bounds: &[Bounds],
-    list: &mut [Bound],
-) -> bool {
+fn reduce_bound_list(reducer: &mut super::assoc::AssocReducer<'_, '_>, list: &mut [Bound]) -> bool {
     let mut changed = false;
-    let reduce_args = |args: TypeArgs| -> (TypeArgs, bool) {
-        if !args.has_assoc() {
-            return (args, false);
-        }
-        let slice = args.get();
-        let mut out: Option<Vec<Type>> = None;
-        for (idx, &arg) in slice.iter().enumerate() {
-            let next = super::assoc::reduce_assoc_with(interfaces, scope_bounds, arg);
-            if let Some(v) = &mut out {
-                v.push(next);
-            } else if next != arg {
-                let mut v = Vec::with_capacity(slice.len());
-                v.extend_from_slice(&slice[..idx]);
-                v.push(next);
-                out = Some(v);
-            }
-        }
-        match out {
-            Some(v) => (TypeArgs::intern(&v), true),
-            None => (args, false),
-        }
-    };
     for bound in list {
-        let (next_args, args_changed) = reduce_args(bound.args);
-        if args_changed {
+        let (next_args, _) = reducer.reduce_args(bound.args);
+        if next_args != bound.args {
             bound.args = next_args;
             changed = true;
         }
@@ -413,9 +388,9 @@ fn reduce_bound_list(
             let updated: Vec<BoundBinding> = bindings
                 .iter()
                 .map(|eq| {
-                    let (iargs, ia_changed) = reduce_args(eq.iargs);
-                    let ty = super::assoc::reduce_assoc_with(interfaces, scope_bounds, eq.ty);
-                    b_changed |= ia_changed || ty != eq.ty;
+                    let (iargs, _) = reducer.reduce_args(eq.iargs);
+                    let ty = reducer.reduce(eq.ty);
+                    b_changed |= iargs != eq.iargs || ty != eq.ty;
                     BoundBinding { iargs, ty, ..*eq }
                 })
                 .collect();
@@ -1889,9 +1864,10 @@ impl Checker<'_> {
     fn reduce_sibling_bounds(&self, bounds: &mut [Bounds], head_len: usize) {
         for _ in 0..super::assoc::REDUCE_CHAIN_LIMIT {
             let snapshot = bounds.to_vec();
+            let mut reducer = super::assoc::AssocReducer::new(&self.interfaces, &snapshot);
             let mut changed = false;
             for param_bounds in &mut bounds[head_len..] {
-                changed |= reduce_bound_list(&self.interfaces, &snapshot, &mut param_bounds.list);
+                changed |= reduce_bound_list(&mut reducer, &mut param_bounds.list);
             }
             if !changed {
                 break;
@@ -4068,30 +4044,37 @@ impl Checker<'_> {
             }
         }
         if param_changed || assoc_changed {
+            let assoc_len = self.interfaces[id.0].assoc.len();
             for _ in 0..super::assoc::REDUCE_CHAIN_LIMIT {
-                let mut changed = false;
                 let scope_bounds = self.interfaces[id.0].bounds.clone();
                 let mut bounds = scope_bounds.clone();
+                let mut assoc_lists: Vec<Vec<Bound>> = (0..assoc_len)
+                    .map(|k| self.interfaces[id.0].assoc[k].bounds.list.clone())
+                    .collect();
                 let mut head_changed = false;
-                for param_bounds in &mut bounds[1..] {
-                    head_changed |=
-                        reduce_bound_list(&self.interfaces, &scope_bounds, &mut param_bounds.list);
+                let mut changed_assoc = Vec::new();
+                {
+                    let mut reducer =
+                        super::assoc::AssocReducer::new(&self.interfaces, &scope_bounds);
+                    for param_bounds in &mut bounds[1..] {
+                        head_changed |= reduce_bound_list(&mut reducer, &mut param_bounds.list);
+                    }
+                    for (k, list) in assoc_lists.iter_mut().enumerate() {
+                        if reduce_bound_list(&mut reducer, list) {
+                            changed_assoc.push(k);
+                        }
+                    }
+                }
+                if !head_changed && changed_assoc.is_empty() {
+                    break;
                 }
                 if head_changed {
                     self.interfaces[id.0].bounds = bounds;
                     param_changed = true;
-                    changed = true;
                 }
-                let assoc_len = self.interfaces[id.0].assoc.len();
-                for k in 0..assoc_len {
-                    let mut list = self.interfaces[id.0].assoc[k].bounds.list.clone();
-                    if reduce_bound_list(&self.interfaces, &scope_bounds, &mut list) {
-                        self.interfaces[id.0].assoc[k].bounds.list = list;
-                        changed = true;
-                    }
-                }
-                if !changed {
-                    break;
+                for k in changed_assoc {
+                    self.interfaces[id.0].assoc[k].bounds.list =
+                        std::mem::take(&mut assoc_lists[k]);
                 }
             }
         }

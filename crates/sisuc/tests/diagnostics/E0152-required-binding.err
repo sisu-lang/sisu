@@ -1,7 +1,7 @@
 error[E0152]: `Impl` does not meet `B`
- --> E0152-required-binding.sisu:2:14
+ --> E0152-required-binding.sisu:5:14
   |
-2 | struct Impl: B<i64> {}
+5 | struct Impl: B<i64> {}
   |              ^^^^^^
   |
   = help: fn first<I: Iterator<Item = i64>>(self, mut it: I) -> i64?
