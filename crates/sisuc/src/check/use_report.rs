@@ -816,7 +816,7 @@ mod tests {
             // Speculative snapshot appends a third type, then rolls back cleanly.
             let snap = c.table.snapshot();
             let dmark = c.diagnostics.mark();
-            let smark = c.table_state.save();
+            let smark = c.table_state.take_for_speculation();
             assert!(
                 c.record_or_append_conflict(root, Span::new(3, 4), Type::BOOL)
                     .is_some()
@@ -869,7 +869,7 @@ mod tests {
 
             let snap = c.table.snapshot();
             let dmark = c.diagnostics.mark();
-            let smark = c.table_state.save();
+            let smark = c.table_state.take_for_speculation();
             let spec_decl = Span::new(3, 4);
             c.table_state.local_lets.insert(
                 spec_decl,
@@ -932,7 +932,7 @@ mod tests {
         checker.record_dropped_held(Span::new(10, 20));
         checker.record_dropped_held(Span::new(30, 40));
 
-        let smark = checker.table_state.save();
+        let smark = checker.table_state.take_for_speculation();
         assert!(!checker.is_dropped_held(Span::new(10, 20)));
         checker.record_dropped_held(Span::new(50, 60));
         assert!(checker.is_dropped_held(Span::new(52, 58)));

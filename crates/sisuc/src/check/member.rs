@@ -951,22 +951,22 @@ impl Checker<'_> {
         let checked = Err(Poisoned::typed(inner, held));
         // The call reports its own mistakes, and its type waits for the fix. Clear `open_let_span`
         // because this call's value is discarded and will not bind an open local.
-        let outer_open = self.table_state.open_let_span.take();
         let dot = Dot::Payload {
             failed: value.is_err(),
         };
         let mut safe_method = SafeMethod::Pending;
-        drop(self.method_call(
-            span,
-            dot,
-            checked,
-            receiver,
-            site,
-            args,
-            None,
-            &mut safe_method,
-        ));
-        self.table_state.open_let_span = outer_open;
+        self.with_open_let(None, |c| {
+            drop(c.method_call(
+                span,
+                dot,
+                checked,
+                receiver,
+                site,
+                args,
+                None,
+                &mut safe_method,
+            ));
+        });
         let name = site.name;
         if self.body.memos.failed_lookups.contains(&name.span) {
             return Err(Poisoned::untyped(held));
