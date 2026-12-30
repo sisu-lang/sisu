@@ -74,13 +74,22 @@ pub(super) fn compute_key(input: &CacheKeyInput<'_>) -> String {
     hash_stamp(&mut hasher, input.compiler);
     hash_stamp(&mut hasher, input.runtime);
 
-    let level = match input.backend.level {
+    let Backend {
+        level,
+        rc_checks,
+        linker,
+        allocator,
+        sanitize,
+        units,
+        takes,
+    } = input.backend;
+    let level = match level {
         OptLevel::O0 => 0u8,
         OptLevel::O2 => 1,
         OptLevel::O3 => 2,
     };
-    hasher.update([level, u8::from(input.backend.rc_checks)]);
-    match input.backend.linker.as_deref() {
+    hasher.update([level, u8::from(*rc_checks)]);
+    match linker.as_deref() {
         None => hasher.update([0u8]),
         Some(linker) => {
             hasher.update([1u8]);
@@ -88,29 +97,29 @@ pub(super) fn compute_key(input: &CacheKeyInput<'_>) -> String {
         }
     }
     // Sanitizers always link the system allocator, so hash the effective allocator.
-    let effective_allocator = if input.backend.sanitize.is_some() {
+    let effective_allocator = if sanitize.is_some() {
         Allocator::System
     } else {
-        input.backend.allocator.unwrap_or_default()
+        allocator.unwrap_or_default()
     };
     let allocator = match effective_allocator {
         Allocator::Mimalloc => 0u8,
         Allocator::System => 1,
     };
-    let sanitize = match input.backend.sanitize {
+    let sanitize = match sanitize {
         None => 0u8,
         Some(Sanitizer::Address) => 1,
     };
     hasher.update([allocator, sanitize]);
-    match input.backend.units {
+    match units {
         None => hasher.update([0u8]),
         Some(units) => {
             hasher.update([1u8]);
-            let units = u64::try_from(units).expect("codegen unit count should fit in u64");
+            let units = u64::try_from(*units).expect("codegen unit count should fit in u64");
             hasher.update(units.to_le_bytes());
         }
     }
-    let takes = match input.backend.takes {
+    let takes = match takes {
         Takes::On => 0u8,
         Takes::Off => 1,
     };
@@ -154,8 +163,7 @@ pub(super) fn resolve_dir(
     if let Some(dir) = sisu_cache_dir.filter(|dir| !dir.is_empty()) {
         return Some(PathBuf::from(dir).join("run"));
     }
-    if let Some(dir) = xdg_cache_home.filter(|dir| !dir.is_empty() && Path::new(dir).is_absolute())
-    {
+    if let Some(dir) = xdg_cache_home.filter(|dir| Path::new(dir).is_absolute()) {
         return Some(PathBuf::from(dir).join("sisu").join("run"));
     }
     let home = home.filter(|dir| !dir.is_empty())?;
@@ -661,6 +669,25 @@ mod tests {
             sanitize: Some(Sanitizer::Address),
             ..baseline_backend()
         };
+        let asan_system = Backend {
+            allocator: Some(Allocator::System),
+            sanitize: Some(Sanitizer::Address),
+            ..baseline_backend()
+        };
+        let mimalloc = Backend {
+            allocator: Some(Allocator::Mimalloc),
+            ..baseline_backend()
+        };
+        assert_eq!(
+            compute_key(&baseline_key_input(&base_backend)),
+            compute_key(&baseline_key_input(&mimalloc)),
+            "default allocator should match explicit mimalloc"
+        );
+        assert_eq!(
+            compute_key(&baseline_key_input(&asan)),
+            compute_key(&baseline_key_input(&asan_system)),
+            "sanitize should normalize default allocator to system"
+        );
         let units = Backend {
             units: Some(2),
             ..baseline_backend()
