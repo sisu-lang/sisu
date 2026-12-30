@@ -1021,6 +1021,8 @@ mod tests {
 
     #[test]
     fn parse_max_size_should_handle_suffixes_zero_unlimited_and_invalid() {
+        use std::os::unix::ffi::OsStrExt;
+
         let rows = [
             (None, SizeLimit::Bytes(DEFAULT_MAX_BYTES), None),
             (Some(""), SizeLimit::Bytes(DEFAULT_MAX_BYTES), None),
@@ -1028,21 +1030,31 @@ mod tests {
             (Some("0"), SizeLimit::Bytes(0), None),
             (Some("0M"), SizeLimit::Bytes(0), None),
             (Some("1048576"), SizeLimit::Bytes(1_048_576), None),
+            (Some("10b"), SizeLimit::Bytes(10), None),
+            (Some("1KiB"), SizeLimit::Bytes(1024), None),
             (Some("512K"), SizeLimit::Bytes(524_288), None),
             (Some("64MiB"), SizeLimit::Bytes(67_108_864), None),
             (Some(" 64 MiB "), SizeLimit::Bytes(67_108_864), None),
             (Some("2g"), SizeLimit::Bytes(2_147_483_648), None),
+            (Some("1GiB"), SizeLimit::Bytes(1_073_741_824), None),
+            (Some("1t"), SizeLimit::Bytes(1_099_511_627_776), None),
             (Some("1TiB"), SizeLimit::Bytes(1_099_511_627_776), None),
             (Some("500KB"), SizeLimit::Bytes(500_000), None),
             (Some("100MB"), SizeLimit::Bytes(100_000_000), None),
             (Some("2GB"), SizeLimit::Bytes(2_000_000_000), None),
             (Some("1TB"), SizeLimit::Bytes(1_000_000_000_000), None),
+            (Some("2tb"), SizeLimit::Bytes(2_000_000_000_000), None),
             (Some("unlimited"), SizeLimit::Unlimited, None),
             (Some("UNLIMITED"), SizeLimit::Unlimited, None),
             (
                 Some("bogus"),
                 SizeLimit::Bytes(DEFAULT_MAX_BYTES),
                 Some("bogus"),
+            ),
+            (
+                Some("10XB"),
+                SizeLimit::Bytes(DEFAULT_MAX_BYTES),
+                Some("10XB"),
             ),
             (
                 Some("-5M"),
@@ -1063,6 +1075,69 @@ mod tests {
                 "raw = {raw:?}"
             );
         }
+
+        let non_utf8 = OsStr::from_bytes(b"\xff");
+        assert_eq!(
+            parse_max_size(Some(non_utf8)),
+            (
+                SizeLimit::Bytes(DEFAULT_MAX_BYTES),
+                Some(non_utf8.to_string_lossy().into_owned()),
+            )
+        );
+    }
+
+    #[test]
+    fn is_stale_tmp_name_should_match_only_pid_and_nanos() {
+        assert!(is_stale_tmp_name(".tmp-sisu-12-34"));
+        for bad in [
+            ".tmp-other-1-1",
+            ".tmp-sisu-123",
+            ".tmp-sisu--1",
+            ".tmp-sisu-1-",
+            ".tmp-sisu-a-1",
+            ".tmp-sisu-1-a",
+        ] {
+            assert!(!is_stale_tmp_name(bad), "name = {bad:?}");
+        }
+    }
+
+    #[test]
+    fn evict_and_sweep_should_break_mtime_ties_by_name_and_report_read_dir_error() {
+        let root = std::env::temp_dir().join(format!("sisu-cache-tie-{}", std::process::id()));
+        drop(fs::remove_dir_all(&root));
+        fs::create_dir_all(&root).expect("creates test dir");
+
+        let fixed = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let key_a = "a".repeat(64);
+        let key_b = "b".repeat(64);
+        let key_c = "c".repeat(64);
+        for key in [&key_a, &key_b, &key_c] {
+            let path = root.join(key);
+            fs::write(&path, b"0123456789").expect("writes entry");
+            let file = fs::File::open(&path).expect("opens entry");
+            file.set_modified(fixed).expect("sets identical mtime");
+        }
+
+        let report = evict_and_sweep(&root, SizeLimit::Bytes(20), &key_c, fixed, STALE_TMP_AGE)
+            .expect("eviction succeeds");
+        let a_exists = root.join(&key_a).exists();
+        let b_exists = root.join(&key_b).exists();
+        let c_exists = root.join(&key_c).exists();
+        fs::remove_dir_all(&root).expect("removes test dir");
+
+        assert_eq!(
+            report,
+            EvictionReport {
+                evicted_count: 1,
+                evicted_bytes: 10,
+            }
+        );
+        assert!(!a_exists, "lexically smaller tied entry should be evicted");
+        assert!(b_exists, "lexically larger tied entry should remain");
+        assert!(c_exists, "keep_name entry should remain");
+
+        let missing = root.join("missing");
+        assert!(evict_and_sweep(&missing, SizeLimit::Unlimited, "", fixed, STALE_TMP_AGE).is_err());
     }
 
     #[test]

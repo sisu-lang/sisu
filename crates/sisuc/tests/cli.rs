@@ -5391,6 +5391,21 @@ fn run_verbose_should_log_each_cache_decision() {
             .contains("sisu: cache: skipped (build has warnings)")
     );
 
+    let file_root = scratch_path::empty_dir("run_verbose_file_root");
+    let file_cache = file_root.join("not-a-dir");
+    fs::write(&file_cache, b"keep").expect("writes file");
+    let lookup_fallback = sisu_run_cached(&file_cache, &tmp)
+        .args(["-v", "-e", code])
+        .output()
+        .expect("sisu starts");
+    let lookup_err = String::from_utf8_lossy(&lookup_fallback.stderr);
+    assert_eq!(lookup_fallback.status.code(), Some(0), "{lookup_err}");
+    assert_eq!(String::from_utf8_lossy(&lookup_fallback.stdout), "5\n");
+    assert!(
+        lookup_err.contains("sisu: cache: fallback (cannot access cache directory "),
+        "{lookup_err}"
+    );
+
     let ro_cache = scratch_path::empty_dir("run_verbose_ro_cache");
     if make_unwritable(&ro_cache) {
         let fallback = sisu_run_cached(&ro_cache, &tmp)
@@ -5484,6 +5499,62 @@ fn run_cache_should_fall_back_and_clean_when_install_fails() {
     assert!(
         stderr.contains("sisu: cache: fallback (cannot install cached executable:"),
         "{stderr}"
+    );
+    assert_no_staging_dirs(&cache);
+    assert_empty(&tmp);
+    fs::remove_dir(&target).expect("removes blocking directory");
+
+    let quiet = sisu_run_cached(&cache, &tmp)
+        .env("PATH", &path)
+        .env("FAKE_BLOCK_PATH", &target)
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    let quiet_err = String::from_utf8_lossy(&quiet.stderr);
+    assert_eq!(quiet.status.code(), Some(0), "{quiet_err}");
+    assert_eq!(String::from_utf8_lossy(&quiet.stdout), "staged-ok\n");
+    assert_eq!(quiet_err, "");
+    assert_no_staging_dirs(&cache);
+    assert_empty(&tmp);
+    fs::remove_dir(&target).expect("removes blocking directory");
+
+    let state_dir = scratch_path::empty_dir("run_cache_install_spawn_fail_state");
+    let state = state_dir.join("called");
+    let spawn_fail_cc = custom_cc(
+        "run_cache_install_spawn_fail_cc",
+        "if [ \"$1\" = \"--version\" ]; then exec \"$REAL_CC\" \"$@\"; fi\n\
+         out=''\n\
+         prev=''\n\
+         for arg in \"$@\"; do\n\
+           if [ \"$prev\" = \"-o\" ]; then out=$arg; fi\n\
+           prev=$arg\n\
+         done\n\
+         if [ ! -f \"$FAKE_STATE\" ]; then\n\
+           : > \"$FAKE_STATE\"\n\
+           mkdir -p \"$FAKE_BLOCK_PATH\"\n\
+           printf '#!/nonexistent/sisu-missing-interp\\n' > \"$out\"\n\
+           chmod 700 \"$out\"\n\
+           exit 0\n\
+         fi\n\
+         exec \"$REAL_CC\" \"$@\"",
+    );
+    let both = sisu_run_cached(&cache, &tmp)
+        .env("PATH", &spawn_fail_cc)
+        .env("FAKE_BLOCK_PATH", &target)
+        .env("FAKE_STATE", &state)
+        .args(["-v", "-e", code])
+        .output()
+        .expect("sisu starts");
+    let both_err = String::from_utf8_lossy(&both.stderr);
+    assert_eq!(both.status.code(), Some(0), "{both_err}");
+    assert_eq!(String::from_utf8_lossy(&both.stdout), "staged-ok\n");
+    assert!(
+        both_err.contains("sisu: cache: fallback (cannot install cached executable:"),
+        "{both_err}"
+    );
+    assert!(
+        both_err.contains("sisu: cache: fallback (cannot run "),
+        "{both_err}"
     );
     assert_no_staging_dirs(&cache);
     assert_empty(&tmp);
@@ -5773,8 +5844,8 @@ fn run_should_fall_back_silently_for_untrusted_cache_entry() {
 }
 
 /// GIVEN a mode `0o700` cache entry whose bytes fail to execute on `spawn`
-/// WHEN `sisu run` runs in text mode and in `--format json` mode
-/// THEN it falls back to `TMPDIR`, exits 0, prints stdout, and emits one JSON summary
+/// WHEN `sisu run` runs in text mode, `-v` mode, and `--format json` mode
+/// THEN it falls back to `TMPDIR`, exits 0, logs the fallback with `-v`, and emits one JSON summary
 #[test]
 fn run_should_fall_back_on_any_cached_spawn_error() {
     use std::os::unix::fs::PermissionsExt;
@@ -5828,6 +5899,29 @@ fn run_should_fall_back_on_any_cached_spawn_error() {
         );
         assert_eq!(text_err, "", "{label} text");
         assert_empty(&tmp);
+
+        if *label == "enoent" {
+            let verbose = sisu_run_cached(&cache, &tmp)
+                .args(["-v", "-e", code])
+                .output()
+                .expect("sisu starts");
+            let verbose_err = String::from_utf8_lossy(&verbose.stderr);
+            assert_eq!(
+                verbose.status.code(),
+                Some(0),
+                "{label} verbose: {verbose_err}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&verbose.stdout),
+                "spawn-ok\n",
+                "{label}"
+            );
+            assert!(
+                verbose_err.contains("sisu: cache: fallback (cannot run "),
+                "{label} verbose: {verbose_err}"
+            );
+            assert_empty(&tmp);
+        }
 
         let json = sisu_run_cached(&cache, &tmp)
             .args(["--format", "json", "-e", code])
@@ -6036,9 +6130,9 @@ fn run_cache_should_evict_lru_entries_and_preserve_non_cache_files() {
     );
 }
 
-/// GIVEN an existing cached entry A in `SISU_CACHE_DIR`
-/// WHEN a distinct program B runs with `SISU_CACHE_MAX_SIZE=0`
-/// THEN entry A is evicted, entry B stays, and the run exits 0
+/// GIVEN existing cached entries A and B in `SISU_CACHE_DIR`
+/// WHEN a distinct program C runs with `SISU_CACHE_MAX_SIZE=0` and `-v`
+/// THEN entries A and B are evicted, entry C stays, and stderr reports `2 entries`
 #[test]
 fn run_cache_should_keep_installed_entry_when_larger_than_cap() {
     let cache = scratch_path::empty_dir("run_cache_keep_installed_cache");
@@ -6055,17 +6149,32 @@ fn run_cache_should_keep_installed_entry_when_larger_than_cap() {
         .expect("entry A stored");
 
     let second = sisu_run_cached(&cache, &tmp)
-        .env("SISU_CACHE_MAX_SIZE", "0")
         .args(["-e", "fn main() { print(\"B\") }"])
         .output()
         .expect("sisu starts");
-    let stderr = String::from_utf8_lossy(&second.stderr);
-    assert_eq!(second.status.code(), Some(0), "{stderr}");
-    assert_eq!(String::from_utf8_lossy(&second.stdout), "B\n");
+    assert_eq!(second.status.code(), Some(0));
+    let entry_b = cache_entries(&cache)
+        .into_iter()
+        .find(|entry| entry != &entry_a)
+        .expect("entry B stored");
+
+    let third = sisu_run_cached(&cache, &tmp)
+        .env("SISU_CACHE_MAX_SIZE", "0")
+        .args(["-v", "-e", "fn main() { print(\"C\") }"])
+        .output()
+        .expect("sisu starts");
+    let stderr = String::from_utf8_lossy(&third.stderr);
+    assert_eq!(third.status.code(), Some(0), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&third.stdout), "C\n");
+    assert!(
+        stderr.contains("sisu: cache: evicted 2 entries ("),
+        "{stderr}"
+    );
 
     let entries = cache_entries(&cache);
     assert_eq!(entries.len(), 1, "{entries:?}");
     assert_ne!(entries[0], entry_a, "entry A should be evicted");
+    assert_ne!(entries[0], entry_b, "entry B should be evicted");
 }
 
 /// GIVEN four parallel `sisu run` processes sharing one `SISU_CACHE_DIR`
