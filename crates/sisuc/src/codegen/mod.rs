@@ -495,6 +495,7 @@ struct Codegen<'ctx, 'src> {
     /// for a `mut` parameter. `Out` loads from them. Each slot is an `alloca` in the entry block.
     last_outs: RefCell<Vec<Option<PointerValue<'ctx>>>>,
     /// The LLVM type of each value that stays in memory, by its pointer (`by_memory`).
+    /// `define` resets it for each function. The code after the last function shares it.
     memory_values: RefCell<FxHashMap<PointerValue<'ctx>, BasicTypeEnum<'ctx>>>,
     /// The current function's flagged locals, indexed by `LocalId`: a `Move` of one leaves the
     /// zero value in its slot (every local is flagged under the RC checks, which test it).
@@ -790,7 +791,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.builder.position_at_end(self.blocks[0]);
         self.types = f.locals.iter().map(|local| local.ty).collect();
         self.last_outs.get_mut().clear();
-        self.memory_values.get_mut().clear();
+        *self.memory_values.get_mut() = FxHashMap::default();
         self.flagged = if self.rc_fault.is_some() {
             vec![true; f.locals.len()]
         } else {
