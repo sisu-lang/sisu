@@ -90,7 +90,7 @@ slow-timeout = { period = "10s", terminate-after = 3 }
 # Each `todo!` once scanned the file's line breaks, so many of them were quadratic and this test
 # hangs instead of failing.
 [[profile.default.overrides]]
-filter = 'test(many_todo_bangs_parse_in_linear_time)'
+filter = 'test(many_todo_bangs_should_parse_in_linear_time)'
 slow-timeout = { period = "10s", terminate-after = 3 }
 
 # Each `u8` parameter around a join would check it twice over, so nested joins would be
@@ -102,7 +102,7 @@ slow-timeout = { period = "10s", terminate-after = 3 }
 # A call `switch(...)` once was parsed twice, as C's `switch` and then as a call, so nested calls
 # were exponential and this test hangs instead of failing.
 [[profile.default.overrides]]
-filter = 'test(nested_switch_calls_parse_in_linear_time)'
+filter = 'test(nested_switch_calls_should_parse_in_linear_time)'
 slow-timeout = { period = "10s", terminate-after = 3 }
 
 # Each unreachable alternative once solved the arms above it again to find its covering arm, so

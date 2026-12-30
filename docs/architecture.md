@@ -82,7 +82,7 @@ and checker do not run. A literal that is not closed can eat the closers after
 it on its line, so after one, a closer also closes the brackets above its
 opener that were opened before the literal, and the run goes on.
 
-**Parser** (`parser.rs`, `ast.rs`). Turns tokens into a syntax tree, the AST.
+**Parser** (`parser.rs`, `parser/`, `ast.rs`). Turns tokens into a syntax tree, the AST.
 It reports one error per broken item, then resumes at the next item. The
 intact items go on to the checker, and a broken item keeps its name, so a use
 of it is not reported as missing, and a second item of that name is reported

@@ -117,7 +117,7 @@ puts each value of `form_matrix.txt` (a small expression) in each context (a
 place where an expression can go). Then it runs the front end and text renderer
 in-process on each of the 56,240 programs. `make test` leaves it out. CI runs it
 on Linux x86-64 in the `Test` job, and skips it on ARM64 and macOS. Run it after
-a change to the front end (`parser.rs`, `lexer/`, `check/`, `diagnostic/` or
+a change to the front end (`parser.rs`, `parser/`, `lexer/`, `check/`, `diagnostic/` or
 `front_end.rs`) or to the form matrix files (`form_matrix.rs` and
 `form_matrix.txt`). The filter check of `make test` accepts that the form matrix
 is left out, and no other test.
