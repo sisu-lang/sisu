@@ -1964,6 +1964,13 @@ struct Pair { opt: OptStr; n: i64 }
             vec![],
         ),
         (
+            "uncounted i64 match assign, unchanged",
+            format!(
+                "{opt_int}fn main() {{ let h = Handle(s: \"hello\"); print(h.s); let mut x = OptInt.Full(move h, 7); match x {{ OptInt.Full(_, n) => {{ x = OptInt.Empty; print(n) }}; OptInt.Empty => {{}} }} }}"
+            ),
+            vec![],
+        ),
+        (
             "wildcard binding return, unchanged",
             format!(
                 "{opt}fn f() -> Opt {{ let h = Handle(s: \"hello\"); print(h.s); let x = Opt.Full(move h); let Opt.Full(_) = x else {{ return Opt.Empty }}; return x }}\nfn main() {{ let _ = f() }}"
@@ -1978,9 +1985,9 @@ struct Pair { opt: OptStr; n: i64 }
             vec![],
         ),
         (
-            "copyable enum let else return, unchanged",
+            "copyable enum let else return move, unchanged",
             format!(
-                "{box_s}fn f() -> BoxS {{ let x = BoxS.Has(\"tag\"); let BoxS.Has(t) = x else {{ return BoxS.Empty }}; print(t); return x }}\nfn main() {{ let _ = f() }}"
+                "{box_s}fn f() -> BoxS {{ let x = BoxS.Has(\"tag\"); let BoxS.Has(t) = x else {{ return BoxS.Empty }}; print(t); return move x }}\nfn main() {{ let _ = f() }}"
             ),
             vec![],
         ),
@@ -1995,6 +2002,8 @@ struct Pair { opt: OptStr; n: i64 }
             vec![],
         ),
         (
+            // Checker-only control: `sisu check` accepts disjoint field writes, though `sisu run`
+            // hits a pre-existing `mir::certify` borrow-root panic on base and head.
             "disjoint struct field write, unchanged",
             format!(
                 "{pair}fn f() -> OptStr {{ let h = Handle(s: \"hello\"); print(h.s); let mut b = Pair(opt: OptStr.Full(move h, \"tag\"), n: 1); let OptStr.Full(_, t) = b.opt else {{ return OptStr.Empty }}; b.n = 2; print(b.n); print(t); OptStr.Empty }}\nfn main() {{ let _ = f() }}"
