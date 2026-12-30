@@ -2377,10 +2377,9 @@ impl Mono {
         else {
             return;
         };
-        let K::Call { func, args, .. } = &call.kind else {
+        let K::Call { func, args, .. } = &mut call.kind else {
             return;
         };
-        let func = *func;
         let receiver = match (args.first(), muts.first()) {
             (Some(arg), Some(m)) => matches!(arg.kind, K::Local(l) if l == m.temp),
             _ => false,
@@ -2417,9 +2416,7 @@ impl Mono {
             .is_move_only(|id| structs[id.0].move_only, |id| enums[id.0].move_only);
         let (ty, span) = (e.ty, e.span);
         if move_only {
-            if let K::Call { args, .. } = &mut call.kind {
-                args[0] = part.read;
-            }
+            args[0] = part.read;
             call.refresh_exits();
             let inner = if muts.is_empty() {
                 hole(call)
