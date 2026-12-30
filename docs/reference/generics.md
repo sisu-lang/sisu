@@ -553,7 +553,7 @@ fn main() {
 **Rules**
 
 - `extend Type { ... }` adds methods that are not part of an interface.
-- A program cannot extend a built-in type, such as `string` or `[T]`. [E0155](../diagnostics/E0155.md)
+- A program cannot extend a built-in type, such as `string` or `[T]`. Only the prelude can extend a prelude or language interface, such as `Iterator` or `Iterable`. [E0155](../diagnostics/E0155.md)
 - One type can conform to a generic interface, such as `Transform<T>`, several times, with different type arguments.
 - When a call can use more than one conformance, the expected type picks the one that returns it: `let f: Fahrenheit = c.transform()`. With no expected type, or when two conformances return that type, the call is an error. [E0156](../diagnostics/E0156.md)
 
@@ -598,6 +598,46 @@ fn main() {
 - `extend<T: Eq> Stack<T>: Eq` makes `Stack<T>` conform to `Eq` only when `T` does.
 - Methods with the same name on different instantiations do not overlap.
 - Two plain extensions, with no interface, that both cover an instantiation cannot define the same method. `extend<T> Stack<T>` and `extend Stack<i64>` cannot both define `total`. [E0034](../diagnostics/E0034.md)
+
+### Interface extensions
+
+`extend I { ... }` adds methods to every copyable type that conforms to the interface `I`. Inside the body, `Self` is the conforming type and associated types are in scope. Extension methods work on concrete types, through bounds and on `any I`.
+
+```sisu
+interface Greet {
+    fn name(self) -> string
+}
+
+extend Greet {
+    fn hello(self) -> string {
+        "Hello, {self.name()}"
+    }
+}
+
+struct Person: Greet {
+    label: string
+
+    fn name(self) -> string {
+        self.label
+    }
+}
+
+fn main() {
+    let p = Person(label: "Aino")
+    let g: any Greet = p
+    print(p.hello())                   // Hello, Aino
+    print(g.hello())                   // Hello, Aino
+}
+```
+
+**Rules**
+
+- On a concrete type, its own method or conformance method wins over an extension method.
+- Through a bound or `any I`, a requirement wins over an extension method.
+- Two extension methods with the same name from different interfaces are ambiguous at the call site. [E0156](../diagnostics/E0156.md)
+- An extension method cannot have the same name as a requirement of the same interface. [E0034](../diagnostics/E0034.md)
+- `Self` is copyable inside `extend I`. Calling an extension method on a move-only receiver is an error.
+- Multiple extensions of one interface can share a method name. They must match interface arguments and bind the same associated type to distinct outer types. [E0034](../diagnostics/E0034.md)
 
 ### Associated types
 
@@ -646,9 +686,62 @@ An associated type can carry a bound, such as `type Item: Display`. Generic code
 
 Use an associated type when each type has one answer, such as the item of a `Source`. Use a type parameter, as in `Transform<T>`, when one type can conform in several ways. An interface can have both.
 
+**Associated type bindings**
+
+A bound or an `extend` target can fix an associated type with `Item = Type`. A binding cannot contain a projection such as `S.Item` or `Iter.Item` ([E0197](../diagnostics/E0197.md)).
+
+```sisu
+interface Reader {
+    type Item
+    fn read(self) -> Item
+}
+
+extend Reader<Item = i64> {
+    fn doubled(self) -> i64 {
+        self.read() * 2
+    }
+}
+
+extend Reader<Item = string> {
+    fn doubled(self) -> i64 {
+        self.read().len()
+    }
+}
+
+struct Num: Reader {
+    type Item = i64
+    value: i64
+
+    fn read(self) -> i64 {
+        self.value
+    }
+}
+
+struct Text: Reader {
+    type Item = string
+    value: string
+
+    fn read(self) -> string {
+        self.value
+    }
+}
+
+fn read_twice<R: Reader<Item = i64>>(r: R) -> i64 {
+    r.read() + r.read()
+}
+
+fn main() {
+    let n = Num(value: 6)
+    let t = Text(value: "sisu")
+    print(n.doubled())                 // 12
+    print(t.doubled())                 // 4
+    print(read_twice(n))               // 12
+}
+```
+
 ### Display, Eq and Ord
 
-`Display`, `Eq`, `Ord` and `NoCopy` are interfaces of the language. A program cannot declare its own top-level `Display`, `Eq`, `Ord` or `NoCopy` ([E0026](../diagnostics/E0026.md)). `print` and interpolation use `Display`. `==` and `!=` use `Eq`. `<`, `<=`, `>` and `>=` use `Ord`. [Ownership and move-only values](ownership.md) covers `NoCopy`.
+`Display`, `Eq`, `Ord`, `NoCopy`, `Iterator` and `Iterable` are interfaces of the language. A program cannot declare its own top-level interface with one of those names ([E0026](../diagnostics/E0026.md)). `print` and interpolation use `Display`. `==` and `!=` use `Eq`. `<`, `<=`, `>` and `>=` use `Ord`. [Ownership and move-only values](ownership.md) covers `NoCopy`. [Iterators](closures.md#iterators) covers `Iterator` and `Iterable`.
 
 ```sisu
 struct Point {

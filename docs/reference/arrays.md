@@ -128,7 +128,18 @@ fn main() {
 sisu: panic at example.sisu:3:14: range end 9 is past length 5
 ```
 
-The base is evaluated first, then the start, then the end, and then the checks run. A range index on a value that is not an array or a string, such as an `i64`, is an error ([E0068](../diagnostics/E0068.md)). An optional array has no range index either ([E0062](../diagnostics/E0062.md)).
+The base is evaluated first, then the start, then the end, and then the checks run. A range index also accepts a stored `Range<i64>` value such as `let r = 1..3; xs[r]`. After an inclusive range is drained by `next()`, `xs[r]` gives `[]` without overflowing `end + 1`. An undrained reversed range such as `5..=2` panics. Writing `xs[r] = ys` is an error ([E0021](../diagnostics/E0021.md)). A range index on a value that is not an array or a string, such as an `i64`, is an error ([E0068](../diagnostics/E0068.md)). An optional array has no range index either ([E0062](../diagnostics/E0062.md)).
+
+```sisu
+fn main() {
+    let xs = [10, 20, 30, 40]
+    let r = 1..3
+    print(xs[r])                 // [20, 30]
+    let mut drained = 2..=2
+    let _ = drained.next()
+    print(xs[drained])           // []
+}
+```
 
 **Rules**
 
@@ -144,7 +155,7 @@ fn main() {
 
 ## for
 
-A [`for` loop](statements.md#for) runs its body once for each element of an array, in order.
+A [`for` loop](statements.md#for) runs its body once for each element of an array, in order. When `T` is copyable, `[T]` also conforms to `Iterable<Item = T>` and has `xs.iter()`. A `for` loop works on arrays of move-only elements too.
 
 ```sisu
 fn main() {
