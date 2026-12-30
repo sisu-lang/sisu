@@ -978,10 +978,14 @@ impl Statements {
                     // The first `=` of `type Item = ...` or `type P<T> = ...` starts the type of
                     // an associated type's choice or of an alias, as a `:` starts a type
                     // annotation. Without it, `type P<T> = Box<T>` would not end its line at `>`.
-                    let chooses = matches!(t.kind, Eq)
-                        && s.annotation.is_none()
-                        && tokens[s.start].kind == TokenKind::Type;
-                    s.annotation = chooses.then_some(0);
+                    // An `=` inside `< ... >` is an associated type binding (`Item = T`), so keep
+                    // the open annotation depth until `>` closes it.
+                    if !(matches!(t.kind, Eq) && s.annotation.is_some_and(|a| a < 0)) {
+                        let chooses = matches!(t.kind, Eq)
+                            && s.annotation.is_none()
+                            && tokens[s.start].kind == TokenKind::Type;
+                        s.annotation = chooses.then_some(0);
+                    }
                 }
                 Gt => {
                     s.annotation = s.annotation.map(|a| a + 1);

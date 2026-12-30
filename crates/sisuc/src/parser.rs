@@ -10,10 +10,10 @@ use std::ops::Range;
 use rustc_hash::FxHashMap;
 
 use crate::ast::{
-    AliasDecl, Align, Applied, Arg, Arm, AssocChoice, AssocType, AttrArg, AttrValue, Attribute,
-    BinaryOp, Block, Bound, Broken, BrokenKind, CompareOp, Const, Enum, Expr, ExprKind, Extend,
-    FieldDecl, FnParamType, ForSource, FormatSpec, Function, Ident, Interface, Item, Literal,
-    Member, MutSelf, Param, ParamMode, Part, Pattern, PatternKind, PayloadField, Program,
+    AliasDecl, Align, Applied, Arg, Arm, AssocBinding, AssocChoice, AssocType, AttrArg, AttrValue,
+    Attribute, BinaryOp, Block, Bound, Broken, BrokenKind, CompareOp, Const, Enum, Expr, ExprKind,
+    Extend, FieldDecl, FnParamType, ForSource, FormatSpec, Function, Ident, Interface, Item,
+    Literal, Member, MutSelf, Param, ParamMode, Part, Pattern, PatternKind, PayloadField, Program,
     Range as RangeExpr, Requirement, Stmt, StmtKind, Struct, TypeExpr, TypeKind, TypeParam,
     UnaryOp, Variant,
 };
@@ -1573,6 +1573,16 @@ impl<'a> Parser<'a> {
 
     /// The only place that reads a type; later milestones extend it.
     fn parse_type(&mut self) -> Result<TypeExpr, Diagnostic> {
+        self.parse_type_inner(false)
+    }
+
+    /// Parses a type in a bound or `extend` target position, allowing `Assoc = Type` bindings
+    /// inside a top-level `Name<...>` angle list.
+    fn parse_bound_type(&mut self) -> Result<TypeExpr, Diagnostic> {
+        self.parse_type_inner(true)
+    }
+
+    fn parse_type_inner(&mut self, allow_bindings: bool) -> Result<TypeExpr, Diagnostic> {
         self.descend()?;
         let start = self.peek().span;
         let mut optional = 0;
@@ -1603,7 +1613,7 @@ impl<'a> Parser<'a> {
         } else if self.at_any() {
             return self.parse_any();
         } else {
-            self.named_type()?
+            self.named_type(allow_bindings)?
         };
         // `.Name` after a name, `Self` or a type with arguments is an associated type, one level
         // deeper each. A `.` and a name are always a member here: a type is never followed by a
@@ -1726,17 +1736,24 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// A name, and its type arguments if `<` follows.
-    fn named_type(&mut self) -> Result<(TypeKind, Span), Diagnostic> {
+    /// A name, and its type arguments (or associated type bindings when `allow_bindings`) if `<`
+    /// follows.
+    fn named_type(&mut self, allow_bindings: bool) -> Result<(TypeKind, Span), Diagnostic> {
         let ident = self.ident("a type")?;
         if !self.at(&TokenKind::Lt) {
             return Ok((TypeKind::Name(ident.name), ident.span));
         }
-        let (args, angles) = self.type_args()?;
+        let (args, bindings, angles) = if allow_bindings {
+            self.type_args_or_bindings()?
+        } else {
+            let (args, angles) = self.type_args()?;
+            (args, Vec::new(), angles)
+        };
         Ok((
             TypeKind::Applied(Box::new(Applied {
                 name: ident.name,
                 args,
+                bindings,
                 angles,
             })),
             Span::new(ident.span.start(), self.consumed_end()),
@@ -1755,7 +1772,7 @@ impl<'a> Parser<'a> {
     fn parse_any(&mut self) -> Result<TypeExpr, Diagnostic> {
         let keyword = self.bump().span;
         self.descend()?;
-        let (kind, name_span) = self.named_type()?;
+        let (kind, name_span) = self.named_type(false)?;
         let interface = TypeExpr {
             kind,
             optional: 0,
@@ -1825,6 +1842,51 @@ impl<'a> Parser<'a> {
         self.close_angle()?;
         self.depth = reach;
         Ok((args, Span::new(open.start(), self.consumed_end())))
+    }
+
+    /// `<` types and trailing `Assoc = Type` bindings `>` at the next token, with an optional
+    /// trailing comma.
+    fn type_args_or_bindings(
+        &mut self,
+    ) -> Result<(Vec<TypeExpr>, Vec<AssocBinding>, Span), Diagnostic> {
+        let open = self.bump().span;
+        let base = self.depth;
+        let mut reach = base;
+        let mut args = Vec::new();
+        let mut bindings = Vec::new();
+        loop {
+            if let TokenKind::Ident(name) = self.peek().kind
+                && matches!(self.tokens[self.pos + 1].kind, TokenKind::Eq)
+            {
+                let name_span = self.bump().span;
+                self.bump();
+                let ty = self.child(base, &mut reach, Self::parse_type)?;
+                let span = name_span.to(ty.span);
+                bindings.push(AssocBinding {
+                    name: Ident {
+                        name,
+                        span: name_span,
+                    },
+                    ty,
+                    span,
+                });
+            } else if bindings.is_empty() {
+                args.push(self.child(base, &mut reach, Self::parse_type)?);
+            } else {
+                return Err(self.expected("an associated type binding (`Name = Type`)"));
+            }
+            if self.eat(&TokenKind::Comma).is_none()
+                || matches!(
+                    self.peek().kind,
+                    TokenKind::Gt | TokenKind::Ge | TokenKind::Shr | TokenKind::ShrEq
+                )
+            {
+                break;
+            }
+        }
+        self.close_angle()?;
+        self.depth = reach;
+        Ok((args, bindings, Span::new(open.start(), self.consumed_end())))
     }
 
     /// The `>` that closes a list. `>=`, `>>` and `>>=` close one list too, leaving the remainder
@@ -2101,7 +2163,7 @@ impl<'a> Parser<'a> {
         }
         loop {
             self.depth = Height::default();
-            bounds.push(self.parse_type()?);
+            bounds.push(self.parse_bound_type()?);
             if self.eat(&TokenKind::Amp).is_none() {
                 return Ok(bounds);
             }
@@ -3304,7 +3366,7 @@ impl<'a> Parser<'a> {
             open.to(self.last_span())
         };
         self.depth = Height::default();
-        let target = self.parse_type()?;
+        let target = self.parse_bound_type()?;
         let interface = match self.eat(&TokenKind::Colon) {
             Some(_) => {
                 self.depth = Height::default();

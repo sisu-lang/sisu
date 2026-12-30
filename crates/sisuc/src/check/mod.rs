@@ -78,7 +78,7 @@ use infer::{WriteBack, Written};
 use interface::{
     AppliedBound, Bounds, InterfaceInfo, PendingBound, Required, Scope, Slot, Waiting,
 };
-use names::{ConstantId, ItemId, NameMaps, Position, Resolved};
+use names::{ConstantId, ItemId, NameMaps, Position, Resolved, is_language_interface};
 use prelude::PRELUDE;
 use reports::{Diagnostics, Reported};
 pub(crate) use unused_names::is_judged;
@@ -3860,12 +3860,6 @@ pub(crate) fn built_in_type(name: &str) -> Option<Type> {
         "unit" => Some(Type::UNIT),
         _ => None,
     }
-}
-
-/// Whether `name` is one of `lang.sisu`'s interfaces, which `Checker::language_interfaces` finds
-/// by name.
-fn is_language_interface(name: &str) -> bool {
-    matches!(name, "Display" | "Eq" | "Ord" | "NoCopy")
 }
 
 /// Whether `name` is the second top-level item of its name that the program writes. `first` holds

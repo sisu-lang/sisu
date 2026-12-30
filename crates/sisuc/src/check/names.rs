@@ -10,9 +10,16 @@ use super::enums::reserved_name;
 use super::prelude::{self, PRELUDE};
 use super::reports::Reported;
 use super::use_kind::Use;
-use super::{
-    Binding, Checker, Declared, Definition, TypeScope, built_in_type, is_language_interface,
-};
+use super::{Binding, Checker, Declared, Definition, TypeScope, built_in_type};
+
+/// Whether `name` is one of `lang.sisu`'s interfaces, which `Checker::language_interfaces` finds
+/// by name.
+pub(super) fn is_language_interface(name: &str) -> bool {
+    matches!(
+        name,
+        "Display" | "Eq" | "Ord" | "NoCopy" | "Iterator" | "Iterable"
+    )
+}
 use crate::diagnostic::DiagnosticKind;
 use crate::source::Span;
 use crate::symbol::Symbol;

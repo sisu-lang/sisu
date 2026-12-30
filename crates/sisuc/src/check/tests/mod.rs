@@ -60,10 +60,11 @@ mod unit_values;
 mod unused;
 mod unused_names;
 
-/// The `PARAM_STEPS` that checking the four language interfaces takes, which every test's count
+/// The `PARAM_STEPS` that checking the six language interfaces takes, which every test's count
 /// holds. Each has only `Self`, which each of the two loops of pass 1b indexes in one step.
-/// `NoCopy` takes 2 steps because it has no method body or `Self` lookup.
-const LANG_PARAM_STEPS: usize = 12;
+/// `NoCopy` takes 2 steps because it has no method body or `Self` lookup. `Iterator` and
+/// `Iterable` add 4 steps each.
+const LANG_PARAM_STEPS: usize = 20;
 
 thread_local! {
     /// Whether this test judges unused names; `judge_unused` sets it.
