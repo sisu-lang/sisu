@@ -49,7 +49,7 @@ row in `probes.md`.
   ```
 
 - **Module order.** The entries of `BACK_EDGES` in
-  `crates/sisuc/tests/architecture.rs`. The test holds the rule, so only
+  `crates/architecture/tests/architecture.rs`. The test holds the rule, so only
   count the entries. No debt row tracks them: compare the count with the
   last audit, and read the reason of each new entry.
 - **The other rows.** For each other debt row, check that its Rust items

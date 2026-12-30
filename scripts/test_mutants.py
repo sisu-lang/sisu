@@ -849,8 +849,10 @@ class Mutants(unittest.TestCase):
     def test_the_lib_only_list_should_be_the_fuzz_layer_of_the_architecture_test(self) -> None:
         # The architecture test fails when a module of an earlier layer uses a module of the last
         # layer outside test code, so only the unit tests and the `pub use` interface reach it.
-        root = SCRIPT.parent / ".." / "crates" / "sisuc"
-        with (root / "tests" / "architecture.rs").open(encoding="utf-8") as f:
+        top = SCRIPT.parent / ".."
+        with (top / "crates" / "architecture" / "tests" / "architecture.rs").open(
+            encoding="utf-8"
+        ) as f:
             layers_match = re.search(r"const LAYERS:.*?\n\];", f.read(), re.DOTALL)
         assert layers_match is not None
         layers = layers_match.group(0)
@@ -858,9 +860,7 @@ class Mutants(unittest.TestCase):
         paths = []
         for module in last:
             flat = f"crates/sisuc/src/{module}.rs"
-            paths.append(
-                flat if (root / ".." / ".." / flat).exists() else f"crates/sisuc/src/{module}/"
-            )
+            paths.append(flat if (top / flat).exists() else f"crates/sisuc/src/{module}/")
         self.assertEqual(sorted(paths), sorted(self.lib_only_list()))
 
     def test_no_integration_test_and_no_binary_should_reach_the_lib_only_files(self) -> None:

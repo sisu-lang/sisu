@@ -267,7 +267,7 @@ class CiNeedsTestTests(unittest.TestCase):
     def test_compiler_test_read_doc_and_unknown_paths_should_run_tests(self) -> None:
         must_run = [
             "crates/sisuc/src/lib.rs",
-            "crates/sisuc/tests/architecture.rs",
+            "crates/architecture/tests/architecture.rs",
             "Cargo.toml",
             "Cargo.lock",
             "rust-toolchain.toml",

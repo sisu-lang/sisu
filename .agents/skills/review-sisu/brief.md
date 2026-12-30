@@ -101,7 +101,7 @@ languages do, not by what Sisu did before.
 
     Such a diff names the owner module or the reason for the growth. Without
     either, report a nit that proposes a debt row. A new `BACK_EDGES` entry in
-    `crates/sisuc/tests/architecture.rs` is a nit unless its reason says why
+    `crates/architecture/tests/architecture.rs` is a nit unless its reason says why
     the item cannot move.
 
 # Diagnostics

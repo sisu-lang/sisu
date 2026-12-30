@@ -14,7 +14,7 @@ workspace = true
 annotate-snippets = "0.12.16"
 clap = { version = "4.6.7", features = ["derive"] }
 # The compiler's own allocator (src/main.rs), the same version as the runtime's. No feature: cargo
-# would give it to the runtime archives too (tests/architecture.rs).
+# would give it to the runtime archives too (crates/architecture/tests/architecture.rs).
 mimalloc = "=0.1.52"
 # `faccessat`, to find a directory that cannot be written before the compile (check_access in
 # lib.rs).

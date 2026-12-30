@@ -1,0 +1,14 @@
+[package]
+name = "sisu-architecture"
+description = "Architecture and static-rule tests for the Sisu compiler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+syn = { version = "3.0.6", default-features = false, features = ["full", "parsing", "visit"] }

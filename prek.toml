@@ -69,8 +69,8 @@ pass_filenames = false
 id = "architecture"
 name = "architecture test (layers)"
 language = "system"
-entry = "cargo test -q -p sisuc --locked --test architecture"
-files = '^(crates/sisuc/(src/.*\.rs|tests/architecture\.rs)|crates/[^/]+/Cargo\.toml|Cargo\.(toml|lock)|docs/register\.md)$'
+entry = "cargo test -q -p sisu-architecture --locked --test architecture"
+files = '^(crates/sisuc/src/.*\.rs|crates/architecture/tests/architecture\.rs|crates/[^/]+/Cargo\.toml|Cargo\.(toml|lock)|docs/register\.md)$'
 pass_filenames = false
 
 [[repos.hooks]]
