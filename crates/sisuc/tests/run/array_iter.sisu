@@ -1,6 +1,10 @@
 // GIVEN arrays of `i64`, `string`, and empty `[]`, and a generic `first<I: Iterator<Item = i64>>`
 // WHEN `xs.iter()` is drained via `while let`, mutated mid-iteration, printed, and passed via rule 3
 // THEN each iterator yields original elements, prints `<iterator of i64>`, and `it.iter()` works
+struct Box<T> {
+    x: T
+}
+
 fn first<I: Iterator<Item = i64>>(it: I) -> i64? {
     let mut copy = it.iter()
     copy.next()
@@ -32,4 +36,11 @@ fn main() {
 
     let r = 4..6
     print(first(r) ?? -1)
+
+    let nested = [xs.iter()].iter()
+    print(nested)
+    let opt = [Some(xs.iter())].iter()
+    print(opt)
+    let boxed = [Box(x: xs.iter())].iter()
+    print(boxed)
 }

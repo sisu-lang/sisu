@@ -31,6 +31,20 @@ fn main() {
 }
 ";
     clean(for_src);
+
+    let bound_src = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+fn take<S: NoCopy & Iterable>(s: S) {}
+
+fn main() {
+    let files = [File(fd: 1)]
+    take(files)
+}
+";
+    codes(bound_src, &[(Code::NotConform, (9, 10))]);
 }
 
 #[test]
@@ -45,11 +59,27 @@ struct Both: Iterator, Iterable {
 
 fn main() {}
 ";
-    let ds = diags(copyable);
-    assert!(
-        ds.iter().any(|d| d.code() == Code::DefinedTwice),
-        "copyable Both: {ds:?}"
-    );
+    codes(copyable, &[(Code::DefinedTwice, (1, 24))]);
+
+    let reversed = "\
+struct Both {
+    x: i64
+}
+
+extend Both: Iterable {
+    type Item = i64
+    type Iter = Both
+    fn iter(self) -> Both { self }
+}
+
+extend Both: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? { None }
+}
+
+fn main() {}
+";
+    codes(reversed, &[(Code::DefinedTwice, (11, 14))]);
 
     let move_only = "\
 struct MoveBoth: NoCopy, Iterator, Iterable {
@@ -61,11 +91,7 @@ struct MoveBoth: NoCopy, Iterator, Iterable {
 
 fn main() {}
 ";
-    let ds = diags(move_only);
-    assert!(
-        ds.iter().any(|d| d.code() == Code::DefinedTwice),
-        "move-only MoveBoth: {ds:?}"
-    );
+    codes(move_only, &[(Code::DefinedTwice, (1, 36))]);
 
     let own_iter = "\
 struct Counter: Iterator {
@@ -77,11 +103,25 @@ struct Counter: Iterator {
 
 fn main() {}
 ";
-    let ds = diags(own_iter);
-    assert!(
-        ds.iter().any(|d| d.code() == Code::DefinedTwice),
-        "copyable Iterator defining iter: {ds:?}"
-    );
+    codes(own_iter, &[(Code::DefinedTwice, (5, 5))]);
+
+    let specialized_iter = "\
+struct Box<T> {
+    v: T
+}
+
+extend<T> Box<T>: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? { None }
+}
+
+extend Box<i64> {
+    fn iter(self) -> i64 { 42 }
+}
+
+fn main() {}
+";
+    codes(specialized_iter, &[(Code::DefinedTwice, (11, 5))]);
 }
 
 #[test]
@@ -153,11 +193,7 @@ fn main() {
     print(take(xs))
 }
 ";
-    let ds = diags(src);
-    assert!(
-        ds.iter().any(|d| d.code() == Code::NotConform),
-        "expected NotConform: {ds:?}"
-    );
+    codes(src, &[(Code::NotConform, (8, 16))]);
 }
 
 #[test]
@@ -179,6 +215,15 @@ fn main() {
 }
 ";
     codes(string_src, &[(Code::AssignToExpression, (4, 5))]);
+
+    let immutable_src = "\
+fn main() {
+    let xs = [1, 2, 3]
+    let r = 0..2
+    xs[r] = [9]
+}
+";
+    codes(immutable_src, &[(Code::AssignToExpression, (4, 5))]);
 }
 
 #[test]
@@ -237,9 +282,48 @@ fn main() {
     take_iterable(ls)
 }
 ";
-    let ds = diags(src);
-    assert!(
-        ds.iter().any(|d| d.code() == Code::NotConform),
-        "move-only Iterator should not satisfy Iterable: {ds:?}"
-    );
+    codes(src, &[(Code::NotConform, (15, 19))]);
+}
+
+#[test]
+fn generated_iter_should_reject_type_arguments() {
+    let known = "\
+fn main() {
+    let r = 0..3
+    let _ = r.iter<i64>()
+}
+";
+    codes(known, &[(Code::TypeArguments, (3, 19))]);
+
+    let unknown = "\
+fn main() {
+    let r = 0..3
+    let _ = r.iter<NopeNotAType>()
+}
+";
+    codes(unknown, &[(Code::TypeArguments, (3, 19))]);
+}
+
+#[test]
+fn constructed_range_should_work_in_index_slice_get_and_reject_write() {
+    let read_src = "\
+fn main() {
+    let xs = [10, 20, 30, 40]
+    let s = \"abcd\"
+    let r = Range(start: 1, end: 3, inclusive: false, done: false)
+    print(xs[r])
+    print(s[r])
+    print(s.get(r) ?? \"none\")
+}
+";
+    clean(read_src);
+
+    let write_src = "\
+fn main() {
+    let mut xs = [10, 20, 30, 40]
+    let r = Range(start: 1, end: 3, inclusive: false, done: false)
+    xs[r] = [9]
+}
+";
+    codes(write_src, &[(Code::AssignToExpression, (4, 5))]);
 }
