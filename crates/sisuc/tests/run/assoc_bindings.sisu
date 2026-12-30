@@ -44,8 +44,8 @@ fn first<S: Iterable>(s: S) -> S.Item? {
 }
 
 fn main() {
-    let fib = Fib(a: 1, b: 1, left: 5)
-    print(sum_all(fib))
+    let mut fib = Fib(a: 1, b: 1, left: 5)
+    print(sum_all(mut fib))
     let bag = Bag(left: 4)
     print(first(bag) ?? -1)
 }

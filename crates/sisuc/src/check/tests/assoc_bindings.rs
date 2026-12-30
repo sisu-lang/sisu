@@ -16,60 +16,48 @@ fn codes_at(src: &str) -> Vec<(Code, (usize, usize))> {
         .collect()
 }
 
-fn code_strs_at(src: &str) -> Vec<(String, (usize, usize))> {
-    diags(src)
-        .into_iter()
-        .map(|d| {
-            (
-                d.code().as_str().to_string(),
-                line_col(src, d.span().start()),
-            )
-        })
-        .collect()
-}
-
 #[test]
 fn projection_in_binding_should_report_both_forms() {
     let type_param_cases = [
         (
             "wrapped projection in type parameter bound",
             "fn f<S: Iterator, T: Iterator<Item = [S.Item]>>(s: S, t: T) {}\nfn main() {}",
-            vec![("E0197".to_string(), (1, 39))],
+            vec![(Code::ProjectionInBinding, (1, 39))],
         ),
         (
             "bare projection in type parameter bound",
             "fn f<S: Iterator, T: Iterator<Item = S.Item>>(s: S, t: T) {}\nfn main() {}",
-            vec![("E0197".to_string(), (1, 38))],
+            vec![(Code::ProjectionInBinding, (1, 38))],
         ),
         (
             "projection inside function type in type parameter bound",
             "fn f<S: Iterator, T: Iterator<Item = (S.Item) -> unit>>(s: S, t: T) {}\nfn main() {}",
-            vec![("E0197".to_string(), (1, 39))],
+            vec![(Code::ProjectionInBinding, (1, 39))],
         ),
     ];
     for (name, src, want) in type_param_cases {
-        assert_eq!(code_strs_at(src), want, "row: {name}");
+        assert_eq!(codes_at(src), want, "row: {name}");
     }
 
     let assoc_cases = [
         (
             "associated type of associated type",
             "interface Bad {\n    type Item\n    type Iter: Iterator<Item = Iter.Item>\n}\nfn main() {}",
-            vec![("E0197".to_string(), (3, 32))],
+            vec![(Code::ProjectionInBinding, (3, 32))],
         ),
         (
             "nested projection through Self",
             "interface Bad {\n    type Item\n    type Iter: Iterator<Item = Self.Iter.Item>\n}\nfn main() {}",
-            vec![("E0197".to_string(), (3, 32))],
+            vec![(Code::ProjectionInBinding, (3, 32))],
         ),
         (
             "wrapped associated type projection",
             "interface Bad {\n    type Item\n    type Iter: Iterator<Item = [Iter.Item]>\n}\nfn main() {}",
-            vec![("E0197".to_string(), (3, 33))],
+            vec![(Code::ProjectionInBinding, (3, 33))],
         ),
     ];
     for (name, src, want) in assoc_cases {
-        assert_eq!(code_strs_at(src), want, "row: {name}");
+        assert_eq!(codes_at(src), want, "row: {name}");
     }
 }
 
@@ -162,7 +150,7 @@ fn assoc_binding_unknown_name_should_report_unknown_type() {
         (
             "unknown associated type in associated type bound",
             "interface Bad {\n    type Item\n    type Iter: Iterator<Nope = Item>\n}\nfn main() {}",
-            vec![(Code::UnknownType, (3, 27))],
+            vec![(Code::UnknownType, (3, 25))],
         ),
     ];
     for (name, src, want) in cases {
@@ -205,7 +193,7 @@ fn assoc_binding_rules_should_reduce_projections() {
         ),
         (
             "passing S.Iter to Iterator<Item = i64> under S: Iterable<Item = i64>",
-            "fn sum_all<I: Iterator<Item = i64>>(mut it: I) -> i64 { 0 }\n\
+            "fn sum_all<I: Iterator<Item = i64>>(it: I) -> i64 { 0 }\n\
              fn total<S: Iterable<Item = i64>>(s: S) -> i64 {\n\
                  sum_all(s.iter())\n\
              }\nfn main() {}",
@@ -213,7 +201,7 @@ fn assoc_binding_rules_should_reduce_projections() {
         (
             "binding on inherited associated type",
             "interface Base { type Out }\n\
-             interface Sub: Base { fn get(self) -> Out }\n\
+             interface Sub: Base { fn get(self) -> Self.Out }\n\
              fn f<T: Sub<Out = i64>>(x: T) -> i64 { x.get() + 1 }\nfn main() {}",
         ),
         (

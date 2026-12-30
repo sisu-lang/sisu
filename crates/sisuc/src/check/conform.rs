@@ -892,9 +892,16 @@ impl Checker<'_> {
     /// scope. A bound that fails is reported at the type, with the bound as its secondary label.
     fn check_choices(&mut self, p: &Pending) {
         let interface = p.interface.interface;
-        let declared: Vec<(Vec<Bound>, bool)> = (self.interfaces[interface.0].assoc.iter())
-            .map(|assoc| (assoc.bounds.list.clone(), assoc.bounds.poisoned_no_copy))
-            .collect();
+        let declared: Vec<(Vec<Bound>, Vec<super::interface::BoundBinding>, bool)> =
+            (self.interfaces[interface.0].assoc.iter())
+                .map(|assoc| {
+                    (
+                        assoc.bounds.list.clone(),
+                        assoc.bounds.bindings.clone(),
+                        assoc.bounds.poisoned_no_copy,
+                    )
+                })
+                .collect();
         let (params, bounds) = self.source_params(p.source);
         let mut with = vec![p.target];
         with.extend_from_slice(p.interface.args.get());
@@ -907,7 +914,7 @@ impl Checker<'_> {
             .collect();
         self.with_body(Body::default(), |checker| {
             checker.body.types.set_type_scope(&params, bounds);
-            for (chosen, (bounds, poisoned_no_copy)) in chosen.into_iter().zip(declared) {
+            for (chosen, (bounds, bindings, poisoned_no_copy)) in chosen.into_iter().zip(declared) {
                 let Some((ty, at)) = chosen else { continue };
                 if !poisoned_no_copy && checker.is_move_only(ty) {
                     checker.error(DiagnosticKind::MoveOnlyNeedsCopy {
@@ -918,6 +925,9 @@ impl Checker<'_> {
                 }
                 for bound in bounds {
                     let _ = checker.check_bound(at, ty, bound, &with);
+                }
+                for binding in bindings {
+                    let _ = checker.check_assoc_binding(at, ty, binding, &with);
                 }
             }
         });

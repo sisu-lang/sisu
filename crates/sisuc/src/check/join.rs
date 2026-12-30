@@ -1566,12 +1566,20 @@ impl Checker<'_> {
     /// Classifies one held argument's resolved target type for join or final settlement.
     fn classify_held_final(
         conformances: &tir::Conformances,
+        interfaces: &[super::interface::InterfaceInfo],
+        scope_bounds: &[super::interface::Bounds],
         loops: &std::cell::RefCell<super::StuckChoices>,
         table: &Table,
         resolved: Type,
     ) -> FinalClass {
         let normal = if resolved.has_assoc() {
-            match super::assoc::normalize_unify_with(conformances, loops, resolved) {
+            match super::assoc::normalize_unify_with(
+                conformances,
+                interfaces,
+                scope_bounds,
+                loops,
+                resolved,
+            ) {
                 Some(done) => done,
                 None if !resolved.holds_infer() => return FinalClass::Drop,
                 None => resolved,
@@ -1603,9 +1611,18 @@ impl Checker<'_> {
         let mut unplaced_join: Vec<(Span, Type, Checked)> = Vec::new();
         loop {
             let conformances = &self.conformances;
+            let interfaces = &self.interfaces;
+            let scope_bounds = &self.body.types.bounds;
             let loops = &self.loops;
             let (batch, dropped) = self.table.take_held_ready(Some(within), |table, resolved| {
-                match Self::classify_held_final(conformances, loops, table, resolved) {
+                match Self::classify_held_final(
+                    conformances,
+                    interfaces,
+                    scope_bounds,
+                    loops,
+                    table,
+                    resolved,
+                ) {
                     FinalClass::Concrete(want) | FinalClass::NonAssoc(want) => {
                         HeldReady::Ready(want)
                     }
@@ -1814,6 +1831,8 @@ impl Checker<'_> {
                 HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
                 match Self::classify_held_final(
                     &self.conformances,
+                    &self.interfaces,
+                    &self.body.types.bounds,
                     &self.loops,
                     &self.table,
                     resolved,
@@ -1942,6 +1961,8 @@ impl Checker<'_> {
             let (class, has_open_any) = *class_cache.entry(resolved).or_insert_with(|| {
                 let class = Self::classify_held_final(
                     &self.conformances,
+                    &self.interfaces,
+                    &self.body.types.bounds,
                     &self.loops,
                     &self.table,
                     resolved,
@@ -2170,6 +2191,8 @@ impl Checker<'_> {
                         );
                         let normal = super::assoc::normalize_unify_with(
                             &self.conformances,
+                            &self.interfaces,
+                            &self.body.types.bounds,
                             &self.loops,
                             after,
                         );
@@ -2262,7 +2285,15 @@ impl Checker<'_> {
                     first,
                     ty,
                     Span::new(0, 0),
-                    |t| super::assoc::normalize_unify_with(&self.conformances, &self.loops, t),
+                    |t| {
+                        super::assoc::normalize_unify_with(
+                            &self.conformances,
+                            &self.interfaces,
+                            &self.body.types.bounds,
+                            &self.loops,
+                            t,
+                        )
+                    },
                     |base, iface, args| {
                         super::assoc::assoc_may_normalize_open(
                             &self.conformances,

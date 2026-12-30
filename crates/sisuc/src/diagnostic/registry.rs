@@ -248,6 +248,7 @@ codes! {
     CallToTest = "E0194",
     NeedsParentheses = "E0195",
     ShiftOutOfRange = "E0196",
+    ProjectionInBinding = "E0197",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -689,6 +690,12 @@ pub(crate) enum DiagnosticKind {
         amount: i128,
         ty: &'static str,
         max: u8,
+    },
+    /// Disallowed associated type projection inside a bound binding (`ProjectionInBinding`).
+    ProjectionInBinding {
+        written: String,
+        at: Span,
+        form: ProjectionInBindingForm,
     },
     /// An attribute at `at` written in another way (`AttributeForm`).
     AttributeForm { at: Span, kind: AttributeFormKind },
@@ -3577,6 +3584,14 @@ pub(crate) enum NotConformForm {
         /// and where it is.
         needs: Option<(String, Span)>,
     },
+    /// A conformance meets the interface, but its associated type differs from the bound's
+    /// required type.
+    BindingMismatch {
+        assoc: String,
+        expected: String,
+        found: String,
+        bound: Option<Span>,
+    },
 }
 
 /// An associated type, as written, and its base: the text of an implied bound.
@@ -3708,6 +3723,15 @@ pub(crate) enum NeedsParenthesesForm {
         right_cmp: Span,
         detail: Option<(String, String)>,
     },
+}
+
+/// Where a disallowed projection appears in an associated type binding (`E0197`).
+#[derive(Clone, Copy)]
+pub(crate) enum ProjectionInBindingForm {
+    /// Inside a type parameter's bound, such as `T: Iterator<Item = [S.Item]>`.
+    TypeParam,
+    /// Inside an associated type's bound, such as `type Iter: Iterator<Item = Iter.Item>`.
+    AssocType,
 }
 
 /// Where a missing bound goes.
@@ -4514,6 +4538,22 @@ impl From<DiagnosticKind> for Diagnostic {
                         match conform_help(add.as_ref(), make.as_ref()) {
                             Some(help) => d.with_help(help),
                             None => d,
+                        }
+                    }
+                    NotConformForm::BindingMismatch {
+                        assoc,
+                        expected,
+                        found,
+                        bound,
+                    } => {
+                        let d = d.with_label(format!(
+                            "`{ty}.{assoc}` is `{found}`, expected `{expected}`"
+                        ));
+                        match bound {
+                            Some(bound) if !bound.in_prelude() => {
+                                d.with_secondary(bound, "required by this bound")
+                            }
+                            _ => d,
                         }
                     }
                 }
@@ -5519,6 +5559,25 @@ impl From<DiagnosticKind> for Diagnostic {
                 format!("shift amount {amount} is out of range for `{ty}`"),
             )
             .with_label(format!("the amount must be from 0 to {max}")),
+            DiagnosticKind::ProjectionInBinding { written, at, form } => {
+                let (label, help) = match form {
+                    ProjectionInBindingForm::TypeParam => (
+                        "an associated type",
+                        "a binding names a type or a type parameter, such as `T` in `<T, S: Iterator<Item = T>>`",
+                    ),
+                    ProjectionInBindingForm::AssocType => (
+                        "an associated type of an associated type",
+                        "a binding here names a type or one of this interface's associated types, such as `Item`",
+                    ),
+                };
+                Diagnostic::coded(
+                    code,
+                    at,
+                    format!("`{written}` cannot be used in a bound here"),
+                )
+                .with_label(label)
+                .with_help(help)
+            }
             DiagnosticKind::AttributeForm { at, kind } => match kind {
                 AttributeFormKind::SameLine { next, gap, indent } => {
                     Diagnostic::coded(code, at, "attribute on the same line as what follows it")

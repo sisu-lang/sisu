@@ -85,10 +85,20 @@ impl Checker<'_> {
 
     /// `normalize` of a type that holds an associated type.
     fn normalized(&self, ty: Type, failed: Option<Type>) -> Option<Type> {
+        let reduced = reduce_assoc_with(&self.interfaces, &self.body.types.bounds, ty);
         let mut stuck = Vec::new();
-        let normal = normalize_failing(&self.conformances, ty, failed, &mut stuck);
+        let normal = normalize_failing(&self.conformances, reduced, failed, &mut stuck);
         self.record_stuck(stuck);
-        normal
+        let normal = normal?;
+        if normal != reduced && normal.has_assoc() {
+            Some(reduce_assoc_with(
+                &self.interfaces,
+                &self.body.types.bounds,
+                normal,
+            ))
+        } else {
+            Some(normal)
+        }
     }
 
     /// `normalize` keeping `Assoc` nodes whose base or interface arguments hold an `Infer`
@@ -97,10 +107,20 @@ impl Checker<'_> {
         if !ty.has_assoc() {
             return Some(ty);
         }
+        let reduced = reduce_assoc_with(&self.interfaces, &self.body.types.bounds, ty);
         let mut stuck = Vec::new();
-        let normal = normalize_open_noting(&self.conformances, ty, &mut stuck);
+        let normal = normalize_open_noting(&self.conformances, reduced, &mut stuck);
         self.record_stuck(stuck);
-        normal
+        let normal = normal?;
+        if normal != reduced && normal.has_assoc() {
+            Some(reduce_assoc_with(
+                &self.interfaces,
+                &self.body.types.bounds,
+                normal,
+            ))
+        } else {
+            Some(normal)
+        }
     }
 
     /// `normalize_open`, reusing `memo` across calls so shared type DAGs normalize once.
@@ -476,7 +496,16 @@ impl Checker<'_> {
         match found[..] {
             [(interface, args, k)] => {
                 let k = u32::try_from(k).expect("an interface should have fewer than 2^32 types");
-                Some(Type::intern(TypeKind::Assoc(base_ty, interface, args, k)))
+                let assoc = Type::intern(TypeKind::Assoc(base_ty, interface, args, k));
+                if self.pass1b.is_none() {
+                    Some(reduce_assoc_with(
+                        &self.interfaces,
+                        &self.body.types.bounds,
+                        assoc,
+                    ))
+                } else {
+                    Some(assoc)
+                }
             }
             [] => {
                 let add = match self.declaring_assoc.get(&name.name).map(Vec::as_slice) {
@@ -651,21 +680,109 @@ impl Checker<'_> {
     }
 }
 
+const REDUCE_STEP_LIMIT: usize = 64;
+
+/// Reduces associated type projections in `ty` under binding rules 1, 2, 4, and 5. Stops lazily
+/// when no binding matches and guards against cyclic bindings.
+pub(super) fn reduce_assoc_with(
+    interfaces: &[super::interface::InterfaceInfo],
+    scope_bounds: &[super::interface::Bounds],
+    ty: Type,
+) -> Type {
+    if !ty.has_assoc() {
+        return ty;
+    }
+    let mut active = rustc_hash::FxHashSet::default();
+    let mut steps = 0;
+    reduce_step(interfaces, scope_bounds, ty, &mut active, &mut steps)
+}
+
+fn reduce_step(
+    interfaces: &[super::interface::InterfaceInfo],
+    scope_bounds: &[super::interface::Bounds],
+    ty: Type,
+    active: &mut rustc_hash::FxHashSet<Type>,
+    steps: &mut usize,
+) -> Type {
+    if !ty.has_assoc() || *steps >= REDUCE_STEP_LIMIT {
+        return ty;
+    }
+    crate::conformance::ensure_stack(|| {
+        let current =
+            ty.map_children(|child| reduce_step(interfaces, scope_bounds, child, active, steps));
+        let TypeKind::Assoc(next_base, iface, next_args, k) = current.kind() else {
+            return current;
+        };
+        let Some(rhs) = match_assoc_binding(
+            interfaces,
+            scope_bounds,
+            next_base,
+            iface,
+            next_args,
+            k as usize,
+        ) else {
+            return current;
+        };
+        if rhs == current || !active.insert(current) {
+            return current;
+        }
+        *steps += 1;
+        let reduced = reduce_step(interfaces, scope_bounds, rhs, active, steps);
+        active.remove(&current);
+        reduced
+    })
+}
+
+fn match_assoc_binding(
+    interfaces: &[super::interface::InterfaceInfo],
+    scope_bounds: &[super::interface::Bounds],
+    base: Type,
+    iface: InterfaceId,
+    iargs: TypeArgs,
+    k: usize,
+) -> Option<Type> {
+    if let TypeKind::Param(_, place) = base.kind() {
+        let bounds = scope_bounds.get(place as usize)?;
+        return bounds
+            .bindings
+            .iter()
+            .find(|b| b.declarer == iface && b.k == k && b.iargs == iargs)
+            .map(|b| b.ty);
+    }
+    if let TypeKind::Assoc(owner, owner_iface, owner_args, owner_k) = base.kind() {
+        let assoc = interfaces.get(owner_iface.0)?.assoc.get(owner_k as usize)?;
+        let mut with = Vec::with_capacity(1 + owner_args.get().len());
+        with.push(owner);
+        with.extend_from_slice(owner_args.get());
+        return assoc
+            .bounds
+            .bindings
+            .iter()
+            .find(|b| b.declarer == iface && b.k == k && b.iargs.subst(&with) == iargs)
+            .map(|b| b.ty.subst(&with));
+    }
+    None
+}
+
 /// Normalizes `ty` for unification using disjoint checker fields so callers may borrow
 /// `self.table`. Concrete `Assoc` types normalize strictly; open `Assoc` types normalize only when
 /// their conformance already resolves them to a different type without stalling.
 pub(super) fn normalize_unify_with(
     conformances: &crate::tir::Conformances,
+    interfaces: &[super::interface::InterfaceInfo],
+    scope_bounds: &[super::interface::Bounds],
     loops: &std::cell::RefCell<super::StuckChoices>,
     ty: Type,
 ) -> Option<Type> {
-    normalize_unify_budgeted(conformances, loops, ty, &mut None)
+    normalize_unify_budgeted(conformances, interfaces, scope_bounds, loops, ty, &mut None)
         .expect("unbounded normalize_unify should not hit a budget")
 }
 
 /// `normalize_unify_with`, charging normalization and conformance matching to `budget`.
 pub(super) fn normalize_unify_budgeted(
     conformances: &crate::tir::Conformances,
+    interfaces: &[super::interface::InterfaceInfo],
+    scope_bounds: &[super::interface::Bounds],
     loops: &std::cell::RefCell<super::StuckChoices>,
     ty: Type,
     budget: &mut Option<&mut usize>,
@@ -673,11 +790,21 @@ pub(super) fn normalize_unify_budgeted(
     if !ty.has_assoc() {
         return Ok(None);
     }
+    let reduced = reduce_assoc_with(interfaces, scope_bounds, ty);
     let mut stuck = Vec::new();
-    let normal = if ty.holds_infer() {
-        normalize_open_budgeted(conformances, ty, &mut stuck, budget)?.filter(|&done| done != ty)
+    let normal = if reduced.holds_infer() {
+        normalize_open_budgeted(conformances, reduced, &mut stuck, budget)?
+            .filter(|&done| done != ty)
     } else {
-        normalize_failing_budgeted(conformances, ty, None, &mut stuck, budget)?
+        normalize_failing_budgeted(conformances, reduced, None, &mut stuck, budget)?
+            .map(|done| {
+                if done != reduced && done.has_assoc() {
+                    reduce_assoc_with(interfaces, scope_bounds, done)
+                } else {
+                    done
+                }
+            })
+            .filter(|&done| done != ty)
     };
     record_stuck_in(loops, stuck);
     Ok(normal)

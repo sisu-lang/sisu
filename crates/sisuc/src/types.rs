@@ -1056,6 +1056,92 @@ impl Type {
         self.names().has(FLAG_ASSOC)
     }
 
+    /// Rebuilds `self` after applying `f` to each direct child type. Returns `self` unchanged when
+    /// no child changes or when `self` has no children.
+    pub(crate) fn map_children(self, mut f: impl FnMut(Type) -> Type) -> Type {
+        let map_args = |args: TypeArgs, f: &mut dyn FnMut(Type) -> Type| -> TypeArgs {
+            let slice = args.get();
+            let mut changed: Option<Vec<Type>> = None;
+            for (idx, &arg) in slice.iter().enumerate() {
+                let next = f(arg);
+                if let Some(out) = &mut changed {
+                    out.push(next);
+                } else if next != arg {
+                    let mut out = Vec::with_capacity(slice.len());
+                    out.extend_from_slice(&slice[..idx]);
+                    out.push(next);
+                    changed = Some(out);
+                }
+            }
+            changed.map_or(args, |out| TypeArgs::intern(&out))
+        };
+        match self.kind() {
+            TypeKind::Array(el) => {
+                let next = f(el);
+                if next == el { self } else { Type::array(next) }
+            }
+            TypeKind::Optional(inner) => {
+                let next = f(inner);
+                if next == inner {
+                    self
+                } else {
+                    Type::optional(next)
+                }
+            }
+            TypeKind::Struct(id, args) => {
+                let next = map_args(args, &mut f);
+                if next == args {
+                    self
+                } else {
+                    Type::intern(TypeKind::Struct(id, next))
+                }
+            }
+            TypeKind::Enum(id, args) => {
+                let next = map_args(args, &mut f);
+                if next == args {
+                    self
+                } else {
+                    Type::intern(TypeKind::Enum(id, next))
+                }
+            }
+            TypeKind::Any(id, args) => {
+                let next = map_args(args, &mut f);
+                if next == args {
+                    self
+                } else {
+                    Type::intern(TypeKind::Any(id, next))
+                }
+            }
+            TypeKind::Function(params, ret, modes) => {
+                let next_params = map_args(params, &mut f);
+                let next_ret = f(ret);
+                if next_params == params && next_ret == ret {
+                    self
+                } else {
+                    Type::intern(TypeKind::Function(next_params, next_ret, modes))
+                }
+            }
+            TypeKind::Assoc(base, iface, args, k) => {
+                let next_base = f(base);
+                let next_args = map_args(args, &mut f);
+                if next_base == base && next_args == args {
+                    self
+                } else {
+                    Type::intern(TypeKind::Assoc(next_base, iface, next_args, k))
+                }
+            }
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Infer(_)
+            | TypeKind::Param(..) => self,
+        }
+    }
+
     /// Whether the type holds an inference variable, anywhere inside it. A cache that outlives a
     /// function's table must not keep a key for which this is true: ids start at 0 in each table.
     pub(crate) fn holds_infer(self) -> bool {

@@ -348,9 +348,6 @@ impl TypeExpr {
                 for arg in &applied.args {
                     arg.member_roots(out);
                 }
-                for binding in &applied.bindings {
-                    binding.ty.member_roots(out);
-                }
             }
             TypeKind::Array(element) | TypeKind::Any(element) => element.member_roots(out),
             TypeKind::Function { params, ret } => {
@@ -368,13 +365,7 @@ impl TypeExpr {
     pub(crate) fn names_member(&self) -> bool {
         match &self.kind {
             TypeKind::Member { .. } => true,
-            TypeKind::Applied(applied) => {
-                applied.args.iter().any(TypeExpr::names_member)
-                    || applied
-                        .bindings
-                        .iter()
-                        .any(|binding| binding.ty.names_member())
-            }
+            TypeKind::Applied(applied) => applied.args.iter().any(TypeExpr::names_member),
             TypeKind::Array(element) | TypeKind::Any(element) => element.names_member(),
             TypeKind::Function { params, ret } => {
                 params.iter().any(|param| param.ty.names_member()) || ret.names_member()

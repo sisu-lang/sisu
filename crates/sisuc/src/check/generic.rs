@@ -6727,6 +6727,13 @@ impl Checker<'_> {
                     wait_on,
                 );
             }
+            if !ty.holds_infer() && !*open {
+                for &binding in &bounds.bindings {
+                    if let Err(reported) = self.check_assoc_binding(at, ty, binding, with) {
+                        broken.get_or_insert(reported);
+                    }
+                }
+            }
         }
         broken
     }
@@ -7634,6 +7641,25 @@ impl Checker<'_> {
                     continue;
                 }
                 if !self.conforms(ty, bound.interface, args) {
+                    return false;
+                }
+            }
+            for &binding in &bounds.bindings {
+                let bound_args = self.subst_args(binding.bound_args, &with);
+                if bound_args.holds_infer() || !self.conforms(ty, binding.bound_iface, bound_args) {
+                    continue;
+                }
+                let iargs = self.subst_args(binding.iargs, &with);
+                let Some(expected) = self.subst(binding.ty, &with) else {
+                    continue;
+                };
+                let k = u32::try_from(binding.k)
+                    .expect("an interface should have fewer than 2^32 types");
+                let actual_assoc = Type::intern(TypeKind::Assoc(ty, binding.declarer, iargs, k));
+                let Some(actual) = self.normalize(actual_assoc) else {
+                    continue;
+                };
+                if !actual.holds_infer() && !expected.holds_infer() && actual != expected {
                     return false;
                 }
             }

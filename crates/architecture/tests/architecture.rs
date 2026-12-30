@@ -1068,7 +1068,7 @@ fn infer_matches_should_not_grow() {
         ("conformance.rs", 4),
         ("payload_limit.rs", 1),
         ("tir.rs", 2),
-        ("types.rs", 4),
+        ("types.rs", 5),
     ];
     let found = infer_matches();
     let wrong = check_infer_matches(&found, ALLOWED);

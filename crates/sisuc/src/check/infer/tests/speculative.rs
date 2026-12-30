@@ -438,6 +438,8 @@ fn resolve_and_normalize_budgeted_should_propagate_exhaustion_through_wrappers()
         assert_eq!(
             crate::check::assoc::normalize_unify_budgeted(
                 &conformances,
+                &[],
+                &[],
                 &loops,
                 ty,
                 &mut Some(&mut rem),

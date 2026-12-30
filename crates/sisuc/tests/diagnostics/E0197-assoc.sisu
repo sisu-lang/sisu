@@ -5,3 +5,4 @@ interface Bad {
     type Item
     type Iter: Iterator<Item = Iter.Item>
 }
+fn main() {}

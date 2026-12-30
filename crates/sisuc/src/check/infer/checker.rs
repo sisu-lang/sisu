@@ -948,6 +948,8 @@ impl Checker<'_> {
             |ty, budget| {
                 crate::check::assoc::normalize_unify_budgeted(
                     &self.conformances,
+                    &self.interfaces,
+                    &self.body.types.bounds,
                     &self.loops,
                     ty,
                     budget,
@@ -972,7 +974,15 @@ impl Checker<'_> {
             a,
             b,
             at,
-            |ty| crate::check::assoc::normalize_unify_with(&self.conformances, &self.loops, ty),
+            |ty| {
+                crate::check::assoc::normalize_unify_with(
+                    &self.conformances,
+                    &self.interfaces,
+                    &self.body.types.bounds,
+                    &self.loops,
+                    ty,
+                )
+            },
             |base, iface, args| {
                 crate::check::assoc::assoc_may_normalize_open(&self.conformances, base, iface, args)
             },
@@ -992,7 +1002,15 @@ impl Checker<'_> {
                 a,
                 b,
                 at,
-                |ty| crate::check::assoc::normalize_unify_with(&self.conformances, &self.loops, ty),
+                |ty| {
+                    crate::check::assoc::normalize_unify_with(
+                        &self.conformances,
+                        &self.interfaces,
+                        &self.body.types.bounds,
+                        &self.loops,
+                        ty,
+                    )
+                },
                 |base, iface, args| {
                     crate::check::assoc::assoc_may_normalize_open(
                         &self.conformances,
