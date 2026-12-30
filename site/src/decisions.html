@@ -4,7 +4,7 @@ The design decisions behind Sisu, each written down as a short record with its r
   <section class="ph"><div class="w">
     <h1>Design decisions</h1>
     <p class="lede">Every design choice in Sisu is written down with its reasons, as a short decision record. This page lists them all.</p>
-    <p class="meta">{{adr-count}} records · at commit 6d7902c9</p>
+    <p class="meta">{{adr-count}} records · at commit aa17507d</p>
   </div></section>
   <!-- source: docs/adr/ (64 files, 0001 to 0064), README.md ("Read why a design choice was made") -->
 
@@ -162,14 +162,14 @@ The design decisions behind Sisu, each written down as a short record with its r
         <li><strong>Mutable memory shared between tasks.</strong> Tasks share no objects, so counts stay non-atomic and Sisu code cannot have a data race (ADR 0010, proposed).</li>
         <li><strong>Full refinement types and loop <code>invariant</code> clauses.</strong> They need an SMT solver and proof annotations in the code. Both add complexity, and they make errors hard to read.</li>
         <li><strong>Run-time contracts that a build mode turns on or off.</strong> C++26 contracts can be ignored, observed or enforced. A check that changes with the build breaks the rule that an optimization never changes what a program means.</li>
-        <li><strong><code>defer</code> statements.</strong> Deterministic cleanup uses implicit <code>drop</code> blocks on move-only <code>NoCopy</code> structs, keeping one cleanup model.</li>
-        <li><strong><code>async</code>/<code>await</code> function coloring.</strong> Concurrency uses one colorless structured task model across both 1:1 threads and M:N high-scale I/O.</li>
+        <li><strong><code>defer</code> statements.</strong> Deterministic cleanup uses implicit <code>drop</code> blocks on move-only <code>NoCopy</code> structs, keeping one cleanup model (ADR 0062, proposed).</li>
+        <li><strong><code>async</code>/<code>await</code> function coloring.</strong> Concurrency uses one colorless structured task model across both 1:1 threads and M:N high-scale I/O (ADR 0063, proposed).</li>
         <li><strong>A prose doc-site generator (<code>sisu doc</code>).</strong> Hand-written prose comments drift fast; compiler-generated <code>--emit api</code> stays accurate.</li>
-        <li><strong>A package registry, for a long time.</strong> A registry means hosting, security and name squatting.</li>
+        <li><strong>A package registry, for a long time.</strong> A registry means hosting, security and name squatting; path and Git dependencies come first (ADR 0064, proposed).</li>
       </ul>
       <p>Interfaces work as bounds on type parameters, and <code>any Shape</code> holds a value of any type that conforms to one.</p>
       <p>Horizon 3 adds explicit <code>const fn</code> evaluation on a deterministic MIR interpreter and static compile-time reflection without macros or runtime metadata; see the <a href="https://github.com/sisu-lang/sisu/blob/main/docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting">roadmap</a>.</p>
-      <!-- source: docs/roadmap.md "Deliberately avoided", "Horizon 3: Verification, metaprogramming, and self-hosting"; docs/adr/0010-tasks-share-no-objects.md; docs/adr/0027-what-sisu-is-for.md -->
+      <!-- source: docs/roadmap.md "Deliberately avoided", "Horizon 3: Verification, metaprogramming, and self-hosting"; docs/adr/0010-tasks-share-no-objects.md; docs/adr/0027-what-sisu-is-for.md; docs/adr/0062-nocopy-structs-use-implicit-drop-blocks.md; docs/adr/0063-colorless-structured-concurrency-and-task-unwinding.md; docs/adr/0064-packages-use-sisu-toml-mvs-and-capability-guards.md -->
 
       <h2 id="propose">Proposing a change</h2>
       <p>Open a <a href="https://github.com/sisu-lang/sisu/issues">GitHub issue</a> that names the record and the change you propose. A change that is accepted becomes a new record that supersedes the old one. See <a href="contribute.html">how to contribute</a>.</p>

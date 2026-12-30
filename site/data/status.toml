@@ -34,7 +34,7 @@ intro = "Freezes a formal specification with 100% rule-ID coverage, a stability 
 
 # source: docs/roadmap.md ("What works today", "Capability horizons", "Horizon 1" to "Horizon 4",
 # "Modules", "Concurrency"); docs/adr/0003, 0007, 0008, 0010, 0011, 0012, 0014, 0017, 0019-0021,
-# 0023, 0024, 0029, 0035, 0042, 0043, 0058; docs/reference/testing.md
+# 0023, 0024, 0029, 0035, 0042, 0043, 0058, 0062, 0063; docs/reference/testing.md
 [[area]]
 id = "language"
 name = "Language"
@@ -220,7 +220,7 @@ horizon = "horizon-2"
 notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"]]
 
 [[area.feature]]
-text = "Colorless structured concurrency and high-scale M:N I/O"
+text = "Colorless structured concurrency, task panic unwinding and high-scale M:N I/O"
 state = "planned"
 horizon = "horizon-2"
 notes = [["ADR 0010", "docs/adr/0010-tasks-share-no-objects.md"], ["ADR 0063", "docs/adr/0063-colorless-structured-concurrency-and-task-unwinding.md"], ["Roadmap: concurrency", "docs/roadmap.md#concurrency"]]
@@ -386,7 +386,7 @@ notes = [["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprog
 
 # source: docs/development.md ("Look inside the compiler", "Coverage and performance", "The nightly
 # build"); docs/benchmarks.md "Running them"; docs/roadmap.md ("Early tooling", "Horizon 2",
-# "Horizon 3", "Deliberately avoided")
+# "Horizon 3", "Deliberately avoided"); docs/adr/0058, 0064
 [[area]]
 id = "toolchain"
 name = "Toolchain"
@@ -426,7 +426,7 @@ horizon = "horizon-2"
 notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"]]
 
 [[area.feature]]
-text = "Packages from a path or Git (<code>sisu.toml</code>) with capability guards"
+text = "Projects from a path or Git (<code>sisu.toml</code>), script frontmatter and capability guards"
 state = "planned"
 horizon = "horizon-2"
 notes = [["ADR 0064", "docs/adr/0064-packages-use-sisu-toml-mvs-and-capability-guards.md"], ["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"], ["deliberately avoided", "docs/roadmap.md#deliberately-avoided"]]
