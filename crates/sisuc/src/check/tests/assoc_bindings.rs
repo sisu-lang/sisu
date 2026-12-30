@@ -1,7 +1,7 @@
 //! Tests for associated type bindings in bounds and `extend` targets, projection reduction,
 //! `Iterator`/`Iterable` protection, and `ProjectionInBinding`.
 
-use super::{Code, clean, diags};
+use super::{Code, diags, judge_unused};
 use crate::parser::parse_ok;
 use crate::source::line_col;
 
@@ -327,5 +327,261 @@ fn assoc_binding_outside_bounds_should_report_syntax_error() {
             "row: {name}, got {codes:?}"
         );
     }
-    clean("fn main() {}");
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single table covering every bound-enforcement seam"
+)]
+fn assoc_binding_enforcement_should_reject_every_bound_seam() {
+    let head = "\
+struct Fib: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? { None }
+}
+struct Words: Iterator {
+    type Item = string
+    fn next(mut self) -> string? { None }
+}
+struct IntLists: Iterator {
+    type Item = [i64]
+    fn next(mut self) -> [i64]? { Some([42]) }
+}
+";
+    let cases = [
+        (
+            "mut parameter binding mismatch",
+            format!(
+                "{head}\
+fn sum_all<I: Iterator<Item = i64>>(mut it: I) -> i64 {{ (it.next() ?? 0) + 1 }}
+fn main() {{
+    let mut w = Words()
+    let _ = sum_all(mut w)
+}}"
+            ),
+            Code::NotConform,
+        ),
+        (
+            "explicit type argument on function call",
+            format!(
+                "{head}\
+fn sum_all<I: Iterator<Item = i64>>(it: I) -> i64 {{ 0 }}
+fn main() {{
+    let w = Words()
+    let _ = sum_all<Words>(w)
+}}"
+            ),
+            Code::NotConform,
+        ),
+        (
+            "explicit type argument on method call",
+            format!(
+                "{head}\
+struct S {{
+    fn take<I: Iterator<Item = i64>>(self, it: I) -> i64 {{ 0 }}
+}}
+fn main() {{
+    let s = S()
+    let _ = s.take<Words>(Words())
+}}"
+            ),
+            Code::NotConform,
+        ),
+        (
+            "generic function value binding mismatch",
+            format!(
+                "{head}\
+fn sum_all<I: Iterator<Item = i64>>(mut it: I) -> i64 {{ (it.next() ?? 0) + 1 }}
+fn main() {{
+    let f: (mut Words) -> i64 = sum_all
+    let mut w = Words()
+    let _ = f(mut w)
+}}"
+            ),
+            Code::NotConform,
+        ),
+        (
+            "open infer array binding mismatch",
+            format!(
+                "{head}\
+fn f<T, I: Iterator<Item = [T]>>(mut it: I, xs: [T]) -> [T] {{ it.next() ?? xs }}
+fn main() {{
+    let mut xs = []
+    let mut it = IntLists()
+    let _ys = f(mut it, xs)
+    xs.push(\"hello\")
+}}"
+            ),
+            Code::NotConform,
+        ),
+        (
+            "open struct construction binding mismatch",
+            format!(
+                "{head}\
+struct Boxed<I: Iterator<Item = i64>> {{ it: I }}
+fn main() {{
+    let w = None
+    let _b = Boxed(it: w)
+    let _k: Words? = w
+}}"
+            ),
+            Code::NotConform,
+        ),
+        (
+            "open enum construction binding mismatch",
+            format!(
+                "{head}\
+enum OptIt<I: Iterator<Item = i64>> {{ Wrap(I) }}
+fn main() {{
+    let w = None
+    let _e = OptIt.Wrap(w)
+    let _k: Words? = w
+}}"
+            ),
+            Code::NotConform,
+        ),
+        (
+            "extend block binding mismatch on method call",
+            format!(
+                "{head}\
+struct Box<T> {{ v: T }}
+extend<I: Iterator<Item = i64>> Box<I> {{
+    fn take(self) -> i64 {{ 0 }}
+}}
+fn main() {{
+    let _ = Box(v: Words()).take()
+}}"
+            ),
+            Code::NotConform,
+        ),
+        (
+            "conditional conformance binding mismatch",
+            format!(
+                "{head}\
+interface Summable {{ fn total(self) -> i64 }}
+struct Box<T> {{ v: T }}
+extend<I: Iterator<Item = i64>> Box<I>: Summable {{
+    fn total(self) -> i64 {{ 0 }}
+}}
+fn run<S: Summable>(s: S) -> i64 {{ s.total() }}
+fn main() {{
+    let _ = run(Box(v: Words()))
+}}"
+            ),
+            Code::NotConform,
+        ),
+    ];
+    for (name, src, want) in cases {
+        let got = check_codes(&src);
+        assert!(
+            got.contains(&want),
+            "row: {name}, wanted {want:?}, got {got:?}\nsrc:\n{src}"
+        );
+    }
+}
+
+#[test]
+fn assoc_binding_on_non_interface_or_no_copy_should_be_rejected() {
+    let cases = [
+        (
+            "bogus binding on generic struct extend target",
+            "struct Box<T> { v: T }\nextend Box<i64, Bogus = DoesNotExist> { fn dummy(self) -> i64 { 0 } }\nfn main() {}",
+            Code::UnknownType,
+        ),
+        (
+            "binding on plain struct extend target",
+            "struct Foo { x: i64 }\nextend Foo<Item = i64> { fn get(self) -> i64 { self.x } }\nfn main() { let f = Foo(x: 1); print(f.get()) }",
+            Code::UnknownType,
+        ),
+        (
+            "binding on NoCopy parameter bound",
+            "fn f<T: NoCopy<Item = i64>>(t: T) {}\nfn main() {}",
+            Code::UnknownType,
+        ),
+        (
+            "binding on NoCopy associated type bound",
+            "interface I { type A: NoCopy<Item = i64> }\nfn main() {}",
+            Code::UnknownType,
+        ),
+    ];
+    for (name, src, want) in cases {
+        let got = check_codes(src);
+        assert!(
+            got.contains(&want),
+            "row: {name}, wanted {want:?}, got {got:?}"
+        );
+    }
+}
+
+#[test]
+fn projection_in_binding_should_reject_type_alias_projections() {
+    let cases = [
+        (
+            "type alias projection in type parameter bound",
+            "interface Has { type Part }\ntype Alias<X> = X.Part\nfn f<S: Has, T: Iterator<Item = Alias<S>>>(_s: S, mut t: T) -> S.Part? { t.next() }\nfn main() {}",
+            Code::ProjectionInBinding,
+        ),
+        (
+            "type alias projection in associated type bound",
+            "interface Has { type Part }\ntype Alias<X> = X.Part\ninterface Bad {\n    type Item\n    type Iter: Iterator<Item = Alias<Iter>> & Has\n}\nfn main() {}",
+            Code::ProjectionInBinding,
+        ),
+    ];
+    for (name, src, want) in cases {
+        let got = check_codes(src);
+        assert!(
+            got.contains(&want),
+            "row: {name}, wanted {want:?}, got {got:?}"
+        );
+    }
+}
+
+#[test]
+fn assoc_binding_reduction_should_accept_valid_seams() {
+    let deep_children = ".Child".repeat(70);
+    let deep_ty = format!("U{deep_children}.Item");
+    let cases = [
+        (
+            "requirement signature reduces under requirement bounds",
+            "interface B {\n    fn first<I: Iterator<Item = i64>>(self, mut it: I) -> I.Item?\n}\nstruct Impl: B {\n    fn first<I: Iterator<Item = i64>>(self, mut it: I) -> i64? { it.next() }\n}\nfn main() {}".to_string(),
+        ),
+        (
+            "dependent sibling binding in forward order",
+            "interface Conv<To> { type Out\n fn get(self) -> Out }\nfn uv<S: Iterator<Item = i64>, T: Conv<S.Item, Out = string>>(t: T) -> string { t.get() }\nfn main() {}".to_string(),
+        ),
+        (
+            "dependent sibling binding in reverse order",
+            "interface Conv<To> { type Out\n fn get(self) -> Out }\nfn vu<T: Conv<S.Item, Out = string>, S: Iterator<Item = i64>>(t: T) -> string { t.get() }\nfn main() {}".to_string(),
+        ),
+        (
+            "deep non-cyclic recursive chain past 64 steps",
+            format!(
+                "interface Tree {{\n    type Item\n    type Child: Tree<Item = Item>\n}}\nfn unwrap<U: Tree>(x: {deep_ty}) -> {deep_ty} {{ x }}\nfn main() {{}}"
+            ),
+        ),
+        (
+            "exhaustive match on generic enum payload reduced by binding",
+            "enum Wrap<I: Iterator> { Val(I.Item) }\nfn f<I: Iterator<Item = bool>>(x: Wrap<I>) -> i64 {\n    match x {\n        Val(true) => 1\n        Val(false) => 0\n    }\n}\nfn main() {}".to_string(),
+        ),
+    ];
+    for (name, src) in cases {
+        let got = diags(&src);
+        assert!(got.is_empty(), "row: {name}\ndiags: {got:?}");
+    }
+}
+
+#[test]
+fn unused_names_should_keep_interfaces_named_in_assoc_bindings() {
+    judge_unused();
+    let src = "\
+interface Foo { fn id(self) -> i64 }
+interface B { type Iter: Iterator<Item = any Foo> }
+fn use_b<T: B>(_x: T) {}
+fn main() {}";
+    let codes = check_codes(src);
+    assert!(
+        !codes.contains(&Code::UnusedItem),
+        "expected no W0012, got {codes:?}"
+    );
 }
