@@ -22,6 +22,7 @@ mod infer;
 #[cfg(test)]
 pub(crate) use infer::test_infer_type;
 mod interface;
+mod iterate;
 mod join;
 mod member;
 mod moves;
@@ -1022,6 +1023,9 @@ struct Checker<'src> {
     /// By the span of an expression, how the program wrote it when the typed tree does not say
     /// so (`Lowered`): the cycle check reads it for its labels.
     spellings: FxHashMap<Span, Lowered>,
+    /// Hidden `let mut` locals produced by `for` over move-only `Iterator`s, mapped to the loop
+    /// variable name for `check::moves` `MoveRequired` helps. Cleared after each function body.
+    for_iter_sources: FxHashMap<tir::LocalId, String>,
 }
 
 /// Deferred W0002 state collected while checking bodies and emitted after all bodies finish.
@@ -1939,6 +1943,7 @@ impl<'src> Checker<'src> {
             lowered_enums: Vec::new(),
             lowered_structs: Vec::new(),
             spellings: FxHashMap::default(),
+            for_iter_sources: FxHashMap::default(),
             written: None,
             const_infos: Vec::new(),
             aliases: Aliases::default(),
@@ -3671,6 +3676,7 @@ impl Checker<'_> {
             self.check_moves(id, &func, f, &param_modes, self_mode);
             self.body.types.bounds = saved_bounds;
         }
+        self.for_iter_sources.clear();
         Some(func)
     }
 

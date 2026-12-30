@@ -11,7 +11,7 @@ use super::Checker;
 use crate::ast::{self, ParamMode};
 use crate::conformance::ensure_stack;
 use crate::diagnostic::{
-    CannotMoveCause, DiagnosticKind, EmptyReason, MoveOriginKind, OverlapEarlier,
+    CannotMoveCause, DiagnosticKind, EmptyReason, ForMoveHelp, MoveOriginKind, OverlapEarlier,
 };
 use crate::source::Span;
 use crate::tir::{
@@ -2701,7 +2701,14 @@ impl MoveWalker<'_, '_> {
     fn walk_stmt(&mut self, stmt: &Stmt) {
         match stmt {
             Stmt::Let { local, init } => {
-                self.walk_expr(init, Demand::Own);
+                if let Some(item_name) = self.checker.for_iter_sources.get(local).cloned()
+                    && !matches!(init.kind, ExprKind::Move { .. })
+                    && self.is_move_only(init.ty)
+                {
+                    self.walk_for_move_only_iter(init, &item_name);
+                } else {
+                    self.walk_expr(init, Demand::Own);
+                }
                 // Reassigning/declaring clears any prior empty state on this local id.
                 let node = self.empty.get_root(*local);
                 self.empty.clear_subtree(node);
@@ -3406,6 +3413,40 @@ impl MoveWalker<'_, '_> {
             at: expr.span,
             mut_param,
             safe_fix,
+            for_loop: None,
+        });
+    }
+
+    fn walk_for_move_only_iter(&mut self, init: &Expr, item_name: &str) {
+        let Some(fp) = Self::extract_field_path(init) else {
+            self.walk_expr(init, Demand::Own);
+            return;
+        };
+        if let Some((origin, reason)) = self.empty.check_empty(fp.root, &fp.fields) {
+            self.emit_use_after_move(fp.root, &fp.fields, init.span, origin, reason);
+            return;
+        }
+        if !self.can_give_up(fp.root) {
+            let name = self.format_path(fp.root, &fp.fields);
+            let cause = self.role_cannot_move_cause(fp.root, init.ty);
+            self.checker.error(DiagnosticKind::CannotMove {
+                name,
+                at: init.span,
+                cause,
+            });
+            return;
+        }
+        let mut_param = self.is_mut_param(fp.root);
+        let is_mut_local = self.func.locals[fp.root.0].mutable;
+        self.checker.error(DiagnosticKind::MoveRequired {
+            name: self.format_path(fp.root, &fp.fields),
+            at: init.span,
+            mut_param,
+            safe_fix: false,
+            for_loop: Some(ForMoveHelp {
+                item: item_name.to_string(),
+                is_mut_local,
+            }),
         });
     }
 

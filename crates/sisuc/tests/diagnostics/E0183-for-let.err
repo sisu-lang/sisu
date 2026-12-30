@@ -1,0 +1,10 @@
+error[E0183]: `lines` is move-only, so this needs `move`
+  --> E0183-for-let.sisu:15:14
+   |
+15 |     for s in lines {
+   |              ^^^^^ this would copy `lines`, and `lines` has no copy
+   |
+   = help: write `for s in move lines` to consume it
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0183

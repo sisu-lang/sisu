@@ -1,9 +1,10 @@
-error[E0035]: `for` needs an array or a range; this is `i64`
+error[E0035]: `i64` is not iterable
  --> E0035.sisu:2:14
   |
 2 |     for n in 5 {
   |              ^
   |
+  = help: `for` takes an array, a range, or a value that conforms to `Iterable`
 help: use a range that starts at `0`
   |
 2 |     for n in 0..5 {

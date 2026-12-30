@@ -43,12 +43,12 @@ fn main() {
         print(s)
     }
 
-    let mut lines = open_lines()
+    let lines = open_lines()
     for s in move lines {
         print(s)
     }
 
-    let mut early = open_lines()
+    let early = open_lines()
     for s in move early {
         print(s)
         break

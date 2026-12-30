@@ -630,6 +630,7 @@ pub(crate) enum DiagnosticKind {
         at: Span,
         mut_param: bool,
         safe_fix: bool,
+        for_loop: Option<ForMoveHelp>,
     },
     /// A use of a place that may be empty after a `move`.
     UseAfterMove {
@@ -3242,6 +3243,13 @@ pub(crate) enum EmptyReason {
     Take,
 }
 
+/// Loop context for `MoveRequired` when a `for` loop uses a bare move-only `Iterator` variable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ForMoveHelp {
+    pub(crate) item: String,
+    pub(crate) is_mut_local: bool,
+}
+
 /// Why a place or temporary cannot give up its value (`CannotMove`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CannotMoveCause {
@@ -3273,6 +3281,7 @@ pub(crate) enum CannotMoveCause {
     ForIterable {
         place: Option<String>,
     },
+    ForIterableOnly,
 }
 
 /// What earlier access `Overlap` conflicts with.
@@ -5236,13 +5245,34 @@ impl From<DiagnosticKind> for Diagnostic {
                 at,
                 mut_param,
                 safe_fix,
+                for_loop,
             } => {
                 let d = Diagnostic::coded(
                     code,
                     at,
                     format!("`{name}` is move-only, so this needs `move`"),
                 );
-                if mut_param {
+                if let Some(ForMoveHelp { item, is_mut_local }) = for_loop {
+                    let (label, help) = if mut_param {
+                        (
+                            format!("`{name}` is a `mut` parameter, so it does not own its value"),
+                            format!("write `while let {item} = {name}.next()`"),
+                        )
+                    } else if is_mut_local {
+                        (
+                            format!("this would copy `{name}`, and `{name}` has no copy"),
+                            format!(
+                                "write `for {item} in move {name}` to consume it, or `while let {item} = {name}.next()` to keep it"
+                            ),
+                        )
+                    } else {
+                        (
+                            format!("this would copy `{name}`, and `{name}` has no copy"),
+                            format!("write `for {item} in move {name}` to consume it"),
+                        )
+                    };
+                    d.with_label(label).with_help(help)
+                } else if mut_param {
                     d.with_label(format!(
                         "`{name}` is a `mut` parameter, so it does not own its value"
                     ))
@@ -5370,6 +5400,9 @@ impl From<DiagnosticKind> for Diagnostic {
                             }
                             None => d,
                         }
+                    }
+                    CannotMoveCause::ForIterableOnly => {
+                        d.with_label("`for` only reads").with_help("delete `move`")
                     }
                 }
             }
@@ -6477,10 +6510,8 @@ impl From<DiagnosticKind> for Diagnostic {
                 at,
                 from_zero,
             } => {
-                let d = Diagnostic::coded(
-                    code,
-                    at,
-                    format!("`for` needs an array or a range; this is `{found}`"),
+                let d = Diagnostic::coded(code, at, format!("`{found}` is not iterable")).with_help(
+                    "`for` takes an array, a range, or a value that conforms to `Iterable`",
                 );
                 if from_zero {
                     d.with_fix(Fix {

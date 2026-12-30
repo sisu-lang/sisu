@@ -192,7 +192,7 @@ To keep a value that changes, pass the state as a `mut` parameter or return the 
 
 An *iterator* is a value with a method `next`. Each call of `next` gives the next element as an optional, and `None` when no element is left. The interface `Iterator` states this, with an associated type `Item`.
 
-```sisu pending
+```sisu
 fn main() {
     let xs = [10, 20, 30]
     for x in xs.iter() {
@@ -211,13 +211,14 @@ An *iterable* is a value that can make an iterator. The interface `Iterable` has
 
 - An array conforms to `Iterable`. `xs.iter()` gives the iterator of an array.
 - The iterator holds the array. A change to the array during the loop copies the array, and the loop sees the old elements.
-- Every iterator is an iterable. Its `iter()` gives a copy of the iterator itself.
+- Every copyable iterator is an iterable. Its `iter()` gives a copy of the iterator itself.
+- A move-only iterator is not an iterable. Use a temporary directly in `for`, or write `for x in move it` to consume a variable.
 - A range is a value. `0..n` and `0..=n` can be stored, passed and returned, and they are iterators of `i64`.
 
 **How `for` uses it**
 
 - `for x in e` with an array or a range works as [`for`](statements.md#for) tells.
-- For any other `e`, the type of `e` must conform to `Iterable`. The loop calls `e.iter()` once, then `next()` until the result is `None`.
+- For any other `e`, the type of `e` must conform to `Iterable` or be a move-only `Iterator`. For an `Iterable`, the loop calls `e.iter()` once, then `next()` until the result is `None`.
 - A `for` loop copies an iterator that is a value. After a `break`, the variable that held the iterator is where it was, and a second `for` over it starts again.
 - To continue where a loop stopped, call `next` in a `while let`.
 
