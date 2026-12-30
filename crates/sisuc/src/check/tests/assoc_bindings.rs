@@ -592,6 +592,42 @@ fn assoc_binding_reduction_should_accept_valid_seams() {
             "exhaustive match on wrapped generic enum payload via Outer.Inner after normalization",
             "struct Box<T> { v: T }\ninterface Outer { type Inner: Iterator }\nextend<I: Iterator> Box<I>: Outer { type Inner = I }\nenum Wrap<O: Outer> { Val(O.Inner.Item) }\nfn f<I: Iterator<Item = bool>>(x: Wrap<Box<I>>) -> i64 {\n    match x {\n        Val(true) => 1\n        Val(false) => 0\n    }\n}\nfn main() {}".to_string(),
         ),
+        (
+            "caller-supplied binding passed to callee requiring reduced bound",
+            "interface Conv<To> { type Out\n fn get(self) -> Out }\ninterface B<S: Iterator> { type Y: Conv<S.Item, Out = string>\n fn make(self) -> Y }\nfn need<C: Conv<i64, Out = string>>(c: C) {}\nfn use_b<S: Iterator<Item = i64>, U: B<S>>(u: U) { need(u.make()) }\nfn main() {}".to_string(),
+        ),
+        (
+            "interface B declared before A passed to callee requiring reduced bound",
+            "interface Conv<To> { type Out\n fn get(self) -> Out }\ninterface B<T: A> { type Y: Conv<T.X.Item, Out = string>\n fn make(self) -> Y }\ninterface A { type X: Iterator<Item = i64> }\nfn need<C: Conv<i64, Out = string>>(c: C) {}\nfn use_b<T: A, U: B<T>>(u: U) { need(u.make()) }\nfn main() {}".to_string(),
+        ),
+        (
+            "interface B without own binding passed to callee requiring reduced bound",
+            "interface Conv<To> { type Out\n fn get(self) -> Out }\ninterface A { type X: Iterator<Item = i64> }\ninterface B<T: A> { type Y: Conv<T.X.Item>\n fn make(self) -> Y }\nfn need<C: Conv<i64>>(c: C) {}\nfn use_b<T: A, U: B<T>>(u: U) { need(u.make()) }\nfn main() {}".to_string(),
+        ),
+        (
+            "extend conformance implementing S.Item return as i64",
+            "interface B<S: Iterator> { fn first(self) -> S.Item? }\nstruct Box<T> { it: T }\nextend<I: Iterator<Item = i64>> Box<I>: B<I> { fn first(self) -> i64? { None } }\nfn main() {}".to_string(),
+        ),
+        (
+            "extend conformance implementing S.Item return as I.Item",
+            "interface B<S: Iterator> { fn first(self) -> S.Item? }\nstruct Box<T> { it: T }\nextend<I: Iterator<Item = i64>> Box<I>: B<I> { fn first(self) -> I.Item? { None } }\nfn main() {}".to_string(),
+        ),
+        (
+            "struct conformance implementing S.Item return as i64",
+            "interface B<S: Iterator> { fn first(self) -> S.Item? }\nstruct Box<I: Iterator<Item = i64>>: B<I> { it: I\n fn first(self) -> i64? { None } }\nfn main() {}".to_string(),
+        ),
+        (
+            "struct conformance implementing S.Item return as I.Item",
+            "interface B<S: Iterator> { fn first(self) -> S.Item? }\nstruct Box<I: Iterator<Item = i64>>: B<I> { it: I\n fn first(self) -> I.Item? { None } }\nfn main() {}".to_string(),
+        ),
+        (
+            "extend conformance implementing S.Item parameter as i64",
+            "interface B<S: Iterator> { fn take(self, x: S.Item) }\nstruct Box<T> { it: T }\nextend<I: Iterator<Item = i64>> Box<I>: B<I> { fn take(self, x: i64) {} }\nfn main() {}".to_string(),
+        ),
+        (
+            "extend conformance implementing S.Item method bound as i64",
+            "interface Conv<To> { fn id(self) -> i64 }\ninterface B<S: Iterator> { fn f<U: Conv<S.Item>>(self, u: U) -> i64 }\nstruct Box<T> { it: T }\nextend<I: Iterator<Item = i64>> Box<I>: B<I> { fn f<U: Conv<i64>>(self, u: U) -> i64 { u.id() } }\nfn main() {}".to_string(),
+        ),
     ];
     for (name, src) in cases {
         let got = diags(&src);
@@ -647,6 +683,42 @@ fn assoc_binding_dag_should_reduce_in_linear_steps() {
         crate::check::assoc::REDUCE_STEPS.set(0);
         let got = diags(&src);
         assert!(got.is_empty(), "depth {depth} failed: {got:?}");
+        crate::check::assoc::REDUCE_STEPS.get()
+    });
+}
+
+#[test]
+fn assoc_binding_rev_chain_should_reduce_in_linear_steps() {
+    use std::fmt::Write as _;
+    // GIVEN a reverse-ordered chain of associated-type bounds or sibling parameter bounds
+    // WHEN the checker reduces the bounds to canonical form
+    // THEN `REDUCE_STEPS` grows linearly with the chain length
+    crate::mir::tests::assert_near_linear_for_at("reverse interface assoc chain: ", 8, |n| {
+        let mut src = String::from("interface Conv<To> { type Out }\ninterface Chain {\n");
+        for i in (1..n).rev() {
+            let prev = i - 1;
+            let _ = writeln!(src, "    type T{i}: Conv<T{prev}.Out, Out = i64>");
+        }
+        let _ = writeln!(src, "    type T0: Conv<i64, Out = i64>\n}}\nfn main() {{}}");
+        crate::check::assoc::REDUCE_STEPS.set(0);
+        let got = diags(&src);
+        assert!(got.is_empty(), "n={n} failed: {got:?}");
+        crate::check::assoc::REDUCE_STEPS.get()
+    });
+    crate::mir::tests::assert_near_linear_for_at("reverse sibling param chain: ", 8, |n| {
+        let mut params = Vec::with_capacity(n);
+        for i in (1..n).rev() {
+            let prev = i - 1;
+            params.push(format!("T{i}: Conv<T{prev}.Out, Out = i64>"));
+        }
+        params.push("T0: Conv<i64, Out = i64>".to_string());
+        let src = format!(
+            "interface Conv<To> {{ type Out }}\nfn chain<{}>() {{}}\nfn main() {{}}",
+            params.join(", ")
+        );
+        crate::check::assoc::REDUCE_STEPS.set(0);
+        let got = diags(&src);
+        assert!(got.is_empty(), "n={n} failed: {got:?}");
         crate::check::assoc::REDUCE_STEPS.get()
     });
 }
