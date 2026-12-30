@@ -353,6 +353,9 @@ pub(crate) struct Conformances {
     heads: FxHashMap<Head, Vec<InterfaceId>>,
     /// Prelude `(Iterator, Iterable)` pair for rule 3 during normalization, set by the checker.
     iterator_iterable: Option<(InterfaceId, InterfaceId)>,
+    /// Move-only flags for structs and enums so normalization checks rule 3 copyability.
+    move_only_structs: Vec<bool>,
+    move_only_enums: Vec<bool>,
 }
 
 impl Conformances {
@@ -364,6 +367,22 @@ impl Conformances {
     /// Returns the prelude `(Iterator, Iterable)` interfaces when set.
     pub(crate) fn iterator_iterable(&self) -> Option<(InterfaceId, InterfaceId)> {
         self.iterator_iterable
+    }
+
+    /// Records move-only flags for structs and enums so rule 3 skips move-only types.
+    pub(crate) fn set_move_only(&mut self, structs: Vec<bool>, enums: Vec<bool>) {
+        self.move_only_structs = structs;
+        self.move_only_enums = enums;
+    }
+
+    /// Whether `id` is move-only as recorded by `set_move_only`.
+    pub(crate) fn is_move_only_struct(&self, id: StructId) -> bool {
+        self.move_only_structs.get(id.0).copied().unwrap_or(false)
+    }
+
+    /// Whether `id` is move-only as recorded by `set_move_only`.
+    pub(crate) fn is_move_only_enum(&self, id: EnumId) -> bool {
+        self.move_only_enums.get(id.0).copied().unwrap_or(false)
     }
 
     /// Drops conformances that reference functions at or above `func_limit` (used by `mono`'s fast
@@ -381,8 +400,12 @@ impl Conformances {
             })
             .collect();
         let iterator_iterable = self.iterator_iterable;
+        let move_only_structs = std::mem::take(&mut self.move_only_structs);
+        let move_only_enums = std::mem::take(&mut self.move_only_enums);
         *self = Self::default();
         self.iterator_iterable = iterator_iterable;
+        self.move_only_structs = move_only_structs;
+        self.move_only_enums = move_only_enums;
         for (interface, conformance) in kept {
             self.add(interface, conformance);
         }
@@ -3266,13 +3289,6 @@ impl Program {
         let mut name = String::new();
         write_type(&mut name, ty, |head| self.head(head));
         name
-    }
-
-    /// A type as user-facing output prints it, rendering prelude-only `$` iterators as
-    /// `<iterator of T>`.
-    pub(crate) fn shown_type_name(&self, ty: Type) -> String {
-        let is_hidden = |id: StructId| self.structs[id.0].name.starts_with('$');
-        crate::types::format_shown_type(ty, &|head| self.head(head), &is_hidden)
     }
 
     /// `<a, b>` for `args`, each named as `type_name` names it; nothing for none.

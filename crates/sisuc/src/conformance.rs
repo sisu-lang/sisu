@@ -1352,6 +1352,10 @@ impl Normalizer<'_> {
             if args == TypeArgs::NONE
                 && let Some((iterator, iterable)) = self.conformances.iterator_iterable()
                 && interface == iterable
+                && !base.is_move_only(
+                    |id| self.conformances.is_move_only_struct(id),
+                    |id| self.conformances.is_move_only_enum(id),
+                )
                 && find_with_budget(
                     self.conformances,
                     iterator,

@@ -2289,6 +2289,9 @@ impl Checker<'_> {
         self.marked = self.unbuilt.clone();
         self.read_declared_bounds();
         self.holds_table = self.holds_table();
+        let (move_only_structs, move_only_enums) = self.holds_table.move_only_flags();
+        self.conformances
+            .set_move_only(move_only_structs, move_only_enums);
         self.conformances(items);
         self.collect_ambiguous_methods();
         let normalized = self.normalize_declarations();
@@ -2382,18 +2385,29 @@ impl Checker<'_> {
             })
     }
 
-    /// Whether `ty` is `Range<i64>` from `lang.sisu`.
-    pub(super) fn is_range_i64(&self, ty: Type) -> bool {
-        matches!(
-            ty.kind(),
-            TypeKind::Struct(id, args)
-                if id == self.lang.range
-                    && args.get() == [Type::I64]
-                    && self
-                        .structs
-                        .get(id.0)
-                        .is_some_and(|s| s.name.span.in_prelude() && s.name.name.as_str() == "Range")
-        )
+    /// Whether `ty` is `Range<i64>` from `lang.sisu`, or `Range` over an open integer inference
+    /// variable, unifying that variable with `i64` on match.
+    pub(super) fn match_range_i64(&mut self, ty: Type) -> bool {
+        let ty = self.table.resolve(ty);
+        let TypeKind::Struct(id, args) = ty.kind() else {
+            return false;
+        };
+        if id != self.lang.range
+            || !self
+                .structs
+                .get(id.0)
+                .is_some_and(|s| s.name.span.in_prelude() && s.name.name.as_str() == "Range")
+        {
+            return false;
+        }
+        let [arg] = args.get() else {
+            return false;
+        };
+        let arg = self.table.resolve(*arg);
+        if arg == Type::I64 {
+            return true;
+        }
+        self.table.is_open_int_ty(arg) && self.unify(arg, Type::I64)
     }
 
     /// Whether `interface` is the language interface `NoCopy`. Checks the declaration name and

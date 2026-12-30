@@ -1314,14 +1314,20 @@ impl Checker<'_> {
                     self.generated_display(span, receiver, site, args, listed)
                 }
                 Ok(Found::GeneratedIter) => {
+                    if !site.written.is_empty() {
+                        self.not_generic(site.name.name, site.angles);
+                    }
                     if !args.is_empty() {
+                        let ty = type_of(&receiver)
+                            .expect("a call to a generated `iter` should have a receiver type");
                         let reported = self.error(DiagnosticKind::ArgumentCount {
-                            name: "iter".to_string(),
+                            name: self.method_name(ty, "iter"),
                             want: 0,
                             want_max: None,
                             found: args.len(),
                             at: span,
                         });
+                        self.labels(args);
                         self.stray(args);
                         return Err(Poisoned::untyped(reported));
                     }

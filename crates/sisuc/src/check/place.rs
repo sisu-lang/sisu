@@ -1380,7 +1380,7 @@ impl Checker<'_> {
         cause: Immutable,
     ) -> (Option<DiagnosticKind>, Option<Reported>) {
         let d = change.immutable(name, at, cause);
-        if change.holds() {
+        if change.holds() || change == Change::Element {
             return (Some(d), None);
         }
         (None, Some(self.error(d)))
@@ -1666,9 +1666,14 @@ impl Checker<'_> {
                                     |c| c.value(index, Expectation::Member),
                                 );
                                 if let Ok(idx_expr) = &raw_idx
-                                    && c.is_range_i64(c.table.resolve(idx_expr.ty))
+                                    && c.match_range_i64(idx_expr.ty)
                                 {
-                                    let reported = c.stored_range_write(target.span, base, bty);
+                                    let place = is_place(base) && c.rooted_place(base);
+                                    if !inner.writable {
+                                        inner.held = None;
+                                    }
+                                    let reported =
+                                        c.stored_range_write(target.span, base, bty, place);
                                     return (
                                         inner,
                                         None,
@@ -1677,6 +1682,12 @@ impl Checker<'_> {
                                         Some((Ok(idx_expr.clone()), true)),
                                         Some(mark),
                                     );
+                                }
+                                if inner_change == Change::Element
+                                    && let Some(d) = inner.held.take()
+                                {
+                                    let reported = c.error(d);
+                                    inner.reported.get_or_insert(reported);
                                 }
                                 let optional = base_val_ty.filter(|&ty| is_optional_array(ty));
                                 let usage =
@@ -1691,6 +1702,12 @@ impl Checker<'_> {
                                     Some((raw_idx, false)),
                                     Some(mark),
                                 );
+                            }
+                            if inner_change == Change::Element
+                                && let Some(d) = inner.held.take()
+                            {
+                                let reported = c.error(d);
+                                inner.reported.get_or_insert(reported);
                             }
                             // The array of an optional array is no place, yet its element has a
                             // type.
@@ -1985,7 +2002,12 @@ impl Checker<'_> {
             // A write inside a value that a call gives is lost. A `push` may be a method of the
             // field's own type, which reads it.
             let (held, reported, temporary) = match change {
-                Change::Assign | Change::Element | Change::Field => {
+                Change::Element => (
+                    Some(DiagnosticKind::AssignToExpression { at, range: None }),
+                    None,
+                    None,
+                ),
+                Change::Assign | Change::Field => {
                     let d = DiagnosticKind::AssignToExpression { at, range: None };
                     (None, Some(self.error(d)), None)
                 }
@@ -2189,6 +2211,10 @@ impl Checker<'_> {
                 Change::Assign | Change::Element | Change::Field => None,
             };
             let (held, reported) = match change {
+                Change::Element => (
+                    Some(DiagnosticKind::AssignToExpression { at, range: None }),
+                    None,
+                ),
                 Change::Push(..) | Change::Receiver(..) => (
                     Some(DiagnosticKind::PushToTemporary {
                         at,
@@ -2197,7 +2223,7 @@ impl Checker<'_> {
                     }),
                     None,
                 ),
-                Change::Assign | Change::Element | Change::Field | Change::MutArg => (
+                Change::Assign | Change::Field | Change::MutArg => (
                     None,
                     Some(self.error(DiagnosticKind::AssignToExpression { at, range: None })),
                 ),

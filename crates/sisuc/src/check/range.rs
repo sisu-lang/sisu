@@ -64,7 +64,9 @@ impl Checker<'_> {
                 missing: MissingBound::End,
                 place,
             },
-            (Some(_), Some(_)) => RangeForm::Anywhere,
+            (Some(_), Some(_)) => {
+                unreachable!("both-bounds ranges are values, not RangeOutsideFor")
+            }
         };
         DiagnosticKind::RangeOutsideFor {
             at: range.span,
@@ -348,8 +350,11 @@ impl Checker<'_> {
         target_span: Span,
         base: &ast::Expr,
         base_ty: Type,
+        place: bool,
     ) -> Reported {
-        let write = if base_ty == Type::STRING {
+        let write = if !place {
+            RangeWrite::Temporary
+        } else if base_ty == Type::STRING {
             RangeWrite::StringValue
         } else {
             RangeWrite::ArrayValue
@@ -463,10 +468,18 @@ impl Checker<'_> {
         };
         let ExprKind::Range(range) = &arg.value.kind else {
             let errors = self.diagnostics.errors();
-            let checked_arg = self.expr(&arg.value, Expectation::Poisoned);
+            let earlier = errors > 0 || !self.parse_errors.is_empty();
+            let close_mark = self.table.enter_close();
+            let expected = if earlier {
+                Expectation::Poisoned
+            } else {
+                Expectation::Member
+            };
+            let checked_arg = self.expr(&arg.value, expected);
             if let Ok(expr) = &checked_arg
-                && self.is_range_i64(self.table.resolve(expr.ty))
+                && self.match_range_i64(expr.ty)
             {
+                self.table.close_held(close_mark);
                 let sliced =
                     self.slice_by_range_value(span, (receiver, Type::STRING), checked_arg, true);
                 return match (sliced, labeled) {
@@ -477,7 +490,6 @@ impl Checker<'_> {
                 };
             }
             let ty = type_of(&checked_arg);
-            let earlier = errors > 0 || !self.parse_errors.is_empty();
             let failed = self.diagnostics.errors() > errors || ty.is_none() && earlier;
             let reported = if failed {
                 match checked_arg {
@@ -491,6 +503,10 @@ impl Checker<'_> {
                     call,
                 })
             };
+            if let Some(ty) = ty {
+                self.table.poison_any(ty);
+            }
+            self.table.close_held(close_mark);
             return Err(Poisoned::untyped(reported));
         };
         if error_for_good(range) {
@@ -576,7 +592,7 @@ impl Checker<'_> {
             (Some(start), None) if range.inclusive => RangeForm::NoEnd {
                 quote: (self.source.quote(range.span)).zip(self.source.quote(start.span)),
             },
-            _ => RangeForm::Anywhere,
+            _ => unreachable!("only missing-bound ranges fail unconditionally in an index"),
         };
         DiagnosticKind::RangeOutsideFor {
             at: range.span,

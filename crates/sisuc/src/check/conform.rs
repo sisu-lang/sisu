@@ -963,6 +963,7 @@ impl Checker<'_> {
                 self.lang.iterator
             };
             let params = self.source_params(p.source).0.len();
+            let mut clashed = false;
             if let Some((k, _)) = conformance::clash(
                 &self.conformances,
                 other,
@@ -970,17 +971,20 @@ impl Checker<'_> {
                 params,
                 tir::TypeArgs::NONE,
             ) {
+                clashed = true;
                 let earlier = added.ats.get(&(other, k)).copied().unwrap_or(p.at);
-                if interface == self.lang.iterable || p.at.start() > earlier.start() {
+                let report_here = p.at.start() > earlier.start()
+                    || (p.at.start() == earlier.start() && interface == self.lang.iterable);
+                if report_here {
                     let name = self.interfaces[interface.0].name.name.to_string();
                     let owner = Some(self.type_name(p.target));
                     self.error(DiagnosticKind::DefinedTwice {
                         name,
-                        kind: crate::diagnostic::Definition::Method,
+                        kind: crate::diagnostic::Definition::Interface,
                         at: p.at,
                         first: crate::diagnostic::Earlier::At {
                             span: earlier,
-                            kind: crate::diagnostic::Definition::Method,
+                            kind: crate::diagnostic::Definition::Interface,
                             owner,
                         },
                         help: None,
@@ -988,23 +992,51 @@ impl Checker<'_> {
                 }
             }
             if interface == self.lang.iterator
+                && !clashed
                 && !self.is_move_only(p.target)
-                && let Some(Declared::Known(func)) = self.own_method(p.target, iter_sym)
+                && let Some(holder) = super::extend::method_holder(p.target)
             {
-                let at = self.signatures[func.0].span;
-                if !at.in_prelude() {
-                    let owner = Some(self.type_name(p.target));
-                    self.error(DiagnosticKind::DefinedTwice {
-                        name: "iter".to_string(),
-                        kind: crate::diagnostic::Definition::Method,
-                        at,
-                        first: crate::diagnostic::Earlier::At {
-                            span: p.at,
+                let mut conflicts = Vec::new();
+                let body = match holder {
+                    Holder::Struct(s) => self.structs[s.0].methods.get(&iter_sym).copied(),
+                    Holder::Enum(e) => self.enums[e.0].methods.get(&iter_sym).copied(),
+                    Holder::Array | Holder::Number(_) | Holder::Interface(_) => None,
+                };
+                if let Some(Declared::Known(func)) = body {
+                    conflicts.push(self.signatures[func.0].span);
+                }
+                if let Some(blocks) = self.extension_methods.get(&(holder, iter_sym)) {
+                    for &(at, func) in blocks {
+                        let ext = &self.extensions[at];
+                        if ext.interface.is_some() {
+                            continue;
+                        }
+                        if let Some(shared) = conformance::overlap(
+                            &[p.target],
+                            params,
+                            &[ext.target],
+                            ext.type_params.len(),
+                        ) && shared.iter().all(|&t| !self.is_move_only(t))
+                        {
+                            conflicts.push(self.signatures[func.0].span);
+                        }
+                    }
+                }
+                let owner = Some(self.type_name(p.target));
+                for at in conflicts {
+                    if !at.in_prelude() {
+                        self.error(DiagnosticKind::DefinedTwice {
+                            name: "iter".to_string(),
                             kind: crate::diagnostic::Definition::Method,
-                            owner,
-                        },
-                        help: None,
-                    });
+                            at,
+                            first: crate::diagnostic::Earlier::At {
+                                span: p.at,
+                                kind: crate::diagnostic::Definition::Method,
+                                owner: owner.clone(),
+                            },
+                            help: None,
+                        });
+                    }
                 }
             }
         }

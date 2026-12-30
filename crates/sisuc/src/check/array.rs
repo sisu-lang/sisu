@@ -499,7 +499,7 @@ impl Checker<'_> {
                 },
             );
             if let Ok(idx_expr) = &raw_index
-                && self.is_range_i64(self.table.resolve(idx_expr.ty))
+                && self.match_range_i64(idx_expr.ty)
                 && let Some(ty) = base_ty
             {
                 self.table.close_held(close_mark);

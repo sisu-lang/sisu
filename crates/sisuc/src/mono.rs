@@ -2008,8 +2008,19 @@ impl Mono {
         let ty = e.ty;
         match &mut e.kind {
             K::TypeName(ty) => {
-                let concrete = self.ty(*ty, args);
-                let shown = self.out.shown_type_name(concrete);
+                // Format before `self.output` turns `$ArrayIter<T>` into an argless instance name.
+                let concrete = self.subst(*ty, args);
+                if self.failed() {
+                    return;
+                }
+                let _ = self.output(concrete);
+                if self.failed() {
+                    return;
+                }
+                let shown =
+                    crate::types::format_shown_type(concrete, &|head| self.head(head), &|id| {
+                        self.head(Head::Struct(id)).starts_with('$')
+                    });
                 e.kind = K::Str(std::sync::Arc::from(shown));
             }
             K::Int(_)

@@ -256,6 +256,14 @@ impl Table {
         )
     }
 
+    /// Whether `ty` resolves directly to an open `Int` or `Integer` variable.
+    pub(in crate::check) fn is_open_int_ty(&self, ty: Type) -> bool {
+        matches!(
+            self.shallow(ty).kind(),
+            TypeKind::Infer(id) if matches!(self.sets.root(id.0).kind, Kind::Int | Kind::Integer)
+        )
+    }
+
     /// Whether `ty` reaches any unbound `Kind::Any` root, regardless of `poisoned` or `reported`.
     pub(in crate::check) fn holds_open_any(&self, ty: Type) -> bool {
         if !ty.holds_infer() {

@@ -2945,9 +2945,6 @@ pub(crate) enum ColonBound {
 
 /// How a range is wrong where the checker finds it.
 pub(crate) enum RangeForm {
-    /// A range with both bounds, where only a `for` source, a pattern, an index or a string's
-    /// `get` argument can be one.
-    Anywhere,
     /// A range with a missing bound, where only an index or a string's `get` can have one.
     MissingBound {
         missing: MissingBound,
@@ -3017,11 +3014,6 @@ impl RangeForm {
         const MISSING: &str =
             "a range with a missing bound can only be an index or a string's `get` argument";
         match self {
-            Self::Anywhere => Diagnostic::coded(
-                code,
-                at,
-                "a range can only be a `for` source, a pattern, an index or a string's `get` argument",
-            ),
             Self::MissingBound { missing, place } => {
                 let label = match missing {
                     MissingBound::Start => "this range has no start",

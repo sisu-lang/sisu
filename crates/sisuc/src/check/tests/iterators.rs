@@ -91,7 +91,13 @@ struct MoveBoth: NoCopy, Iterator, Iterable {
 
 fn main() {}
 ";
-    codes(move_only, &[(Code::DefinedTwice, (1, 36))]);
+    codes(
+        move_only,
+        &[
+            (Code::DefinedTwice, (1, 36)),
+            (Code::MoveOnlyNeedsCopy, (3, 17)),
+        ],
+    );
 
     let own_iter = "\
 struct Counter: Iterator {
@@ -103,7 +109,7 @@ struct Counter: Iterator {
 
 fn main() {}
 ";
-    codes(own_iter, &[(Code::DefinedTwice, (5, 5))]);
+    codes(own_iter, &[(Code::DefinedTwice, (5, 8))]);
 
     let specialized_iter = "\
 struct Box<T> {
@@ -121,7 +127,7 @@ extend Box<i64> {
 
 fn main() {}
 ";
-    codes(specialized_iter, &[(Code::DefinedTwice, (11, 5))]);
+    codes(specialized_iter, &[(Code::DefinedTwice, (11, 8))]);
 }
 
 #[test]
