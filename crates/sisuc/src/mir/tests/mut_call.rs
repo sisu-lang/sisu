@@ -1125,3 +1125,47 @@ fn safe_plain_receiver_should_skip_prelude_read_and_borrow_nocopy() {
         assert_safe_plain_borrows_nocopy(row, src, fn_name, store_after_end);
     }
 }
+
+/// GIVEN a `MutCall` with a `NoCopy` indexed `args[0]` call and a sibling `mut b[0]`
+/// WHEN its MIR is built
+/// THEN the `args[0]` index call runs before `take b#1[0]`
+#[test]
+fn eval_mut_call_prelude_should_evaluate_complex_arg_zero_before_sibling_mut() {
+    let printed = built(
+        "struct Token: NoCopy { name: string }\n\
+         fn side() -> i64 { 0 }\n\
+         fn take_two(a: Token, mut b: Token) -> i64 { b.name += \"!\"; a.name.len() + b.name.len() }\n\
+         fn target() -> i64 {\n\
+             let xs = [Token(name: \"hi\")]\n\
+             let mut b = [Token(name: \"yo\")]\n\
+             let n = take_two(xs[side()], mut b[0])\n\
+             print(xs[0].name)\n\
+             print(b[0].name)\n\
+             n\
+         }\n\
+         fn main() { print(target()) }",
+    );
+    let f = raw_function(&printed, "target");
+    let side_line = f
+        .lines()
+        .find(|line| line.contains("= call side()"))
+        .unwrap_or_else(|| panic!("expected `= call side()` in target:\n{f}"));
+    let idx_local = side_line
+        .split(" = ")
+        .next()
+        .expect("call side() should assign an index local")
+        .trim();
+    let side_pos = f.find("= call side()").expect("side call position");
+    let take_pos = f
+        .find("= take b#1[0]")
+        .unwrap_or_else(|| panic!("expected `= take b#1[0]` in target:\n{f}"));
+    assert!(
+        side_pos < take_pos,
+        "expected `= call side()` before `= take b#1[0]`:\n{f}"
+    );
+    let call_pat = format!("call take_two(xs#0[{idx_local}], move ");
+    assert!(
+        f.contains(&call_pat),
+        "expected `{call_pat}` reusing `{idx_local}`:\n{f}"
+    );
+}
