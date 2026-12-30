@@ -1,9 +1,9 @@
 interface Source {
-    type Item
-    fn next(self) -> Item?
+    type Part
+    fn next(self) -> Part?
 }
 
-fn first<S>(s: S, x: S.Item) {
+fn first<S>(s: S, x: S.Part) {
     print(1)
 }
 

@@ -1631,8 +1631,9 @@ fn a_declaration_should_close_its_listed_interfaces_in_one_walk() {
         clean(&src);
         CLOSURE_STEPS.get()
     };
-    assert_eq!(steps(32), 32);
-    assert_eq!(steps(64), 64);
+    // `Iterable`'s `type Iter: Iterator` in `lang.sisu` adds 2 steps.
+    assert_eq!(steps(32), 2 + 32);
+    assert_eq!(steps(64), 2 + 64);
 }
 
 /// The check of choices reads each conformance and each choice a fixed number of times, whatever
@@ -1997,8 +1998,9 @@ fn each_missing_inherited_interface_should_be_traced_back_without_a_search() {
         CLOSURE_STEPS.get()
     };
     // The root, then one read of the inheritance of `Root` for each of the others.
-    assert_eq!(steps(32), 1 + 32);
-    assert_eq!(steps(64), 1 + 64);
+    // `Iterable`'s `type Iter: Iterator` in `lang.sisu` adds 2 steps.
+    assert_eq!(steps(32), 2 + 1 + 32);
+    assert_eq!(steps(64), 2 + 1 + 64);
 }
 
 /// A call that more than one block answers reads the results of its candidates a fixed number of

@@ -1,7 +1,7 @@
-error[E0030]: `S` has no associated type `Item`
+error[E0030]: `S` has no associated type `Part`
  --> E0030-associated.sisu:6:24
   |
-6 | fn first<S>(s: S, x: S.Item) {
+6 | fn first<S>(s: S, x: S.Part) {
   |                        ^^^^
   |
   = help: add a bound: `S: Source`
