@@ -3164,13 +3164,29 @@ impl Checker<'_> {
         k: usize,
         stands: TypeArgs,
     ) -> bool {
+        self.record_holds_with(interface, k, stands, false)
+    }
+
+    /// `record_holds`, deferring parameters with open inference variables when `allow_open` is
+    /// true. Only interface-extension discovery passes `allow_open = true`.
+    pub(super) fn record_holds_with(
+        &mut self,
+        interface: InterfaceId,
+        k: usize,
+        stands: TypeArgs,
+        allow_open: bool,
+    ) -> bool {
         let Some((_, bounds)) = self.conformance_bounds.get(&(interface, k)) else {
             return true;
         };
         let bounds = bounds.clone();
         for (i, bounds) in bounds.iter().enumerate() {
-            let on = self.table.resolve(stands.get()[i]);
-            if on.holds_infer() {
+            let on = if allow_open {
+                self.table.resolve(stands.get()[i])
+            } else {
+                stands.get()[i]
+            };
+            if allow_open && on.holds_infer() {
                 continue;
             }
             if !bounds.no_copy && !bounds.poisoned_no_copy && self.is_move_only(on) {
