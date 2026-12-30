@@ -196,13 +196,22 @@ An *iterator* is a value with a method `next`. Each call of `next` gives the nex
 fn main() {
     let xs = [10, 20, 30]
     for x in xs.iter() {
-        print(x)                       // 10, 20, 30
+        print(x)
     }
     let mut it = xs.iter()
     while let x = it.next() {
-        print(x)                       // 10, 20, 30
+        print(x)
     }
 }
+```
+
+```output
+10
+20
+30
+10
+20
+30
 ```
 
 An *iterable* is a value that can make an iterator. The interface `Iterable` has the associated types `Item` and `Iter`, and a method `iter`. A `for` loop takes an iterable.

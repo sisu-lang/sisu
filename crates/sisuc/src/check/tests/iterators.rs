@@ -495,7 +495,7 @@ fn for_over_move_only_iterator_and_move_sources_should_follow_rules() {
         (
             "move temporary copyable iterator",
             "fn main() {\n    for x in move (0..3) {}\n}",
-            vec![(Code::CannotMove, (move_iter_line(2), 20))],
+            vec![(Code::CannotMove, (move_iter_line(2), 19))],
         ),
         (
             "bare move-only iterable stays live",
