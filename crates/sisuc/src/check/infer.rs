@@ -21,7 +21,7 @@ use crate::number::NumberType;
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, ExprKind, Type, TypeKind};
-use crate::types::InferId;
+use crate::types::{InferId, Nominal, intern_nominal, nominal, nominal_of};
 
 mod checker;
 mod defaulting;
@@ -40,13 +40,13 @@ pub(super) use defaulting::DefaultingCache;
 #[cfg(test)]
 use defaulting::{DefaultMatchState, GenericPatTrie, MAX_PAT_TRIE_NODES};
 use sets::{Root, Sets};
+use shape::push_outside_roots;
 pub(super) use shape::{
-    LiveAnyDag, Nominal, PendingWatches, can_fill_clash, has_multiple_hole_places, intern_nominal,
-    leaf_fits, leaf_part, nominal, open_infer_mask, outside_roots, strip_optionals, subst_sparse,
+    LiveAnyDag, PendingWatches, can_fill_clash, has_multiple_hole_places, leaf_fits, leaf_part,
+    open_infer_mask, outside_roots, strip_optionals, subst_sparse,
 };
 #[cfg(test)]
 use shape::{leaf_fits_exact, subst_sparse_in};
-use shape::{nominal_of, push_outside_roots};
 #[cfg(test)]
 use unify::for_each_open_child_budgeted;
 use unify::{UnifyStop, for_each_open_child};

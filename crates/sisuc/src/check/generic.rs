@@ -35,7 +35,10 @@ use crate::parser::is_place;
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
-use crate::types::{HOLE_INDEX, MARK_INDEX, REJECTED_INDEX};
+use crate::types::{
+    HOLE_INDEX, MARK_INDEX, Nominal, REJECTED_INDEX, intern_nominal, nominal, nominal_of,
+    same_nominal,
+};
 
 /// How many visits a walk makes before its `WalkMemo` keeps answers. The types of a normal call
 /// are small, so such a walk makes no entry and does no hashing.
@@ -741,7 +744,7 @@ fn mark_carried_params(
     if seen.get(&ty).is_some() {
         return;
     }
-    if let Some((_, args)) = super::infer::nominal(ty) {
+    if let Some((_, args)) = nominal(ty) {
         for &arg in args.get() {
             mark_carried_params(arg, marked, bit, param_args, seen, found);
         }
@@ -999,7 +1002,7 @@ impl Bindings {
         if memo && let Some(met) = self.walked.get(&(pattern, value)) {
             return met;
         }
-        let met = crate::conformance::ensure_stack(|| self.bind_kinds(kind, value));
+        let met = crate::conformance::ensure_stack(|| self.bind_kinds(pattern, kind, value));
         if memo {
             self.walked.put((pattern, value), met);
         }
@@ -1007,8 +1010,8 @@ impl Bindings {
     }
 
     /// `bind`, by the kinds of `pattern` and `value`.
-    fn bind_kinds(&mut self, pattern: TypeKind, value: Type) -> bool {
-        match (pattern, value.kind()) {
+    fn bind_kinds(&mut self, pattern: Type, pattern_kind: TypeKind, value: Type) -> bool {
+        match (pattern_kind, value.kind()) {
             (TypeKind::Param(_, i), _) => {
                 let i = i as usize;
                 if let Some(bound) = self.found[i] {
@@ -1021,9 +1024,13 @@ impl Bindings {
             }
             (TypeKind::Array(p), TypeKind::Array(v))
             | (TypeKind::Optional(p), TypeKind::Optional(v)) => self.bind(p, v),
-            (TypeKind::Struct(a, p), TypeKind::Struct(b, v)) if a == b => self.bind_all(p, v),
-            (TypeKind::Enum(a, p), TypeKind::Enum(b, v)) if a == b => self.bind_all(p, v),
-            (TypeKind::Any(a, p), TypeKind::Any(b, v)) if a == b => self.bind_all(p, v),
+            (TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..), _) => {
+                if let Some((p, v)) = same_nominal(pattern, value) {
+                    self.bind_all(p, v)
+                } else {
+                    false
+                }
+            }
             (TypeKind::Function(ap, ar, am), TypeKind::Function(bp, br, bm))
                 if am == bm && ap.get().len() == bp.get().len() =>
             {
@@ -1043,9 +1050,6 @@ impl Bindings {
                 | TypeKind::Infer(_)
                 | TypeKind::Array(_)
                 | TypeKind::Optional(_)
-                | TypeKind::Enum(..)
-                | TypeKind::Struct(..)
-                | TypeKind::Any(..)
                 | TypeKind::Function(..),
                 _,
             ) => false,
@@ -1149,12 +1153,12 @@ impl Bindings {
         }
         let kind = ty.kind();
         if matches!(kind, TypeKind::Param(..)) {
-            return self.resolve_kind(kind, unbound, seen);
+            return self.resolve_kind(ty, kind, unbound, seen);
         }
         if let Some(resolved) = seen.get(&ty) {
             return resolved;
         }
-        let resolved = self.resolve_kind(kind, unbound, seen);
+        let resolved = self.resolve_kind(ty, kind, unbound, seen);
         seen.put(ty, resolved);
         resolved
     }
@@ -1162,6 +1166,7 @@ impl Bindings {
     /// `resolve`, by `kind`, the kind of a type that has a parameter.
     fn resolve_kind(
         &self,
+        ty: Type,
         kind: TypeKind,
         unbound: Unbound,
         seen: &mut WalkMemo<Type, Option<Type>>,
@@ -1174,14 +1179,9 @@ impl Bindings {
             },
             TypeKind::Array(element) => Type::array(self.resolve(element, unbound, seen)?),
             TypeKind::Optional(payload) => Type::optional(self.resolve(payload, unbound, seen)?),
-            TypeKind::Struct(id, args) => {
-                Type::intern(TypeKind::Struct(id, self.resolve_all(args, unbound, seen)?))
-            }
-            TypeKind::Enum(id, args) => {
-                Type::intern(TypeKind::Enum(id, self.resolve_all(args, unbound, seen)?))
-            }
-            TypeKind::Any(id, args) => {
-                Type::intern(TypeKind::Any(id, self.resolve_all(args, unbound, seen)?))
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+                let (head, args) = nominal_of(ty);
+                intern_nominal(head, self.resolve_all(args, unbound, seen)?)
             }
             TypeKind::Function(params, ret, modes) => Type::intern(TypeKind::Function(
                 self.resolve_all(params, unbound, seen)?,
@@ -4779,17 +4779,15 @@ impl Checker<'_> {
                 return false;
             }
             if self.may_have_move_only()
-                && let Some((owner, args)) = super::infer::nominal(ty)
-                && !matches!(owner, super::infer::Nominal::Any(_))
+                && let Some((owner, args)) = nominal(ty)
+                && !matches!(owner, Nominal::Any(_))
             {
                 let (params_len, bounds) = match owner {
-                    super::infer::Nominal::Struct(id) => {
+                    Nominal::Struct(id) => {
                         (&self.structs[id.0].type_params, &self.structs[id.0].bounds)
                     }
-                    super::infer::Nominal::Enum(id) => {
-                        (&self.enums[id.0].type_params, &self.enums[id.0].bounds)
-                    }
-                    super::infer::Nominal::Any(_) => unreachable!("filtered out above"),
+                    Nominal::Enum(id) => (&self.enums[id.0].type_params, &self.enums[id.0].bounds),
+                    Nominal::Any(_) => unreachable!("filtered out above"),
                 };
                 let default_bounds = Bounds::default();
                 for k in 0..params_len.len() {
@@ -8404,7 +8402,7 @@ impl Checker<'_> {
             return Some(Vec::new());
         }
         let mark = self.diagnostics.mark();
-        let resolved = self.written_types(types);
+        let resolved = self.written_types(types).ok();
         self.diagnostics.drop_since(mark);
         resolved
     }
@@ -8521,15 +8519,15 @@ impl Checker<'_> {
         if safe && let TypeKind::Optional(payload) = ty.kind() {
             ty = payload;
         }
-        match super::infer::nominal(ty) {
-            Some((super::infer::Nominal::Struct(_) | super::infer::Nominal::Enum(_), _)) => {
+        match nominal(ty) {
+            Some((Nominal::Struct(_) | Nominal::Enum(_), _)) => {
                 if self.applicable_method(ty, method.name).is_some() {
                     return false;
                 }
                 self.conforming_methods(ty, method.name);
                 self.ambiguous_conforming_shape(ty, types, args).open
             }
-            Some((super::infer::Nominal::Any(_), _)) => {
+            Some((Nominal::Any(_), _)) => {
                 let found = self.required(ty, method.name);
                 self.ambiguous_bound_shape(ty, &found, types, args).open
             }
@@ -8943,9 +8941,7 @@ impl Checker<'_> {
                 at: arg.span,
             }));
         }
-        // `resolve` reported the error of the written type, or its declaration did, but it gives
-        // no token.
-        self.resolve(arg).ok_or_else(|| self.proof(arg.span)) // proof: declaration
+        self.resolve(arg)
     }
 
     /// Reports `main`, which has type parameters. The fix removes them, unless a comment is
@@ -9285,9 +9281,12 @@ fn walk_parts(
             | (TypeKind::Optional(ours), TypeKind::Optional(theirs)) => {
                 return walk_parts(ours, theirs, parts, seen);
             }
-            (TypeKind::Struct(a, ours), TypeKind::Struct(b, theirs)) if a == b => (ours, theirs),
-            (TypeKind::Enum(a, ours), TypeKind::Enum(b, theirs)) if a == b => (ours, theirs),
-            (TypeKind::Any(a, ours), TypeKind::Any(b, theirs)) if a == b => (ours, theirs),
+            (TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..), _) => {
+                let Some(pair) = same_nominal(place, ty) else {
+                    return;
+                };
+                pair
+            }
             (TypeKind::Function(op, or, om), TypeKind::Function(tp, tr, tm))
                 if om == tm && op.get().len() == tp.get().len() =>
             {

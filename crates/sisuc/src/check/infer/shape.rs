@@ -9,46 +9,8 @@ use super::{HOLE_PLACES_STEPS, WALKED};
 use super::{KahnRootKey, Kind, Table};
 use crate::conformance::ensure_stack;
 use crate::symbol::Symbol;
-use crate::tir::{self, Type, TypeArgs, TypeKind};
-use crate::types::MARK_INDEX;
-
-/// The nominal head of a `Struct`, `Enum`, or `Any` type.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(in crate::check) enum Nominal {
-    Struct(tir::StructId),
-    Enum(tir::EnumId),
-    Any(tir::InterfaceId),
-}
-
-/// Extracts the nominal head and type arguments of `ty` when `ty` is nominal.
-pub(in crate::check) fn nominal(ty: Type) -> Option<(Nominal, TypeArgs)> {
-    match ty.kind() {
-        TypeKind::Struct(id, args) => Some((Nominal::Struct(id), args)),
-        TypeKind::Enum(id, args) => Some((Nominal::Enum(id), args)),
-        TypeKind::Any(id, args) => Some((Nominal::Any(id), args)),
-        TypeKind::Int(_)
-        | TypeKind::Float(_)
-        | TypeKind::Bool
-        | TypeKind::Char
-        | TypeKind::String
-        | TypeKind::Unit
-        | TypeKind::Never
-        | TypeKind::Param(..)
-        | TypeKind::Infer(_)
-        | TypeKind::Array(_)
-        | TypeKind::Optional(_)
-        | TypeKind::Assoc(..)
-        | TypeKind::Function(..) => None,
-    }
-}
-
-/// Extracts the nominal head and type arguments of a matched nominal type.
-pub(super) fn nominal_of(ty: Type) -> (Nominal, TypeArgs) {
-    let Some(parts) = nominal(ty) else {
-        unreachable!("nominal should decompose every nominal type matched by callers");
-    };
-    parts
-}
+use crate::tir::{Type, TypeArgs, TypeKind};
+use crate::types::{MARK_INDEX, intern_nominal, nominal, nominal_of};
 
 pub(super) fn push_outside_roots(
     seen_out: &mut FxHashSet<KahnRootKey>,
@@ -344,15 +306,6 @@ pub(super) fn subst_sparse_in(
     });
     memo.insert(ty, out);
     out
-}
-
-/// Interns a nominal type from its head and type arguments.
-pub(in crate::check) fn intern_nominal(head: Nominal, args: TypeArgs) -> Type {
-    match head {
-        Nominal::Struct(id) => Type::intern(TypeKind::Struct(id, args)),
-        Nominal::Enum(id) => Type::intern(TypeKind::Enum(id, args)),
-        Nominal::Any(id) => Type::intern(TypeKind::Any(id, args)),
-    }
 }
 
 /// Strips every `Optional` layer in `ty`, recursively across compound and nominal types.

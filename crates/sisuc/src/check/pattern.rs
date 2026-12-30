@@ -1883,17 +1883,12 @@ impl Checker<'_> {
                 }
                 Via::Error => return Err(self.failed_alias_token(q.span)),
                 _ => {
-                    let resolved = self.resolve(&ast::TypeExpr {
+                    self.resolve(&ast::TypeExpr {
                         kind: ast::TypeKind::Name(q.name),
                         optional: 0,
                         span: q.span,
                         bare: q.span,
-                    });
-                    if resolved.is_none() {
-                        // `resolve` reported the error of the written type, or its declaration
-                        // did, but it gives no token.
-                        return Err(self.proof(q.span)); // proof: declaration
-                    }
+                    })?;
                     false
                 }
             },

@@ -13,6 +13,7 @@ use crate::tir::{
     ChoicePlace, Conformance, Conformances, Enum, EnumId, Interface, InterfaceId, LangInterfaces,
     Struct, StructId, Type, TypeArgs, TypeKind, head_of,
 };
+use crate::types;
 
 #[cfg(test)]
 thread_local! {
@@ -1209,15 +1210,11 @@ impl Normalizer<'_> {
             Ok(match ty.kind() {
                 TypeKind::Array(element) => self.walk(element)?.map(Type::array),
                 TypeKind::Optional(payload) => self.walk(payload)?.map(Type::optional),
-                TypeKind::Struct(id, args) => self
-                    .all(args)?
-                    .map(|args| Type::intern(TypeKind::Struct(id, args))),
-                TypeKind::Enum(id, args) => self
-                    .all(args)?
-                    .map(|args| Type::intern(TypeKind::Enum(id, args))),
-                TypeKind::Any(id, args) => self
-                    .all(args)?
-                    .map(|args| Type::intern(TypeKind::Any(id, args))),
+                TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+                    let (head, args) = types::nominal_of(ty);
+                    self.all(args)?
+                        .map(|args| types::intern_nominal(head, args))
+                }
                 TypeKind::Function(params, ret, modes) => {
                     match (self.all(params)?, self.walk(ret)?) {
                         (Some(params), Some(ret)) => {
@@ -1439,14 +1436,12 @@ fn matches_budgeted(
         }
         (TypeKind::Array(p), TypeKind::Array(t))
         | (TypeKind::Optional(p), TypeKind::Optional(t)) => matches_budgeted(p, t, slots, budget),
-        (TypeKind::Struct(a, p), TypeKind::Struct(b, t)) if a == b => {
-            matches_all_budgeted(p, t, slots, budget)
-        }
-        (TypeKind::Enum(a, p), TypeKind::Enum(b, t)) if a == b => {
-            matches_all_budgeted(p, t, slots, budget)
-        }
-        (TypeKind::Any(a, p), TypeKind::Any(b, t)) if a == b => {
-            matches_all_budgeted(p, t, slots, budget)
+        (TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..), _) => {
+            if let Some((p, t)) = types::same_nominal(pattern, ty) {
+                matches_all_budgeted(p, t, slots, budget)
+            } else {
+                Ok(None)
+            }
         }
         (TypeKind::Function(ap, ar, am), TypeKind::Function(bp, br, bm))
             if am == bm && ap.get().len() == bp.get().len() =>
@@ -1467,11 +1462,8 @@ fn matches_budgeted(
             | TypeKind::Infer(_)
             | TypeKind::Array(_)
             | TypeKind::Optional(_)
-            | TypeKind::Function(..)
-            | TypeKind::Enum(..)
-            | TypeKind::Struct(..)
             | TypeKind::Assoc(..)
-            | TypeKind::Any(..),
+            | TypeKind::Function(..),
             _,
         ) => Ok((pattern == ty).then_some(())),
     })
@@ -1495,16 +1487,6 @@ fn matches_all_budgeted(
         }
     }
     Ok(Some(()))
-}
-
-/// The type argument lists of `left` and `right` when both name the same nominal type.
-fn same_nominal_args(left: Type, right: Type) -> Option<(TypeArgs, TypeArgs)> {
-    match (left.kind(), right.kind()) {
-        (TypeKind::Struct(a, l), TypeKind::Struct(b, r)) if a == b => Some((l, r)),
-        (TypeKind::Enum(a, l), TypeKind::Enum(b, r)) if a == b => Some((l, r)),
-        (TypeKind::Any(a, l), TypeKind::Any(b, r)) if a == b => Some((l, r)),
-        _ => None,
-    }
 }
 
 /// The types that two conformances cover together, if they do: `a` is the target and then the
@@ -1654,13 +1636,10 @@ impl Unifier {
                 }
                 TypeKind::Array(element) => Type::array(self.resolve(element)?),
                 TypeKind::Optional(payload) => Type::optional(self.resolve(payload)?),
-                TypeKind::Struct(id, args) => {
-                    Type::intern(TypeKind::Struct(id, self.resolve_all(args)?))
+                TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+                    let (head, args) = types::nominal_of(ty);
+                    types::intern_nominal(head, self.resolve_all(args)?)
                 }
-                TypeKind::Enum(id, args) => {
-                    Type::intern(TypeKind::Enum(id, self.resolve_all(args)?))
-                }
-                TypeKind::Any(id, args) => Type::intern(TypeKind::Any(id, self.resolve_all(args)?)),
                 TypeKind::Function(params, ret, modes) => Type::intern(TypeKind::Function(
                     self.resolve_all(params)?,
                     self.resolve(ret)?,
@@ -1719,10 +1698,8 @@ impl Unifier {
             | (TypeKind::Optional(l), TypeKind::Optional(r)) => {
                 self.join(left, right) || self.unify(l, r)
             }
-            (TypeKind::Struct(..), TypeKind::Struct(..))
-            | (TypeKind::Enum(..), TypeKind::Enum(..))
-            | (TypeKind::Any(..), TypeKind::Any(..)) => {
-                let Some((l, r)) = same_nominal_args(left, right) else {
+            (TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..), _) => {
+                let Some((l, r)) = types::same_nominal(left, right) else {
                     return false;
                 };
                 self.join(left, right) || self.unify_all(l, r)
@@ -1743,10 +1720,7 @@ impl Unifier {
                 | TypeKind::Infer(_)
                 | TypeKind::Array(_)
                 | TypeKind::Optional(_)
-                | TypeKind::Enum(..)
-                | TypeKind::Struct(..)
                 | TypeKind::Assoc(..)
-                | TypeKind::Any(..)
                 | TypeKind::Function(..),
                 _,
             ) => false,
@@ -3215,10 +3189,7 @@ mod tests {
             TypeArgs::NONE,
             0,
         ));
-        let hole = Type::intern(TypeKind::Param(
-            Symbol::intern("_"),
-            crate::types::HOLE_INDEX,
-        ));
+        let hole = Type::intern(TypeKind::Param(Symbol::intern("_"), types::HOLE_INDEX));
         let hole_assoc = Type::intern(TypeKind::Assoc(
             Type::I64,
             InterfaceId(0),
@@ -3678,7 +3649,7 @@ mod tests {
         );
         assert_eq!(rem, 0);
 
-        let infer0 = Type::intern(TypeKind::Infer(crate::types::InferId(0)));
+        let infer0 = Type::intern(TypeKind::Infer(types::InferId(0)));
         let open_pile = assoc(class(PILE, &[infer0, Type::I64, Type::I64, Type::I64]));
         let mut rem = 15;
         assert_eq!(

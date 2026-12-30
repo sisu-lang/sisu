@@ -330,7 +330,7 @@ impl Checker<'_> {
         };
         let (body, state) = self.with_body(fresh, |c| {
             c.body.types.set_type_params(&params);
-            c.resolve(&ty)
+            c.resolve(&ty).ok()
         });
         self.keep_at(from..self.queued(), Slot::Alias(id));
         self.written = written;
@@ -615,7 +615,7 @@ impl Checker<'_> {
     }
 
     /// The type that the alias `id` names, written as `ty` with its type arguments `args` in
-    /// `angles`: its body with each parameter replaced. `None`, reported, when the arguments do not
+    /// `angles`: its body with each parameter replaced. `Err`, reported, when the arguments do not
     /// fit or the alias is `Error`.
     pub(super) fn alias(
         &mut self,
@@ -624,7 +624,7 @@ impl Checker<'_> {
         name: Symbol,
         args: &[ast::TypeExpr],
         angles: Span,
-    ) -> Option<Type> {
+    ) -> Result<Type, Reported> {
         let ident = ast::Ident {
             name,
             span: Span::new(ty.span.start(), ty.span.start() + name.as_str().len()),
@@ -633,17 +633,23 @@ impl Checker<'_> {
         let resolved = self.alias_body(id);
         let params = self.aliases.infos[id].params.clone();
         let list = self.type_args_of(&ident, &params, args, angles, false);
-        let (resolved, list) = (resolved?, list.ok()?);
-        let built = self.substitute(resolved.body, list)?;
+        let (resolved, list) = match (resolved, list) {
+            (Some(resolved), Ok(list)) => (resolved, list),
+            (_, Err(reported)) => return Err(reported),
+            (None, Ok(_)) => return Err(self.proof(ty.bare)), // proof: declaration
+        };
+        let built = self
+            .substitute(resolved.body, list)
+            .ok_or_else(|| self.unbuilt_check(ty.bare))?;
         // The checks come before the replacement of an associated type, which poisons a type that
         // does not conform without a report of its own. A type that fails one is `Error`, as a
         // class that fails its bound is.
-        self.use_checks(&resolved.checks, list, ty.bare).ok()?;
+        self.use_checks(&resolved.checks, list, ty.bare)?;
         // The body of the alias was resolved once, with no owner, so its `any` types name their
         // interfaces for each use in a body. The type arguments record their own where they are
         // written.
         self.record_anys(resolved.body, ty.span);
-        self.settle(built)
+        self.settle(built).ok_or_else(|| self.proof(ty.bare)) // proof: declaration
     }
 
     /// `ty` with the type arguments `list` for its parameters, through the memo that every use
@@ -986,14 +992,14 @@ impl Checker<'_> {
 
     /// The type `base.name` in an alias body, where `base`, a parameter of the alias, takes no
     /// bound: the one interface that declares an associated type `name`, which each use checks
-    /// that its argument conforms to. `None`, reported, when no interface declares one, or two do.
+    /// that its argument conforms to. `Err`, reported, when no interface declares one, or two do.
     pub(super) fn alias_assoc(
         &mut self,
         ty: &ast::TypeExpr,
         base: &ast::TypeExpr,
         base_ty: Type,
         name: &ast::Ident,
-    ) -> Option<Type> {
+    ) -> Result<Type, Reported> {
         let declaring = self
             .declaring_assoc
             .get(&name.name)
@@ -1014,58 +1020,51 @@ impl Checker<'_> {
                     },
                     ty.bare,
                 );
-                Some(Type::intern(TypeKind::Assoc(
+                Ok(Type::intern(TypeKind::Assoc(
                     base_ty,
                     interface,
                     TypeArgs::NONE,
                     k,
                 )))
             }
-            [] | [_] => {
-                self.error(DiagnosticKind::UnknownType {
-                    name: name.name.to_string(),
-                    at: name.span,
-                    form: UnknownForm::NoAssociated {
-                        base: self.source.type_text(base.span).into_owned(),
-                        add: None,
-                    },
-                });
-                None
-            }
-            _ => {
-                self.error(DiagnosticKind::Ambiguous {
-                    method: name.name.to_string(),
-                    receiver: self.source.type_text(base.span).into_owned(),
-                    interfaces: (declaring.iter())
-                        .map(|&(interface, _)| self.bound_text(interface, TypeArgs::NONE))
-                        .collect(),
-                    at: name.span,
-                    help: None,
-                });
-                None
-            }
+            [] | [_] => Err(self.error(DiagnosticKind::UnknownType {
+                name: name.name.to_string(),
+                at: name.span,
+                form: UnknownForm::NoAssociated {
+                    base: self.source.type_text(base.span).into_owned(),
+                    add: None,
+                },
+            })),
+            _ => Err(self.error(DiagnosticKind::Ambiguous {
+                method: name.name.to_string(),
+                receiver: self.source.type_text(base.span).into_owned(),
+                interfaces: (declaring.iter())
+                    .map(|&(interface, _)| self.bound_text(interface, TypeArgs::NONE))
+                    .collect(),
+                at: name.span,
+                help: None,
+            })),
         }
     }
 
     /// `ty`, a written type that has been resolved, as `resolved`: the limits of aliases apply. A
     /// type that a use of an alias made, and that nests more than `MAX_DEPTH` levels, is reported
-    /// at the written type, and is `Error`. `uses` is how many uses had resolved before it began.
+    /// at the written type, and is `Err`. `uses` is how many uses had resolved before it began.
     pub(super) fn alias_limits(
         &mut self,
         ty: &ast::TypeExpr,
-        resolved: Option<Type>,
+        resolved: Result<Type, Reported>,
         uses: usize,
-    ) -> Option<Type> {
+    ) -> Result<Type, Reported> {
         let resolved = resolved?;
         if self.aliases.uses > uses && resolved.depth() > MAX_DEPTH {
-            self.error(DiagnosticKind::NestingTooDeep {
+            return Err(self.error(DiagnosticKind::NestingTooDeep {
                 at: ty.bare,
                 limit: MAX_DEPTH as usize,
                 form: NestingForm::Alias(self.source.type_text(ty.bare).into_owned()),
-            });
-            return None;
+            }));
         }
-        Some(resolved)
+        Ok(resolved)
     }
 
     /// Runs `f` with the alias written-type limit state isolated from any enclosing written type.
@@ -1089,18 +1088,17 @@ impl Checker<'_> {
     }
 
     /// Ends the count that `begin_written` started: a written type that added more than
-    /// `MAX_ENTRIES` entries is reported at `ty`, and is `Error`.
+    /// `MAX_ENTRIES` entries is reported at `ty`, and is `Err`.
     pub(super) fn end_written(
         &mut self,
         ty: &ast::TypeExpr,
-        resolved: Option<Type>,
-    ) -> Option<Type> {
+        resolved: Result<Type, Reported>,
+    ) -> Result<Type, Reported> {
         self.aliases.base = None;
-        if self.aliases.too_large.is_none() {
-            return resolved;
+        if let Some(reported) = self.report_too_large(ty.bare) {
+            return Err(reported);
         }
-        self.report_too_large(ty.bare);
-        None
+        resolved
     }
 
     /// The token of a check of an alias use at `at` whose type the memo did not build. A written

@@ -9321,3 +9321,31 @@ fn bare_optional_late_nested_join_should_reject_mismatch_and_double_wrap() {
         codes_row(row, &bare_opt_late_program(body), expected);
     }
 }
+
+#[test]
+fn resolve_should_return_reported_err_on_unknown_type_and_failed_self_type() {
+    with_checker("fn main() {}\n", |c| {
+        let span = Span::new(0, 7);
+        let unknown_ty = ast::TypeExpr {
+            kind: ast::TypeKind::Name(Symbol::intern("Missing")),
+            optional: 0,
+            span,
+            bare: span,
+        };
+        let result = c.resolve(&unknown_ty);
+        assert!(result.is_err());
+        let codes: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
+        assert_eq!(codes, [Code::UnknownType]);
+
+        c.body.types.self_type = SelfType::Failed;
+        let self_ty = ast::TypeExpr {
+            kind: ast::TypeKind::SelfType,
+            optional: 0,
+            span,
+            bare: span,
+        };
+        let result = c.resolve(&self_ty);
+        assert!(result.is_err());
+        assert_eq!(c.diagnostics.len(), 1);
+    });
+}
