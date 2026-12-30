@@ -1765,8 +1765,11 @@ impl Checker<'_> {
         non_assoc_ready: &mut VecDeque<HeldIdx>,
         kahn: &mut FinalKahn,
     ) {
-        self.drain_final_unions(kahn);
-        for ob_idx in self.table.take_final_added() {
+        let events = self.table.take_final_events();
+        for (small, big) in events.unions {
+            kahn.merge_union(small, big, &self.table);
+        }
+        for ob_idx in events.added {
             let Some((id, watch, done)) = self.table.obligation_info(ob_idx) else {
                 continue;
             };
@@ -1784,7 +1787,7 @@ impl Checker<'_> {
                 self.sync_final_check(id, watch, true, kahn);
             }
         }
-        for ob_idx in self.table.take_final_done() {
+        for ob_idx in events.done {
             let Some((id, _, _)) = self.table.obligation_info(ob_idx) else {
                 continue;
             };
@@ -1792,7 +1795,7 @@ impl Checker<'_> {
                 kahn.retire(FallbackId::Check(id), &self.table);
             }
         }
-        for node in self.table.take_final_bound() {
+        for node in events.bound {
             let Some(indices) = held_watch.remove(&node) else {
                 continue;
             };
@@ -1840,7 +1843,7 @@ impl Checker<'_> {
                 }
             }
         }
-        for ob_idx in self.table.take_int_woken() {
+        for ob_idx in events.int_woken {
             let Some((id, watch, _)) = self.table.obligation_info(ob_idx) else {
                 continue;
             };
