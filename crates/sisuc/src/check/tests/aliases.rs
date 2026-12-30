@@ -5024,16 +5024,16 @@ fn main() {}
             "associated-type closed alias",
             "\
 interface Has {
-    type Item
+    type Part
 }
 enum Wrap<T> {
     One(T)
     Empty
 }
-type MA<T> = Wrap<T.Item>
-fn f<U: Has>(x: U.Item) {
-    let _a: Wrap<U.Item> = MA<U>.One(x)
-    let _b: Wrap<U.Item> = MA<U>.Empty
+type MA<T> = Wrap<T.Part>
+fn f<U: Has>(x: U.Part) {
+    let _a: Wrap<U.Part> = MA<U>.One(x)
+    let _b: Wrap<U.Part> = MA<U>.Empty
 }
 fn main() {}
 ",
@@ -5383,17 +5383,17 @@ fn main() {}
             "concrete associated-type closed enum alias, unchanged",
             "\
 interface Has {
-    type Item
+    type Part
 }
 struct S: Has {
-    type Item = i64
+    type Part = i64
 }
 enum Wrap<T> {
     One(T)
     Empty
 }
 type IntWrap = Wrap<i64>
-type MA<T> = Wrap<T.Item>
+type MA<T> = Wrap<T.Part>
 fn main() {
     let _a = IntWrap.One(1)
     let _b = MA<S>.One(42)
