@@ -1585,14 +1585,7 @@ impl Table {
     }
 
     /// Marks every open root reachable from `ty` as held by a local without a written type.
-    #[cfg(test)]
-    #[cfg_attr(coverage_nightly, coverage(off))]
     pub(super) fn mark_local(&mut self, ty: Type) {
-        self.mark_local_in(ty, None, None);
-    }
-
-    /// Marks every open root reachable from `ty` as local for a deferred join result.
-    pub(super) fn mark_local_deferred(&mut self, ty: Type) {
         self.mark_local_in(ty, None, None);
     }
 

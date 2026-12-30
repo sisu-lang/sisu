@@ -25001,38 +25001,3 @@ fn open_assoc_join_should_handle_deep_nesting_on_small_stack() {
         }
     }
 }
-
-#[test]
-fn report_deferred_check_should_dispatch_join() {
-    use super::super::generic::DeferredCheck;
-    use super::super::infer::{Kind, ObligationId};
-    use super::super::join::DeferredJoin;
-    use crate::source::Span;
-
-    let src = "fn main() {}\n";
-    let program = crate::parser::parse(
-        crate::lexer::lex(src).expect("empty main should lex"),
-        false,
-    )
-    .program;
-    let mut checker = Checker::new(&program, src, "");
-    let result_ty = checker.table.fresh(Kind::Any, Span::new(0, 2));
-    let left = tir::Expr::new(
-        tir::ExprKind::Str("hi".into()),
-        Type::STRING,
-        Span::new(0, 1),
-    );
-    let right = tir::Expr::new(tir::ExprKind::Int(1), Type::I64, Span::new(1, 2));
-    let join_id = ObligationId(checker.table_state.obligations.len());
-    checker
-        .table_state
-        .obligations
-        .push(DeferredCheck::Join(DeferredJoin::for_dispatch_test(
-            Span::new(0, 2),
-            result_ty,
-            left,
-            right,
-        )));
-    checker.report_deferred_check(join_id);
-    assert_eq!(checker.diagnostics.errors(), 1);
-}

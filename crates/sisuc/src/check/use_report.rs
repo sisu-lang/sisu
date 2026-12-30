@@ -451,7 +451,8 @@ impl Checker<'_> {
         if new_part_ty.holds_infer() {
             return self.table.root_conflict(root).map(|_| self.proof(at)); // proof: quiet reader after conflict
         }
-        let new_whole_ty = self.table.substitute_root(owner.ty, root, new_part_ty);
+        let new_whole_ty =
+            self.normalize_concrete(self.table.substitute_root(owner.ty, root, new_part_ty));
         if new_whole_ty.holds_infer() {
             return self.table.root_conflict(root).map(|_| self.proof(at)); // proof: quiet reader after conflict
         }
@@ -469,7 +470,7 @@ impl Checker<'_> {
             return Some(self.proof(at)); // proof: merged into existing UsesDisagree
         }
         let first_at = self.table.root_first_use(root)?;
-        let first_whole_ty = self.table.default_open(owner.ty);
+        let first_whole_ty = self.normalize_concrete(self.table.default_open(owner.ty));
         if first_whole_ty.holds_infer() || first_whole_ty == new_whole_ty {
             return None;
         }

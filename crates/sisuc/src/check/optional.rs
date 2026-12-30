@@ -80,80 +80,92 @@ impl Checker<'_> {
                 if t.params.len() == 1 && p == Type::intern(TypeKind::Param(t.params[0], 0)))
         });
         let expected_resolved = site.expected.ty().map(|ty| self.resolved(ty));
-        let (arg, found, list) = match expected_resolved.map(|ty| (ty, ty.kind())) {
-            // An expected `T?` fixes `T`, so a literal in the argument takes that type: the
-            // generic call would type an `if` of integer literals by their default first.
-            Some((want, TypeKind::Optional(payload)))
-                if site.written.is_empty() && !want.holds_hole() && plain =>
-            {
-                let e = &args[0].value;
-                let pushed = self.active_write_target(span).is_some_and(|target| {
-                    if target.wrap_depth == 0
-                        && let Some(inner) = self.table.peel_optional_raw(target.raw_ty)
-                        && inner.holds_infer()
+        let (arg, found, list) = self.with_expr_flags(
+            |f| f.some_payload = Some((span, args[0].value.span)),
+            |c| {
+                Ok(match expected_resolved.map(|ty| (ty, ty.kind())) {
+                    // An expected `T?` fixes `T`, so a literal in the argument takes that type: the
+                    // generic call would type an `if` of integer literals by their default first.
+                    Some((want, TypeKind::Optional(payload)))
+                        if site.written.is_empty() && !want.holds_hole() && plain =>
                     {
-                        self.push_write_target(Some(inner), e.span, target.value_span)
-                    } else {
-                        self.push_wrapped_write_target(target, e.span)
+                        let e = &args[0].value;
+                        let pushed = c.active_write_target(span).is_some_and(|target| {
+                            if target.wrap_depth == 0
+                                && let Some(inner) = c.table.peel_optional_raw(target.raw_ty)
+                                && inner.holds_infer()
+                            {
+                                c.push_write_target(Some(inner), e.span, target.value_span)
+                            } else {
+                                c.push_wrapped_write_target(target, e.span)
+                            }
+                        });
+                        let guide = if payload.holds_infer() {
+                            c.pick_guide(span).map(|(ty, mode)| {
+                                (e.span, super::payload(ty), mode.inside_container())
+                            })
+                        } else {
+                            None
+                        };
+                        let checked = c.with_pick_guide(guide, |c| {
+                            c.value(e, Expectation::Required(payload, Origin::None))
+                        });
+                        let checked = mark(c.settled(
+                            e,
+                            checked,
+                            Expectation::Required(payload, Origin::None),
+                        ));
+                        c.pop_write_target(pushed);
+                        (checked, want, TypeArgs::NONE)
                     }
-                });
-                let guide = if payload.holds_infer() {
-                    self.pick_guide(span)
-                        .map(|(ty, mode)| (e.span, super::payload(ty), mode.inside_container()))
-                } else {
-                    None
-                };
-                let checked = self.with_pick_guide(guide, |c| {
-                    c.value(e, Expectation::Required(payload, Origin::None))
-                });
-                let checked =
-                    mark(self.settled(e, checked, Expectation::Required(payload, Origin::None)));
-                self.pop_write_target(pushed);
-                (checked, want, TypeArgs::NONE)
-            }
-            // A member gives its argument `Member`: the payload stays open, as the argument does.
-            None if matches!(site.expected, Expectation::Member)
-                && site.written.is_empty()
-                && plain =>
-            {
-                let guide = self.pick_guide(span).map(|(ty, mode)| {
-                    (
-                        args[0].value.span,
-                        super::payload(ty),
-                        mode.inside_container(),
-                    )
-                });
-                let checked = self
-                    .with_pick_guide(guide, |c| c.value(&args[0].value, site.expected.payload()));
-                // The type is read only when the argument holds.
-                let found = type_of(&checked).map_or(Type::NEVER, optional_of);
-                (checked, found, TypeArgs::NONE)
-            }
-            _ => {
-                let (declared, payload, ret) = some_shape(open);
-                let sig = GenericSig {
-                    name: site.name,
-                    variant: member,
-                    declared: &declared,
-                    owner: &[],
-                    params: &[Some(payload)],
-                    ret: Some(ret),
-                    bounds: &[],
-                    checks: open.map_or(&[], |t| &t.checks),
-                    mut_site: None,
-                    declarer: Declarer::None,
-                };
-                let written = (site.written, site.angles);
-                let (args, list, found) =
-                    self.generic_call(span, &sig, written, args, site.expected)?;
-                let held = open.map_or(Ok(()), |t| self.use_checks_in_call(&t.checks, list, span));
-                let found = self.built_type(found, held, span)?;
-                held.map_err(Poisoned::untyped)?;
-                let arg = (args.into_iter().next())
-                    .expect("`Some` should have the one argument it checked");
-                (arg, found, list)
-            }
-        };
+                    // A member gives its argument `Member`: the payload stays open, as the
+                    // argument does.
+                    None if matches!(site.expected, Expectation::Member)
+                        && site.written.is_empty()
+                        && plain =>
+                    {
+                        let guide = c.pick_guide(span).map(|(ty, mode)| {
+                            (
+                                args[0].value.span,
+                                super::payload(ty),
+                                mode.inside_container(),
+                            )
+                        });
+                        let checked = c.with_pick_guide(guide, |c| {
+                            c.value(&args[0].value, site.expected.payload())
+                        });
+                        // The type is read only when the argument holds.
+                        let found = type_of(&checked).map_or(Type::NEVER, optional_of);
+                        (checked, found, TypeArgs::NONE)
+                    }
+                    _ => {
+                        let (declared, payload, ret) = some_shape(open);
+                        let sig = GenericSig {
+                            name: site.name,
+                            variant: member,
+                            declared: &declared,
+                            owner: &[],
+                            params: &[Some(payload)],
+                            ret: Some(ret),
+                            bounds: &[],
+                            checks: open.map_or(&[], |t| &t.checks),
+                            mut_site: None,
+                            declarer: Declarer::None,
+                        };
+                        let written = (site.written, site.angles);
+                        let (args, list, found) =
+                            c.generic_call(span, &sig, written, args, site.expected)?;
+                        let held =
+                            open.map_or(Ok(()), |t| c.use_checks_in_call(&t.checks, list, span));
+                        let found = c.built_type(found, held, span)?;
+                        held.map_err(Poisoned::untyped)?;
+                        let arg = (args.into_iter().next())
+                            .expect("`Some` should have the one argument it checked");
+                        (arg, found, list)
+                    }
+                })
+            },
+        )?;
         let arg = match arg {
             Ok(inner)
                 if self.table.resolve(inner.ty) == Type::UNIT

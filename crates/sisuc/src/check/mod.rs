@@ -1535,6 +1535,8 @@ pub(super) struct BodyState {
 pub(super) struct ExprFlags {
     /// The safe method call being checked: `receiver?.method(...)` at this span.
     safe_call: Option<Span>,
+    /// The `Some(...)` call span and direct payload span currently being checked.
+    pub(super) some_payload: Option<(Span, Span)>,
     /// The argument that its call checks late at a place that is not a bare type parameter. A part
     /// of that place is still open. A result there that clashes with a known part is E0032, as on
     /// `main` (see `Checker::known_context`).

@@ -1049,6 +1049,37 @@ pub(crate) fn normalize_open_noting(
         .expect("unbounded open normalization should not hit a budget")
 }
 
+/// `normalize_open_noting`, reusing `memo` across calls so shared type DAGs normalize once.
+pub(crate) fn normalize_open_memo(
+    conformances: &Conformances,
+    ty: Type,
+    stuck: &mut Vec<Stuck>,
+    memo: &mut FxHashMap<Type, Type>,
+) -> Option<Type> {
+    if !ty.has_assoc() {
+        return Some(ty);
+    }
+    if let Some(&done) = memo.get(&ty) {
+        return Some(done);
+    }
+    let mut normalizer = Normalizer {
+        conformances,
+        memo: std::mem::take(memo),
+        active: FxHashMap::default(),
+        start: None,
+        failed: None,
+        keep_infer: true,
+        select: None,
+        stuck,
+        budget: None,
+    };
+    let result = normalizer
+        .walk(ty)
+        .expect("unbounded open normalization should not hit a budget");
+    *memo = normalizer.memo;
+    result
+}
+
 /// `normalize_open_noting`, charging visited nodes and conformance matching to `budget`.
 pub(crate) fn normalize_open_budgeted(
     conformances: &Conformances,
