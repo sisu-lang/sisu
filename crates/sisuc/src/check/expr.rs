@@ -676,10 +676,17 @@ impl Checker<'_> {
                     if outer_open == Some(e.span) {
                         self.table_state.open_let_span = Some(block.span);
                     }
+                    let outer_some = self.body.hints.flags.some_payload;
+                    if let Some((s, p)) = outer_some
+                        && p == e.span
+                    {
+                        self.body.hints.flags.some_payload = Some((s, block.span));
+                    }
                     let guide = self
                         .pick_guide(e.span)
                         .map(|(ty, allow)| (block.span, ty, allow));
                     let checked = self.with_pick_guide(guide, |c| c.block(block, expected));
+                    self.body.hints.flags.some_payload = outer_some;
                     self.table_state.open_let_span = outer_open;
                     checked
                 };

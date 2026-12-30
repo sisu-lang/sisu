@@ -1,0 +1,280 @@
+// GIVEN open local associated types in unannotated joins across all non-operator forms
+// WHEN `main` settles each local to numeric, string, optional, boxed, or trait-object types
+// THEN the compiled program exits 0 and prints each expected result with no memory leaks
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+
+struct Clash<T> {
+    v: T
+}
+extend Clash<i64>: Source {
+    type Item = string
+    fn get(self) -> string { "hi" }
+}
+extend Clash<u8>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 42 }
+}
+
+struct U8Clash<T> {
+    v: T
+}
+extend U8Clash<i64>: Source {
+    type Item = string
+    fn get(self) -> string { "no" }
+}
+extend U8Clash<u8>: Source {
+    type Item = u8
+    fn get(self) -> u8 { 10 }
+}
+
+struct F64Clash<T> {
+    v: T
+}
+extend F64Clash<i64>: Source {
+    type Item = string
+    fn get(self) -> string { "no" }
+}
+extend F64Clash<u8>: Source {
+    type Item = f64
+    fn get(self) -> f64 { 1.5 }
+}
+
+struct OptClash<T> {
+    v: T
+}
+extend OptClash<i64>: Source {
+    type Item = string
+    fn get(self) -> string { "no" }
+}
+extend OptClash<u8>: Source {
+    type Item = i64?
+    fn get(self) -> i64? { Some(77) }
+}
+
+struct DynStrClash<T> {
+    v: T
+    s: string
+}
+extend DynStrClash<i64>: Source {
+    type Item = string
+    fn get(self) -> string { self.s }
+}
+extend DynStrClash<u8>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 99 }
+}
+
+interface Show {
+    fn show(self) -> string
+}
+struct S1 {}
+struct S2 {}
+extend S1: Show {
+    fn show(self) -> string { "s1" }
+}
+extend S2: Show {
+    fn show(self) -> string { "s2" }
+}
+struct ShowClash<T> {
+    v: T
+}
+extend ShowClash<i64>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 1 }
+}
+extend ShowClash<u8>: Source {
+    type Item = S1
+    fn get(self) -> S1 { S1() }
+}
+
+struct Box<T> {
+    v: T
+}
+
+fn get<S: Source>(s: S) -> S.Item {
+    s.get()
+}
+
+fn id<T>(x: T) -> T {
+    x
+}
+
+fn take_two<T>(a: T, _b: T) -> T {
+    a
+}
+
+fn take_arr<T>(a: [T], _b: [T]) -> [T] {
+    a
+}
+
+fn run_spilled_array(flag: bool, seed: string) -> string {
+    let n = 5
+    let arr = [get(DynStrClash(v: n, s: "{seed}-a")), {
+        if flag {
+            return "{seed}-early"
+        }
+        "{seed}-b"
+    }]
+    "{arr[0]}:{arr[1]}"
+}
+
+fn run_spilled_u8_array(flag: bool, seed: string) -> i64 {
+    let n = 5
+    let arr = [get(DynStrClash(v: n, s: "{seed}-unused")), {
+        if flag {
+            return 100
+        }
+        1
+    }]
+    let x: u8 = n
+    arr[0] + arr[1] + i64(x)
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let flag = seed == "exit"
+
+    // Repro #966: if and array with open local assoc beside literal.
+    let n1 = 5
+    let a1 = if true { get(Clash(v: n1)) } else { 1 }
+    let b1 = [get(Clash(v: n1)), 1]
+    let x1: u8 = n1
+    print(a1) // 42
+    print(b1) // [42, 1]
+    print(x1) // 5
+
+    // Reversed order: literal beside open local assoc.
+    let n2 = 5
+    let a2 = if false { 1 } else { get(Clash(v: n2)) }
+    let b2 = [1, get(Clash(v: n2))]
+    let x2: u8 = n2
+    print(a2) // 42
+    print(b2) // [1, 42]
+    print(x2) // 5
+
+    // Match, if let, loop/break, and Some(assoc) ?? 1.
+    let n3 = 5
+    let m3 = match 1 {
+        1 => get(Clash(v: n3))
+        _ => 2
+    }
+    let opt3: i64? = Some(3)
+    let il3 = if let Some(v) = opt3 { get(Clash(v: n3)) + v } else { 4 }
+    let lp3 = loop {
+        if !flag {
+            break get(Clash(v: n3))
+        }
+        break 5
+    }
+    let co3 = Some(get(Clash(v: n3))) ?? 1
+    let x3: u8 = n3
+    print(m3) // 42
+    print(il3) // 45
+    print(lp3) // 42
+    print(co3) // 42
+    print(x3) // 5
+
+    // Optional wrap in both directions and no double wrap.
+    let n4 = 5
+    let o4a = if true { get(Clash(v: n4)) } else { Some(1) }
+    let o4b = if false { get(OptClash(v: n4)) } else { 1 }
+    let o4c = if true { get(OptClash(v: n4)) } else { Some(1) }
+    let x4: u8 = n4
+    print(o4a ?? 0) // 42
+    print(o4b ?? 0) // 1
+    print(o4c ?? 0) // 77
+    print(x4) // 5
+
+    // any Show boxing and openable Box(v: ...) wrapper.
+    let n5 = 5
+    let s5: any Show = S2()
+    let d5 = if true { get(ShowClash(v: n5)) } else { s5 }
+    let bx5 = if true { Box(v: get(Clash(v: n5))) } else { Box(v: Some(1)) }
+    let x5: u8 = n5
+    print(d5.show()) // s1
+    print(bx5.v ?? 0) // 42
+    print(x5) // 5
+
+    // Generic calls: id(if ...), Some(if ...), take_two, take_arr.
+    let n6 = 5
+    let g6a = id(if true { get(Clash(v: n6)) } else { 1 })
+    let g6b = Some(if true { get(Clash(v: n6)) } else { 1 })
+    let g6c = take_two(get(Clash(v: n6)), 1)
+    let g6d = take_arr([get(Clash(v: n6))], [1])
+    let x6: u8 = n6
+    print(g6a) // 42
+    print(g6b ?? 0) // 42
+    print(g6c) // 42
+    print(g6d) // [42]
+    print(x6) // 5
+
+    // Two distinct open locals settled separately.
+    let n7 = 5
+    let m7 = 6
+    let two7 = if true { get(Clash(v: n7)) } else { get(Clash(v: m7)) }
+    let x7: u8 = n7
+    let y7: u8 = m7
+    print(two7) // 42
+    print(x7) // 5
+    print(y7) // 6
+
+    // u8, f64, and defaulted string joins.
+    let n8 = 5
+    let u8v = if true { get(U8Clash(v: n8)) } else { 20 }
+    let f64v = if true { get(F64Clash(v: n8)) } else { 2.5 }
+    let x8: u8 = n8
+    let n9 = 5
+    let strv = if true { get(Clash(v: n9)) } else { "yo" }
+    print(u8v) // 10
+    print(f64v) // 1.5
+    print(x8) // 5
+    print(strv) // hi
+
+    // Join used before settle: a + 2, b[0].
+    let n10 = 5
+    let a10 = if true { get(Clash(v: n10)) } else { 1 }
+    let sum10 = a10 + 2
+    let b10 = [get(Clash(v: n10)), 1]
+    let e10 = b10[0]
+    let x10: u8 = n10
+    print(sum10) // 44
+    print(e10) // 42
+    print(x10) // 5
+
+    // Spilled ref-counted string array with early-exit branch (both exit and fallthrough).
+    print(run_spilled_array(flag, seed)) // ok-a:ok-b
+    print(run_spilled_array(!flag, seed)) // ok-early
+    print(run_spilled_u8_array(flag, seed)) // 105
+    print(run_spilled_u8_array(!flag, seed)) // 100
+
+    // Deferred join whose result_ty unifies with another open local associated type.
+    let n11a = 5
+    let m11a = 6
+    let j11a = if true { get(Clash(v: n11a)) } else { "x" }
+    let arr11a = [j11a, get(Clash(v: m11a))]
+    print(arr11a) // [hi, hi]
+
+    let n11b = 5
+    let m11b = 6
+    let j11b = if true { get(Clash(v: n11b)) } else { 1 }
+    let arr11b = [j11b, get(Clash(v: m11b))]
+    let x11b: u8 = n11b
+    let y11b: u8 = m11b
+    print(arr11b) // [42, 42]
+    print(x11b) // 5
+    print(y11b) // 6
+
+    let n11c = 5
+    let m11c = 6
+    let j11c = if true { get(OptClash(v: n11c)) } else { 1 }
+    let arr11c = [j11c, get(OptClash(v: m11c))]
+    let y11c: u8 = m11c
+    let x11c: u8 = n11c
+    print(arr11c[0] ?? 0) // 77
+    print(arr11c[1] ?? 0) // 77
+    print(x11c) // 5
+    print(y11c) // 6
+}

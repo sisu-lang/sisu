@@ -1,0 +1,136 @@
+// GIVEN functions with open local associated types in unannotated joins
+// WHEN `sisu check` runs on them
+// THEN it reports E0032 at 65:13, 71:13, 79:13, 87:13, and 118:13, E0040 at 95:51
+// AND it reports E0043 at 103:49 and a single E0050 at 110:13
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+
+struct Clash<T> {
+    v: T
+}
+extend Clash<i64>: Source {
+    type Item = string
+    fn get(self) -> string { "hi" }
+}
+extend Clash<u8>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 42 }
+}
+
+struct U8Clash<T> {
+    v: T
+}
+extend U8Clash<i64>: Source {
+    type Item = string
+    fn get(self) -> string { "hi" }
+}
+extend U8Clash<u8>: Source {
+    type Item = u8
+    fn get(self) -> u8 { 7 }
+}
+
+struct GenClash<T, U> {
+    v: T
+    p: U
+}
+extend<U> GenClash<i64, U>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 1 }
+}
+extend<U> GenClash<u8, U>: Source {
+    type Item = U
+    fn get(self) -> U { self.p }
+}
+
+struct OptBox<T> {
+    v: T?
+}
+extend OptBox<i64>: Source {
+    type Item = string
+    fn get(self) -> string { "hi" }
+}
+extend OptBox<u8>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 42 }
+}
+
+fn get<S: Source>(s: S) -> S.Item {
+    s.get()
+}
+
+fn defaulted_if_mismatch() {
+    let n = 5
+    let a = if true { get(Clash(v: n)) } else { 1 }
+    print(a)
+}
+
+fn settled_if_mismatch() {
+    let n = 5
+    let a = if true { get(Clash(v: n)) } else { 1 }
+    let x: i64 = n
+    print(a)
+    print(x)
+}
+
+fn settled_array_mismatch() {
+    let n = 5
+    let b = [get(Clash(v: n)), 1]
+    let x: i64 = n
+    print(b)
+    print(x)
+}
+
+fn generic_param_u_mismatch<U>(u: U) {
+    let n = 5
+    let a = if true { get(GenClash(v: n, p: u)) } else { 1 }
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+fn u8_literal_overflow() {
+    let n = 5
+    let a = if true { get(U8Clash(v: n)) } else { 256 }
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+fn valueless_if_branch(c: bool) {
+    let n = 5
+    let a = if true { get(Clash(v: n)) } else { if c { 1 } }
+    let x: u8 = n
+    print(a)
+    print(x)
+}
+
+fn unconstrained_any_local() {
+    let n = OptBox(v: None)
+    let a = if true { get(n) } else { 1 }
+    print(a)
+}
+
+fn post_join_assoc_mismatch() {
+    let n = 5
+    let m = 6
+    let a = if true { get(Clash(v: n)) } else { 1 }
+    let arr = [a, get(Clash(v: m))]
+    let x: u8 = n
+    let y: i64 = m
+    print(arr)
+    print(x)
+    print(y)
+}
+
+fn main() {
+    defaulted_if_mismatch()
+    settled_if_mismatch()
+    settled_array_mismatch()
+    generic_param_u_mismatch("hi")
+    u8_literal_overflow()
+    valueless_if_branch(true)
+    unconstrained_any_local()
+    post_join_assoc_mismatch()
+}

@@ -89,7 +89,15 @@ impl Checker<'_> {
                     .map(|(ty, allow)| (args[0].value.span, ty, allow))
             })
             .flatten();
+        let outer_some = self.body.hints.flags.some_payload;
+        if args.len() == 1
+            && let Some((s, p)) = outer_some
+            && p == span
+        {
+            self.body.hints.flags.some_payload = Some((s, args[0].value.span));
+        }
         let shown = self.with_pick_guide(guide, |c| c.shown(span, args, "dbg", (expected, None)));
+        self.body.hints.flags.some_payload = outer_some;
         self.table_state.open_let_span = outer_open;
         let (arg, checked, labeled) = match shown {
             Ok(shown) => shown,

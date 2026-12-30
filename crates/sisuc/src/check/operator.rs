@@ -2899,7 +2899,8 @@ impl Checker<'_> {
                     | super::generic::DeferredCheck::MutArg(_)
                     | super::generic::DeferredCheck::TiedArg(_)
                     | super::generic::DeferredCheck::Compare(_)
-                    | super::generic::DeferredCheck::Equal(_),
+                    | super::generic::DeferredCheck::Equal(_)
+                    | super::generic::DeferredCheck::Join(_),
                 )
                 | None => return,
             };
@@ -3055,7 +3056,8 @@ impl Checker<'_> {
                     | super::generic::DeferredCheck::MutArg(_)
                     | super::generic::DeferredCheck::TiedArg(_)
                     | super::generic::DeferredCheck::BinaryOp(_)
-                    | super::generic::DeferredCheck::Equal(_),
+                    | super::generic::DeferredCheck::Equal(_)
+                    | super::generic::DeferredCheck::Join(_),
                 )
                 | None => return,
             };
@@ -3251,7 +3253,8 @@ impl Checker<'_> {
                 | super::generic::DeferredCheck::MutArg(_)
                 | super::generic::DeferredCheck::TiedArg(_)
                 | super::generic::DeferredCheck::BinaryOp(_)
-                | super::generic::DeferredCheck::Compare(_),
+                | super::generic::DeferredCheck::Compare(_)
+                | super::generic::DeferredCheck::Join(_),
             )
             | None => return,
         };

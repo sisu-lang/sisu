@@ -23712,3 +23712,1607 @@ fn function_type_join_should_not_misblame_fitting_open_leaf() {
     // THEN `make()` is not blamed as a misfit; only `g` (`i64`) and `h` (`string`) are blamed
     diagnostic(src, Code::Mismatch, (4, 5, "sink"), &[(4, 19), (4, 24)]);
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single table covering all open local associated-type join forms and diagnostic shifts"
+)]
+fn open_assoc_join_should_defer_and_settle() {
+    const COMMON: &str = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+";
+    let base = COMMON.lines().count() + 1;
+    let main_src = |body: &str| format!("{COMMON}fn main() {{\n{body}\n}}\n");
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "repro_if_and_array_assoc_beside_lit",
+            main_src(
+                "    let n = 5\n    let a = if true { get(Clash(v: n)) } else { 1 }\n    let b = [get(Clash(v: n)), 1]\n    let x: u8 = n\n    print(a)\n    print(b)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "reversed_if_and_array_lit_beside_assoc",
+            main_src(
+                "    let n = 5\n    let a = if true { 1 } else { get(Clash(v: n)) }\n    let b = [1, get(Clash(v: n))]\n    let x: u8 = n\n    print(a)\n    print(b)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "concrete_i64_sibling_if_and_array",
+            main_src(
+                "    let n = 5\n    let k: i64 = 1\n    let a = if true { get(Clash(v: n)) } else { k }\n    let b = [get(Clash(v: n)), k]\n    let x: u8 = n\n    print(a)\n    print(b)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "concrete_string_sibling_defaulted_via_final_kahn",
+            main_src(
+                "    let n = 5\n    let a = if true { get(Clash(v: n)) } else { \"yo\" }\n    let b = [get(Clash(v: n)), \"yo\"]\n    print(a)\n    print(b)",
+            ),
+            vec![],
+        ),
+        (
+            "u8_item_literal_and_float_literal_sibling",
+            format!(
+                "{COMMON}\
+struct U8Clash<T> {{ v: T }}\n\
+extend U8Clash<i64>: Source {{ type Item = string; fn get(self) -> string {{ \"no\" }} }}\n\
+extend U8Clash<u8>: Source {{ type Item = u8; fn get(self) -> u8 {{ 10 }} }}\n\
+struct F64Clash<T> {{ v: T }}\n\
+extend F64Clash<i64>: Source {{ type Item = string; fn get(self) -> string {{ \"no\" }} }}\n\
+extend F64Clash<u8>: Source {{ type Item = f64; fn get(self) -> f64 {{ 1.5 }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = if true {{ get(U8Clash(v: n)) }} else {{ 10 }}\n\
+    let b = if true {{ get(F64Clash(v: n)) }} else {{ 1.5 }}\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(b)\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "optional_some_sibling_wraps_assoc",
+            main_src(
+                "    let n = 5\n    let a = if true { get(Clash(v: n)) } else { Some(1) }\n    let b = [get(Clash(v: n)), Some(1)]\n    let x: u8 = n\n    print(a ?? 0)\n    print(b[0] ?? 0)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "optional_assoc_item_wraps_literal",
+            format!(
+                "{COMMON}\
+struct OptClash<T> {{ v: T }}\n\
+extend OptClash<i64>: Source {{ type Item = string; fn get(self) -> string {{ \"no\" }} }}\n\
+extend OptClash<u8>: Source {{ type Item = i64?; fn get(self) -> i64? {{ Some(42) }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = if true {{ get(OptClash(v: n)) }} else {{ 1 }}\n\
+    let b = [get(OptClash(v: n)), 1]\n\
+    let x: u8 = n\n\
+    print(a ?? 0)\n\
+    print(b[0] ?? 0)\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "optional_assoc_item_beside_some_no_double_wrap",
+            format!(
+                "{COMMON}\
+struct OptClash<T> {{ v: T }}\n\
+extend OptClash<i64>: Source {{ type Item = string; fn get(self) -> string {{ \"no\" }} }}\n\
+extend OptClash<u8>: Source {{ type Item = i64?; fn get(self) -> i64? {{ Some(42) }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = if true {{ get(OptClash(v: n)) }} else {{ Some(1) }}\n\
+    let b = [get(OptClash(v: n)), Some(1)]\n\
+    let x: u8 = n\n\
+    let check_a: i64? = a\n\
+    let check_b: [i64?] = b\n\
+    print(check_a ?? 0)\n\
+    print(check_b[0] ?? 0)\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "three_element_array_assoc_lit_some",
+            main_src(
+                "    let n = 5\n    let b = [get(Clash(v: n)), 1, Some(2)]\n    let x: u8 = n\n    let check: [i64?] = b\n    print(check[0] ?? 0)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "match_arms_assoc_beside_lit",
+            main_src(
+                "    let n = 5\n    let a = match 1 { 1 => get(Clash(v: n))\n _ => 1 }\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "if_let_else_assoc_beside_lit",
+            main_src(
+                "    let n = 5\n    let opt: i64? = Some(1)\n    let a = if let Some(v) = opt { get(Clash(v: n)) + v } else { 1 }\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "loop_break_values_assoc_beside_lit",
+            main_src(
+                "    let n = 5\n    let a = loop {\n        if true { break get(Clash(v: n)) }\n        break 1\n    }\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "coalesce_some_assoc_beside_lit",
+            main_src(
+                "    let n = 5\n    let a = Some(get(Clash(v: n))) ?? 1\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "nested_if_and_nested_array_and_if_of_array",
+            main_src(
+                "    let n = 5\n    let a = if true { if false { get(Clash(v: n)) } else { 1 } } else { 2 }\n    let b = [[get(Clash(v: n)), 1], [2]]\n    let c = if true { [get(Clash(v: n))] } else { [1] }\n    let x: u8 = n\n    print(a)\n    print(b)\n    print(c)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "nested_optional_array_lift",
+            main_src(
+                "    let n = 5\n    let b = [[get(Clash(v: n))], [Some(1)]]\n    let x: u8 = n\n    let check: [[i64?]] = b\n    print(check[0][0] ?? 0)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "openable_struct_wrapper_in_join",
+            format!(
+                "{COMMON}\
+struct Box<T> {{ v: T }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = if true {{ Box(v: get(Clash(v: n))) }} else {{ Box(v: 1) }}\n\
+    let b = if true {{ Box(v: get(Clash(v: n))) }} else {{ Box(v: Some(1)) }}\n\
+    let x: u8 = n\n\
+    let check_a: Box<i64> = a\n\
+    let check_b: Box<i64?> = b\n\
+    print(check_a.v)\n\
+    print(check_b.v ?? 0)\n\
+    print(x)\n\
+}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "any_interface_sibling_boxes_assoc",
+            format!(
+                "{COMMON}\
+interface Show {{ fn show(self) -> string }}\n\
+struct S1 {{}}\n\
+struct S2 {{}}\n\
+extend S1: Show {{ fn show(self) -> string {{ \"s1\" }} }}\n\
+extend S2: Show {{ fn show(self) -> string {{ \"s2\" }} }}\n\
+struct ShowClash<T> {{ v: T }}\n\
+extend ShowClash<i64>: Source {{ type Item = i64; fn get(self) -> i64 {{ 1 }} }}\n\
+extend ShowClash<u8>: Source {{ type Item = S1; fn get(self) -> S1 {{ S1() }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let s: any Show = S2()\n\
+    let a = if true {{ get(ShowClash(v: n)) }} else {{ s }}\n\
+    let x: u8 = n\n\
+    print(a.show())\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "two_distinct_open_locals_in_join",
+            main_src(
+                "    let n = 5\n    let m = 6\n    let a = if true { get(Clash(v: n)) } else { get(Clash(v: m)) }\n    let b = [get(Clash(v: n)), get(Clash(v: m))]\n    let x: u8 = n\n    let y: u8 = m\n    print(a)\n    print(b)\n    print(x)\n    print(y)",
+            ),
+            vec![],
+        ),
+        (
+            "two_stage_nested_assoc_in_join",
+            "\
+interface Inner<V> { type Out; fn out(self, _v: V) -> Self.Out }
+struct Fixed {}
+extend Fixed: Inner<i64> { type Out = string; fn out(self, _v: i64) -> string { \"no\" } }
+extend Fixed: Inner<u8> { type Out = string; fn out(self, _v: u8) -> string { \"no\" } }
+struct M {}
+extend M: Inner<i64> { type Out = string; fn out(self, _v: i64) -> string { \"no\" } }
+extend M: Inner<u8> { type Out = i64; fn out(self, _v: u8) -> i64 { 42 } }
+interface Outer { type Mid; fn mid(self) -> Self.Mid }
+struct Two<U> { u: U }
+extend Two<i64>: Outer { type Mid = Fixed; fn mid(self) -> Fixed { Fixed() } }
+extend Two<u8>: Outer { type Mid = M; fn mid(self) -> M { M() } }
+fn step1<T: Outer>(t: T) -> T.Mid { t.mid() }
+fn step2<X: Inner<V>, V>(x: X, v: V) -> X.Out { x.out(v) }
+fn main() {
+    let n = 5
+    let m = 6
+    let a = if true { step2(step1(Two(u: n)), m) } else { 1 }
+    let x: u8 = n
+    let y: u8 = m
+    print(a)
+    print(x)
+    print(y)
+}
+"
+            .to_string(),
+            vec![],
+        ),
+        (
+            "generic_call_id_some_box_of_if",
+            format!(
+                "{COMMON}\
+struct Box<T> {{ v: T }}\n\
+fn id<T>(x: T) -> T {{ x }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = id(if true {{ get(Clash(v: n)) }} else {{ 1 }})\n\
+    let b = Some(if true {{ get(Clash(v: n)) }} else {{ 1 }})\n\
+    let c = Box(v: if true {{ get(Clash(v: n)) }} else {{ 1 }})\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(b ?? 0)\n\
+    print(c.v)\n\
+    print(x)\n\
+}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "generic_call_take_two_and_take_arr_and_void_drop_two",
+            format!(
+                "{COMMON}\
+fn take_two<T>(a: T, _b: T) -> T {{ a }}\n\
+fn take_arr<T>(a: [T], _b: [T]) -> [T] {{ a }}\n\
+fn drop_two<T>(_a: T, _b: T) {{}}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = take_two(get(Clash(v: n)), 1)\n\
+    let b = take_arr([get(Clash(v: n))], [1])\n\
+    drop_two(get(Clash(v: n)), 1)\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(b)\n\
+    print(x)\n\
+}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "generic_call_multi_param",
+            format!(
+                "{COMMON}\
+fn pick_first<A, B>(x: A, _y: A, _z: B) -> A {{ x }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = pick_first(get(Clash(v: n)), 1, \"ok\")\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(x)\n\
+}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "join_used_before_settle",
+            main_src(
+                "    let n = 5\n    let a = if true { get(Clash(v: n)) } else { 1 }\n    let sum = a + 2\n    let a2 = if true { get(Clash(v: n)) } else { 1 }\n    let c: i64 = a2\n    let mut b = [get(Clash(v: n)), 1]\n    let first = b[0]\n    b.push(2)\n    print(if true { get(Clash(v: n)) } else { 1 })\n    let _ = if true { get(Clash(v: n)) } else { 1 }\n    let x: u8 = n\n    print(sum)\n    print(c)\n    print(first)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "chained_joins_and_outer_coalesce",
+            main_src(
+                "    let n = 5\n    let a = if true { get(Clash(v: n)) } else { 1 }\n    let b = if true { a } else { 2 }\n    let c = (if true { Some(get(Clash(v: n))) } else { Some(1) }) ?? 2\n    let x: u8 = n\n    print(b)\n    print(c)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "nested_if_in_compare_and_equal",
+            main_src(
+                "    let n = 5\n    let eq = (if true { get(Clash(v: n)) } else { 1 }) == 42\n    let lt = (if true { get(Clash(v: n)) } else { 1 }) < 100\n    let x: u8 = n\n    print(eq)\n    print(lt)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "side_effecting_cond_and_ambiguous_interface_in_scope",
+            format!(
+                "{COMMON}\
+interface Alpha {{ fn tag(self) -> i64 }}\n\
+interface Beta {{ fn tag(self) -> string }}\n\
+struct Dual {{ v: i64 }}\n\
+extend Dual: Alpha {{ fn tag(self) -> i64 {{ self.v }} }}\n\
+extend Dual: Beta {{ fn tag(self) -> string {{ \"b\" }} }}\n\
+fn side_cond() -> bool {{ print(\"cond\"); true }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = if side_cond() {{ get(Clash(v: n)) }} else {{ 1 }}\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(x)\n\
+    let d = Dual(v: 1)\n\
+    let _: i64 = d.tag()\n\
+}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "three_branch_if_else_if_and_diverging_panic_branch",
+            main_src(
+                "    let n = 5\n    let a = if true { get(Clash(v: n)) } else if false { 1 } else { 2 }\n    let b = if true { get(Clash(v: n)) } else if false { panic(\"boom\") } else { 1 }\n    let x: u8 = n\n    print(a)\n    print(b)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "spilled_array_with_exiting_element",
+            format!(
+                "{COMMON}\
+fn run_default(flag: bool) {{\n\
+    let n = 5\n\
+    let b = [get(Clash(v: n)), {{ if flag {{ return }}\n \"yo\" }}]\n\
+    print(b)\n\
+}}\n\
+fn run_u8(flag: bool) {{\n\
+    let n = 5\n\
+    let b = [get(Clash(v: n)), {{ if flag {{ return }}\n 1 }}]\n\
+    let x: u8 = n\n\
+    print(b)\n\
+    print(x)\n\
+}}\n\
+fn main() {{\n\
+    run_default(false)\n\
+    run_u8(false)\n\
+}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "borrowed_nocopy_place_beside_exiting_deferred_join_arg",
+            format!(
+                "{COMMON}\
+struct NcBox<T>: NoCopy {{ v: T }}\n\
+fn take_nc<T: NoCopy>(_a: T, _b: T) -> i64 {{ 1 }}\n\
+fn helper(flag: bool) -> i64 {{\n\
+    let n = 5\n\
+    let nb = NcBox(v: 1)\n\
+    let r = take_nc(nb, if flag {{ return 0 }} else {{ NcBox(v: get(Clash(v: n))) }})\n\
+    let x: u8 = n\n\
+    print(nb.v)\n\
+    print(x)\n\
+    r\n\
+}}\n\
+fn main() {{ print(helper(false)) }}\n"
+            ),
+            vec![],
+        ),
+        (
+            "dropped_unit_clash_if_without_else",
+            format!(
+                "{COMMON}\
+struct UnitClash<T> {{ v: T }}\n\
+extend UnitClash<i64>: Source {{ type Item = i64; fn get(self) -> i64 {{ 1 }} }}\n\
+extend UnitClash<u8>: Source {{ type Item = unit; fn get(self) {{}} }}\n\
+fn check(c: bool) {{\n\
+    let n = 5\n\
+    if true {{ get(UnitClash(v: n)) }} else {{ if c {{ print(1) }} }}\n\
+    let x: u8 = n\n\
+    print(x)\n\
+}}\n\
+fn main() {{\n\
+    check(true)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "u8_literal_overflow_after_settle",
+            format!(
+                "{COMMON}\
+struct U8Clash<T> {{ v: T }}\n\
+extend U8Clash<i64>: Source {{ type Item = string; fn get(self) -> string {{ \"no\" }} }}\n\
+extend U8Clash<u8>: Source {{ type Item = u8; fn get(self) -> u8 {{ 7 }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = if true {{ get(U8Clash(v: n)) }} else {{ 256 }}\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![(Code::IntegerDoesNotFit, (base + 5, 47))],
+        ),
+        (
+            "f64_inexact_literal_after_settle",
+            format!(
+                "{COMMON}\
+struct F64Clash<T> {{ v: T }}\n\
+extend F64Clash<i64>: Source {{ type Item = string; fn get(self) -> string {{ \"no\" }} }}\n\
+extend F64Clash<u8>: Source {{ type Item = f64; fn get(self) -> f64 {{ 1.5 }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = if true {{ get(F64Clash(v: n)) }} else {{ 9007199254740993 }}\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![(Code::NotExactlyF64, (base + 5, 48))],
+        ),
+        (
+            "unconstrained_any_local_reports_single_e0050",
+            format!(
+                "{COMMON}\
+struct OptBox<T> {{ v: T? }}\n\
+extend OptBox<i64>: Source {{ type Item = string; fn get(self) -> string {{ \"hi\" }} }}\n\
+extend OptBox<u8>: Source {{ type Item = i64; fn get(self) -> i64 {{ 42 }} }}\n\
+fn main() {{\n\
+    let n = OptBox(v: None)\n\
+    let a = if true {{ get(n) }} else {{ 1 }}\n\
+    print(a)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![(Code::CannotInfer, (base + 4, 9))],
+        ),
+    ];
+    error_rows(&rows);
+
+    let conflict_src = main_src(
+        "    let n = 5\n    let a = if true { get(Clash(v: n)) } else { 1 }\n    let c: u8 = a\n    let x: u8 = n\n    print(c)\n    print(x)",
+    );
+    drop(diagnostic_row(
+        "post_join_conflicting_type_use",
+        &conflict_src,
+        Code::Mismatch,
+        (base + 2, 13, "if true { get(Clash(v: n)) } else { 1 }"),
+        &[(base + 3, 17)],
+    ));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of unchanged deferred-join control shapes"
+)]
+fn open_assoc_join_controls_should_stay_unchanged() {
+    const COMMON: &str = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+";
+    let base = COMMON.lines().count() + 1;
+    let main_src = |body: &str| format!("{COMMON}fn main() {{\n{body}\n}}\n");
+    clean_row(
+        "if_none_sibling, unchanged",
+        &main_src(
+            "    let n = 5\n    let a = if true { get(Clash(v: n)) } else { None }\n    let x: u8 = n\n    print(a ?? 0)\n    print(x)",
+        ),
+    );
+    clean_row(
+        "if_same_assoc, unchanged",
+        &main_src(
+            "    let n = 5\n    let a = if true { get(Clash(v: n)) } else { get(Clash(v: n)) }\n    let x: u8 = n\n    print(a)\n    print(x)",
+        ),
+    );
+    clean_row(
+        "return_in_loop_still_defers, unchanged",
+        &format!(
+            "{COMMON}\
+fn f(flag: bool) -> i64 {{\n\
+    let n = 5\n\
+    let a = loop {{\n\
+        let q = [get(Clash(v: n)), if flag {{ return 1 }} else {{ 2 }}]\n\
+        print(q)\n\
+        break 3\n\
+    }}\n\
+    let x: u8 = n\n\
+    print(x)\n\
+    a\n\
+}}\n\
+fn main() {{ print(f(false)) }}\n"
+        ),
+    );
+    clean_row(
+        "inner_loop_break_in_member_still_defers, unchanged",
+        &main_src(
+            "    let n = 5\n    let a = loop {\n        let q = [get(Clash(v: n)), loop { break 2 }]\n        print(q)\n        break 3\n    }\n    let x: u8 = n\n    print(a)\n    print(x)",
+        ),
+    );
+    clean_row(
+        "some_unit_array_matches_concrete_twin, unchanged",
+        &format!(
+            "{COMMON}\
+struct UnitClash<T> {{ v: T }}\n\
+extend UnitClash<i64>: Source {{ type Item = string; fn get(self) -> string {{ \"hi\" }} }}\n\
+extend UnitClash<u8>: Source {{ type Item = unit; fn get(self) {{}} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let c = true\n\
+    let a = Some([get(UnitClash(v: n)), if c {{ print(1) }}])\n\
+    let x: u8 = n\n\
+    if let Some(_) = a {{ print(\"ok\") }}\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+        ),
+    );
+    clean_row(
+        "arm1_block_stmt_not_tail_control, unchanged",
+        &format!(
+            "{COMMON}\
+struct UnitClash<T> {{ v: T }}\n\
+extend UnitClash<i64>: Source {{ type Item = string; fn get(self) -> string {{ \"hi\" }} }}\n\
+extend UnitClash<u8>: Source {{ type Item = unit; fn get(self) {{}} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let c = true\n\
+    let mut a = None\n\
+    a = Some({{ if true {{ get(UnitClash(v: n)) }} else {{ if c {{ print(1) }} }}; 1 }})\n\
+    let x: u8 = n\n\
+    if let Some(v) = a {{ print(v) }}\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+        ),
+    );
+    let rows: Vec<(&str, String, Vec<Wanted>)> = vec![
+        (
+            "annotated_let_if_and_array, unchanged",
+            main_src(
+                "    let n = 5\n    let a: i64 = if true { get(Clash(v: n)) } else { 1 }\n    let b: [i64] = [get(Clash(v: n)), 1]\n    let x: u8 = n\n    print(a)\n    print(b)\n    print(x)",
+            ),
+            vec![
+                (Code::Mismatch, (base + 2, 28)),
+                (Code::Mismatch, (base + 3, 21)),
+            ],
+        ),
+        (
+            "bare_assoc_coalesce_e0048, unchanged",
+            main_src(
+                "    let n = 5\n    let a = get(Clash(v: n)) ?? 1\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![(Code::CoalesceNotOptional, (base + 2, 13))],
+        ),
+        (
+            "issue_972_pair_field_order, unchanged",
+            format!(
+                "{COMMON}\
+struct Pair<A, B> {{ a: A; b: B }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let q: Pair<i64, u8> = Pair(a: get(Clash(v: n)), b: n)\n\
+    print(q.a)\n\
+    print(q.b)\n\
+}}\n"
+            ),
+            vec![(Code::Mismatch, (base + 3, 32))],
+        ),
+        (
+            "valueless_if_without_else_in_deferred_join, unchanged",
+            format!(
+                "{COMMON}\
+fn check(c: bool) {{\n\
+    let n = 5\n\
+    let a = if true {{ get(Clash(v: n)) }} else {{ if c {{ 1 }} }}\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(x)\n\
+}}\n\
+fn main() {{ check(true) }}\n"
+            ),
+            vec![(Code::NoValue, (base + 2, 45))],
+        ),
+        (
+            "loop_break_valueless_if_in_deferred_join, unchanged",
+            format!(
+                "{COMMON}\
+struct UnitClash<T> {{ v: T }}\n\
+extend UnitClash<i64>: Source {{ type Item = i64; fn get(self) -> i64 {{ 1 }} }}\n\
+extend UnitClash<u8>: Source {{ type Item = unit; fn get(self) {{}} }}\n\
+fn check(c: bool) {{\n\
+    let n = 5\n\
+    let a = loop {{\n\
+        if c {{ break get(UnitClash(v: n)) }}\n\
+        break if c {{ 1 }}\n\
+    }}\n\
+    let x: u8 = n\n\
+    let _ = a\n\
+    print(x)\n\
+}}\n\
+fn main() {{\n\
+    check(true)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![(Code::NoValue, (base + 7, 7))],
+        ),
+        (
+            "double_opt_let_still_rejects_e0032, unchanged",
+            main_src(
+                "    let n = 5\n    let a = if true { get(Clash(v: n)) } else { 1 }\n    let c: i64?? = a\n    let x: u8 = n\n    let _ = c\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 13))],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        codes_row(row, &src, &expected);
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of deferred-join loop-break regression shapes"
+)]
+fn open_assoc_join_loop_break_should_not_panic_or_miscompile() {
+    const COMMON: &str = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn yes() -> bool { true }
+";
+    let base = COMMON.lines().count() + 1;
+    let main_src = |body: &str| format!("{COMMON}fn main() {{\n{body}\n}}\n");
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "array_with_valued_break_in_loop",
+            main_src(
+                "    let n = 5\n    let a = loop {\n        let q = [get(Clash(v: n)), if n == 9 { break 1 } else { 2 }]\n        print(q)\n        break 3\n    }\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 3, 17))],
+        ),
+        (
+            "if_with_valued_break_in_loop",
+            main_src(
+                "    let n = 5\n    let a = loop {\n        let q = if yes() { get(Clash(v: n)) } else { if n == 9 { break 1 } else { 2 } }\n        print(q)\n        break 3\n    }\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 3, 17))],
+        ),
+        (
+            "coalesce_with_valued_break_in_loop",
+            main_src(
+                "    let n = 5\n    let a = loop {\n        let q = Some(get(Clash(v: n))) ?? if n == 9 { break 1 } else { 2 }\n        print(q)\n        break 3\n    }\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 3, 40))],
+        ),
+        (
+            "labeled_break_inside_while_in_outer_loop",
+            main_src(
+                "    let n = 5\n    let a = outer: loop {\n        while yes() {\n            let q = [get(Clash(v: n)), if n == 9 { break outer 1 } else { 2 }]\n            print(q)\n            break\n        }\n        break 3\n    }\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 4, 21))],
+        ),
+        (
+            "bare_break_in_deferred_array_unit_opt",
+            main_src(
+                "    let n = 5\n    let a = if yes() {\n        loop {\n            let q = [get(Clash(v: n)), if n == 5 { break } else { 2 }]\n            print(q)\n            break\n        }\n    } else {\n        None\n    }\n    if let Some(_) = a { print(\"some\") } else { print(\"none\") }\n    let xx: u8 = n\n    print(xx)",
+            ),
+            vec![(Code::Mismatch, (base + 4, 21))],
+        ),
+        (
+            "self_loop_break_in_break_value",
+            main_src(
+                "    let n = 5\n    let a = loop {\n        if yes() { break get(Clash(v: n)) }\n        break if n == 9 { break 1 } else { 2 }\n    }\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 13))],
+        ),
+        (
+            "loop_in_loop_break_outer",
+            main_src(
+                "    let n = 5\n    let a = outer: loop {\n        let b = loop {\n            if yes() { break get(Clash(v: n)) }\n            break if n == 9 { break outer 1 } else { 2 }\n        }\n        print(b)\n        break 3\n    }\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 3, 17))],
+        ),
+        (
+            "loop_in_loop_bare_break_taken",
+            main_src(
+                "    let n = 5\n    let a = if yes() {\n        outer: loop {\n            let b = loop {\n                if !yes() { break get(Clash(v: n)) }\n                break if n == 5 { break outer } else { 2 }\n            }\n            print(b)\n            break\n        }\n    } else {\n        None\n    }\n    if let Some(_) = a { print(\"some\") } else { print(\"none\") }\n    let xx: u8 = n\n    print(xx)",
+            ),
+            vec![(Code::Mismatch, (base + 4, 21))],
+        ),
+        (
+            "safemutcall_break_in_array",
+            format!(
+                "{COMMON}\
+struct Counter {{ v: i64 }}\n\
+extend Counter {{ fn add(mut self, y: i64) -> i64 {{ self.v = self.v + y; self.v }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let mut c: Counter? = Some(Counter(v: 1))\n\
+    let a = loop {{\n\
+        let q = [Some(get(Clash(v: n))), c?.add(if n == 9 {{ break 1 }} else {{ 2 }})]\n\
+        print(q)\n\
+        break 3\n\
+    }}\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(x)\n\
+    let _ = yes()\n\
+}}\n"
+            ),
+            vec![(Code::Mismatch, (base + 6, 9))],
+        ),
+        (
+            "while_outer_loop_inner_loop_break",
+            main_src(
+                "    let n = 5\n    while yes() {\n        let a = outer: loop {\n            let b = loop {\n                if yes() { break get(Clash(v: n)) }\n                break if n == 9 { break outer 1 } else { 2 }\n            }\n            print(b)\n            break 3\n        }\n        print(a)\n        break\n    }\n    let x: u8 = n\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 4, 21))],
+        ),
+        (
+            "loop_break_return_control",
+            main_src(
+                "    let n = 5\n    let a = loop {\n        if yes() { break get(Clash(v: n)) }\n        break {\n            if !yes() { return }\n            2\n        }\n    }\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of post-join use shapes that must not invent a type"
+)]
+fn open_assoc_join_post_use_should_not_invent_type() {
+    const COMMON: &str = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+";
+    let base = COMMON.lines().count() + 1;
+    let main_src = |body: &str| format!("{COMMON}fn main() {{\n{body}\n}}\n");
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "any_accept_disagreeing_branches",
+            format!(
+                "{COMMON}\
+interface Seen {{ fn show(self) -> string }}\n\
+struct Eye {{}}\n\
+struct Lid {{}}\n\
+extend Eye: Seen {{ fn show(self) -> string {{ \"eye\" }} }}\n\
+extend Lid: Seen {{ fn show(self) -> string {{ \"lid\" }} }}\n\
+struct EyeClash<T> {{ v: T }}\n\
+extend EyeClash<i64>: Source {{ type Item = string; fn get(self) -> string {{ \"hi\" }} }}\n\
+extend EyeClash<u8>: Source {{ type Item = Eye; fn get(self) -> Eye {{ Eye() }} }}\n\
+fn show(s: any Seen) {{ print(s.show()) }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = if n == 5 {{ get(EyeClash(v: n)) }} else {{ Lid() }}\n\
+    show(a)\n\
+    let x: u8 = n\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![(Code::Mismatch, (base + 11, 9))],
+        ),
+        (
+            "push_opt_on_deferred_array",
+            main_src(
+                "    let n = 5\n    let mut a = [get(Clash(v: n)), 1]\n    a.push(Some(4))\n    let x: u8 = n\n    print(a)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 17))],
+        ),
+        (
+            "arr_opt_let_on_deferred_array",
+            main_src(
+                "    let n = 5\n    let a = [get(Clash(v: n)), 1]\n    let c: [i64?] = a\n    let x: u8 = n\n    print(c)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 13))],
+        ),
+        (
+            "call_returning_arr_push_opt",
+            format!(
+                "{COMMON}\
+fn take_arr_ret<T>(a: [T], _b: [T]) -> [T] {{ a }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let mut a = take_arr_ret([get(Clash(v: n))], [1])\n\
+    a.push(Some(4))\n\
+    let x: u8 = n\n\
+    print(a)\n\
+    print(x)\n\
+}}\n"
+            ),
+            vec![(Code::Mismatch, (base + 3, 13))],
+        ),
+        (
+            "mut_if_assign_some",
+            main_src(
+                "    let n = 5\n    let mut a = if true { get(Clash(v: n)) } else { 1 }\n    a = Some(4)\n    let x: u8 = n\n    print(a ?? 0)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 17))],
+        ),
+        (
+            "mut_if_assign_lid_after_show",
+            format!(
+                "{COMMON}\
+interface Seen {{ fn show(self) -> string }}\n\
+struct Eye {{}}\n\
+struct Lid {{}}\n\
+extend Eye: Seen {{ fn show(self) -> string {{ \"eye\" }} }}\n\
+extend Lid: Seen {{ fn show(self) -> string {{ \"lid\" }} }}\n\
+struct EyeClash<T> {{ v: T }}\n\
+extend EyeClash<i64>: Source {{ type Item = string; fn get(self) -> string {{ \"hi\" }} }}\n\
+extend EyeClash<u8>: Source {{ type Item = Eye; fn get(self) -> Eye {{ Eye() }} }}\n\
+fn show(s: any Seen) {{ print(s.show()) }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let mut a = if n == 5 {{ get(EyeClash(v: n)) }} else {{ Eye() }}\n\
+    show(a)\n\
+    a = Lid()\n\
+    let x: u8 = n\n\
+    show(a)\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![(Code::Mismatch, (base + 11, 13))],
+        ),
+        (
+            "deferred_eye_to_opt_any",
+            format!(
+                "{COMMON}\
+interface Seen {{ fn show(self) -> string }}\n\
+struct Eye {{}}\n\
+struct Lid {{}}\n\
+extend Eye: Seen {{ fn show(self) -> string {{ \"eye\" }} }}\n\
+extend Lid: Seen {{ fn show(self) -> string {{ \"lid\" }} }}\n\
+struct EyeClash<T> {{ v: T }}\n\
+extend EyeClash<i64>: Source {{ type Item = string; fn get(self) -> string {{ \"hi\" }} }}\n\
+extend EyeClash<u8>: Source {{ type Item = Eye; fn get(self) -> Eye {{ Eye() }} }}\n\
+fn show_opt(s: (any Seen)?) {{ if let Some(v) = s {{ print(v.show()) }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let mut a = if n == 5 {{ get(EyeClash(v: n)) }} else {{ Eye() }}\n\
+    show_opt(a)\n\
+    a = Some(Lid())\n\
+    let x: u8 = n\n\
+    show_opt(a)\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![(Code::Mismatch, (base + 11, 13))],
+        ),
+        (
+            "if_let_some_on_concrete_join",
+            main_src(
+                "    let n = 5\n    let a = if true { get(Clash(v: n)) } else { 1 }\n    if let Some(v) = a { let y: i64 = v; print(y) }\n    let x: u8 = n\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 13))],
+        ),
+        (
+            "arr_of_a_then_arr_opt",
+            main_src(
+                "    let n = 5\n    let a = if true { get(Clash(v: n)) } else { 1 }\n    let arr = [a]\n    let b: [i64?] = arr\n    let x: u8 = n\n    print(b)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 13))],
+        ),
+        (
+            "box_of_a_then_box_opt",
+            format!(
+                "{COMMON}\
+struct Box<T> {{ v: T }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let a = if true {{ get(Clash(v: n)) }} else {{ 1 }}\n\
+    let mut b = Box(v: a)\n\
+    b = Box(v: Some(4))\n\
+    let x: u8 = n\n\
+    print(b.v ?? 0)\n\
+    print(x)\n\
+}}\n"
+            ),
+            vec![(Code::Mismatch, (base + 3, 9))],
+        ),
+        (
+            "if_unit_to_opt_let_reports_e0032_not_e0043",
+            format!(
+                "{COMMON}\
+struct UnitClash<T> {{ v: T }}\n\
+extend UnitClash<i64>: Source {{ type Item = string; fn get(self) -> string {{ \"hi\" }} }}\n\
+extend UnitClash<u8>: Source {{ type Item = unit; fn get(self) {{}} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let c = true\n\
+    let a = if true {{ get(UnitClash(v: n)) }} else {{ if c {{ print(1) }} }}\n\
+    let b: unit? = a\n\
+    let x: u8 = n\n\
+    if let Some(_) = b {{ print(\"ok\") }}\n\
+    print(x)\n\
+    let _ = get(Clash(v: 5))\n\
+}}\n"
+            ),
+            vec![(Code::Mismatch, (base + 6, 9))],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn open_assoc_join_result_ty_should_normalize_and_rewatch() {
+    const COMMON: &str = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct OptClash<T> { v: T }
+extend OptClash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend OptClash<u8>: Source { type Item = i64?; fn get(self) -> i64? { Some(42) } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn take_two<T>(a: T, _b: T) -> T { a }
+";
+    let main_src = |body: &str| format!("{COMMON}fn main() {{\n{body}\n}}\n");
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "both_default",
+            main_src(
+                "    let n = 5\n    let m = 6\n    let a = if true { get(Clash(v: n)) } else { \"x\" }\n    let arr = [a, get(Clash(v: m))]\n    print(arr)",
+            ),
+            vec![],
+        ),
+        (
+            "n_before_m",
+            main_src(
+                "    let n = 5\n    let m = 6\n    let a = if true { get(Clash(v: n)) } else { 1 }\n    let arr = [a, get(Clash(v: m))]\n    let x: u8 = n\n    let y: u8 = m\n    print(arr)\n    print(x)\n    print(y)",
+            ),
+            vec![],
+        ),
+        (
+            "n_before_m_if",
+            main_src(
+                "    let n = 5\n    let m = 6\n    let a = if true { get(Clash(v: n)) } else { 1 }\n    let b = if true { a } else { get(Clash(v: m)) }\n    let x: u8 = n\n    let y: u8 = m\n    print(b)\n    print(x)\n    print(y)",
+            ),
+            vec![],
+        ),
+        (
+            "n_before_m_take_two",
+            main_src(
+                "    let n = 5\n    let m = 6\n    let a = if true { get(Clash(v: n)) } else { 1 }\n    let b = take_two(a, get(Clash(v: m)))\n    let x: u8 = n\n    let y: u8 = m\n    print(b)\n    print(x)\n    print(y)",
+            ),
+            vec![],
+        ),
+        (
+            "n_before_m_some_if",
+            main_src(
+                "    let n = 5\n    let m = 6\n    let a = if true { get(Clash(v: n)) } else { Some(1) }\n    let b = if true { a } else { Some(get(Clash(v: m))) }\n    let x: u8 = n\n    let y: u8 = m\n    print(b ?? 0)\n    print(x)\n    print(y)",
+            ),
+            vec![],
+        ),
+        (
+            "opt_join_joined_with_opt_assoc",
+            main_src(
+                "    let n = 5\n    let m = 6\n    let a = if true { get(OptClash(v: n)) } else { 1 }\n    let arr = [a, get(OptClash(v: m))]\n    let y: u8 = m\n    let x: u8 = n\n    print(arr)\n    print(x)\n    print(y)",
+            ),
+            vec![],
+        ),
+    ];
+    error_rows(&rows);
+
+    let mismatch_src = main_src(
+        "    let n = 5\n    let m = 6\n    let a = if true { get(Clash(v: n)) } else { 1 }\n    let arr = [a, get(Clash(v: m))]\n    let x: u8 = n\n    let y: i64 = m\n    print(arr)\n    print(x)\n    print(y)",
+    );
+    let base = COMMON.lines().count() + 1;
+    drop(diagnostic_row(
+        "n_before_m_mismatch",
+        &mismatch_src,
+        Code::Mismatch,
+        (base + 3, 13, "if true { get(Clash(v: n)) } else { 1 }"),
+        &[(base + 4, 19)],
+    ));
+}
+
+#[test]
+fn open_assoc_join_in_some_should_reject_valueless_unit_if() {
+    const COMMON: &str = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct UnitClash<T> { v: T }
+extend UnitClash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend UnitClash<u8>: Source { type Item = unit; fn get(self) {} }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+";
+    let base = COMMON.lines().count() + 1;
+    let main_src = |body: &str| format!("{COMMON}fn main() {{\n{body}\n}}\n");
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "some_unit_if",
+            main_src(
+                "    let n = 5\n    let c = true\n    let a = Some(if true { get(UnitClash(v: n)) } else { if c { print(1) } })\n    let x: u8 = n\n    if let Some(_) = a { print(\"ok\") }\n    print(x)",
+            ),
+            vec![(Code::NoValue, (base + 3, 58))],
+        ),
+        (
+            "some_unit_match",
+            main_src(
+                "    let n = 5\n    let c = true\n    let a = Some(match true { true => get(UnitClash(v: n))\n false => if c { print(1) } })\n    let x: u8 = n\n    if let Some(_) = a { print(\"ok\") }\n    print(x)",
+            ),
+            vec![(Code::NoValue, (base + 4, 11))],
+        ),
+        (
+            "some_unit_loop",
+            main_src(
+                "    let n = 5\n    let c = true\n    let a = Some(loop {\n        if c { break get(UnitClash(v: n)) }\n        break if c { print(1) }\n    })\n    let x: u8 = n\n    if let Some(_) = a { print(\"ok\") }\n    print(x)",
+            ),
+            vec![(Code::NoValue, (base + 5, 15))],
+        ),
+        (
+            "some_unit_coalesce",
+            main_src(
+                "    let n = 5\n    let c = true\n    let a = Some(Some(get(UnitClash(v: n))) ?? if c { print(1) })\n    let x: u8 = n\n    if let Some(_) = a { print(\"ok\") }\n    print(x)",
+            ),
+            vec![(Code::NoValue, (base + 3, 48))],
+        ),
+        (
+            "arm1_none_assign_block",
+            main_src(
+                "    let n = 5\n    let c = true\n    let mut a = None\n    a = Some({ let z = 1; print(z); if true { get(UnitClash(v: n)) } else { if c { print(1) } } })\n    let x: u8 = n\n    if let Some(_) = a { print(\"ok\") }\n    print(x)",
+            ),
+            vec![(Code::NoValue, (base + 4, 77))],
+        ),
+        (
+            "arm1_none_assign_dbg",
+            main_src(
+                "    let n = 5\n    let c = true\n    let mut a = None\n    a = Some(dbg(if true { get(UnitClash(v: n)) } else { if c { print(1) } }))\n    let x: u8 = n\n    if let Some(_) = a { print(\"ok\") }\n    print(x)",
+            ),
+            vec![(Code::NoValue, (base + 4, 58))],
+        ),
+        (
+            "arm1_none_assign_nested_block_dbg",
+            main_src(
+                "    let n = 5\n    let c = true\n    let mut a = None\n    a = Some({ dbg({ if true { get(UnitClash(v: n)) } else { if c { print(1) } } }) })\n    let x: u8 = n\n    if let Some(_) = a { print(\"ok\") }\n    print(x)",
+            ),
+            vec![(Code::NoValue, (base + 4, 62))],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "checks wide array, if chain, and chained join scaling counters together"
+)]
+fn open_assoc_join_should_scale_linearly() {
+    use std::fmt::Write;
+
+    use crate::check::infer::DEFERRED_ASSOC_SCAN_NODES;
+    use crate::check::join::PUT_BACK_STEPS;
+    use crate::check::mut_args::DEFERRED_CHECK_STEPS;
+    use crate::conformance::NORMALIZED;
+
+    const DECLS: &str = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+";
+
+    // Base 8 measures n = 8..128 for the `else if` chain (under the 256 parser nesting limit).
+    // The wide array uses 2*n = 16..256 elements, 8x above the 2-element base case.
+    let build_wide = |n: usize| {
+        let mut src = format!("{DECLS}fn main() {{\n    let k = 5\n    let arr = [1");
+        for _ in 0..(2 * n) {
+            src.push_str(", get(Clash(v: k))");
+        }
+        src.push_str("]\n    let chain = if false { 0 }");
+        for _ in 0..n {
+            src.push_str(" else if false { get(Clash(v: k)) }");
+        }
+        src.push_str(" else { 1 }\n    let u: u8 = k\n    print(arr[0])\n    print(chain)\n    print(u)\n}\n");
+        src
+    };
+    let measure_wide_scan = |n: usize| {
+        let src = build_wide(n);
+        DEFERRED_ASSOC_SCAN_NODES.set(0);
+        clean(&src);
+        DEFERRED_ASSOC_SCAN_NODES.get()
+    };
+    assert!(
+        measure_wide_scan(8) > 0,
+        "wide deferred array and if chain should tick DEFERRED_ASSOC_SCAN_NODES"
+    );
+    assert_near_linear_for_at(
+        "wide deferred join DEFERRED_ASSOC_SCAN_NODES: ",
+        8,
+        measure_wide_scan,
+    );
+    let measure_wide_put_back = |n: usize| {
+        let src = build_wide(n);
+        PUT_BACK_STEPS.set(0);
+        clean(&src);
+        PUT_BACK_STEPS.get()
+    };
+    assert!(
+        measure_wide_put_back(8) > 0,
+        "wide deferred array and if chain should tick PUT_BACK_STEPS"
+    );
+    assert_near_linear_for_at(
+        "wide deferred join PUT_BACK_STEPS: ",
+        8,
+        measure_wide_put_back,
+    );
+
+    // Base 16 measures k = 16, 32, 48, 128, and 256, 8x above the 2-join chain base case.
+    let build_chain = |k: usize| {
+        let mut src = format!("{DECLS}fn main() {{\n    let n = 5\n");
+        let _ = writeln!(
+            src,
+            "    let j0 = if true {{ get(Clash(v: n)) }} else {{ 1 }}"
+        );
+        for i in 1..k {
+            let prev = i - 1;
+            let _ = writeln!(
+                src,
+                "    let j{i} = if true {{ get(Clash(v: n)) }} else {{ j{prev} }}"
+            );
+        }
+        let last = k - 1;
+        let _ = writeln!(
+            src,
+            "    let u: u8 = n\n    print(j{last})\n    print(u)\n}}"
+        );
+        src
+    };
+    let measure_chain_checks = |k: usize| {
+        let src = build_chain(k);
+        DEFERRED_CHECK_STEPS.set(0);
+        clean(&src);
+        DEFERRED_CHECK_STEPS.get()
+    };
+    assert!(
+        measure_chain_checks(16) > 0,
+        "chained deferred joins should tick DEFERRED_CHECK_STEPS"
+    );
+    assert_near_linear_for_at(
+        "chained deferred joins DEFERRED_CHECK_STEPS: ",
+        16,
+        measure_chain_checks,
+    );
+    let measure_chain_put_back = |k: usize| {
+        let src = build_chain(k);
+        PUT_BACK_STEPS.set(0);
+        clean(&src);
+        PUT_BACK_STEPS.get()
+    };
+    assert!(
+        measure_chain_put_back(16) > 0,
+        "chained deferred joins should tick PUT_BACK_STEPS"
+    );
+    assert_near_linear_for_at(
+        "chained deferred joins PUT_BACK_STEPS: ",
+        16,
+        measure_chain_put_back,
+    );
+
+    // Shared type DAG of depth `d` repeated across `m` deferred array members.
+    // Base 8 measures `m = 8..128` for `DEFERRED_ASSOC_SCAN_NODES`.
+    // Comparing `m = d` against `m = 1` at `d = 32, 64, 128` isolates deferred-join
+    // `NORMALIZED` work (O(d * m) without memoization vs O(1) extra with memoization).
+    let build_shared_dag = |d: usize, m: usize| {
+        let mut src = format!(
+            "{DECLS}struct Pair<A, B> {{ _a: A; _b: B }}\nfn main() {{\n    let n = 5\n    let p0 = Pair(_a: get(Clash(v: n)), _b: get(Clash(v: n)))\n"
+        );
+        for i in 1..d {
+            let prev = i - 1;
+            let _ = writeln!(src, "    let p{i} = Pair(_a: p{prev}, _b: p{prev})");
+        }
+        src.push_str("    let q0 = Pair(_a: 1, _b: 1)\n");
+        for i in 1..d {
+            let prev = i - 1;
+            let _ = writeln!(src, "    let q{i} = Pair(_a: q{prev}, _b: q{prev})");
+        }
+        let last = d - 1;
+        src.push_str("    let arr = [");
+        for i in 0..m {
+            if i > 0 {
+                src.push_str(", ");
+            }
+            let _ = write!(src, "p{last}");
+        }
+        let _ = writeln!(
+            src,
+            ", q{last}]\n    let u: u8 = n\n    print(arr.len())\n    print(u)\n}}"
+        );
+        src
+    };
+    let measure_dag_norm_extra = |d: usize| {
+        let wide = build_shared_dag(d, d);
+        NORMALIZED.set(0);
+        clean(&wide);
+        let wide_steps = NORMALIZED.get();
+        let single = build_shared_dag(d, 1);
+        NORMALIZED.set(0);
+        clean(&single);
+        let single_steps = NORMALIZED.get();
+        wide_steps.saturating_sub(single_steps)
+    };
+    let n32 = measure_dag_norm_extra(32);
+    let n64 = measure_dag_norm_extra(64);
+    let n128 = measure_dag_norm_extra(128);
+    assert!(
+        n32 <= 32 * 4 && n64 <= 64 * 4 && n128 <= 128 * 4,
+        "shared-DAG deferred join extra NORMALIZED should stay linear in d, not O(d * m): n32={n32}, n64={n64}, n128={n128}"
+    );
+    // Distinct subtypes of one shared DAG inside one deferred block member test `Normalizer`
+    // memo sharing across `p0..p_{d-1}` (O(d^2) without `Normalizer` memo vs O(d) with it).
+    let build_shared_subtypes = |d: usize, inside_deferred: bool| {
+        let mut src = format!(
+            "{DECLS}struct Pair<A, B> {{ _a: A; _b: B }}\nfn main() {{\n    let n = 5\n    let p0 = Pair(_a: get(Clash(v: n)), _b: get(Clash(v: n)))\n"
+        );
+        for i in 1..d {
+            let prev = i - 1;
+            let _ = writeln!(src, "    let p{i} = Pair(_a: p{prev}, _b: p{prev})");
+        }
+        src.push_str("    let q0 = Pair(_a: 1, _b: 1)\n");
+        for i in 1..d {
+            let prev = i - 1;
+            let _ = writeln!(src, "    let q{i} = Pair(_a: q{prev}, _b: q{prev})");
+        }
+        let last = d - 1;
+        if inside_deferred {
+            src.push_str("    let arr = [{\n");
+            for i in 0..d {
+                let _ = writeln!(src, "        let _ = p{i}");
+            }
+            let _ = writeln!(src, "        p{last}\n    }}, q{last}]");
+        } else {
+            for i in 0..d {
+                let _ = writeln!(src, "    let _ = p{i}");
+            }
+            let _ = writeln!(src, "    let arr = [p{last}, q{last}]");
+        }
+        src.push_str("    let u: u8 = n\n    print(u)\n    print(arr.len())\n}\n");
+        src
+    };
+    let measure_subtypes_extra = |d: usize| {
+        let inside = build_shared_subtypes(d, true);
+        NORMALIZED.set(0);
+        clean(&inside);
+        let inside_steps = NORMALIZED.get();
+        let outside = build_shared_subtypes(d, false);
+        NORMALIZED.set(0);
+        clean(&outside);
+        let outside_steps = NORMALIZED.get();
+        inside_steps.saturating_sub(outside_steps)
+    };
+    let sub32 = measure_subtypes_extra(32);
+    let sub64 = measure_subtypes_extra(64);
+    let sub128 = measure_subtypes_extra(128);
+    assert!(
+        sub32 <= 32 * 4 && sub64 <= 64 * 4 && sub128 <= 128 * 4,
+        "shared-DAG distinct subtypes NORMALIZED delta should stay O(d), not O(d^2): sub32={sub32}, sub64={sub64}, sub128={sub128}"
+    );
+    let measure_dag_scan = |m: usize| {
+        let src = build_shared_dag(32, m);
+        DEFERRED_ASSOC_SCAN_NODES.set(0);
+        clean(&src);
+        DEFERRED_ASSOC_SCAN_NODES.get()
+    };
+    assert!(
+        measure_dag_scan(8) > 0,
+        "shared-DAG deferred array should tick DEFERRED_ASSOC_SCAN_NODES"
+    );
+    assert_near_linear_for_at(
+        "shared-DAG deferred join DEFERRED_ASSOC_SCAN_NODES: ",
+        8,
+        measure_dag_scan,
+    );
+}
+
+#[test]
+fn open_assoc_join_multi_stage_should_not_rescan_members() {
+    use std::fmt::Write;
+
+    use crate::check::join::VALUE_STEPS;
+
+    // Multi-stage wakeup scaling: `s = 8, 16, 32` sequential locals in one `m = 64`-member join
+    // must not walk all `m` members at each intermediate stage (`VALUE_STEPS` stays O(m), not
+    // O(s * m)).
+    const STEP_DECLS: &str = "\
+interface Step<V> {
+    type Next
+    fn step(self, _v: V) -> Self.Next
+}
+struct Tok {}
+extend Tok: Step<i64> { type Next = string; fn step(self, _v: i64) -> string { \"no\" } }
+extend Tok: Step<u8> { type Next = Tok; fn step(self, _v: u8) -> Tok { Tok() } }
+fn step<S: Step<V>, V>(s: S, v: V) -> S.Next { s.step(v) }
+";
+    let build_multi_stage = |s: usize, m: usize| {
+        let mut src = format!("{STEP_DECLS}fn main() {{\n");
+        for i in 0..s {
+            let _ = writeln!(src, "    let n{i} = 5");
+        }
+        src.push_str("    let t0 = step(Tok(), n0)\n");
+        for i in 1..s {
+            let prev = i - 1;
+            let _ = writeln!(src, "    let t{i} = step(t{prev}, n{i})");
+        }
+        let last = s - 1;
+        let _ = write!(src, "    let arr = [t{last}");
+        for _ in 1..m {
+            src.push_str(", Tok()");
+        }
+        src.push_str("]\n");
+        for i in 0..s {
+            let _ = writeln!(src, "    let u{i}: u8 = n{i}\n    print(u{i})");
+        }
+        src.push_str("    print(arr.len())\n}\n");
+        src
+    };
+    let measure_stage_values = |s: usize| {
+        let src = build_multi_stage(s, 64);
+        VALUE_STEPS.set(0);
+        clean(&src);
+        VALUE_STEPS.get()
+    };
+    let s8 = measure_stage_values(8);
+    let s16 = measure_stage_values(16);
+    let s32 = measure_stage_values(32);
+    assert!(
+        s8 > 0 && s32.saturating_sub(s8) <= 8 * (32 - 8),
+        "multi-stage deferred join VALUE_STEPS should stay O(m), not O(s * m): s8={s8}, s16={s16}, s32={s32}"
+    );
+}
+
+#[test]
+fn open_assoc_join_should_handle_deep_nesting_on_small_stack() {
+    use std::collections::VecDeque;
+
+    use super::super::join::put_back_many;
+    use crate::source::Span;
+
+    // 300 nested `If` and `ArrayLit` frames overflow a 64 KiB thread stack without `ensure_stack`
+    // in `scan_deferred_join_member` and `put_back_many`.
+    const DEPTH: usize = 300;
+    let leaf_span = Span::new(10, 20);
+    let mut root = tir::Expr::placeholder(Type::I64, leaf_span, false, false);
+    for i in 0..DEPTH {
+        let span = Span::new(100 + i * 2, 101 + i * 2);
+        if i % 2 == 0 {
+            let cond = tir::Expr::new(tir::ExprKind::Bool(true), Type::BOOL, span);
+            let ty = root.ty;
+            let then_block = tir::Block {
+                stmts: Vec::new(),
+                value: Some(Box::new(root)),
+                ty,
+            };
+            let else_block = tir::Block {
+                stmts: Vec::new(),
+                value: Some(Box::new(tir::Expr::new(tir::ExprKind::Unit, ty, span))),
+                ty,
+            };
+            root = tir::Expr::new(
+                tir::ExprKind::If {
+                    cond: Box::new(cond),
+                    then_block,
+                    else_block: Some(Box::new(else_block)),
+                    cover: None,
+                },
+                ty,
+                span,
+            );
+        } else {
+            let arr_ty = Type::array(root.ty);
+            root = tir::Expr::new(tir::ExprKind::ArrayLit(vec![root]), arr_ty, span);
+        }
+    }
+    let handle = std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(move || {
+            let src = "fn main() {}\n";
+            let program = parse_ok(src);
+            let checker = Checker::new(&program, src, "");
+            let mut leaf_tys = Vec::new();
+            let mut any_optional = false;
+            assert!(checker.scan_deferred_join_member(
+                &mut root,
+                &mut leaf_tys,
+                true,
+                &mut any_optional
+            ));
+            let mut pending: FxHashMap<Span, VecDeque<tir::Expr>> = FxHashMap::default();
+            pending.insert(
+                leaf_span,
+                VecDeque::from([tir::Expr::new(tir::ExprKind::Int(42), Type::I64, leaf_span)]),
+            );
+            put_back_many(&mut root, &mut pending);
+            assert!(pending.is_empty());
+            root
+        })
+        .expect("small-stack test thread should spawn");
+    let mut tree = handle
+        .join()
+        .expect("deeply nested deferred join scan and put_back_many should not overflow 64 KiB");
+    // Drop iteratively on the main thread so dropping does not re-enter deep recursion.
+    loop {
+        match std::mem::replace(&mut tree.kind, tir::ExprKind::Unit) {
+            tir::ExprKind::If { mut then_block, .. } => {
+                tree = *then_block
+                    .value
+                    .take()
+                    .expect("nested `If` should keep its value");
+            }
+            tir::ExprKind::ArrayLit(mut elems) => {
+                tree = elems.pop().expect("nested array should keep its element");
+            }
+            tir::ExprKind::Int(42) => break,
+            other => panic!("leaf should be replaced with `Int(42)`, found {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn open_assoc_join_with_error_member_should_not_defer_or_panic() {
+    // GIVEN an unannotated `if` with an open local associated type beside a typed poisoned call
+    let src = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn make_i64(_x: i64) -> i64 { 1 }
+fn main() {
+    let n = 5
+    let _a = if true { get(Clash(v: n)) } else { make_i64(unknown_var) }
+    let _x: u8 = n
+}
+";
+    // WHEN checked
+    // THEN `try_defer_join` refuses to defer and reports E0032 + E0033 with no panic
+    codes_row(
+        "error_member_does_not_defer",
+        src,
+        &[
+            (Code::Mismatch, (12, 14)),
+            (Code::BindingNotFound, (12, 59)),
+        ],
+    );
+}
+
+#[test]
+fn open_assoc_join_call_part_optional_should_preserve_optionality() {
+    // GIVEN a generic call with `[T]` parameters where one sibling element is `Some(1)`
+    // AND an `if` join with a local `i64?` sibling inside `??`
+    let src = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn take_arr<T>(a: [T], _b: [T]) -> T { a[0] }
+fn main() {
+    let n = 5
+    let ys: [i64?] = [Some(1)]
+    let t = take_arr([get(Clash(v: n))], ys)
+    let a = t ?? 2
+    let o: i64? = Some(1)
+    let b = (if true { get(Clash(v: n)) } else { o }) ?? 2
+    let x: u8 = n
+    print(a)
+    print(b)
+    print(x)
+}
+";
+    // WHEN checked
+    // THEN both deferred joins preserve optionality so `??` checks clean without E0048
+    clean(src);
+}
+
+#[test]
+fn open_assoc_join_dropped_loop_valueless_break_should_check_clean() {
+    // GIVEN a dropped `loop` whose `break` values mix `UnitClash` with a valueless `if`
+    let src = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct UnitClash<T> { v: T }
+extend UnitClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend UnitClash<u8>: Source { type Item = unit; fn get(self) {} }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn check(c: bool, d: bool) {
+    let n = 5
+    loop {
+        if c { break get(UnitClash(v: n)) }
+        break if c { if d { 1 } } else { print(1) }
+    }
+    let x: u8 = n
+    print(x)
+}
+fn main() { check(true, false) }
+";
+    // WHEN checked
+    // THEN the dropped loop settles cleanly without a false E0043
+    clean(src);
+}
+
+#[test]
+fn open_assoc_join_entry_tys_should_poison_siblings_and_order_final_kahn() {
+    // GIVEN an earlier consumer deferred join watching `m`
+    // AND a later producer deferred join watching `n` that settles `m` to `u8`
+    let kahn_src = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct ToU8<T> { v: T }
+extend ToU8<i64>: Source { type Item = u8; fn get(self) -> u8 { 7 } }
+extend ToU8<u8>: Source { type Item = string; fn get(self) -> string { \"no\" } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let n = 5
+    let m = 6
+    let c = if true { get(Clash(v: m)) } else { 1 }
+    let p = if true { get(ToU8(v: n)) } else { m }
+    print(c)
+    print(p)
+}
+";
+    // WHEN `FinalKahn` orders the deferred joins using `entry.tys`
+    // THEN the later producer settles `n -> i64` and `m -> u8` before the earlier consumer runs
+    clean(kahn_src);
+}

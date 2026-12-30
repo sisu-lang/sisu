@@ -1,0 +1,60 @@
+error[E0032]: the branches of this `if` have different types
+  --> E0032-open-assoc-join.sisu:65:13
+   |
+65 |     let a = if true { get(Clash(v: n)) } else { 1 }
+   |             ^^        ---------------- `string` - `i64`
+
+error[E0032]: the branches of this `if` have different types
+  --> E0032-open-assoc-join.sisu:71:13
+   |
+71 |     let a = if true { get(Clash(v: n)) } else { 1 }
+   |             ^^        ---------------- `string` - `i64`
+
+error[E0032]: the elements of this array have different types
+  --> E0032-open-assoc-join.sisu:79:13
+   |
+79 |     let b = [get(Clash(v: n)), 1]
+   |             ^----------------  - `i64`
+   |              |
+   |              `string`
+
+error[E0032]: the branches of this `if` have different types
+  --> E0032-open-assoc-join.sisu:87:13
+   |
+87 |     let a = if true { get(GenClash(v: n, p: u)) } else { 1 }
+   |             ^^        ------------------------- `U`      - `i64`
+
+error[E0040]: `256` does not fit in `u8`
+  --> E0032-open-assoc-join.sisu:95:51
+   |
+95 |     let a = if true { get(U8Clash(v: n)) } else { 256 }
+   |                                                   ^^^
+   |
+   = help: `u8` holds 0 to 255
+
+error[E0043]: this `if` has no `else`, so it has no value
+   --> E0032-open-assoc-join.sisu:103:49
+    |
+103 |     let a = if true { get(Clash(v: n)) } else { if c { 1 } }
+    |                                                 ^^^^^^^^^^
+    |
+    = help: add an `else`, and make each branch give a value
+
+error[E0050]: cannot infer `T` for `OptBox`
+   --> E0032-open-assoc-join.sisu:110:13
+    |
+110 |     let n = OptBox(v: None)
+    |             ^^^^^^
+    |
+    = help: annotate the result, or write the type: `OptBox<...>(...)`
+
+error[E0032]: the uses of `a` give it different types
+   --> E0032-open-assoc-join.sisu:118:13
+    |
+118 |     let a = if true { get(Clash(v: n)) } else { 1 }
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this use makes it `i64`
+119 |     let arr = [a, get(Clash(v: m))]
+    |                   ---------------- this use makes it `string`
+
+sisu: 8 errors
+sisu: for more on a code, run `sisu explain <code>`: E0032, E0040, E0043, E0050

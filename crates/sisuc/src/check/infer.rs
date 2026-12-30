@@ -1585,8 +1585,6 @@ impl Table {
     }
 
     /// Marks every open root reachable from `ty` as held by a local without a written type.
-    #[cfg(test)]
-    #[cfg_attr(coverage_nightly, coverage(off))]
     pub(super) fn mark_local(&mut self, ty: Type) {
         self.mark_local_in(ty, None, None);
     }
@@ -7232,6 +7230,10 @@ impl Checker<'_> {
                 self.report_equal(id);
                 return;
             }
+            super::generic::DeferredCheck::Join(_) => {
+                self.report_deferred_join(id);
+                return;
+            }
         };
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
             return;
@@ -7306,6 +7308,15 @@ impl Checker<'_> {
                         for ty in tys {
                             self.table.poison_non_local(ty);
                         }
+                    }
+                    continue;
+                }
+                super::generic::DeferredCheck::Join(entry) => {
+                    let result_ty = entry.result_ty;
+                    let tys: Vec<Type> = entry.tys.clone();
+                    self.table.poison(result_ty);
+                    for ty in tys {
+                        self.table.poison_non_local(ty);
                     }
                     continue;
                 }
@@ -7501,7 +7512,8 @@ impl Checker<'_> {
             | super::generic::DeferredCheck::TiedArg(_)
             | super::generic::DeferredCheck::BinaryOp(_)
             | super::generic::DeferredCheck::Compare(_)
-            | super::generic::DeferredCheck::Equal(_) => return false,
+            | super::generic::DeferredCheck::Equal(_)
+            | super::generic::DeferredCheck::Join(_) => return false,
         };
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
             return false;
