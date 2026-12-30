@@ -888,15 +888,8 @@ struct Checker<'src> {
     /// The methods that the prelude's blocks give an array or an `i64`, each with its holder and
     /// block. A report of an unknown method reads these, not the methods of every block.
     builtin_methods: Vec<(Holder, Symbol, usize)>,
-    /// Interfaces defining an extension method of each name, in source order plus a lookup set.
-    extension_names: FxHashMap<Symbol, extend::ExtensionNameEntry>,
-    /// Dispatch shape (`Single` or `ByHead`) for each `(interface, method)` extension entry.
-    extension_keys: FxHashMap<(tir::InterfaceId, Symbol), extend::ExtensionKey>,
-    /// Head-disjoint lookup map `(interface, method, head) -> (extension_idx, func_id)`.
-    extension_map: FxHashMap<(tir::InterfaceId, Symbol, extend::BindingHead), (usize, tir::FuncId)>,
-    /// Memoized `(receiver, method)` interface extension lookups for concrete receivers.
-    /// Never caches keys with `holds_infer()` or `has_param()`.
-    extension_memo: FxHashMap<(Type, Symbol), extend::ExtensionLookup>,
+    /// Interface-extension index, head-disjoint map, and concrete receiver caches.
+    extension_index: extend::ExtensionIndex,
     /// The names of the types that a broken `extend` block, or a block of a conformance that
     /// failed, may have given methods to. Each name holds the proof of its report. A method no one
     /// finds on them is poisoned.
@@ -1361,6 +1354,9 @@ pub(super) struct TypeScope {
     /// Memoized `(receiver, method)` interface extension lookups for receivers holding a type
     /// parameter. Never caches keys with `holds_infer()`.
     extension_memo: FxHashMap<(Type, Symbol), extend::ExtensionLookup>,
+    /// Cached transitive conformances for receivers holding a type parameter.
+    /// Never caches keys with `holds_infer()`.
+    extension_receivers: FxHashMap<Type, Rc<extend::ReceiverInterfaces>>,
     /// Where in `Checker.scopes` the type parameters now in scope are, once a check waits.
     scope: Option<usize>,
     /// What `self` is in the code being checked (see `SelfType`); when known, `self` is local 0.
@@ -1429,6 +1425,7 @@ impl TypeScope {
         self.conformed.clear();
         self.leaves.clear();
         self.extension_memo.clear();
+        self.extension_receivers.clear();
         self.scope = None;
     }
 
@@ -1913,10 +1910,7 @@ impl<'src> Checker<'src> {
             extensions: Vec::new(),
             extension_methods: FxHashMap::default(),
             builtin_methods: Vec::new(),
-            extension_names: FxHashMap::default(),
-            extension_keys: FxHashMap::default(),
-            extension_map: FxHashMap::default(),
-            extension_memo: FxHashMap::default(),
+            extension_index: extend::ExtensionIndex::default(),
             broken_extensions: FxHashMap::default(),
             broken_extension_methods: FxHashMap::default(),
             rejected_methods: FxHashMap::default(),

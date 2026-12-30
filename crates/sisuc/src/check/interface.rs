@@ -3158,18 +3158,27 @@ impl Checker<'_> {
 
     /// Whether the conformance `k` of `interface` holds when its parameters stand for `stands`:
     /// each bound of each parameter holds for the type that stands for it.
-    fn record_holds(&mut self, interface: InterfaceId, k: usize, stands: TypeArgs) -> bool {
+    pub(super) fn record_holds(
+        &mut self,
+        interface: InterfaceId,
+        k: usize,
+        stands: TypeArgs,
+    ) -> bool {
         let Some((_, bounds)) = self.conformance_bounds.get(&(interface, k)) else {
             return true;
         };
         let bounds = bounds.clone();
         for (i, bounds) in bounds.iter().enumerate() {
-            if !bounds.no_copy && !bounds.poisoned_no_copy && self.is_move_only(stands.get()[i]) {
+            let on = self.table.resolve(stands.get()[i]);
+            if on.holds_infer() {
+                continue;
+            }
+            if !bounds.no_copy && !bounds.poisoned_no_copy && self.is_move_only(on) {
                 return false;
             }
             for b in &bounds.list {
                 let applied = self.apply_bound(b, stands.get());
-                if !self.conforms_applied(stands.get()[i], &applied) {
+                if !self.conforms_applied(on, &applied) {
                     return false;
                 }
             }

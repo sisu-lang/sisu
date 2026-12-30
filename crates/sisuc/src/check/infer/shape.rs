@@ -55,33 +55,55 @@ pub(in crate::check) fn binding_head(ty: Type) -> Option<BindingHead> {
     }
 }
 
-/// Compares two type argument lists structurally, ignoring type parameter names (`Symbol`).
-pub(in crate::check) fn same_args(a: TypeArgs, b: TypeArgs) -> bool {
+/// Bijective parameter-index map used to compare types up to alpha-renaming.
+/// Slot `0` (`Self`) stays fixed to `0`.
+#[derive(Default)]
+pub(in crate::check) struct AlphaMap {
+    a_to_b: FxHashMap<u32, u32>,
+    b_to_a: FxHashMap<u32, u32>,
+}
+
+impl AlphaMap {
+    fn match_param(&mut self, i: u32, j: u32) -> bool {
+        if i == 0 || j == 0 {
+            return i == j;
+        }
+        match (self.a_to_b.get(&i), self.b_to_a.get(&j)) {
+            (Some(&mapped), Some(&back)) => mapped == j && back == i,
+            (None, None) => {
+                self.a_to_b.insert(i, j);
+                self.b_to_a.insert(j, i);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Compares two type argument lists up to alpha-renaming of non-`Self` type parameters.
+pub(in crate::check) fn alpha_eq_args(a: TypeArgs, b: TypeArgs, map: &mut AlphaMap) -> bool {
     a.get().len() == b.get().len()
         && a.get()
             .iter()
             .zip(b.get())
-            .all(|(&x, &y)| same_type_ignoring_param_names(x, y))
+            .all(|(&x, &y)| alpha_eq_type(x, y, map))
 }
 
-fn same_type_ignoring_param_names(a: Type, b: Type) -> bool {
-    if a == b {
-        return true;
-    }
+fn alpha_eq_type(a: Type, b: Type, map: &mut AlphaMap) -> bool {
     match (a.kind(), b.kind()) {
-        (TypeKind::Param(_, i), TypeKind::Param(_, j)) => i == j,
+        (TypeKind::Param(_, i), TypeKind::Param(_, j)) => map.match_param(i, j),
         (TypeKind::Array(x), TypeKind::Array(y))
-        | (TypeKind::Optional(x), TypeKind::Optional(y)) => same_type_ignoring_param_names(x, y),
-        (TypeKind::Struct(ia, x), TypeKind::Struct(ib, y)) if ia == ib => same_args(x, y),
-        (TypeKind::Enum(ia, x), TypeKind::Enum(ib, y)) if ia == ib => same_args(x, y),
-        (TypeKind::Any(ia, x), TypeKind::Any(ib, y)) if ia == ib => same_args(x, y),
+        | (TypeKind::Optional(x), TypeKind::Optional(y)) => alpha_eq_type(x, y, map),
+        (TypeKind::Struct(ia, x), TypeKind::Struct(ib, y)) if ia == ib => alpha_eq_args(x, y, map),
+        (TypeKind::Enum(ia, x), TypeKind::Enum(ib, y)) if ia == ib => alpha_eq_args(x, y, map),
+        (TypeKind::Any(ia, x), TypeKind::Any(ib, y)) if ia == ib => alpha_eq_args(x, y, map),
         (TypeKind::Assoc(base_a, ia, aa, ka), TypeKind::Assoc(base_b, ib, ab, kb))
             if ia == ib && ka == kb =>
         {
-            same_type_ignoring_param_names(base_a, base_b) && same_args(aa, ab)
+            alpha_eq_type(base_a, base_b, map) && alpha_eq_args(aa, ab, map)
         }
         (TypeKind::Function(pa, ra, ma), TypeKind::Function(pb, rb, mb)) if ma == mb => {
-            same_args(pa, pb) && same_type_ignoring_param_names(ra, rb)
+            alpha_eq_args(pa, pb, map) && alpha_eq_type(ra, rb, map)
         }
         (
             TypeKind::Int(_)
@@ -101,7 +123,54 @@ fn same_type_ignoring_param_names(a: Type, b: Type) -> bool {
             | TypeKind::Function(..)
             | TypeKind::Infer(_),
             _,
-        ) => false,
+        ) => a == b,
+    }
+}
+
+/// Substitutes only bound entries of `slots` into `args`, leaving unbound parameters unchanged.
+pub(in crate::check) fn subst_partial_args(args: TypeArgs, slots: &[Option<Type>]) -> TypeArgs {
+    let list = args.get();
+    if list.is_empty() || !list.iter().any(|t| t.has_param()) {
+        return args;
+    }
+    let out: Vec<Type> = list.iter().map(|&t| subst_partial(t, slots)).collect();
+    TypeArgs::intern(&out)
+}
+
+fn subst_partial(ty: Type, slots: &[Option<Type>]) -> Type {
+    if !ty.has_param() {
+        return ty;
+    }
+    match ty.kind() {
+        TypeKind::Param(_, i) => slots.get(i as usize).copied().flatten().unwrap_or(ty),
+        TypeKind::Array(inner) => Type::intern(TypeKind::Array(subst_partial(inner, slots))),
+        TypeKind::Optional(inner) => Type::intern(TypeKind::Optional(subst_partial(inner, slots))),
+        TypeKind::Struct(id, args) => {
+            Type::intern(TypeKind::Struct(id, subst_partial_args(args, slots)))
+        }
+        TypeKind::Enum(id, args) => {
+            Type::intern(TypeKind::Enum(id, subst_partial_args(args, slots)))
+        }
+        TypeKind::Any(id, args) => Type::intern(TypeKind::Any(id, subst_partial_args(args, slots))),
+        TypeKind::Assoc(base, id, args, k) => Type::intern(TypeKind::Assoc(
+            subst_partial(base, slots),
+            id,
+            subst_partial_args(args, slots),
+            k,
+        )),
+        TypeKind::Function(params, ret, modes) => Type::intern(TypeKind::Function(
+            subst_partial_args(params, slots),
+            subst_partial(ret, slots),
+            modes,
+        )),
+        TypeKind::Int(_)
+        | TypeKind::Float(_)
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Infer(_) => ty,
     }
 }
 

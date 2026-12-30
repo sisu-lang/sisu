@@ -8419,14 +8419,20 @@ impl Checker<'_> {
             _ => return CallShape::default(),
         }
         // The method the call will find, as `find_method` finds it, without its reports.
-        let func = match self.applicable_method(ty, method.name) {
-            Some(Declared::Known(func)) => func,
+        let (func, owner_override) = match self.applicable_method(ty, method.name) {
+            Some(Declared::Known(func)) => (func, None),
             Some(Declared::Poisoned(_)) => return CallShape::default(),
             None => {
                 self.conforming_methods(ty, method.name);
                 match self.candidates[..] {
-                    [] => return CallShape::default(),
-                    [(func, ..)] => func,
+                    [] => match self.lookup_interface_extension(ty, method.name) {
+                        super::extend::ExtensionLookup::One(hit) => (hit.func, Some(hit.stands)),
+                        super::extend::ExtensionLookup::None
+                        | super::extend::ExtensionLookup::Ambiguous(_) => {
+                            return CallShape::default();
+                        }
+                    },
+                    [(func, ..)] => (func, None),
                     // The call's context picks among several (`pick_conforming`): it waits for
                     // it, as a call whose arguments cannot bind its parameters does.
                     _ => return self.ambiguous_conforming_shape(ty, types, args),
@@ -8439,7 +8445,10 @@ impl Checker<'_> {
         let shaped = sig.ret.is_some() && fits(sig.params.iter().map(|&ty| (ty, None)), args);
         let ret = sig.ret.filter(|_| shaped);
         let open = open_params_of_call(sig.params.iter().copied(), ret, &sig.type_params, owner);
-        let mut with = self.owner_args(func, ty).get().to_vec();
+        let mut with = owner_override
+            .unwrap_or_else(|| self.owner_args(func, ty))
+            .get()
+            .to_vec();
         with.extend(own_params(&sig.type_params, owner));
         let ret_optional =
             (sig.ret.and_then(|ret| self.subst(ret, &with))).is_some_and(Type::holds_optional);
@@ -8648,7 +8657,42 @@ impl Checker<'_> {
             requirement.ret.is_some() && fits(requirement.params.iter().map(|&ty| (ty, None)), args)
         };
         match &found[..] {
-            [] => CallShape::default(),
+            [] => match self.lookup_interface_extension(receiver, method.name) {
+                super::extend::ExtensionLookup::One(hit) => {
+                    let sig = &self.signatures[hit.func.0];
+                    let owner = sig.type_params.len() - sig.own;
+                    let shaped =
+                        sig.ret.is_some() && fits(sig.params.iter().map(|&ty| (ty, None)), args);
+                    let ret = sig.ret.filter(|_| shaped);
+                    let open = open_params_of_call(
+                        sig.params.iter().copied(),
+                        ret,
+                        &sig.type_params,
+                        owner,
+                    );
+                    let mut with = hit.stands.get().to_vec();
+                    with.extend(own_params(&sig.type_params, owner));
+                    let ret_optional = (sig.ret.and_then(|ret| self.subst(ret, &with)))
+                        .is_some_and(Type::holds_optional);
+                    CallShape {
+                        generic: sig.own > 0,
+                        shaped,
+                        open: !open.is_empty(),
+                        makes: Makes::of(sig.ret, sig.params.iter().copied()),
+                        ret_optional,
+                        places: carried(
+                            sig.ret,
+                            sig.params.iter().copied(),
+                            sig.type_params.len(),
+                            owner,
+                            !self.ambiguous_methods.is_empty(),
+                        ),
+                        ..CallShape::default()
+                    }
+                }
+                super::extend::ExtensionLookup::None
+                | super::extend::ExtensionLookup::Ambiguous(_) => CallShape::default(),
+            },
             [one] => {
                 let interface = &self.interfaces[one.interface.0];
                 let requirement = &interface.requirements[one.method];

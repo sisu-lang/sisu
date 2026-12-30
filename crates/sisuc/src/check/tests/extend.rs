@@ -450,8 +450,28 @@ fn main() {
     let _ = second()
 }
 ";
-    let got = codes_over(PRELUDE_SOURCE, src);
-    assert!(got.is_empty(), "expected clean check, got {got:?}");
+    let program = parse_ok(src);
+    let prelude = prelude_program(PRELUDE_SOURCE);
+    let mut checker = Checker::new(&program, src, &prelude.text);
+    let items: Vec<&ast::Item> = program.items.iter().chain(&prelude.program.items).collect();
+    let (declared, normalized) =
+        checker.declare_items(&items, program.items.len(), &program.broken);
+    (checker.lowered_enums, checker.lowered_structs) = checker.lower_types();
+    if normalized {
+        checker.holds_table = checker.holds_table();
+    }
+    for (i, &(f, owner)) in declared.iter().enumerate() {
+        drop(checker.method_or_function(f, tir::FuncId(i), owner));
+    }
+    let diagnostics = checker.diagnostics.finish();
+    assert!(
+        diagnostics.is_empty(),
+        "expected clean check, got {diagnostics:?}"
+    );
+    assert!(
+        !checker.extension_index.has_open_key(),
+        "extension_index should never cache keys with holds_infer()"
+    );
 }
 
 #[test]
@@ -601,8 +621,13 @@ fn main() {
         ),
     ];
     for (row, src) in cases {
-        let got = codes_over(PRELUDE_SOURCE, src);
-        assert!(got.is_empty(), "row: {row}, got {got:?}");
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let errors: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert!(errors.is_empty(), "row: {row}, got {errors:?}");
     }
 }
 
@@ -704,4 +729,62 @@ fn extension_probes_should_stay_subquadratic_in_program_size() {
     let s1 = 16 * 16;
     let s2 = 2 * s1;
     crate::mir::tests::assert_subquadratic(measure(s1), measure(s2));
+}
+
+#[test]
+fn extension_probes_should_stay_linear_across_distinct_methods_on_many_interfaces() {
+    use std::fmt::Write as _;
+    let measure = |hit: bool| {
+        move |n: usize| {
+            let mut src = String::new();
+            let mut list = Vec::with_capacity(n);
+            for i in 0..n {
+                let _ = writeln!(src, "interface I{i} {{}}");
+                list.push(format!("I{i}"));
+            }
+            let target = if hit {
+                "I0"
+            } else {
+                let _ = writeln!(src, "interface Other {{}}");
+                "Other"
+            };
+            let _ = writeln!(src, "extend {target} {{");
+            for i in 0..n {
+                let _ = writeln!(src, "    fn m{i}(self) -> i64 {{ {i} }}");
+            }
+            let _ = writeln!(src, "}}");
+            let _ = writeln!(src, "struct Big: {} {{}}", list.join(", "));
+            let _ = writeln!(src, "fn main() {{\n    let b = Big()");
+            for i in 0..n {
+                let _ = writeln!(src, "    let _ = b.m{i}()");
+            }
+            let _ = writeln!(src, "}}");
+            EXTENSION_PROBES.set(0);
+            drop(checked_with(PRELUDE_SOURCE, &src));
+            EXTENSION_PROBES.get()
+        }
+    };
+    assert_near_linear_for_at("distinct method hits: ", 16, measure(true));
+    assert_near_linear_for_at("distinct method misses: ", 16, measure(false));
+}
+
+#[test]
+fn extension_probes_should_stay_linear_across_single_interface_structs() {
+    use std::fmt::Write as _;
+    crate::mir::tests::assert_near_linear_at(16, |n| {
+        let mut src = String::new();
+        for i in 0..n {
+            let _ = writeln!(src, "interface I{i} {{}}");
+            let _ = writeln!(src, "extend I{i} {{ fn tag(self) -> i64 {{ {i} }} }}");
+            let _ = writeln!(src, "struct S{i}: I0 {{}}");
+        }
+        let _ = writeln!(src, "fn main() {{");
+        for i in 0..n {
+            let _ = writeln!(src, "    let _ = S{i}().tag()");
+        }
+        let _ = writeln!(src, "}}");
+        EXTENSION_PROBES.set(0);
+        drop(checked_with(PRELUDE_SOURCE, &src));
+        EXTENSION_PROBES.get()
+    });
 }
