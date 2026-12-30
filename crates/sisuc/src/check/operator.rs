@@ -1248,9 +1248,8 @@ impl Checker<'_> {
                 Err(failed) => done(fail_all(checked, failed.reported()), None, true),
             };
         }
-        let outer_open = self.table_state.open_let_span.take();
-        let closed = self.close_join(ty, (head, whole), Expectation::None);
-        self.table_state.open_let_span = outer_open;
+        let closed =
+            self.with_open_let(None, |c| c.close_join(ty, (head, whole), Expectation::None));
         let ty = match closed {
             Ok(ty) => ty,
             Err(failed) => return done(fail_all(checked, failed.reported()), None, true),
@@ -2235,12 +2234,10 @@ impl Checker<'_> {
         } else {
             Expectation::None
         };
-        let outer_open = self.table_state.open_let_span.take();
         let closed = joined
             .map(|ty| self.table.resolve(ty))
             .map_err(Poisoned::untyped)
-            .and_then(|ty| self.close_join(ty, (head, span), close));
-        self.table_state.open_let_span = outer_open;
+            .and_then(|ty| self.with_open_let(None, |c| c.close_join(ty, (head, span), close)));
         let ty = match closed {
             Ok(ty) => ty,
             Err(poisoned) => {

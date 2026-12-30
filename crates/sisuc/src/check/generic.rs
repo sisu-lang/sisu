@@ -3825,20 +3825,7 @@ impl Checker<'_> {
                 .collect();
             // A member argument is checked with no rank first, so its rank walks it again: that
             // walk checks its scrutinee once more. It must not report, bind, or leak open locals.
-            let (snapshot, reports) = (self.table.snapshot(), self.diagnostics.mark());
-            let locals = self.body.state.locals.len();
-            let state_mark = self.table_state.save();
-            let dbg_shown = self.dbg_shown.len();
-            let read_shown = self.read_shown.len();
-            let pending = self.pending.len();
-            let wait = (bad.iter()).all(|&i| self.sibling_waits(&args[i].value));
-            self.table.rollback(snapshot);
-            self.diagnostics.drop_since(reports);
-            self.body.state.locals.truncate(locals);
-            self.table_state.restore(state_mark);
-            self.dbg_shown.truncate(dbg_shown);
-            self.read_shown.truncate(read_shown);
-            self.pending.truncate(pending);
+            let wait = self.speculate(|c| bad.iter().all(|&i| c.sibling_waits(&args[i].value)));
             if let Some(&before) = bad.first()
                 && wait
             {

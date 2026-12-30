@@ -5979,7 +5979,7 @@ fn table_state_restore_should_remove_rolled_back_deferred_move_only_reads() {
     let kept = Span::new(1, 2);
     state.deferred_move_only_reads.insert(kept);
     state.deferred_move_only_log.push(kept);
-    let mark = state.save();
+    let mark = state.take_for_speculation();
     let rolled_back = Span::new(3, 4);
     state.deferred_move_only_reads.insert(rolled_back);
     state.deferred_move_only_log.push(rolled_back);

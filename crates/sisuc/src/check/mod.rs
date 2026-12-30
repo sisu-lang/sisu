@@ -1113,7 +1113,7 @@ struct TableState {
     pick_neutral: FxHashMap<Span, bool>,
 }
 
-/// Snapshot of `TableState` saved before a speculative check in `sibling_waits`.
+/// Snapshot of `TableState` saved before a speculative check.
 struct TableStateMark {
     obligations: usize,
     misfits: usize,
@@ -1165,7 +1165,9 @@ impl PickMode {
 }
 
 impl TableState {
-    fn save(&mut self) -> TableStateMark {
+    /// Saves the table state and resets `waits`, `labeled_waits`, `let_bindings`, `open_let_span`,
+    /// `dropped_held`, and `pick_guide` with `take` for a speculative check.
+    fn take_for_speculation(&mut self) -> TableStateMark {
         TableStateMark {
             obligations: self.obligations.len(),
             misfits: self.misfits.len(),
@@ -2311,6 +2313,40 @@ impl Checker<'_> {
         let result = f(self);
         self.table_state.pick_guide = outer;
         result
+    }
+
+    /// Runs `f` with `open_let_span` set to `span`, then restores the outer value.
+    pub(super) fn with_open_let<R>(
+        &mut self,
+        span: Option<Span>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let outer = self.table_state.open_let_span;
+        self.table_state.open_let_span = span;
+        let result = f(self);
+        self.table_state.open_let_span = outer;
+        result
+    }
+
+    /// Runs `f` inside a speculative checkpoint and rolls back `table`, `diagnostics`,
+    /// `body.state.locals`, `table_state`, `dbg_shown`, `read_shown`, and `pending`.
+    pub(super) fn speculate<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let snapshot = self.table.snapshot();
+        let reports = self.diagnostics.mark();
+        let locals = self.body.state.locals.len();
+        let state_mark = self.table_state.take_for_speculation();
+        let dbg_shown = self.dbg_shown.len();
+        let read_shown = self.read_shown.len();
+        let pending = self.pending.len();
+        let out = f(self);
+        self.table.rollback(snapshot);
+        self.diagnostics.drop_since(reports);
+        self.body.state.locals.truncate(locals);
+        self.table_state.restore(state_mark);
+        self.dbg_shown.truncate(dbg_shown);
+        self.read_shown.truncate(read_shown);
+        self.pending.truncate(pending);
+        out
     }
 
     /// Records the pre-`default_open` type of an `Expectation::Member` join at `span`.

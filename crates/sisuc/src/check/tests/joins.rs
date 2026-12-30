@@ -4864,7 +4864,7 @@ fn pick_join_table_state_should_save_restore_and_keep_first_entry() {
         assert_eq!(c.table_state.pick_join_log, vec![s1]);
 
         c.table_state.pick_guide = Some((s1, Type::I64, PickMode::AllowOptional));
-        let mark = c.table_state.save();
+        let mark = c.table_state.take_for_speculation();
         assert_eq!(c.table_state.pick_guide, None);
         c.record_pick_join_ty(s3, Some(Type::STRING));
         assert_eq!(c.table_state.pick_join_tys.get(&s3), Some(&Type::STRING));
@@ -9378,5 +9378,99 @@ fn watch_obligation_should_keep_snapshot_and_wake_waiting_checks() {
         // THEN `watch_obligation` drains it immediately and reports a second `CannotDisplay`
         let codes: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
         assert_eq!(codes, [Code::CannotDisplay, Code::CannotDisplay]);
+    });
+}
+
+#[test]
+fn speculate_should_roll_back_table_diagnostics_locals_and_table_state() {
+    with_checker("fn main() {}\n", |c| {
+        // GIVEN a Checker with outer state across all fields rolled back by `speculate`
+        let kept_span = Span::new(1, 2);
+        let spec_span = Span::new(3, 4);
+        let var = c.table.fresh(Kind::Any, kept_span);
+        let diag_var = c.table.fresh(Kind::Any, kept_span);
+        c.record_dropped_held(kept_span);
+        let diag_count = c.diagnostics.iter().count();
+        let locals_len = c.body.state.locals.len();
+        let dbg_len = c.dbg_shown.len();
+        let read_len = c.read_shown.len();
+        let pending_len = c.pending.len();
+
+        // WHEN `speculate` mutates every rolled-back field and returns a value
+        let out = c.speculate(|c| {
+            assert!(c.unify(var, Type::I64));
+            assert_eq!(c.table.resolve(var), Type::I64);
+            let _ = c.report_open_use(spec_span, diag_var);
+            assert_eq!(c.diagnostics.iter().count(), diag_count + 1);
+            c.body.state.locals.push(tir::Local {
+                name: Some("spec".to_string()),
+                ty: Type::I64,
+                mutable: false,
+            });
+            assert_eq!(c.body.state.locals.len(), locals_len + 1);
+            assert!(!c.is_dropped_held(kept_span));
+            c.record_dropped_held(spec_span);
+            assert!(c.is_dropped_held(spec_span));
+            c.dbg_shown.push((
+                c.body.state.owner,
+                Type::I64,
+                spec_span,
+                crate::diagnostic::ShownBy::Dbg,
+            ));
+            assert_eq!(c.dbg_shown.len(), dbg_len + 1);
+            c.read_shown
+                .push((c.body.state.owner, Type::I64, c.lang.display));
+            assert_eq!(c.read_shown.len(), read_len + 1);
+            c.pending.push(Pending {
+                func: tir::FuncId(0),
+                param: false,
+                name: "spec".to_string(),
+                at: spec_span,
+                fix: Vec::new(),
+                remove: None,
+                copy: None,
+                needs: Vec::new(),
+            });
+            assert_eq!(c.pending.len(), pending_len + 1);
+            42
+        });
+
+        // THEN `speculate` returns the closure value and restores every field
+        assert_eq!(out, 42);
+        assert_eq!(c.table.resolve(var), var);
+        assert_eq!(c.diagnostics.iter().count(), diag_count);
+        assert_eq!(c.body.state.locals.len(), locals_len);
+        assert!(c.is_dropped_held(kept_span));
+        assert!(!c.is_dropped_held(spec_span));
+        assert_eq!(c.dbg_shown.len(), dbg_len);
+        assert_eq!(c.read_shown.len(), read_len);
+        assert_eq!(c.pending.len(), pending_len);
+    });
+}
+
+#[test]
+fn with_open_let_should_restore_outer_span_after_nested_override() {
+    with_checker("fn main() {}\n", |c| {
+        // GIVEN an active outer `open_let_span`
+        let outer = Span::new(1, 2);
+        let inner = Span::new(3, 4);
+        c.table_state.open_let_span = Some(outer);
+
+        // WHEN `with_open_let` clears it and then overrides it with nested spans
+        c.with_open_let(None, |c| {
+            assert_eq!(c.table_state.open_let_span, None);
+        });
+        assert_eq!(c.table_state.open_let_span, Some(outer));
+
+        c.with_open_let(Some(inner), |c| {
+            assert_eq!(c.table_state.open_let_span, Some(inner));
+            c.with_open_let(None, |c| {
+                assert_eq!(c.table_state.open_let_span, None);
+            });
+            assert_eq!(c.table_state.open_let_span, Some(inner));
+        });
+
+        // THEN the outer span is restored after each call returns
+        assert_eq!(c.table_state.open_let_span, Some(outer));
     });
 }
