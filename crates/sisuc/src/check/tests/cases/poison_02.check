@@ -1,0 +1,6504 @@
+=== case a_place_through_safe_access_after_a_poisoned_member_should_be_untyped [1: c.n?.w = "a"] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct C {
+    v: i64
+    e: E
+    ys: [i64]
+    n: N?
+    w: i64
+    fn opt<T>(self, t: T) -> T? { Some(t) }
+}
+fn r(c: C?, k: bool, p: E) {
+    c.n?.w = "a"
+}
+fn main() {}
+fn id<T>(t: T) -> T { t }
+enum Bx2<T> {
+    Full(T)
+    Empty
+}
+struct N { v: i64; e: E; ys: [i64]; w: i64 }
+=== expect codes ===
+E0062 14:5
+=== case a_generic_variant_and_a_bound_call_of_a_poisoned_member_should_be_untyped [0: match Bx2.Full(c.v) { Bx2.Full(x) => print(x ?? 0); Bx2.Empt] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct C {
+    v: i64
+    e: E
+    ys: [i64]
+    n: N?
+    w: i64
+    fn opt<T>(self, t: T) -> T? { Some(t) }
+}
+fn r(c: C?, k: bool, p: E) {
+    match Bx2.Full(c.v) { Bx2.Full(x) => print(x ?? 0); Bx2.Empty => {} }
+}
+fn main() {}
+fn id<T>(t: T) -> T { t }
+enum Bx2<T> {
+    Full(T)
+    Empty
+}
+struct N { v: i64; e: E; ys: [i64]; w: i64 }
+=== expect codes ===
+E0062 14:20
+=== case a_generic_variant_and_a_bound_call_of_a_poisoned_member_should_be_untyped [1] ===
+=== source ===
+interface Get {
+    fn get<T>(self, t: T) -> T
+}
+struct C {
+    v: i64
+}
+fn r<X: Get>(x: X, c: C?) {
+    print(x.get(c.v) ?? 0)
+}
+fn main() {}
+=== expect codes ===
+E0062 8:17
+=== case a_name_inside_a_some_on_a_poisoned_member_should_be_untyped [0: match c.v { Some(x) => print(x ?? 0); None => {} }] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct C {
+    v: i64
+    e: E
+    ys: [i64]
+    n: N?
+    w: i64
+    fn opt<T>(self, t: T) -> T? { Some(t) }
+}
+fn r(c: C?, k: bool, p: E) {
+    match c.v { Some(x) => print(x ?? 0); None => {} }
+}
+fn main() {}
+fn id<T>(t: T) -> T { t }
+enum Bx2<T> {
+    Full(T)
+    Empty
+}
+struct N { v: i64; e: E; ys: [i64]; w: i64 }
+=== expect codes ===
+E0062 14:11
+=== case a_name_inside_a_some_on_a_poisoned_member_should_be_untyped [1: match c.v { Some(x) => x.nope(); None => {} }] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct C {
+    v: i64
+    e: E
+    ys: [i64]
+    n: N?
+    w: i64
+    fn opt<T>(self, t: T) -> T? { Some(t) }
+}
+fn r(c: C?, k: bool, p: E) {
+    match c.v { Some(x) => x.nope(); None => {} }
+}
+fn main() {}
+fn id<T>(t: T) -> T { t }
+enum Bx2<T> {
+    Full(T)
+    Empty
+}
+struct N { v: i64; e: E; ys: [i64]; w: i64 }
+=== expect codes ===
+E0062 14:11
+=== case a_name_inside_a_some_on_a_poisoned_member_should_be_untyped [2: match Some(c.v) { Some(x) => print(x ?? 0); None => {} }] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct C {
+    v: i64
+    e: E
+    ys: [i64]
+    n: N?
+    w: i64
+    fn opt<T>(self, t: T) -> T? { Some(t) }
+}
+fn r(c: C?, k: bool, p: E) {
+    match Some(c.v) { Some(x) => print(x ?? 0); None => {} }
+}
+fn main() {}
+fn id<T>(t: T) -> T { t }
+enum Bx2<T> {
+    Full(T)
+    Empty
+}
+struct N { v: i64; e: E; ys: [i64]; w: i64 }
+=== expect codes ===
+E0062 14:16
+=== case a_name_bound_to_an_optional_poisoned_member_should_be_untyped [0: if let x = c.n { x.nope() }] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct C {
+    v: i64
+    e: E
+    ys: [i64]
+    n: N?
+    w: i64
+    fn opt<T>(self, t: T) -> T? { Some(t) }
+}
+fn r(c: C?, k: bool, p: E) {
+    if let x = c.n { x.nope() }
+}
+fn main() {}
+fn id<T>(t: T) -> T { t }
+enum Bx2<T> {
+    Full(T)
+    Empty
+}
+struct N { v: i64; e: E; ys: [i64]; w: i64 }
+=== expect codes ===
+E0062 14:16
+=== case a_name_bound_to_an_optional_poisoned_member_should_be_untyped [1: if let x = c.n { print(x.v ?? 0) }] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct C {
+    v: i64
+    e: E
+    ys: [i64]
+    n: N?
+    w: i64
+    fn opt<T>(self, t: T) -> T? { Some(t) }
+}
+fn r(c: C?, k: bool, p: E) {
+    if let x = c.n { print(x.v ?? 0) }
+}
+fn main() {}
+fn id<T>(t: T) -> T { t }
+enum Bx2<T> {
+    Full(T)
+    Empty
+}
+struct N { v: i64; e: E; ys: [i64]; w: i64 }
+=== expect codes ===
+E0062 14:16
+=== case a_generic_method_of_an_optional_should_be_untyped [0: if let x = c.opt(c.v) { print(x ?? 0) }] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct C {
+    v: i64
+    e: E
+    ys: [i64]
+    n: N?
+    w: i64
+    fn opt<T>(self, t: T) -> T? { Some(t) }
+}
+fn r(c: C?, k: bool, p: E) {
+    if let x = c.opt(c.v) { print(x ?? 0) }
+}
+fn main() {}
+fn id<T>(t: T) -> T { t }
+enum Bx2<T> {
+    Full(T)
+    Empty
+}
+struct N { v: i64; e: E; ys: [i64]; w: i64 }
+=== expect codes ===
+E0062 14:16
+E0062 14:22
+=== case a_generic_method_of_an_optional_should_be_untyped [1: print((c.opt(c.v) ?? 0) ?? 0)] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct C {
+    v: i64
+    e: E
+    ys: [i64]
+    n: N?
+    w: i64
+    fn opt<T>(self, t: T) -> T? { Some(t) }
+}
+fn r(c: C?, k: bool, p: E) {
+    print((c.opt(c.v) ?? 0) ?? 0)
+}
+fn main() {}
+fn id<T>(t: T) -> T { t }
+enum Bx2<T> {
+    Full(T)
+    Empty
+}
+struct N { v: i64; e: E; ys: [i64]; w: i64 }
+=== expect codes ===
+E0062 14:12
+E0062 14:18
+=== case a_coalesce_over_a_poisoned_member_should_be_untyped [0: print((Some(c.v) ?? 0) ?? 0)] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct C {
+    v: i64
+    e: E
+    ys: [i64]
+    n: N?
+    w: i64
+    fn opt<T>(self, t: T) -> T? { Some(t) }
+}
+fn r(c: C?, k: bool, p: E) {
+    print((Some(c.v) ?? 0) ?? 0)
+}
+fn main() {}
+fn id<T>(t: T) -> T { t }
+enum Bx2<T> {
+    Full(T)
+    Empty
+}
+struct N { v: i64; e: E; ys: [i64]; w: i64 }
+=== expect codes ===
+E0062 14:17
+=== case a_coalesce_over_a_poisoned_member_should_be_untyped [1: print((c.n?.v ?? 0) ?? 0)] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct C {
+    v: i64
+    e: E
+    ys: [i64]
+    n: N?
+    w: i64
+    fn opt<T>(self, t: T) -> T? { Some(t) }
+}
+fn r(c: C?, k: bool, p: E) {
+    print((c.n?.v ?? 0) ?? 0)
+}
+fn main() {}
+fn id<T>(t: T) -> T { t }
+enum Bx2<T> {
+    Full(T)
+    Empty
+}
+struct N { v: i64; e: E; ys: [i64]; w: i64 }
+=== expect codes ===
+E0062 14:12
+=== case a_safe_access_after_a_poisoned_member_should_be_untyped [0: if let x = c.n?.v { x.nope() }] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct C {
+    v: i64
+    e: E
+    ys: [i64]
+    n: N?
+    w: i64
+    fn opt<T>(self, t: T) -> T? { Some(t) }
+}
+fn r(c: C?, k: bool, p: E) {
+    if let x = c.n?.v { x.nope() }
+}
+fn main() {}
+fn id<T>(t: T) -> T { t }
+enum Bx2<T> {
+    Full(T)
+    Empty
+}
+struct N { v: i64; e: E; ys: [i64]; w: i64 }
+=== expect codes ===
+E0062 14:16
+=== case a_safe_access_after_a_poisoned_member_should_be_untyped [1: if let x = c?.opt(c.v) { print(x ?? 0) }] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct C {
+    v: i64
+    e: E
+    ys: [i64]
+    n: N?
+    w: i64
+    fn opt<T>(self, t: T) -> T? { Some(t) }
+}
+fn r(c: C?, k: bool, p: E) {
+    if let x = c?.opt(c.v) { print(x ?? 0) }
+}
+fn main() {}
+fn id<T>(t: T) -> T { t }
+enum Bx2<T> {
+    Full(T)
+    Empty
+}
+struct N { v: i64; e: E; ys: [i64]; w: i64 }
+=== expect codes ===
+E0062 14:23
+=== case a_let_of_an_optional_poisoned_member_should_be_untyped [0: let y = c.n y.nope()] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct C {
+    v: i64
+    e: E
+    ys: [i64]
+    n: N?
+    w: i64
+    fn opt<T>(self, t: T) -> T? { Some(t) }
+}
+fn r(c: C?, k: bool, p: E) {
+    let y = c.n
+    y.nope()
+}
+fn main() {}
+fn id<T>(t: T) -> T { t }
+enum Bx2<T> {
+    Full(T)
+    Empty
+}
+struct N { v: i64; e: E; ys: [i64]; w: i64 }
+=== expect codes ===
+E0062 14:13
+=== case a_let_of_an_optional_poisoned_member_should_be_untyped [1: let y = if k { c.n } else { None } y.nope()] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct C {
+    v: i64
+    e: E
+    ys: [i64]
+    n: N?
+    w: i64
+    fn opt<T>(self, t: T) -> T? { Some(t) }
+}
+fn r(c: C?, k: bool, p: E) {
+    let y = if k { c.n } else { None }
+    y.nope()
+}
+fn main() {}
+fn id<T>(t: T) -> T { t }
+enum Bx2<T> {
+    Full(T)
+    Empty
+}
+struct N { v: i64; e: E; ys: [i64]; w: i64 }
+=== expect codes ===
+E0062 14:20
+=== case a_match_on_a_poisoned_member_should_not_report_e0124 [0: match c.ys { xs => print(xs) }] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct C {
+    v: i64
+    e: E
+    ys: [i64]
+    n: N?
+    w: i64
+    fn opt<T>(self, t: T) -> T? { Some(t) }
+}
+fn r(c: C?, k: bool, p: E) {
+    match c.ys { xs => print(xs) }
+}
+fn main() {}
+fn id<T>(t: T) -> T { t }
+enum Bx2<T> {
+    Full(T)
+    Empty
+}
+struct N { v: i64; e: E; ys: [i64]; w: i64 }
+=== expect codes ===
+E0062 14:11
+=== case a_match_on_a_poisoned_member_should_not_report_e0124 [1: match id(c.ys) { xs => print(xs) }] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct C {
+    v: i64
+    e: E
+    ys: [i64]
+    n: N?
+    w: i64
+    fn opt<T>(self, t: T) -> T? { Some(t) }
+}
+fn r(c: C?, k: bool, p: E) {
+    match id(c.ys) { xs => print(xs) }
+}
+fn main() {}
+fn id<T>(t: T) -> T { t }
+enum Bx2<T> {
+    Full(T)
+    Empty
+}
+struct N { v: i64; e: E; ys: [i64]; w: i64 }
+=== expect codes ===
+E0062 14:14
+=== case an_index_of_a_poisoned_member_should_be_untyped [0: print(c.oys[0][0] ?? 0)] ===
+=== source ===
+struct Inner {
+    v: i64
+    ys: [i64]
+    fn one(self) -> i64 { self.v }
+}
+struct Outer {
+    inner: Inner
+    oys: [[i64]]?
+}
+fn g(c: Outer?, i: Inner?, o: [i64]?, p: Outer) {
+    print(c.oys[0][0] ?? 0)
+}
+fn main() {}
+=== expect codes ===
+E0062 11:11
+=== case a_call_result_should_be_untyped_only_when_a_failed_argument_binds_it [0: b1] ===
+=== source ===
+struct C {
+    v: i64
+}
+struct Bx<T> {
+    v: T
+    fn put(self, x: i64) -> T { self.v }
+}
+struct B<T> {
+    v: T
+}
+enum E<T> {
+    V(T)
+}
+type O = i64?
+fn id<T>(t: T) -> T { t }
+fn pair<T>(x: T, y: string) -> [T] { [x] }
+fn g<T>(n: i64, t: T) -> T { t }
+fn main() {}
+fn f(c: C?) {
+    let b = Bx(v: 1)
+    print(b.put(c.v) ?? 0)
+}
+=== expect codes ===
+E0048 21:11
+E0062 21:17
+=== case a_call_result_should_be_untyped_only_when_a_failed_argument_binds_it [1: b2] ===
+=== source ===
+struct C {
+    v: i64
+}
+struct Bx<T> {
+    v: T
+    fn put(self, x: i64) -> T { self.v }
+}
+struct B<T> {
+    v: T
+}
+enum E<T> {
+    V(T)
+}
+type O = i64?
+fn id<T>(t: T) -> T { t }
+fn pair<T>(x: T, y: string) -> [T] { [x] }
+fn g<T>(n: i64, t: T) -> T { t }
+fn main() {}
+fn f(c: C?) {
+    print(pair<i64>(c.v, "s") ?? [0])
+}
+=== expect codes ===
+E0048 20:11
+E0062 20:21
+=== case a_call_result_should_be_untyped_only_when_a_failed_argument_binds_it [2: b3] ===
+=== source ===
+struct C {
+    v: i64
+}
+struct Bx<T> {
+    v: T
+    fn put(self, x: i64) -> T { self.v }
+}
+struct B<T> {
+    v: T
+}
+enum E<T> {
+    V(T)
+}
+type O = i64?
+fn id<T>(t: T) -> T { t }
+fn pair<T>(x: T, y: string) -> [T] { [x] }
+fn g<T>(n: i64, t: T) -> T { t }
+fn main() {}
+fn f(c: C?) {
+    print(id<i64>(n: c.v) ?? 0)
+}
+=== expect codes ===
+E0048 20:11
+E0055 20:19
+E0062 20:22
+=== case a_call_result_should_be_untyped_only_when_a_failed_argument_binds_it [3: b4] ===
+=== source ===
+struct C {
+    v: i64
+}
+struct Bx<T> {
+    v: T
+    fn put(self, x: i64) -> T { self.v }
+}
+struct B<T> {
+    v: T
+}
+enum E<T> {
+    V(T)
+}
+type O = i64?
+fn id<T>(t: T) -> T { t }
+fn pair<T>(x: T, y: string) -> [T] { [x] }
+fn g<T>(n: i64, t: T) -> T { t }
+fn main() {}
+fn f(c: C?) {
+    let y = g<i64>(c.v, 0)
+    print(y ?? 0)
+}
+=== expect codes ===
+E0062 20:20
+E0048 21:11
+=== case a_call_result_should_be_untyped_only_when_a_failed_argument_binds_it [4: b5] ===
+=== source ===
+struct C {
+    v: i64
+}
+struct Bx<T> {
+    v: T
+    fn put(self, x: i64) -> T { self.v }
+}
+struct B<T> {
+    v: T
+}
+enum E<T> {
+    V(T)
+}
+type O = i64?
+fn id<T>(t: T) -> T { t }
+fn pair<T>(x: T, y: string) -> [T] { [x] }
+fn g<T>(n: i64, t: T) -> T { t }
+fn main() {}
+fn f(c: C?) {
+    let y = B<i64>(v: c.v)
+    print(y.nope())
+}
+=== expect codes ===
+E0062 20:23
+E0063 21:13
+=== case a_call_result_should_be_untyped_only_when_a_failed_argument_binds_it [5: b6] ===
+=== source ===
+struct C {
+    v: i64
+}
+struct Bx<T> {
+    v: T
+    fn put(self, x: i64) -> T { self.v }
+}
+struct B<T> {
+    v: T
+}
+enum E<T> {
+    V(T)
+}
+type O = i64?
+fn id<T>(t: T) -> T { t }
+fn pair<T>(x: T, y: string) -> [T] { [x] }
+fn g<T>(n: i64, t: T) -> T { t }
+fn main() {}
+fn f(c: C?) {
+    let y = E<i64>.V(c.v)
+    let s: string = y
+}
+=== expect codes ===
+E0062 20:22
+E0032 21:21
+=== case a_call_result_should_be_untyped_only_when_a_failed_argument_binds_it [6: g1] ===
+=== source ===
+struct C {
+    v: i64
+}
+struct Bx<T> {
+    v: T
+    fn put(self, x: i64) -> T { self.v }
+}
+struct B<T> {
+    v: T
+}
+enum E<T> {
+    V(T)
+}
+type O = i64?
+fn id<T>(t: T) -> T { t }
+fn pair<T>(x: T, y: string) -> [T] { [x] }
+fn g<T>(n: i64, t: T) -> T { t }
+fn main() {}
+fn f(c: C?) {
+    print(id(c.v) ?? 0)
+}
+=== expect codes ===
+E0062 20:14
+=== case a_call_result_should_be_untyped_only_when_a_failed_argument_binds_it [7: g2] ===
+=== source ===
+struct C {
+    v: i64
+}
+struct Bx<T> {
+    v: T
+    fn put(self, x: i64) -> T { self.v }
+}
+struct B<T> {
+    v: T
+}
+enum E<T> {
+    V(T)
+}
+type O = i64?
+fn id<T>(t: T) -> T { t }
+fn pair<T>(x: T, y: string) -> [T] { [x] }
+fn g<T>(n: i64, t: T) -> T { t }
+fn main() {}
+fn f(c: C?) {
+    let s: string = O.Some(c.v)
+}
+=== expect codes ===
+E0032 20:21
+E0062 20:28
+=== case a_call_result_should_be_untyped_only_when_a_failed_argument_binds_it [8: g3] ===
+=== source ===
+struct C {
+    v: i64
+}
+struct Bx<T> {
+    v: T
+    fn put(self, x: i64) -> T { self.v }
+}
+struct B<T> {
+    v: T
+}
+enum E<T> {
+    V(T)
+}
+type O = i64?
+fn id<T>(t: T) -> T { t }
+fn pair<T>(x: T, y: string) -> [T] { [x] }
+fn g<T>(n: i64, t: T) -> T { t }
+fn main() {}
+fn f(c: C?) {
+    let s: string = Some<i64>(c.v)
+}
+=== expect codes ===
+E0032 20:21
+E0062 20:31
+=== case a_call_result_should_be_untyped_only_when_a_failed_argument_binds_it [9: g4] ===
+=== source ===
+struct C {
+    v: i64
+}
+struct Bx<T> {
+    v: T
+    fn put(self, x: i64) -> T { self.v }
+}
+struct B<T> {
+    v: T
+}
+enum E<T> {
+    V(T)
+}
+type O = i64?
+fn id<T>(t: T) -> T { t }
+fn pair<T>(x: T, y: string) -> [T] { [x] }
+fn g<T>(n: i64, t: T) -> T { t }
+fn main() {}
+fn f(c: C?) {
+    let s: string = E.V(c.v)
+}
+=== expect codes ===
+E0062 20:25
+=== case a_call_result_should_be_untyped_only_when_a_failed_argument_binds_it [10: b7] ===
+=== source ===
+struct C {
+    v: i64
+}
+struct Bx<T> {
+    v: T
+    fn put(self, x: i64) -> T { self.v }
+}
+struct B<T> {
+    v: T
+}
+enum E<T> {
+    V(T)
+}
+type O = i64?
+fn id<T>(t: T) -> T { t }
+fn pair<T>(x: T, y: string) -> [T] { [x] }
+fn g<T>(n: i64, t: T) -> T { t }
+fn main() {}
+fn f(c: C?) {
+    print(Bx(v: c.v).put(x: c.v) ?? 0)
+}
+=== expect codes ===
+E0062 20:17
+E0055 20:26
+E0062 20:29
+=== case a_bound_method_whose_result_the_bound_fixes_should_keep_its_type ===
+=== source ===
+interface Same {
+    fn same(self, x: i64) -> i64
+    fn back(self, x: i64) -> Self
+}
+struct C {
+    v: i64
+}
+fn f<T: Same>(t: T, c: C?) {
+    print(t.same(c.v) ?? 0)
+}
+fn g<T: Same>(t: T) {
+    let k = t.back(1)
+    let s: string = k
+}
+fn main() {}
+=== expect codes ===
+E0048 9:11
+E0062 9:18
+E0032 13:21
+=== case an_if_let_branch_of_a_poisoned_member_should_be_untyped ===
+=== source ===
+struct C {
+    v: i64
+}
+fn f(c: C?, k: i64?) {
+    print((if let x = k { c.v } else { 0 }) ?? 0)
+}
+fn main() {}
+=== expect codes ===
+E0062 5:27
+=== case a_constructor_pattern_on_a_poisoned_member_should_add_no_error ===
+=== source ===
+struct C {
+    v: i64
+}
+fn f(c: C?) {
+    match c.v {
+        Ok(x) => print(x)
+        _ => print(0)
+    }
+}
+fn main() {}
+=== expect codes ===
+E0062 5:11
+=== case a_call_whose_other_argument_binds_its_parameter_should_be_untyped ===
+=== source ===
+interface Two {
+    fn two<U>(self, a: U, b: U) -> U
+}
+fn two<U>(a: U, b: U) -> U { a }
+fn f<T: Two>(t: T) {
+    print(t.two(1, nope) ?? 0)
+}
+fn g() {
+    print(two(1, nope) ?? 0)
+}
+fn main() {}
+=== expect codes ===
+E0033 6:20
+E0033 9:18
+=== case the_form_should_decide_the_type [0: if nothing() { 1 } else { 2 }] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = if nothing() { 1 } else { 2 }
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:16
+E0032 42:15
+=== case the_form_should_decide_the_type [1: if p.name { 1 } else { 2 }] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = if p.name { 1 } else { 2 }
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0062 41:16
+E0032 42:15
+=== case the_form_should_decide_the_type [2: match nothing() { _ => 1 }] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = match nothing() { _ => 1 }
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:19
+E0032 42:15
+=== case the_form_should_decide_the_type [3: { nothing() 1 }] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = { nothing()
+     1 }
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:15
+E0032 43:15
+=== case the_form_should_decide_the_type [4: h(nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = h(nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:15
+E0032 42:15
+=== case the_form_should_decide_the_type [5: h(p.name)] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = h(p.name)
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0062 41:15
+E0032 42:15
+=== case the_form_should_decide_the_type [6: two(nothing(), 1)] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = two(nothing(), 1)
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:17
+E0032 42:15
+=== case the_form_should_decide_the_type [7: h()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = h()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0053 41:13
+E0032 42:15
+=== case the_form_should_decide_the_type [8: keep(1)] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = keep(1)
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0053 41:13
+E0032 42:15
+=== case the_form_should_decide_the_type [9: keep(1, 2, 3)] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = keep(1, 2, 3)
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0053 41:13
+E0032 42:15
+=== case the_form_should_decide_the_type [10: keep(1, "x")] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = keep(1, "x")
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0032 41:21
+E0032 42:15
+=== case the_form_should_decide_the_type [11: keep(nothing(), 1)] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = keep(nothing(), 1)
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:18
+E0032 42:15
+=== case the_form_should_decide_the_type [12: s.gm(nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = s.gm(nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:18
+E0032 42:15
+=== case the_form_should_decide_the_type [13: id<i64>()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = id<i64>()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0053 41:13
+E0032 42:15
+=== case the_form_should_decide_the_type [14: id<i64>(nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = id<i64>(nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:21
+E0032 42:15
+=== case the_form_should_decide_the_type [15: keep<i64>(nothing(), 1)] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = keep<i64>(nothing(), 1)
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:23
+E0032 42:15
+=== case the_form_should_decide_the_type [16: Box<i64>(v: nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = Box<i64>(v: nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:25
+E0032 42:11
+=== case the_form_should_decide_the_type [17: Some<i64>(nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = Some<i64>(nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:23
+E0032 42:11
+=== case the_form_should_decide_the_type [18: bi.other(nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = bi.other(nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:22
+E0032 42:15
+=== case the_form_should_decide_the_type [19: arr(nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = arr(nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:17
+E0032 42:11
+=== case the_form_should_decide_the_type [20: keep<Missing>(1, 2)] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = keep<Missing>(1, 2)
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0030 41:18
+E0032 42:15
+=== case the_form_should_decide_the_type [21: k + nothing()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = k + nothing()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:17
+E0032 42:15
+=== case the_form_should_decide_the_type [22: k * nothing()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = k * nothing()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:17
+E0032 42:15
+=== case the_form_should_decide_the_type [23: 1.5 + nothing()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = 1.5 + nothing()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:19
+E0032 42:15
+=== case the_form_should_decide_the_type [24: "a" + nothing()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = "a" + nothing()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:19
+E0032 42:15
+=== case the_form_should_decide_the_type [25: [1; missing]] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = [1; missing]
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0033 41:17
+E0032 42:11
+=== case the_form_should_decide_the_type [26: match 1 { x if missing => 1 _ => 2 }] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = match 1 { x if missing => 1
+     _ => 2 }
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0033 41:28
+E0032 43:15
+=== case the_form_should_decide_the_type [27: if c { return nothing() } else { 1 }] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = if c { return nothing() } else { 1 }
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:27
+E0032 42:15
+=== case the_form_should_decide_the_type [28: if c { 1 } else { return missing }] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = if c { 1 } else { return missing }
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0033 41:38
+E0032 42:15
+=== case the_form_should_decide_the_type [29: if c { 1 } else { panic(nothing()) }] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = if c { 1 } else { panic(nothing()) }
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:37
+E0032 42:15
+=== case the_form_should_decide_the_type [30: o ?? return 0] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = o ?? return 0
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0032 42:15
+=== case the_form_should_decide_the_type [31: Q(n: nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = Q(n: nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:18
+E0032 42:11
+=== case the_form_should_decide_the_type [32: Q(n: p.name)] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = Q(n: p.name)
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0062 41:18
+E0032 42:11
+=== case the_form_should_decide_the_type [33: E.V(nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = E.V(nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:17
+E0032 42:11
+=== case the_form_should_decide_the_type [34: e.k(nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = e.k(nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:17
+E0032 42:15
+=== case the_form_should_decide_the_type [35: nothing() < 1] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = nothing() < 1
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:13
+E0032 42:11
+=== case the_form_should_decide_the_type [36: 1 < nothing()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = 1 < nothing()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:17
+E0032 42:11
+=== case the_form_should_decide_the_type [37: p.name < 1] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = p.name < 1
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0062 41:13
+E0032 42:11
+=== case the_form_should_decide_the_type [38: nothing() == 1] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = nothing() == 1
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:13
+E0032 42:11
+=== case the_form_should_decide_the_type [39: !nothing()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = !nothing()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:14
+E0032 42:11
+=== case the_form_should_decide_the_type [40: nothing() && true] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = nothing() && true
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:13
+E0032 42:11
+=== case the_form_should_decide_the_type [41: true && nothing()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = true && nothing()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:21
+E0032 42:11
+=== case the_form_should_decide_the_type [42: xs[0..missing]] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = xs[0..missing]
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0033 41:19
+E0032 42:11
+=== case the_form_should_decide_the_type [43: string(nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = string(nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:20
+E0032 42:15
+=== case the_form_should_decide_the_type [44: "{missing}"] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = "{missing}"
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0033 41:15
+E0032 42:15
+=== case the_form_should_decide_the_type [45: { 1 nothing() }] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = { 1
+     nothing() }
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 42:6
+=== case the_form_should_decide_the_type [46: if c { 1 } else { nothing() }] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = if c { 1 } else { nothing() }
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:31
+=== case the_form_should_decide_the_type [47: if nothing() { 1 } else { nothing() }] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = if nothing() { 1 } else { nothing() }
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:16
+E0052 41:39
+=== case the_form_should_decide_the_type [48: match c { true => 1 false => nothing() }] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = match c { true => 1
+     false => nothing() }
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 42:15
+=== case the_form_should_decide_the_type [49: [1, nothing()]] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = [1, nothing()]
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:17
+=== case the_form_should_decide_the_type [50: [nothing(), 1]] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = [nothing(), 1]
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:14
+=== case the_form_should_decide_the_type [51: [nothing()]] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = [nothing()]
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:14
+=== case the_form_should_decide_the_type [52: [p.name]] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = [p.name]
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0062 41:14
+=== case the_form_should_decide_the_type [53: Some(nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = Some(nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:18
+=== case the_form_should_decide_the_type [54: Ok(nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = Ok(nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:16
+=== case the_form_should_decide_the_type [55: Err(nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = Err(nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:17
+=== case the_form_should_decide_the_type [56: dbg(nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = dbg(nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:17
+=== case the_form_should_decide_the_type [57: id(nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = id(nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:16
+=== case the_form_should_decide_the_type [58: s.gn(nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = s.gn(nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:18
+=== case the_form_should_decide_the_type [59: G.W(nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = G.W(nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:17
+=== case the_form_should_decide_the_type [60: Box(v: nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = Box(v: nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:20
+=== case the_form_should_decide_the_type [61: id()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = id()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0053 41:13
+=== case the_form_should_decide_the_type [62: pick(1)] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = pick(1)
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0053 41:13
+=== case the_form_should_decide_the_type [63: pick(1, 2, 3)] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = pick(1, 2, 3)
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0053 41:13
+=== case the_form_should_decide_the_type [64: both(1)] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = both(1)
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0053 41:13
+=== case the_form_should_decide_the_type [65: Box()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = Box()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0056 41:13
+=== case the_form_should_decide_the_type [66: Box(v: 1, w: 2)] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = Box(v: 1, w: 2)
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0064 41:23
+=== case the_form_should_decide_the_type [67: [nothing(); 3]] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = [nothing(); 3]
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:14
+=== case the_form_should_decide_the_type [68: nothing() + 1] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = nothing() + 1
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:13
+=== case the_form_should_decide_the_type [69: nothing() * k] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = nothing() * k
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:13
+E0032 42:15
+=== case the_form_should_decide_the_type [70: 1 + nothing()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = 1 + nothing()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:17
+=== case the_form_should_decide_the_type [71: -1 + nothing()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = -1 + nothing()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:18
+=== case the_form_should_decide_the_type [72: (1 + 2) + nothing()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = (1 + 2) + nothing()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:23
+=== case the_form_should_decide_the_type [73: { 1 } + nothing()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = { 1 } + nothing()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:21
+=== case the_form_should_decide_the_type [74: if c { 1 } else { 2 } + nothing()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = if c { 1 } else { 2 } + nothing()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:37
+=== case the_form_should_decide_the_type [75: id(1) + nothing()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = id(1) + nothing()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:21
+=== case the_form_should_decide_the_type [76: pick(1, nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = pick(1, nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:21
+=== case the_form_should_decide_the_type [77: both(k, nothing())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = both(k, nothing())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:21
+=== case the_form_should_decide_the_type [78: id(h())] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = id(h())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0053 41:16
+=== case the_form_should_decide_the_type [79: both(1, "x")] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = both(1, "x")
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0032 41:13
+=== case the_form_should_decide_the_type [80: bd(Rock(), 1)] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = bd(Rock(), 1)
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0154 41:16
+=== case the_form_should_decide_the_type [81: id<Missing>(1)] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = id<Missing>(1)
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0030 41:16
+=== case the_form_should_decide_the_type [82: true + nothing()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = true + nothing()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:20
+=== case the_form_should_decide_the_type [83: o + nothing()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = o + nothing()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:17
+=== case the_form_should_decide_the_type [84: o ?? return missing] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = o ?? return missing
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0033 41:25
+=== case the_form_should_decide_the_type [85: -nothing()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = -nothing()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:14
+=== case the_form_should_decide_the_type [86: xs[missing]] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = xs[missing]
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0033 41:16
+=== case the_form_should_decide_the_type [87: missing[0]] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = missing[0]
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0033 41:13
+=== case the_form_should_decide_the_type [88: nothing().x] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = nothing().x
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:13
+=== case the_form_should_decide_the_type [89: nothing().m()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = nothing().m()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:13
+=== case the_form_should_decide_the_type [90: nothing() ?? 1] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = nothing() ?? 1
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:13
+=== case the_form_should_decide_the_type [91: o ?? nothing()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = o ?? nothing()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:18
+=== case the_form_should_decide_the_type [92: loop { break nothing() }] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = loop { break nothing() }
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:26
+=== case the_form_should_decide_the_type [93: loop { if c { break 1 } break nothing() }] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = loop { if c { break 1 }
+     break nothing() }
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 42:12
+=== case the_form_should_decide_the_type [94: p.name] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = p.name
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0062 41:13
+=== case the_form_should_decide_the_type [95: p.m()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = p.m()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0062 41:13
+=== case the_form_should_decide_the_type [96: p.u()] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = p.u()
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0062 41:13
+=== case a_type_known_for_certain_should_keep_its_true_errors [0: declared] ===
+mode: checked_with_prelude
+=== source ===
+fn f(xs: [i64], o: i64?) -> i64 {
+    let x: i64 = nothing()
+    print(x + true)
+    return 1
+}
+fn main() {}
+
+=== expect errors ===
+E0052 2:18
+E0032 3:15
+=== case a_type_known_for_certain_should_keep_its_true_errors [1: no type] ===
+mode: checked_with_prelude
+=== source ===
+fn f(xs: [i64], o: i64?) -> i64 {
+    let x = nothing()
+    print(x + true)
+    return 1
+}
+fn main() {}
+
+=== expect errors ===
+E0052 2:13
+=== case a_type_known_for_certain_should_keep_its_true_errors [2: sibling] ===
+mode: checked_with_prelude
+=== source ===
+fn f(xs: [i64], o: i64?) -> i64 {
+    print(missing + other)
+    return 1
+}
+fn main() {}
+
+=== expect errors ===
+E0033 2:11
+E0033 2:21
+=== case a_type_known_for_certain_should_keep_its_true_errors [3: one edit] ===
+mode: checked_with_prelude
+=== source ===
+fn f(xs: [i64], o: i64?) -> i64 {
+    let n = true
+    print(n + 1)
+    print(n * 2)
+    return 1
+}
+fn main() {}
+
+=== expect errors ===
+E0032 3:11
+E0032 4:11
+=== case a_type_known_for_certain_should_keep_its_true_errors [4: declared ??] ===
+mode: checked_with_prelude
+=== source ===
+fn f(xs: [i64], o: i64?) -> i64 {
+    let x: i64 = nothing()
+    print(x ?? 1)
+    return 1
+}
+fn main() {}
+
+=== expect errors ===
+E0052 2:18
+E0048 3:11
+=== case a_type_known_for_certain_should_keep_its_true_errors [5: for range] ===
+mode: checked_with_prelude
+=== source ===
+fn f(xs: [i64], o: i64?) -> i64 {
+    for x in 0..missing { print(x + true) }
+    return 1
+}
+fn main() {}
+
+=== expect errors ===
+E0033 2:17
+E0032 2:37
+=== case a_type_known_for_certain_should_keep_its_true_errors [6: for range index] ===
+mode: checked_with_prelude
+=== source ===
+fn f(xs: [i64], o: i64?) -> i64 {
+    for x in xs[0..missing] { print(x + true) }
+    return 1
+}
+fn main() {}
+
+=== expect errors ===
+E0033 2:20
+E0032 2:41
+=== case a_type_known_for_certain_should_keep_its_true_errors [7: for failed] ===
+mode: checked_with_prelude
+=== source ===
+fn f(xs: [i64], o: i64?) -> i64 {
+    for x in missing { print(x + true) }
+    return 1
+}
+fn main() {}
+
+=== expect errors ===
+E0033 2:14
+=== case a_type_known_for_certain_should_keep_its_true_errors [8: let else failed] ===
+mode: checked_with_prelude
+=== source ===
+fn f(xs: [i64], o: i64?) -> i64 {
+    let Some(y) = missing else { return 1 }
+    print(y + true)
+    return 1
+}
+fn main() {}
+
+=== expect errors ===
+E0033 2:19
+=== case a_type_known_for_certain_should_keep_its_true_errors [9: let else block] ===
+mode: checked_with_prelude
+=== source ===
+fn f(xs: [i64], o: i64?) -> i64 {
+    let Some(y) = o else { return missing }
+    print(y + true)
+    return 1
+}
+fn main() {}
+
+=== expect errors ===
+E0033 2:35
+E0032 3:15
+=== case an_operator_failure_should_stay_one_report [0: mismatch] ===
+mode: checked_with_prelude
+=== source ===
+fn f(xs: [i64], o: i64?) -> i64 {
+    let n: i64 = None && true
+    return 1
+}
+fn main() {}
+
+=== expect errors ===
+E0032 2:18
+=== case an_operator_failure_should_stay_one_report [1: jumped] ===
+mode: checked_with_prelude
+=== source ===
+fn f(xs: [i64], o: i64?) -> i64 {
+    let y: i64 = { break }
+    return 1
+}
+fn main() {}
+
+=== expect errors ===
+E0038 2:20
+=== case a_failed_generic_call_should_keep_its_message [0: s18] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn mk2<X>() -> Two<X, bool> { panic("e") }
+fn id<V>(v: V) -> V { v }
+fn r() -> i64 { return id(mk2()) }
+fn main() {
+    let z = id(mk2()) + id(mk2())
+}
+
+=== expect errors ===
+E0032 7:27
+E0032 9:13
+=== case a_closed_result_should_need_each_parameter_bound [0: closed by arg] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = pick<i64>(nothing(), 1)
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:23
+E0032 42:15
+=== case a_closed_result_should_need_each_parameter_bound [1: open] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = pick(nothing(), 1)
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0052 41:18
+=== case a_closed_result_should_need_each_parameter_bound [2: rejected bound] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = bd<Rock>(Rock(), 1)
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0154 41:16
+=== case a_closed_result_should_need_each_parameter_bound [3: closed past a bound] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = kb<Rock>(Rock())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0154 41:16
+E0032 42:15
+=== case a_typed_poisoned_part_should_fail_only_a_call [0: id] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = id(h())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0053 41:16
+=== case a_typed_poisoned_part_should_fail_only_a_call [1: some] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    name: string
+    v: i64
+    fn m(self) -> i64 { 1 }
+    fn u(self) {}
+    fn gm<T>(self, a: T) -> i64 { 1 }
+    fn gn<T>(self, a: T) -> T { a }
+}
+struct Q {
+    n: i64
+}
+struct Box<T> {
+    v: T
+    fn other<U>(self, a: U) -> T { self.v }
+}
+interface D {
+    fn dm(self) -> i64
+}
+struct Rock {}
+enum E {
+    A
+    V(i64)
+    fn k(self, x: i64) -> i64 { x }
+}
+enum G<T> {
+    W(T)
+    X
+}
+enum Broken
+{ A }
+fn g(x: i64) {}
+fn h(x: i64) -> i64 { x }
+fn two(a: i64, b: i64) -> i64 { a }
+fn keep<T>(a: T, b: i64) -> i64 { b }
+fn pick<T>(a: T, b: i64) -> T { a }
+fn both<T>(a: T, b: T) -> T { a }
+fn id<V>(v: V) -> V { v }
+fn bd<T: D>(a: T, b: i64) -> T { a }
+fn arr<T>(a: T) -> [i64] { [] }
+fn f(p: P?, o: i64?, c: bool, k: i64, mut xs: [i64], s: P, e: E, bi: Box<i64>) -> i64 {
+    let a = Some(h())
+    print(a + true)
+    return 1
+}
+fn kb<T: D>(a: T) -> i64 { 1 }
+fn main() {}
+
+=== expect errors ===
+E0004 30:1
+E0053 41:18

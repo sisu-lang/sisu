@@ -10,15 +10,7 @@ use super::{KahnRootKey, Kind, Table};
 use crate::conformance::ensure_stack;
 use crate::symbol::Symbol;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
-use crate::types::MARK_INDEX;
-
-/// The nominal head of a `Struct`, `Enum`, or `Any` type.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(in crate::check) enum Nominal {
-    Struct(tir::StructId),
-    Enum(tir::EnumId),
-    Any(tir::InterfaceId),
-}
+use crate::types::{MARK_INDEX, intern_nominal, nominal, nominal_of};
 
 /// The outer type constructor (head) of an associated type binding in an interface extension.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -172,36 +164,6 @@ fn subst_partial(ty: Type, slots: &[Option<Type>]) -> Type {
         | TypeKind::Never
         | TypeKind::Infer(_) => ty,
     }
-}
-
-/// Extracts the nominal head and type arguments of `ty` when `ty` is nominal.
-pub(in crate::check) fn nominal(ty: Type) -> Option<(Nominal, TypeArgs)> {
-    match ty.kind() {
-        TypeKind::Struct(id, args) => Some((Nominal::Struct(id), args)),
-        TypeKind::Enum(id, args) => Some((Nominal::Enum(id), args)),
-        TypeKind::Any(id, args) => Some((Nominal::Any(id), args)),
-        TypeKind::Int(_)
-        | TypeKind::Float(_)
-        | TypeKind::Bool
-        | TypeKind::Char
-        | TypeKind::String
-        | TypeKind::Unit
-        | TypeKind::Never
-        | TypeKind::Param(..)
-        | TypeKind::Infer(_)
-        | TypeKind::Array(_)
-        | TypeKind::Optional(_)
-        | TypeKind::Assoc(..)
-        | TypeKind::Function(..) => None,
-    }
-}
-
-/// Extracts the nominal head and type arguments of a matched nominal type.
-pub(super) fn nominal_of(ty: Type) -> (Nominal, TypeArgs) {
-    let Some(parts) = nominal(ty) else {
-        unreachable!("nominal should decompose every nominal type matched by callers");
-    };
-    parts
 }
 
 pub(super) fn push_outside_roots(
@@ -500,15 +462,6 @@ pub(super) fn subst_sparse_in(
     out
 }
 
-/// Interns a nominal type from its head and type arguments.
-pub(in crate::check) fn intern_nominal(head: Nominal, args: TypeArgs) -> Type {
-    match head {
-        Nominal::Struct(id) => Type::intern(TypeKind::Struct(id, args)),
-        Nominal::Enum(id) => Type::intern(TypeKind::Enum(id, args)),
-        Nominal::Any(id) => Type::intern(TypeKind::Any(id, args)),
-    }
-}
-
 /// Strips every `Optional` layer in `ty`, recursively across compound and nominal types.
 /// When `infer_as` is `Some(hole)`, replaces every `TypeKind::Infer(_)` with `hole`.
 pub(in crate::check) fn strip_optionals(
@@ -641,7 +594,7 @@ pub(in crate::check) fn leaf_part(
     depth: usize,
 ) -> Option<Type> {
     if depth == 0 {
-        return crate::check::join::part_at(table, place, hole, ty);
+        return crate::check::parts::part_at(table, place, hole, ty);
     }
     ensure_stack(|| match place.kind() {
         TypeKind::Param(name, MARK_INDEX) if name == hole => Some(ty),

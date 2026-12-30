@@ -117,7 +117,7 @@ puts each value of `form_matrix.txt` (a small expression) in each context (a
 place where an expression can go). Then it runs the front end and text renderer
 in-process on each of the 56,240 programs. `make test` leaves it out. CI runs it
 on Linux x86-64 in the `Test` job, and skips it on ARM64 and macOS. Run it after
-a change to the front end (`parser.rs`, `lexer/`, `check/`, `diagnostic/` or
+a change to the front end (`parser.rs`, `parser/`, `lexer/`, `check/`, `diagnostic/` or
 `front_end.rs`) or to the form matrix files (`form_matrix.rs` and
 `form_matrix.txt`). The filter check of `make test` accepts that the form matrix
 is left out, and no other test.
@@ -147,6 +147,12 @@ The end-to-end cases are files. The `cases` test binary runs one test per
 | `run/` | exit 0 with empty stderr unless there is a `<name>.err`, in a plain and an `-O2` build, both on mimalloc, which agree | `<name>.out`: stdout; optional `<name>.err`: stderr |
 | `run-fail/` | panic with exit code 101, the same in a plain and an `-O2` build | `<name>.out`: stdout; `<name>.err`: stderr |
 | `diagnostics/` | report diagnostics under `sisu check` (`sisu build --emit mir` for a code that only `mono` reports, such as E0163, because `check` does not run `mono`), exiting 1 if one is an error and 0 if all are warnings; a case named `<CODE>.sisu` or `<CODE>-<case>.sisu` reports that code | `<name>.err`: the diagnostics; `<name>.json`: the same under `--format json` |
+
+Black-box checker unit tests also live in sharded `.check` fixture files under
+`crates/sisuc/src/check/tests/cases/`. The unit-test runner in
+`crates/sisuc/src/check/tests/cases.rs` runs one test per shard in process, so
+all shards stay in `cargo test --lib` and pass 1 of `make mutation-test`.
+Editing a `.check` file needs no Rust recompile.
 
 Each `run/` case also has a memory test, `memory::<name>.sisu`, which writes no file.
 On Linux, it runs three ASan builds (plain, `-O2` and `--rc-checks`) and an `-O2` build on the System allocator.
@@ -1502,10 +1508,24 @@ $ ./fib
 832040
 ```
 
-`sisu run` builds into a private temporary directory, runs the program and
-removes the directory. The program has `sisu`'s stdin, stdout and stderr, gets
-everything after the file as its arguments (a `--` there is not passed on), and
-its exit code is `sisu`'s; a panic gives 101. `sisu`'s own flags go before the
+`sisu run` caches clean executables (builds with no warnings) for files and
+inline programs. On a miss, it builds in a staging directory inside the cache,
+moves the executable into place, and runs it. When a build has warnings, or
+caching is disabled or unavailable, it builds in a private temporary directory. The cache lives in `$SISU_CACHE_DIR/run`, else in
+`$XDG_CACHE_HOME/sisu/run` when `XDG_CACHE_HOME` is absolute, else in
+`~/Library/Caches/sisu/run` on macOS or `~/.cache/sisu/run` on Linux.
+`SISU_CACHE_MAX_SIZE` sets the LRU size cap (default 1 GiB) and accepts
+`unlimited`, `0`, bytes, binary suffixes (`K`/`KiB`–`T`/`TiB`), or decimal
+suffixes (`KB`–`TB`). `--no-cache` bypasses lookup and storage once without
+replacing a stored entry. `-v` or `--verbose` logs cache decisions to stderr
+and conflicts with `--format json`. Because the cache key omits `cc` and `PATH`,
+an external `cc`, libc, or `libasan` upgrade can leave a broken cached entry.
+Delete the cache directory, or set `SISU_CACHE_DIR` to a new directory, to
+clear stale entries.
+
+The program shares `sisu`'s stdin, stdout and stderr. It gets everything
+after the file as its arguments (a `--` there is not passed on). Its exit code
+is `sisu`'s, or 101 on a panic. `sisu`'s own flags go before the
 file. A program that does not compile does not run, and `sisu` exits with 1:
 
 ```console

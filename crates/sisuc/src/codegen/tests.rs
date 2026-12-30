@@ -9856,3 +9856,77 @@ fn main() {{\n\
         "indirect >256-byte return should pass a result slot on one call:\n{main_body}"
     );
 }
+
+#[test]
+fn memory_values_should_clear_between_defined_functions() {
+    use std::fmt::Write as _;
+    // 33 `i64` fields occupy 264 bytes, above `LARGEST_LLVM_VALUE` (256), so `f1` stores in memory.
+    let fields: String = (0..33).fold(String::new(), |mut out, i| {
+        writeln!(out, "    a{i}: i64").expect("writing to a String should not fail");
+        out
+    });
+    let args = (0..33)
+        .map(|i| format!("a{i}: {i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let src = format!(
+        "struct Big {{\n{fields}}}\n\
+fn f1(b: Big) -> Big {{\n    b\n}}\n\
+fn f2(x: i64) -> i64 {{\n    x + 1\n}}\n\
+fn main() {{\n    let b = f1(Big({args}))\n    print(b.a0 + f2(1))\n}}\n"
+    );
+    let context = Context::create();
+    let (program, diagnostics) = check_alone(&parse_ok(&src), &src, &[]);
+    let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
+    let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
+    let machine = target_machine(OptLevel::O0).expect("the host is a target");
+    let mir = mir::build(&program);
+    let analyses = Analyses::new(&program, &mir, &src);
+    let unit = Unit::whole(mir.functions.len());
+    let mut codegen = Codegen::new(
+        &context,
+        &program,
+        &mir,
+        &analyses,
+        &unit,
+        "test.sisu",
+        &src,
+        &machine,
+        OptLevel::O0,
+        false,
+    );
+    codegen.lay_out_types();
+    let mut functions = vec![None; mir.functions.len()];
+    for &i in &analyses.inline_order {
+        functions[i] = Some(codegen.declare(i, &mir.functions[i]));
+    }
+    codegen.functions = functions
+        .into_iter()
+        .map(|f| f.expect("`inline_order` should include every function id"))
+        .collect();
+    let f1 = mir
+        .functions
+        .iter()
+        .position(|f| f.name == "f1")
+        .expect("the program should define `f1`");
+    let f2 = mir
+        .functions
+        .iter()
+        .position(|f| f.name == "f2")
+        .expect("the program should define `f2`");
+    codegen.define(&mir.functions[f1], codegen.functions[f1]);
+    assert!(
+        !codegen.memory_values.borrow().is_empty(),
+        "f1 should populate memory_values for the >256-byte struct"
+    );
+    codegen.define(&mir.functions[f2], codegen.functions[f2]);
+    assert!(
+        codegen.memory_values.borrow().is_empty(),
+        "f2 should start with an empty memory_values map"
+    );
+    assert_eq!(
+        codegen.memory_values.borrow().capacity(),
+        0,
+        "f2 should not keep f1's memory_values table capacity"
+    );
+}

@@ -196,13 +196,14 @@ impl Checker<'_> {
                 self.body.hints.flags.dropped = Some(e.span);
             }
             let want = if last { expected } else { Expectation::None };
-            let outer_open = self.table_state.open_let_span;
-            if last
+            let open_let = if last
                 && self.table_state.open_let_span == Some(block.span)
                 && let StmtKind::Expr(e) = &stmt.kind
             {
-                self.table_state.open_let_span = Some(e.span);
-            }
+                Some(e.span)
+            } else {
+                self.table_state.open_let_span
+            };
             let outer_some = self.body.hints.flags.some_payload;
             if last
                 && let Some((s, p)) = outer_some
@@ -211,18 +212,19 @@ impl Checker<'_> {
             {
                 self.body.hints.flags.some_payload = Some((s, e.span));
             }
-            let (checked, invalid_jump) = if last
-                && let StmtKind::Expr(e) = &stmt.kind
-                && let Some((ty, allow)) = self.pick_guide(block.span)
-            {
-                self.with_pick_guide(Some((e.span, ty, allow)), |c| {
+            let (checked, invalid_jump) = self.with_open_let(open_let, |c| {
+                if last
+                    && let StmtKind::Expr(e) = &stmt.kind
+                    && let Some((ty, allow)) = c.pick_guide(block.span)
+                {
+                    c.with_pick_guide(Some((e.span, ty, allow)), |c| {
+                        c.jumps(|c| c.stmt(stmt, want))
+                    })
+                } else {
                     c.jumps(|c| c.stmt(stmt, want))
-                })
-            } else {
-                self.jumps(|c| c.stmt(stmt, want))
-            };
+                }
+            });
             self.body.hints.flags.some_payload = outer_some;
-            self.table_state.open_let_span = outer_open;
             let stmt_ty = match checked {
                 Ok(lowered) => {
                     if !last
@@ -473,45 +475,46 @@ impl Checker<'_> {
                 init,
             } => {
                 let uses = self.aliases.uses;
-                let declared = ty.as_ref().map(|ty| self.resolve(ty));
+                let declared = ty.as_ref().map(|ty| self.resolve(ty).ok());
                 let shown = ty.as_ref().and_then(|ty| self.shown_text(ty, uses));
                 let init_expr = init;
-                let outer_open_let = self.table_state.open_let_span;
-                self.table_state.open_let_span =
-                    (ty.is_none() && name.name.as_str() != "_").then_some(init.span);
+                let open_let = (ty.is_none() && name.name.as_str() != "_").then_some(init.span);
                 let close_mark = ty.is_none().then(|| self.table.enter_close());
-                let (init, binding_text) = self.with_expr_flags(
-                    |f| {
-                        f.let_init = Some((
-                            init.span,
-                            name.name,
-                            mutable.is_some(),
-                            ty.is_none().then_some(name.span),
-                        ));
-                        f.failed_let = matches!(declared, Some(None)).then_some(init.span);
-                    },
-                    |c| {
-                        let init = match ty.as_ref().zip(declared) {
-                            Some((ty, declared)) => {
-                                // The label at the written type names an alias as the message does.
-                                if let (Some(want), Some(text)) = (declared, &shown) {
-                                    c.show(init.span, want, text);
-                                    c.show(ty.span, want, text);
-                                }
-                                let origin =
-                                    declared.map_or(Origin::None, |declared| Origin::Declared {
-                                        at: ty.span,
-                                        ty: declared,
+                let (init, binding_text) = self.with_open_let(open_let, |c| {
+                    c.with_expr_flags(
+                        |f| {
+                            f.let_init = Some((
+                                init.span,
+                                name.name,
+                                mutable.is_some(),
+                                ty.is_none().then_some(name.span),
+                            ));
+                            f.failed_let = matches!(declared, Some(None)).then_some(init.span);
+                        },
+                        |c| {
+                            let init = match ty.as_ref().zip(declared) {
+                                Some((ty, declared)) => {
+                                    // The label at the written type names an alias as the
+                                    // message does.
+                                    if let (Some(want), Some(text)) = (declared, &shown) {
+                                        c.show(init.span, want, text);
+                                        c.show(ty.span, want, text);
+                                    }
+                                    let origin = declared.map_or(Origin::None, |declared| {
+                                        Origin::Declared {
+                                            at: ty.span,
+                                            ty: declared,
+                                        }
                                     });
-                                c.expect(init, Expectation::or_poisoned(declared, origin))
-                            }
-                            None => c.value(init, Expectation::None),
-                        };
-                        let binding_text = c.let_binding(init_expr.span);
-                        (init, binding_text)
-                    },
-                );
-                self.table_state.open_let_span = outer_open_let;
+                                    c.expect(init, Expectation::or_poisoned(declared, origin))
+                                }
+                                None => c.value(init, Expectation::None),
+                            };
+                            let binding_text = c.let_binding(init_expr.span);
+                            (init, binding_text)
+                        },
+                    )
+                });
                 // `let _ = e` binds nothing: the value is an expression statement, which
                 // codegen releases at once.
                 if name.name.as_str() == "_" {
@@ -1122,13 +1125,12 @@ impl Checker<'_> {
                 _ => None,
             },
             Some(value) if self.body.state.ret == Some(Type::UNIT) => {
-                let outer_open = self.table_state.open_let_span;
-                self.table_state.open_let_span = Some(value.span);
-                let checked = self.with_pick_guide(
-                    Some((value.span, Type::UNIT, super::PickMode::Exact)),
-                    |c| c.value_in(value, Expectation::None, true),
-                );
-                self.table_state.open_let_span = outer_open;
+                let checked = self.with_open_let(Some(value.span), |c| {
+                    c.with_pick_guide(
+                        Some((value.span, Type::UNIT, super::PickMode::Exact)),
+                        |c| c.value_in(value, Expectation::None, true),
+                    )
+                });
                 match checked {
                     Ok(mut expr) if self.unify_unit_return(expr.ty, value.span) => {
                         expr.ty = Type::UNIT;
@@ -1699,19 +1701,19 @@ impl Checker<'_> {
             // A body that failed has no tree to put the values back in: then the values join by
             // themselves, as the branches of a failed head do (see `join_blocks`).
             let binding = self.let_name(span);
-            let outer_open = checked
-                .is_err()
-                .then(|| self.table_state.open_let_span.take())
-                .flatten();
-            let joined = self.join_whole(
-                (JoinForm::Loop, heading, binding),
-                &mut values,
-                (&labels, dropped, checked.is_err()),
-                frame.expected,
-            );
-            if outer_open.is_some() {
-                self.table_state.open_let_span = outer_open;
-            }
+            let open_let = if checked.is_err() {
+                None
+            } else {
+                self.table_state.open_let_span
+            };
+            let joined = self.with_open_let(open_let, |c| {
+                c.join_whole(
+                    (JoinForm::Loop, heading, binding),
+                    &mut values,
+                    (&labels, dropped, checked.is_err()),
+                    frame.expected,
+                )
+            });
             Some(joined)
         };
         let settled = frame.expected != Expectation::Member || frame.bare.is_some();
@@ -1839,7 +1841,7 @@ impl Checker<'_> {
             #[cfg(test)]
             super::WRAP_LOOPS.set(super::WRAP_LOOPS.get() + 1);
         };
-        super::join::each_loop_break_block_mut(
+        super::parts::each_loop_break_block_mut(
             body,
             0,
             frame.crossed,
@@ -1864,7 +1866,7 @@ impl Checker<'_> {
                     "`resolve_stashed` should return only a `BreakSlot::Value(_, Ok(_))` slot"
                 );
             };
-            super::join::each_loop_break_expr_mut(
+            super::parts::each_loop_break_expr_mut(
                 expr,
                 dest.depth - inner_depth,
                 frame.crossed,

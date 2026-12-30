@@ -82,7 +82,7 @@ impl Checker<'_> {
                 }
             }
             ExprKind::Loop { body, crossed, .. } => {
-                crate::check::join::loop_break_values(body, *crossed, &mut |val| {
+                crate::check::parts::loop_break_values(body, *crossed, &mut |val| {
                     self.collect_nested_leaf_types(val, out, seen);
                 });
             }
@@ -798,9 +798,7 @@ impl Checker<'_> {
             self.first_open_applied_arg(&bound, obligation.arg_cursor.get())
         {
             obligation.arg_cursor.set(next_idx);
-            let snapshot = self.table.snapshot();
-            self.table.obligation(open, id);
-            self.keep_snapshot(snapshot);
+            self.watch_obligation(open, id);
             return;
         }
         let ty = self.resolved(on);

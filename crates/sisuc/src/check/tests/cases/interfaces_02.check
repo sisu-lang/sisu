@@ -1,0 +1,7075 @@
+=== case a_conformance_that_its_duplicate_meets_should_report_only_the_duplicate [9: a block for every instance] ===
+=== source ===
+struct Box<T>: Shape {}
+extend<U> Box<U>: Shape {
+    fn area(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0153 2:19
+=== case a_conformance_without_an_inherited_conformance_should_be_reported [0] ===
+=== source ===
+struct Square {
+    side: f64
+}
+extend Square: Solid {
+    fn volume(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0154 4:16
+=== case a_conformance_without_an_inherited_conformance_should_be_reported [1] ===
+=== source ===
+interface Top: Mid {
+    fn top(self) -> f64
+}
+interface Mid: Named {
+    fn mid(self) -> f64
+}
+struct X {
+    n: i64
+}
+extend X: Top {
+    fn top(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0154 10:11
+E0154 10:11
+=== case a_conformance_without_an_inherited_conformance_should_be_reported [2] ===
+=== source ===
+struct Square: Named {
+    fn name(self) -> string { "s" }
+}
+extend Square: Solid {
+    fn volume(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+=== case a_conformance_without_an_inherited_conformance_should_be_reported [3] ===
+=== source ===
+struct Square {
+    side: f64
+}
+extend Square: Named {
+    fn name(self) -> string { "s" }
+}
+extend Square: Solid {
+    fn volume(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+=== case a_conformance_without_an_inherited_conformance_should_be_reported [4] ===
+=== source ===
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Wide: Convert<i64> {
+    fn wide(self) -> f64
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Wide {
+    fn wide(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0154 10:16
+=== case a_conformance_without_an_inherited_conformance_should_be_reported [5] ===
+=== source ===
+enum Dir {
+    North
+}
+extend Dir: Solid {
+    fn volume(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0154 4:13
+=== case a_call_that_two_conformances_answer_should_be_ambiguous [0] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle: Label {
+    fn name(self) -> string { "a" }
+}
+extend Circle: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn main() {
+    let c = Circle(r: 1.0)
+    let n = c.name()
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0156 12:15
+=== case a_call_that_two_conformances_answer_should_be_ambiguous [1] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle: Label {
+    fn name(self) -> string { "a" }
+}
+extend Circle: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn main() {
+    let c = Circle(r: 1.0)
+    print(c.name())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0156 12:13
+=== case a_call_that_two_conformances_answer_should_be_ambiguous [2] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle: Label {
+    fn name(self) -> string { "a" }
+}
+extend Circle: Named {
+    fn name(self) -> string { "b" }
+}
+fn main() {
+    let c = Circle(r: 1.0)
+    let n = c.name()
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0156 12:15
+=== case a_call_that_two_conformances_answer_should_be_ambiguous [3] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle: Label {
+    fn name(self) -> string { "a" }
+}
+extend Circle: Named {
+    fn name(self) -> string { "b" }
+}
+fn main() {
+    let c = Circle(r: 1.0)
+    let s: string = c.name()
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0156 12:23
+=== case a_call_that_two_conformances_answer_should_be_ambiguous [4] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle: Label {
+    fn name(self) -> string { "a" }
+}
+extend Circle: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn main() {
+    let c = Circle(r: 1.0)
+    let b: bool = c.name()
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0156 12:21
+=== case a_call_that_two_conformances_answer_should_be_ambiguous [5] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle: Label {
+    fn name(self) -> string { "a" }
+}
+extend Circle: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn main() {
+    let c = Circle(r: 1.0)
+    let n: i64? = c.name()
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+=== case a_types_own_method_should_take_the_call_before_a_conformance_block [0] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle {
+    fn name(self) -> string { "plain" }
+}
+extend Circle: Label {
+    fn name(self) -> string { "label" }
+}
+extend Circle: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn main() {
+    let c = Circle(r: 1.0)
+    let s = c.name()
+    print(s)
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case a_types_own_method_should_take_the_call_before_a_conformance_block [1] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+struct Square {
+    side: f64
+}
+extend Square: Label {
+    fn name(self) -> string { "square" }
+}
+extend Circle: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn main() {
+    let c = Circle(r: 1.0)
+    let n = c.name()
+    print(n)
+    print(Square(side: 1.0).name())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case a_call_through_a_bound_should_wait_for_the_arguments_that_bind_its_type [0] ===
+=== source ===
+interface Make {
+    fn make<U>(self) -> [U]
+}
+interface MakeArg {
+    fn make_arg<U>(self, n: i64) -> [U]
+}
+interface Text {
+    fn make(self) -> string
+}
+interface List {
+    fn make(self) -> [i64]
+}
+enum Res<T, E> {
+    Good(T)
+    Bad(E)
+}
+interface Mk {
+    fn mk<E>(self) -> Res<i64, E>
+}
+fn g<T>(r: Res<T, string>) -> i64 {
+    0
+}
+fn take<T>(x: T, y: T) -> T {
+    x
+}
+fn f<B: Make>(b: B) -> i64 {
+    take(b.make(), [1]).len()
+}
+fn main() {}
+=== expect clean ===
+=== case a_call_through_a_bound_should_wait_for_the_arguments_that_bind_its_type [1] ===
+=== source ===
+interface Make {
+    fn make<U>(self) -> [U]
+}
+interface MakeArg {
+    fn make_arg<U>(self, n: i64) -> [U]
+}
+interface Text {
+    fn make(self) -> string
+}
+interface List {
+    fn make(self) -> [i64]
+}
+enum Res<T, E> {
+    Good(T)
+    Bad(E)
+}
+interface Mk {
+    fn mk<E>(self) -> Res<i64, E>
+}
+fn g<T>(r: Res<T, string>) -> i64 {
+    0
+}
+fn take<T>(x: T, y: T) -> T {
+    x
+}
+fn f<B: MakeArg>(b: B) -> i64 {
+    take(b.make_arg(1), [1]).len()
+}
+fn main() {}
+=== expect clean ===
+=== case a_call_through_a_bound_should_wait_for_the_arguments_that_bind_its_type [2] ===
+=== source ===
+interface Make {
+    fn make<U>(self) -> [U]
+}
+interface MakeArg {
+    fn make_arg<U>(self, n: i64) -> [U]
+}
+interface Text {
+    fn make(self) -> string
+}
+interface List {
+    fn make(self) -> [i64]
+}
+enum Res<T, E> {
+    Good(T)
+    Bad(E)
+}
+interface Mk {
+    fn mk<E>(self) -> Res<i64, E>
+}
+fn g<T>(r: Res<T, string>) -> i64 {
+    0
+}
+fn take<T>(x: T, y: T) -> T {
+    x
+}
+fn f<B: List & Text>(b: B) -> i64 {
+    take(b.make(), "s").len()
+}
+fn main() {}
+=== expect clean ===
+=== case a_call_through_a_bound_should_wait_for_the_arguments_that_bind_its_type [3] ===
+=== source ===
+interface Make {
+    fn make<U>(self) -> [U]
+}
+interface MakeArg {
+    fn make_arg<U>(self, n: i64) -> [U]
+}
+interface Text {
+    fn make(self) -> string
+}
+interface List {
+    fn make(self) -> [i64]
+}
+enum Res<T, E> {
+    Good(T)
+    Bad(E)
+}
+interface Mk {
+    fn mk<E>(self) -> Res<i64, E>
+}
+fn g<T>(r: Res<T, string>) -> i64 {
+    0
+}
+fn take<T>(x: T, y: T) -> T {
+    x
+}
+fn f<B: Mk>(b: B) -> i64 {
+    g(b.mk())
+}
+fn main() {}
+=== expect clean ===
+=== case a_call_through_a_bound_should_wait_for_the_arguments_that_bind_its_type [4] ===
+=== source ===
+interface Make {
+    fn make<U>(self) -> [U]
+}
+interface MakeArg {
+    fn make_arg<U>(self, n: i64) -> [U]
+}
+interface Text {
+    fn make(self) -> string
+}
+interface List {
+    fn make(self) -> [i64]
+}
+enum Res<T, E> {
+    Good(T)
+    Bad(E)
+}
+interface Mk {
+    fn mk<E>(self) -> Res<i64, E>
+}
+fn g<T>(r: Res<T, string>) -> i64 {
+    0
+}
+fn take<T>(x: T, y: T) -> T {
+    x
+}
+interface One {
+    fn make(self) -> i64
+}
+interface Two {
+    fn make(self) -> string
+}
+fn mkr<E>() -> Res<i64, E> {
+    Res.Good(5)
+}
+fn pair<T>(a: T, r: Res<T, string>) -> T {
+    a
+}
+fn f<B: One & Two>(b: B) -> i64 {
+    let r = pair(b.make(), mkr())
+    r
+}
+fn main() {}
+=== expect clean ===
+=== case an_extend_target_that_is_no_class_or_enum_should_be_reported [0] ===
+=== source ===
+extend i64 {
+    fn f(self) -> i64 { 1 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0155 1:8
+=== case an_extend_target_that_is_no_class_or_enum_should_be_reported [1] ===
+=== source ===
+extend [i64] {
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0155 1:8
+=== case an_extend_target_that_is_no_class_or_enum_should_be_reported [2] ===
+=== source ===
+extend<T> T {
+    fn f(self) -> bool { true }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0155 1:11
+=== case an_extend_target_that_is_no_class_or_enum_should_be_reported [3] ===
+=== source ===
+extend i64 {
+    fn f(self) -> i64 {
+        let b: bool = 1
+        1
+    }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0155 1:8
+=== case an_extend_target_that_is_no_class_or_enum_should_be_reported [4] ===
+=== source ===
+extend Shape: Shape {
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0147 1:8
+=== case an_extend_target_that_is_no_class_or_enum_should_be_reported [5] ===
+=== source ===
+extend Missing {
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0030 1:8
+=== case an_extend_target_that_is_no_class_or_enum_should_be_reported [6] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle: Missing {
+    fn grow(self) {}
+}
+fn main() {
+    Circle(r: 1.0).grow()
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0030 4:16
+=== case an_extend_target_that_is_no_class_or_enum_should_be_reported [7] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle: Circle {
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0148 4:16
+=== case an_extend_target_that_is_no_class_or_enum_should_be_reported [8] ===
+=== source ===
+interface Convert<T> {
+    fn convert(self) -> T
+}
+extend Convert<i64>: Convert<i64> {
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0147 4:8
+=== case an_extend_target_that_is_no_class_or_enum_should_be_reported [9] ===
+=== source ===
+interface Plain {}
+struct Circle {
+    r: f64
+}
+extend Circle: Plain {
+    type Item = i64
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0152 6:10
+=== case an_extend_target_that_is_no_class_or_enum_should_be_reported [10] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle: Missing {
+    fn grow(self) {
+        let b: bool = 1
+    }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0030 4:16
+=== case an_extend_target_that_is_no_class_or_enum_should_be_reported [11] ===
+=== source ===
+struct Pile<T> {
+    items: [T]
+}
+extend<U> Pile<i64> {
+    fn f(self) {
+        let b: bool = 1
+    }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0155 4:8
+=== case a_method_defined_in_the_body_and_in_a_block_should_be_reported_twice [0] ===
+=== source ===
+struct Circle {
+    r: f64
+    fn grow(self) -> f64 { 1.0 }
+}
+extend Circle {
+    fn grow(self) -> f64 { 2.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0034 6:8
+=== case a_method_defined_in_the_body_and_in_a_block_should_be_reported_twice [1] ===
+=== source ===
+extend Circle {
+    fn grow(self) -> f64 { 2.0 }
+}
+struct Circle {
+    r: f64
+    fn grow(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0034 6:8
+=== case a_method_defined_in_the_body_and_in_a_block_should_be_reported_twice [2] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle {
+    fn grow(self) -> f64 { 1.0 }
+}
+extend Circle {
+    fn grow(self) -> f64 { 2.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0034 8:8
+=== case a_method_defined_in_the_body_and_in_a_block_should_be_reported_twice [3] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle {
+    fn grow(self) -> f64 { 1.0 }
+    fn grow(self) -> f64 { 2.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0034 6:8
+=== case a_method_defined_in_the_body_and_in_a_block_should_be_reported_twice [4] ===
+=== source ===
+enum Dir {
+    North
+    fn grow(self) -> f64 { 1.0 }
+}
+extend Dir {
+    fn grow(self) -> f64 { 2.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0034 6:8
+=== case a_method_defined_in_the_body_and_in_a_block_should_be_reported_twice [5] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle {
+    fn r(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0034 5:8
+=== case a_method_defined_in_the_body_and_in_a_block_should_be_reported_twice [6] ===
+=== source ===
+enum Dir {
+    North
+}
+extend Dir {
+    fn North(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0034 5:8
+=== case a_method_defined_in_the_body_and_in_a_block_should_be_reported_twice [7] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle {
+    fn name(self) -> string { "p" }
+}
+extend Circle: Label {
+    fn name(self) -> string { "l" }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+=== case a_call_with_several_candidates_should_wait_for_the_context_of_the_outer_call [0] ===
+=== source ===
+struct C {}
+extend C: Label {
+    fn name(self) -> string { "a" }
+}
+extend C: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = C()
+    let s: string = id(c.name())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect tir ===
+"(call C.Label.name"
+=== case a_call_with_several_candidates_should_wait_for_the_context_of_the_outer_call [1] ===
+=== source ===
+struct C {}
+extend C: Label {
+    fn name(self) -> string { "a" }
+}
+extend C: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = C()
+    let k: i64 = id(c.name())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect tir ===
+"(call C.Code.name"
+=== case a_call_with_several_candidates_should_wait_for_the_context_of_the_outer_call [2] ===
+=== source ===
+struct C {}
+extend C: Label {
+    fn name(self) -> string { "a" }
+}
+extend C: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = C()
+    let s: string = id(id(c.name()))
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect tir ===
+"(call C.Label.name"
+=== case a_call_with_several_candidates_should_wait_for_the_context_of_the_outer_call [3] ===
+=== source ===
+struct C {}
+extend C: Label {
+    fn name(self) -> string { "a" }
+}
+extend C: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = C()
+    let b: bool = id(c.name())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0156 11:24
+=== case a_call_with_several_candidates_should_wait_for_the_context_of_the_outer_call [4] ===
+=== source ===
+struct C {}
+extend C: Label {
+    fn name(self) -> string { "a" }
+}
+extend C: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = C()
+    let x = id(c.name())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0050 11:13
+=== case a_call_whose_candidates_return_one_type_should_be_reported_at_once ===
+=== source ===
+interface Tag1 {
+    fn name(self) -> string
+}
+interface Tag2 {
+    fn name(self) -> string
+}
+struct C {}
+extend C: Tag1 {
+    fn name(self) -> string { "a" }
+}
+extend C: Tag2 {
+    fn name(self) -> string { "b" }
+}
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = C()
+    let x = id(c.name())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0156 17:18
+=== case a_call_that_the_context_does_not_pick_should_not_wait_for_it [0] ===
+=== source ===
+struct C {}
+extend C: Label {
+    fn name(self) -> string { "a" }
+}
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = C()
+    let x = id(c.name())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case a_call_that_the_context_does_not_pick_should_not_wait_for_it [1] ===
+=== source ===
+struct C {}
+extend C: Label {
+    fn name(self) -> string { "a" }
+}
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = C()
+    let x = id(c.other())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0063 8:18
+=== case a_call_that_the_context_does_not_pick_should_not_wait_for_it [2] ===
+=== source ===
+struct C {}
+interface Make {
+    fn make<U>(self, x: U) -> U
+}
+extend C: Make {
+    fn make<U>(self, x: U) -> U { x }
+}
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = C()
+    let x = id(c.make(1))
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case a_call_that_the_context_does_not_pick_should_not_wait_for_it [3] ===
+=== source ===
+struct C {}
+extend C: Label {
+    fn name(self) -> string { "a" }
+}
+extend C: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = C()
+    let x = id(c.name(1))
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0156 11:18
+=== case a_call_that_the_context_does_not_pick_should_not_wait_for_it [4] ===
+=== source ===
+struct C {}
+interface Tag1 {
+    fn tag(self, n: i64) -> string
+}
+interface Tag2 {
+    fn tag(self, n: i64) -> i64
+}
+extend C: Tag1 {
+    fn tag(self, n: i64) -> string { "a" }
+}
+extend C: Tag2 {
+    fn tag(self, n: i64) -> i64 { n }
+}
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = C()
+    let s: string = id(c.tag(1))
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case a_call_that_the_context_does_not_pick_should_not_wait_for_it [5] ===
+=== source ===
+struct C {}
+interface Tag1 {
+    fn tag(self, n: i64) -> string
+}
+interface Tag2 {
+    fn tag(self, n: i64) -> i64
+}
+extend C: Tag1 {
+    fn tag(self, n: i64) -> string { "a" }
+}
+extend C: Tag2 {
+    fn tag(self, n: i64) -> i64 { n }
+}
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = C()
+    let k: i64 = id(c.tag(1))
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case an_ambiguous_call_should_not_be_reported_when_its_context_failed [0] ===
+=== source ===
+struct C {}
+extend C: Label {
+    fn name(self) -> string { "a" }
+}
+extend C: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn main() {
+    let c = C()
+    let x: Missing = c.name()
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0030 10:12
+=== case an_ambiguous_call_should_not_be_reported_when_its_context_failed [1] ===
+=== source ===
+struct C {}
+extend C: Label {
+    fn name(self) -> string { "a" }
+}
+extend C: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn take(a: Missing) {}
+fn main() {
+    let c = C()
+    take(c.name())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0030 8:12
+=== case an_ambiguous_call_should_not_be_reported_when_a_candidate_failed ===
+=== source ===
+struct C {}
+extend C: Label {
+    fn name(self) -> Missing { "a" }
+}
+extend C: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn main() {
+    let c = C()
+    let n = c.name()
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0030 3:22
+=== case type_arguments_on_a_method_of_a_block_should_be_reported [0] ===
+=== source ===
+struct C {
+    x: i64
+    fn body(self) {}
+}
+extend C {
+    fn grow(self) {}
+}
+extend C: Label {
+    fn name(self) -> string { "a" }
+}
+fn main() {
+    let c = C(x: 1)
+    c.body<i64>()
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0137 13:11
+=== case type_arguments_on_a_method_of_a_block_should_be_reported [1] ===
+=== source ===
+struct C {
+    x: i64
+    fn body(self) {}
+}
+extend C {
+    fn grow(self) {}
+}
+extend C: Label {
+    fn name(self) -> string { "a" }
+}
+fn main() {
+    let c = C(x: 1)
+    c.grow<i64>()
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0137 13:11
+=== case type_arguments_on_a_method_of_a_block_should_be_reported [2] ===
+=== source ===
+struct C {
+    x: i64
+    fn body(self) {}
+}
+extend C {
+    fn grow(self) {}
+}
+extend C: Label {
+    fn name(self) -> string { "a" }
+}
+fn main() {
+    let c = C(x: 1)
+    let _ = c.name<i64>()
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0137 13:19
+=== case type_arguments_on_a_method_of_a_block_should_be_reported [3] ===
+=== source ===
+interface One {
+    fn make<U>(self, x: U) -> U
+}
+interface Many {
+    fn make<V>(self, x: V) -> [V]
+}
+struct C {}
+extend C: One {
+    fn make<U>(self, x: U) -> U { x }
+}
+extend C: Many {
+    fn make<V>(self, x: V) -> [V] { [x] }
+}
+fn main() {
+    let c = C()
+    let n: i64 = c.make<i64>(1)
+}
+=== expect clean ===
+=== case an_extend_parameter_that_its_target_does_not_name_should_be_reported [0] ===
+=== source ===
+struct C {
+    x: i64
+}
+extend<T> C {
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0155 4:8
+=== case an_extend_parameter_that_its_target_does_not_name_should_be_reported [1] ===
+=== source ===
+struct C {
+    x: i64
+}
+extend<T> C {
+    fn keep(self, x: T) -> T { x }
+}
+fn main() {
+    C(x: 1).keep(1)
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0155 4:8
+=== case an_extend_parameter_that_its_target_does_not_name_should_be_reported [2] ===
+=== source ===
+struct C {
+    x: i64
+}
+extend<T, U> C: Named {
+    fn name(self) -> string { "c" }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0155 4:8
+E0155 4:11
+=== case an_extend_parameter_that_its_target_does_not_name_should_be_reported [3] ===
+=== source ===
+struct C {
+    x: i64
+}
+struct Pile<V> {
+    items: [V]
+}
+extend<T> Pile<i64> {
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0155 7:8
+=== case an_extend_parameter_that_its_target_does_not_name_should_be_reported [4] ===
+=== source ===
+struct C {
+    x: i64
+}
+struct Pile<V> {
+    items: [V]
+}
+extend<T, U> Pile<U> {
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0155 7:8
+=== case an_inherited_generic_interface_should_be_conformed_to_as_a_plain_one [0] ===
+=== source ===
+interface G<T> {}
+interface I: G<i64> {}
+struct C: I {}
+fn main() {}
+=== expect codes ===
+=== case an_inherited_generic_interface_should_be_conformed_to_as_a_plain_one [1] ===
+=== source ===
+interface G<T> {}
+interface I: G<i64>, G<f64> {}
+struct C: I {}
+fn main() {}
+=== expect codes ===
+=== case an_inherited_generic_interface_should_be_conformed_to_as_a_plain_one [2] ===
+=== source ===
+interface G<T> {}
+interface I: G<i64> {}
+interface J: G<f64> {}
+struct C: I, J {}
+fn main() {}
+=== expect codes ===
+=== case an_inherited_generic_interface_should_be_conformed_to_as_a_plain_one [3] ===
+=== source ===
+interface G<T> {}
+interface I: G<i64> {}
+struct C {}
+extend C: G<i64> {}
+extend C: I {}
+fn main() {}
+=== expect codes ===
+=== case an_inherited_generic_interface_should_be_conformed_to_as_a_plain_one [4] ===
+=== source ===
+interface G<T> {}
+interface I: G<i64> {}
+struct C {}
+extend C: G<f64> {}
+extend C: I {}
+fn main() {}
+=== expect codes ===
+E0154 5:11
+=== case an_inherited_generic_interface_should_be_conformed_to_as_a_plain_one [5] ===
+=== source ===
+interface G<T> {}
+interface I: G<i64> {}
+struct C {}
+extend C: I {}
+fn main() {}
+=== expect codes ===
+E0154 4:11
+=== case bounds_should_check_clean [0] ===
+=== source ===
+fn total<T: Shape>(xs: [T]) -> f64 {
+    let mut sum = 0.0
+    for x in xs {
+        sum += x.area()
+    }
+    sum
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect clean ===
+=== case bounds_should_check_clean [1] ===
+=== source ===
+fn both<T: Shape & Same>(a: T, b: T) -> bool {
+    a.same(b) && a.area() > 0.0
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect clean ===
+=== case bounds_should_check_clean [2] ===
+=== source ===
+fn named<T: Shape>(x: T) -> string {
+    x.name()
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect clean ===
+=== case bounds_should_check_clean [3] ===
+=== source ===
+interface C {
+    fn c(self) -> i64
+}
+interface A: C {}
+interface B: C {}
+interface D: A, B {}
+fn d<T: D>(x: T) -> i64 {
+    x.c()
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect clean ===
+=== case bounds_should_check_clean [4] ===
+=== source ===
+fn f<T: Same>(x: T) -> bool {
+    x.same(x)
+}
+fn g<T: Same>(x: T) -> bool {
+    f(x)
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect clean ===
+=== case bounds_should_check_clean [5] ===
+=== source ===
+fn f<T: Same>(x: T) -> bool {
+    x.same(x)
+}
+fn g<T: Ord2>(x: T) -> bool {
+    f(x)
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect clean ===
+=== case bounds_should_check_clean [6] ===
+=== source ===
+fn opt<T: Shape>(x: T?) -> f64? {
+    x?.area()
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect clean ===
+=== case bounds_should_check_clean [7] ===
+=== source ===
+fn make() -> Sorted<Circle> {
+    Sorted(items: [Circle(r: 1.0)])
+}
+fn pick(c: Circle) -> Pick<Circle> {
+    Pick.One(c)
+}
+fn local() {
+    let s: Sorted<Circle> = Sorted(items: [])
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect clean ===
+=== case bounds_should_check_clean [8] ===
+=== source ===
+fn f<T: Same>(s: Sorted<T>) -> i64 {
+    1
+}
+struct Holder<T: Same> {
+    s: Sorted<T>
+}
+enum Hold<T: Same> {
+    H(Pick<T>)
+}
+interface I: Same {
+    fn f(self) -> Sorted<Self>
+}
+fn g<T: Same>(s: Sorted<T>) -> Sorted<T> {
+    s.me()
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect clean ===
+=== case bounds_should_check_clean [9] ===
+=== source ===
+struct Holder<T: Shape> {
+    v: T
+    fn area(self) -> f64 {
+        self.v.area()
+    }
+}
+enum Wrap<T: Shape> {
+    W(T)
+    fn name(self) -> string {
+        match self {
+            Wrap.W(x) => x.name()
+        }
+    }
+}
+extend Circle {
+    fn fit<T: Shape>(self, x: T) -> f64 {
+        x.area() + self.r
+    }
+}
+fn h(c: Circle) -> f64 {
+    Holder(v: c).area() + c.fit(c)
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect clean ===
+=== case bounds_should_check_clean [10] ===
+=== source ===
+fn k<T: Keep>(x: T) -> string {
+    let a: i64 = x.keep(1)
+    x.keep("a")
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect clean ===
+=== case bounds_should_check_clean [11] ===
+=== source ===
+interface Me {
+    fn me(self) -> Self
+}
+fn id<T>(a: T) -> T {
+    a
+}
+fn f<T: Me & Keep>(x: T) {
+    let n = id(x.me())
+    let m = id(x.keep(1))
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect clean ===
+=== case bounds_should_check_clean [12] ===
+=== source ===
+fn take<T>(x: T, y: T) -> T {
+    x
+}
+fn use_make<S: Make>(s: S) -> i64 {
+    take(s.make(), [1]).len()
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect clean ===
+=== case bounds_should_check_clean [13] ===
+=== source ===
+interface A {
+    fn name(self) -> string
+}
+interface B {
+    fn name(self) -> i64
+}
+fn pick<T: A & B>(x: T, s: string) -> i64 {
+    let n: i64 = x.name()
+    take(x.name(), s)
+    n
+}
+fn take<T>(a: T, b: T) {}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect clean ===
+=== case a_call_through_a_bound_should_lower_to_an_interface_call [0] ===
+=== source ===
+fn total<T: Shape>(x: T) -> f64 {
+    x.area()
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect tir ===
+"(fn total<T> ((x#0 T)) f64 "
+"(call Shape.area x#0)"
+=== case a_call_through_a_bound_should_lower_to_an_interface_call [1] ===
+=== source ===
+fn k<T: Keep>(x: T) -> string {
+    x.keep("a")
+}
+fn n<T: Shape>(x: T) -> string {
+    x.name()
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect tir ===
+"(call Keep.keep<string> x#0 \"a\")"
+"(call Named.name x#0)"
+=== case bound_violations_should_be_reported_once_at_the_call [0] ===
+=== source ===
+fn total<T: Shape>(xs: [T]) -> f64 {
+    0.0
+}
+fn go(n: Node) -> f64 {
+    total([n])
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0154 5:5
+=== case bound_violations_should_be_reported_once_at_the_call [1] ===
+=== source ===
+fn f<T: Same>(x: T) -> bool {
+    true
+}
+fn g<T>(x: T) -> bool {
+    f(x)
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0154 5:7
+=== case bound_violations_should_be_reported_once_at_the_call [2] ===
+=== source ===
+fn h(s: Sorted<Node>) {}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0154 1:16
+=== case bound_violations_should_be_reported_once_at_the_call [3] ===
+=== source ===
+fn h() {
+    let s: Sorted<Node> = Sorted(items: [])
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0154 2:19
+=== case bound_violations_should_be_reported_once_at_the_call [4] ===
+=== source ===
+struct Bad {
+    s: Sorted<Node>
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0154 2:15
+=== case bound_violations_should_be_reported_once_at_the_call [5] ===
+=== source ===
+enum Bad {
+    B(Sorted<Node>)
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0154 2:14
+=== case bound_violations_should_be_reported_once_at_the_call [6] ===
+=== source ===
+fn mk(n: Node) {
+    let s = Sorted(items: [n])
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0154 2:13
+=== case bound_violations_should_be_reported_once_at_the_call [7] ===
+=== source ===
+fn mk(n: Node) {
+    let p = Pick.One(n)
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0154 2:22
+=== case bound_violations_should_be_reported_once_at_the_call [8] ===
+=== source ===
+fn f<T: Same>(x: T) {}
+fn g(n: Node) {
+    f<Node>(n)
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0154 3:7
+=== case bound_violations_should_be_reported_once_at_the_call [9] ===
+=== source ===
+fn f<A, B: Same>(a: A, b: B) {}
+fn g(n: Node) {
+    f<i64, Node>(1, n)
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0154 3:12
+=== case bound_violations_should_be_reported_once_at_the_call [10] ===
+=== source ===
+struct Hold<T> {
+    v: T
+    fn put<U: Same>(self, u: U) -> i64 { 0 }
+}
+fn go(h: Hold<Circle>, n: Node) -> string {
+    h.put(n)
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0032 6:5
+E0154 6:11
+=== case bound_violations_should_be_reported_once_at_the_call [11] ===
+=== source ===
+fn f<T: Same>(x: T) {}
+fn g() {
+    f(1)
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0154 3:7
+=== case bound_violations_should_be_reported_once_at_the_call [12] ===
+=== source ===
+interface Convert<T> {
+    fn convert(self) -> T
+}
+fn f<T: Convert<i64>>(x: T) {}
+fn g(n: Node) {
+    f(n)
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0154 6:7
+=== case bound_violations_should_be_reported_once_at_the_call [13] ===
+=== source ===
+fn f<T>(s: Sorted<T>) {}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0154 1:19
+=== case bound_violations_should_be_reported_once_at_the_call [14] ===
+=== source ===
+interface Bind {
+    fn bind<U: Same>(self, x: U)
+}
+struct B: Bind {
+    fn bind<V: Same>(self, x: V) {}
+}
+fn go(b: B, n: Node) {
+    b.bind(n)
+}
+fn through<T: Bind>(t: T, n: Node) {
+    t.bind(n)
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0154 8:12
+E0154 11:12
+=== case a_method_that_no_bound_gives_should_be_reported [0] ===
+=== source ===
+fn f<T>(x: T) -> f64 {
+    x.area()
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0063 2:7
+=== case a_method_that_no_bound_gives_should_be_reported [1] ===
+=== source ===
+fn f<T: Named>(x: T) -> f64 {
+    x.area()
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0063 2:7
+=== case a_method_that_no_bound_gives_should_be_reported [2] ===
+=== source ===
+interface Area2 {
+    fn area(self) -> f64
+}
+fn f<T>(x: T) -> f64 {
+    x.area()
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0063 5:7
+=== case a_method_that_no_bound_gives_should_be_reported [3] ===
+=== source ===
+interface Convert<T> {
+    fn convert(self) -> T
+}
+fn f<T>(x: T) -> f64 {
+    x.convert()
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0063 5:7
+=== case a_method_that_no_bound_gives_should_be_reported [4] ===
+=== source ===
+fn f<T>(x: T) -> f64 {
+    x.area(1 + "a")
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0063 2:7
+E0032 2:12
+=== case a_variant_that_leaves_a_parameter_open_should_wait_for_context ===
+=== source ===
+enum Tagged<T> {
+    Tag(i64)
+}
+fn take<T>(a: T, b: T) {}
+fn f(t: Tagged<string>) {
+    take(Tagged.Tag(1), t)
+}
+fn main() {}
+=== expect clean ===
+=== case a_call_through_a_bound_should_check_the_count_of_its_arguments [0] ===
+=== source ===
+fn f<T: Shape>(x: T) -> f64 {
+    x.area(1)
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0053 2:5
+=== case a_call_through_a_bound_should_check_the_count_of_its_arguments [1] ===
+=== source ===
+interface Two {
+    fn two(self, a: bool, b: bool)
+}
+fn f<T: Two>(x: T, a: i64, b: i64, c: i64, d: i64) {
+    x.two(a < b, c > (d))
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0137 5:11
+=== case a_call_through_a_bound_should_check_the_count_of_its_arguments [2] ===
+=== source ===
+fn id<T>(a: T) -> T {
+    a
+}
+fn f<S: Make>(s: S) {
+    let n = id(s.make(1))
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0053 5:16
+=== case a_call_through_a_bound_should_check_the_count_of_its_arguments [3] ===
+=== source ===
+fn f<T: Same>(x: T) -> bool {
+    x.same(1)
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0032 2:12
+=== case a_call_through_a_bound_should_check_the_count_of_its_arguments [4] ===
+=== source ===
+fn f<T: Same>(x: T) -> i64 {
+    x.same(1)
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0032 2:5
+E0032 2:12
+=== case a_call_through_a_bound_should_check_the_count_of_its_arguments [5] ===
+=== source ===
+fn f<T: Keep>(x: T) -> i64 {
+    x.keep(v: 1)
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0055 2:12
+=== case a_call_through_a_bound_should_check_the_count_of_its_arguments [6] ===
+=== source ===
+fn f<T: Same>(x: T) -> string {
+    x.same(v: x)
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0032 2:5
+E0055 2:12
+=== case a_cycle_through_a_requirements_own_parameter_should_be_reported [0] ===
+=== source ===
+interface Wrap {
+    fn wrap<U>(self, x: U)
+}
+struct Ring {
+    r: f64
+}
+extend Ring: Wrap {
+    fn wrap<U>(self, x: U) {
+        go(self, [x])
+    }
+}
+fn go<T: Wrap, U>(t: T, x: U) {
+    t.wrap(x)
+}
+fn main() {}
+=== expect codes ===
+E0140 9:9
+=== case a_cycle_through_a_requirements_own_parameter_should_be_reported [1] ===
+=== source ===
+interface Wrap {
+    fn wrap<U>(self, x: U)
+}
+struct Ring {
+    r: f64
+}
+struct Box<T> {
+    v: T
+}
+extend Ring: Wrap {
+    fn wrap<U>(self, x: U) {
+        go(self, x)
+    }
+}
+fn go<T: Wrap, U>(t: T, x: U) {
+    t.wrap(Box(v: x))
+}
+fn main() {}
+=== expect codes ===
+E0140 16:5
+=== case a_cycle_through_a_requirements_own_parameter_should_be_reported [2] ===
+=== source ===
+interface Wrap {
+    fn first<W>(self, w: W)
+    fn wrap<U, V>(self, x: U, y: V)
+}
+struct Ring {
+    r: f64
+}
+extend Ring: Wrap {
+    fn first<W>(self, w: W) {}
+    fn wrap<U, V>(self, x: U, y: V) {
+        go(self, x, y)
+    }
+}
+fn go<T: Wrap, U, V>(t: T, x: U, y: V) {
+    t.wrap(x, [y])
+}
+fn main() {}
+=== expect codes ===
+E0140 15:5
+=== case a_cycle_through_a_requirements_own_parameter_should_be_reported [3] ===
+=== source ===
+interface Wrap {
+    fn wrap<U, V>(self, x: U, y: V)
+}
+struct Ring {
+    r: f64
+}
+extend Ring: Wrap {
+    fn wrap<U, V>(self, x: U, y: V) {
+        go(self, y, 1)
+    }
+}
+fn go<T: Wrap, U, V>(t: T, x: U, y: V) {
+    t.wrap([x], y)
+}
+fn main() {}
+=== expect clean ===
+=== case a_cycle_through_a_requirements_own_parameter_should_be_reported [4] ===
+=== source ===
+interface Wrap {
+    fn wrap<U>(self, x: U)
+}
+struct Ring {
+    r: f64
+}
+extend Ring: Wrap {
+    fn wrap<U>(self, x: U) {
+        go(self, x)
+    }
+}
+fn go<T: Wrap, U>(t: T, x: U) {
+    t.wrap(x)
+}
+fn main() {}
+=== expect clean ===
+=== case a_method_that_two_bounds_require_should_be_ambiguous_without_a_context [0] ===
+=== source ===
+interface A {
+    fn name(self) -> string
+}
+interface B {
+    fn name(self) -> string
+}
+fn f<T: A & B>(x: T) -> string {
+    x.name()
+}
+fn main() {}
+=== expect codes ===
+E0156 8:7
+=== case a_method_that_two_bounds_require_should_be_ambiguous_without_a_context [1] ===
+=== source ===
+interface A {
+    fn name(self) -> string
+}
+interface B {
+    fn name(self) -> i64
+}
+fn f<T: A & B>(x: T) {
+    let n = x.name()
+}
+fn main() {}
+=== expect codes ===
+E0156 8:15
+=== case a_method_that_two_bounds_require_should_be_ambiguous_without_a_context [2] ===
+=== source ===
+interface A {
+    fn name(self) -> string
+}
+interface B {
+    fn name(self) -> i64
+}
+fn f<T: A & B>(x: T) -> i64 {
+    let n: i64 = x.name()
+    n
+}
+fn main() {}
+=== expect codes ===
+=== case a_method_that_two_bounds_require_should_be_ambiguous_without_a_context [3] ===
+=== source ===
+interface A {
+    fn name(self) -> string
+}
+interface B {
+    fn name(self) -> i64
+}
+fn take<T>(a: T, b: T) {}
+fn f<T: A & B>(x: T, s: string) {
+    take(x.name(), s)
+}
+fn main() {}
+=== expect codes ===
+=== case a_method_that_two_bounds_require_should_be_ambiguous_without_a_context [4] ===
+=== source ===
+interface A {
+    fn name(self) -> string
+}
+interface B {
+    fn name(self) -> string
+}
+fn id<T>(a: T) -> T {
+    a
+}
+fn f<T: A & B>(x: T) {
+    let n = id(x.name())
+}
+fn main() {}
+=== expect codes ===
+E0156 11:18
+=== case a_method_that_two_bounds_require_should_be_ambiguous_without_a_context [5] ===
+=== source ===
+interface A {
+    fn name(self) -> string
+}
+interface B {
+    fn name(self) -> i64
+}
+fn f<T: A & B>(x: T) {
+    let n: Missing = x.name()
+}
+fn main() {}
+=== expect codes ===
+E0030 8:12
+=== case a_method_that_two_bounds_require_should_be_ambiguous_without_a_context [6] ===
+=== source ===
+interface A {
+    fn name(self) -> string
+}
+interface B {
+    fn name(self) -> Missing
+}
+fn f<T: A & B>(x: T) {
+    let n = x.name()
+}
+fn main() {}
+=== expect codes ===
+E0030 5:22
+=== case a_method_that_two_bounds_require_should_be_ambiguous_without_a_context [7] ===
+=== source ===
+interface A {
+    fn name(self) -> string
+}
+interface B {
+    fn name(self) -> Missing
+}
+fn id<T>(a: T) -> T {
+    a
+}
+fn f<T: A & B>(x: T) {
+    let n = id(x.name())
+}
+fn main() {}
+=== expect codes ===
+E0030 5:22
+=== case a_method_that_two_bounds_require_should_be_ambiguous_without_a_context [8] ===
+=== source ===
+interface A {
+    fn make<U>(self, x: U) -> U
+}
+interface B {
+    fn make<V>(self, x: V) -> [V]
+}
+fn f<T: A & B>(x: T) {
+    let n = x.make<Missing>(1)
+}
+fn main() {}
+=== expect codes ===
+E0030 8:20
+=== case a_method_that_two_bounds_require_should_be_ambiguous_without_a_context [9] ===
+=== source ===
+interface A {
+    fn name(self) -> string
+}
+interface B {
+    fn name(self) -> string
+}
+fn take<T>(a: T, b: T) {}
+fn f<T: A & B>(x: T) {
+    take(x.name(), "s")
+}
+fn main() {}
+=== expect codes ===
+E0156 9:12
+=== case a_method_that_two_bounds_require_should_be_ambiguous_without_a_context [10] ===
+=== source ===
+interface A {
+    fn name(self) -> string
+}
+interface B {
+    fn name(self) -> i64
+}
+fn take<T>(a: T, b: T) {}
+fn f<T: A>(x: T) {
+    take(x.nothing(), 1)
+}
+fn main() {}
+=== expect codes ===
+E0063 9:12
+=== case a_method_that_two_bounds_require_should_be_ambiguous_without_a_context [11] ===
+=== source ===
+interface Convert<T> {
+    fn convert(self) -> T
+}
+fn f<T: Convert<i64> & Convert<f64>>(x: T) {
+    let n = x.convert()
+}
+fn main() {}
+=== expect codes ===
+E0156 5:15
+=== case a_method_that_two_bounds_require_should_be_ambiguous_without_a_context [12] ===
+=== source ===
+interface A {
+    fn name(self) -> string
+}
+interface B {
+    fn name(self) -> i64
+}
+fn take<T>(a: T, b: T) {}
+fn f<T: A & B>(x: T) {
+    take(x.name(), 1)
+}
+fn main() {}
+=== expect codes ===
+=== case a_call_with_written_type_arguments_and_several_candidates_should_wait_for_context ===
+=== source ===
+interface A {
+    fn make<U>(self, x: U) -> U
+}
+interface B {
+    fn make<V>(self, x: V) -> [V]
+}
+fn take<T>(a: T, b: T) {}
+fn f<T: A & B>(x: T, s: [i64]) {
+    take(x.make<i64>(1), s)
+}
+fn main() {}
+=== expect clean ===
+=== case a_conformance_should_give_at_most_the_limit_of_interfaces [0] ===
+=== source ===
+struct K: D257 {}
+interface D1 {}
+interface D2: D1 {}
+interface D3: D2 {}
+interface D4: D3 {}
+interface D5: D4 {}
+interface D6: D5 {}
+interface D7: D6 {}
+interface D8: D7 {}
+interface D9: D8 {}
+interface D10: D9 {}
+interface D11: D10 {}
+interface D12: D11 {}
+interface D13: D12 {}
+interface D14: D13 {}
+interface D15: D14 {}
+interface D16: D15 {}
+interface D17: D16 {}
+interface D18: D17 {}
+interface D19: D18 {}
+interface D20: D19 {}
+interface D21: D20 {}
+interface D22: D21 {}
+interface D23: D22 {}
+interface D24: D23 {}
+interface D25: D24 {}
+interface D26: D25 {}
+interface D27: D26 {}
+interface D28: D27 {}
+interface D29: D28 {}
+interface D30: D29 {}
+interface D31: D30 {}
+interface D32: D31 {}
+interface D33: D32 {}
+interface D34: D33 {}
+interface D35: D34 {}
+interface D36: D35 {}
+interface D37: D36 {}
+interface D38: D37 {}
+interface D39: D38 {}
+interface D40: D39 {}
+interface D41: D40 {}
+interface D42: D41 {}
+interface D43: D42 {}
+interface D44: D43 {}
+interface D45: D44 {}
+interface D46: D45 {}
+interface D47: D46 {}
+interface D48: D47 {}
+interface D49: D48 {}
+interface D50: D49 {}
+interface D51: D50 {}
+interface D52: D51 {}
+interface D53: D52 {}
+interface D54: D53 {}
+interface D55: D54 {}
+interface D56: D55 {}
+interface D57: D56 {}
+interface D58: D57 {}
+interface D59: D58 {}
+interface D60: D59 {}
+interface D61: D60 {}
+interface D62: D61 {}
+interface D63: D62 {}
+interface D64: D63 {}
+interface D65: D64 {}
+interface D66: D65 {}
+interface D67: D66 {}
+interface D68: D67 {}
+interface D69: D68 {}
+interface D70: D69 {}
+interface D71: D70 {}
+interface D72: D71 {}
+interface D73: D72 {}
+interface D74: D73 {}
+interface D75: D74 {}
+interface D76: D75 {}
+interface D77: D76 {}
+interface D78: D77 {}
+interface D79: D78 {}
+interface D80: D79 {}
+interface D81: D80 {}
+interface D82: D81 {}
+interface D83: D82 {}
+interface D84: D83 {}
+interface D85: D84 {}
+interface D86: D85 {}
+interface D87: D86 {}
+interface D88: D87 {}
+interface D89: D88 {}
+interface D90: D89 {}
+interface D91: D90 {}
+interface D92: D91 {}
+interface D93: D92 {}
+interface D94: D93 {}
+interface D95: D94 {}
+interface D96: D95 {}
+interface D97: D96 {}
+interface D98: D97 {}
+interface D99: D98 {}
+interface D100: D99 {}
+interface D101: D100 {}
+interface D102: D101 {}
+interface D103: D102 {}
+interface D104: D103 {}
+interface D105: D104 {}
+interface D106: D105 {}
+interface D107: D106 {}
+interface D108: D107 {}
+interface D109: D108 {}
+interface D110: D109 {}
+interface D111: D110 {}
+interface D112: D111 {}
+interface D113: D112 {}
+interface D114: D113 {}
+interface D115: D114 {}
+interface D116: D115 {}
+interface D117: D116 {}
+interface D118: D117 {}
+interface D119: D118 {}
+interface D120: D119 {}
+interface D121: D120 {}
+interface D122: D121 {}
+interface D123: D122 {}
+interface D124: D123 {}
+interface D125: D124 {}
+interface D126: D125 {}
+interface D127: D126 {}
+interface D128: D127 {}
+interface D129: D128 {}
+interface D130: D129 {}
+interface D131: D130 {}
+interface D132: D131 {}
+interface D133: D132 {}
+interface D134: D133 {}
+interface D135: D134 {}
+interface D136: D135 {}
+interface D137: D136 {}
+interface D138: D137 {}
+interface D139: D138 {}
+interface D140: D139 {}
+interface D141: D140 {}
+interface D142: D141 {}
+interface D143: D142 {}
+interface D144: D143 {}
+interface D145: D144 {}
+interface D146: D145 {}
+interface D147: D146 {}
+interface D148: D147 {}
+interface D149: D148 {}
+interface D150: D149 {}
+interface D151: D150 {}
+interface D152: D151 {}
+interface D153: D152 {}
+interface D154: D153 {}
+interface D155: D154 {}
+interface D156: D155 {}
+interface D157: D156 {}
+interface D158: D157 {}
+interface D159: D158 {}
+interface D160: D159 {}
+interface D161: D160 {}
+interface D162: D161 {}
+interface D163: D162 {}
+interface D164: D163 {}
+interface D165: D164 {}
+interface D166: D165 {}
+interface D167: D166 {}
+interface D168: D167 {}
+interface D169: D168 {}
+interface D170: D169 {}
+interface D171: D170 {}
+interface D172: D171 {}
+interface D173: D172 {}
+interface D174: D173 {}
+interface D175: D174 {}
+interface D176: D175 {}
+interface D177: D176 {}
+interface D178: D177 {}
+interface D179: D178 {}
+interface D180: D179 {}
+interface D181: D180 {}
+interface D182: D181 {}
+interface D183: D182 {}
+interface D184: D183 {}
+interface D185: D184 {}
+interface D186: D185 {}
+interface D187: D186 {}
+interface D188: D187 {}
+interface D189: D188 {}
+interface D190: D189 {}
+interface D191: D190 {}
+interface D192: D191 {}
+interface D193: D192 {}
+interface D194: D193 {}
+interface D195: D194 {}
+interface D196: D195 {}
+interface D197: D196 {}
+interface D198: D197 {}
+interface D199: D198 {}
+interface D200: D199 {}
+interface D201: D200 {}
+interface D202: D201 {}
+interface D203: D202 {}
+interface D204: D203 {}
+interface D205: D204 {}
+interface D206: D205 {}
+interface D207: D206 {}
+interface D208: D207 {}
+interface D209: D208 {}
+interface D210: D209 {}
+interface D211: D210 {}
+interface D212: D211 {}
+interface D213: D212 {}
+interface D214: D213 {}
+interface D215: D214 {}
+interface D216: D215 {}
+interface D217: D216 {}
+interface D218: D217 {}
+interface D219: D218 {}
+interface D220: D219 {}
+interface D221: D220 {}
+interface D222: D221 {}
+interface D223: D222 {}
+interface D224: D223 {}
+interface D225: D224 {}
+interface D226: D225 {}
+interface D227: D226 {}
+interface D228: D227 {}
+interface D229: D228 {}
+interface D230: D229 {}
+interface D231: D230 {}
+interface D232: D231 {}
+interface D233: D232 {}
+interface D234: D233 {}
+interface D235: D234 {}
+interface D236: D235 {}
+interface D237: D236 {}
+interface D238: D237 {}
+interface D239: D238 {}
+interface D240: D239 {}
+interface D241: D240 {}
+interface D242: D241 {}
+interface D243: D242 {}
+interface D244: D243 {}
+interface D245: D244 {}
+interface D246: D245 {}
+interface D247: D246 {}
+interface D248: D247 {}
+interface D249: D248 {}
+interface D250: D249 {}
+interface D251: D250 {}
+interface D252: D251 {}
+interface D253: D252 {}
+interface D254: D253 {}
+interface D255: D254 {}
+interface D256: D255 {}
+interface D257: D256 {}
+fn main() {}
+=== expect codes ===
+E0157 1:11
+=== case a_conformance_should_give_at_most_the_limit_of_interfaces [1] ===
+=== source ===
+interface Base {
+    fn base(self) -> i64
+}
+interface Extra: Base {}
+struct K: Extra, D257 {}
+interface D1 {}
+interface D2: D1 {}
+interface D3: D2 {}
+interface D4: D3 {}
+interface D5: D4 {}
+interface D6: D5 {}
+interface D7: D6 {}
+interface D8: D7 {}
+interface D9: D8 {}
+interface D10: D9 {}
+interface D11: D10 {}
+interface D12: D11 {}
+interface D13: D12 {}
+interface D14: D13 {}
+interface D15: D14 {}
+interface D16: D15 {}
+interface D17: D16 {}
+interface D18: D17 {}
+interface D19: D18 {}
+interface D20: D19 {}
+interface D21: D20 {}
+interface D22: D21 {}
+interface D23: D22 {}
+interface D24: D23 {}
+interface D25: D24 {}
+interface D26: D25 {}
+interface D27: D26 {}
+interface D28: D27 {}
+interface D29: D28 {}
+interface D30: D29 {}
+interface D31: D30 {}
+interface D32: D31 {}
+interface D33: D32 {}
+interface D34: D33 {}
+interface D35: D34 {}
+interface D36: D35 {}
+interface D37: D36 {}
+interface D38: D37 {}
+interface D39: D38 {}
+interface D40: D39 {}
+interface D41: D40 {}
+interface D42: D41 {}
+interface D43: D42 {}
+interface D44: D43 {}
+interface D45: D44 {}
+interface D46: D45 {}
+interface D47: D46 {}
+interface D48: D47 {}
+interface D49: D48 {}
+interface D50: D49 {}
+interface D51: D50 {}
+interface D52: D51 {}
+interface D53: D52 {}
+interface D54: D53 {}
+interface D55: D54 {}
+interface D56: D55 {}
+interface D57: D56 {}
+interface D58: D57 {}
+interface D59: D58 {}
+interface D60: D59 {}
+interface D61: D60 {}
+interface D62: D61 {}
+interface D63: D62 {}
+interface D64: D63 {}
+interface D65: D64 {}
+interface D66: D65 {}
+interface D67: D66 {}
+interface D68: D67 {}
+interface D69: D68 {}
+interface D70: D69 {}
+interface D71: D70 {}
+interface D72: D71 {}
+interface D73: D72 {}
+interface D74: D73 {}
+interface D75: D74 {}
+interface D76: D75 {}
+interface D77: D76 {}
+interface D78: D77 {}
+interface D79: D78 {}
+interface D80: D79 {}
+interface D81: D80 {}
+interface D82: D81 {}
+interface D83: D82 {}
+interface D84: D83 {}
+interface D85: D84 {}
+interface D86: D85 {}
+interface D87: D86 {}
+interface D88: D87 {}
+interface D89: D88 {}
+interface D90: D89 {}
+interface D91: D90 {}
+interface D92: D91 {}
+interface D93: D92 {}
+interface D94: D93 {}
+interface D95: D94 {}
+interface D96: D95 {}
+interface D97: D96 {}
+interface D98: D97 {}
+interface D99: D98 {}
+interface D100: D99 {}
+interface D101: D100 {}
+interface D102: D101 {}
+interface D103: D102 {}
+interface D104: D103 {}
+interface D105: D104 {}
+interface D106: D105 {}
+interface D107: D106 {}
+interface D108: D107 {}
+interface D109: D108 {}
+interface D110: D109 {}
+interface D111: D110 {}
+interface D112: D111 {}
+interface D113: D112 {}
+interface D114: D113 {}
+interface D115: D114 {}
+interface D116: D115 {}
+interface D117: D116 {}
+interface D118: D117 {}
+interface D119: D118 {}
+interface D120: D119 {}
+interface D121: D120 {}
+interface D122: D121 {}
+interface D123: D122 {}
+interface D124: D123 {}
+interface D125: D124 {}
+interface D126: D125 {}
+interface D127: D126 {}
+interface D128: D127 {}
+interface D129: D128 {}
+interface D130: D129 {}
+interface D131: D130 {}
+interface D132: D131 {}
+interface D133: D132 {}
+interface D134: D133 {}
+interface D135: D134 {}
+interface D136: D135 {}
+interface D137: D136 {}
+interface D138: D137 {}
+interface D139: D138 {}
+interface D140: D139 {}
+interface D141: D140 {}
+interface D142: D141 {}
+interface D143: D142 {}
+interface D144: D143 {}
+interface D145: D144 {}
+interface D146: D145 {}
+interface D147: D146 {}
+interface D148: D147 {}
+interface D149: D148 {}
+interface D150: D149 {}
+interface D151: D150 {}
+interface D152: D151 {}
+interface D153: D152 {}
+interface D154: D153 {}
+interface D155: D154 {}
+interface D156: D155 {}
+interface D157: D156 {}
+interface D158: D157 {}
+interface D159: D158 {}
+interface D160: D159 {}
+interface D161: D160 {}
+interface D162: D161 {}
+interface D163: D162 {}
+interface D164: D163 {}
+interface D165: D164 {}
+interface D166: D165 {}
+interface D167: D166 {}
+interface D168: D167 {}
+interface D169: D168 {}
+interface D170: D169 {}
+interface D171: D170 {}
+interface D172: D171 {}
+interface D173: D172 {}
+interface D174: D173 {}
+interface D175: D174 {}
+interface D176: D175 {}
+interface D177: D176 {}
+interface D178: D177 {}
+interface D179: D178 {}
+interface D180: D179 {}
+interface D181: D180 {}
+interface D182: D181 {}
+interface D183: D182 {}
+interface D184: D183 {}
+interface D185: D184 {}
+interface D186: D185 {}
+interface D187: D186 {}
+interface D188: D187 {}
+interface D189: D188 {}
+interface D190: D189 {}
+interface D191: D190 {}
+interface D192: D191 {}
+interface D193: D192 {}
+interface D194: D193 {}
+interface D195: D194 {}
+interface D196: D195 {}
+interface D197: D196 {}
+interface D198: D197 {}
+interface D199: D198 {}
+interface D200: D199 {}
+interface D201: D200 {}
+interface D202: D201 {}
+interface D203: D202 {}
+interface D204: D203 {}
+interface D205: D204 {}
+interface D206: D205 {}
+interface D207: D206 {}
+interface D208: D207 {}
+interface D209: D208 {}
+interface D210: D209 {}
+interface D211: D210 {}
+interface D212: D211 {}
+interface D213: D212 {}
+interface D214: D213 {}
+interface D215: D214 {}
+interface D216: D215 {}
+interface D217: D216 {}
+interface D218: D217 {}
+interface D219: D218 {}
+interface D220: D219 {}
+interface D221: D220 {}
+interface D222: D221 {}
+interface D223: D222 {}
+interface D224: D223 {}
+interface D225: D224 {}
+interface D226: D225 {}
+interface D227: D226 {}
+interface D228: D227 {}
+interface D229: D228 {}
+interface D230: D229 {}
+interface D231: D230 {}
+interface D232: D231 {}
+interface D233: D232 {}
+interface D234: D233 {}
+interface D235: D234 {}
+interface D236: D235 {}
+interface D237: D236 {}
+interface D238: D237 {}
+interface D239: D238 {}
+interface D240: D239 {}
+interface D241: D240 {}
+interface D242: D241 {}
+interface D243: D242 {}
+interface D244: D243 {}
+interface D245: D244 {}
+interface D246: D245 {}
+interface D247: D246 {}
+interface D248: D247 {}
+interface D249: D248 {}
+interface D250: D249 {}
+interface D251: D250 {}
+interface D252: D251 {}
+interface D253: D252 {}
+interface D254: D253 {}
+interface D255: D254 {}
+interface D256: D255 {}
+interface D257: D256 {}
+fn main() {}
+=== expect codes ===
+E0157 5:18
+=== case a_conformance_should_give_at_most_the_limit_of_interfaces [2] ===
+=== source ===
+struct K: D257, Extra {}
+interface Extra {}
+interface D1 {}
+interface D2: D1 {}
+interface D3: D2 {}
+interface D4: D3 {}
+interface D5: D4 {}
+interface D6: D5 {}
+interface D7: D6 {}
+interface D8: D7 {}
+interface D9: D8 {}
+interface D10: D9 {}
+interface D11: D10 {}
+interface D12: D11 {}
+interface D13: D12 {}
+interface D14: D13 {}
+interface D15: D14 {}
+interface D16: D15 {}
+interface D17: D16 {}
+interface D18: D17 {}
+interface D19: D18 {}
+interface D20: D19 {}
+interface D21: D20 {}
+interface D22: D21 {}
+interface D23: D22 {}
+interface D24: D23 {}
+interface D25: D24 {}
+interface D26: D25 {}
+interface D27: D26 {}
+interface D28: D27 {}
+interface D29: D28 {}
+interface D30: D29 {}
+interface D31: D30 {}
+interface D32: D31 {}
+interface D33: D32 {}
+interface D34: D33 {}
+interface D35: D34 {}
+interface D36: D35 {}
+interface D37: D36 {}
+interface D38: D37 {}
+interface D39: D38 {}
+interface D40: D39 {}
+interface D41: D40 {}
+interface D42: D41 {}
+interface D43: D42 {}
+interface D44: D43 {}
+interface D45: D44 {}
+interface D46: D45 {}
+interface D47: D46 {}
+interface D48: D47 {}
+interface D49: D48 {}
+interface D50: D49 {}
+interface D51: D50 {}
+interface D52: D51 {}
+interface D53: D52 {}
+interface D54: D53 {}
+interface D55: D54 {}
+interface D56: D55 {}
+interface D57: D56 {}
+interface D58: D57 {}
+interface D59: D58 {}
+interface D60: D59 {}
+interface D61: D60 {}
+interface D62: D61 {}
+interface D63: D62 {}
+interface D64: D63 {}
+interface D65: D64 {}
+interface D66: D65 {}
+interface D67: D66 {}
+interface D68: D67 {}
+interface D69: D68 {}
+interface D70: D69 {}
+interface D71: D70 {}
+interface D72: D71 {}
+interface D73: D72 {}
+interface D74: D73 {}
+interface D75: D74 {}
+interface D76: D75 {}
+interface D77: D76 {}
+interface D78: D77 {}
+interface D79: D78 {}
+interface D80: D79 {}
+interface D81: D80 {}
+interface D82: D81 {}
+interface D83: D82 {}
+interface D84: D83 {}
+interface D85: D84 {}
+interface D86: D85 {}
+interface D87: D86 {}
+interface D88: D87 {}
+interface D89: D88 {}
+interface D90: D89 {}
+interface D91: D90 {}
+interface D92: D91 {}
+interface D93: D92 {}
+interface D94: D93 {}
+interface D95: D94 {}
+interface D96: D95 {}
+interface D97: D96 {}
+interface D98: D97 {}
+interface D99: D98 {}
+interface D100: D99 {}
+interface D101: D100 {}
+interface D102: D101 {}
+interface D103: D102 {}
+interface D104: D103 {}
+interface D105: D104 {}
+interface D106: D105 {}
+interface D107: D106 {}
+interface D108: D107 {}
+interface D109: D108 {}
+interface D110: D109 {}
+interface D111: D110 {}
+interface D112: D111 {}
+interface D113: D112 {}
+interface D114: D113 {}
+interface D115: D114 {}
+interface D116: D115 {}
+interface D117: D116 {}
+interface D118: D117 {}
+interface D119: D118 {}
+interface D120: D119 {}
+interface D121: D120 {}
+interface D122: D121 {}
+interface D123: D122 {}
+interface D124: D123 {}
+interface D125: D124 {}
+interface D126: D125 {}
+interface D127: D126 {}
+interface D128: D127 {}
+interface D129: D128 {}
+interface D130: D129 {}
+interface D131: D130 {}
+interface D132: D131 {}
+interface D133: D132 {}
+interface D134: D133 {}
+interface D135: D134 {}
+interface D136: D135 {}
+interface D137: D136 {}
+interface D138: D137 {}
+interface D139: D138 {}
+interface D140: D139 {}
+interface D141: D140 {}
+interface D142: D141 {}
+interface D143: D142 {}
+interface D144: D143 {}
+interface D145: D144 {}
+interface D146: D145 {}
+interface D147: D146 {}
+interface D148: D147 {}
+interface D149: D148 {}
+interface D150: D149 {}
+interface D151: D150 {}
+interface D152: D151 {}
+interface D153: D152 {}
+interface D154: D153 {}
+interface D155: D154 {}
+interface D156: D155 {}
+interface D157: D156 {}
+interface D158: D157 {}
+interface D159: D158 {}
+interface D160: D159 {}
+interface D161: D160 {}
+interface D162: D161 {}
+interface D163: D162 {}
+interface D164: D163 {}
+interface D165: D164 {}
+interface D166: D165 {}
+interface D167: D166 {}
+interface D168: D167 {}
+interface D169: D168 {}
+interface D170: D169 {}
+interface D171: D170 {}
+interface D172: D171 {}
+interface D173: D172 {}
+interface D174: D173 {}
+interface D175: D174 {}
+interface D176: D175 {}
+interface D177: D176 {}
+interface D178: D177 {}
+interface D179: D178 {}
+interface D180: D179 {}
+interface D181: D180 {}
+interface D182: D181 {}
+interface D183: D182 {}
+interface D184: D183 {}
+interface D185: D184 {}
+interface D186: D185 {}
+interface D187: D186 {}
+interface D188: D187 {}
+interface D189: D188 {}
+interface D190: D189 {}
+interface D191: D190 {}
+interface D192: D191 {}
+interface D193: D192 {}
+interface D194: D193 {}
+interface D195: D194 {}
+interface D196: D195 {}
+interface D197: D196 {}
+interface D198: D197 {}
+interface D199: D198 {}
+interface D200: D199 {}
+interface D201: D200 {}
+interface D202: D201 {}
+interface D203: D202 {}
+interface D204: D203 {}
+interface D205: D204 {}
+interface D206: D205 {}
+interface D207: D206 {}
+interface D208: D207 {}
+interface D209: D208 {}
+interface D210: D209 {}
+interface D211: D210 {}
+interface D212: D211 {}
+interface D213: D212 {}
+interface D214: D213 {}
+interface D215: D214 {}
+interface D216: D215 {}
+interface D217: D216 {}
+interface D218: D217 {}
+interface D219: D218 {}
+interface D220: D219 {}
+interface D221: D220 {}
+interface D222: D221 {}
+interface D223: D222 {}
+interface D224: D223 {}
+interface D225: D224 {}
+interface D226: D225 {}
+interface D227: D226 {}
+interface D228: D227 {}
+interface D229: D228 {}
+interface D230: D229 {}
+interface D231: D230 {}
+interface D232: D231 {}
+interface D233: D232 {}
+interface D234: D233 {}
+interface D235: D234 {}
+interface D236: D235 {}
+interface D237: D236 {}
+interface D238: D237 {}
+interface D239: D238 {}
+interface D240: D239 {}
+interface D241: D240 {}
+interface D242: D241 {}
+interface D243: D242 {}
+interface D244: D243 {}
+interface D245: D244 {}
+interface D246: D245 {}
+interface D247: D246 {}
+interface D248: D247 {}
+interface D249: D248 {}
+interface D250: D249 {}
+interface D251: D250 {}
+interface D252: D251 {}
+interface D253: D252 {}
+interface D254: D253 {}
+interface D255: D254 {}
+interface D256: D255 {}
+interface D257: D256 {}
+fn main() {}
+=== expect codes ===
+E0157 1:11
+=== case a_conformance_should_give_at_most_the_limit_of_interfaces [3] ===
+=== source ===
+struct K {}
+extend K: D257 {}
+interface D1 {}
+interface D2: D1 {}
+interface D3: D2 {}
+interface D4: D3 {}
+interface D5: D4 {}
+interface D6: D5 {}
+interface D7: D6 {}
+interface D8: D7 {}
+interface D9: D8 {}
+interface D10: D9 {}
+interface D11: D10 {}
+interface D12: D11 {}
+interface D13: D12 {}
+interface D14: D13 {}
+interface D15: D14 {}
+interface D16: D15 {}
+interface D17: D16 {}
+interface D18: D17 {}
+interface D19: D18 {}
+interface D20: D19 {}
+interface D21: D20 {}
+interface D22: D21 {}
+interface D23: D22 {}
+interface D24: D23 {}
+interface D25: D24 {}
+interface D26: D25 {}
+interface D27: D26 {}
+interface D28: D27 {}
+interface D29: D28 {}
+interface D30: D29 {}
+interface D31: D30 {}
+interface D32: D31 {}
+interface D33: D32 {}
+interface D34: D33 {}
+interface D35: D34 {}
+interface D36: D35 {}
+interface D37: D36 {}
+interface D38: D37 {}
+interface D39: D38 {}
+interface D40: D39 {}
+interface D41: D40 {}
+interface D42: D41 {}
+interface D43: D42 {}
+interface D44: D43 {}
+interface D45: D44 {}
+interface D46: D45 {}
+interface D47: D46 {}
+interface D48: D47 {}
+interface D49: D48 {}
+interface D50: D49 {}
+interface D51: D50 {}
+interface D52: D51 {}
+interface D53: D52 {}
+interface D54: D53 {}
+interface D55: D54 {}
+interface D56: D55 {}
+interface D57: D56 {}
+interface D58: D57 {}
+interface D59: D58 {}
+interface D60: D59 {}
+interface D61: D60 {}
+interface D62: D61 {}
+interface D63: D62 {}
+interface D64: D63 {}
+interface D65: D64 {}
+interface D66: D65 {}
+interface D67: D66 {}
+interface D68: D67 {}
+interface D69: D68 {}
+interface D70: D69 {}
+interface D71: D70 {}
+interface D72: D71 {}
+interface D73: D72 {}
+interface D74: D73 {}
+interface D75: D74 {}
+interface D76: D75 {}
+interface D77: D76 {}
+interface D78: D77 {}
+interface D79: D78 {}
+interface D80: D79 {}
+interface D81: D80 {}
+interface D82: D81 {}
+interface D83: D82 {}
+interface D84: D83 {}
+interface D85: D84 {}
+interface D86: D85 {}
+interface D87: D86 {}
+interface D88: D87 {}
+interface D89: D88 {}
+interface D90: D89 {}
+interface D91: D90 {}
+interface D92: D91 {}
+interface D93: D92 {}
+interface D94: D93 {}
+interface D95: D94 {}
+interface D96: D95 {}
+interface D97: D96 {}
+interface D98: D97 {}
+interface D99: D98 {}
+interface D100: D99 {}
+interface D101: D100 {}
+interface D102: D101 {}
+interface D103: D102 {}
+interface D104: D103 {}
+interface D105: D104 {}
+interface D106: D105 {}
+interface D107: D106 {}
+interface D108: D107 {}
+interface D109: D108 {}
+interface D110: D109 {}
+interface D111: D110 {}
+interface D112: D111 {}
+interface D113: D112 {}
+interface D114: D113 {}
+interface D115: D114 {}
+interface D116: D115 {}
+interface D117: D116 {}
+interface D118: D117 {}
+interface D119: D118 {}
+interface D120: D119 {}
+interface D121: D120 {}
+interface D122: D121 {}
+interface D123: D122 {}
+interface D124: D123 {}
+interface D125: D124 {}
+interface D126: D125 {}
+interface D127: D126 {}
+interface D128: D127 {}
+interface D129: D128 {}
+interface D130: D129 {}
+interface D131: D130 {}
+interface D132: D131 {}
+interface D133: D132 {}
+interface D134: D133 {}
+interface D135: D134 {}
+interface D136: D135 {}
+interface D137: D136 {}
+interface D138: D137 {}
+interface D139: D138 {}
+interface D140: D139 {}
+interface D141: D140 {}
+interface D142: D141 {}
+interface D143: D142 {}
+interface D144: D143 {}
+interface D145: D144 {}
+interface D146: D145 {}
+interface D147: D146 {}
+interface D148: D147 {}
+interface D149: D148 {}
+interface D150: D149 {}
+interface D151: D150 {}
+interface D152: D151 {}
+interface D153: D152 {}
+interface D154: D153 {}
+interface D155: D154 {}
+interface D156: D155 {}
+interface D157: D156 {}
+interface D158: D157 {}
+interface D159: D158 {}
+interface D160: D159 {}
+interface D161: D160 {}
+interface D162: D161 {}
+interface D163: D162 {}
+interface D164: D163 {}
+interface D165: D164 {}
+interface D166: D165 {}
+interface D167: D166 {}
+interface D168: D167 {}
+interface D169: D168 {}
+interface D170: D169 {}
+interface D171: D170 {}
+interface D172: D171 {}
+interface D173: D172 {}
+interface D174: D173 {}
+interface D175: D174 {}
+interface D176: D175 {}
+interface D177: D176 {}
+interface D178: D177 {}
+interface D179: D178 {}
+interface D180: D179 {}
+interface D181: D180 {}
+interface D182: D181 {}
+interface D183: D182 {}
+interface D184: D183 {}
+interface D185: D184 {}
+interface D186: D185 {}
+interface D187: D186 {}
+interface D188: D187 {}
+interface D189: D188 {}
+interface D190: D189 {}
+interface D191: D190 {}
+interface D192: D191 {}
+interface D193: D192 {}
+interface D194: D193 {}
+interface D195: D194 {}
+interface D196: D195 {}
+interface D197: D196 {}
+interface D198: D197 {}
+interface D199: D198 {}
+interface D200: D199 {}
+interface D201: D200 {}
+interface D202: D201 {}
+interface D203: D202 {}
+interface D204: D203 {}
+interface D205: D204 {}
+interface D206: D205 {}
+interface D207: D206 {}
+interface D208: D207 {}
+interface D209: D208 {}
+interface D210: D209 {}
+interface D211: D210 {}
+interface D212: D211 {}
+interface D213: D212 {}
+interface D214: D213 {}
+interface D215: D214 {}
+interface D216: D215 {}
+interface D217: D216 {}
+interface D218: D217 {}
+interface D219: D218 {}
+interface D220: D219 {}
+interface D221: D220 {}
+interface D222: D221 {}
+interface D223: D222 {}
+interface D224: D223 {}
+interface D225: D224 {}
+interface D226: D225 {}
+interface D227: D226 {}
+interface D228: D227 {}
+interface D229: D228 {}
+interface D230: D229 {}
+interface D231: D230 {}
+interface D232: D231 {}
+interface D233: D232 {}
+interface D234: D233 {}
+interface D235: D234 {}
+interface D236: D235 {}
+interface D237: D236 {}
+interface D238: D237 {}
+interface D239: D238 {}
+interface D240: D239 {}
+interface D241: D240 {}
+interface D242: D241 {}
+interface D243: D242 {}
+interface D244: D243 {}
+interface D245: D244 {}
+interface D246: D245 {}
+interface D247: D246 {}
+interface D248: D247 {}
+interface D249: D248 {}
+interface D250: D249 {}
+interface D251: D250 {}
+interface D252: D251 {}
+interface D253: D252 {}
+interface D254: D253 {}
+interface D255: D254 {}
+interface D256: D255 {}
+interface D257: D256 {}
+fn main() {}
+=== expect codes ===
+E0157 2:11
+=== case a_conformance_should_give_at_most_the_limit_of_interfaces [4] ===
+=== source ===
+struct K: D257 {}
+fn go() {
+    need(K())
+}
+fn need<T: D1>(_y: T) {}
+interface D1 {}
+interface D2: D1 {}
+interface D3: D2 {}
+interface D4: D3 {}
+interface D5: D4 {}
+interface D6: D5 {}
+interface D7: D6 {}
+interface D8: D7 {}
+interface D9: D8 {}
+interface D10: D9 {}
+interface D11: D10 {}
+interface D12: D11 {}
+interface D13: D12 {}
+interface D14: D13 {}
+interface D15: D14 {}
+interface D16: D15 {}
+interface D17: D16 {}
+interface D18: D17 {}
+interface D19: D18 {}
+interface D20: D19 {}
+interface D21: D20 {}
+interface D22: D21 {}
+interface D23: D22 {}
+interface D24: D23 {}
+interface D25: D24 {}
+interface D26: D25 {}
+interface D27: D26 {}
+interface D28: D27 {}
+interface D29: D28 {}
+interface D30: D29 {}
+interface D31: D30 {}
+interface D32: D31 {}
+interface D33: D32 {}
+interface D34: D33 {}
+interface D35: D34 {}
+interface D36: D35 {}
+interface D37: D36 {}
+interface D38: D37 {}
+interface D39: D38 {}
+interface D40: D39 {}
+interface D41: D40 {}
+interface D42: D41 {}
+interface D43: D42 {}
+interface D44: D43 {}
+interface D45: D44 {}
+interface D46: D45 {}
+interface D47: D46 {}
+interface D48: D47 {}
+interface D49: D48 {}
+interface D50: D49 {}
+interface D51: D50 {}
+interface D52: D51 {}
+interface D53: D52 {}
+interface D54: D53 {}
+interface D55: D54 {}
+interface D56: D55 {}
+interface D57: D56 {}
+interface D58: D57 {}
+interface D59: D58 {}
+interface D60: D59 {}
+interface D61: D60 {}
+interface D62: D61 {}
+interface D63: D62 {}
+interface D64: D63 {}
+interface D65: D64 {}
+interface D66: D65 {}
+interface D67: D66 {}
+interface D68: D67 {}
+interface D69: D68 {}
+interface D70: D69 {}
+interface D71: D70 {}
+interface D72: D71 {}
+interface D73: D72 {}
+interface D74: D73 {}
+interface D75: D74 {}
+interface D76: D75 {}
+interface D77: D76 {}
+interface D78: D77 {}
+interface D79: D78 {}
+interface D80: D79 {}
+interface D81: D80 {}
+interface D82: D81 {}
+interface D83: D82 {}
+interface D84: D83 {}
+interface D85: D84 {}
+interface D86: D85 {}
+interface D87: D86 {}
+interface D88: D87 {}
+interface D89: D88 {}
+interface D90: D89 {}
+interface D91: D90 {}
+interface D92: D91 {}
+interface D93: D92 {}
+interface D94: D93 {}
+interface D95: D94 {}
+interface D96: D95 {}
+interface D97: D96 {}
+interface D98: D97 {}
+interface D99: D98 {}
+interface D100: D99 {}
+interface D101: D100 {}
+interface D102: D101 {}
+interface D103: D102 {}
+interface D104: D103 {}
+interface D105: D104 {}
+interface D106: D105 {}
+interface D107: D106 {}
+interface D108: D107 {}
+interface D109: D108 {}
+interface D110: D109 {}
+interface D111: D110 {}
+interface D112: D111 {}
+interface D113: D112 {}
+interface D114: D113 {}
+interface D115: D114 {}
+interface D116: D115 {}
+interface D117: D116 {}
+interface D118: D117 {}
+interface D119: D118 {}
+interface D120: D119 {}
+interface D121: D120 {}
+interface D122: D121 {}
+interface D123: D122 {}
+interface D124: D123 {}
+interface D125: D124 {}
+interface D126: D125 {}
+interface D127: D126 {}
+interface D128: D127 {}
+interface D129: D128 {}
+interface D130: D129 {}
+interface D131: D130 {}
+interface D132: D131 {}
+interface D133: D132 {}
+interface D134: D133 {}
+interface D135: D134 {}
+interface D136: D135 {}
+interface D137: D136 {}
+interface D138: D137 {}
+interface D139: D138 {}
+interface D140: D139 {}
+interface D141: D140 {}
+interface D142: D141 {}
+interface D143: D142 {}
+interface D144: D143 {}
+interface D145: D144 {}
+interface D146: D145 {}
+interface D147: D146 {}
+interface D148: D147 {}
+interface D149: D148 {}
+interface D150: D149 {}
+interface D151: D150 {}
+interface D152: D151 {}
+interface D153: D152 {}
+interface D154: D153 {}
+interface D155: D154 {}
+interface D156: D155 {}
+interface D157: D156 {}
+interface D158: D157 {}
+interface D159: D158 {}
+interface D160: D159 {}
+interface D161: D160 {}
+interface D162: D161 {}
+interface D163: D162 {}
+interface D164: D163 {}
+interface D165: D164 {}
+interface D166: D165 {}
+interface D167: D166 {}
+interface D168: D167 {}
+interface D169: D168 {}
+interface D170: D169 {}
+interface D171: D170 {}
+interface D172: D171 {}
+interface D173: D172 {}
+interface D174: D173 {}
+interface D175: D174 {}
+interface D176: D175 {}
+interface D177: D176 {}
+interface D178: D177 {}
+interface D179: D178 {}
+interface D180: D179 {}
+interface D181: D180 {}
+interface D182: D181 {}
+interface D183: D182 {}
+interface D184: D183 {}
+interface D185: D184 {}
+interface D186: D185 {}
+interface D187: D186 {}
+interface D188: D187 {}
+interface D189: D188 {}
+interface D190: D189 {}
+interface D191: D190 {}
+interface D192: D191 {}
+interface D193: D192 {}
+interface D194: D193 {}
+interface D195: D194 {}
+interface D196: D195 {}
+interface D197: D196 {}
+interface D198: D197 {}
+interface D199: D198 {}
+interface D200: D199 {}
+interface D201: D200 {}
+interface D202: D201 {}
+interface D203: D202 {}
+interface D204: D203 {}
+interface D205: D204 {}
+interface D206: D205 {}
+interface D207: D206 {}
+interface D208: D207 {}
+interface D209: D208 {}
+interface D210: D209 {}
+interface D211: D210 {}
+interface D212: D211 {}
+interface D213: D212 {}
+interface D214: D213 {}
+interface D215: D214 {}
+interface D216: D215 {}
+interface D217: D216 {}
+interface D218: D217 {}
+interface D219: D218 {}
+interface D220: D219 {}
+interface D221: D220 {}
+interface D222: D221 {}
+interface D223: D222 {}
+interface D224: D223 {}
+interface D225: D224 {}
+interface D226: D225 {}
+interface D227: D226 {}
+interface D228: D227 {}
+interface D229: D228 {}
+interface D230: D229 {}
+interface D231: D230 {}
+interface D232: D231 {}
+interface D233: D232 {}
+interface D234: D233 {}
+interface D235: D234 {}
+interface D236: D235 {}
+interface D237: D236 {}
+interface D238: D237 {}
+interface D239: D238 {}
+interface D240: D239 {}
+interface D241: D240 {}
+interface D242: D241 {}
+interface D243: D242 {}
+interface D244: D243 {}
+interface D245: D244 {}
+interface D246: D245 {}
+interface D247: D246 {}
+interface D248: D247 {}
+interface D249: D248 {}
+interface D250: D249 {}
+interface D251: D250 {}
+interface D252: D251 {}
+interface D253: D252 {}
+interface D254: D253 {}
+interface D255: D254 {}
+interface D256: D255 {}
+interface D257: D256 {}
+fn main() {}
+=== expect codes ===
+E0157 1:11
+=== case a_conformance_should_give_at_most_the_limit_of_interfaces [5] ===
+=== source ===
+struct K {}
+extend K: D257 {}
+fn go() {
+    need(K())
+}
+fn need<T: D1>(_y: T) {}
+interface D1 {}
+interface D2: D1 {}
+interface D3: D2 {}
+interface D4: D3 {}
+interface D5: D4 {}
+interface D6: D5 {}
+interface D7: D6 {}
+interface D8: D7 {}
+interface D9: D8 {}
+interface D10: D9 {}
+interface D11: D10 {}
+interface D12: D11 {}
+interface D13: D12 {}
+interface D14: D13 {}
+interface D15: D14 {}
+interface D16: D15 {}
+interface D17: D16 {}
+interface D18: D17 {}
+interface D19: D18 {}
+interface D20: D19 {}
+interface D21: D20 {}
+interface D22: D21 {}
+interface D23: D22 {}
+interface D24: D23 {}
+interface D25: D24 {}
+interface D26: D25 {}
+interface D27: D26 {}
+interface D28: D27 {}
+interface D29: D28 {}
+interface D30: D29 {}
+interface D31: D30 {}
+interface D32: D31 {}
+interface D33: D32 {}
+interface D34: D33 {}
+interface D35: D34 {}
+interface D36: D35 {}
+interface D37: D36 {}
+interface D38: D37 {}
+interface D39: D38 {}
+interface D40: D39 {}
+interface D41: D40 {}
+interface D42: D41 {}
+interface D43: D42 {}
+interface D44: D43 {}
+interface D45: D44 {}
+interface D46: D45 {}
+interface D47: D46 {}
+interface D48: D47 {}
+interface D49: D48 {}
+interface D50: D49 {}
+interface D51: D50 {}
+interface D52: D51 {}
+interface D53: D52 {}
+interface D54: D53 {}
+interface D55: D54 {}
+interface D56: D55 {}
+interface D57: D56 {}
+interface D58: D57 {}
+interface D59: D58 {}
+interface D60: D59 {}
+interface D61: D60 {}
+interface D62: D61 {}
+interface D63: D62 {}
+interface D64: D63 {}
+interface D65: D64 {}
+interface D66: D65 {}
+interface D67: D66 {}
+interface D68: D67 {}
+interface D69: D68 {}
+interface D70: D69 {}
+interface D71: D70 {}
+interface D72: D71 {}
+interface D73: D72 {}
+interface D74: D73 {}
+interface D75: D74 {}
+interface D76: D75 {}
+interface D77: D76 {}
+interface D78: D77 {}
+interface D79: D78 {}
+interface D80: D79 {}
+interface D81: D80 {}
+interface D82: D81 {}
+interface D83: D82 {}
+interface D84: D83 {}
+interface D85: D84 {}
+interface D86: D85 {}
+interface D87: D86 {}
+interface D88: D87 {}
+interface D89: D88 {}
+interface D90: D89 {}
+interface D91: D90 {}
+interface D92: D91 {}
+interface D93: D92 {}
+interface D94: D93 {}
+interface D95: D94 {}
+interface D96: D95 {}
+interface D97: D96 {}
+interface D98: D97 {}
+interface D99: D98 {}
+interface D100: D99 {}
+interface D101: D100 {}
+interface D102: D101 {}
+interface D103: D102 {}
+interface D104: D103 {}
+interface D105: D104 {}
+interface D106: D105 {}
+interface D107: D106 {}
+interface D108: D107 {}
+interface D109: D108 {}
+interface D110: D109 {}
+interface D111: D110 {}
+interface D112: D111 {}
+interface D113: D112 {}
+interface D114: D113 {}
+interface D115: D114 {}
+interface D116: D115 {}
+interface D117: D116 {}
+interface D118: D117 {}
+interface D119: D118 {}
+interface D120: D119 {}
+interface D121: D120 {}
+interface D122: D121 {}
+interface D123: D122 {}
+interface D124: D123 {}
+interface D125: D124 {}
+interface D126: D125 {}
+interface D127: D126 {}
+interface D128: D127 {}
+interface D129: D128 {}
+interface D130: D129 {}
+interface D131: D130 {}
+interface D132: D131 {}
+interface D133: D132 {}
+interface D134: D133 {}
+interface D135: D134 {}
+interface D136: D135 {}
+interface D137: D136 {}
+interface D138: D137 {}
+interface D139: D138 {}
+interface D140: D139 {}
+interface D141: D140 {}
+interface D142: D141 {}
+interface D143: D142 {}
+interface D144: D143 {}
+interface D145: D144 {}
+interface D146: D145 {}
+interface D147: D146 {}
+interface D148: D147 {}
+interface D149: D148 {}
+interface D150: D149 {}
+interface D151: D150 {}
+interface D152: D151 {}
+interface D153: D152 {}
+interface D154: D153 {}
+interface D155: D154 {}
+interface D156: D155 {}
+interface D157: D156 {}
+interface D158: D157 {}
+interface D159: D158 {}
+interface D160: D159 {}
+interface D161: D160 {}
+interface D162: D161 {}
+interface D163: D162 {}
+interface D164: D163 {}
+interface D165: D164 {}
+interface D166: D165 {}
+interface D167: D166 {}
+interface D168: D167 {}
+interface D169: D168 {}
+interface D170: D169 {}
+interface D171: D170 {}
+interface D172: D171 {}
+interface D173: D172 {}
+interface D174: D173 {}
+interface D175: D174 {}
+interface D176: D175 {}
+interface D177: D176 {}
+interface D178: D177 {}
+interface D179: D178 {}
+interface D180: D179 {}
+interface D181: D180 {}
+interface D182: D181 {}
+interface D183: D182 {}
+interface D184: D183 {}
+interface D185: D184 {}
+interface D186: D185 {}
+interface D187: D186 {}
+interface D188: D187 {}
+interface D189: D188 {}
+interface D190: D189 {}
+interface D191: D190 {}
+interface D192: D191 {}
+interface D193: D192 {}
+interface D194: D193 {}
+interface D195: D194 {}
+interface D196: D195 {}
+interface D197: D196 {}
+interface D198: D197 {}
+interface D199: D198 {}
+interface D200: D199 {}
+interface D201: D200 {}
+interface D202: D201 {}
+interface D203: D202 {}
+interface D204: D203 {}
+interface D205: D204 {}
+interface D206: D205 {}
+interface D207: D206 {}
+interface D208: D207 {}
+interface D209: D208 {}
+interface D210: D209 {}
+interface D211: D210 {}
+interface D212: D211 {}
+interface D213: D212 {}
+interface D214: D213 {}
+interface D215: D214 {}
+interface D216: D215 {}
+interface D217: D216 {}
+interface D218: D217 {}
+interface D219: D218 {}
+interface D220: D219 {}
+interface D221: D220 {}
+interface D222: D221 {}
+interface D223: D222 {}
+interface D224: D223 {}
+interface D225: D224 {}
+interface D226: D225 {}
+interface D227: D226 {}
+interface D228: D227 {}
+interface D229: D228 {}
+interface D230: D229 {}
+interface D231: D230 {}
+interface D232: D231 {}
+interface D233: D232 {}
+interface D234: D233 {}
+interface D235: D234 {}
+interface D236: D235 {}
+interface D237: D236 {}
+interface D238: D237 {}
+interface D239: D238 {}
+interface D240: D239 {}
+interface D241: D240 {}
+interface D242: D241 {}
+interface D243: D242 {}
+interface D244: D243 {}
+interface D245: D244 {}
+interface D246: D245 {}
+interface D247: D246 {}
+interface D248: D247 {}
+interface D249: D248 {}
+interface D250: D249 {}
+interface D251: D250 {}
+interface D252: D251 {}
+interface D253: D252 {}
+interface D254: D253 {}
+interface D255: D254 {}
+interface D256: D255 {}
+interface D257: D256 {}
+fn main() {}
+=== expect codes ===
+E0157 2:11
+=== case a_call_with_written_type_arguments_should_wait_only_for_several_methods [0] ===
+=== source ===
+fn f(c: C, o: C?, s: [i64], t: [i64]?) {
+    take(c.make<i64>(1), s)
+    take(o?.make<i64>(1), t)
+}
+interface One {
+    fn make<U>(self, x: U) -> U
+}
+interface Many {
+    fn make<V>(self, x: V) -> [V]
+}
+struct C {
+    x: i64
+}
+extend C: One {
+    fn make<U>(self, x: U) -> U { x }
+}
+extend C: Many {
+    fn make<V>(self, x: V) -> [V] { [x] }
+}
+struct D {
+    x: i64
+    fn make<U>(self, x: U) -> U { x }
+}
+fn take<T>(a: T, b: T) {}
+fn main() {}
+=== expect clean ===
+=== case a_call_with_written_type_arguments_should_wait_only_for_several_methods [1] ===
+=== source ===
+fn f(d: D) {
+    take(d.make<i64>(1), 2)
+}
+interface One {
+    fn make<U>(self, x: U) -> U
+}
+interface Many {
+    fn make<V>(self, x: V) -> [V]
+}
+struct C {
+    x: i64
+}
+extend C: One {
+    fn make<U>(self, x: U) -> U { x }
+}
+extend C: Many {
+    fn make<V>(self, x: V) -> [V] { [x] }
+}
+struct D {
+    x: i64
+    fn make<U>(self, x: U) -> U { x }
+}
+fn take<T>(a: T, b: T) {}
+fn main() {}
+=== expect clean ===
+=== case a_call_with_written_type_arguments_should_wait_only_for_several_methods [2] ===
+=== source ===
+interface Tag {
+    fn tag<U>(self) -> [U]
+}
+interface Tag2 {
+    fn tag<V>(self) -> V
+}
+fn id<T>(a: T) -> T {
+    a
+}
+fn f(e: E, c: C1) {
+    let n = id(e.tag<i64>())
+    let m = id(c.tag<i64>())
+}
+fn g<T: Tag>(x: T) {
+    let k = id(x.tag<i64>())
+}
+struct E {
+    x: i64
+    fn tag<U>(self) -> [U] { [] }
+}
+extend E: Tag {
+    fn tag<U>(self) -> [U] { [] }
+}
+extend E: Tag2 {
+    fn tag<V>(self) -> V { panic("x") }
+}
+struct C1 {
+    x: i64
+}
+extend C1: Tag {
+    fn tag<U>(self) -> [U] { [] }
+}
+fn main() {}
+=== expect clean ===
+=== case a_call_with_written_type_arguments_should_wait_only_for_several_methods [3] ===
+prelude: std
+=== source ===
+fn f() {
+    take(5.max<i64>(2), 3)
+}
+interface One {
+    fn make<U>(self, x: U) -> U
+}
+interface Many {
+    fn make<V>(self, x: V) -> [V]
+}
+struct C {
+    x: i64
+}
+extend C: One {
+    fn make<U>(self, x: U) -> U { x }
+}
+extend C: Many {
+    fn make<V>(self, x: V) -> [V] { [x] }
+}
+struct D {
+    x: i64
+    fn make<U>(self, x: U) -> U { x }
+}
+fn take<T>(a: T, b: T) {}
+fn main() {}
+=== expect codes ===
+E0137 2:15
+=== case a_methods_own_bound_should_stay_at_its_own_parameter [0] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+struct Tray<T> {
+    item: T
+    fn fit<U: Shape>(self, x: U) -> f64 {
+        self.item.area()
+    }
+}
+enum Case<T> {
+    Holds(T)
+    fn fit<U: Shape>(self, x: U) -> f64 {
+        x.area()
+    }
+}
+fn main() {
+    let c = Circle(r: 1.0)
+    let t = Tray(item: 1)
+    print(t.fit(c))
+    print(t.item)
+    print(Case.Holds(1).fit(c))
+}
+=== expect codes ===
+E0063 13:19
+=== case a_methods_own_bound_should_stay_at_its_own_parameter [1] ===
+=== source ===
+enum Case<T> {
+    Holds(T)
+    fn peek<U: Shape>(self, x: U) -> f64 {
+        match self {
+            Case.Holds(v) => v.area()
+        }
+    }
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+interface Make {
+    fn make<U>(self) -> [U]
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Named {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle: Same {
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+extend Circle: Ord2 {
+    fn less(self, other: Circle) -> bool { self.r < other.r }
+}
+extend Circle: Keep {
+    fn keep<V>(self, x: V) -> V { x }
+}
+extend Circle: Make {
+    fn make<V>(self) -> [V] { [] }
+}
+struct Node {
+    id: i64
+}
+struct Sorted<T: Same> {
+    items: [T]
+    fn me(self) -> Sorted<T> { self }
+}
+enum Pick<T: Same> {
+    One(T)
+}
+fn main() {}
+=== expect codes ===
+E0063 5:32
+=== case a_methods_own_bound_should_stay_at_its_own_parameter [2] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+struct Tray<T> {
+    item: T
+    fn fit<U: Shape>(self, x: U) -> f64 {
+        x.area()
+    }
+}
+enum Case<T> {
+    Holds(T)
+    fn fit<U: Shape>(self, x: U) -> f64 {
+        x.area()
+    }
+}
+fn main() {
+    let c = Circle(r: 1.0)
+    let t = Tray(item: 1)
+    print(t.fit(c))
+    print(t.item)
+    print(Case.Holds(1).fit(c))
+}
+=== expect clean ===
+=== case an_applied_type_in_a_bound_should_see_the_other_bounds_of_its_declaration [0] ===
+=== source ===
+fn f<T: I, U: J<C<T>>>(x: U) {}
+interface I {}
+interface J<X> {}
+struct C<T: I> {
+    v: T
+}
+fn main() {}
+=== expect clean ===
+=== case an_applied_type_in_a_bound_should_see_the_other_bounds_of_its_declaration [1] ===
+=== source ===
+struct K<T: I, U: J<C<T>>> {
+    a: T
+    b: U
+}
+interface I {}
+interface J<X> {}
+struct C<T: I> {
+    v: T
+}
+fn main() {}
+=== expect clean ===
+=== case an_applied_type_in_a_bound_should_see_the_other_bounds_of_its_declaration [2] ===
+=== source ===
+enum En<T: I, U: J<C<T>>> {
+    A(T, U)
+}
+interface I {}
+interface J<X> {}
+struct C<T: I> {
+    v: T
+}
+fn main() {}
+=== expect clean ===
+=== case an_applied_type_in_a_bound_should_see_the_other_bounds_of_its_declaration [3] ===
+=== source ===
+interface W<T: I, U: J<C<T>>> {}
+interface I {}
+interface J<X> {}
+struct C<T: I> {
+    v: T
+}
+fn main() {}
+=== expect clean ===

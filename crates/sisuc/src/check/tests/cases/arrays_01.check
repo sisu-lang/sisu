@@ -1,0 +1,1656 @@
+=== case element_join [0] ===
+=== source ===
+fn main() { let xs = [None, 1] }
+=== expect tir ===
+"(array None (wrap 1))"
+=== case element_join [1] ===
+=== source ===
+fn main() { let g = [[], [1]] }
+=== expect tir ===
+"(array (array) (array 1))"
+=== case element_join [2] ===
+=== source ===
+fn f(b: u8) { let a = [b, 1] }
+fn main() {}
+=== expect tir ===
+"(array b#0 1u8)"
+=== case element_join [3] ===
+=== source ===
+fn f(m: i64?, n: i64) {
+    let a = [m, n]
+    let b = [n, m]
+}
+fn main() {}
+=== expect tir ===
+"(array m#0 (wrap n#1))"
+"(array (wrap n#1) m#0)"
+=== case expected_type_flows_into_elements [0] ===
+=== source ===
+struct Node {
+    v: i64
+}
+fn f(n: Node) { let a: [Node?] = [n, n] }
+fn main() {}
+=== expect tir ===
+"(array (wrap n#0) (wrap n#0))"
+=== case expected_type_flows_into_elements [1] ===
+=== source ===
+fn main() { let bytes: [u8?] = [1, None] }
+=== expect tir ===
+"(array (wrap 1u8) None)"
+=== case fill_allows_none_and_arrays_of_classes [0] ===
+=== source ===
+struct Node {
+    v: i64
+}
+fn f() { let xs: [Node?] = [None; 3] }
+fn main() {}
+=== expect clean ===
+=== case fill_allows_none_and_arrays_of_classes [1] ===
+=== source ===
+struct Node {
+    v: i64
+}
+fn f(n: Node) { let a = [[n]; 3] }
+fn main() {}
+=== expect clean ===
+=== case empty_array_typed_by_sibling_branch [0] ===
+=== source ===
+fn f(c: bool, ys: [i64]) {
+    let a = if c { [] } else { ys }
+    let b = if c { ys } else { [] }
+}
+fn main() {}
+=== expect tir ===
+"(let a#2 (if c#0 (block (array)) (block ys#1)))"
+"(let b#3 (if c#0 (block ys#1) (block (array))))"
+=== case empty_array_typed_by_sibling_branch [1] ===
+=== source ===
+fn f(c: bool, xs: [i64]) -> [i64] { if c { xs } else { [] } }
+fn main() {}
+=== expect tir ===
+"(block (array))"
+=== case index_and_len [0] ===
+=== source ===
+fn f(xs: [[i64]], i: i64) -> i64 { xs[i][0] }
+fn main() {}
+=== expect tir ===
+"(index (index xs#0 i#1) 0)"
+=== case index_and_len [1] ===
+=== source ===
+fn f(m: [i64]?) -> i64? { m?.len() }
+fn main() {}
+=== expect tir ===
+"(len #1)"
+=== case equality_wraps_the_plain_side ===
+=== source ===
+fn f(a: [i64], b: [i64]?) -> bool { a == b }
+fn main() {}
+=== expect tir ===
+"(== (wrap a#0) b#1)"
+=== case operands_spill_before_an_exit [0] ===
+=== source ===
+fn make() -> [i64] { [1] }
+fn f(c: bool) -> i64 { make()[if c { return 0 } else { 1 }] }
+fn main() {}
+=== expect tir ===
+"(block (let #1 (call make)) (let #2 (if c#0 (block (return 0)) (block 1))) (index #1 #2))"
+=== case operands_spill_before_an_exit [1] ===
+=== source ===
+fn f(c: bool) -> i64 {
+    let g = [[1], if c { return 0 } else { [2] }]
+    0
+}
+fn main() {}
+=== expect tir ===
+"(block (let #1 (array 1)) (let #2 (if c#0 (block (return 0)) (block (array 2)))) (array #1 #2))"
+=== case operands_spill_before_an_exit [2] ===
+=== source ===
+fn f(c: bool) -> i64 {
+    let g = [[1]; if c { return 0 } else { 3 }]
+    0
+}
+fn main() {}
+=== expect tir ===
+"(block (let #1 (array 1)) (let #2 (if c#0 (block (return 0)) (block 3))) (array-fill #1 #2))"
+=== case a_literal_in_a_failed_context_should_still_join_its_elements [0] ===
+=== source ===
+fn main() {
+    let xs: Bad = [[None; 1]]
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>(n: i64) -> [T] { [] }
+=== expect codes ===
+E0030 2:13
+=== case a_literal_in_a_failed_context_should_still_join_its_elements [1] ===
+=== source ===
+fn main() {
+    let xs: Bad = [[None; 1]; 2]
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>(n: i64) -> [T] { [] }
+=== expect codes ===
+E0030 2:13
+=== case a_literal_in_a_failed_context_should_still_join_its_elements [2] ===
+=== source ===
+fn main() {
+    let xs: Bad = [[[]]]
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>(n: i64) -> [T] { [] }
+=== expect codes ===
+E0030 2:13
+=== case a_literal_in_a_failed_context_should_still_join_its_elements [3] ===
+=== source ===
+fn main() {
+    let xs: Bad = [loop { break [] }]
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>(n: i64) -> [T] { [] }
+=== expect codes ===
+E0030 2:13
+=== case a_literal_in_a_failed_context_should_still_join_its_elements [4] ===
+=== source ===
+fn main() {
+    let xs: Bad = [[loop { break [] }]]
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>(n: i64) -> [T] { [] }
+=== expect codes ===
+E0030 2:13
+=== case a_literal_in_a_failed_context_should_still_join_its_elements [5] ===
+=== source ===
+fn main() {
+    let xs: Bad = [make(1)]
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>(n: i64) -> [T] { [] }
+=== expect codes ===
+E0030 2:13
+=== case a_literal_in_a_failed_context_should_still_join_its_elements [6] ===
+=== source ===
+fn main() {
+    let xs: Bad = [[make(1)]]
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>(n: i64) -> [T] { [] }
+=== expect codes ===
+E0030 2:13
+=== case a_literal_in_a_failed_context_should_still_join_its_elements [7] ===
+=== source ===
+fn main() {
+    let xs: Bad = [id([])]
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>(n: i64) -> [T] { [] }
+=== expect codes ===
+E0030 2:13
+=== case a_literal_in_a_failed_context_should_still_join_its_elements [8] ===
+=== source ===
+fn main() {
+    let xs: Bad = [if true { loop { break [] } } else { [1] }]
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>(n: i64) -> [T] { [] }
+=== expect codes ===
+E0030 2:13
+=== case a_literal_in_a_failed_context_should_still_join_its_elements [9] ===
+=== source ===
+fn main() {
+    let xs: Bad = [{ [] }]
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>(n: i64) -> [T] { [] }
+=== expect codes ===
+E0030 2:13
+=== case a_literal_in_a_failed_context_should_still_join_its_elements [10] ===
+=== source ===
+fn main() {
+    let xs: Bad = [match true { _ => None }]
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>(n: i64) -> [T] { [] }
+=== expect codes ===
+E0030 2:13
+=== case a_literal_in_a_failed_context_should_still_join_its_elements [11] ===
+=== source ===
+fn main() {
+    let xs: Bad = [if true { [] } else { (if false { id([]) } else { [] }) }]
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>(n: i64) -> [T] { [] }
+=== expect codes ===
+E0030 2:13
+=== case a_literal_in_a_failed_context_should_still_join_its_elements [12] ===
+=== source ===
+fn main() {
+    let xs: Bad = [{
+        let q = []
+        1
+    }]
+}
+=== expect codes ===
+E0030 2:13
+E0050 3:17
+=== case a_literal_in_a_failed_context_should_still_join_its_elements [13] ===
+=== source ===
+fn main() {
+    let xs: Bad = [nope, [None; 1]]
+}
+=== expect codes ===
+E0030 2:13
+E0033 2:20
+=== case a_literal_in_a_failed_context_should_still_join_its_elements [14] ===
+=== source ===
+fn main() {
+    let xs: Bad = ["a", true]
+}
+=== expect codes ===
+E0030 2:13
+E0032 2:19
+=== case a_literal_in_a_failed_context_should_still_join_its_elements [15] ===
+=== source ===
+fn main() {
+    let xs: Bad = [{
+        let y: Bad = loop {
+            if true { break 1 }
+            break true
+        }
+        1
+    }]
+}
+=== expect codes ===
+E0030 2:13
+E0030 3:16
+E0032 3:22
+=== case a_part_that_fails_on_its_own_in_a_quiet_element_should_add_no_report [0] ===
+=== source ===
+fn main() {
+    let xs: Bad = [nope + loop {
+        if true { break 1 }
+        break true
+    }]
+}
+=== expect codes ===
+E0030 2:13
+E0033 2:20
+E0032 2:27
+=== case a_part_that_fails_on_its_own_in_a_quiet_element_should_add_no_report [1] ===
+=== source ===
+fn main() {
+    let xs: Bad = [nope ?? loop {
+        if true { break 1 }
+        break true
+    }]
+}
+=== expect codes ===
+E0030 2:13
+E0033 2:20
+E0032 2:28
+=== case a_part_that_fails_on_its_own_in_a_quiet_element_should_add_no_report [2] ===
+=== source ===
+fn main() {
+    let xs: Bad = [nope(loop {
+        if true { break 1 }
+        break true
+    })]
+}
+=== expect codes ===
+E0030 2:13
+E0052 2:20
+E0032 2:25
+=== case a_part_that_fails_on_its_own_in_a_quiet_element_should_add_no_report [3] ===
+=== source ===
+fn main() {
+    let xs: Bad = [if true { nope } else { loop {
+        if true { break 1 }
+        break true
+    } }]
+}
+=== expect codes ===
+E0030 2:13
+E0033 2:30
+=== case a_part_that_fails_on_its_own_in_a_quiet_element_should_add_no_report [4] ===
+=== source ===
+fn f(b: u8) {
+    let xs: Bad = [nope + loop {
+        if true { break 1 }
+        break b
+    }]
+}
+fn main() {}
+=== expect codes ===
+E0030 2:13
+E0033 2:20
+=== case a_part_that_fails_on_its_own_in_a_quiet_element_should_add_no_report [5] ===
+=== source ===
+fn main() {
+    let xs: Bad = [loop {
+        if true { break 1 }
+        break true
+    }.x]
+}
+=== expect codes ===
+E0030 2:13
+E0032 2:20
+=== case branches_that_do_not_join_in_a_quiet_element_should_still_be_reported [0] ===
+=== source ===
+fn main() {
+    let xs: Bad = [if true { [] } else { 1 }]
+}
+=== expect codes ===
+E0030 2:13
+E0032 2:19
+=== case branches_that_do_not_join_in_a_quiet_element_should_still_be_reported [1] ===
+=== source ===
+fn main() {
+    let xs: Bad = [if true { 1 } else { [] }]
+}
+=== expect codes ===
+E0030 2:13
+E0032 2:19
+=== case branches_that_do_not_join_in_a_quiet_element_should_still_be_reported [2] ===
+=== source ===
+fn main() {
+    let xs: Bad = [match true {
+        true => []
+        false => 1
+    }]
+}
+=== expect codes ===
+E0030 2:13
+E0032 2:19
+=== case empty_array_cannot_be_inferred ===
+=== source ===
+fn main() { let xs = [] }
+=== expect diagnostic ===
+E0050 1:22 "[]"
+=== case only_the_first_none_cannot_be_inferred ===
+=== source ===
+fn main() { let x = [None, None] }
+=== expect codes ===
+E0050 1:22
+=== case empty_array_where_no_array_is_expected ===
+=== source ===
+fn main() { let x: i64 = [] }
+=== expect codes ===
+E0032 1:26
+=== case elements_that_do_not_join_should_report_once_at_the_array [0] ===
+=== source ===
+fn main() { let a = [1, true] }
+=== expect codes ===
+E0032 1:21
+=== case elements_that_do_not_join_should_report_once_at_the_array [1] ===
+=== source ===
+fn main() { print([1] == [true]) }
+=== expect codes ===
+E0047 1:19
+=== case array_of_t_is_not_array_of_optional_t ===
+=== source ===
+struct Node {
+    v: i64
+}
+fn f(a: [Node]) { let b: [Node?] = a }
+fn main() {}
+=== expect codes ===
+E0032 4:36
+=== case fill_length_is_i64 ===
+=== source ===
+fn main() { let a = [0; true] }
+=== expect codes ===
+E0032 1:25
+=== case index_is_i64 ===
+=== source ===
+fn f(b: u8, xs: [i64]) { print(xs[b]) }
+fn main() {}
+=== expect codes ===
+E0032 1:35
+=== case index_a_non_array [0] ===
+=== source ===
+fn f(n: i64) { print(n[0]) }
+fn main() {}
+=== expect diagnostic ===
+E0068 1:22 "n"
+=== case index_a_non_array [1] ===
+=== source ===
+struct Node {
+    v: i64
+}
+fn f(m: Node?) { print(m[0]) }
+fn main() {}
+=== expect codes ===
+E0068 4:24
+=== case unknown_members_should_be_reported [0] ===
+=== source ===
+fn f(xs: [i64]) { xs.clear(1) }
+fn main() {}
+=== expect codes ===
+E0063 1:22
+=== case unknown_members_should_be_reported [1] ===
+=== source ===
+fn f(xs: [i64]) { print(xs.foo) }
+fn main() {}
+=== expect codes ===
+E0063 1:28
+=== case len_takes_no_arguments ===
+=== source ===
+fn f(xs: [i64]) { print(xs.len(1)) }
+fn main() {}
+=== expect codes ===
+E0053 1:25
+=== case sum_and_contains_should_check_to_a_call_and_a_node [0] ===
+prelude: std
+=== source ===
+fn f(xs: [i64]) -> i64 { xs.sum() }
+fn main() {}
+=== expect tir ===
+"(call [i64].sum xs#0)"
+=== case sum_and_contains_should_check_to_a_call_and_a_node [1] ===
+prelude: std
+=== source ===
+fn f(xs: [u8?]) -> bool { xs.contains(5) }
+fn main() {}
+=== expect tir ===
+"(call [T].contains<u8?> xs#0 (wrap 5u8))"
+=== case sum_and_contains_should_check_to_a_call_and_a_node [2] ===
+prelude: std
+=== source ===
+fn f(m: [i64]?) -> bool? { m?.contains(1) }
+fn main() {}
+=== expect tir ===
+"(call [T].contains<i64> #1 1)"
+=== case contains_should_spill_its_base_for_an_exit_in_its_value ===
+prelude: std
+=== source ===
+fn f(xs: [[i64]], c: bool) -> bool { xs.contains(if c { return false } else { [1] }) }
+fn main() {}
+=== expect tir ===
+"(block (let #2 xs#0) (let #3 (if c#1 (block (return false)) (block (array 1)))) (call [T].contains<[i64]> #2 #3))"
+=== case sum_of_an_array_that_is_not_numbers_should_need_numbers ===
+prelude: std
+=== source ===
+fn f(xs: [bool]) { print(xs.sum()) }
+fn main() {}
+=== expect codes ===
+E0069 1:29
+=== case contains_should_report_an_argument_that_is_not_an_element ===
+prelude: std
+=== source ===
+fn f(xs: [i64]) { print(xs.contains(true)) }
+fn main() {}
+=== expect codes ===
+E0032 1:37
+=== case contains_should_keep_its_type_when_its_argument_fails [0] ===
+prelude: std
+=== source ===
+fn f(xs: [i64]) {
+    let b = xs.contains(true)
+    print(b + 1)
+}
+fn main() {}
+=== expect codes ===
+E0032 2:25
+E0032 3:11
+=== case contains_should_keep_its_type_when_its_argument_fails [1] ===
+prelude: std
+=== source ===
+fn f(xs: [i64]) {
+    let b = xs.contains(v: 1)
+    print(b + 1)
+}
+fn main() {}
+=== expect codes ===
+E0055 2:25
+E0032 3:11
+=== case contains_should_be_untyped_when_its_receiver_fails ===
+prelude: std
+=== source ===
+fn f(g: [[i64]]) {
+    let b = g[nope].contains(1)
+    print(b + 1)
+}
+fn main() {}
+=== expect codes ===
+E0033 2:15
+=== case a_wrong_count_of_method_arguments_should_be_the_general_count_error [0] ===
+prelude: std
+=== source ===
+fn f(xs: [i64]) { print(xs.sum(1)) }
+fn main() {}
+=== expect codes ===
+E0053 1:25
+=== case a_wrong_count_of_method_arguments_should_be_the_general_count_error [1] ===
+prelude: std
+=== source ===
+fn f(xs: [i64]) { print(xs.contains()) }
+fn main() {}
+=== expect codes ===
+E0053 1:25
+=== case a_wrong_count_of_method_arguments_should_be_the_general_count_error [2] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(xs: [Node]) { print(xs.contains()) }
+fn main() {}
+=== expect codes ===
+E0053 2:26
+=== case a_misread_comparison_should_explain_a_wrong_method_argument_count [0] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(a: i64, b: i64, xs: [i64]) { print(xs.contains(a < b, a > (b), 1)) }
+fn main() {}
+=== expect codes ===
+E0137 2:53
+=== case a_misread_comparison_should_explain_a_wrong_method_argument_count [1] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(a: i64, b: i64, xs: [Node]) { print(xs.contains(a < b, a > (b), 1)) }
+fn main() {}
+=== expect codes ===
+E0137 2:54
+=== case print_should_accept_an_array_and_warn_on_an_optional_one [0] ===
+=== source ===
+fn f(xs: [i64]) { print(xs) }
+fn main() {}
+=== expect clean ===
+=== case print_should_accept_an_array_and_warn_on_an_optional_one [1] ===
+=== source ===
+fn f(m: [i64]?) { print(m) }
+fn main() {}
+=== expect diagnostic ===
+W0015 1:25 "m"
+=== case unknown_element_type ===
+=== source ===
+fn f(xs: [Nope]) {}
+fn main() {}
+=== expect codes ===
+E0030 1:11
+=== case unknown_expected_type_is_reported_once [0] ===
+=== source ===
+fn main() { let a: Nope = [] }
+=== expect codes ===
+E0030 1:20
+=== case unknown_expected_type_is_reported_once [1] ===
+=== source ===
+fn main() { let a: Nope = [None] }
+=== expect codes ===
+E0030 1:20
+=== case unknown_expected_type_is_reported_once [2] ===
+=== source ===
+fn main() { let a: Nope = [None; 2] }
+=== expect codes ===
+E0030 1:20
+=== case unknown_name_poisons [0] ===
+=== source ===
+fn main() {
+    let x = nope[0]
+    print(x + true)
+}
+=== expect codes ===
+E0033 2:13
+=== case unknown_name_poisons [1] ===
+=== source ===
+fn main() {
+    let x = [nope, 1]
+    print(x + true)
+}
+=== expect codes ===
+E0033 2:14
+=== case unknown_name_poisons [2] ===
+=== source ===
+fn main() {
+    let x = [nope, None]
+    print(x + true)
+}
+=== expect codes ===
+E0033 2:14
+=== case unknown_name_poisons [3] ===
+=== source ===
+fn main() {
+    let x = [nope; 3]
+    print(x + true)
+}
+=== expect codes ===
+E0033 2:14
+=== case a_failed_value_of_an_unannotated_let_should_give_no_second_error [0] ===
+=== source ===
+fn main() {
+    let x = [1, []]
+    print(x + true)
+}
+=== expect codes ===
+E0032 2:13
+=== case a_failed_value_of_an_unannotated_let_should_give_no_second_error [1] ===
+=== source ===
+fn f(xs: [i64], b: u8) {
+    let x = xs[b]
+    print(x + true)
+}
+fn main() {}
+=== expect codes ===
+E0032 2:16
+=== case sum_as_function_on_u8_is_not ===
+=== source ===
+fn f(bs: [u8]) -> i64 { sum(bs) }
+fn main() {}
+=== expect codes ===
+E0052 1:25
+=== case no_argument_is_not_the_idiom ===
+=== source ===
+fn main() { len() }
+=== expect codes ===
+E0052 1:13
+=== case non_array_argument_is_not_found ===
+=== source ===
+fn f(n: i64) -> i64 { len(n) }
+fn main() {}
+=== expect codes ===
+E0052 1:23
+=== case poisoned_argument_is_not_found ===
+=== source ===
+fn main() {
+    print(len(nope))
+}
+=== expect codes ===
+E0052 2:11
+E0033 2:15
+=== case declared_len_is_called ===
+=== source ===
+fn len(xs: [i64]) -> i64 { 0 }
+fn f(xs: [i64]) -> i64 { len(xs) }
+fn main() {}
+=== expect clean ===
+=== case labeled_argument_is_not_the_idiom ===
+=== source ===
+fn f(a: [i64]) -> i64 { len(xs: a) }
+fn main() {}
+=== expect codes ===
+E0052 1:25
+=== case each_argument_of_the_idiom_should_be_checked_once [0] ===
+prelude: std
+=== source ===
+fn f(g: [[i64]]) -> i64 { len(g[nope], bad) }
+fn main() {}
+=== expect codes ===
+E0052 1:27
+E0033 1:33
+E0033 1:40
+=== case each_argument_of_the_idiom_should_be_checked_once [1] ===
+prelude: std
+=== source ===
+fn f(xs: [i64]) -> bool { contains(xs, missing, other) }
+fn main() {}
+=== expect codes ===
+E0070 1:27
+E0033 1:40
+E0033 1:49
+=== case each_argument_of_the_idiom_should_be_checked_once [2] ===
+prelude: std
+=== source ===
+fn f(n: i64) -> i64 { len(n, missing) }
+fn main() {}
+=== expect codes ===
+E0052 1:23
+E0033 1:30
+=== case each_argument_of_the_idiom_should_be_checked_once [3] ===
+prelude: std
+=== source ===
+fn f() -> i64 { len(nope, missing) }
+fn main() {}
+=== expect codes ===
+E0052 1:17
+E0033 1:21
+E0033 1:27
+=== case each_argument_of_the_idiom_should_be_checked_once [4] ===
+prelude: std
+=== source ===
+fn f(xs: [i64]) -> bool { contains(xs, v: missing) }
+fn main() {}
+=== expect codes ===
+E0052 1:27
+E0033 1:43
+=== case each_argument_of_the_idiom_should_be_checked_once [5] ===
+prelude: std
+=== source ===
+struct len {
+    xs: [i64]
+}
+fn f(xs: [i64]) {
+    len(xs)
+}
+fn main() {}
+=== expect codes ===
+E0065 5:9
+=== case push_should_check_its_argument_against_the_element_type ===
+=== source ===
+fn main() {
+    let mut xs = [1]
+    xs.push("a")
+}
+=== expect codes ===
+E0032 3:13
+=== case push_should_take_exactly_one_argument [0: no argument] ===
+=== source ===
+fn main() {
+    let mut xs = [1]
+    xs.push()
+}
+=== expect codes ===
+E0053 3:5
+=== case push_should_take_exactly_one_argument [1: two arguments] ===
+=== source ===
+fn main() {
+    let mut xs = [1]
+    xs.push(1, 2)
+}
+=== expect codes ===
+E0053 3:5
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [0: let _a = [dbg(None), 1]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [dbg(None), 1]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [1: let _a = [1, dbg(None)]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [1, dbg(None)]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [2: let _a = [{ None }, 1]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [{ None }, 1]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [3: let _a = [id([]), [1.0]]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [id([]), [1.0]]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [4: let _a = [[1], id([])]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [[1], id([])]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [5: let _a = [[[], []], [[1]]]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [[[], []], [[1]]]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [6: let _a = [{ 1 }, x]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [{ 1 }, x]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [7: let _a = [id(1), x]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [id(1), x]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [8: let _a = [{ 1 }, x, 2]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [{ 1 }, x, 2]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [9: let _a = [x, { 1 }, 2]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [x, { 1 }, 2]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [10: let _a = [x, 2, { 1 }]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [x, 2, { 1 }]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [11: let _a = [x, if c { 1 } else { None }]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [x, if c { 1 } else { None }]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [12: let _a = [id(None), 1]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [id(None), 1]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [13: let _a = [1, none()]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [1, none()]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [14: let _a = [none(), x]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [none(), x]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [15: let _a = [x, id(None)]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [x, id(None)]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [16: let _a = [x, none()]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [x, none()]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [17: let _a = [x, dbg(id(None))]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [x, dbg(id(None))]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [18: let _a = [x, pick(None, None)]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [x, pick(None, None)]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [19: let _a = [id(if c { 1 } else { None })]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [id(if c { 1 } else { None })]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [20: let _a = [1, id(if c { 1 } else { None })]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [1, id(if c { 1 } else { None })]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [21: let _a = [x, if c { 1 } else { 2 }]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [x, if c { 1 } else { 2 }]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [22: let _a = [x, match c { true => 1 false => None }]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [x, match c {
+        true => 1
+        false => None
+    }]
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [23: g([[None], [Some("s")]])] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    g([[None], [Some("s")]])
+}
+=== expect clean ===
+=== case siblings_should_take_the_type_of_the_others_in_an_array_literal [24: let _a = [[x, { 1 }], x2]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [[x, { 1 }], x2]
+}
+=== expect clean ===
+=== case a_waiting_sibling_that_is_no_optional_should_be_reported_for_its_type [0: let _a = [[], 1]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [[], 1]
+}
+=== expect codes ===
+E0032 12:14
+=== case a_waiting_sibling_that_is_no_optional_should_be_reported_for_its_type [1: f([[], 1])] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    f([[], 1])
+}
+=== expect codes ===
+E0032 12:5
+=== case a_waiting_sibling_that_is_no_optional_should_be_reported_for_its_type [2: let _a = [1, []]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [1, []]
+}
+=== expect codes ===
+E0032 12:14
+=== case a_sibling_with_nothing_to_wait_for_should_be_reported_once [0: let _a = [None]] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [None]
+}
+=== expect codes ===
+E0050 12:15
+=== case a_sibling_with_nothing_to_wait_for_should_be_reported_once [1: let _a = [[], []]] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [[], []]
+}
+=== expect codes ===
+E0050 12:15
+=== case a_literal_at_a_place_that_is_not_returned_should_not_type_the_call [0: let _a = [[x], k2(1, [])]] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [[x], k2(1, [])]
+}
+=== expect clean ===
+=== case a_dbg_with_two_arguments_in_an_array_should_report_the_count_once ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    g([[dbg(1, 2)]])
+}
+=== expect codes ===
+E0059 12:9
+=== case a_literal_array_should_take_its_type_beside_a_sibling [0: let _a = [[1], [2]]] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [[1], [2]]
+}
+=== expect clean ===
+=== case a_literal_array_should_take_its_type_beside_a_sibling [1: let _a: [i64?] = [Option<i64>.None, 1]] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a: [i64?] = [Option<i64>.None, 1]
+}
+=== expect clean ===
+=== case a_literal_array_should_take_its_type_beside_a_sibling [2: let _a = if c { [1] } else { [] }] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = if c { [1] } else { [] }
+}
+=== expect clean ===
+=== case a_literal_array_should_take_its_type_beside_a_sibling [3: let _a = [[1], x2]] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [[1], x2]
+}
+=== expect clean ===
+=== case a_literal_array_should_take_its_type_beside_a_sibling [4: let _a = [x2, [1]]] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [x2, [1]]
+}
+=== expect clean ===
+=== case work_done_to_rank_a_sibling_should_report_its_mistakes_once [0: let _a = [{ let z = undefined_name; 1 }, x]] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [{ let z = undefined_name; 1 }, x]
+}
+=== expect codes ===
+E0033 12:25
+=== case work_done_to_rank_a_sibling_should_report_its_mistakes_once [1: let _a = [x, { let z = undefined_name; 1 }]] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [x, { let z = undefined_name; 1 }]
+}
+=== expect codes ===
+E0033 12:28
+=== case work_done_to_rank_a_sibling_should_report_its_mistakes_once [2: let _a = if c { let z = undefined_name; 1 } else { x }] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = if c { let z = undefined_name; 1 } else { x }
+}
+=== expect codes ===
+E0033 12:29
+=== case work_done_to_rank_a_sibling_should_report_its_mistakes_once [3: let _a = if c { x } else { let z = undefined_name; 1 }] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = if c { x } else { let z = undefined_name; 1 }
+}
+=== expect codes ===
+E0033 12:40
+=== case work_done_to_rank_a_sibling_should_report_its_mistakes_once [4: let _a = { let z = undefined_name; 1 } + x] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = { let z = undefined_name; 1 } + x
+}
+=== expect codes ===
+E0033 12:24
+=== case work_done_to_rank_a_sibling_should_report_its_mistakes_once [5: let _a = ({ let z = undefined_name; 1 }) == x] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = ({ let z = undefined_name; 1 }) == x
+}
+=== expect codes ===
+E0033 12:25
+=== case work_done_to_rank_a_sibling_should_report_its_mistakes_once [6: let _a = x < { let z = undefined_name; 1 }] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = x < { let z = undefined_name; 1 }
+}
+=== expect codes ===
+E0033 12:28
+=== case work_done_to_rank_a_sibling_should_report_its_mistakes_once [7: let _a = [undefined_name.len(), 2]] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [undefined_name.len(), 2]
+}
+=== expect codes ===
+E0033 12:15
+=== case work_done_to_rank_a_sibling_should_report_its_mistakes_once [8: let _a = undefined_name.len() + x] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = undefined_name.len() + x
+}
+=== expect codes ===
+E0033 12:14
+=== case work_done_to_rank_a_sibling_should_report_its_mistakes_once [9: let _a = match c { true => { let z = undefined_name; 1 } fal] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = match c {
+        true => { let z = undefined_name; 1 }
+        false => x
+    }
+}
+=== expect codes ===
+E0033 13:27
+=== case a_push_that_ends_a_branch_should_check_clean_when_a_sibling_ranks_it [0: let _a = [[1], ({ if c { } else { let mut v: [string?] = []] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = [[1], ({
+        if c {
+        } else {
+            let mut v: [string?] = []
+            v.push(None)
+        }
+        [2]
+    })][0]
+}
+=== expect clean ===
+=== case a_push_that_ends_a_branch_should_check_clean_when_a_sibling_ranks_it [1: let _a = { if c { } else { let mut v: [i64] = [] v.push(1) }] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn none<T>() -> T? { None }
+fn pick<T>(a: T, b: T) -> T { a }
+fn k2<T, U>(a: T, b: U) -> U { b }
+fn f<T>(x: [T]) {}
+fn g<T>(x: [[T?]]) {}
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let x2: [u8] = [1]
+    let y: u8? = 4
+    let _a = { if c {
+        } else {
+            let mut v: [i64] = []
+            v.push(1)
+        }
+        2 } + x
+}
+=== expect clean ===
+=== case a_requirement_call_that_waits_should_take_the_type_of_its_sibling ===
+=== source ===
+interface G {
+    fn ropt<U>(self) -> U?
+}
+fn f<X: G>(x: X) {
+    let a = [x.ropt(), 1]
+}
+fn main() {}
+=== expect clean ===
+=== case an_array_should_accept_what_its_if_twin_accepts [0: let b = [Some(2), d]] ===
+=== source ===
+fn opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let c = [1].len() == 2
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let b = [Some(2), d]
+}
+=== expect clean ===
+=== case an_array_should_accept_what_its_if_twin_accepts [1: let b = if c { Some(2) } else { d }] ===
+=== source ===
+fn opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let c = [1].len() == 2
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let b = if c { Some(2) } else { d }
+}
+=== expect clean ===
+=== case an_array_should_accept_what_its_if_twin_accepts [2: let f = [d, opt(2)]] ===
+=== source ===
+fn opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let c = [1].len() == 2
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let f = [d, opt(2)]
+}
+=== expect clean ===
+=== case an_array_should_accept_what_its_if_twin_accepts [3: let f = if c { d } else { opt(2) }] ===
+=== source ===
+fn opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let c = [1].len() == 2
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let f = if c { d } else { opt(2) }
+}
+=== expect clean ===
+=== case an_array_should_accept_what_its_if_twin_accepts [4: let e = [o, Some(Some(2))]] ===
+=== source ===
+fn opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let c = [1].len() == 2
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let e = [o, Some(Some(2))]
+}
+=== expect clean ===

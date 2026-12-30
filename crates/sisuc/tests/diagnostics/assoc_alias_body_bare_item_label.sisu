@@ -1,0 +1,20 @@
+// GIVEN a struct choice defined with an associated-type alias
+// WHEN a method body assigns a wrong type to a local annotated with bare `Part`
+// THEN it reports E0032 at 16:23 with the normalized type in the label
+
+interface Source {
+    type Part
+}
+type It<T> = T.Part
+struct Val {}
+struct Good: Source {
+    type Part = Val
+}
+struct W: Source {
+    type Part = It<Good>
+    fn go(self) {
+        let y: Part = 1
+        let _ = y
+    }
+}
+fn main() {}

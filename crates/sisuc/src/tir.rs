@@ -1250,7 +1250,8 @@ pub(crate) struct SafeReceiver {
     pub(crate) place: Place,
     /// Argument and sibling `mut` operands that run only after the first `?.` test succeeds.
     pub(crate) lets: Block,
-    /// The local holding the copied receiver when `mono::plain_receiver` removes `muts[0]`.
+    /// The local that holds the receiver, a copy or a borrow, when `mono::plain_receiver`
+    /// removes `muts[0]`.
     pub(crate) plain: Option<LocalId>,
     /// Optional-chain coverage points for this `?.` `mut self` call.
     pub(crate) cover: Option<Box<BranchCover>>,

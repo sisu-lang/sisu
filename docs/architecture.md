@@ -18,10 +18,9 @@ the terms.
 ## The stages
 
 **Driver** (`crates/sisuc/src/lib.rs`). Reads the command line, runs the
-stages in order and prints diagnostics. `args.rs` parses the command line with
-clap into a `Mode`, one per subcommand plus `--version` and the usage, and `run.rs`
-links a program into a private temporary directory, runs it and removes the
-directory. The `sisu` binary (`main.rs`) runs it on a thread with a 64 MiB
+stages in order and prints diagnostics. `args.rs` parses the command line with clap into a `Mode`, one per subcommand plus `--version`
+and the usage. `run/mod.rs` and `run/cache.rs` run clean programs from the executable cache,
+or build in a private temporary directory, run them, and remove it. The `sisu` binary (`main.rs`) runs it on a thread with a 64 MiB
 stack, and allocates with mimalloc. It reads at most 1 GiB of source,
 so every span offset fits in a `u32`; a larger file is a tool error. The
 commands `check` and `build` (without `--emit`) do not free the typed program,
@@ -82,7 +81,7 @@ and checker do not run. A literal that is not closed can eat the closers after
 it on its line, so after one, a closer also closes the brackets above its
 opener that were opened before the literal, and the run goes on.
 
-**Parser** (`parser.rs`, `ast.rs`). Turns tokens into a syntax tree, the AST.
+**Parser** (`parser.rs`, `parser/`, `ast.rs`). Turns tokens into a syntax tree, the AST.
 It reports one error per broken item, then resumes at the next item. The
 intact items go on to the checker, and a broken item keeps its name, so a use
 of it is not reported as missing, and a second item of that name is reported
@@ -433,6 +432,8 @@ function is never quiet.
 Debug builds of the compiler end with the certifier (`certify.rs`), which
 checks on every path that each owned reference is moved or released once and
 that nothing writes or changes what a borrow reads.
+Shared statement and terminator effect classification lives in `effects.rs`,
+which `params.rs`, `liveness.rs`, `drops.rs`, `pairs.rs`, and `certify.rs` all share.
 A call through the table of an `any` value (`dyn_call`) has a fixed convention, not an inferred
 one: its receiver is borrowed and every other argument is owned, and the entry of the table adapts
 to the method's own flags. It may run any written method, so it is a clobber, as a call is. A
@@ -664,7 +665,8 @@ threads.
 
 **Link step** (`link.rs`). Before it reads the source, the driver checks
 that the runtime archive exists, and that the output's directory and the
-temporary directory exist. The temporary directory must be writable. For the
+temporary directory exist. `sisu run` reads the source first, and a cache hit
+skips the checks of the temporary directory and `cc`. The temporary directory must be writable. For the
 output, either the existing file or its directory must be writable, and a
 symbolic link is not checked. On macOS, the existing file must be writable,
 because Apple's `ld64` does not replace it. If its directory cannot be

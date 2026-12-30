@@ -1,0 +1,5384 @@
+=== case a_call_should_rank_from_the_places_of_its_returned_parameter [5: print([x, k2(1, x)])] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print([x, k2(1, x)])
+}
+=== expect codes ===
+=== case a_call_should_rank_from_the_places_of_its_returned_parameter [6: print([x, k2("s", 2)])] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print([x, k2("s", 2)])
+}
+=== expect codes ===
+=== case a_call_should_rank_from_the_places_of_its_returned_parameter [7: print([k2(1, 2), 2.5])] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print([k2(1, 2), 2.5])
+}
+=== expect codes ===
+=== case a_call_should_rank_from_the_places_of_its_returned_parameter [8: print([k2(x, 2), x])] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print([k2(x, 2), x])
+}
+=== expect codes ===
+=== case a_call_should_rank_from_the_places_of_its_returned_parameter [9: print([x, k2([1], 2)])] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print([x, k2([1], 2)])
+}
+=== expect codes ===
+=== case a_call_should_rank_from_the_places_of_its_returned_parameter [10: print([x, k2(1, None)])] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print([x, k2(1, None)])
+}
+=== expect codes ===
+=== case a_call_should_rank_from_the_places_of_its_returned_parameter [11: print([Some(1), x])] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print([Some(1), x])
+}
+=== expect codes ===
+=== case a_call_should_rank_from_the_places_of_its_returned_parameter [12: print([opt(1), x])] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print([opt(1), x])
+}
+=== expect codes ===
+=== case a_call_should_rank_from_the_places_of_its_returned_parameter [13: print([x, k2(1, 300)])] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print([x, k2(1, 300)])
+}
+=== expect codes ===
+E0040 18:21
+=== case a_call_should_rank_from_the_places_of_its_returned_parameter [14: print([x, k2(None, 2)])] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print([x, k2(None, 2)])
+}
+=== expect codes ===
+E0050 18:15
+=== case a_call_should_rank_from_the_places_of_its_returned_parameter [15: print([x, id(2)])] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print([x, id(2)])
+}
+=== expect codes ===
+=== case a_call_should_rank_from_the_places_of_its_returned_parameter [16: print([[x], id([])])] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print([[x], id([])])
+}
+=== expect codes ===
+=== case a_call_should_rank_from_the_places_of_its_returned_parameter [17: print(id(2) + x)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print(id(2) + x)
+}
+=== expect codes ===
+=== case a_call_should_rank_from_the_places_of_its_returned_parameter [18: print([id(2), x])] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print([id(2), x])
+}
+=== expect codes ===
+=== case a_call_should_rank_from_the_places_of_its_returned_parameter [19: print([x, id(None)])] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print([x, id(None)])
+}
+=== expect codes ===
+=== case a_call_should_rank_from_the_places_of_its_returned_parameter [20: print([x, id(300)])] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print([x, id(300)])
+}
+=== expect codes ===
+E0040 18:18
+=== case an_optional_at_a_lifted_place_should_not_make_the_call_hold_one [0: print(pick(h(1, Some(2)), Some(3)) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print(pick(h(1, Some(2)), Some(3)) ?? 0)
+}
+=== expect clean ===
+=== case an_optional_at_a_lifted_place_should_not_make_the_call_hold_one [1: print(pick(h(1, None), Some(3)) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print(pick(h(1, None), Some(3)) ?? 0)
+}
+=== expect clean ===
+=== case an_optional_at_a_lifted_place_should_not_make_the_call_hold_one [2: print(pick(g(1, [Some(2)]), Some(3)) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print(pick(g(1, [Some(2)]), Some(3)) ?? 0)
+}
+=== expect clean ===
+=== case an_optional_at_a_lifted_place_should_not_make_the_call_hold_one [3: print(pick(gb(1, Bx(v: Some(2))), Some(3)) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print(pick(gb(1, Bx(v: Some(2))), Some(3)) ?? 0)
+}
+=== expect clean ===
+=== case an_optional_at_a_lifted_place_should_not_make_the_call_hold_one [4: print(pick(Some(3), h(1, Some(2))) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print(pick(Some(3), h(1, Some(2))) ?? 0)
+}
+=== expect clean ===
+=== case an_optional_at_a_lifted_place_should_not_make_the_call_hold_one [5: print(pick(Some(3), g(1, [Some(2)])) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print(pick(Some(3), g(1, [Some(2)])) ?? 0)
+}
+=== expect clean ===
+=== case an_optional_at_a_lifted_place_should_not_make_the_call_hold_one [6: print(pick(Some(3), gb(1, Bx(v: Some(2)))) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print(pick(Some(3), gb(1, Bx(v: Some(2)))) ?? 0)
+}
+=== expect clean ===
+=== case an_optional_at_a_lifted_place_should_not_make_the_call_hold_one [7: let v: i64? = h(1, Some(2)) print(v ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64? = h(1, Some(2))
+    print(v ?? 0)
+}
+=== expect clean ===
+=== case an_optional_at_a_lifted_place_should_not_make_the_call_hold_one [8: let v: i64? = h(1, None) print(v ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64? = h(1, None)
+    print(v ?? 0)
+}
+=== expect clean ===
+=== case an_optional_at_a_lifted_place_should_not_make_the_call_hold_one [9: let v: i64? = g(1, [Some(2)]) print(v ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64? = g(1, [Some(2)])
+    print(v ?? 0)
+}
+=== expect clean ===
+=== case an_optional_at_a_lifted_place_should_not_make_the_call_hold_one [10: print(pick(id(Some(2)), 3) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print(pick(id(Some(2)), 3) ?? 0)
+}
+=== expect clean ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [0: let v: i64? = h(1, Some(Some(2))) print(v ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64? = h(1, Some(Some(2)))
+    print(v ?? 0)
+}
+=== expect clean ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [1: let v: i64? = h(1, opt(Some(2))) print(v ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64? = h(1, opt(Some(2)))
+    print(v ?? 0)
+}
+=== expect clean ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [2: let v: i64? = h(1, Some(h(Some(2), None))) print(v ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64? = h(1, Some(h(Some(2), None)))
+    print(v ?? 0)
+}
+=== expect clean ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [3: let v: i64? = h(1, id(Some(Some(2)))) print(v ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64? = h(1, id(Some(Some(2))))
+    print(v ?? 0)
+}
+=== expect clean ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [4: let v: i64? = h(1, dbg(Some(Some(2)))) print(v ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64? = h(1, dbg(Some(Some(2))))
+    print(v ?? 0)
+}
+=== expect clean ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [5: let v: i64? = h(1, Some(None)) print(v ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64? = h(1, Some(None))
+    print(v ?? 0)
+}
+=== expect clean ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [6: let v: u8? = h(1, Some(Some(2))) print(v ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: u8? = h(1, Some(Some(2)))
+    print(v ?? 0)
+}
+=== expect clean ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [7: let v: i64?? = h(1, Some(Some(2))) print((v ?? None) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64?? = h(1, Some(Some(2)))
+    print((v ?? None) ?? 0)
+}
+=== expect clean ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [8: let v: u8?? = h(1, Some(Some(2))) print((v ?? None) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: u8?? = h(1, Some(Some(2)))
+    print((v ?? None) ?? 0)
+}
+=== expect clean ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [9: let v: i64?? = h(1, opt(Some(2))) print((v ?? None) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64?? = h(1, opt(Some(2)))
+    print((v ?? None) ?? 0)
+}
+=== expect clean ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [10: let v: i64??? = q(1, Some(Some(2))) print(((v ?? None) ?? No] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64??? = q(1, Some(Some(2)))
+    print(((v ?? None) ?? None) ?? 0)
+}
+=== expect clean ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [11: let m: Mk? = Some(Mk(n: 1)) let v: i64? = h(1, m?.o(Some(2))] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let m: Mk? = Some(Mk(n: 1))
+    let v: i64? = h(1, m?.o(Some(2)))
+    print(v ?? 0)
+}
+=== expect clean ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [12: let v: i64?? = h(Some(1), Some(Some(2))) print((v ?? None) ?] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64?? = h(Some(1), Some(Some(2)))
+    print((v ?? None) ?? 0)
+}
+=== expect clean ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [13: print(pick(h(1, Some(Some(2))), 3) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print(pick(h(1, Some(Some(2))), 3) ?? 0)
+}
+=== expect clean ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [14: print(pick(h(1, Some(Some(2))), Some(3)) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print(pick(h(1, Some(Some(2))), Some(3)) ?? 0)
+}
+=== expect clean ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [15: print(pick(1, h(1, Some(Some(2)))) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    print(pick(1, h(1, Some(Some(2)))) ?? 0)
+}
+=== expect clean ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [16: let v: i64? = g(1, [Some(Some(2))]) print(v ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64? = g(1, [Some(Some(2))])
+    print(v ?? 0)
+}
+=== expect clean ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [17] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64? = h(1, Some(if x > 0 { Some(2) } else { None }))
+    print(v ?? 0)
+}
+=== expect codes ===
+=== case a_nested_optional_at_a_lifted_place_should_make_the_call_an_optional [18] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64?? = h(1, Some(2))
+    print((v ?? None) ?? 0)
+}
+=== expect codes ===
+E0032 18:20
+=== case a_call_that_returns_an_optional_parameter_should_meet_a_nested_optional_context [0: let w: i64?? = opt(Some(2)) print((w ?? None) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let w: i64?? = opt(Some(2))
+    print((w ?? None) ?? 0)
+}
+=== expect clean ===
+=== case a_call_that_returns_an_optional_parameter_should_meet_a_nested_optional_context [1: let w: i64?? = Mk(n: 1).o(Some(2)) print((w ?? None) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let w: i64?? = Mk(n: 1).o(Some(2))
+    print((w ?? None) ?? 0)
+}
+=== expect clean ===
+=== case a_call_that_returns_an_optional_parameter_should_meet_a_nested_optional_context [2: let w: i64?? = q(1, Some(2)) print((w ?? None) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let w: i64?? = q(1, Some(2))
+    print((w ?? None) ?? 0)
+}
+=== expect clean ===
+=== case a_call_that_returns_an_optional_parameter_should_meet_a_nested_optional_context [3: let w: i64?? = q(1, Some(Some(2))) print((w ?? None) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let w: i64?? = q(1, Some(Some(2)))
+    print((w ?? None) ?? 0)
+}
+=== expect clean ===
+=== case a_call_that_returns_an_optional_parameter_should_meet_a_nested_optional_context [4: let w: i64?? = q(1, opt(Some(2))) print((w ?? None) ?? 0)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let w: i64?? = q(1, opt(Some(2)))
+    print((w ?? None) ?? 0)
+}
+=== expect clean ===
+=== case a_call_that_returns_an_optional_parameter_should_meet_a_nested_optional_context [5: let w: i64??? = q(1, opt(Some(2))) print(((w ?? None) ?? Non] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let w: i64??? = q(1, opt(Some(2)))
+    print(((w ?? None) ?? None) ?? 0)
+}
+=== expect clean ===
+=== case a_call_that_returns_an_optional_parameter_should_meet_a_nested_optional_context [6: let v: i64??? = q(Some(1), Some(2)) print(v != None)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64??? = q(Some(1), Some(2))
+    print(v != None)
+}
+=== expect clean ===
+=== case a_call_that_returns_an_optional_parameter_should_meet_a_nested_optional_context [7: let v: i64???? = q(Some(1), Some(Some(Some(2)))) print(v !=] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64???? = q(Some(1), Some(Some(Some(2))))
+    print(v != None)
+}
+=== expect clean ===
+=== case a_call_that_returns_an_optional_parameter_should_meet_a_nested_optional_context [8: let v: i64??? = q(opt(1), Some(2)) print(v != None)] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64??? = q(opt(1), Some(2))
+    print(v != None)
+}
+=== expect clean ===
+=== case a_call_that_returns_an_optional_parameter_should_meet_a_nested_optional_context [9: let m: Mk? = Some(Mk(n: 1)) let v: i64??? = q(m?.o(1), Some(] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let m: Mk? = Some(Mk(n: 1))
+    let v: i64??? = q(m?.o(1), Some(2))
+    print(v != None)
+}
+=== expect clean ===
+=== case a_call_that_returns_an_optional_parameter_should_meet_a_nested_optional_context [10] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64???? = q(Some(1), Some(Some(2)))
+    print(v != None)
+}
+=== expect codes ===
+E0032 18:22
+=== case a_call_that_returns_an_optional_parameter_should_meet_a_nested_optional_context [11] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64???? = q(Some(1), opt(Some(2)))
+    print(v != None)
+}
+=== expect codes ===
+E0032 18:22
+=== case a_call_that_returns_an_optional_parameter_should_meet_a_nested_optional_context [12] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let v: i64??? = h(opt(1), opt(Some(2)))
+    print(v != None)
+}
+=== expect codes ===
+E0032 18:21
+=== case a_call_that_returns_an_optional_parameter_should_meet_a_nested_optional_context [13] ===
+prelude: std
+=== source ===
+fn k2<T, U>(_a: T, b: U) -> U { b }
+fn h<T>(a: T, _b: T?) -> T { a }
+fn pick<T>(_a: T, b: T) -> T { b }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn id<T>(x: T) -> T { x }
+fn g<T>(a: T, _xs: [T?]) -> T { a }
+struct Bx<T> {
+    v: T?
+}
+fn gb<T>(a: T, _b: Bx<T?>) -> T { a }
+fn q<T>(a: T, _b: T?) -> T? { Some(a) }
+struct Mk {
+    n: i64
+    fn o<T>(self, x: T) -> T? { Some(x) }
+}
+fn main() {
+    let x: u8 = 3
+    let m: Mk? = Some(Mk(n: 1))
+    let v: i64??? = h(m?.o(1), opt(Some(2)))
+    print(v != None)
+}
+=== expect codes ===
+E0032 19:21
+=== case a_context_should_meet_a_call_whose_argument_holds_an_optional [0: let v: i64? = first([Some(1)])] ===
+prelude: std
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn k<T>(a: T, b: [T]) -> T { a }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn unbox<T>(b: Bx<T>) -> T { b.v }
+struct Bx<T> {
+    v: T
+}
+fn main() {
+    let v: i64? = first([Some(1)])
+}
+=== expect clean ===
+=== case a_context_should_meet_a_call_whose_argument_holds_an_optional [1: let v: u8? = first([Some(1)])] ===
+prelude: std
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn k<T>(a: T, b: [T]) -> T { a }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn unbox<T>(b: Bx<T>) -> T { b.v }
+struct Bx<T> {
+    v: T
+}
+fn main() {
+    let v: u8? = first([Some(1)])
+}
+=== expect clean ===
+=== case a_context_should_meet_a_call_whose_argument_holds_an_optional [2: let v: i64? = unbox(Bx(v: Some(1)))] ===
+prelude: std
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn k<T>(a: T, b: [T]) -> T { a }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn unbox<T>(b: Bx<T>) -> T { b.v }
+struct Bx<T> {
+    v: T
+}
+fn main() {
+    let v: i64? = unbox(Bx(v: Some(1)))
+}
+=== expect clean ===
+=== case a_context_should_meet_a_call_whose_argument_holds_an_optional [3: let v: u8? = unbox(Bx(v: Some(1)))] ===
+prelude: std
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn k<T>(a: T, b: [T]) -> T { a }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn unbox<T>(b: Bx<T>) -> T { b.v }
+struct Bx<T> {
+    v: T
+}
+fn main() {
+    let v: u8? = unbox(Bx(v: Some(1)))
+}
+=== expect clean ===
+=== case a_context_should_meet_a_call_whose_argument_holds_an_optional [4: let v: i64? = first(wrap(Some(1)))] ===
+prelude: std
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn k<T>(a: T, b: [T]) -> T { a }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn unbox<T>(b: Bx<T>) -> T { b.v }
+struct Bx<T> {
+    v: T
+}
+fn main() {
+    let v: i64? = first(wrap(Some(1)))
+}
+=== expect clean ===
+=== case a_context_should_meet_a_call_whose_argument_holds_an_optional [5: let v: u8? = first(wrap(Some(1)))] ===
+prelude: std
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn k<T>(a: T, b: [T]) -> T { a }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn unbox<T>(b: Bx<T>) -> T { b.v }
+struct Bx<T> {
+    v: T
+}
+fn main() {
+    let v: u8? = first(wrap(Some(1)))
+}
+=== expect clean ===
+=== case a_context_should_meet_a_call_whose_argument_holds_an_optional [6: let v: i64? = k(1, wrap(Some(2)))] ===
+prelude: std
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn k<T>(a: T, b: [T]) -> T { a }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn unbox<T>(b: Bx<T>) -> T { b.v }
+struct Bx<T> {
+    v: T
+}
+fn main() {
+    let v: i64? = k(1, wrap(Some(2)))
+}
+=== expect clean ===
+=== case a_context_should_meet_a_call_whose_argument_holds_an_optional [7] ===
+prelude: std
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn k<T>(a: T, b: [T]) -> T { a }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn unbox<T>(b: Bx<T>) -> T { b.v }
+struct Bx<T> {
+    v: T
+}
+fn main() {
+    let v: i64? = k(1, [Some(2)])
+}
+=== expect codes ===
+=== case a_safe_call_should_make_the_call_that_holds_it_optional [0: let r: i64? = id(b?.m(1))] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+struct B {
+    fn m<T>(self, x: T) -> T { x }
+}
+interface R {
+    fn r<T>(self, x: T) -> T
+}
+struct Q: R {
+    fn r<T>(self, x: T) -> T { x }
+}
+fn via<X: R>(x: X?) -> i64? { id(x?.r(1)) }
+fn main() {
+    let c = true
+    let b: B? = B()
+    let q: Q? = Q()
+    let r: i64? = id(b?.m(1))
+}
+=== expect clean ===
+=== case a_safe_call_should_make_the_call_that_holds_it_optional [1: let r: u8? = id(b?.m(1))] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+struct B {
+    fn m<T>(self, x: T) -> T { x }
+}
+interface R {
+    fn r<T>(self, x: T) -> T
+}
+struct Q: R {
+    fn r<T>(self, x: T) -> T { x }
+}
+fn via<X: R>(x: X?) -> i64? { id(x?.r(1)) }
+fn main() {
+    let c = true
+    let b: B? = B()
+    let q: Q? = Q()
+    let r: u8? = id(b?.m(1))
+}
+=== expect clean ===
+=== case a_safe_call_should_make_the_call_that_holds_it_optional [2: let r = id(b?.m(1))] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+struct B {
+    fn m<T>(self, x: T) -> T { x }
+}
+interface R {
+    fn r<T>(self, x: T) -> T
+}
+struct Q: R {
+    fn r<T>(self, x: T) -> T { x }
+}
+fn via<X: R>(x: X?) -> i64? { id(x?.r(1)) }
+fn main() {
+    let c = true
+    let b: B? = B()
+    let q: Q? = Q()
+    let r = id(b?.m(1))
+}
+=== expect clean ===
+=== case a_safe_call_should_make_the_call_that_holds_it_optional [3: let r: i64? = id(dbg(b?.m(1)))] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+struct B {
+    fn m<T>(self, x: T) -> T { x }
+}
+interface R {
+    fn r<T>(self, x: T) -> T
+}
+struct Q: R {
+    fn r<T>(self, x: T) -> T { x }
+}
+fn via<X: R>(x: X?) -> i64? { id(x?.r(1)) }
+fn main() {
+    let c = true
+    let b: B? = B()
+    let q: Q? = Q()
+    let r: i64? = id(dbg(b?.m(1)))
+}
+=== expect clean ===
+=== case a_safe_call_should_make_the_call_that_holds_it_optional [4: let r: i64? = id({ b?.m(1) })] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+struct B {
+    fn m<T>(self, x: T) -> T { x }
+}
+interface R {
+    fn r<T>(self, x: T) -> T
+}
+struct Q: R {
+    fn r<T>(self, x: T) -> T { x }
+}
+fn via<X: R>(x: X?) -> i64? { id(x?.r(1)) }
+fn main() {
+    let c = true
+    let b: B? = B()
+    let q: Q? = Q()
+    let r: i64? = id({ b?.m(1) })
+}
+=== expect clean ===
+=== case a_safe_call_should_make_the_call_that_holds_it_optional [5: let r: i64? = id(if c { b?.m(1) } else { 1 })] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+struct B {
+    fn m<T>(self, x: T) -> T { x }
+}
+interface R {
+    fn r<T>(self, x: T) -> T
+}
+struct Q: R {
+    fn r<T>(self, x: T) -> T { x }
+}
+fn via<X: R>(x: X?) -> i64? { id(x?.r(1)) }
+fn main() {
+    let c = true
+    let b: B? = B()
+    let q: Q? = Q()
+    let r: i64? = id(if c { b?.m(1) } else { 1 })
+}
+=== expect clean ===
+=== case a_safe_call_should_make_the_call_that_holds_it_optional [6: let r: i64? = pick(1, b?.m(1))] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+struct B {
+    fn m<T>(self, x: T) -> T { x }
+}
+interface R {
+    fn r<T>(self, x: T) -> T
+}
+struct Q: R {
+    fn r<T>(self, x: T) -> T { x }
+}
+fn via<X: R>(x: X?) -> i64? { id(x?.r(1)) }
+fn main() {
+    let c = true
+    let b: B? = B()
+    let q: Q? = Q()
+    let r: i64? = pick(1, b?.m(1))
+}
+=== expect clean ===
+=== case a_safe_call_should_make_the_call_that_holds_it_optional [7: let r: i64? = pick(b?.m(1), 1)] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+struct B {
+    fn m<T>(self, x: T) -> T { x }
+}
+interface R {
+    fn r<T>(self, x: T) -> T
+}
+struct Q: R {
+    fn r<T>(self, x: T) -> T { x }
+}
+fn via<X: R>(x: X?) -> i64? { id(x?.r(1)) }
+fn main() {
+    let c = true
+    let b: B? = B()
+    let q: Q? = Q()
+    let r: i64? = pick(b?.m(1), 1)
+}
+=== expect clean ===
+=== case a_safe_call_should_make_the_call_that_holds_it_optional [8: let r: i64? = pick(None, b?.m(1))] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+struct B {
+    fn m<T>(self, x: T) -> T { x }
+}
+interface R {
+    fn r<T>(self, x: T) -> T
+}
+struct Q: R {
+    fn r<T>(self, x: T) -> T { x }
+}
+fn via<X: R>(x: X?) -> i64? { id(x?.r(1)) }
+fn main() {
+    let c = true
+    let b: B? = B()
+    let q: Q? = Q()
+    let r: i64? = pick(None, b?.m(1))
+}
+=== expect clean ===
+=== case a_safe_call_should_make_the_call_that_holds_it_optional [9: let r = pick(1, b?.m(1))] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+struct B {
+    fn m<T>(self, x: T) -> T { x }
+}
+interface R {
+    fn r<T>(self, x: T) -> T
+}
+struct Q: R {
+    fn r<T>(self, x: T) -> T { x }
+}
+fn via<X: R>(x: X?) -> i64? { id(x?.r(1)) }
+fn main() {
+    let c = true
+    let b: B? = B()
+    let q: Q? = Q()
+    let r = pick(1, b?.m(1))
+}
+=== expect clean ===
+=== case a_safe_call_should_make_the_call_that_holds_it_optional [10: let r = [b?.m(1), 2]] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+struct B {
+    fn m<T>(self, x: T) -> T { x }
+}
+interface R {
+    fn r<T>(self, x: T) -> T
+}
+struct Q: R {
+    fn r<T>(self, x: T) -> T { x }
+}
+fn via<X: R>(x: X?) -> i64? { id(x?.r(1)) }
+fn main() {
+    let c = true
+    let b: B? = B()
+    let q: Q? = Q()
+    let r = [b?.m(1), 2]
+}
+=== expect clean ===
+=== case a_safe_call_should_make_the_call_that_holds_it_optional [11: let r = b?.m(1) == 2] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+struct B {
+    fn m<T>(self, x: T) -> T { x }
+}
+interface R {
+    fn r<T>(self, x: T) -> T
+}
+struct Q: R {
+    fn r<T>(self, x: T) -> T { x }
+}
+fn via<X: R>(x: X?) -> i64? { id(x?.r(1)) }
+fn main() {
+    let c = true
+    let b: B? = B()
+    let q: Q? = Q()
+    let r = b?.m(1) == 2
+}
+=== expect clean ===
+=== case a_safe_call_should_make_the_call_that_holds_it_optional [12: let r = via(q)] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+struct B {
+    fn m<T>(self, x: T) -> T { x }
+}
+interface R {
+    fn r<T>(self, x: T) -> T
+}
+struct Q: R {
+    fn r<T>(self, x: T) -> T { x }
+}
+fn via<X: R>(x: X?) -> i64? { id(x?.r(1)) }
+fn main() {
+    let c = true
+    let b: B? = B()
+    let q: Q? = Q()
+    let r = via(q)
+}
+=== expect clean ===
+=== case a_branch_local_should_hide_an_outer_local_while_ranking [0: let r: u8? = id(if c { let b = B() none_of(b.m(5)) } else {] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+enum Two<A, B> { P(A, B) }
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn none_of<T>(x: i64) -> T? { None }
+fn bound<T: Ord>(a: T?, b: T) -> T { b }
+struct A {
+    x: i64
+}
+struct B {
+    fn m<T>(self, x: T) -> T { x }
+}
+fn main() {
+    let c = true
+    let o: B? = B()
+    let b = A(x: 1)
+    let r: u8? = id(if c {
+ let b = B()
+ none_of(b.m(5))
+ } else {
+ Some(1)
+ })
+    print("{b.x}")
+}
+=== expect clean ===
+=== case a_branch_local_should_hide_an_outer_local_while_ranking [1: let r: u8? = id(match o { Some(b) => none_of(b.m(5)) None =>] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+enum Two<A, B> { P(A, B) }
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn none_of<T>(x: i64) -> T? { None }
+fn bound<T: Ord>(a: T?, b: T) -> T { b }
+struct A {
+    x: i64
+}
+struct B {
+    fn m<T>(self, x: T) -> T { x }
+}
+fn main() {
+    let c = true
+    let o: B? = B()
+    let b = A(x: 1)
+    let r: u8? = id(match o {
+ Some(b) => none_of(b.m(5))
+ None => Some(1)
+ })
+    print("{b.x}")
+}
+=== expect clean ===
+=== case a_branch_local_should_hide_an_outer_local_while_ranking [2: let r: u8? = id(if let b = o { none_of(b.m(5)) } else { Some] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+enum Two<A, B> { P(A, B) }
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn opt<T>(x: T) -> T? { Some(x) }
+fn none_of<T>(x: i64) -> T? { None }
+fn bound<T: Ord>(a: T?, b: T) -> T { b }
+struct A {
+    x: i64
+}
+struct B {
+    fn m<T>(self, x: T) -> T { x }
+}
+fn main() {
+    let c = true
+    let o: B? = B()
+    let b = A(x: 1)
+    let r: u8? = id(if let b = o {
+ none_of(b.m(5))
+ } else {
+ Some(1)
+ })
+    print("{b.x}")
+}
+=== expect clean ===
+=== case an_optional_parameter_should_take_the_payload [0] ===
+=== source ===
+fn g() -> i64? { opt(5) }
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types opt ===
+["i64", "i64?"]
+=== case an_optional_parameter_should_take_the_payload [1] ===
+=== source ===
+fn g(n: i64?) -> i64? { opt(n) }
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types opt ===
+["i64", "i64?"]
+=== case an_optional_parameter_should_take_the_payload [2] ===
+=== source ===
+fn g() {
+    let x = opt(5)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types opt ===
+["i64", "i64?"]
+=== case arguments_that_need_context_should_wait_for_it [0] ===
+=== source ===
+fn g() {
+    let xs: [i64] = id(id([]))
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types id ===
+["[i64]", "[i64]"]
+=== case arguments_that_need_context_should_wait_for_it [1] ===
+=== source ===
+fn g(c: bool) {
+    let xs: [i64] = id(if c { [] } else { [] })
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types id ===
+["[i64]", "[i64]"]
+=== case arguments_that_need_context_should_wait_for_it [2] ===
+=== source ===
+fn g(c: bool) -> [i64] {
+    let xs: [i64] = id(if c { return [] } else { [] })
+    xs
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types id ===
+["[i64]", "[i64]"]
+=== case arguments_that_need_context_should_wait_for_it [3] ===
+=== source ===
+fn g() {
+    let xs: [i64] = id({ [] })
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types id ===
+["[i64]", "[i64]"]
+=== case arguments_that_need_context_should_wait_for_it [4] ===
+=== source ===
+fn g() {
+    let xs: [[i64]] = id([[], []])
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types id ===
+["[[i64]]", "[[i64]]"]
+=== case arguments_that_need_context_should_wait_for_it [5] ===
+=== source ===
+fn g() {
+    let s: Stack<i64> = id(Stack(top: None))
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types id ===
+["Stack<i64>", "Stack<i64>"]
+=== case arguments_that_need_context_should_wait_for_it [6] ===
+=== source ===
+fn g() {
+    let w: Wrap<[i64]> = id(Wrap.W([]))
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types Wrap ===
+["[i64]", "Wrap<[i64]>"]
+=== case other_arguments_should_bind_on_their_own [0] ===
+=== source ===
+fn g() {
+    let x = id(make_ints())
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types id ===
+["[i64]", "[i64]"]
+=== case other_arguments_should_bind_on_their_own [1] ===
+=== source ===
+fn g() {
+    let x = id(make<i64>())
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types id ===
+["[i64]", "[i64]"]
+=== case other_arguments_should_bind_on_their_own [2] ===
+=== source ===
+fn g(xs: [i64]) {
+    let n = id(xs.len())
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types id ===
+["i64", "i64"]
+=== case other_arguments_should_bind_on_their_own [3] ===
+=== source ===
+fn g(c: bool) {
+    let n = id(if c { 1 } else { 2 })
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types id ===
+["i64", "i64"]
+=== case other_arguments_should_bind_on_their_own [4] ===
+=== source ===
+fn g(b: Box<i64>) {
+    let x = id(b.v)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types id ===
+["i64", "i64"]
+=== case context_should_follow_name_resolution [0] ===
+=== source ===
+fn g() {
+    let make = 42
+    print(make)
+    let xs: [i64] = id(make())
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0052 4:24
+=== case context_should_follow_name_resolution [1] ===
+=== source ===
+fn g() -> i64 {
+    let Leaf = 1
+    id(Leaf)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types id ===
+["i64", "i64"]
+=== case callee_params_should_not_be_the_callers [0] ===
+=== source ===
+fn g<T>(xs: [T]) -> T? { first(xs) }
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types first ===
+["T", "T?"]
+=== case callee_params_should_not_be_the_callers [1] ===
+=== source ===
+fn h<T>(x: T) -> [T] { wrap(x) }
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types wrap ===
+["T", "[T]"]
+=== case members_and_patterns_should_substitute_the_arguments [0] ===
+=== source ===
+fn g(s: Stack<string>) -> Cell<string>? { s.top }
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case members_and_patterns_should_substitute_the_arguments [1] ===
+=== source ===
+fn g(mut s: Stack<i64>) { s.top = None }
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case members_and_patterns_should_substitute_the_arguments [2] ===
+=== source ===
+fn g(o: Opt2<bool>) -> i64 {
+    match o {
+        Opt2.S(true) => 1
+        Opt2.S(false) => 2
+        Opt2.N => 3
+    }
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case members_and_patterns_should_substitute_the_arguments [3] ===
+=== source ===
+fn g(o: Opt2<i64>) -> i64 {
+    match o {
+        Opt2.S(n) => n
+        Opt2.N => 0
+    }
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case members_and_patterns_should_substitute_the_arguments [4] ===
+=== source ===
+struct Q<T> {
+    v: T
+    fn put(self, x: T) {}
+}
+fn g(q: Q<i64>) { q.put(1) }
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_calls_should_spill_their_arguments [0] ===
+=== source ===
+fn h<T>(x: T, c: bool) {
+    take(x, if c { return } else { 0 })
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect tir ===
+"(let #2 x#0)"
+=== case generic_calls_should_spill_their_arguments [1] ===
+=== source ===
+fn k(w: Wrap<string>, n: i64) {}
+fn h(s: string, c: bool) {
+    k(Wrap.W(s), if c { return } else { 0 })
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect tir ===
+"(let #2 (variant Wrap.W s#0))"
+=== case a_generic_call_that_does_not_check_should_report_once [0] ===
+=== source ===
+fn g() {
+    let n: i64 = 1
+    let x: f64 = id(n)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0032 3:21
+=== case a_generic_call_that_does_not_check_should_report_once [1] ===
+=== source ===
+fn g() {
+    let x = first([])
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0050 2:13
+=== case a_generic_call_that_does_not_check_should_report_once [2] ===
+=== source ===
+fn g() {
+    let t = Tree.Leaf
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0050 2:13
+=== case a_generic_call_that_does_not_check_should_report_once [3] ===
+=== source ===
+fn g() {
+    let x = id(make())
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0050 2:13
+=== case a_generic_call_that_does_not_check_should_report_once [4] ===
+=== source ===
+fn g(b: Box<i64>) {
+    let x = b.map_all([])
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0050 2:15
+=== case a_generic_call_that_does_not_check_should_report_once [5] ===
+=== source ===
+fn g() {
+    let x = first(5)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0032 2:19
+=== case a_generic_call_that_does_not_check_should_report_once [6] ===
+=== source ===
+fn g() {
+    let x = pair(1, "a")
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0032 2:13
+=== case a_generic_call_that_does_not_check_should_report_once [7] ===
+=== source ===
+fn g() {
+    let x = id(Leaf)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0050 2:13
+E0117 2:16
+=== case a_generic_call_that_does_not_check_should_report_once [8] ===
+=== source ===
+fn f<T>(o: Opt2<T>) -> i64 {
+    match o { Opt2.N => 0 }
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0130 2:5
+=== case a_generic_call_that_does_not_check_should_report_once [9] ===
+=== source ===
+fn g() -> Tree<i64> { Tree.Node<i64>(Tree.Leaf, 5, Tree.Leaf) }
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 1:32
+=== case a_generic_call_that_does_not_check_should_report_once [10] ===
+=== source ===
+fn g() {
+    let x = first<i64, string>([])
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 2:18
+=== case a_generic_call_that_does_not_check_should_report_once [11] ===
+=== source ===
+fn g() {
+    let x = Tree.Some<i64>(1)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0118 2:18
+=== case a_generic_call_that_does_not_check_should_report_once [12] ===
+=== source ===
+fn g(c: Cell<i64>?) -> bool {
+    Tree<i64>.None == c
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0118 2:15
+=== case a_generic_call_that_does_not_check_should_report_once [13] ===
+=== source ===
+fn g() {
+    let x = Box(v: 1).map_all<f64, f64>(2.5)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 2:30
+=== case a_generic_call_that_does_not_check_should_report_once [14] ===
+=== source ===
+fn g() {
+    let x = id(panic("x"))
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0138 2:16
+=== case a_generic_call_that_does_not_check_should_report_once [15] ===
+=== source ===
+fn g() {
+    let x = pair(panic("x"), 1)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0043 2:18
+=== case a_generic_call_that_does_not_check_should_report_once [16] ===
+=== source ===
+fn g() {
+    Tree<i64>.Leaf = 1
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0105 2:5
+=== case a_generic_call_that_does_not_check_should_report_once [17] ===
+=== source ===
+fn g() {
+    let x = id(1, 2)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0053 2:13
+=== case a_generic_call_that_does_not_check_should_report_once [18] ===
+=== source ===
+fn g() {
+    let x = id(x: 1)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0055 2:16
+=== case a_generic_call_that_does_not_check_should_report_once [19] ===
+=== source ===
+fn g() {
+    let c = Cell(value: 1)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0056 2:13
+=== case a_generic_call_that_does_not_check_should_report_once [20] ===
+=== source ===
+fn g() {
+    let c = Cell(next: None, value: 1)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0066 2:18
+=== case a_generic_call_that_does_not_check_should_report_once [21] ===
+=== source ===
+fn g() {
+    let t = Tree.Node(Tree.Leaf, 5)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0053 2:13
+=== case an_argument_that_contradicts_the_context_should_be_reported_at_the_argument [0] ===
+prelude: std
+=== source ===
+fn g() {
+    let r: Result<i64, string> = Ok("x")
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect diagnostic ===
+E0032 2:37 "\"x\""
+=== case an_argument_that_contradicts_the_context_should_be_reported_at_the_argument [1] ===
+prelude: std
+=== source ===
+fn g() {
+    let r: Result<i64, string> = Ok(1.5)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect diagnostic ===
+E0032 2:37 "1.5"
+=== case an_argument_that_contradicts_the_context_should_be_reported_at_the_argument [2] ===
+prelude: std
+=== source ===
+fn g(n: i64) {
+    let b: string = id(n)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect diagnostic ===
+E0032 2:24 "n"
+=== case an_argument_that_contradicts_the_context_should_be_reported_at_the_argument [3] ===
+prelude: std
+=== source ===
+fn g(n: i64) {
+    let o: Opt2<string> = Opt2.S(n)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect diagnostic ===
+E0032 2:34 "n"
+=== case an_argument_that_contradicts_the_context_should_be_reported_at_the_argument [4] ===
+prelude: std
+=== source ===
+fn g(n: i64) {
+    let c: Box<string> = Box(v: n)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect diagnostic ===
+E0032 2:33 "n"
+=== case an_argument_that_contradicts_the_context_should_be_reported_at_the_argument [5] ===
+prelude: std
+=== source ===
+fn g(b: Box<i64>, n: i64) {
+    let r: [string] = b.map_all(n)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect diagnostic ===
+E0032 2:33 "n"
+=== case a_blamed_argument_should_be_the_only_error_of_its_call [0] ===
+=== source ===
+fn pick<T>(a: T, b: T) -> T {
+    a
+}
+fn g(s: string) {
+    let x: [i64] = pair(s, 1)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect diagnostic ===
+E0032 5:25 "s"
+=== case a_blamed_argument_should_be_the_only_error_of_its_call [1] ===
+=== source ===
+fn pick<T>(a: T, b: T) -> T {
+    a
+}
+fn g(s: string) {
+    let x: [i64?] = pair(s, None)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect diagnostic ===
+E0032 5:26 "s"
+=== case a_blamed_argument_should_be_the_only_error_of_its_call [2] ===
+=== source ===
+fn pick<T>(a: T, b: T) -> T {
+    a
+}
+fn g(s: string) {
+    let x: [[i64]] = pair(s, [])
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect diagnostic ===
+E0032 5:27 "s"
+=== case a_blamed_argument_should_be_the_only_error_of_its_call [3] ===
+=== source ===
+fn pick<T>(a: T, b: T) -> T {
+    a
+}
+fn g(s: string, n: i64) {
+    let x: [i64] = pair(s, n)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect diagnostic ===
+E0032 5:28 "n"
+secondary: 5:25
+=== case a_blamed_argument_should_be_the_only_error_of_its_call [4] ===
+=== source ===
+fn pick<T>(a: T, b: T) -> T {
+    a
+}
+fn g(s: string, n: i64) {
+    let x: string = pick(n, s)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect diagnostic ===
+E0032 5:29 "s"
+secondary: 5:26
+=== case a_blamed_argument_should_be_the_only_error_of_its_call [5] ===
+=== source ===
+fn two_b<A, B>(a: A, b: B, c: B) -> [A] {
+    [a]
+}
+fn g(n: i64, s: string) {
+    let x: [string] = two_b(n, s, 1)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0032 5:23
+E0032 5:29
+=== case a_blamed_argument_should_be_the_only_error_of_its_call [6] ===
+=== source ===
+fn pick<T>(a: T, b: T) -> T {
+    a
+}
+fn g(n: i64) {
+    let x: [string] = pair(panic("x"), n)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0043 5:28
+E0032 5:40
+=== case a_blamed_argument_should_be_the_only_error_of_its_call [7] ===
+=== source ===
+fn pick<T>(a: T, b: T) -> T {
+    a
+}
+fn u() {}
+fn g(n: i64) {
+    let x: [string] = pair(u(), n)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0043 6:28
+E0032 6:33
+=== case a_call_with_written_type_arguments_should_report_a_mismatch_at_the_call [0] ===
+=== source ===
+fn g(n: i64) {
+    let x: f64 = id<i64>(n)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect diagnostic ===
+E0032 2:18 "id<i64>(n)"
+secondary: 2:12
+=== case a_call_with_written_type_arguments_should_report_a_mismatch_at_the_call [1] ===
+=== source ===
+fn g(n: i64) {
+    let x: string = id<i64>(n)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect diagnostic ===
+E0032 2:21 "id<i64>(n)"
+secondary: 2:12
+=== case a_call_with_written_type_arguments_should_report_a_mismatch_at_the_call [2] ===
+=== source ===
+fn g(n: i64) {
+    let x: Box<f64> = Box<i64>(v: n)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect diagnostic ===
+E0032 2:23 "Box<i64>(v: n)"
+secondary: 2:12
+=== case an_argument_that_fits_the_context_should_not_be_reported [0] ===
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn both<A, B>(a: A, b: B) -> Two<A, B> {
+    Two(a: a, b: b)
+}
+fn first_of<A, B>(a: A, b: B) -> [A] {
+    [a]
+}
+fn g(n: i64, s: string) {
+    let x: Two<f64, string> = both(n, s)
+}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect diagnostic ===
+E0032 12:36 "n"

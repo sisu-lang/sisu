@@ -1,0 +1,998 @@
+=== case an_array_should_accept_what_its_if_twin_accepts [5: let e = if c { o } else { Some(Some(2)) }] ===
+=== source ===
+fn opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let c = [1].len() == 2
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let e = if c { o } else { Some(Some(2)) }
+}
+=== expect clean ===
+=== case an_array_should_accept_what_its_if_twin_accepts [6: let g = if c { [d] } else { [None] }] ===
+=== source ===
+fn opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let c = [1].len() == 2
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let g = if c { [d] } else { [None] }
+}
+=== expect clean ===
+=== case an_array_should_accept_what_its_if_twin_accepts [7: let g = if c { d } else { None }] ===
+=== source ===
+fn opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let c = [1].len() == 2
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let g = if c { d } else { None }
+}
+=== expect clean ===
+=== case an_array_should_accept_what_its_if_twin_accepts [8: let g = if c { [d] } else { [1, None] }] ===
+=== source ===
+fn opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let c = [1].len() == 2
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let g = if c { [d] } else { [1, None] }
+}
+=== expect clean ===
+=== case an_array_should_accept_what_its_if_twin_accepts [9: let g = if c { d } else if c { 1 } else { None }] ===
+=== source ===
+fn opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let c = [1].len() == 2
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let g = if c { d } else if c { 1 } else { None }
+}
+=== expect clean ===
+=== case an_array_should_accept_what_its_if_twin_accepts [10: let b = if c { [o] } else { [Some(Some(2))] }] ===
+=== source ===
+fn opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let c = [1].len() == 2
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let b = if c { [o] } else { [Some(Some(2))] }
+}
+=== expect clean ===
+=== case an_array_should_accept_what_its_if_twin_accepts [11: let b = if c { o } else { Some(Some(2)) }] ===
+=== source ===
+fn opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let c = [1].len() == 2
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let b = if c { o } else { Some(Some(2)) }
+}
+=== expect clean ===
+=== case a_conflict_in_array_elements_should_report_once_at_the_call [0] ===
+=== source ===
+enum Two<A, B> { P(A, B) }
+fn hh<U, V>(a: U, b: [[Two<U, V>?]]) {}
+fn h1<U, V>(a: U, b: [Two<U, V>?]) {}
+fn h<U, V>(a: U, b: [Two<U, V>]) {}
+fn main() {
+    hh(true, [[Some(Two.P(true, 1)), None], [Some(Two.P(false, "x"))]])
+}
+=== expect codes ===
+E0032 6:5
+=== case a_conflict_in_array_elements_should_report_once_at_the_call [1] ===
+=== source ===
+enum Two<A, B> { P(A, B) }
+fn hh<U, V>(a: U, b: [[Two<U, V>?]]) {}
+fn h1<U, V>(a: U, b: [Two<U, V>?]) {}
+fn h<U, V>(a: U, b: [Two<U, V>]) {}
+fn main() {
+    h1(true, [Some(Two.P(true, 1)), None, Some(Two.P(false, "x"))])
+}
+=== expect codes ===
+E0032 6:5
+=== case a_conflict_in_array_elements_should_report_once_at_the_call [2] ===
+=== source ===
+enum Two<A, B> { P(A, B) }
+fn hh<U, V>(a: U, b: [[Two<U, V>?]]) {}
+fn h1<U, V>(a: U, b: [Two<U, V>?]) {}
+fn h<U, V>(a: U, b: [Two<U, V>]) {}
+fn main() {
+    hh(true, [[Some(Two.P(true, 1))], [Some(Two.P(false, "x"))]])
+}
+=== expect codes ===
+E0032 6:5
+=== case a_conflict_in_array_elements_should_report_once_at_the_call [3] ===
+=== source ===
+enum Two<A, B> { P(A, B) }
+fn hh<U, V>(a: U, b: [[Two<U, V>?]]) {}
+fn h1<U, V>(a: U, b: [Two<U, V>?]) {}
+fn h<U, V>(a: U, b: [Two<U, V>]) {}
+fn main() {
+    hh(true, [[None, Some(Two.P(true, 1))], [Some(Two.P(false, "x"))]])
+}
+=== expect codes ===
+E0032 6:5
+=== case a_conflict_in_array_elements_should_report_once_at_the_call [4] ===
+=== source ===
+enum Two<A, B> { P(A, B) }
+fn hh<U, V>(a: U, b: [[Two<U, V>?]]) {}
+fn h1<U, V>(a: U, b: [Two<U, V>?]) {}
+fn h<U, V>(a: U, b: [Two<U, V>]) {}
+fn main() {
+    h(true, [Two.P(true, 1), Two.P(true, "s")])
+}
+=== expect codes ===
+E0032 6:5
+=== case a_conflict_in_array_elements_should_report_once_at_the_call [5] ===
+=== source ===
+enum Two<A, B> { P(A, B) }
+fn hh<U, V>(a: U, b: [[Two<U, V>?]]) {}
+fn h1<U, V>(a: U, b: [Two<U, V>?]) {}
+fn h<U, V>(a: U, b: [Two<U, V>]) {}
+fn main() {
+    h(true, [Two.P(true, "s"), Two.P(false, 1)])
+}
+=== expect codes ===
+E0032 6:5
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [0] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(one(if c { row } else { 0 }))
+}
+
+=== expect found ===
+E0032 16:11 | 16:22
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [1] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(flat([row, 3]))
+}
+
+=== expect found ===
+E0032 16:11 | 16:17 16:22
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [2] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(one(if c { [1] } else { None }))
+}
+
+=== expect found ===
+E0032 16:11 | 16:23 16:35
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [3] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(flat([[1, 2], [3], 4]))
+}
+
+=== expect found ===
+E0032 16:11 | 16:18 16:21 16:26 16:30
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [4] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(flat([[1], "s"]))
+}
+
+=== expect found ===
+E0032 16:11 | 16:18 16:22
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [5] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(one(if c { [1] } else { 2 }))
+}
+
+=== expect found ===
+E0032 16:11 | 16:23 16:35
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [6] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(one(if c { row } else if c { [1] } else { 2 }))
+}
+
+=== expect found ===
+E0032 16:11 | 16:22
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [7] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(flat([row, row, None]))
+}
+
+=== expect found ===
+E0032 16:11 | 16:17 16:22 16:27
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [8] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(flat([row, Some(row)]))
+}
+
+=== expect found ===
+E0032 16:11 | 16:17 16:27
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [9] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(one(if c { row } else { None }))
+}
+
+=== expect found ===
+E0032 16:11 | 16:22 16:35
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [10] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(one({ if c { row } else { 0 } }))
+}
+
+=== expect found ===
+E0032 16:11 | 16:24
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [11] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(flat([if c { row } else { 0 }, row]))
+}
+
+=== expect found ===
+E0032 16:11 | 16:24 16:37 16:42
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [12] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(flat([row, Some(3)]))
+}
+
+=== expect found ===
+E0032 16:11 | 16:17 16:27
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [13] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(oner(if c { row } else { 0 }).len())
+}
+
+=== expect found ===
+E0032 16:11 | 16:23
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [14] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(one(dbg(if c { row } else { 0 })))
+}
+
+=== expect found ===
+E0032 16:11 | 16:26
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [15] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(flat([dbg(row), 0]))
+}
+
+=== expect found ===
+E0032 16:11 | 16:21 16:27
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [16] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(two(if c { row } else { 0 }, 1))
+}
+
+=== expect found ===
+E0032 16:11 | 16:22
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [17] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(opt(if c { [o] } else { o }))
+}
+
+=== expect found ===
+E0032 16:11 | 16:23 16:35
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [18] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(bx([P(a: 1), 2]))
+}
+
+=== expect found ===
+E0032 16:11 | 16:15 16:24
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [19] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(bx(if c { [P(a: 1)] } else { P(a: 2) }))
+}
+
+=== expect found ===
+E0032 16:11 | 16:22 16:40
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [20] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(g4([[None], 1]))
+}
+
+=== expect found ===
+E0032 16:11 | 16:16 16:23
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [21] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(g4([1, [None]]))
+}
+
+=== expect found ===
+E0032 16:11 | 16:15 16:19
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [22] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(g4([[None], [1], 1]))
+}
+
+=== expect found ===
+E0032 16:11 | 16:16 16:24 16:28
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [23] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(g4([if c { [None] } else if d { [1] } else { 1 }]))
+}
+
+=== expect found ===
+E0032 16:11 | 16:23 16:44 16:56
+=== case a_nested_leaf_that_fits_no_type_of_the_parameter_should_give_e0032_at_the_call [24] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+fn flat<T>(xs: [[T]]) -> i64 { xs.len() }
+fn one<T>(xs: [T]) -> i64 { xs.len() }
+fn oner<T>(xs: [T]) -> [T] { xs }
+fn two<T>(xs: [T], y: T) -> i64 { xs.len() }
+fn opt<T>(xs: [T?]) -> i64 { xs.len() }
+fn bx<T>(xs: [P<T>]) -> i64 { xs.len() }
+fn g4<T>(xs: [[T?]]) -> i64 { xs.len() }
+fn main() {
+    let row = [1, 2]
+    let o: i64? = None
+    let c = [1].len() == 2
+    let d = [1].len() == 3
+    print(opt(if c { [None] } else if d { [1] } else { 1 }))
+}
+
+=== expect found ===
+E0032 16:11 | 16:23 16:44 16:56
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [0] ===
+=== source ===
+fn main() {
+    let a = [[[1, None], None], None]
+    let t: [[[i64?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [1] ===
+=== source ===
+fn main() {
+    let a = [None, [[1, None], None]]
+    let t: [[[i64?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [2] ===
+=== source ===
+fn main() {
+    let a = [[None, [1, None]], None]
+    let t: [[[i64?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [3] ===
+=== source ===
+fn main() {
+    let a = [None, [None, [1, None]]]
+    let t: [[[i64?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [4] ===
+=== source ===
+fn main() {
+    let a = [[[None, 1], None], None]
+    let t: [[[i64?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [5] ===
+=== source ===
+fn main() {
+    let a = [None, [[None, 1], None]]
+    let t: [[[i64?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [6] ===
+=== source ===
+fn main() {
+    let a = [[None, [None, 1]], None]
+    let t: [[[i64?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [7] ===
+=== source ===
+fn main() {
+    let a = [None, [None, [None, 1]]]
+    let t: [[[i64?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [8] ===
+=== source ===
+fn main() {
+    let a = [[[[1, None], None], None], None]
+    let t: [[[[i64?]?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [9] ===
+=== source ===
+fn main() {
+    let a = [None, [[[1, None], None], None]]
+    let t: [[[[i64?]?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [10] ===
+=== source ===
+fn main() {
+    let a = [[None, [[1, None], None]], None]
+    let t: [[[[i64?]?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [11] ===
+=== source ===
+fn main() {
+    let a = [None, [None, [[1, None], None]]]
+    let t: [[[[i64?]?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [12] ===
+=== source ===
+fn main() {
+    let a = [[[None, [1, None]], None], None]
+    let t: [[[[i64?]?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [13] ===
+=== source ===
+fn main() {
+    let a = [None, [[None, [1, None]], None]]
+    let t: [[[[i64?]?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [14] ===
+=== source ===
+fn main() {
+    let a = [[None, [None, [1, None]]], None]
+    let t: [[[[i64?]?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [15] ===
+=== source ===
+fn main() {
+    let a = [None, [None, [None, [1, None]]]]
+    let t: [[[[i64?]?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [16] ===
+=== source ===
+fn main() {
+    let a = [[[[None, 1], None], None], None]
+    let t: [[[[i64?]?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [17] ===
+=== source ===
+fn main() {
+    let a = [None, [[[None, 1], None], None]]
+    let t: [[[[i64?]?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [18] ===
+=== source ===
+fn main() {
+    let a = [[None, [[None, 1], None]], None]
+    let t: [[[[i64?]?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [19] ===
+=== source ===
+fn main() {
+    let a = [None, [None, [[None, 1], None]]]
+    let t: [[[[i64?]?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [20] ===
+=== source ===
+fn main() {
+    let a = [[[None, [None, 1]], None], None]
+    let t: [[[[i64?]?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [21] ===
+=== source ===
+fn main() {
+    let a = [None, [[None, [None, 1]], None]]
+    let t: [[[[i64?]?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [22] ===
+=== source ===
+fn main() {
+    let a = [[None, [None, [None, 1]]], None]
+    let t: [[[[i64?]?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_none_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [23] ===
+=== source ===
+fn main() {
+    let a = [None, [None, [None, [None, 1]]]]
+    let t: [[[[i64?]?]?]?] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_generic_leaf_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [0] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+enum E<A> {
+    X(A)
+    Y
+}
+fn main() {
+    let a = [[[P(a: 1), Some(P(a: 1))]], [[P(a: 1)], None]]
+    let t: [[[P<i64>?]?]] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_generic_leaf_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [1] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+enum E<A> {
+    X(A)
+    Y
+}
+fn main() {
+    let a = [[[Some(P(a: 1)), P(a: 1)]], [[P(a: 1)], None]]
+    let t: [[[P<i64>?]?]] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_generic_leaf_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [2] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+enum E<A> {
+    X(A)
+    Y
+}
+fn main() {
+    let a = [[[E.X(1), None]], [[E.X(1)], None]]
+    let t: [[[E<i64>?]?]] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_generic_leaf_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [3] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+enum E<A> {
+    X(A)
+    Y
+}
+fn main() {
+    let a = [[[None, E.X(1)]], [[E.X(1)], None]]
+    let t: [[[E<i64>?]?]] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_generic_leaf_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [4] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+enum E<A> {
+    X(A)
+    Y
+}
+fn main() {
+    let a = [[[E.Y, None]], [[E.X(1)], None]]
+    let t: [[[E<i64>?]?]] = a
+    print(t.len())
+}
+
+=== expect found ===
+=== case a_generic_leaf_beside_each_layer_of_a_nested_array_should_give_one_type_in_each_order [5] ===
+=== source ===
+struct P<A> {
+    a: A
+}
+enum E<A> {
+    X(A)
+    Y
+}
+fn main() {
+    let a = [[[None, E.Y]], [[E.X(1)], None]]
+    let t: [[[E<i64>?]?]] = a
+    print(t.len())
+}
+
+=== expect found ===

@@ -1,0 +1,5446 @@
+=== case a_bound_that_writes_an_associated_type_should_give_at_most_the_limit_of_interfaces [1] ===
+=== source ===
+fn f<S: Source & Big<T.Item>, T: Source>(_s: S, _t: T) {}
+interface Big<X>: C257 {}
+interface C1 {
+    fn deep(self) -> i64
+}
+interface C2: C1 {}
+interface C3: C2 {}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0157 1:18
+=== case a_parameter_that_went_past_the_limit_should_stay_unknown_for_later_bounds [0] ===
+=== source ===
+interface Big<X>: C257 {}
+interface C1 {}
+interface C2: C1 {}
+interface C3: C2 {
+    type Key
+}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+fn f<V: Convert<S.Item>, S: Source & Big<R.Item>, W: Convert<S.Key>, R: Source>(_v: V, _s: S, _w: W, _r: R) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0157 261:38
+=== case a_parameter_that_went_past_the_limit_should_stay_unknown_for_later_bounds [1] ===
+=== source ===
+interface Big<X>: C257 {}
+interface C1 {}
+interface C2: C1 {
+    type Key
+}
+interface C3: C2 {}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+fn f<V: Convert<S.Item>, S: Source & Big<R.Item>, W: Convert<S.Key>, R: Source>(_v: V, _s: S, _w: W, _r: R) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0157 261:38
+=== case a_bound_that_writes_its_own_parameters_type_should_be_reported_past_the_limit [0] ===
+=== source ===
+interface Big<X>: C257 {}
+interface C1 {}
+interface C2: C1 {}
+interface C3: C2 {}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+fn f<S: Source & Big<S.Item>>(_s: S) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0157 259:18
+=== case a_bound_that_writes_its_own_parameters_type_should_be_reported_past_the_limit [1] ===
+=== source ===
+interface Big<X>: C257 {}
+interface C1 {}
+interface C2: C1 {}
+interface C3: C2 {}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+fn f<S: Big<S.Item> & Source>(_s: S) {}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0157 259:9
+=== case a_bound_that_writes_its_own_parameters_type_should_be_reported_past_the_limit [2] ===
+=== source ===
+interface Big<X>: C257 {}
+interface C1 {}
+interface C2: C1 {}
+interface C3: C2 {}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+struct H {
+    fn f<S: Source & Big<S.Item>>(self, _s: S) {}
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0157 260:22
+=== case an_associated_type_should_grow_a_cycle_by_what_its_choices_add [0] ===
+=== source ===
+interface Deep {
+    type Item: Deep
+    fn next(self) -> Item?
+}
+struct Chain<T> {
+    value: T
+}
+fn drain_all<S: Deep>(s: S) {
+    if let x = s.next() {
+        drain_all(x)
+    }
+}
+extend<T: Deep> Chain<T>: Deep {
+    type Item = Chain<Chain<T>>
+    fn next(self) -> Item? { None }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0140 10:9
+=== case an_associated_type_should_grow_a_cycle_by_what_its_choices_add [1] ===
+=== source ===
+interface Deep {
+    type Item: Deep
+    fn next(self) -> Item?
+}
+struct Chain<T> {
+    value: T
+}
+fn drain_all<S: Deep>(s: S) {
+    if let x = s.next() {
+        drain_all(x)
+    }
+}
+extend<T: Deep> Chain<T>: Deep {
+    type Item = Chain<T>
+    fn next(self) -> Item? { None }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+=== case an_associated_type_should_grow_a_cycle_by_what_its_choices_add [2] ===
+=== source ===
+interface Deep {
+    type Item: Deep
+    fn next(self) -> Item?
+}
+struct Chain<T> {
+    value: T
+}
+fn drain_all<S: Deep>(s: S) {
+    if let x = s.next() {
+        drain_all(x)
+    }
+}
+extend<T: Deep> Chain<T>: Deep {
+    type Item = T
+    fn next(self) -> Item? { None }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+=== case an_associated_type_should_grow_a_cycle_by_what_its_choices_add [3] ===
+=== source ===
+interface Deep {
+    type Item: Deep
+    fn next(self) -> Item?
+}
+struct Chain<T> {
+    value: T
+}
+fn drain_all<S: Deep>(s: S) {
+    if let x = s.next() {
+        drain_all(x)
+    }
+}
+extend<T: Deep> Chain<T>: Deep {
+    type Item = Chain<Chain<Chain<T>>>
+    fn next(self) -> Item? { None }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0140 10:9
+=== case an_enum_target_should_grow_a_cycle_by_what_its_choices_add [0] ===
+=== source ===
+interface Deep {
+    type Item: Deep
+    fn next(self) -> Item?
+}
+enum Chain<T> {
+    One(T)
+}
+fn drain_all<S: Deep>(s: S) {
+    if let x = s.next() {
+        drain_all(x)
+    }
+}
+extend<T: Deep> Chain<T>: Deep {
+    type Item = Chain<Chain<T>>
+    fn next(self) -> Item? { None }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0140 10:9
+=== case an_enum_target_should_grow_a_cycle_by_what_its_choices_add [1] ===
+=== source ===
+interface Deep {
+    type Item: Deep
+    fn next(self) -> Item?
+}
+enum Chain<T> {
+    One(T)
+}
+fn drain_all<S: Deep>(s: S) {
+    if let x = s.next() {
+        drain_all(x)
+    }
+}
+extend<T: Deep> Chain<T>: Deep {
+    type Item = Chain<T>
+    fn next(self) -> Item? { None }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+=== case an_unbounded_growth_should_close_a_cycle_through_each_type_that_reaches_it [0] ===
+=== source ===
+interface Ring {
+    type A: Ring
+    type B: Ring
+    type C: Ring
+    fn a(self) -> A?
+    fn b(self) -> B?
+    fn c(self) -> C?
+}
+struct Duo<X, Y> {
+    x: X
+    y: Y
+}
+extend<T: Ring, U: Ring> Duo<T, U>: Ring {
+    type A = Duo<Duo<T.B, U>, U>
+    type B = Duo<T.A, U>
+    type C = Duo<T.B, U>
+    fn a(self) -> A? { None }
+    fn b(self) -> B? { None }
+    fn c(self) -> C? { None }
+}
+fn go<R: Ring>(r: R) {
+    if let x = r.a() {
+        go(x)
+    }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0140 23:9
+=== case an_unbounded_growth_should_close_a_cycle_through_each_type_that_reaches_it [1] ===
+=== source ===
+interface Ring {
+    type A: Ring
+    type B: Ring
+    type C: Ring
+    fn a(self) -> A?
+    fn b(self) -> B?
+    fn c(self) -> C?
+}
+struct Duo<X, Y> {
+    x: X
+    y: Y
+}
+extend<T: Ring, U: Ring> Duo<T, U>: Ring {
+    type A = Duo<Duo<T.B, U>, U>
+    type B = Duo<T.A, U>
+    type C = Duo<T.B, U>
+    fn a(self) -> A? { None }
+    fn b(self) -> B? { None }
+    fn c(self) -> C? { None }
+}
+fn go<R: Ring>(r: R) {
+    if let x = r.b() {
+        go(x)
+    }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0140 23:9
+=== case an_unbounded_growth_should_close_a_cycle_through_each_type_that_reaches_it [2] ===
+=== source ===
+interface Ring {
+    type A: Ring
+    type B: Ring
+    type C: Ring
+    fn a(self) -> A?
+    fn b(self) -> B?
+    fn c(self) -> C?
+}
+struct Duo<X, Y> {
+    x: X
+    y: Y
+}
+extend<T: Ring, U: Ring> Duo<T, U>: Ring {
+    type A = Duo<Duo<T.B, U>, U>
+    type B = Duo<T.A, U>
+    type C = Duo<T.B, U>
+    fn a(self) -> A? { None }
+    fn b(self) -> B? { None }
+    fn c(self) -> C? { None }
+}
+fn go<R: Ring>(r: R) {
+    if let x = r.c() {
+        go(x)
+    }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0140 23:9
+=== case an_associated_type_that_passes_the_limit_should_be_reported_once_and_unknown [0] ===
+=== source ===
+interface W {
+    type Item: C257
+}
+interface C1 {
+    fn deep(self) -> i64
+}
+interface C2: C1 {}
+interface C3: C2 {}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+fn main() {}
+=== expect codes ===
+E0157 2:16
+=== case an_associated_type_that_passes_the_limit_should_be_reported_once_and_unknown [1] ===
+=== source ===
+interface W {
+    type Item: C257
+}
+fn f<S: W>(x: S.Item) {
+    need(x)
+    x.nothing()
+    let y: S.Item.Item = x
+}
+fn need<T: C1>(_y: T) {}
+interface C1 {
+    fn deep(self) -> i64
+}
+interface C2: C1 {}
+interface C3: C2 {}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+fn main() {}
+=== expect codes ===
+E0157 2:16
+=== case each_associated_type_of_an_interface_should_have_its_own_growth [0] ===
+=== source ===
+interface Two {
+    type Grows: Two
+    type Fixed: Two
+    fn grows(self) -> Grows?
+    fn fixed(self) -> Fixed?
+}
+struct Chain<T> {
+    value: T
+}
+struct Stop {}
+extend Stop: Two {
+    type Grows = Stop
+    type Fixed = Stop
+    fn grows(self) -> Grows? { None }
+    fn fixed(self) -> Fixed? { None }
+}
+extend<T: Two> Chain<T>: Two {
+    type Grows = Chain<Chain<T>>
+    type Fixed = Stop
+    fn grows(self) -> Grows? { None }
+    fn fixed(self) -> Fixed? { None }
+}
+fn go<R: Two>(r: R) {
+    if let x = r.grows() {
+        go(x)
+    }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0140 25:9
+=== case each_associated_type_of_an_interface_should_have_its_own_growth [1] ===
+=== source ===
+interface Two {
+    type Grows: Two
+    type Fixed: Two
+    fn grows(self) -> Grows?
+    fn fixed(self) -> Fixed?
+}
+struct Chain<T> {
+    value: T
+}
+struct Stop {}
+extend Stop: Two {
+    type Grows = Stop
+    type Fixed = Stop
+    fn grows(self) -> Grows? { None }
+    fn fixed(self) -> Fixed? { None }
+}
+extend<T: Two> Chain<T>: Two {
+    type Grows = Chain<Chain<T>>
+    type Fixed = Stop
+    fn grows(self) -> Grows? { None }
+    fn fixed(self) -> Fixed? { None }
+}
+fn go<R: Two>(r: R) {
+    if let x = r.fixed() {
+        go(x)
+    }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+=== case a_growth_should_add_up_a_chain_of_names_and_be_unbounded_on_a_cycle_that_nothing_starts [0] ===
+=== source ===
+interface I {
+    type A: I
+    type B: I
+    fn a(self) -> A
+    fn b(self) -> B
+}
+struct Leaf: I {
+    type A = Leaf
+    type B = Leaf
+    fn a(self) -> A { self }
+    fn b(self) -> B { self }
+}
+struct W<T> {
+    value: T
+}
+extend<T: I> W<T>: I {
+    type A = W<W<T>>
+    type B = T.A.A
+    fn a(self) -> A { panic("a") }
+    fn b(self) -> B { panic("b") }
+}
+fn drain<S: I>(s: S, run: bool) {
+    if run {
+        drain(s.b(), run)
+    }
+}
+fn main() {
+    drain(W(value: W(value: Leaf())), false)
+}
+
+=== expect codes ===
+E0140 24:9
+=== case a_growth_should_add_up_a_chain_of_names_and_be_unbounded_on_a_cycle_that_nothing_starts [1] ===
+=== source ===
+interface I {
+    type A: I
+    type B: I
+    fn a(self) -> A
+    fn b(self) -> B
+}
+struct Leaf: I {
+    type A = Leaf
+    type B = Leaf
+    fn a(self) -> A { self }
+    fn b(self) -> B { self }
+}
+struct W<T> {
+    value: T
+}
+extend<T: I> W<T>: I {
+    type A = W<W<T>>
+    type B = T.A.A.A
+    fn a(self) -> A { panic("a") }
+    fn b(self) -> B { panic("b") }
+}
+fn drain<S: I>(s: S, run: bool) {
+    if run {
+        drain(s.b(), run)
+    }
+}
+fn main() {
+    drain(W(value: W(value: Leaf())), false)
+}
+
+=== expect codes ===
+E0140 24:9
+=== case a_growth_should_add_up_a_chain_of_names_and_be_unbounded_on_a_cycle_that_nothing_starts [2] ===
+=== source ===
+interface I {
+    type A: I
+    type B: I
+    fn a(self) -> A
+    fn b(self) -> B
+}
+struct Leaf: I {
+    type A = Leaf
+    type B = Leaf
+    fn a(self) -> A { self }
+    fn b(self) -> B { self }
+}
+struct W<T> {
+    value: T
+}
+extend<T: I> W<T>: I {
+    type A = W<T>
+    type B = T.A.A
+    fn a(self) -> A { panic("a") }
+    fn b(self) -> B { panic("b") }
+}
+fn drain<S: I>(s: S, run: bool) {
+    if run {
+        drain(s.b(), run)
+    }
+}
+fn main() {
+    drain(W(value: W(value: Leaf())), false)
+}
+
+=== expect codes ===
+=== case a_growth_should_add_up_a_chain_of_names_and_be_unbounded_on_a_cycle_that_nothing_starts [3] ===
+=== source ===
+interface I {
+    type A: I
+    type B: I
+    fn a(self) -> A
+    fn b(self) -> B
+}
+struct Leaf: I {
+    type A = Leaf
+    type B = Leaf
+    fn a(self) -> A { self }
+    fn b(self) -> B { self }
+}
+struct W<T> {
+    value: T
+}
+extend<T: I> W<T>: I {
+    type A = W<W<T>>
+    type B = T.A
+    fn a(self) -> A { panic("a") }
+    fn b(self) -> B { panic("b") }
+}
+fn drain<S: I>(s: S, run: bool) {
+    if run {
+        drain(s.b(), run)
+    }
+}
+fn main() {
+    drain(W(value: W(value: Leaf())), false)
+}
+
+=== expect codes ===
+=== case a_growth_should_add_up_a_chain_of_names_and_be_unbounded_on_a_cycle_that_nothing_starts [4] ===
+=== source ===
+interface I {
+    type A: I
+    type B: I
+    fn a(self) -> A
+    fn b(self) -> B
+}
+struct Leaf: I {
+    type A = Leaf
+    type B = Leaf
+    fn a(self) -> A { self }
+    fn b(self) -> B { self }
+}
+struct W<T> {
+    value: T
+}
+extend<T: I> W<T>: I {
+    type A = W<W<T.A>>
+    type B = T
+    fn a(self) -> A { panic("a") }
+    fn b(self) -> B { panic("b") }
+}
+fn drain<S: I>(s: S, run: bool) {
+    if run {
+        drain(s.a(), run)
+    }
+}
+fn main() {
+    drain(W(value: W(value: Leaf())), false)
+}
+
+=== expect codes ===
+E0140 24:9
+=== case a_growth_should_add_up_a_chain_of_names_and_be_unbounded_on_a_cycle_that_nothing_starts [5] ===
+=== source ===
+interface I {
+    type A: I
+    type B: I
+    fn a(self) -> A
+    fn b(self) -> B
+}
+struct Leaf: I {
+    type A = Leaf
+    type B = Leaf
+    fn a(self) -> A { self }
+    fn b(self) -> B { self }
+}
+struct W<T> {
+    value: T
+}
+extend<T: I> W<T>: I {
+    type A = W<T.A>
+    type B = T
+    fn a(self) -> A { panic("a") }
+    fn b(self) -> B { panic("b") }
+}
+fn drain<S: I>(s: S, run: bool) {
+    if run {
+        drain(s.a(), run)
+    }
+}
+fn main() {
+    drain(W(value: W(value: Leaf())), false)
+}
+
+=== expect codes ===
+=== case a_class_in_the_arguments_of_an_associated_type_should_close_a_cycle ===
+=== source ===
+interface Conv<A> {
+    type Out
+    fn conv(self) -> Out
+}
+struct Nest<T, X: Conv<Nest<[T], X>>> {
+    f: X.Out
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0154 5:34
+E0140 6:8
+=== case a_choice_should_add_the_growth_of_the_associated_type_it_names [0] ===
+=== source ===
+interface Two {
+    type A: Two
+    type B: Two
+    fn a(self) -> A?
+    fn poke(self)
+}
+struct Chain<T> {
+    value: T
+}
+fn go<S: Two>(s: S) {
+    if let x = s.a() {
+        x.poke()
+    }
+}
+extend<T: Two> Chain<T>: Two {
+    type A = Chain<T.B>
+    type B = Chain<Chain<T>>
+    fn a(self) -> A? { None }
+    fn poke(self) {
+        go(self.value)
+    }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+=== case a_choice_should_add_the_growth_of_the_associated_type_it_names [1] ===
+=== source ===
+interface Two {
+    type A: Two
+    type B: Two
+    fn a(self) -> A?
+    fn poke(self)
+}
+struct Chain<T> {
+    value: T
+}
+fn go<S: Two>(s: S) {
+    if let x = s.a() {
+        x.poke()
+    }
+}
+extend<T: Two> Chain<T>: Two {
+    type A = Chain<Chain<T.B>>
+    type B = Chain<T>
+    fn a(self) -> A? { None }
+    fn poke(self) {
+        go(self.value)
+    }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+=== case a_choice_should_add_the_growth_of_the_associated_type_it_names [2] ===
+=== source ===
+interface Two {
+    type A: Two
+    type B: Two
+    fn a(self) -> A?
+    fn poke(self)
+}
+struct Chain<T> {
+    value: T
+}
+fn go<S: Two>(s: S) {
+    if let x = s.a() {
+        x.poke()
+    }
+}
+extend<T: Two> Chain<T>: Two {
+    type A = Chain<T.B>
+    type B = Chain<Chain<Chain<T>>>
+    fn a(self) -> A? { None }
+    fn poke(self) {
+        go(self.value)
+    }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0140 12:9
+=== case a_choice_should_add_the_growth_of_the_associated_type_it_names [3] ===
+=== source ===
+interface Two {
+    type A: Two
+    type B: Two
+    fn a(self) -> A?
+    fn poke(self)
+}
+struct Chain<T> {
+    value: T
+}
+fn go<S: Two>(s: S) {
+    if let x = s.a() {
+        x.poke()
+    }
+}
+extend<T: Two> Chain<T>: Two {
+    type A = Chain<Chain<Chain<T.B>>>
+    type B = Chain<T>
+    fn a(self) -> A? { None }
+    fn poke(self) {
+        go(self.value)
+    }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0140 12:9
+=== case a_method_should_check_the_bound_of_an_associated_types_parameter_first ===
+=== source ===
+extend<T: Marker> Wrap<T>: Source {
+    type Item = Tag
+    fn next(self) -> Item? { None }
+}
+struct Holder<S: Source> {
+    held: S
+    fn put<U: Source>(self, u: U, x: U.Item) -> i64 { 1 }
+    fn both<U: Source, V: Marker>(self, u: U, x: U.Item, v: V) -> i64 { 1 }
+    fn later<A, U: Source>(self, a: A, u: U, x: U.Item) -> i64 { 1 }
+}
+fn t() {
+    let node = Node(id: 1)
+    let h = Holder(held: Countdown(n: 1))
+    let a = h.put(Wrap(value: node), "x")
+    let b = h.both(Countdown(n: 1), "y", node)
+    let c = h.later(1, Wrap(value: node), "z")
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect codes ===
+E0154 14:19
+E0032 15:37
+E0154 15:42
+E0154 16:24
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [0: a1, written after] ===
+=== source ===
+interface It {
+    type Item
+}
+interface J: K {
+    fn a(self) -> Self.Item
+}
+interface K: It {}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [1: a1, written first (green before and after)] ===
+=== source ===
+interface It {
+    type Item
+}
+interface K: It {}
+interface J: K {
+    fn a(self) -> Self.Item
+}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [2: a2, written after] ===
+=== source ===
+interface Conv<A> {}
+interface Has {
+    type Item
+}
+interface I<T: J> {
+    type A: Conv<T.Item>
+}
+interface J: Has {}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [3: a2, written first (green before and after)] ===
+=== source ===
+interface Conv<A> {}
+interface Has {
+    type Item
+}
+interface J: Has {}
+interface I<T: J> {
+    type A: Conv<T.Item>
+}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [4: n3, written after] ===
+=== source ===
+interface Conv<A> {}
+interface Has {
+    type Item
+}
+interface I<T: J, U: Conv<T.Item>> {}
+interface J: Has {}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [5: n3, written first (green before and after)] ===
+=== source ===
+interface Conv<A> {}
+interface Has {
+    type Item
+}
+interface J: Has {}
+interface I<T: J, U: Conv<T.Item>> {}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [6: n4, written after] ===
+=== source ===
+interface Has {
+    type Item
+}
+interface I {
+    fn f<U: J>(self, u: U) -> U.Item
+}
+interface J: Has {}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [7: n4, written first (green before and after)] ===
+=== source ===
+interface Has {
+    type Item
+}
+interface J: Has {}
+interface I {
+    fn f<U: J>(self, u: U) -> U.Item
+}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [8: n5, written after] ===
+=== source ===
+interface Has {
+    type Item
+}
+interface I: J {
+    fn f(self, x: Self.Item)
+}
+interface J: Has {}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [9: n5, written first (green before and after)] ===
+=== source ===
+interface Has {
+    type Item
+}
+interface J: Has {}
+interface I: J {
+    fn f(self, x: Self.Item)
+}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [10: n6, written after] ===
+=== source ===
+interface Conv<A> {}
+interface Has {
+    type Item
+}
+interface I: J {
+    type A: Conv<Self.Item>
+}
+interface J: Has {}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [11: n6, written first (green before and after)] ===
+=== source ===
+interface Conv<A> {}
+interface Has {
+    type Item
+}
+interface J: Has {}
+interface I: J {
+    type A: Conv<Self.Item>
+}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [12: n8, written after] ===
+=== source ===
+interface It {
+    type Item
+}
+interface J: K {
+    fn a(self) -> Self.Item
+}
+interface K: L {}
+interface L: It {}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [13: n8, written first (green before and after)] ===
+=== source ===
+interface It {
+    type Item
+}
+interface L: It {}
+interface K: L {}
+interface J: K {
+    fn a(self) -> Self.Item
+}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [14: n13, written after] ===
+=== source ===
+interface Has {
+    type Item
+}
+interface I<T: J> {
+    fn f(self, x: T.Item)
+}
+interface J: Has {}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [15: n13, written first (green before and after)] ===
+=== source ===
+interface Has {
+    type Item
+}
+interface J: Has {}
+interface I<T: J> {
+    fn f(self, x: T.Item)
+}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [16: n16, written after] ===
+=== source ===
+interface Has<A> {
+    type Item
+}
+interface I<T: J> {
+    fn f(self) -> T.Item
+}
+interface J: Has<Self> {}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [17: n16, written first (green before and after)] ===
+=== source ===
+interface Has<A> {
+    type Item
+}
+interface J: Has<Self> {}
+interface I<T: J> {
+    fn f(self) -> T.Item
+}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [18: p3, written after] ===
+=== source ===
+interface Has {
+    type Inner
+}
+interface I<T: J> {
+    fn f(self, x: T.Item.Inner)
+}
+interface J {
+    type Item: Has
+}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [19: p3, written first (green before and after)] ===
+=== source ===
+interface Has {
+    type Inner
+}
+interface J {
+    type Item: Has
+}
+interface I<T: J> {
+    fn f(self, x: T.Item.Inner)
+}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [20: a3, written after] ===
+=== source ===
+interface It {
+    type Item
+}
+interface J: K {
+    fn a(self) -> Self.Item
+}
+interface K: Missing {}
+fn main() {}
+=== expect codes ===
+E0030 7:14
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [21: a3, written first (green before and after)] ===
+=== source ===
+interface It {
+    type Item
+}
+interface K: Missing {}
+interface J: K {
+    fn a(self) -> Self.Item
+}
+fn main() {}
+=== expect codes ===
+E0030 4:14
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [22: n10, written after] ===
+=== source ===
+interface It {
+    type Item
+}
+interface A: B {
+    fn f(self) -> Self.Item
+}
+interface B: A, It {}
+fn main() {}
+=== expect codes ===
+E0150 4:14
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [23: n10, written first (green before and after)] ===
+=== source ===
+interface It {
+    type Item
+}
+interface B: A, It {}
+interface A: B {
+    fn f(self) -> Self.Item
+}
+fn main() {}
+=== expect codes ===
+E0150 4:14
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [24: n14, written after] ===
+=== source ===
+interface Has {
+    type Item
+}
+interface I<T: J> {
+    fn f(self) -> [T.Item]
+}
+interface J: Missing {}
+fn main() {}
+=== expect codes ===
+E0030 7:14
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [25: n14, written first (green before and after)] ===
+=== source ===
+interface Has {
+    type Item
+}
+interface J: Missing {}
+interface I<T: J> {
+    fn f(self) -> [T.Item]
+}
+fn main() {}
+=== expect codes ===
+E0030 4:14
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [26: n15, written after] ===
+=== source ===
+interface Has {
+    type Item
+}
+interface I: J {
+    fn f(self) -> Self.Item
+}
+interface J: Has<i64> {}
+fn main() {}
+=== expect codes ===
+E0137 7:17
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [27: n15, written first (green before and after)] ===
+=== source ===
+interface Has {
+    type Item
+}
+interface J: Has<i64> {}
+interface I: J {
+    fn f(self) -> Self.Item
+}
+fn main() {}
+=== expect codes ===
+E0137 4:17
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [28: p4, written after] ===
+=== source ===
+interface I<T: J> {
+    fn f(self, x: T.Item.Inner)
+}
+interface J {
+    type Item: Missing
+}
+fn main() {}
+=== expect codes ===
+E0030 5:16
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [29: p4, written first (green before and after)] ===
+=== source ===
+interface J {
+    type Item: Missing
+}
+interface I<T: J> {
+    fn f(self, x: T.Item.Inner)
+}
+fn main() {}
+=== expect codes ===
+E0030 2:16
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [30: p5, the member bound before its declaration] ===
+=== source ===
+interface Has {
+    type Inner
+}
+interface Conv<A> {}
+interface I {
+    type A: Conv<Self.B.Inner>
+    type B: Has
+}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [31: p5, the declaration first (green before and after)] ===
+=== source ===
+interface Has {
+    type Inner
+}
+interface Conv<A> {}
+interface I {
+    type B: Has
+    type A: Conv<Self.B.Inner>
+}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [32: p5, a bound that names no member before the one that does] ===
+=== source ===
+interface Has {
+    type Inner
+}
+interface Conv<A> {}
+interface Other {}
+interface I {
+    type A: Other & Conv<Self.B.Inner>
+    type B: Has
+}
+fn main() {}
+=== expect clean ===
+=== case an_associated_type_read_through_a_later_interface_should_check_as_when_written_first [33: p6, written after] ===
+=== source ===
+interface Has {
+    type Inner
+}
+interface I: J {
+    fn f(self) -> Self.Item.Inner
+}
+interface J {
+    type Item: Has
+}
+fn main() {}
+=== expect clean ===
+=== case an_inheritance_argument_that_names_a_member_should_be_reported_from_its_text [0: n9, written after] ===
+=== source ===
+interface It {
+    type Item
+}
+interface G<X> {}
+interface J: K, G<Self.Item> {}
+interface K: It {}
+fn main() {}
+=== expect codes ===
+E0151 5:19
+=== case an_inheritance_argument_that_names_a_member_should_be_reported_from_its_text [1: n9, written first] ===
+=== source ===
+interface It {
+    type Item
+}
+interface K: It {}
+interface G<X> {}
+interface J: K, G<Self.Item> {}
+fn main() {}
+=== expect codes ===
+E0151 6:19
+=== case an_inheritance_argument_that_names_a_member_should_be_reported_from_its_text [2: p1 (green before and after)] ===
+=== source ===
+interface G<X> {}
+interface J: G<Self.Item> {
+    type Item
+}
+fn main() {}
+=== expect codes ===
+E0151 2:16
+=== case an_inheritance_argument_that_names_a_member_should_be_reported_from_its_text [3: m1 (green before and after)] ===
+=== source ===
+interface Has {
+    type Item
+}
+interface G<X> {}
+interface J<T: Has>: G<T.Item> {}
+fn main() {}
+=== expect codes ===
+E0151 5:24
+=== case an_inheritance_argument_that_names_a_member_should_be_reported_from_its_text [4: m2, a bare name that is no member (green before and after)] ===
+=== source ===
+interface Has {
+    type Item
+}
+interface G<X> {}
+interface J: Has, G<Item> {}
+interface K: G<Item> {
+    type Item
+}
+fn main() {}
+=== expect codes ===
+E0030 5:21
+E0151 6:16
+=== case an_inheritance_argument_that_names_a_member_should_be_reported_from_its_text [5: e1, mutual parameters] ===
+=== source ===
+interface Has {
+    type Item
+}
+interface G<X> {}
+interface A<T: B<T>>: Has, G<T.Item> {}
+interface B<U: A<U>>: Has, G<U.Item> {}
+fn main() {}
+=== expect codes ===
+E0151 5:30
+E0151 6:30
+=== case an_inheritance_argument_that_names_a_member_should_be_reported_from_its_text [6: e2, a member that does not exist] ===
+=== source ===
+interface Has {
+    type Item
+}
+interface G<X> {}
+interface J<T: Has>: G<T.Nope> {}
+fn main() {}
+=== expect codes ===
+E0151 5:24
+=== case an_inheritance_argument_that_names_a_member_should_be_reported_from_its_text [7: e3, an entry that is no interface] ===
+=== source ===
+interface Has {
+    type Item
+}
+interface J: Has, Nope<Self.Item> {}
+fn main() {}
+=== expect codes ===
+E0151 4:24
+=== case an_inheritance_argument_that_names_a_member_should_be_reported_from_its_text [8: e4, an array argument (green before and after)] ===
+=== source ===
+interface Has {
+    type Item
+}
+interface G<X, Y> {}
+interface J<T: Has>: G<T, [T.Item]> {}
+fn main() {}
+=== expect codes ===
+E0151 5:27
+=== case an_inheritance_argument_that_names_a_member_should_be_reported_from_its_text [9: e6, a member as an entry] ===
+=== source ===
+interface It {
+    type Item
+}
+interface K: It {}
+interface J: K, Self.Item {}
+fn main() {}
+=== expect codes ===
+E0148 5:17
+=== case an_inheritance_argument_that_names_a_member_should_be_reported_from_its_text [10: e7, an array of a member as an entry] ===
+=== source ===
+interface It {
+    type Item
+}
+interface K: It {}
+interface J: K, [Self.Item] {}
+fn main() {}
+=== expect codes ===
+E0148 5:17
+=== case an_inheritance_argument_that_names_a_member_should_be_reported_from_its_text [11: e9, an optional member as an entry] ===
+=== source ===
+interface It {
+    type Item
+}
+interface K: It {}
+interface J: K, Self.Item? {}
+fn main() {}
+=== expect codes ===
+E0148 5:17
+=== case an_inheritance_argument_that_names_a_member_should_be_reported_from_its_text [12: e12, an optional applied entry whose argument is a member (g] ===
+=== source ===
+interface Has {
+    type Item
+}
+interface G<X> {}
+interface J: Has, G<Self.Item>? {}
+fn main() {}
+=== expect codes ===
+E0148 5:19
+=== case an_inheritance_argument_that_names_a_member_should_be_reported_from_its_text [13: e10, an `any` entry whose argument is a member] ===
+=== source ===
+interface It {
+    type Item
+}
+interface K: It {}
+interface G<X> {}
+interface J: K, any G<Self.Item> {}
+fn main() {}
+=== expect codes ===
+E0148 6:17
+=== case an_inheritance_argument_that_names_a_member_should_be_reported_from_its_text [14: e8, a member of a parameter as an entry, written after] ===
+=== source ===
+interface It {
+    type Item
+}
+interface J<T: K>: T.Item {}
+interface K: It {}
+fn main() {}
+=== expect codes ===
+E0148 4:20
+=== case an_inheritance_argument_that_names_a_member_should_be_reported_from_its_text [15: e8, written first (green before and after)] ===
+=== source ===
+interface It {
+    type Item
+}
+interface K: It {}
+interface J<T: K>: T.Item {}
+fn main() {}
+=== expect codes ===
+E0148 5:20
+=== case an_inheritance_argument_that_names_a_member_should_be_reported_from_its_text [16: x2, a member of an own associated type] ===
+=== source ===
+interface Has {
+    type Inner
+}
+interface G<X> {}
+interface K: G<Item.Inner> {
+    type Item: Has
+}
+fn main() {}
+=== expect codes ===
+E0151 5:16
+=== case an_inheritance_member_over_another_base_should_resolve_as_before [0: m4, a member over a struct (green before and after)] ===
+=== source ===
+interface Has {
+    type Item
+}
+struct C: Has {
+    type Item = i64
+}
+interface G<X> {}
+interface J: G<C.Item> {}
+fn f(x: C.Item) -> i64 { x }
+fn main() { print(f(1)) }
+=== expect codes ===
+E0030 8:16
+E0030 9:9
+=== case an_inheritance_member_over_another_base_should_resolve_as_before [1: e11, a member over an applied base (green before and after)] ===
+=== source ===
+interface G<X> {}
+struct Box<T> {
+    v: T
+}
+interface J<T>: G<Box<T>.Item> {}
+fn main() {}
+=== expect codes ===
+E0030 5:19
+=== case an_inheritance_member_over_another_base_should_resolve_as_before [2: x1, a member over a struct (green before and after)] ===
+=== source ===
+interface Has {
+    type Item
+}
+struct C: Has {
+    type Item = i64
+}
+interface J: C.Item {}
+fn main() {}
+=== expect codes ===
+E0030 7:14
+=== case an_inheritance_member_over_another_base_should_resolve_as_before [3: x3, a member over an unknown name (green before and after)] ===
+=== source ===
+interface J: Nope.Item {}
+fn main() {}
+=== expect codes ===
+E0030 1:14
+=== case the_checks_that_an_inheritance_list_queues_should_take_the_bounds_of_its_interface [0: m3, an argument that needs the bound of the parameter] ===
+=== source ===
+interface O {}
+interface K<X: O> {}
+interface J<T: O>: K<T> {}
+interface L<T>: K<T> {}
+fn main() {}
+=== expect codes ===
+E0154 4:19
+=== case the_checks_that_an_inheritance_list_queues_should_take_the_bounds_of_its_interface [1: q1, an alias that reads a member] ===
+=== source ===
+interface Has {
+    type Part
+}
+interface G<X> {}
+type Al<T> = T.Part
+interface J<T: Has>: G<Al<T>> {}
+fn main() {}
+=== expect codes ===
+E0151 6:24
+=== case the_checks_that_an_inheritance_list_queues_should_take_the_bounds_of_its_interface [2: e5, a requirement that applies a struct to the parameter] ===
+=== source ===
+interface O {}
+struct Box<X: O> {
+    v: X
+}
+interface K<X: O> {}
+interface J<T: O>: K<T> {
+    fn f(self, x: Box<T>)
+}
+fn main() {}
+=== expect clean ===
+=== case a_read_through_an_associated_type_whose_bound_names_a_member_should_not_panic [0: q5-bad, a read through a bound that names a member] ===
+=== source ===
+interface Has2<X> {
+    type Inner
+}
+interface I<T: J> {
+    fn f(self, x: T.A.Inner)
+}
+interface J {
+    type B
+    type A: Has2<Self.B>
+}
+fn main() {}
+=== expect clean ===
+=== case a_read_through_an_associated_type_whose_bound_names_a_member_should_not_panic [1: q5-self, the same inside one interface, with a requirement t] ===
+=== source ===
+interface Has2<X> {
+    type Inner
+}
+interface Conv<X> {}
+interface J {
+    type C: Conv<Self.A.Inner>
+    type B
+    type A: Has2<Self.B>
+    fn f(self) -> Self.A.Inner
+}
+fn main() {}
+=== expect clean ===
+=== case required_type_should_pick_as_on_main [0: a typed let picks] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string {
+        "a"
+    }
+}
+extend S: Code {
+    fn name(self) -> i64 {
+        2
+    }
+}
+fn id<T>(x: T) -> T { x }
+fn take(n: i64) {}
+fn pair<T>(a: T, b: T) {}
+struct P {
+    n: i64
+}
+fn main() {
+    let s = S()
+    let k: i64 = 7
+    let o: i64? = None
+    let z: i64 = s.name()
+    print(z)
+}
+=== expect clean ===
+=== case required_type_should_pick_as_on_main [1: a parameter picks] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string {
+        "a"
+    }
+}
+extend S: Code {
+    fn name(self) -> i64 {
+        2
+    }
+}
+fn id<T>(x: T) -> T { x }
+fn take(n: i64) {}
+fn pair<T>(a: T, b: T) {}
+struct P {
+    n: i64
+}
+fn main() {
+    let s = S()
+    let k: i64 = 7
+    let o: i64? = None
+    take(s.name())
+}
+=== expect clean ===
+=== case required_type_should_pick_as_on_main [2: a result picks] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string {
+        "a"
+    }
+}
+extend S: Code {
+    fn name(self) -> i64 {
+        2
+    }
+}
+fn id<T>(x: T) -> T { x }
+fn take(n: i64) {}
+fn pair<T>(a: T, b: T) {}
+struct P {
+    n: i64
+}
+fn r(s: S) -> i64 {
+    s.name()
+}
+fn main() {
+    let s = S()
+    let k: i64 = 7
+    let o: i64? = None
+    print(r(s))
+}
+=== expect clean ===
+=== case required_type_should_pick_as_on_main [3: a field picks] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string {
+        "a"
+    }
+}
+extend S: Code {
+    fn name(self) -> i64 {
+        2
+    }
+}
+fn id<T>(x: T) -> T { x }
+fn take(n: i64) {}
+fn pair<T>(a: T, b: T) {}
+struct P {
+    n: i64
+}
+fn main() {
+    let s = S()
+    let k: i64 = 7
+    let o: i64? = None
+    let p = P(n: s.name())
+    print(p.n)
+}
+=== expect clean ===
+=== case required_type_should_pick_as_on_main [4: an assignment to a typed place picks] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string {
+        "a"
+    }
+}
+extend S: Code {
+    fn name(self) -> i64 {
+        2
+    }
+}
+fn id<T>(x: T) -> T { x }
+fn take(n: i64) {}
+fn pair<T>(a: T, b: T) {}
+struct P {
+    n: i64
+}
+fn main() {
+    let s = S()
+    let k: i64 = 7
+    let o: i64? = None
+    let mut q: i64 = 0
+    q = s.name()
+    print(q)
+}
+=== expect clean ===
+=== case required_type_should_pick_as_on_main [5: a wrap picks] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string {
+        "a"
+    }
+}
+extend S: Code {
+    fn name(self) -> i64 {
+        2
+    }
+}
+fn id<T>(x: T) -> T { x }
+fn take(n: i64) {}
+fn pair<T>(a: T, b: T) {}
+struct P {
+    n: i64
+}
+fn main() {
+    let s = S()
+    let k: i64 = 7
+    let o: i64? = None
+    let z: i64? = s.name()
+    print(z ?? 0)
+}
+=== expect clean ===
+=== case required_type_should_pick_as_on_main [6: a branch under a required type picks] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string {
+        "a"
+    }
+}
+extend S: Code {
+    fn name(self) -> i64 {
+        2
+    }
+}
+fn id<T>(x: T) -> T { x }
+fn take(n: i64) {}
+fn pair<T>(a: T, b: T) {}
+struct P {
+    n: i64
+}
+fn main() {
+    let s = S()
+    let k: i64 = 7
+    let o: i64? = None
+    let z: i64 = if k > 1 {
+        s.name()
+    } else {
+        0
+    }
+    print(z)
+}
+=== expect clean ===
+=== case required_type_should_pick_as_on_main [7: an array element under a required type picks] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string {
+        "a"
+    }
+}
+extend S: Code {
+    fn name(self) -> i64 {
+        2
+    }
+}
+fn id<T>(x: T) -> T { x }
+fn take(n: i64) {}
+fn pair<T>(a: T, b: T) {}
+struct P {
+    n: i64
+}
+fn main() {
+    let s = S()
+    let k: i64 = 7
+    let o: i64? = None
+    let z: [i64] = [s.name()]
+    print(z.len())
+}
+=== expect clean ===
+=== case required_type_should_pick_as_on_main [8: a type that the expected type fixes through T picks] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string {
+        "a"
+    }
+}
+extend S: Code {
+    fn name(self) -> i64 {
+        2
+    }
+}
+fn id<T>(x: T) -> T { x }
+fn take(n: i64) {}
+fn pair<T>(a: T, b: T) {}
+struct P {
+    n: i64
+}
+fn main() {
+    let s = S()
+    let k: i64 = 7
+    let o: i64? = None
+    let z: i64 = id(s.name())
+    print(z)
+}
+=== expect clean ===
+=== case required_type_should_pick_as_on_main [9: a type fixed through Some picks] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string {
+        "a"
+    }
+}
+extend S: Code {
+    fn name(self) -> i64 {
+        2
+    }
+}
+fn id<T>(x: T) -> T { x }
+fn take(n: i64) {}
+fn pair<T>(a: T, b: T) {}
+struct P {
+    n: i64
+}
+fn main() {
+    let s = S()
+    let k: i64 = 7
+    let o: i64? = None
+    let z: i64? = Some(s.name())
+    print(z ?? 0)
+}
+=== expect clean ===
+=== case required_type_should_pick_as_on_main [10: a type fixed through a generic constructor picks] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string {
+        "a"
+    }
+}
+extend S: Code {
+    fn name(self) -> i64 {
+        2
+    }
+}
+fn id<T>(x: T) -> T { x }
+fn take(n: i64) {}
+fn pair<T>(a: T, b: T) {}
+struct P {
+    n: i64
+}
+fn main() {
+    let s = S()
+    let k: i64 = 7
+    let o: i64? = None
+    let r: Result<i64, string> = Ok(s.name())
+    print(r == Ok(1))
+}
+=== expect clean ===
+=== case required_type_should_pick_as_on_main [11: pair with k first picks] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string {
+        "a"
+    }
+}
+extend S: Code {
+    fn name(self) -> i64 {
+        2
+    }
+}
+fn id<T>(x: T) -> T { x }
+fn take(n: i64) {}
+fn pair<T>(a: T, b: T) {}
+struct P {
+    n: i64
+}
+fn main() {
+    let s = S()
+    let k: i64 = 7
+    let o: i64? = None
+    pair(k, s.name())
+}
+=== expect clean ===
+=== case required_type_should_pick_as_on_main [12: pair with s.name() first picks] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string {
+        "a"
+    }
+}
+extend S: Code {
+    fn name(self) -> i64 {
+        2
+    }
+}
+fn id<T>(x: T) -> T { x }
+fn take(n: i64) {}
+fn pair<T>(a: T, b: T) {}
+struct P {
+    n: i64
+}
+fn main() {
+    let s = S()
+    let k: i64 = 7
+    let o: i64? = None
+    pair(s.name(), k)
+}
+=== expect clean ===
+=== case required_type_should_pick_as_on_main [13: the string literal form keeps main] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string {
+        "a"
+    }
+}
+extend S: Code {
+    fn name(self) -> i64 {
+        2
+    }
+}
+fn id<T>(x: T) -> T { x }
+fn take(n: i64) {}
+fn pair<T>(a: T, b: T) {}
+struct P {
+    n: i64
+}
+fn main() {
+    let s = S()
+    let k: i64 = 7
+    let o: i64? = None
+    print(id(s.name()) == "a")
+}
+=== expect clean ===
+=== case required_type_should_pick_as_on_main [14: the integer literal form picks] ===
+prelude: std
+=== source ===
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string {
+        "a"
+    }
+}
+extend S: Code {
+    fn name(self) -> i64 {
+        2
+    }
+}
+fn id<T>(x: T) -> T { x }
+fn take(n: i64) {}
+fn pair<T>(a: T, b: T) {}
+struct P {
+    n: i64
+}
+fn main() {
+    let s = S()
+    let k: i64 = 7
+    let o: i64? = None
+    print(id(s.name()) == 7)
+}
+=== expect clean ===
+=== case associated_type_member_bounds_should_resolve_on_demand [0: later, cross-interface] ===
+=== source ===
+interface Has2<X> {
+    type Inner
+}
+interface I<T: J> {
+    fn f(self, x: T.A.Inner)
+}
+interface J {
+    type B
+    type A: Has2<Self.B>
+}
+fn main() {}
+=== expect clean ===
+=== case associated_type_member_bounds_should_resolve_on_demand [1: later, unchanged] ===
+=== source ===
+interface Has2<X> {
+    type Inner
+}
+interface J {
+    type B
+    type A: Has2<Self.B>
+}
+interface I<T: J> {
+    fn f(self, x: T.A.Inner)
+}
+fn main() {}
+=== expect clean ===
+=== case associated_type_member_bounds_should_resolve_on_demand [2: one, same-interface] ===
+=== source ===
+interface Has2<X> {
+    type Inner
+}
+interface Conv<X> {}
+interface J {
+    type C: Conv<Self.A.Inner>
+    type B
+    type A: Has2<Self.B>
+    fn f(self) -> Self.A.Inner
+}
+fn main() {}
+=== expect clean ===
+=== case associated_type_member_bounds_should_resolve_on_demand [3: one, unchanged] ===
+=== source ===
+interface Has2<X> {
+    type Inner
+}
+interface Conv<X> {}
+interface J {
+    type B
+    type A: Has2<Self.B>
+    type C: Conv<Self.A.Inner>
+    fn f(self) -> Self.A.Inner
+}
+fn main() {}
+=== expect clean ===
+=== case associated_type_member_bounds_should_resolve_on_demand [4: param, same-interface parameter bound] ===
+=== source ===
+interface Has2<X> {
+    type Inner
+}
+interface Conv<X> {}
+interface J<U: Conv<Self.A.Inner>> {
+    type B
+    type A: Has2<Self.B>
+}
+fn main() {}
+=== expect clean ===
+=== case associated_type_member_bounds_should_resolve_on_demand [5: cross-interface member-bearing parameter bound] ===
+=== source ===
+interface Src {
+    type Item
+}
+interface Conv<X> {
+    type Out
+}
+interface Has2<X> {
+    type Y
+}
+struct Impl: Src {
+    type Item = i64
+}
+struct Impl2: Conv<i64> {
+    type Out = i64
+}
+interface I<T: J<Impl, Impl2>> {
+    fn f(self, x: T.A.Y)
+}
+interface J<V: Src, U: Conv<V.Item>> {
+    type A: Has2<U.Out>
+}
+fn main() {}
+=== expect clean ===
+=== case associated_type_member_bounds_should_resolve_on_demand [6: same-interface param bound reading assoc whose bound reads l] ===
+=== source ===
+interface Src {
+    type Item
+}
+interface Conv<X> {
+    type Out
+}
+interface Has<X> {
+    type Z
+}
+interface Has2<X> {
+    type Y
+}
+interface J<W: Has<Self.A.Y>, V: Src, U: Conv<V.Item>> {
+    type A: Has2<U.Out>
+}
+fn main() {}
+=== expect clean ===
+=== case associated_type_member_bounds_should_resolve_on_demand [7: non-member bound beside self-referencing member bound] ===
+=== source ===
+interface Source {
+    type Item
+}
+interface Convert<X> {}
+interface J<S: Source & Convert<S.Item>> {}
+fn main() {}
+=== expect clean ===
+=== case associated_type_member_bounds_should_resolve_on_demand [8: inherited interface declaring member-bound assoc type] ===
+=== source ===
+interface Has2<X> {
+    type Inner
+}
+interface I<T: Sub> {
+    fn f(self, x: T.A.Inner)
+}
+interface Sub: Base {}
+interface Base {
+    type B
+    type A: Has2<Self.B>
+}
+fn main() {}
+=== expect clean ===
+=== case associated_type_member_bounds_should_resolve_on_demand [9: inherited interface, unchanged] ===
+=== source ===
+interface Has2<X> {
+    type Inner
+}
+interface Base {
+    type B
+    type A: Has2<Self.B>
+}
+interface Sub: Base {}
+interface I<T: Sub> {
+    fn f(self, x: T.A.Inner)
+}
+fn main() {}
+=== expect clean ===
+=== case associated_type_member_bounds_should_resolve_on_demand [10: mixed non-member and member bounds] ===
+=== source ===
+interface Marker {}
+interface Has2<X> {
+    type Inner
+}
+interface I<T: J> {
+    fn f(self, x: T.A.Inner)
+}
+interface J {
+    type B
+    type A: Marker & Has2<Self.B>
+}
+fn need<M: Marker>(m: M) {}
+fn use_j<T: J>(x: T.A) {
+    need(x)
+}
+fn main() {}
+=== expect clean ===
+=== case associated_type_member_bounds_should_resolve_on_demand [11: transitive reverse chain I1 to I5] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface I1<T: I2> {
+    fn f(self, x: T.A.Inner)
+}
+interface I2 {
+    type Next: I3
+    type A: Has<Self.Next.A.Inner>
+}
+interface I3 {
+    type Next: I4
+    type A: Has<Self.Next.A.Inner>
+}
+interface I4 {
+    type Next: I5
+    type A: Has<Self.Next.A.Inner>
+}
+interface I5 {
+    type B
+    type A: Has<Self.B>
+}
+fn main() {}
+=== expect clean ===
+=== case associated_type_member_bounds_should_resolve_on_demand [12: rescope member-bearing bound check against valid param bound] ===
+=== source ===
+interface Has3<X, Y> {
+    type Inner
+}
+struct Box<X: Eq> {
+    v: X
+}
+interface I<T: J<i64>> {
+    fn f(self, x: T.A.Inner)
+}
+interface J<U: Eq> {
+    type B
+    type A: Has3<Box<U>, Self.B>
+}
+fn main() {}
+=== expect clean ===
+=== case associated_type_bound_checks_should_keep_outer_parameters_typed_and_rescope [0: failed check in J.A does not poison I.f param x] ===
+=== source ===
+interface Has3<X, Y> {
+    type Inner
+}
+struct Box<X: Eq> {
+    v: X
+}
+interface I<T: J<i64>> {
+    fn f(self, x: T.A.Inner)
+}
+interface J<U> {
+    type B
+    type A: Has3<Box<U>, Self.B>
+}
+fn g<T: J<i64>, X: I<T>>(x: X) {
+    x.f(1)
+}
+fn main() {}
+=== expect codes ===
+E0154 12:22
+E0032 15:9
+=== case associated_type_bound_checks_should_keep_outer_parameters_typed_and_rescope [1: pending-bound rescope fails when U: Eq is missing] ===
+=== source ===
+interface Has3<X, Y> {
+    type Inner
+}
+struct Box<X: Eq> {
+    v: X
+}
+interface I<T: J<i64>> {
+    fn f(self, x: T.A.Inner)
+}
+interface J<U> {
+    type B
+    type A: Has3<Box<U>, Self.B>
+}
+fn main() {}
+=== expect codes ===
+E0154 12:22
+=== case associated_type_bound_checks_should_keep_outer_parameters_typed_and_rescope [2: error inside A's member bound demanded from I is reported on] ===
+=== source ===
+interface I<T: J> {
+    fn f(self, x: T.A.Inner)
+}
+interface J {
+    type B
+    type A: Missing<Self.B>
+}
+fn main() {}
+=== expect codes ===
+E0030 6:13
+=== case associated_type_bound_checks_should_keep_outer_parameters_typed_and_rescope [3: non-member param bound error in J is reported once] ===
+=== source ===
+interface Has3<X, Y> {
+    type Inner
+}
+interface I<T: J<i64>> {
+    fn f(self, x: T.A.Inner)
+}
+interface J<U: Missing> {
+    type B
+    type A: Has3<U, Self.B>
+}
+fn main() {}
+=== expect codes ===
+E0030 7:16
+=== case associated_type_bound_cycles_should_report_loop_without_cascading [0: self-cycle] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface I {
+    type A: Has<Self.A.Inner>
+}
+fn main() {}
+=== expect codes ===
+E0030 5:24
+=== case associated_type_bound_cycles_should_report_loop_without_cascading [1: 2-node same-interface cycle] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface I {
+    type A: Has<Self.B.Inner>
+    type B: Has<Self.A.Inner>
+}
+fn main() {}
+=== expect codes ===
+E0030 6:24
+=== case associated_type_bound_cycles_should_report_loop_without_cascading [2: cross-interface cycle] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface I {
+    type Step: J
+    type A: Has<Self.Step.B.Inner>
+}
+interface J {
+    type Step: I
+    type B: Has<Self.Step.A.Inner>
+}
+fn main() {}
+=== expect codes ===
+E0030 10:29
+=== case associated_type_bound_cycles_should_report_loop_without_cascading [3: non-cyclic dependent alongside cycle stays quiet] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface I {
+    type C: Has<Self.A.Inner>
+    type A: Has<Self.A.Inner>
+}
+fn main() {}
+=== expect codes ===
+E0030 6:24
+=== case associated_type_bound_cycles_should_report_loop_without_cascading [4: cycle with failed non-member bound keeps failed set] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface I {
+    type A: Missing & Has<Self.B.Inner>
+    type B: Has<Self.A.Inner>
+    fn f(self, x: Self.A.Inner)
+}
+fn main() {}
+=== expect codes ===
+E0030 5:13
+E0030 6:24
+=== case associated_type_bound_cycles_should_report_loop_without_cascading [5: recursive Self.Kid.A.Inner cycle] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface Tree {
+    type Kid: Tree
+    type A: Has<Self.Kid.A.Inner>
+}
+fn main() {}
+=== expect codes ===
+E0030 6:28
+=== case associated_type_bound_cycles_should_report_loop_without_cascading [6: mutual param and assoc cycle] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface J<U: Has<Self.A.Inner>> {
+    type A: Has<U.Inner>
+}
+fn main() {}
+=== expect codes ===
+E0030 5:19
+=== case associated_type_bound_cycles_should_report_loop_without_cascading [7: partial assoc closure with pending Inner bound reports loop] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface Has2<X> {
+    type Inner
+}
+interface I {
+    type A: Has<i64> & Has2<Self.B.Inner>
+    type B: Has<Self.A.Inner>
+}
+fn main() {}
+=== expect codes ===
+E0030 9:24
+=== case associated_type_bound_cycles_should_report_loop_without_cascading [8: swapped partial assoc closure with pending Inner bound repor] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface Has2<X> {
+    type Inner
+}
+interface I {
+    type B: Has<Self.A.Inner>
+    type A: Has<i64> & Has2<Self.B.Inner>
+}
+fn main() {}
+=== expect codes ===
+E0030 9:36
+=== case associated_type_bound_cycles_should_report_loop_without_cascading [9: partial param closure with pending Inner bound reports loop] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface Has2<X> {
+    type Inner
+}
+interface I<U: Has<i64> & Has2<Self.A.Inner>> {
+    type A: Has<U.Inner>
+}
+fn main() {}
+=== expect codes ===
+E0030 8:19
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [0: J1: mutual parameter bounds loop reports both sides] ===
+=== source ===
+interface A<X> {
+    type P
+}
+interface B<X> {
+    type Q
+}
+interface J<T: A<S.Q>, S: B<T.P>> {}
+fn main() {}
+=== expect codes ===
+E0030 7:20
+E0030 7:31
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [1: J2: two bounds on one parameter waiting for each other repor] ===
+=== source ===
+interface First<X> {
+    type Item
+}
+interface Second<X> {
+    type Item
+}
+interface J<S: First<S.Item> & Second<S.Item>> {}
+fn main() {}
+=== expect codes ===
+E0030 7:24
+E0030 7:41
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [2: type A with resolved Has<i64> and Conv<Self.A.Inner> checks] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface Conv<X> {}
+interface N {
+    type A: Has<i64> & Conv<Self.A.Inner>
+}
+fn main() {}
+=== expect clean ===
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [3: partial assoc read clears stale cache for later sibling boun] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface Conv<X> {
+    type Out
+}
+interface N {
+    type A: Has<i64> & Conv<Self.A.Inner>
+    type B: Has<Self.A.Out>
+}
+fn main() {}
+=== expect clean ===
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [4: active param with resolved non-member bound keeps Item durin] ===
+=== source ===
+interface Source {
+    type Item
+}
+interface Has<X> {
+    type Inner
+}
+interface Conv<X> {}
+interface I<U: Source & Conv<Self.A.Inner>> {
+    type A: Has<U.Item>
+}
+fn main() {}
+=== expect clean ===
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [5: two_self_min: two Self-member parameter bounds resolve on de] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface I<U: Has<Self.A.Inner>, V: Has<Self.B.Inner>> {
+    type A: Has<V.Inner>
+    type B: Has<i64>
+}
+fn main() {}
+=== expect clean ===
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [6: two_self_swapped: parameter order does not change Self-membe] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface I<V: Has<Self.B.Inner>, U: Has<Self.A.Inner>> {
+    type A: Has<V.Inner>
+    type B: Has<i64>
+}
+fn main() {}
+=== expect clean ===
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [7: non_self_waiting_on_self: non-Self bound wakes after Self-me] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface Conv<X> {}
+interface I<W: Conv<U.Inner>, U: Has<Self.A.Inner>> {
+    type A: Has<i64>
+}
+fn main() {}
+=== expect clean ===
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [8: drain_on_demand wakes bound waiting on an on-demand Self-mem] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface Conv<X> {}
+interface I<W: Conv<V.Inner>, U: Has<Self.A.Inner>, V: Has<Self.B.Inner>> {
+    type A: Has<V.Inner>
+    type B: Has<i64>
+}
+fn main() {}
+=== expect clean ===
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [9: cached working body syncs when parameter bounds resolve afte] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface I1<U: Has<T.A.Inner>, T: J<U>> {
+    fn f(self, x: T.A.Inner)
+}
+interface J<U: Has<Self.A.Inner>> {
+    type A: Has<i64>
+    type C: Has<U.Inner>
+}
+interface I2<U: Has<T.A.Inner>, T: J<U>> {
+    fn g(self, y: T.C.Inner)
+}
+fn main() {}
+=== expect clean ===
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [10: second param with failed non-member bound and clean member b] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface J<X, U: Missing & Has<Self.A.Inner>> {
+    type A: Has<i64>
+    fn f(self, x: U.Nope)
+}
+fn main() {}
+=== expect codes ===
+E0030 4:19
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [11: two_self_cycle: mutual Self-member parameter bounds report B] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface I<U: Has<Self.A.Inner>, V: Has<Self.B.Inner>> {
+    type A: Has<V.Inner>
+    type B: Has<U.Inner>
+}
+fn main() {}
+=== expect codes ===
+E0030 6:19
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [12: later param bound failure does not hide earlier param error] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface J<X, U: Has<V.Nope>, V: Has<i64>> {
+    fn f(self, x: X.Nopee)
+}
+fn main() {}
+=== expect codes ===
+E0030 4:25
+E0030 5:21
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [13: on-demand failure on V emits single error without duplicate] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface I<U: Has<Self.A.Inner>, V: Has<Self.B.Nope>> {
+    type A: Has<V.Inner>
+    type B: Has<i64>
+}
+fn main() {}
+=== expect codes ===
+E0030 4:49
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [14: re-entrant cross-interface callback syncs outer param bounds] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface Has2<X> {
+    type Out
+}
+interface I<U: Has<T.D.Inner>, T: J<U>> {
+    fn f(self, x: T.X.Out)
+}
+interface J<U: Has<Self.D.Inner>> {
+    type D: Has<i64>
+    type Step: K<U, Self>
+    type C: Has<U.Inner>
+    type X: Has<Self.Step.B.Inner> & Has2<U.Inner>
+}
+interface K<U: Has<T.D.Inner>, T: J<U>> {
+    type B: Has<T.C.Inner>
+}
+fn main() {}
+=== expect clean ===
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [15: re-entrant partial assoc read invalidates cached body via ep] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface Has2<X> {
+    type Out
+}
+interface Has3<X> {
+    type Inner
+}
+interface Has4<X> {
+    type W
+}
+interface I<T: K> {
+    fn f(self, x: T.A.Out)
+}
+interface K {
+    type JRef: J
+    type A: Has<i64> & Has2<Self.JRef.X.Inner>
+}
+interface J {
+    type Step: K
+    type X: Has3<Self.Step.A.Inner>
+    type Y: Has4<Self.Step.A.Out>
+}
+fn main() {}
+=== expect clean ===
+=== case interface_parameter_and_associated_bounds_should_report_loops_and_keep_resolved_bounds [16: s15: self-reading assoc bound keeps earlier interface bound] ===
+=== source ===
+interface Has<X> {
+    type Inner
+}
+interface Node {
+    type Inner
+    type Next: Has<Self.Inner>
+}
+interface I {
+    type A: Node & Has<Self.A.Inner>
+}
+fn main() {}
+=== expect clean ===

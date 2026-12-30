@@ -100,7 +100,15 @@ enum Mode {
         source: Source,
         args: Vec<OsString>,
         backend: Backend,
+        options: RunOptions,
     },
+}
+
+/// Cache and logging options for `sisu run`.
+#[derive(Clone, Copy)]
+pub(crate) struct RunOptions {
+    pub(crate) no_cache: bool,
+    pub(crate) verbose: bool,
 }
 
 /// Where the program's text comes from.
@@ -272,7 +280,8 @@ fn execute(mut reporter: Report, format: &Format, mode: Mode) -> ExitCode {
             source,
             args,
             backend,
-        } => return run::run(reporter, format, &source, &args, &backend),
+            options,
+        } => return run::run(reporter, format, &source, &args, &backend, options),
         Mode::Test(_) | Mode::Verify(_) => {
             unreachable!("`cli` should dispatch `Mode::Test` and `Mode::Verify` before `execute`")
         }
@@ -515,7 +524,7 @@ fn each_unit<T: Send>(
             let result = codegen::create_target_machine(input.level).and_then(|machine| {
                 let context = Context::create();
                 if !input.keep_names {
-                    discard_value_names(&context);
+                    codegen::discard_value_names(&context);
                 }
                 let module = unit_timings.time(timings::Stage::Codegen, || match &analyses {
                     None => codegen::compile_unit(
@@ -559,20 +568,6 @@ fn each_unit<T: Send>(
     let (results, recorded): (Vec<_>, Vec<_>) = built.into_iter().unzip();
     timings.merge_units(recorded);
     results
-}
-
-/// Makes `context` give no name to a local value (such as `%call`), as LLVM then skips the work to
-/// make and to intern each name. A global value keeps its name. The names show only in the IR text.
-/// Call it before codegen makes a value: a name that a value has already keeps it.
-#[expect(
-    unsafe_code,
-    reason = "inkwell has no call for `LLVMContextSetDiscardValueNames`, so this calls its llvm-sys"
-)]
-fn discard_value_names(context: &Context) {
-    use inkwell::context::AsContextRef;
-
-    // SAFETY: `context` is a live context for the length of the call.
-    unsafe { inkwell::llvm_sys::core::LLVMContextSetDiscardValueNames(context.as_ctx_ref(), 1) };
 }
 
 /// Prints the module for `source` before and after the pipeline, once it passes the checker. With

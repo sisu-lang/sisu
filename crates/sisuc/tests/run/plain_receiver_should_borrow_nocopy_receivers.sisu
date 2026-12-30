@@ -1,0 +1,541 @@
+// GIVEN generic `mut self` calls on `NoCopy` receivers whose conformances take plain `self`
+// WHEN indexed, field, wrapper, phantom, enum, and `?.` receivers run with runtime strings
+// THEN every receiver borrows in place without leaks or copies and controls stay unchanged
+
+struct Handle: NoCopy {
+    label: string
+}
+
+struct PlainHandle: NoCopy {
+    v: i64
+}
+
+struct BoxedName: NoCopy {
+    name: string
+}
+
+struct CopyTag {
+    text: string
+}
+
+struct UncountedVal: NoCopy {
+    n: i64
+}
+
+struct ZeroSized: NoCopy {}
+
+struct Holder<T: NoCopy> {
+    item: T
+}
+
+struct OptHolder<T: NoCopy> {
+    item: T?
+}
+
+struct Pair<T: NoCopy> {
+    a: T
+    b: T
+}
+
+struct OptPair<T: NoCopy> {
+    a: T?
+    b: T
+    xs: [CopyTag]
+}
+
+struct Wrap<T: NoCopy> {
+    item: T
+}
+
+struct Phantom<T: NoCopy> {
+    label: string
+}
+
+enum ConcreteBox {
+    One(BoxedName)
+    Empty
+}
+
+enum GenericBox<T: NoCopy> {
+    Val(T)
+    Blank
+}
+
+struct RecNode<T: NoCopy> {
+    name: string
+    val: T?
+    next: RecNode<T>?
+}
+
+interface StepPlain {
+    fn step(mut self) -> i64
+}
+
+interface StepCountedMove {
+    fn step_move(mut self, move h: Handle) -> i64
+}
+
+interface StepPlainMove {
+    fn step_num(mut self, move h: PlainHandle) -> i64
+}
+
+interface StepVal {
+    fn step_val(mut self, x: i64) -> i64
+    fn peek(self) -> i64
+}
+
+interface StepSetupIdx {
+    fn zero_idx(mut self, move h: Handle) -> i64
+}
+
+interface StepSiblingMut {
+    fn step_mut(mut self, mut other: Self) -> i64
+}
+
+interface StepSiblingMove {
+    fn step_mut_move(mut self, mut other: Self, move h: Handle) -> i64
+}
+
+interface StepSameRootThree {
+    fn step_three(mut self, mut b: Self, mut x: CopyTag, mut y: CopyTag) -> i64
+}
+
+interface StepApart {
+    fn step_apart(mut self, mut x: CopyTag, mut y: CopyTag, move h: Handle) -> i64
+}
+
+interface StepUnit {
+    fn step_unit(mut self, move h: Handle)
+}
+
+interface StepOpt {
+    fn step_opt(mut self, want: bool) -> i64?
+}
+
+extend BoxedName: StepPlain {
+    fn step(self) -> i64 {
+        self.name.len()
+    }
+}
+
+extend BoxedName: StepCountedMove {
+    fn step_move(self, move h: Handle) -> i64 {
+        self.name.len() + h.label.len()
+    }
+}
+
+extend BoxedName: StepVal {
+    fn step_val(self, x: i64) -> i64 {
+        self.name.len() + x
+    }
+
+    fn peek(self) -> i64 {
+        self.name.len()
+    }
+}
+
+extend BoxedName: StepSetupIdx {
+    fn zero_idx(self, move h: Handle) -> i64 {
+        self.name.len() - self.name.len() + h.label.len() - h.label.len()
+    }
+}
+
+extend BoxedName: StepSiblingMut {
+    fn step_mut(self, mut other: BoxedName) -> i64 {
+        other.name += "!"
+        self.name.len() + other.name.len()
+    }
+}
+
+extend BoxedName: StepSiblingMove {
+    fn step_mut_move(self, mut other: BoxedName, move h: Handle) -> i64 {
+        other.name += "!"
+        self.name.len() + other.name.len() + h.label.len()
+    }
+}
+
+extend BoxedName: StepSameRootThree {
+    fn step_three(self, mut b: BoxedName, mut x: CopyTag, mut y: CopyTag) -> i64 {
+        b.name += "!"
+        x.text += "+"
+        y.text += "*"
+        self.name.len() + b.name.len() + x.text.len() + y.text.len()
+    }
+}
+
+extend BoxedName: StepApart {
+    fn step_apart(self, mut x: CopyTag, mut y: CopyTag, move h: Handle) -> i64 {
+        x.text += "!"
+        y.text += "?"
+        self.name.len() + x.text.len() + y.text.len() + h.label.len()
+    }
+}
+
+extend BoxedName: StepUnit {
+    fn step_unit(self, move h: Handle) {
+        print("{self.name}:{h.label}")
+    }
+}
+
+extend BoxedName: StepOpt {
+    fn step_opt(self, want: bool) -> i64? {
+        if want {
+            self.name.len() * 2
+        } else {
+            None
+        }
+    }
+}
+
+extend Wrap<BoxedName>: StepPlain {
+    fn step(self) -> i64 {
+        self.item.name.len()
+    }
+}
+
+extend Phantom<BoxedName>: StepPlain {
+    fn step(self) -> i64 {
+        self.label.len()
+    }
+}
+
+extend ConcreteBox: StepPlain {
+    fn step(self) -> i64 {
+        match self {
+            ConcreteBox.One(s) => s.name.len()
+            ConcreteBox.Empty => 0
+        }
+    }
+}
+
+extend GenericBox<BoxedName>: StepPlain {
+    fn step(self) -> i64 {
+        match self {
+            GenericBox.Val(s) => s.name.len()
+            GenericBox.Blank => 0
+        }
+    }
+}
+
+extend UncountedVal: StepPlain {
+    fn step(self) -> i64 {
+        self.n
+    }
+}
+
+extend UncountedVal: StepPlainMove {
+    fn step_num(self, move h: PlainHandle) -> i64 {
+        self.n + h.v
+    }
+}
+
+extend UncountedVal: StepVal {
+    fn step_val(self, x: i64) -> i64 {
+        self.n + x
+    }
+
+    fn peek(self) -> i64 {
+        self.n
+    }
+}
+
+extend ZeroSized: StepPlain {
+    fn step(self) -> i64 {
+        7
+    }
+}
+
+fn side(tag: string) -> i64 {
+    print(tag)
+    0
+}
+
+fn side_at(tag: string, idx: i64) -> i64 {
+    print(tag)
+    idx
+}
+
+fn run_indexed<T: StepPlain & NoCopy>(mut arr: [T]) -> i64 {
+    arr[0].step()
+}
+
+fn run_indexed_move<T: StepCountedMove & NoCopy>(mut arr: [T], move h: Handle) -> i64 {
+    arr[side("idx")].step_move(move h)
+}
+
+fn run_exiting_setup_mut<T: StepSiblingMove & NoCopy>(mut a: [T], mut b: [T], early: bool, move h: Handle) -> i64 {
+    a[if early { return 99 } else { side("A") }].step_mut_move(mut b[side("B")], move h)
+}
+
+fn run_nested_setup<T: StepCountedMove & StepSetupIdx & NoCopy>(mut outer: [T], mut inner: [T], move h1: Handle, move h2: Handle) -> i64 {
+    outer[inner[side("inner")].zero_idx(move h1)].step_move(move h2)
+}
+
+fn run_exiting_arg<T: StepVal & NoCopy>(mut arr: [T], early: bool) -> i64 {
+    arr[0].step_val(if early { return 99 } else { arr[0].peek() })
+}
+
+fn run_mutated_index<T: StepVal & NoCopy>(mut arr: [T]) -> i64 {
+    let mut i = 0
+    arr[i].step_val({
+        i = 1
+        5
+    })
+}
+
+fn run_replace_receiver<T: StepVal & NoCopy>(mut arr: [T], move replacement: T) -> i64 {
+    arr[0].step_val({
+        arr[0] = move replacement
+        5
+    })
+}
+
+fn run_holder<T: StepPlain & NoCopy>(mut h: Holder<T>) -> i64 {
+    h.item.step()
+}
+
+fn run_pair_mut<T: StepSiblingMut & NoCopy>(mut p: Pair<T>) -> i64 {
+    p.a.step_mut(mut p.b)
+}
+
+fn run_safe_plain<T: StepPlain & NoCopy>(mut opt: T?) -> i64? {
+    opt?.step()
+}
+
+fn run_safe_move<T: StepCountedMove & NoCopy>(mut opt: T?, move h: Handle) -> i64? {
+    opt?.step_move(move h)
+}
+
+fn run_safe_nested<T: StepPlain & NoCopy>(mut b: OptHolder<T>?) -> i64? {
+    b?.item?.step()
+}
+
+fn run_safe_sibling_mut<T: StepSiblingMove & NoCopy>(mut a: [T?], mut b: [T], move h: Handle) -> i64? {
+    a[side("A")]?.step_mut_move(mut b[side("B")], move h)
+}
+
+fn run_safe_same_root_two<T: StepSiblingMut & NoCopy>(mut p: OptPair<T>) -> i64? {
+    p.a?.step_mut(mut p.b)
+}
+
+fn run_safe_same_root_three<T: StepSameRootThree & NoCopy>(mut p: OptPair<T>, i: i64, j: i64) -> i64? {
+    p.a?.step_three(mut p.b, mut p.xs[i], mut p.xs[j])
+}
+
+fn run_safe_apart<T: StepApart & NoCopy>(mut arr: [T?], mut xs: [CopyTag], i: i64, j: i64, move h: Handle) -> i64? {
+    arr[side("A")]?.step_apart(mut xs[side_at("B", i)], mut xs[side_at("C", j)], move h)
+}
+
+fn run_safe_unit<T: StepUnit & NoCopy>(mut opt: T?, move h: Handle) -> unit? {
+    opt?.step_unit(move h)
+}
+
+fn run_safe_opt<T: StepOpt & NoCopy>(mut opt: T?, want: bool) -> i64? {
+    opt?.step_opt(want)
+}
+
+fn run_safe_rec_node<T: StepPlain & NoCopy>(mut n: RecNode<T>) -> i64? {
+    n.next?.val?.step()
+}
+
+fn run_uncounted_move<T: StepPlainMove & NoCopy>(mut arr: [T], move h: PlainHandle) -> i64 {
+    arr[side("unc")].step_num(move h)
+}
+
+fn run_local_plain<T: StepPlain & NoCopy>(mut s: T) -> i64 {
+    s.step()
+}
+
+fn run_local_move<T: StepCountedMove & NoCopy>(mut s: T, move h: Handle) -> i64 {
+    s.step_move(move h)
+}
+
+fn run_local_exiting_arg<T: StepVal & NoCopy>(mut s: T, early: bool) -> i64 {
+    s.step_val(if early && s.peek() > 0 { return 99 } else { s.peek() })
+}
+
+fn main() {
+    let seed = read_line() ?? "hello"
+    let yes = seed.len() > 0
+    let no = seed.len() < 0
+
+    // Counted NoCopy indexed receiver.
+    let mut arr1 = [BoxedName(name: "{seed} world")]
+    print(run_indexed(mut arr1)) // 11
+    print(arr1[0].name) // hello world
+
+    // Counted NoCopy indexed receiver with side effect and move argument.
+    let mut arr2 = [BoxedName(name: "{seed} world")]
+    print(run_indexed_move(mut arr2, Handle(label: "{seed}!"))) // idx, 17
+    print(arr2[0].name) // hello world
+
+    // Counted NoCopy exiting setup with sibling mut.
+    let mut a3 = [BoxedName(name: "{seed}!")]
+    let mut b3 = [BoxedName(name: "{seed}")]
+    print(run_exiting_setup_mut(mut a3, mut b3, yes, Handle(label: "ab"))) // 99
+    print("{a3[0].name} {b3[0].name}") // hello! hello
+    print(run_exiting_setup_mut(mut a3, mut b3, no, Handle(label: "ab"))) // A, B, 14
+    print("{a3[0].name} {b3[0].name}") // hello! hello!
+
+    // Counted NoCopy nested plain_receiver inside part.setup.
+    let mut outer4 = [BoxedName(name: "{seed} world")]
+    let mut inner4 = [BoxedName(name: "{seed}!")]
+    print(run_nested_setup(mut outer4, mut inner4, Handle(label: "x"), Handle(label: "yy"))) // inner, 13
+    print("{outer4[0].name} | {inner4[0].name}") // hello world | hello!
+
+    // Counted NoCopy exiting argument mentioning receiver.
+    let mut arr5 = [BoxedName(name: "{seed} world")]
+    print(run_exiting_arg(mut arr5, yes)) // 99
+    print(run_exiting_arg(mut arr5, no)) // 22
+    print(arr5[0].name) // hello world
+
+    // Counted NoCopy mutable index mutated by later argument.
+    let mut arr6 = [BoxedName(name: "{seed} world"), BoxedName(name: "x")]
+    print(run_mutated_index(mut arr6)) // 16
+    print("{arr6[0].name} | {arr6[1].name}") // hello world | x
+
+    // Counted NoCopy argument replacing receiver before call.
+    let mut arr_rep = [BoxedName(name: "{seed}")]
+    print(run_replace_receiver(mut arr_rep, BoxedName(name: "{seed} replaced!"))) // 20
+    print(arr_rep[0].name) // hello replaced!
+
+    // Generic Holder<T: NoCopy> field receiver.
+    let mut h7 = Holder<BoxedName>(item: BoxedName(name: "{seed} world"))
+    print(run_holder(mut h7)) // 11
+    print(h7.item.name) // hello world
+
+    // Generic Pair<T: NoCopy> disjoint fields.
+    let mut p8 = Pair<BoxedName>(a: BoxedName(name: "hi!"), b: BoxedName(name: "hiyo"))
+    print(run_pair_mut(mut p8)) // 8
+    print("{p8.a.name} {p8.b.name}") // hi! hiyo!
+
+    // Generic wrapper Wrap<T: NoCopy> in array.
+    let mut wraps = [Wrap<BoxedName>(item: BoxedName(name: "{seed} world"))]
+    print(run_indexed(mut wraps)) // 11
+    print(wraps[0].item.name) // hello world
+
+    // Phantom NoCopy in array and optional.
+    let mut phantoms = [Phantom<BoxedName>(label: "{seed} world")]
+    print(run_indexed(mut phantoms)) // 11
+    print(phantoms[0].label) // hello world
+    let mut phantom_opt: Phantom<BoxedName>? = Phantom<BoxedName>(label: "{seed}!")
+    print(run_safe_plain(mut phantom_opt) ?? -1) // 6
+    print(phantom_opt?.label ?? "") // hello!
+
+    // Concrete and generic enums holding NoCopy on array and optional.
+    let mut c_arr = [ConcreteBox.One(BoxedName(name: "{seed} world")), ConcreteBox.Empty]
+    print(run_indexed(mut c_arr)) // 11
+    let mut c_opt: ConcreteBox? = ConcreteBox.One(BoxedName(name: "{seed}!"))
+    print(run_safe_plain(mut c_opt) ?? -1) // 6
+    let mut c_empty: ConcreteBox? = ConcreteBox.Empty
+    print(run_safe_plain(mut c_empty) ?? -1) // 0
+    let mut g_arr = [GenericBox<BoxedName>.Val(BoxedName(name: "{seed}!!")), GenericBox<BoxedName>.Blank]
+    print(run_indexed(mut g_arr)) // 7
+    let mut g_opt: GenericBox<BoxedName>? = GenericBox<BoxedName>.Val(BoxedName(name: "{seed}!!!"))
+    print(run_safe_plain(mut g_opt) ?? -1) // 8
+    let mut g_blank: GenericBox<BoxedName>? = GenericBox<BoxedName>.Blank
+    print(run_safe_plain(mut g_blank) ?? -1) // 0
+
+    // Counted NoCopy safe plain and safe move.
+    let mut opt12: BoxedName? = BoxedName(name: "{seed} world")
+    print(run_safe_plain(mut opt12) ?? -1) // 11
+    print(opt12?.name ?? "") // hello world
+    let mut opt12_none: BoxedName? = None
+    print(run_safe_plain(mut opt12_none) ?? -1) // -1
+    print(run_safe_move(mut opt12, Handle(label: "{seed}!")) ?? -1) // 17
+    print(opt12?.name ?? "") // hello world
+    print(run_safe_move(mut opt12_none, Handle(label: "{seed}!")) ?? -1) // -1
+
+    // Nested safe optional chain b?.item?.step().
+    let mut nested_some: OptHolder<BoxedName>? = OptHolder<BoxedName>(item: BoxedName(name: "{seed}!"))
+    print(run_safe_nested(mut nested_some) ?? -1) // 6
+    print(nested_some?.item?.name ?? "") // hello!
+    let mut nested_inner_none: OptHolder<BoxedName>? = OptHolder<BoxedName>(item: None)
+    print(run_safe_nested(mut nested_inner_none) ?? -1) // -1
+    let mut nested_outer_none: OptHolder<BoxedName>? = None
+    print(run_safe_nested(mut nested_outer_none) ?? -1) // -1
+
+    // Counted NoCopy safe receiver with sibling mut setup and move.
+    let mut sa14: [BoxedName?] = [BoxedName(name: "{seed} world")]
+    let mut sb14 = [BoxedName(name: "{seed}")]
+    print(run_safe_sibling_mut(mut sa14, mut sb14, Handle(label: "ab")) ?? -1) // A, B, 19
+    print("{sa14[0]?.name ?? ""} | {sb14[0].name}") // hello world | hello!
+    let mut sa14_none: [BoxedName?] = [None]
+    print(run_safe_sibling_mut(mut sa14_none, mut sb14, Handle(label: "ab")) ?? -1) // A, -1
+
+    // Same-root safe receiver with sibling mut fields and copyable array elements.
+    let mut sp15 = OptPair<BoxedName>(
+        a: BoxedName(name: "{seed}!"),
+        b: BoxedName(name: "hi2!"),
+        xs: [CopyTag(text: "hi1"), CopyTag(text: "x")]
+    )
+    print(run_safe_same_root_two(mut sp15) ?? -1) // 11
+    print("{sp15.a?.name ?? ""} {sp15.b.name}") // hello! hi2!!
+    print(run_safe_same_root_three(mut sp15, 0, 1) ?? -1) // 18
+    print("{sp15.a?.name ?? ""} {sp15.b.name} {sp15.xs[0].text} {sp15.xs[1].text}") // hello! hi2!!! hi1+ x*
+    print(run_safe_same_root_three(mut sp15, 0, 0) ?? -1) // 23
+    print("{sp15.a?.name ?? ""} {sp15.b.name} {sp15.xs[0].text}") // hello! hi2!!!! hi1+*
+    let mut sp15_none = OptPair<BoxedName>(
+        a: None,
+        b: BoxedName(name: "hi2"),
+        xs: [CopyTag(text: "hi1")]
+    )
+    print(run_safe_same_root_two(mut sp15_none) ?? -1) // -1
+    print("{sp15_none.b.name} {sp15_none.xs[0].text}") // hi2 hi1
+
+    // Counted NoCopy safe receiver with apart test on sibling mut arrays.
+    let mut apart_a: [BoxedName?] = [BoxedName(name: "{seed}")]
+    let mut apart_xs = [CopyTag(text: "a"), CopyTag(text: "bb")]
+    print(run_safe_apart(mut apart_a, mut apart_xs, 0, 1, Handle(label: "z")) ?? -1) // A, B, C, 11
+    print("{apart_a[0]?.name ?? ""} {apart_xs[0].text} {apart_xs[1].text}") // hello a! bb?
+    print(run_safe_apart(mut apart_a, mut apart_xs, 0, 0, Handle(label: "z")) ?? -1) // A, B, C, 12
+    print("{apart_a[0]?.name ?? ""} {apart_xs[0].text}") // hello a!?
+    let mut apart_none: [BoxedName?] = [None]
+    print(run_safe_apart(mut apart_none, mut apart_xs, 0, 1, Handle(label: "z")) ?? -1) // A, -1
+
+    // Unit-returning and optional-returning safe.plain on counted NoCopy.
+    let mut u17: BoxedName? = BoxedName(name: "{seed}")
+    print(run_safe_unit(mut u17, Handle(label: "ok")) != None) // hello:ok, true
+    let mut u17_none: BoxedName? = None
+    print(run_safe_unit(mut u17_none, Handle(label: "ok")) != None) // false
+    print(run_safe_opt(mut u17, yes) ?? -1) // 10
+    print(run_safe_opt(mut u17, no) ?? -1) // -1
+    print(u17?.name ?? "") // hello
+    print(run_safe_opt(mut u17_none, yes) ?? -1) // -1
+
+    // Boxed recursive Node safe.plain.
+    let mut root_node = RecNode<BoxedName>(
+        name: "{seed}",
+        val: None,
+        next: RecNode<BoxedName>(name: "child", val: BoxedName(name: "{seed}!"), next: None)
+    )
+    print(run_safe_rec_node(mut root_node) ?? -1) // 6
+    print("{root_node.name} {root_node.next?.name ?? ""} {root_node.next?.val?.name ?? ""}") // hello child hello!
+
+    // Uncounted NoCopy indexed with move.
+    let mut u_arr = [UncountedVal(n: 10)]
+    print(run_uncounted_move(mut u_arr, PlainHandle(v: 32))) // unc, 42
+
+    // Uncounted NoCopy argument replacing receiver before call.
+    let mut u_rep = [UncountedVal(n: 200)]
+    print(run_replace_receiver(mut u_rep, UncountedVal(n: 2000))) // 2005
+    print(u_rep[0].n) // 2000
+
+    // Unchanged control: uncounted NoCopy indexed and safe.
+    print(run_indexed(mut u_arr)) // 10
+    let mut u_opt: UncountedVal? = UncountedVal(n: 7)
+    print(run_safe_plain(mut u_opt) ?? -1) // 7
+
+    // Unchanged control: zero-sized NoCopy indexed and safe.
+    let mut z_arr = [ZeroSized()]
+    let mut z_opt: ZeroSized? = ZeroSized()
+    print(run_indexed(mut z_arr) + (run_safe_plain(mut z_opt) ?? 0)) // 14
+
+    // Unchanged control: bare local NoCopy.
+    let mut local_s = BoxedName(name: "{seed} world")
+    print(run_local_plain(mut local_s)) // 11
+    print(run_local_move(mut local_s, Handle(label: "abc"))) // 14
+    print(run_local_exiting_arg(mut local_s, yes)) // 99
+    print(run_local_exiting_arg(mut local_s, no)) // 22
+    print(local_s.name) // hello world
+}

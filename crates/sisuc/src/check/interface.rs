@@ -9,7 +9,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::attribute::{Deprecation, Target};
 use super::extend::holder_of;
-use super::infer::{Nominal, nominal};
 use super::names::{self, ItemId, Position, Resolved};
 use super::reports::Reported;
 use super::{
@@ -27,6 +26,7 @@ use crate::lang::Dispatch;
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{EnumId, FuncId, InterfaceId, StructId, Type, TypeArgs, TypeKind};
+use crate::types::{Nominal, nominal};
 
 /// The most interfaces that one bound, or one list of interfaces a type conforms to, may give
 /// with the interfaces they inherit (see `conformance::BOUND_CLOSURE_LIMIT`).
@@ -451,6 +451,47 @@ pub(super) struct PendingBound {
     place: Option<Slot>,
 }
 
+impl PendingBound {
+    /// Normalizes every type and interface argument held by this pending check.
+    pub(super) fn normalize_with(&mut self, norm_ty: &mut impl FnMut(Type) -> Type) {
+        match &mut self.check {
+            Check::Applied { ty, .. } => *ty = norm_ty(*ty),
+            Check::Arguments { bound, this, .. } => {
+                bound.args = normalize_args_with(bound.args, norm_ty);
+                *this = norm_ty(*this);
+            }
+            Check::Conforms { ty, bound, .. } => {
+                *ty = norm_ty(*ty);
+                bound.args = normalize_args_with(bound.args, norm_ty);
+            }
+            Check::Any { bound } => {
+                bound.args = normalize_args_with(bound.args, norm_ty);
+            }
+        }
+    }
+}
+
+/// Normalizes `args` when it holds an associated type, keeping each argument via `norm_ty`.
+pub(super) fn normalize_args_with(
+    args: TypeArgs,
+    norm_ty: &mut impl FnMut(Type) -> Type,
+) -> TypeArgs {
+    if !args.has_assoc() {
+        return args;
+    }
+    let list: Vec<Type> = args.get().iter().map(|&arg| norm_ty(arg)).collect();
+    TypeArgs::intern(&list)
+}
+
+/// Normalizes every bound's interface arguments in `bounds`.
+pub(super) fn normalize_bounds_with(bounds: &mut [Bounds], norm_ty: &mut impl FnMut(Type) -> Type) {
+    for param in bounds {
+        for bound in &mut param.list {
+            bound.args = normalize_args_with(bound.args, norm_ty);
+        }
+    }
+}
+
 /// What a pending bound check reads.
 pub(super) enum Check {
     /// The applied class or enum type `ty`, each of whose arguments is written at the span of
@@ -497,6 +538,13 @@ pub(super) struct Scope {
     params: Vec<Symbol>,
     bounds: Vec<Bounds>,
     self_type: SelfType,
+}
+
+impl Scope {
+    /// Normalizes every bound's interface arguments in this scope.
+    pub(super) fn normalize_bounds(&mut self, norm_ty: &mut impl FnMut(Type) -> Type) {
+        normalize_bounds_with(&mut self.bounds, norm_ty);
+    }
 }
 
 /// The pending bound checks while `run_pending_bounds` runs them. A query for a generated
@@ -1025,7 +1073,7 @@ impl Checker<'_> {
             let mut queued = Vec::new();
             for param in &requirement.params {
                 let from = self.queued();
-                let ty = self.resolve(&param.ty).map(|ty| {
+                let ty = self.resolve(&param.ty).ok().map(|ty| {
                     super::assoc::reduce_assoc_with(&self.interfaces, &self.body.types.bounds, ty)
                 });
                 queued.push(from..self.queued());
@@ -1037,7 +1085,7 @@ impl Checker<'_> {
             let ret = requirement
                 .ret
                 .as_ref()
-                .map_or(Some(Type::UNIT), |ret| self.resolve(ret))
+                .map_or(Some(Type::UNIT), |ret| self.resolve(ret).ok())
                 .map(|ty| {
                     super::assoc::reduce_assoc_with(&self.interfaces, &self.body.types.bounds, ty)
                 });
@@ -2494,7 +2542,7 @@ impl Checker<'_> {
         }
         // Not an interface: `resolve` reports a name that is unknown or misused, and the rest is
         // a type that is no interface.
-        let resolved = self.resolve(ty)?;
+        let resolved = self.resolve(ty).ok()?;
         let kind = match resolved.kind() {
             TypeKind::Struct(..) => NotInterface::Struct,
             TypeKind::Enum(..) => NotInterface::Enum,
@@ -3885,13 +3933,7 @@ impl Checker<'_> {
         obligation: super::generic::BoundObligation,
         wait_on: Type,
     ) {
-        let id = super::infer::ObligationId(self.table_state.obligations.len());
-        self.table_state
-            .obligations
-            .push(super::generic::DeferredCheck::Bound(obligation));
-        let snapshot = self.table.snapshot();
-        self.table.obligation(wait_on, id);
-        self.keep_snapshot(snapshot);
+        self.queue_obligation(wait_on, super::generic::DeferredCheck::Bound(obligation));
     }
 
     pub(super) fn record_copy_obligation(
@@ -3899,25 +3941,14 @@ impl Checker<'_> {
         obligation: super::generic::CopyObligation,
         wait_on: Type,
     ) {
-        let id = super::infer::ObligationId(self.table_state.obligations.len());
-        self.table_state
-            .obligations
-            .push(super::generic::DeferredCheck::Copy(obligation));
-        let snapshot = self.table.snapshot();
-        self.table.obligation(wait_on, id);
-        self.keep_snapshot(snapshot);
+        self.queue_obligation(wait_on, super::generic::DeferredCheck::Copy(obligation));
     }
 
     pub(super) fn record_display_obligation(&mut self, on: Type, at: Span) {
-        let id = super::infer::ObligationId(self.table_state.obligations.len());
-        self.table_state
-            .obligations
-            .push(super::generic::DeferredCheck::Display(
-                super::generic::DisplayObligation { at, on },
-            ));
-        let snapshot = self.table.snapshot();
-        self.table.obligation(on, id);
-        self.keep_snapshot(snapshot);
+        self.queue_obligation(
+            on,
+            super::generic::DeferredCheck::Display(super::generic::DisplayObligation { at, on }),
+        );
     }
 
     /// Rejects a move-only type passed to a plain (non-`NoCopy`) type parameter.
@@ -4204,7 +4235,7 @@ impl Checker<'_> {
                 failed = true;
                 continue;
             }
-            let Some(ty) = self.resolve(&binding.ty) else {
+            let Ok(ty) = self.resolve(&binding.ty) else {
                 failed = true;
                 continue;
             };

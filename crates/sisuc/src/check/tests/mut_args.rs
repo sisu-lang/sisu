@@ -18,33 +18,6 @@ fn only(src: &str, code: Code) -> Diagnostic {
     d
 }
 
-/// GIVEN `fn f(mut a: i64, n: i64, mut b: i64)`, `fn change(mut i: i64) -> i64`, `let mut xs`
-///   and `let mut i`
-/// WHEN `main` calls `f(mut xs[i], change(mut i), mut xs[i])`
-/// THEN the call checks clean: a `let mut` index can change, so it is no overlap
-#[test]
-fn let_mut_index_should_not_be_passed_twice_error() {
-    let src = "fn f(mut a: i64, n: i64, mut b: i64) {\n    a = 3\n    b = 4\n}\n\
-        fn change(mut i: i64) -> i64 {\n    i = 1\n    0\n}\n\
-        fn main() {\n    let mut xs = [0, 0]\n    let mut i = 0\n    \
-        f(mut xs[i], change(mut i), mut xs[i])\n    print(xs)\n}";
-    codes(src, &[]);
-}
-
-/// GIVEN two fields of one struct
-/// WHEN a call passes both, through `mut self` and through a `let mut` local
-/// THEN the call checks clean: two fields of a struct do not overlap
-#[test]
-fn two_fields_of_one_object_should_not_overlap() {
-    let src = "fn swap(mut a: [i64], mut b: [i64]) {\n    let t = a\n    a = b\n    b = t\n}\n\
-        struct Pair {\n    a: [i64]\n    b: [i64]\n    \
-        fn flip(mut self) {\n        swap(mut self.a, mut self.b)\n    }\n}\n\
-        struct P {\n    x: [i64]\n    y: [i64]\n}\n\
-        fn main() {\n    let mut p = P(x: [1], y: [2])\n    swap(mut p.x, mut p.y)\n    \
-        let mut q = Pair(a: [1], b: [2])\n    q.flip()\n    print(p.x)\n    print(q.a)\n}";
-    codes(src, &[]);
-}
-
 /// GIVEN an array of arrays
 /// WHEN a call passes an element before the array
 /// THEN it is E0171
@@ -55,17 +28,6 @@ fn element_of_a_nested_array_should_be_inside() {
     let d = only(src, Code::MutPlaceTwice);
     // The fixtures `E0171-inside*` pin the wording.
     assert_eq!(d.secondary().len(), 1);
-}
-
-/// GIVEN `swap(mut a: i64, mut b: i64)` and two `let` index locals `i` and `j`
-/// WHEN `main` calls `swap(mut xs[i], mut xs[j])`
-/// THEN the call checks clean: `i` and `j` may differ
-#[test]
-fn different_index_locals_should_check_clean() {
-    let src = "fn swap(mut a: i64, mut b: i64) {\n    let t = a\n    a = b\n    b = t\n}\n\
-        fn main() {\n    let mut xs = [1, 2]\n    let i = 0\n    let j = 1\n    \
-        swap(mut xs[i], mut xs[j])\n    print(xs)\n}";
-    codes(src, &[]);
 }
 
 /// The type of the one `MutCall` in the function `name` of `program`.
@@ -98,16 +60,6 @@ fn generic_mut_argument_should_fix_the_type_parameter() {
     assert!(ds.is_empty(), "{ds:?}");
     let ty = mut_call_type(&program.expect("no errors"), "main");
     assert_eq!(ty, Type::optional(Type::I64));
-}
-
-/// GIVEN `fn clear(mut n: i64?)` and `let mut n = 1`
-/// WHEN `main` calls `clear(mut n)`
-/// THEN it is E0170 and nothing else: the `i64` place is not promoted to `i64?`
-#[test]
-fn mut_argument_should_not_promote() {
-    let src = "fn clear(mut n: i64?) {\n    n = None\n}\n\
-        fn main() {\n    let mut n = 1\n    clear(mut n)\n    print(n)\n}";
-    codes(src, &[(Code::MutArgumentType, (6, 15))]);
 }
 
 /// The codes of the diagnostics of `src`, in order.
@@ -382,64 +334,6 @@ fn mut_call_should_be_built_on_every_written_callee() {
     }
 }
 
-/// GIVEN `let mut xs = [1]` whose only change is `set(mut xs)`, and a later `print(xs)`
-/// WHEN it is compiled with the warnings of unused names
-/// THEN there is no W0002 on `xs` and no W0014 on `set`'s parameter `xs`
-#[test]
-fn local_passed_mut_should_not_warn() {
-    judge_unused();
-    let src =
-        format!("{SET}fn main() {{\n    let mut xs = [1]\n    set(mut xs)\n    print(xs)\n}}");
-    codes(&src, &[]);
-}
-
-/// GIVEN `let mut xs = [1]`, `set(mut xs)` and no later read
-/// WHEN it is compiled with the warnings of unused names
-/// THEN W0014 names `xs`: passing it `mut` is a write
-#[test]
-fn let_mut_passed_mut_and_never_read_should_warn() {
-    judge_unused();
-    let src = format!("{SET}fn main() {{\n    let mut xs = [1]\n    set(mut xs)\n}}");
-    codes(&src, &[(Code::UnusedVariable, (5, 13))]);
-}
-
-/// GIVEN `fn take(mut n: i64) -> i64` that returns the value it was passed, and a local or an
-///   element that is passed `mut` to it with no other read
-/// WHEN it is compiled with the warnings of unused names
-/// THEN there is no W0014: the copy-in reads the place, and the result carries the value out
-#[test]
-fn place_passed_mut_to_a_call_with_a_result_should_count_as_read() {
-    judge_unused();
-    let take = "fn take(mut n: i64) -> i64 {\n    let old = n\n    n = 1\n    old\n}\n";
-    let rows = [
-        ("local", "let mut x = 2\n    print(take(mut x))"),
-        ("element", "let mut xs = [2]\n    print(take(mut xs[0]))"),
-        (
-            "local in a loop",
-            "let mut x = 2\n    for i in 0..2 {\n        print(take(mut x) + i)\n    }",
-        ),
-    ];
-    for (row, body) in rows {
-        let src = format!("{take}fn main() {{\n    {body}\n}}");
-        codes_row(row, &src, &[]);
-    }
-    with_prelude();
-    let src = "fn main() {\n    let mut x = 2\n    print(exchange(mut x, 3))\n}";
-    codes_row("exchange", src, &[]);
-}
-
-/// GIVEN a local that is passed `mut` to `take`, a function with a result, and a local that is
-///   only written
-/// WHEN it is compiled with the warnings of unused names
-/// THEN W0014 still names the local that is only written
-#[test]
-fn local_that_is_only_written_should_warn_beside_a_mut_call_with_a_result() {
-    judge_unused();
-    let src = "fn take(mut n: i64) -> i64 {\n    let old = n\n    n = 1\n    old\n}\n\
-        fn main() {\n    let mut x = 2\n    print(take(mut x))\n    let mut y = 2\n    y = 3\n}";
-    codes(src, &[(Code::UnusedVariable, (9, 13))]);
-}
-
 /// GIVEN a `mut` parameter that the function never reassigns
 /// WHEN it is checked
 /// THEN W0002 warns on the parameter, with no fix
@@ -508,131 +402,6 @@ fn call_with_a_mut_argument_that_fails_should_give_its_error_only() {
     }
 }
 
-/// GIVEN a `mut` parameter in each kind of function, which the function never reassigns
-/// WHEN it is checked
-/// THEN W0002 warns on the parameter, and on no other
-#[test]
-fn mut_parameter_never_reassigned_should_warn_in_each_kind_of_function() {
-    let rows = [
-        (
-            "function",
-            "fn f(mut xs: [i64]) {\n    print(xs)\n}",
-            (1, 10),
-        ),
-        (
-            "generic function",
-            "fn f<T>(mut xs: [T]) -> [T] {\n    xs\n}",
-            (1, 13),
-        ),
-        (
-            "method",
-            "struct C {\n    n: i64\n    fn f(self, mut xs: [i64]) {\n        print(xs)\n    }\n}",
-            (3, 20),
-        ),
-        (
-            "method of a generic struct",
-            "struct C<T> {\n    n: T\n    fn f(self, mut xs: [T]) -> [T] {\n        xs\n    }\n}",
-            (3, 20),
-        ),
-        (
-            "method of an extend block",
-            "struct C {\n    n: i64\n}\nextend C {\n    fn f(self, mut xs: [i64]) {\n        print(xs)\n    }\n}",
-            (5, 20),
-        ),
-        (
-            "second parameter",
-            "fn f(mut a: [i64], mut b: [i64]) {\n    a[0] = 1\n    print(b)\n}",
-            (1, 24),
-        ),
-    ];
-    for (row, decl, pos) in rows {
-        let src = format!("{decl}\nfn main() {{}}");
-        codes_row(row, &src, &[(Code::NeverReassigned, pos)]);
-    }
-}
-
-/// GIVEN a `mut` parameter that the function reassigns in some way
-/// WHEN it is checked
-/// THEN there is no W0002: whole, element, `push`, or passed `mut` to another call, also through a
-///   nested call
-#[test]
-fn mut_parameter_that_changes_should_not_warn() {
-    let rows = [
-        ("assigned", "fn f(mut xs: [i64]) {\n    xs = [1]\n}"),
-        ("element", "fn f(mut xs: [i64]) {\n    xs[0] = 1\n}"),
-        ("push", "fn f(mut xs: [i64]) {\n    xs.push(1)\n}"),
-        ("passed mut", "fn f(mut xs: [i64]) {\n    set(mut xs)\n}"),
-        (
-            "passed mut to an element",
-            "fn f(mut xs: [[i64]]) {\n    set(mut xs[0])\n}",
-        ),
-        (
-            "method",
-            "struct C {\n    n: i64\n    fn f(self, mut xs: [i64]) {\n        set(mut xs)\n    }\n}",
-        ),
-        ("number", "fn f(mut n: i64) {\n    n += 1\n}"),
-    ];
-    for (row, decl) in rows {
-        let src = format!("{SET}{decl}\nfn main() {{}}");
-        codes_row(row, &src, &[]);
-    }
-}
-
-/// GIVEN a function with a `todo` body and a `mut` parameter
-/// WHEN it is checked
-/// THEN there is no W0002 on the parameter: the body that is not yet written may change it
-#[test]
-fn mut_parameter_of_a_todo_body_should_not_warn() {
-    codes(
-        "fn f(mut xs: [i64]) {\n    todo\n}\nfn main() {}",
-        &[(Code::TodoLeft, (2, 5))],
-    );
-}
-
-/// GIVEN an interface requirement that spells `mut`, and a conformance method that never
-/// reassigns the parameter. Covers struct bodies, `extend` blocks, generic interfaces, inherited
-/// requirements, and shared requirements.
-/// WHEN it is checked
-/// THEN there is no W0002: the caller needs the `mut` through the interface
-#[test]
-fn requirement_mut_should_not_warn() {
-    let rows = [
-        (
-            "struct body",
-            "interface Filler {\n    fn fill(self, mut xs: [i64])\n}\n\
-            struct C: Filler {\n    n: i64\n    fn fill(self, mut xs: [i64]) {\n        print(xs)\n    }\n}",
-        ),
-        (
-            "extend block",
-            "interface Filler {\n    fn fill(self, mut xs: [i64])\n}\n\
-            struct C {\n    n: i64\n}\n\
-            extend C: Filler {\n    fn fill(self, mut xs: [i64]) {\n        print(xs)\n    }\n}",
-        ),
-        (
-            "generic interface",
-            "interface Filler<T> {\n    fn fill(self, mut xs: [T])\n}\n\
-            struct C: Filler<i64> {\n    n: i64\n    fn fill(self, mut xs: [i64]) {\n        print(xs)\n    }\n}",
-        ),
-        (
-            "inherited interface",
-            "interface A {\n    fn fill(self, mut xs: [i64])\n}\n\
-            interface B: A {\n    fn other(self)\n}\n\
-            struct C: B {\n    n: i64\n    fn fill(self, mut xs: [i64]) {\n        print(xs)\n    }\n    \
-            fn other(self) {}\n}",
-        ),
-        (
-            "two interfaces",
-            "interface A {\n    fn fill(self, mut xs: [i64])\n}\n\
-            interface B {\n    fn fill(self, mut xs: [i64])\n}\n\
-            struct C: A, B {\n    n: i64\n    fn fill(self, mut xs: [i64]) {\n        print(xs)\n    }\n}",
-        ),
-    ];
-    for (row, decl) in rows {
-        let src = format!("{decl}\nfn main() {{}}");
-        codes_row(row, &src, &[]);
-    }
-}
-
 /// GIVEN a conformance method with a `mut` parameter that its requirement does not spell, because
 ///   the requirement has the parameter without `mut`, or has no such parameter, or the method
 ///   spells `mut` on a second parameter too
@@ -682,42 +451,6 @@ fn stray_mut_on_a_conformance_method_should_give_e0152_only() {
     }
 }
 
-/// GIVEN a requirement and a method with a different number of parameters, one of them `mut`
-/// WHEN it is checked
-/// THEN E0152 reports the method with no note: the parameters do not correspond
-#[test]
-fn conformance_with_another_parameter_count_should_give_e0152_without_a_note() {
-    let rows = [
-        (
-            "method lacks a mut parameter",
-            "interface Filler {\n    fn fill(self, mut xs: [i64], n: i64)\n}\n\
-            struct C: Filler {\n    n: i64\n    fn fill(self, n: i64) {\n        print(n)\n    }\n}",
-        ),
-        (
-            "requirement lacks a mut parameter",
-            "interface Filler {\n    fn fill(self, a: i64, mut xs: [i64])\n}\n\
-            struct C: Filler {\n    n: i64\n    fn fill(self, mut a: i64) {\n        a = 1\n    }\n}",
-        ),
-    ];
-    for (row, decl) in rows {
-        let src = format!("{decl}\nfn main() {{}}");
-        diagnostic_row(row, &src, Code::ConformanceBody, (6, 8, "fill"), &[]);
-    }
-}
-
-/// GIVEN a requirement and a conformance that differ in the type of a parameter that both spell
-///   `mut`
-/// WHEN it is checked
-/// THEN E0152 reports the method, and W0002 does not warn on the parameter: the requirement spells
-///   its `mut`, and the error is about the type
-#[test]
-fn requirement_mut_should_exempt_a_method_that_fails_on_a_type() {
-    let src = "interface Filler {\n    fn fill(self, mut xs: [i64])\n}\n\
-        struct C: Filler {\n    n: i64\n    fn fill(self, mut xs: [bool]) {\n        print(xs)\n    }\n}\n\
-        fn main() {}";
-    diagnostic(src, Code::ConformanceBody, (6, 8, "fill"), &[]);
-}
-
 /// GIVEN two parameters of one name, both `mut`, or one of them
 /// WHEN it is checked
 /// THEN E0039 is the only diagnostic: the repeated name is poisoned and can be assigned, so
@@ -734,61 +467,6 @@ fn repeated_mut_parameter_should_give_the_repeat_only() {
         let found: Vec<_> = diags(&src).iter().map(Diagnostic::code).collect();
         assert_eq!(found, [Code::AlreadyDeclared], "row `{row}`");
     }
-}
-
-/// GIVEN a requirement and a conformance that differ in `mut` on a parameter. Covers both
-/// directions, struct bodies, `extend` blocks, and generic interfaces.
-/// WHEN it is checked
-/// THEN E0152 reports the method, with a note on the requirement's parameter
-#[test]
-fn conformance_mut_that_differs_should_give_e0152_with_a_note() {
-    let rows = [
-        (
-            "requirement mut, struct body",
-            "interface Filler {\n    fn fill(self, mut xs: [i64])\n}\n\
-            struct C: Filler {\n    n: i64\n    fn fill(self, xs: [i64]) {\n        print(xs)\n    }\n}",
-            (6, 8, "fill"),
-            (2, 23),
-        ),
-        (
-            "requirement not mut, struct body",
-            "interface Filler {\n    fn fill(self, xs: [i64])\n}\n\
-            struct C: Filler {\n    n: i64\n    fn fill(self, mut xs: [i64]) {\n        xs[0] = 1\n    }\n}",
-            (6, 8, "fill"),
-            (2, 19),
-        ),
-        (
-            "requirement mut, extend block",
-            "interface Filler {\n    fn fill(self, mut xs: [i64])\n}\n\
-            struct C {\n    n: i64\n}\n\
-            extend C: Filler {\n    fn fill(self, xs: [i64]) {\n        print(xs)\n    }\n}",
-            (8, 8, "fill"),
-            (2, 23),
-        ),
-        (
-            "second parameter, generic interface",
-            "interface Filler<T> {\n    fn fill(self, n: i64, mut xs: [T])\n}\n\
-            struct C: Filler<i64> {\n    n: i64\n    fn fill(self, n: i64, xs: [i64]) {\n        print(xs)\n    }\n}",
-            (6, 8, "fill"),
-            (2, 31),
-        ),
-    ];
-    for (row, src, pos, note) in rows {
-        let src = format!("{src}\nfn main() {{}}");
-        diagnostic_row(row, &src, Code::ConformanceBody, pos, &[note]);
-    }
-}
-
-/// GIVEN a conformance that differs from its requirement in the `mut` of a parameter and in the
-///   type of another
-/// WHEN it is checked
-/// THEN E0152 reports the method once, with the note on the `mut` parameter
-#[test]
-fn conformance_with_mut_and_type_differing_should_give_one_e0152() {
-    let src = "interface Filler {\n    fn fill(self, mut xs: [i64], n: i64)\n}\n\
-        struct C: Filler {\n    n: i64\n    fn fill(self, xs: [i64], n: bool) {\n        print(xs)\n    }\n}\n\
-        fn main() {}";
-    diagnostic(src, Code::ConformanceBody, (6, 8, "fill"), &[(2, 23)]);
 }
 
 /// The `MUT_KEY_STEPS` that checking `src` takes.
@@ -1419,70 +1097,6 @@ fn stray_mut_should_not_be_reported_beside_a_count_error() {
     }
 }
 
-/// GIVEN a call with an unmarked place at a `mut` parameter, and a result of a type that the
-///   call's context does not expect: a typed `let`, a `return`, an argument of another call and a
-///   field of a constructor, with a `let` local, a `let mut` local and a field, for a function
-///   and a method, generic or not
-/// WHEN it is checked
-/// THEN E0166 is reported, and the argument that it rejects is a failed part (the call row of
-///   S14). The result of a generic call is untyped and adds no mismatch. The closed `i64` of
-///   `count` is typed, so its mismatch E0032 comes first
-#[test]
-fn unmarked_place_should_leave_a_mismatch_only_to_a_closed_result() {
-    let decls = "fn first<T>(mut xs: [T]) -> T {\n    let x = xs[0]\n    xs[0] = x\n    x\n}\n\
-        fn count(mut xs: [i64]) -> i64 {\n    xs[0] += 1\n    xs[0]\n}\n\
-        fn text(s: string) {\n    print(s)\n}\n\
-        struct Holder {\n    s: string\n}\n\
-        struct Names {\n    cells: [string]\n    fn pick<T>(self, mut xs: [T]) -> T {\n        let x = xs[0]\n        xs[0] = x\n        x\n    }\n}\n";
-    let main = |body: &str| format!("{decls}fn main() {{\n    {body}\n}}");
-    let e166 = Code::MutMarkerMissing;
-    error_rows(&[
-        (
-            "let",
-            main("let names = [\"a\"]\n    let n: i64 = first(names)\n    print(n)"),
-            vec![(e166, (26, 24))],
-        ),
-        (
-            "let mut",
-            main("let mut names = [\"a\"]\n    let n: i64 = first(names)\n    print(n)"),
-            vec![(e166, (26, 24))],
-        ),
-        // The closed `i64` of `count` is typed, so its mismatch stays.
-        (
-            "function that is not generic",
-            main("let ys = [1]\n    let s: string = count(ys)\n    print(s)"),
-            vec![(Code::Mismatch, (26, 21)), (e166, (26, 27))],
-        ),
-        (
-            "field",
-            main("let b = Names(cells: [\"a\"])\n    let n: i64 = first(b.cells)\n    print(n)"),
-            vec![(e166, (26, 24))],
-        ),
-        (
-            "method",
-            main(
-                "let b = Names(cells: [\"a\"])\n    let ys = [\"a\"]\n    let n: i64 = b.pick(ys)\n    print(n)",
-            ),
-            vec![(e166, (27, 25))],
-        ),
-        (
-            "argument of another call",
-            main("let ys = [1]\n    text(first(ys))"),
-            vec![(e166, (26, 16))],
-        ),
-        (
-            "field of a constructor",
-            main("let ys = [1]\n    let h = Holder(s: first(ys))\n    print(h.s)"),
-            vec![(e166, (26, 29))],
-        ),
-        (
-            "return",
-            format!("{decls}fn give(ys: [i64]) -> string {{\n    first(ys)\n}}\nfn main() {{}}"),
-            vec![(e166, (25, 11))],
-        ),
-    ]);
-}
-
 /// GIVEN two `mut` places, and `f(mut a, mut b)`
 /// WHEN the places are the same, or only the index, the field or the object differs
 /// THEN only the same place is E0171: a literal index, a field of a field and a field of an
@@ -1674,25 +1288,6 @@ fn generic_call_with_a_failed_mut_argument_should_not_cascade() {
         fn text(s: string) {\n    print(s)\n}\n\
         fn main() {\n    let mut n = 1\n    let r = clear(mut n, 5)\n    text(r)\n}";
     assert_eq!(found_codes(src), [Code::MutArgumentType]);
-}
-
-/// GIVEN `f(mut xs[i], 5, k, 7 + 1, xs[j])`, where `i` is a `let mut` local and `k` and `j` are
-///   `let` locals
-/// WHEN the `tir` is printed
-/// THEN a literal and a `let` local stay in the call, as nothing can change them; the `let mut`
-///   index, the sum and the element are each read into a hidden local first, in written order
-#[test]
-fn mut_call_should_hide_each_argument_that_a_mut_argument_can_change() {
-    let src = "fn f(mut a: i64, b: i64, c: i64, d: i64, e: i64) {\n    a = b + c + d + e\n}\n\
-        fn main() {\n    let mut xs = [1, 2, 3]\n    let j = 1\n    let mut i = 0\n    let k = 2\n    \
-        f(mut xs[i], 5, k, 7 + 1, xs[j])\n    print(xs)\n    i = 0\n}";
-    contains(
-        src,
-        &[
-            "(block (let #5 i#2) (let #6 (+ 7 1)) (let #7 (index xs#0 j#1)) (mut_call (call f #4 5 k#3 #6 #7)",
-            "(mut #4 (index xs#0 #5))",
-        ],
-    );
 }
 
 /// GIVEN a generic `f` with a `mut` array parameter after an `i64`, and a generic `g` with the
@@ -2536,24 +2131,6 @@ fn mut_argument_beside_an_earlier_error_should_keep_its_reports() {
     assert_eq!(error_texts(src), [(Code::CannotExtend, "[i64]")], "self-in");
 }
 
-/// GIVEN `fn f(mut x: Nope)`, whose parameter type fails with E0030, and `let mut a = 1`
-/// WHEN `main` calls `f(mut a)`
-/// THEN the E0030 of the declaration is the one error: the argument has no error of its own
-#[test]
-fn a_mut_argument_for_a_parameter_with_no_type_should_report_only_the_declaration() {
-    let src = "fn f(mut x: Nope) {}\nfn main() {\n    let mut a = 1\n    f(mut a)\n}";
-    codes(src, &[(Code::NeverReassigned, (1, 10)), (E30, (1, 13))]);
-}
-
-/// GIVEN `const N = 3` and `bump(mut n: i64)`
-/// WHEN `main` calls `bump(mut N)`
-/// THEN the call is E0169 at `N`, with the `const` as its secondary span: a constant is no place
-#[test]
-fn a_constant_should_not_be_a_mut_argument() {
-    let src = "const N = 3\nfn bump(mut n: i64) {\n    n = 1\n}\nfn main() {\n    bump(mut N)\n}";
-    diagnostic(src, E169, (6, 14, "N"), &[(1, 7)]);
-}
-
 /// GIVEN a field `f` whose type `Nope` fails with E0030, and `set(mut n: Nope)`, whose
 ///   parameter has no type either
 /// WHEN `main` calls `set(c.f)`, with no `mut`
@@ -2574,16 +2151,6 @@ fn a_missing_mut_before_a_field_with_no_type_should_offer_no_fix() {
         "{src}"
     );
     assert!(ds[2].fixes().is_empty(), "{ds:?}");
-}
-
-/// GIVEN a field `f` whose type `Nope` fails with E0030, and `set(mut n: i64)`
-/// WHEN `main` calls `set(mut c.f)`
-/// THEN the E0030 of the declaration is the one error: the place has no type to compare
-#[test]
-fn a_mut_argument_that_is_a_field_with_no_type_should_report_only_the_declaration() {
-    let src = "struct C {\n    f: Nope\n}\nfn set(mut n: i64) {\n    n = 1\n}\n\
-        fn main() {\n    let mut c = C(f: 1)\n    set(mut c.f)\n}";
-    codes(src, &[(E30, (2, 8))]);
 }
 
 type DeferredMutRow = (&'static str, &'static str, &'static [(Code, &'static str)]);
@@ -4774,289 +4341,4 @@ fn take_pair_work_should_be_linear_in_mut_arguments() {
     };
     assert_near_linear_for_at("literal: ", 16, |n| key_steps(&literal(n)));
     assert_near_linear_for_at("runtime: ", 16, |n| key_steps(&runtime(n)));
-}
-#[test]
-fn generic_mut_optional_param_should_settle_open_types() {
-    for (row, src) in [
-        (
-            "mut_opt_param_settles_open_array_elem",
-            concat!(
-                "fn f<T>(mut x: T?) { x = None }\n",
-                "fn main() {\n",
-                "    let mut a = []\n",
-                "    f(mut a[0])\n",
-                "    a.push(Some(1))\n",
-                "    print(a.len())\n",
-                "}\n",
-            ),
-        ),
-        (
-            "mut_box_opt_param_settles_open_array_elem",
-            concat!(
-                "struct Box<T> { v: T }\n",
-                "fn f<T>(mut b: Box<T?>) { b = Box(v: None) }\n",
-                "fn main() {\n",
-                "    let mut a = []\n",
-                "    let mut b = Box(v: a[0])\n",
-                "    f(mut b)\n",
-                "    a.push(Some(1))\n",
-                "    print(a.len())\n",
-                "}\n",
-            ),
-        ),
-        (
-            "mut_box_opt_param_defers_open_assoc",
-            concat!(
-                "interface Has {\n",
-                "    type Item\n",
-                "    fn get(self) -> Self.Item\n",
-                "}\n",
-                "struct Clash<T> { n: T }\n",
-                "extend Clash<i64>: Has {\n",
-                "    type Item = i64\n",
-                "    fn get(self) -> i64 { self.n }\n",
-                "}\n",
-                "extend Clash<u8>: Has {\n",
-                "    type Item = string?\n",
-                "    fn get(self) -> string? { Some(\"ok\") }\n",
-                "}\n",
-                "struct Box<T> { v: T }\n",
-                "fn take_item<T: Has>(c: T) -> T.Item { c.get() }\n",
-                "fn f<T>(mut b: Box<T?>) -> T? {\n",
-                "    let old = b.v\n",
-                "    b = Box(v: None)\n",
-                "    old\n",
-                "}\n",
-                "fn main() {\n",
-                "    let n = 5\n",
-                "    let mut b = Box(v: take_item(Clash(n: n)))\n",
-                "    let r = f(mut b)\n",
-                "    let u: u8 = n\n",
-                "    print(r ?? \"none\")\n",
-                "    print(u)\n",
-                "}\n",
-            ),
-        ),
-    ] {
-        clean_row(row, src);
-    }
-}
-
-#[test]
-fn unmarked_place_opt_mismatch_should_not_cascade_to_later_arg() {
-    codes_row(
-        "unmarked_place_opt_mismatch_no_cascade",
-        concat!(
-            "fn f<T>(mut x: T?, y: T) { x = Some(y) }\n",
-            "fn main() {\n",
-            "    let mut n = 1\n",
-            "    f(n, \"hi\")\n",
-            "    print(n)\n",
-            "}\n",
-        ),
-        &[(Code::MutMarkerMissing, (4, 7))],
-    );
-}
-
-#[test]
-fn mut_opt_param_unsettled_open_array_should_report_cannot_infer() {
-    codes_row(
-        "mut_opt_param_unsettled_open_array",
-        concat!(
-            "fn f<T>(mut x: T?) { x = None }\n",
-            "fn main() {\n",
-            "    let mut a = []\n",
-            "    f(mut a[0])\n",
-            "    print(a.len())\n",
-            "}\n",
-        ),
-        &[(Code::CannotInfer, (3, 17))],
-    );
-}
-
-#[test]
-fn mut_box_opt_param_plain_associated_type_should_report_mut_type() {
-    codes_row(
-        "mut_box_opt_param_open_assoc_plain_settled, unchanged",
-        concat!(
-            "interface Has {\n",
-            "    type Item\n",
-            "    fn get(self) -> Self.Item\n",
-            "}\n",
-            "struct Clash<T> { n: T }\n",
-            "extend Clash<i64>: Has {\n",
-            "    type Item = i64\n",
-            "    fn get(self) -> i64 { self.n }\n",
-            "}\n",
-            "extend Clash<u8>: Has {\n",
-            "    type Item = string?\n",
-            "    fn get(self) -> string? { Some(\"ok\") }\n",
-            "}\n",
-            "struct Box<T> { v: T }\n",
-            "fn take_item<T: Has>(c: T) -> T.Item { c.get() }\n",
-            "fn f<T>(mut b: Box<T?>) -> T? {\n",
-            "    let old = b.v\n",
-            "    b = Box(v: None)\n",
-            "    old\n",
-            "}\n",
-            "fn main() {\n",
-            "    let n = 5\n",
-            "    let mut b = Box(v: take_item(Clash(n: n)))\n",
-            "    let r = f(mut b)\n",
-            "    let u: i64 = n\n",
-            "    print(r == None)\n",
-            "    print(u)\n",
-            "}\n",
-        ),
-        &[(Code::MutArgumentType, (24, 19))],
-    );
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one table covers all six speculative E0170 binding rollback cases"
-)]
-fn failed_optional_mut_arg_should_not_leak_speculative_bindings() {
-    let rows: &[(&str, &str, &[Wanted])] = &[
-        (
-            "early_bound_later_mut_arg",
-            concat!(
-                "interface I { fn i(self) -> i64 }\n",
-                "interface K<U> { fn k(self) -> i64 }\n",
-                "struct A {}\n",
-                "struct B {}\n",
-                "struct C {}\n",
-                "extend A: I { fn i(self) -> i64 { 1 } }\n",
-                "extend C: K<B> { fn k(self) -> i64 { 2 } }\n",
-                "fn f<A1: I, B1, C1: K<B1>>(mut a: A1, mut b: B1?, mut c: C1) {\n",
-                "    a = a\n",
-                "    b = None\n",
-                "    c = c\n",
-                "    print(a.i() + c.k())\n",
-                "}\n",
-                "fn main() {\n",
-                "    let mut a = A()\n",
-                "    let mut b = B()\n",
-                "    let mut c = C()\n",
-                "    f(mut a, mut b, mut c)\n",
-                "}\n",
-            ),
-            &[(Code::MutArgumentType, (18, 18))],
-        ),
-        (
-            "compound_optional_early_bound_later_mut_arg",
-            concat!(
-                "interface I { fn i(self) -> i64 }\n",
-                "interface K<U> { fn k(self) -> i64 }\n",
-                "struct A {}\n",
-                "struct B {}\n",
-                "struct C {}\n",
-                "struct Pair<X, Y> { x: X; y: Y }\n",
-                "extend A: I { fn i(self) -> i64 { 1 } }\n",
-                "extend C: K<B> { fn k(self) -> i64 { 2 } }\n",
-                "fn f<A1: I, B1, C1: K<B1>>(mut a: A1, mut b: Pair<A1, B1>?, mut c: C1) {\n",
-                "    a = a\n",
-                "    b = None\n",
-                "    c = c\n",
-                "    print(a.i() + c.k())\n",
-                "}\n",
-                "fn main() {\n",
-                "    let mut a = A()\n",
-                "    let mut b = Pair(x: A(), y: B())\n",
-                "    let mut c = C()\n",
-                "    f(mut a, mut b, mut c)\n",
-                "}\n",
-            ),
-            &[(Code::MutArgumentType, (19, 18))],
-        ),
-        (
-            "later_non_mut_arg_sharing_param",
-            concat!(
-                "fn f<T>(mut n: T?, x: T) {\n",
-                "    n = None\n",
-                "    print(x)\n",
-                "}\n",
-                "fn main() {\n",
-                "    let mut n = 1\n",
-                "    f(mut n, \"hi\")\n",
-                "}\n",
-            ),
-            &[(Code::MutArgumentType, (7, 11))],
-        ),
-        (
-            "later_mut_arg_sharing_param",
-            concat!(
-                "fn f<T>(mut a: T?, mut b: T) {\n",
-                "    a = None\n",
-                "    b = b\n",
-                "}\n",
-                "fn main() {\n",
-                "    let mut a = 1\n",
-                "    let mut b = \"hi\"\n",
-                "    f(mut a, mut b)\n",
-                "}\n",
-            ),
-            &[(Code::MutArgumentType, (8, 11))],
-        ),
-        (
-            "compound_keeps_earlier_param_rolls_back_fresh_param",
-            concat!(
-                "struct A {}\n",
-                "struct B {}\n",
-                "struct C {}\n",
-                "struct D {}\n",
-                "struct Pair<X, Y> { x: X; y: Y }\n",
-                "fn f<A1, B1>(mut a: A1, mut b: Pair<A1, B1>?, x: A1, y: B1) {\n",
-                "    a = a\n",
-                "    b = None\n",
-                "    let _ = x\n",
-                "    let _ = y\n",
-                "}\n",
-                "fn main() {\n",
-                "    let mut a = A()\n",
-                "    let mut b = Pair(x: A(), y: B())\n",
-                "    f(mut a, mut b, C(), D())\n",
-                "}\n",
-            ),
-            &[
-                (Code::MutArgumentType, (15, 18)),
-                (Code::Mismatch, (15, 21)),
-            ],
-        ),
-        (
-            "later_mut_assoc_arg_mismatch",
-            concat!(
-                "interface I { fn i(self) -> i64 }\n",
-                "interface P { type Item }\n",
-                "struct A {}\n",
-                "struct B {}\n",
-                "extend A: I { fn i(self) -> i64 { 1 } }\n",
-                "extend B: P { type Item = i64 }\n",
-                "fn f<A1: I, B1: P>(mut a: A1, mut b: B1?, mut x: B1.Item) {\n",
-                "    a = a\n",
-                "    b = None\n",
-                "    x = x\n",
-                "    print(a.i())\n",
-                "}\n",
-                "fn main() {\n",
-                "    let mut a = A()\n",
-                "    let mut b = B()\n",
-                "    let mut x = \"bad\"\n",
-                "    f(mut a, mut b, mut x)\n",
-                "}\n",
-            ),
-            &[(Code::MutArgumentType, (17, 18))],
-        ),
-    ];
-
-    for &(row, src, expected) in rows {
-        codes_row(row, src, expected);
-    }
-}
-
-#[test]
-fn mut_param_should_reject_different_integer_width() {
-    let src = "fn bump(mut p: i64) {\n    p += 1\n}\nfn main() {\n    let mut x: i32 = 1\n    bump(mut x)\n}\n";
-    codes(src, &[(Code::MutArgumentType, (6, 14))]);
 }

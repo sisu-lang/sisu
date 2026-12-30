@@ -238,14 +238,14 @@ impl Checker<'_> {
         let declared = match &c.ty {
             None => None,
             Some(ty) => match self.resolve(ty) {
-                None => return (None, None),
-                Some(resolved)
+                Err(_) => return (None, None),
+                Ok(resolved)
                     if resolved.is_number()
                         || matches!(resolved, Type::BOOL | Type::CHAR | Type::STRING) =>
                 {
                     Some(resolved)
                 }
-                Some(_) => {
+                Ok(_) => {
                     self.error(DiagnosticKind::ConstantType { at: ty.span });
                     return (None, None);
                 }

@@ -1,0 +1,212 @@
+=== case array_get_with_a_range_should_report_every_true_error [15: string, label] ===
+prelude: std
+=== source ===
+fn main() {
+    let s = "ab"
+    print(s.get(r: ..2) ?? "")
+}
+=== expect codes ===
+E0055 3:17
+=== case array_get_with_a_range_should_report_every_true_error [16: string, label and count] ===
+prelude: std
+=== source ===
+fn main() {
+    let s = "ab"
+    print(s.get(r: 1, ..2) ?? "")
+}
+=== expect codes ===
+E0053 3:11
+E0055 3:17
+=== case a_typed_wrong_string_get_argument_should_stay_holds_before_and_after [0: a typed argument beside another broken item] ===
+mode: checked_with_prelude
+=== source ===
+fn g(x i64) {}
+fn main() {
+  let s = "abc"
+  print(s.get(1))
+}
+
+=== expect errors ===
+E0011 1:8
+E0032 4:15
+=== case a_typed_wrong_string_get_argument_should_stay_holds_before_and_after [1: no parse error] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+  let s = "abc"
+  print(s.get(1))
+}
+
+=== expect errors ===
+E0032 3:15
+=== case a_parse_error_anywhere_should_hide_the_string_get_error_of_an_untyped_value [0: an empty array, then the parse error] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let s = "abc"
+    print(s.get([]))
+}
+fn g(x i64) {}
+
+=== expect errors ===
+E0011 5:8
+=== case a_parse_error_anywhere_should_hide_the_string_get_error_of_an_untyped_value [1: the parse error, then an empty array] ===
+mode: checked_with_prelude
+=== source ===
+fn g(x i64) {}
+fn main() {
+    let s = "abc"
+    print(s.get([]))
+}
+
+=== expect errors ===
+E0011 1:8
+=== case a_parse_error_anywhere_should_hide_the_string_get_error_of_an_untyped_value [2: a none, then the parse error] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let s = "abc"
+    print(s.get(None))
+}
+fn g(x i64) {}
+
+=== expect errors ===
+E0011 5:8
+=== case a_label_used_in_a_misplaced_range_should_count_as_used [0: end] ===
+=== source ===
+fn main() {
+    a: loop { let _r = ..loop { break a } }
+}
+=== expect codes ===
+E0023 2:24
+=== case a_label_used_in_a_misplaced_range_should_count_as_used [1: start] ===
+=== source ===
+fn main() {
+    a: loop { let _r = loop { break a }.. }
+}
+=== expect codes ===
+E0023 2:24
+=== case a_label_used_in_a_misplaced_range_should_count_as_used [2: both bounds] ===
+=== source ===
+fn main() {
+    a: loop { let _r = loop { break a }..loop { break a } }
+}
+=== expect codes ===
+E0043 2:24
+E0043 2:42
+=== case a_label_used_in_a_misplaced_range_should_count_as_used [3: inclusive] ===
+=== source ===
+fn main() {
+    a: loop { let _r = 0..=loop { break a } }
+}
+=== expect codes ===
+E0043 2:28
+=== case a_label_used_in_a_misplaced_range_should_count_as_used [4: argument] ===
+=== source ===
+fn main() {
+    a: loop { print(..loop { break a }) }
+}
+=== expect codes ===
+E0023 2:21
+=== case a_label_used_in_a_misplaced_range_should_count_as_used [5: loop body that is a range] ===
+=== source ===
+fn pick(c: bool) -> i64 {
+    rows: loop {..
+        break loop {
+            if c { break rows 1 }
+            break 2
+        }
+    }
+}
+
+fn main() {
+    print(pick(true))
+}
+
+=== expect codes ===
+E0023 2:17
+=== case a_label_used_in_a_misplaced_range_should_count_as_used [6: continue] ===
+=== source ===
+fn main() {
+    a: for i in 0..3 { print(i)
+    let _r = ..loop { continue a } }
+}
+=== expect codes ===
+E0023 3:14
+=== case a_label_used_in_a_misplaced_range_should_count_as_used [7: nested range] ===
+=== source ===
+fn main() {
+    a: loop { let _r = ..(..loop { break a }) }
+}
+=== expect codes ===
+E0023 2:24
+E0023 2:27
+=== case an_error_in_a_misplaced_range_should_be_reported [0: mismatch] ===
+=== source ===
+fn main() {
+    let _r = ..(1 + true)
+}
+=== expect codes ===
+E0023 2:14
+E0032 2:21
+=== case an_error_in_a_misplaced_range_should_be_reported [1: unknown name] ===
+=== source ===
+fn main() {
+    let _r = ..nope
+}
+=== expect codes ===
+E0023 2:14
+E0033 2:16
+=== case a_misplaced_range_of_another_type_should_report_only_e0023 [0: char bounds] ===
+=== source ===
+fn main() {
+    let _r = 'a'..'z'
+}
+=== expect codes ===
+E0032 2:14
+E0032 2:19
+=== case a_misplaced_range_of_another_type_should_report_only_e0023 [1: char start] ===
+=== source ===
+fn main() {
+    let _r = 'a'..
+}
+=== expect codes ===
+E0023 2:14
+=== case a_misplaced_range_of_another_type_should_report_only_e0023 [2: none] ===
+=== source ===
+fn main() {
+    let _r = ..None
+}
+=== expect codes ===
+E0023 2:14
+=== case a_misplaced_range_of_another_type_should_report_only_e0023 [3: empty array] ===
+=== source ===
+fn main() {
+    let _r = ..[]
+}
+=== expect codes ===
+E0023 2:14
+=== case an_assignment_in_a_misplaced_range_should_count_as_a_reassignment ===
+=== source ===
+fn main() {
+    let mut x = 1
+    let _r = ..{ x = 2; 3 }
+}
+=== expect codes ===
+E0023 3:14
+=== case a_bound_in_a_written_place_should_be_only_a_read ===
+=== source ===
+struct P {
+    n: i64
+}
+struct Q {
+    p: P
+}
+fn main() {
+    let o: Q? = Q(p: P(n: 0))
+    let mut xs = [P(n: 1)]
+    xs[0..o?.p.n][0].n = 5
+    print(xs.len())
+}
+=== expect codes ===
+E0062 10:11

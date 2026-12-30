@@ -1,0 +1,926 @@
+=== case printing_an_optional_should_warn_only_at_the_top_level [1: eprint] ===
+=== source ===
+fn f(name: string?) {
+    eprint(name)
+}
+fn main() {}
+=== expect diagnostic ===
+W0015 2:12 "name"
+=== case printing_an_optional_should_warn_only_at_the_top_level [2: interpolation] ===
+=== source ===
+fn f(name: string?) {
+    print("{name}")
+}
+fn main() {}
+=== expect diagnostic ===
+W0015 2:13 "name"
+=== case printing_an_optional_should_warn_only_at_the_top_level [3: interpolation with a width] ===
+=== source ===
+fn f(name: string?) {
+    print("{name:>8}")
+}
+fn main() {}
+=== expect diagnostic ===
+W0015 2:13 "name"
+=== case printing_an_optional_should_warn_only_at_the_top_level [4: interpolation with the pretty flag] ===
+=== source ===
+fn f(name: string?) {
+    print("{name:#}")
+}
+fn main() {}
+=== expect diagnostic ===
+W0015 2:13 "name"
+=== case printing_an_optional_should_warn_only_at_the_top_level [5: element of an array] ===
+=== source ===
+fn f(xs: [string?]) {
+    print(xs[0])
+}
+fn main() {}
+=== expect diagnostic ===
+W0015 2:11 "xs[0]"
+=== case printing_an_optional_should_warn_only_at_the_top_level [6: field path] ===
+=== source ===
+struct User {
+    name: string?
+}
+fn f(u: User) {
+    print(u.name)
+}
+fn main() {}
+=== expect diagnostic ===
+W0015 5:11 "u.name"
+=== case printing_an_optional_should_warn_only_at_the_top_level [7: safe chain] ===
+=== source ===
+struct User {
+    name: string?
+}
+fn f(u: User?) {
+    print(u?.name)
+}
+fn main() {}
+=== expect diagnostic ===
+W0015 5:11 "u?.name"
+=== case printing_an_optional_should_warn_only_at_the_top_level [8: call result] ===
+=== source ===
+fn find() -> string? {
+    None
+}
+fn f() {
+    print(find())
+}
+fn main() {}
+=== expect diagnostic ===
+W0015 5:11 "find()"
+=== case printing_an_optional_should_warn_only_at_the_top_level [9: optional of an optional] ===
+=== source ===
+fn f(n: i64??) {
+    print(n)
+}
+fn main() {}
+=== expect diagnostic ===
+W0015 2:11 "n"
+=== case printing_an_optional_should_warn_only_at_the_top_level [10: optional of an optional, interpolated] ===
+=== source ===
+fn f(n: i64??) {
+    print("{n}")
+}
+fn main() {}
+=== expect diagnostic ===
+W0015 2:13 "n"
+=== case printing_an_optional_should_warn_only_at_the_top_level [11: optional array] ===
+=== source ===
+fn f(xs: [i64]?) {
+    print(xs)
+}
+fn main() {}
+=== expect diagnostic ===
+W0015 2:11 "xs"
+=== case printing_an_optional_should_warn_only_at_the_top_level [12: optional array, interpolated] ===
+=== source ===
+fn f(xs: [i64]?) {
+    print("{xs}")
+}
+fn main() {}
+=== expect diagnostic ===
+W0015 2:13 "xs"
+=== case printing_an_optional_should_warn_only_at_the_top_level [13: optional of a struct] ===
+=== source ===
+struct Node {}
+fn f(n: Node?) {
+    print(n)
+}
+fn main() {}
+=== expect diagnostic ===
+W0015 3:11 "n"
+=== case printing_an_optional_should_warn_only_at_the_top_level [14: `??` that leaves an optional] ===
+=== source ===
+fn f(a: string??, b: string?) {
+    print(a ?? b)
+}
+fn main() {}
+=== expect diagnostic ===
+W0015 2:11 "a ?? b"
+=== case printing_an_optional_should_warn_only_at_the_top_level [15: array of optionals] ===
+=== source ===
+fn f(xs: [string?]) {
+    print(xs)
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [16: array literal of an optional] ===
+=== source ===
+fn f(name: string?) {
+    print([name])
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [17: interpolated array of optionals] ===
+=== source ===
+fn f(xs: [string?]) {
+    print("{xs}")
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [18: payload of an enum] ===
+=== source ===
+enum Item {
+    Tag(string?)
+}
+fn f(name: string?) {
+    print(Item.Tag(name))
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [19: to_string] ===
+=== source ===
+fn f(name: string?) {
+    print(name.to_string())
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [20: to_string of an optional of an optional] ===
+=== source ===
+fn f(n: i64??) {
+    print(n.to_string())
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [21: interpolated to_string] ===
+=== source ===
+fn f(name: string?) {
+    print("{name.to_string()}")
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [22: default with `??`] ===
+=== source ===
+fn f(name: string?) {
+    print(name ?? "x")
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [23: default with `??`, interpolated] ===
+=== source ===
+fn f(name: string?) {
+    print("{name ?? "x"}")
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [24: unwrapped with `if let`] ===
+=== source ===
+fn f(name: string?) {
+    if let n = name {
+        print(n)
+    }
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [25: a string] ===
+=== source ===
+fn f(name: string) {
+    print(name)
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [26: a type parameter] ===
+=== source ===
+fn show<T>(x: T) {
+    print(x)
+    print("{x}")
+}
+fn f(name: string?) {
+    show(name)
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [27: a type parameter, array of optionals] ===
+=== source ===
+fn show<T>(x: T) {
+    print(x)
+    print("{x}")
+}
+fn f(xs: [string?]) {
+    show(xs)
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [28: an optional that is not printed] ===
+=== source ===
+fn f(name: string?) {
+    let copy = name
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [29: a comparison] ===
+=== source ===
+fn f(name: string?) {
+    print(name == None)
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [30: a Some] ===
+=== source ===
+fn f() {
+    print(Some(1))
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [31: a Some in parentheses] ===
+=== source ===
+fn f() {
+    print((Some(1)))
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [32: Option.Some] ===
+=== source ===
+fn f() {
+    print(Option.Some(1))
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [33: a Some of an optional] ===
+=== source ===
+fn f() {
+    print(Some(Some(1)))
+}
+fn main() {}
+=== expect clean ===
+=== case printing_an_optional_should_warn_only_at_the_top_level [34: an interpolated Some] ===
+=== source ===
+fn f() {
+    print("{Some(1)}")
+}
+fn main() {}
+=== expect clean ===
+=== case printing_none_should_not_infer_a_type ===
+=== source ===
+fn main() {
+    print(None)
+}
+=== expect codes ===
+E0050 2:11
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [0: missing bound on struct conformance list, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface I<T: Eq> {
+    fn get(self) -> T
+}
+struct SMissing<T>: I<T> {
+    v: T
+    fn get(self) -> T { self.v }
+}
+fn main() {}
+
+=== expect errors ===
+E0154 4:23
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [1: missing bound with Self in conformance list, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface I<T: Eq> {
+    fn get(self) -> T
+}
+struct S<T>: Eq, I<Self> {
+    v: T
+    fn get(self) -> Self { self }
+}
+fn main() {}
+
+=== expect errors ===
+E0154 4:20
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [2: own associated type bare name in header, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface NeedAny<X> {}
+struct S: NeedAny<Item> {
+    type Item = i64
+}
+fn main() {}
+
+=== expect errors ===
+E0030 2:19
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [3: own associated type via Self in header, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+}
+interface NeedAny<X> {}
+struct S: Has, NeedAny<Self.Item> {
+    type Item = i64
+}
+fn main() {}
+
+=== expect errors ===
+E0030 5:24
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [4: bounded extend block conformance, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface I<T: Eq> {
+    fn get(self) -> T
+}
+struct S<T> {
+    v: T
+}
+extend<T: Eq> S<T>: I<T> {
+    fn get(self) -> T { self.v }
+}
+fn main() {}
+
+=== expect errors ===
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [5: struct with bounded type parameter] ===
+mode: checked_with_prelude
+=== source ===
+interface I<T: Eq> {
+    fn get(self) -> T
+}
+struct ImplI<T: Eq>: I<T> {
+    v: T
+    fn get(self) -> T { self.v }
+}
+fn main() {}
+
+=== expect errors ===
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [6: enum with bounded type parameter] ===
+mode: checked_with_prelude
+=== source ===
+interface I<T: Eq> {
+    fn get(self) -> T
+}
+enum EnumImplI<T: Eq>: I<T> {
+    One(T)
+    fn get(self) -> T {
+        match self {
+            EnumImplI.One(x) => x
+        }
+    }
+}
+fn main() {}
+
+=== expect errors ===
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [7: transitive bound] ===
+mode: checked_with_prelude
+=== source ===
+interface I<T: Eq> {
+    fn get(self) -> T
+}
+interface Sub: Eq {}
+struct STrans<T: Sub>: I<T> {
+    v: T
+    fn get(self) -> T { self.v }
+}
+fn main() {}
+
+=== expect errors ===
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [8: parameterized bound in reversed parameter order] ===
+mode: checked_with_prelude
+=== source ===
+interface B<X> {}
+interface NeedB<Y: B<Z>, Z> {}
+struct SParam<U, T: B<U>>: NeedB<T, U> {
+    u: U
+    t: T
+}
+fn main() {}
+
+=== expect errors ===
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [9: multiple non-trivial bounds on one parameter] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {}
+interface NeedBoth<T: Eq & Show> {}
+struct SMulti<T: Eq & Show>: NeedBoth<T> {
+    v: T
+}
+fn main() {}
+
+=== expect errors ===
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [10: one of two bounds satisfied] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {}
+interface NeedBoth<T: Eq & Show> {}
+struct SOne<T: Eq>: NeedBoth<T> {
+    v: T
+}
+fn main() {}
+
+=== expect errors ===
+E0154 3:30
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [11: nested bounded type inside listed interface argument] ===
+mode: checked_with_prelude
+=== source ===
+struct EqBox<T: Eq> {
+    v: T
+}
+interface NeedAny<X> {}
+struct SNest<T: Eq>: NeedAny<EqBox<T>> {
+    v: T
+}
+fn main() {}
+
+=== expect errors ===
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [12: Self in conformance list] ===
+mode: checked_with_prelude
+=== source ===
+interface I<T: Eq> {
+    fn get(self) -> T
+}
+struct S<T: Eq>: Eq, I<Self> {
+    v: T
+    fn get(self) -> Self { self }
+}
+fn main() {}
+
+=== expect errors ===
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [13: Box of Self in conformance list] ===
+mode: checked_with_prelude
+=== source ===
+interface I<T: Eq> {
+    fn get(self) -> T
+}
+struct Box<X> {
+    v: X
+}
+struct S<T: Eq>: Eq, I<Box<Self>> {
+    v: T
+    fn get(self) -> Box<Self> { Box(v: self) }
+}
+fn main() {}
+
+=== expect errors ===
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [14: parameter bound using Self] ===
+mode: checked_with_prelude
+=== source ===
+interface Mirror<X> {}
+interface NeedMirror<T: Mirror<Self>> {}
+struct S<T: Mirror<Self>>: NeedMirror<T> {
+    v: T
+}
+fn main() {}
+
+=== expect errors ===
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [15: parameter bound using member type] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+}
+interface J<X> {}
+interface K<T: Has & J<T.Item>> {}
+struct S<T: Has & J<T.Item>>: K<T> {
+    v: T
+}
+fn main() {}
+
+=== expect errors ===
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [16: dependent bounds in reversed parameter order] ===
+mode: checked_with_prelude
+=== source ===
+interface Base {}
+interface Use<X: Base> {}
+interface NeedPair<A: Base, B: Use<A>> {}
+struct S<Y: Use<X>, X: Base>: NeedPair<X, Y> {
+    x: X
+    y: Y
+}
+fn main() {}
+
+=== expect errors ===
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [17: derived Eq beside generic bounded interface on struct] ===
+mode: checked_with_prelude
+=== source ===
+interface I<T: Eq> {
+    fn get(self) -> T
+}
+struct S<T: Eq>: Eq, I<T> {
+    v: T
+    fn get(self) -> T { self.v }
+}
+fn main() {}
+
+=== expect errors ===
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [18: derived Eq beside generic bounded interface on enum] ===
+mode: checked_with_prelude
+=== source ===
+interface I<T: Eq> {
+    fn get(self) -> T
+}
+enum E<T: Eq>: Eq, I<T> {
+    One(T)
+    fn get(self) -> T {
+        match self {
+            E.One(x) => x
+        }
+    }
+}
+fn main() {}
+
+=== expect errors ===
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [19: inherited bounded interface] ===
+mode: checked_with_prelude
+=== source ===
+interface Base<T: Eq> {}
+interface Sub<T: Eq>: Base<T> {}
+struct SSub<T: Eq>: Sub<T> {
+    v: T
+}
+fn main() {}
+
+=== expect errors ===
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [20: inherited bounded interface with matching extend block] ===
+mode: checked_with_prelude
+=== source ===
+interface Base<T: Eq> {}
+interface Sub<T: Eq>: Base<T> {}
+struct SSub<T: Eq>: Sub<T> {
+    v: T
+}
+extend<T: Eq> SSub<T>: Base<T> {}
+fn main() {}
+
+=== expect errors ===
+=== case listed_conformances_should_keep_declaration_bounds_in_scope [21: inherited bounded interface with stricter extend block] ===
+mode: checked_with_prelude
+=== source ===
+interface Base<T: Eq> {}
+interface Sub<T: Eq>: Base<T> {}
+struct SSub<T: Eq>: Sub<T> {
+    v: T
+}
+extend<T: Ord> SSub<T>: Base<T> {}
+fn main() {}
+
+=== expect errors ===
+E0154 3:21
+=== case listed_conformances_should_not_cascade_e0154_after_a_failed_bound [0: struct with unknown bound] ===
+mode: checked_with_prelude
+=== source ===
+interface I<T: Eq> {
+    fn get(self) -> T
+}
+struct SBad<T: NoSuch>: I<T> {
+    v: T
+    fn get(self) -> T { self.v }
+}
+fn main() {}
+
+=== expect errors ===
+E0030 4:16
+=== case listed_conformances_should_not_cascade_e0154_after_a_failed_bound [1: enum with unknown bound] ===
+mode: checked_with_prelude
+=== source ===
+interface I<T: Eq> {
+    fn get(self) -> T
+}
+enum EBad<T: NoSuch>: I<T> {
+    One(T)
+    fn get(self) -> T {
+        match self {
+            EBad.One(x) => x
+        }
+    }
+}
+fn main() {}
+
+=== expect errors ===
+E0030 4:14
+=== case listed_conformances_should_not_cascade_e0154_after_a_failed_bound [2: struct with non-interface bound] ===
+mode: checked_with_prelude
+=== source ===
+interface I<T: Eq> {
+    fn get(self) -> T
+}
+struct Bad {}
+struct SBad<T: Bad>: I<T> {
+    v: T
+    fn get(self) -> T { self.v }
+}
+fn main() {}
+
+=== expect errors ===
+E0148 5:16
+=== case listed_conformances_should_not_cascade_e0154_after_a_failed_bound [3: enum with non-interface bound] ===
+mode: checked_with_prelude
+=== source ===
+interface I<T: Eq> {
+    fn get(self) -> T
+}
+struct Bad {}
+enum EBad<T: Bad>: I<T> {
+    One(T)
+    fn get(self) -> T {
+        match self {
+            EBad.One(x) => x
+        }
+    }
+}
+fn main() {}
+
+=== expect errors ===
+E0148 5:14
+=== case listed_conformances_should_not_cascade_e0154_after_a_failed_bound [4: compound bound with unknown interface] ===
+mode: checked_with_prelude
+=== source ===
+interface I<T: Eq> {
+    fn get(self) -> T
+}
+interface Show {}
+struct SBad<T: NoSuch & Show>: I<T> {
+    v: T
+    fn get(self) -> T { self.v }
+}
+fn main() {}
+
+=== expect errors ===
+E0030 5:16
+=== case listed_conformances_should_not_cascade_e0154_after_a_failed_bound [5: mixed unknown bound beside unbounded parameter] ===
+mode: checked_with_prelude
+=== source ===
+interface NeedTwo<A: Eq, B: Eq> {}
+struct SMixed<T: NoSuch, U>: NeedTwo<T, U> {
+    t: T
+    u: U
+}
+fn main() {}
+
+=== expect errors ===
+E0030 2:18
+E0154 2:41
+=== case listed_conformances_should_not_cascade_e0154_after_a_failed_bound [6: mixed non-interface bound beside unbounded parameter] ===
+mode: checked_with_prelude
+=== source ===
+interface NeedTwo<A: Eq, B: Eq> {}
+struct Bad {}
+struct SMixed<T: Bad, U>: NeedTwo<T, U> {
+    t: T
+    u: U
+}
+fn main() {}
+
+=== expect errors ===
+E0148 3:18
+E0154 3:38
+=== case listed_conformances_should_reject_an_associated_type_argument [0: extend block with associated type argument, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+}
+interface I<U> {}
+struct H<T> {
+    v: T
+}
+extend<T: Has> H<T>: I<T.Item> {}
+fn main() {}
+
+=== expect errors ===
+E0155 8:22
+=== case listed_conformances_should_reject_an_associated_type_argument [1: struct conformance with associated type argument] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+}
+interface I<U> {}
+struct Node<U: Has>: I<U.Item> {
+    u: U
+}
+fn main() {}
+
+=== expect errors ===
+E0155 5:22
+=== case listed_conformances_should_reject_an_associated_type_argument [2: enum conformance with associated type argument] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+}
+interface I<U> {}
+enum Node<U: Has>: I<U.Item> {
+    One(U)
+}
+fn main() {}
+
+=== expect errors ===
+E0155 5:20
+=== case listed_conformances_should_reject_an_associated_type_argument [3: nested array associated type argument] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+}
+interface I<U> {}
+struct Node<U: Has>: I<[U.Item]> {
+    u: U
+}
+fn main() {}
+
+=== expect errors ===
+E0155 5:22
+=== case listed_conformances_should_reject_an_associated_type_argument [4: optional associated type argument] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+}
+interface I<U> {}
+struct Node<U: Has>: I<U.Item?> {
+    u: U
+}
+fn main() {}
+
+=== expect errors ===
+E0155 5:22
+=== case listed_conformances_should_reject_an_associated_type_argument [5: associated type through inherited bound] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+}
+interface I<U> {}
+interface Sub: Has {}
+struct Node<U: Sub>: I<U.Item> {
+    u: U
+}
+fn main() {}
+
+=== expect errors ===
+E0155 6:22
+=== case listed_conformances_should_reject_an_associated_type_argument [6: two-step associated type argument] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+}
+interface I<U> {}
+interface Outer {
+    type Inner: Has
+}
+struct Node<U: Outer>: I<U.Inner.Item> {
+    u: U
+}
+fn main() {}
+
+=== expect errors ===
+E0155 8:24
+=== case listed_conformances_should_reject_an_associated_type_argument [7: any-wrapped associated type argument] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+}
+interface I<U> {}
+interface Inner<T> {}
+interface Outer<T> {}
+struct Node<U: Has>: Outer<any Inner<U.Item>> {
+    u: U
+}
+fn main() {}
+
+=== expect errors ===
+E0155 7:22
+=== case listed_conformances_should_reject_an_associated_type_argument [8: aliased associated type argument] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Part
+}
+interface I<U> {}
+type PartOf<X> = X.Part
+struct NodeAlias<U: Has>: I<PartOf<U>> {
+    u: U
+}
+fn main() {}
+
+=== expect errors ===
+E0155 6:27
+=== case listed_conformances_should_reject_an_associated_type_argument [9: associated type on bounded interface without bound on Item] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+}
+interface I<U> {}
+interface NeedEq<T: Eq> {}
+struct Node<U: Has>: NeedEq<U.Item> {
+    u: U
+}
+fn main() {}
+
+=== expect errors ===
+E0155 6:22
+E0154 6:29
+=== case listed_conformances_should_reject_an_associated_type_argument [10: valid interface before associated type argument] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+}
+interface I<U> {}
+interface Valid {}
+struct Node<U: Has>: Valid, I<U.Item> {
+    u: U
+}
+fn main() {}
+
+=== expect errors ===
+E0155 6:29
+=== case listed_conformances_should_reject_an_associated_type_argument [11: associated type argument before valid interface] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+}
+interface I<U> {}
+interface Valid {}
+struct Node<U: Has>: I<U.Item>, Valid {
+    u: U
+}
+fn main() {}
+
+=== expect errors ===
+E0155 6:22
+=== case listed_conformances_should_reject_an_associated_type_argument [12: valid interface before associated type argument with stray c] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+}
+interface I<U> {}
+interface Valid {}
+struct Node<U: Has>: Valid, I<U.Item> {
+    type Out = i64
+    u: U
+}
+fn main() {}
+
+=== expect errors ===
+E0155 6:29
+E0152 7:10
+=== case listed_conformances_should_reject_an_associated_type_argument [13: associated type argument before valid interface with stray c] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+}
+interface I<U> {}
+interface Valid {}
+struct Node<U: Has>: I<U.Item>, Valid {
+    type Out = i64
+    u: U
+}
+fn main() {}
+
+=== expect errors ===
+E0155 6:22
+E0152 7:10
+=== case listed_conformances_should_reject_an_associated_type_argument [14: solo associated type argument with associated type choice] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+}
+interface I<U> {}
+struct Node<U: Has>: I<U.Item> {
+    type Out = i64
+    u: U
+}
+fn main() {}
+
+=== expect errors ===
+E0155 5:22
+=== case listed_conformances_should_reject_an_associated_type_argument [15: associated type written directly as listed interface] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+}
+interface I<U> {}
+struct Node<U: Has>: U.Item {
+    u: U
+}
+fn main() {}
+
+=== expect errors ===
+E0148 5:22

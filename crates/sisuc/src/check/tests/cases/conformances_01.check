@@ -1,0 +1,2550 @@
+=== case generated_conformances_should_follow_the_spec_table [0: i64: eq] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: i64) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [1: i64: ord] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: i64) {
+    need_ord(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [2: i64: display] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: i64) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [3: u8: eq] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: u8) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [4: u8: ord] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: u8) {
+    need_ord(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [5: u8: display] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: u8) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [6: char: eq] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: char) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [7: char: ord] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: char) {
+    need_ord(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [8: char: display] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: char) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [9: string: eq] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: string) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [10: string: ord] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: string) {
+    need_ord(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [11: string: display] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: string) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [12: f64: eq] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: f64) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [13: f64: ord] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: f64) {
+    need_ord(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [14: f64: display] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: f64) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [15: bool has no Ord: eq] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: bool) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [16: bool has no Ord: ord] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: bool) {
+    need_ord(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 6:14
+=== case generated_conformances_should_follow_the_spec_table [17: bool has no Ord: display] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: bool) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [18: array: eq] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: [i64]) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [19: array: ord] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: [i64]) {
+    need_ord(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 6:14
+=== case generated_conformances_should_follow_the_spec_table [20: array: display] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: [i64]) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [21: nested array: eq] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: [[i64]]) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [22: nested array: ord] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: [[i64]]) {
+    need_ord(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 6:14
+=== case generated_conformances_should_follow_the_spec_table [23: nested array: display] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: [[i64]]) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [24: optional: eq] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: i64?) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [25: optional: ord] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: i64?) {
+    need_ord(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 6:14
+=== case generated_conformances_should_follow_the_spec_table [26: optional: display] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: i64?) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [27: array of optionals: eq] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: [string?]) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [28: array of optionals: ord] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: [string?]) {
+    need_ord(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 6:14
+=== case generated_conformances_should_follow_the_spec_table [29: array of optionals: display] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: [string?]) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [30: enum of scalars: eq] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Dir {
+    North
+    South
+}
+fn f(x: Dir) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [31: enum of scalars: ord] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Dir {
+    North
+    South
+}
+fn f(x: Dir) {
+    need_ord(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 9:14
+=== case generated_conformances_should_follow_the_spec_table [32: enum of scalars: display] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Dir {
+    North
+    South
+}
+fn f(x: Dir) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [33: recursive enum: eq] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+fn f(x: Expr) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [34: recursive enum: ord] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+fn f(x: Expr) {
+    need_ord(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 9:14
+=== case generated_conformances_should_follow_the_spec_table [35: recursive enum: display] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+fn f(x: Expr) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [36: array of enums: eq] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Dir {
+    North
+    South
+}
+fn f(x: [Dir]) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [37: array of enums: ord] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Dir {
+    North
+    South
+}
+fn f(x: [Dir]) {
+    need_ord(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 9:14
+=== case generated_conformances_should_follow_the_spec_table [38: array of enums: display] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Dir {
+    North
+    South
+}
+fn f(x: [Dir]) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [39: array of recursive enums: eq] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+fn f(x: [Expr?]) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [40: array of recursive enums: ord] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+fn f(x: [Expr?]) {
+    need_ord(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 9:14
+=== case generated_conformances_should_follow_the_spec_table [41: array of recursive enums: display] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+fn f(x: [Expr?]) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [42: enums that need each other, with Eq: eq] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum P<T> {
+    A(Q<T>)
+}
+enum Q<T> {
+    B(P<T>)
+    C(T)
+}
+fn f(x: P<i64>) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [43: enums that need each other, with Eq: ord] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum P<T> {
+    A(Q<T>)
+}
+enum Q<T> {
+    B(P<T>)
+    C(T)
+}
+fn f(x: P<i64>) {
+    need_ord(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 12:14
+=== case generated_conformances_should_follow_the_spec_table [44: enums that need each other, with Eq: display] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum P<T> {
+    A(Q<T>)
+}
+enum Q<T> {
+    B(P<T>)
+    C(T)
+}
+fn f(x: P<i64>) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [45: result: eq] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: Result<i64, string>) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [46: result: ord] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: Result<i64, string>) {
+    need_ord(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 6:14
+=== case generated_conformances_should_follow_the_spec_table [47: result: display] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: Result<i64, string>) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [48: array of optional arrays: eq] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: [[i64]?]) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [49: array of optional arrays: ord] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: [[i64]?]) {
+    need_ord(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 6:14
+=== case generated_conformances_should_follow_the_spec_table [50: array of optional arrays: display] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f(x: [[i64]?]) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [51: unit-like enum array: eq] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Dir {
+    North
+    South
+}
+fn f(x: [[Dir]]) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_conformances_should_follow_the_spec_table [52: unit-like enum array: ord] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Dir {
+    North
+    South
+}
+fn f(x: [[Dir]]) {
+    need_ord(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 9:14
+=== case generated_conformances_should_follow_the_spec_table [53: unit-like enum array: display] ===
+prelude: std
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Dir {
+    North
+    South
+}
+fn f(x: [[Dir]]) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_eq_should_follow_the_bounds_of_a_type_parameter [0: bounded] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Wrap<T> {
+    A(T)
+}
+fn f<T: Eq>(a: [T], b: T?, c: Wrap<T>) {
+    need_eq(a)
+    need_eq(b)
+    need_eq(c)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_eq_should_follow_the_bounds_of_a_type_parameter [1: unbounded] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Wrap<T> {
+    A(T)
+}
+fn f<T>(a: [T], b: T?, c: Wrap<T>) {
+    need_eq(a)
+    need_eq(b)
+    need_eq(c)
+}
+fn main() {}
+=== expect codes ===
+E0154 8:13
+E0154 9:13
+E0154 10:13
+=== case generated_eq_should_follow_the_bounds_of_a_type_parameter [2: display of a parameter] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+
+fn f<T>(x: T) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_eq_of_a_type_parameter_should_not_be_kept_for_the_next_body [0: yes then no] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Wrap<T> {
+    A(T)
+}
+fn yes<T: Eq>(y: Wrap<T>) {
+    need_eq(y)
+}
+fn no<T>(n: Wrap<T>) {
+    need_eq(n)
+}
+fn main() {}
+=== expect codes ===
+E0154 11:13
+=== case generated_eq_of_a_type_parameter_should_not_be_kept_for_the_next_body [1: no then yes] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Wrap<T> {
+    A(T)
+}
+fn no<T>(n: Wrap<T>) {
+    need_eq(n)
+}
+fn yes<T: Eq>(y: Wrap<T>) {
+    need_eq(y)
+}
+fn main() {}
+=== expect codes ===
+E0154 8:13
+=== case generated_eq_of_an_enum_with_an_associated_type_payload_should_follow_the_choices [0: item with a bound] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Node { d: any Display }
+interface Plain {
+    type Item
+}
+interface Source {
+    type Item: Eq
+}
+struct Fine: Plain {
+    type Item = i64
+}
+struct Rough: Plain {
+    type Item = Node
+}
+enum W<S: Plain> {
+    A(S.Item)
+}
+fn a<S: Source>(x: S.Item) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_eq_of_an_enum_with_an_associated_type_payload_should_follow_the_choices [1: item without a bound] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Node { d: any Display }
+interface Plain {
+    type Item
+}
+interface Source {
+    type Item: Eq
+}
+struct Fine: Plain {
+    type Item = i64
+}
+struct Rough: Plain {
+    type Item = Node
+}
+enum W<S: Plain> {
+    A(S.Item)
+}
+fn a<S: Plain>(x: S.Item) {
+    need_eq(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 21:13
+=== case generated_eq_of_an_enum_with_an_associated_type_payload_should_follow_the_choices [2: display of an item] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Node { d: any Display }
+interface Plain {
+    type Item
+}
+interface Source {
+    type Item: Eq
+}
+struct Fine: Plain {
+    type Item = i64
+}
+struct Rough: Plain {
+    type Item = Node
+}
+enum W<S: Plain> {
+    A(S.Item)
+}
+fn a<S: Plain>(x: S.Item) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_eq_of_an_enum_with_an_associated_type_payload_should_follow_the_choices [3: enum of an item] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Node { d: any Display }
+interface Plain {
+    type Item
+}
+interface Source {
+    type Item: Eq
+}
+struct Fine: Plain {
+    type Item = i64
+}
+struct Rough: Plain {
+    type Item = Node
+}
+enum W<S: Plain> {
+    A(S.Item)
+}
+fn a<S: Plain>(x: W<S>) {
+    need_eq(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 21:13
+=== case generated_eq_of_an_enum_with_an_associated_type_payload_should_follow_the_choices [4: enum of a chosen number] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Node { d: any Display }
+interface Plain {
+    type Item
+}
+interface Source {
+    type Item: Eq
+}
+struct Fine: Plain {
+    type Item = i64
+}
+struct Rough: Plain {
+    type Item = Node
+}
+enum W<S: Plain> {
+    A(S.Item)
+}
+fn a(x: W<Fine>) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_eq_of_an_enum_with_an_associated_type_payload_should_follow_the_choices [5: enum of a chosen class] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Node { d: any Display }
+interface Plain {
+    type Item
+}
+interface Source {
+    type Item: Eq
+}
+struct Fine: Plain {
+    type Item = i64
+}
+struct Rough: Plain {
+    type Item = Node
+}
+enum W<S: Plain> {
+    A(S.Item)
+}
+fn a(x: W<Rough>) {
+    need_eq(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 21:13
+=== case generated_eq_of_enums_that_need_each_other_and_a_class_should_fail_in_both_orders [0: A first] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Node { d: any Display }
+enum A {
+    X(B)
+    Y(Node)
+}
+enum B {
+    Z(A)
+}
+fn f(a: A, b: B) {
+    need_eq(a)
+    need_eq(b)
+}
+fn main() {}
+=== expect codes ===
+E0154 13:13
+E0154 14:13
+=== case generated_eq_of_enums_that_need_each_other_and_a_class_should_fail_in_both_orders [1: B first] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Node { d: any Display }
+enum A {
+    X(B)
+    Y(Node)
+}
+enum B {
+    Z(A)
+}
+fn f(a: A, b: B) {
+    need_eq(b)
+    need_eq(a)
+}
+fn main() {}
+=== expect codes ===
+E0154 13:13
+E0154 14:13
+=== case generated_eq_under_a_written_display_bound_should_not_read_that_bound [0: H first] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Node { d: any Display }
+struct Box<T> {
+    v: T
+}
+struct Wr<T> {
+    v: T
+}
+extend<T: Display> Box<T>: Eq {
+    fn eq(self, other: Box<T>) -> bool { true }
+}
+extend<T: Eq> Wr<T>: Display {
+    fn to_string(self) -> string { "w" }
+}
+enum H {
+    P(Box<Wr<A>>)
+}
+enum A {
+    X(B)
+    Y(Node)
+}
+enum B {
+    Z(A)
+    M(H)
+}
+fn f(h: H, b: B) {
+    need_eq(h)
+    need_eq(b)
+}
+fn main() {}
+=== expect codes ===
+E0154 30:13
+=== case generated_eq_under_a_written_display_bound_should_not_read_that_bound [1: B first] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Node { d: any Display }
+struct Box<T> {
+    v: T
+}
+struct Wr<T> {
+    v: T
+}
+extend<T: Display> Box<T>: Eq {
+    fn eq(self, other: Box<T>) -> bool { true }
+}
+extend<T: Eq> Wr<T>: Display {
+    fn to_string(self) -> string { "w" }
+}
+enum H {
+    P(Box<Wr<A>>)
+}
+enum A {
+    X(B)
+    Y(Node)
+}
+enum B {
+    Z(A)
+    M(H)
+}
+fn f(h: H, b: B) {
+    need_eq(b)
+    need_eq(h)
+}
+fn main() {}
+=== expect codes ===
+E0154 29:13
+=== case generated_eq_of_an_enum_should_ask_the_bounds_of_a_written_record_inside_it [0: a display bound holds for an array] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Box<T> {
+    v: T
+}
+extend<T: Display> Box<T>: Eq {
+    fn eq(self, other: Box<T>) -> bool { true }
+}
+enum E<U> {
+    A(Box<[U]>)
+}
+
+fn f(x: E<i64>) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_eq_of_an_enum_should_ask_the_bounds_of_a_written_record_inside_it [1: an ord bound holds for a number] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Box<T> {
+    v: T
+}
+extend<T: Ord> Box<T>: Eq {
+    fn eq(self, other: Box<T>) -> bool { true }
+}
+enum E {
+    A(Box<i64>)
+}
+
+fn f(x: E) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_eq_of_an_enum_should_ask_the_bounds_of_a_written_record_inside_it [2: an ord bound fails for an enum, which has no Ord] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Box<T> {
+    v: T
+}
+extend<T: Ord> Box<T>: Eq {
+    fn eq(self, other: Box<T>) -> bool { true }
+}
+enum Inner<U> {
+    A(U)
+}
+enum E<U> {
+    A(Box<Inner<U>>)
+}
+
+fn f(x: E<i64>) {
+    need_eq(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 18:13
+=== case generated_eq_of_an_enum_should_ask_the_bounds_of_a_written_record_inside_it [3: a record for one argument holds for it] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Box<T> {
+    v: T
+}
+extend Box<i64>: Eq {
+    fn eq(self, other: Box<i64>) -> bool { true }
+}
+enum E<T> {
+    A(Box<T>)
+}
+
+fn f(x: E<i64>) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_eq_of_an_enum_should_ask_the_bounds_of_a_written_record_inside_it [4: a class with an ord bound on an enum fails] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct C<T> {
+    v: T
+}
+extend<T: Ord> C<T>: Eq {
+    fn eq(self, other: C<T>) -> bool { true }
+}
+enum E {
+    A
+}
+enum H {
+    One(C<E>)
+}
+
+fn f(x: H) {
+    need_eq(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 18:13
+=== case generated_eq_of_an_enum_should_ask_the_bounds_of_a_written_record_inside_it [5: a class with an ord bound on a number holds] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct C<T> {
+    v: T
+}
+extend<T: Ord> C<T>: Eq {
+    fn eq(self, other: C<T>) -> bool { true }
+}
+enum H {
+    One(C<i64>)
+}
+
+fn f(x: H) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_eq_of_an_enum_should_substitute_the_interface_arguments_of_a_record_bound [0: tag of the array] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+interface Tag<X> {}
+struct K {}
+extend K: Tag<[i64]> {}
+struct Two<A, B> {
+    a: A
+    b: B
+}
+extend<A: Tag<B>, B> Two<A, B>: Eq {
+    fn eq(self, other: Two<A, B>) -> bool { true }
+}
+enum F<T> {
+    One(Two<K, [T]>)
+}
+fn f(x: F<i64>) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case generated_eq_of_an_enum_should_substitute_the_interface_arguments_of_a_record_bound [1: tag of the element] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+interface Tag<X> {}
+struct K {}
+extend K: Tag<i64> {}
+struct Two<A, B> {
+    a: A
+    b: B
+}
+extend<A: Tag<B>, B> Two<A, B>: Eq {
+    fn eq(self, other: Two<A, B>) -> bool { true }
+}
+enum F<T> {
+    One(Two<K, [T]>)
+}
+fn f(x: F<i64>) {
+    need_eq(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 18:13
+=== case a_written_eq_whose_bound_fails_should_not_fall_back_to_the_generated_rule [0: pair first] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Pair<T> {
+    X(T)
+}
+extend<T: Ord> Pair<T>: Eq {
+    fn eq(self, other: Pair<T>) -> bool { true }
+}
+enum Outer<T> {
+    A(Pair<T>)
+}
+fn f(p: Pair<bool>, o: Outer<bool>) {
+    need_eq(p)
+    need_eq(o)
+}
+fn main() {}
+=== expect codes ===
+E0154 14:13
+E0154 15:13
+=== case a_written_eq_whose_bound_fails_should_not_fall_back_to_the_generated_rule [1: outer first] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Pair<T> {
+    X(T)
+}
+extend<T: Ord> Pair<T>: Eq {
+    fn eq(self, other: Pair<T>) -> bool { true }
+}
+enum Outer<T> {
+    A(Pair<T>)
+}
+fn f(p: Pair<bool>, o: Outer<bool>) {
+    need_eq(o)
+    need_eq(p)
+}
+fn main() {}
+=== expect codes ===
+E0154 14:13
+E0154 15:13
+=== case a_written_eq_whose_bound_fails_should_not_fall_back_to_the_generated_rule [2: pair of a number] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Pair<T> {
+    X(T)
+}
+extend<T: Ord> Pair<T>: Eq {
+    fn eq(self, other: Pair<T>) -> bool { true }
+}
+enum Outer<T> {
+    A(Pair<T>)
+}
+fn f(p: Pair<i64>, o: Outer<i64>) {
+    need_eq(p)
+    need_eq(o)
+}
+fn main() {}
+=== expect clean ===
+=== case a_listed_eq_with_no_method_should_give_the_enum_its_generated_conformance [0: number] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Wrap<T>: Eq {
+    A(T)
+}
+struct Node { d: any Display }
+fn f(x: Wrap<i64>) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case a_listed_eq_with_no_method_should_give_the_enum_its_generated_conformance [1: class] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Wrap<T>: Eq {
+    A(T)
+}
+struct Node { d: any Display }
+fn f(x: Wrap<Node>) {
+    need_eq(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 9:13
+=== case growing_and_never_built_declarations_should_give_their_own_error_alone [0: an enum that no value can be built of] ===
+=== source ===
+struct Node { d: any Display }
+enum Dead {
+    Again(Dead, Node)
+}
+struct NeedsEq<T: Eq> {
+    value: T
+}
+fn use(x: NeedsEq<Dead>) {}
+fn main() {}
+=== expect codes ===
+E0027 2:6
+=== case growing_and_never_built_declarations_should_give_their_own_error_alone [1: a growing enum that lists Eq] ===
+=== source ===
+enum Nest<T>: Eq {
+    End
+    Next(Nest<[T]>)
+}
+fn main() {}
+=== expect codes ===
+E0140 3:10
+=== case growing_and_never_built_declarations_should_give_their_own_error_alone [2: an enum that grows through an associated type] ===
+=== source ===
+interface Seq {
+    type Item: Seq
+}
+struct Wrap<T> {
+    v: T
+}
+extend<T: Seq> Wrap<T>: Seq {
+    type Item = Wrap<Wrap<T>>
+}
+struct Start {}
+extend Start: Seq {
+    type Item = Wrap<Start>
+}
+enum Grow<S: Seq> {
+    End
+    Next(Grow<S.Item>)
+}
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+fn f(x: Grow<Start>) {
+    need_eq(x)
+}
+fn main() {}
+=== expect codes ===
+E0140 16:10
+=== case growing_and_never_built_declarations_should_give_their_own_error_alone [3: a growing enum that a dbg shows] ===
+=== source ===
+enum Nest<T> {
+    End
+    Next(Nest<[T]>)
+}
+fn show<T>(x: Nest<T>) {
+    dbg(x)
+}
+fn main() {
+    let n: Nest<i64> = Nest.End
+    show(n)
+}
+=== expect codes ===
+E0140 3:10
+=== case growing_and_never_built_declarations_should_give_their_own_error_alone [4: a growing enum under the bound of a class] ===
+=== source ===
+struct C<T: Eq> {}
+enum Nest<T> {
+    End
+    Next(Nest<[T]>)
+}
+enum U {
+    A(C<Nest<i64>>)
+}
+fn main() {}
+=== expect codes ===
+E0140 4:10
+=== case growth_through_the_choice_of_an_associated_type_should_be_marked_before_the_first_query [0: a listed Eq on an enum that holds the grown enum] ===
+=== source ===
+interface I {
+    type Item
+}
+struct W<T>: I {
+    type Item = E<W<W<T>>>
+}
+enum E<T: I> {
+    End
+    A(T.Item)
+}
+enum F: Eq {
+    X(E<W<i64>>)
+}
+fn main() {}
+=== expect codes ===
+E0140 5:17
+=== case growth_through_the_choice_of_an_associated_type_should_be_marked_before_the_first_query [1: a comparison of the grown enum] ===
+=== source ===
+interface I {
+    type Item
+}
+struct W<T>: I {
+    type Item = E<W<W<T>>>
+}
+enum E<T: I> {
+    End
+    A(T.Item)
+}
+fn main() {
+    let e: E<W<i64>> = E.End
+    print(e == e)
+}
+=== expect codes ===
+E0140 5:17
+=== case growth_through_the_choice_of_an_associated_type_should_be_marked_before_the_first_query [2: a call of a bound that the grown enum must meet] ===
+=== source ===
+interface I {
+    type Item
+}
+struct W<T>: I {
+    type Item = E<W<W<T>>>
+}
+enum E<T: I> {
+    End
+    A(T.Item)
+}
+fn f<T: Eq>(_x: T) {}
+fn main() {
+    let e: E<W<i64>> = E.End
+    f(e)
+}
+=== expect codes ===
+E0140 5:17
+=== case growth_through_the_choice_of_an_associated_type_should_be_marked_before_the_first_query [3: a value of the grown enum and no query] ===
+=== source ===
+interface I {
+    type Item
+}
+struct W<T>: I {
+    type Item = E<W<W<T>>>
+}
+enum E<T: I> {
+    End
+    A(T.Item)
+}
+fn main() {
+    let e: E<W<i64>> = E.End
+}
+=== expect codes ===
+E0140 5:17
+=== case growth_through_the_choice_of_an_associated_type_should_be_reported_for_each_form [0: a class holds the associated type] ===
+=== source ===
+interface I {
+    type Item
+}
+struct W<T>: I {
+    type Item = H<W<W<T>>>
+}
+struct H<T: I> {
+    v: T.Item?
+}
+fn main() {}
+=== expect codes ===
+E0140 5:17
+=== case growth_through_the_choice_of_an_associated_type_should_be_reported_for_each_form [1: an enum is the target of the conformance] ===
+=== source ===
+interface I {
+    type Item
+}
+enum W<T>: I {
+    One(T)
+    type Item = E<W<W<T>>>
+}
+enum E<T: I> {
+    End
+    A(T.Item)
+}
+fn main() {}
+=== expect codes ===
+E0140 6:17
+=== case growth_through_the_choice_of_an_associated_type_should_be_reported_for_each_form [2: an array of the associated type] ===
+=== source ===
+interface I {
+    type Item
+}
+struct W<T>: I {
+    type Item = E<W<W<T>>>
+}
+enum E<T: I> {
+    End
+    A([T.Item])
+}
+enum F: Eq {
+    X(E<W<i64>>)
+}
+fn main() {}
+=== expect codes ===
+E0140 5:17
+=== case growth_through_the_choice_of_an_associated_type_should_be_reported_for_each_form [3: an argument of another enum] ===
+=== source ===
+interface I {
+    type Item
+}
+struct W<T>: I {
+    type Item = E<W<W<T>>>
+}
+enum Box<U> {
+    B(U)
+}
+enum E<T: I> {
+    End
+    A(Box<T.Item>)
+}
+enum F: Eq {
+    X(E<W<i64>>)
+}
+fn main() {}
+=== expect codes ===
+E0140 5:17
+=== case growth_through_the_choice_of_an_associated_type_should_be_reported_for_each_form [4: a choice with two parameters] ===
+=== source ===
+interface I {
+    type Item
+}
+struct P<A, B>: I {
+    type Item = E<P<B, P<A, A>>>
+}
+enum E<T: I> {
+    End
+    A(T.Item)
+}
+enum F: Eq {
+    X(E<P<i64, i64>>)
+}
+fn main() {}
+=== expect codes ===
+E0140 5:17
+=== case growth_through_the_choice_of_an_associated_type_should_be_reported_for_each_form [5: a choice with two parameters that grows through the second o] ===
+=== source ===
+interface I {
+    type Item
+}
+struct P<A, B>: I {
+    type Item = E<P<A, P<B, B>>>
+}
+enum E<T: I> {
+    End
+    A(T.Item)
+}
+enum F: Eq {
+    X(E<P<i64, i64>>)
+}
+fn main() {}
+=== expect codes ===
+E0140 5:17
+=== case growth_through_the_choice_of_an_associated_type_should_be_reported_for_each_form [6: an interface with a type parameter] ===
+=== source ===
+interface S<A> {
+    type Item
+}
+struct W<T>: S<i64> {
+    type Item = E<W<W<T>>>
+}
+enum E<T: S<i64>> {
+    End
+    A(T.Item)
+}
+fn main() {}
+=== expect codes ===
+E0140 5:17
+=== case growth_through_the_choice_of_an_associated_type_should_be_reported_for_each_form [7: one conformance grows and another shrinks] ===
+=== source ===
+interface I {
+    type Item
+}
+struct W<T>: I {
+    type Item = T
+}
+struct V<T>: I {
+    type Item = E<V<V<T>>>
+}
+enum E<T: I> {
+    End
+    A(T.Item)
+}
+enum F: Eq {
+    X(E<W<i64>>)
+}
+fn main() {}
+=== expect codes ===
+E0140 8:17
+=== case growth_through_the_choice_of_an_associated_type_should_be_reported_for_each_form [8: two enums hold the associated type and each other] ===
+=== source ===
+interface I {
+    type Item
+}
+struct W<T>: I {
+    type Item = G<W<W<T>>>
+}
+enum E<T: I> {
+    End
+    A(T.Item)
+}
+enum G<T: I> {
+    End
+    B(E<T>)
+}
+enum F: Eq {
+    X(E<W<i64>>)
+}
+fn main() {}
+=== expect codes ===
+E0140 5:17
+=== case growth_through_the_choice_of_an_associated_type_should_be_reported_for_each_form [9: an associated type of an associated type] ===
+=== source ===
+interface I {
+    type Item
+}
+interface Nx {
+    type Next: I
+}
+struct X<T>: Nx {
+    type Next = W<T>
+}
+struct W<T>: I {
+    type Item = E<X<X<T>>>
+}
+enum E<T: Nx> {
+    End
+    A(T.Next.Item)
+}
+enum F: Eq {
+    Y(E<X<i64>>)
+}
+fn main() {}
+=== expect codes ===
+E0140 11:17
+=== case growth_through_the_choice_of_an_associated_type_should_be_reported_for_each_form [10: an associated type of an associated type that grows by its b] ===
+=== source ===
+interface I {
+    type Item
+}
+interface Nx {
+    type Next: I
+}
+struct X<T>: Nx {
+    type Next = W<X<X<T>>>
+}
+struct W<T: Nx>: I {
+    type Item = E<T>
+}
+enum E<T: Nx> {
+    End
+    A(T.Next.Item)
+}
+enum F: Eq {
+    Y(E<X<i64>>)
+}
+fn main() {}
+=== expect codes ===
+E0140 15:7
+=== case growth_through_a_choice_that_may_be_meant_should_be_reported_for_each_form [0: the same interface arguments, and a second conformance for o] ===
+=== source ===
+interface S<A> {
+    type Item
+}
+struct W<T>: S<bool> {
+    type Item = E<W<W<T>>>
+}
+extend<T> W<T>: S<i64> {
+    type Item = i64
+}
+enum E<T: S<bool>> {
+    End
+    A(T.Item)
+}
+fn main() {}
+=== expect codes ===
+E0140 5:17
+=== case growth_through_a_choice_that_may_be_meant_should_be_reported_for_each_form [1: two interface arguments, both the same] ===
+=== source ===
+interface S<A, B> {
+    type Item
+}
+struct W<T>: S<i64, bool> {
+    type Item = E<W<W<T>>>
+}
+enum E<T: S<i64, bool>> {
+    End
+    A(T.Item)
+}
+fn main() {}
+=== expect codes ===
+E0140 5:17
+=== case growth_through_a_choice_that_may_be_meant_should_be_reported_for_each_form [2: a use whose interface arguments are a parameter] ===
+=== source ===
+interface S<A> {
+    type Item
+}
+struct W<T>: S<i64> {
+    type Item = E<W<W<T>>, i64>
+}
+enum E<T: S<A>, A> {
+    End
+    A(T.Item)
+}
+fn main() {}
+=== expect codes ===
+E0140 5:17
+=== case growth_through_a_choice_that_may_be_meant_should_be_reported_for_each_form [3: a class, and a use whose interface arguments are a parameter] ===
+=== source ===
+interface S<A> {
+    type Item
+}
+struct W<T>: S<i64> {
+    type Item = H<W<W<T>>, i64>
+}
+struct H<T: S<A>, A> {
+    v: T.Item?
+}
+fn main() {}
+=== expect codes ===
+E0140 5:17
+=== case growth_through_a_choice_that_may_be_meant_should_be_reported_for_each_form [4: a choice whose conformance has a parameter in its interface] ===
+=== source ===
+interface S<A> {
+    type Item
+}
+struct W<T>: S<[T]> {
+    type Item = E<W<W<T>>, [W<T>]>
+}
+enum E<T: S<A>, A> {
+    End
+    A(T.Item)
+}
+fn main() {}
+=== expect codes ===
+E0140 5:17
+=== case growth_through_a_choice_that_may_be_meant_should_be_reported_for_each_form [5: a choice for a parameter, beside a conformance for the argum] ===
+=== source ===
+interface S<A> {
+    type Item
+}
+struct V<T>: S<bool> {
+    type Item = i64
+}
+struct W<T>: S<T> {
+    type Item = E<V<V<T>>>
+}
+enum E<T: S<bool>> {
+    End
+    A(T.Item)
+}
+fn main() {}
+=== expect codes ===
+E0140 8:17
+=== case growth_through_a_choice_that_may_be_meant_should_be_reported_for_each_form [6: a choice for a parameter, beside a conformance for the argum] ===
+=== source ===
+interface S<A> {
+    type Item
+}
+struct V<T>: S<bool> {
+    type Item = T
+}
+struct W<T>: S<T> {
+    type Item = E<V<V<T>>>
+}
+enum E<T: S<bool>> {
+    End
+    A(T.Item)
+}
+fn main() {}
+=== expect codes ===
+E0140 8:17
+=== case growth_through_a_choice_that_may_be_meant_should_be_reported_for_each_form [7: a use with a parameter in its arguments, and a choice for a] ===
+=== source ===
+interface S<A> {
+    type Item
+}
+struct V<T>: S<i64> {
+    type Item = T
+}
+struct W<T>: S<[T]> {
+    type Item = E<W<W<T>>, [W<T>]>
+}
+enum E<T: S<A>, A> {
+    End
+    A(T.Item)
+}
+fn main() {}
+=== expect codes ===
+E0140 8:17
+=== case growth_through_a_choice_that_may_be_meant_should_be_reported_for_each_form [8: a use with a parameter in its arguments, and two conformance] ===
+=== source ===
+interface S<A> {
+    type Item
+}
+struct V<T>: S<i64> {
+    type Item = T
+}
+struct U<T>: S<bool> {
+    type Item = E<U<U<T>>, bool>
+}
+enum E<T: S<A>, A> {
+    End
+    A(T.Item)
+}
+fn main() {}
+=== expect codes ===
+E0140 8:17
+=== case growth_through_a_choice_that_may_be_meant_should_be_reported_for_each_form [9: an enum that holds the enum of the associated type, and a ch] ===
+=== source ===
+interface S<A> {
+    type Item: S<bool>
+}
+struct V<T>: S<bool> {
+    type Item = V<T>
+}
+struct W<T>: S<T> {
+    type Item = V<V<T>>
+}
+enum E<T: S<bool>> {
+    End
+    A(E<T.Item>)
+}
+fn main() {}
+=== expect codes ===
+E0140 12:7
+=== case growth_through_a_choice_that_may_be_meant_should_be_reported_for_each_form [10: a link, and a choice for a parameter beside a conformance fo] ===
+=== source ===
+interface S<A> {
+    type Link: S<A>
+    type Item
+}
+struct V<T>: S<bool> {
+    type Link = W<bool>
+    type Item = T
+}
+struct W<T>: S<T> {
+    type Link = W<T>
+    type Item = E<V<V<T>>>
+}
+enum E<T: S<bool>> {
+    End
+    A(T.Link.Item)
+}
+fn main() {}
+=== expect codes ===
+E0140 11:17
+=== case growth_through_a_choice_that_may_be_meant_should_be_reported_for_each_form [11: an enum that holds the enum of the associated type, for the] ===
+=== source ===
+interface S<A> {
+    type Item: S<bool>
+}
+struct Z {}
+extend Z: S<bool> {
+    type Item = Z
+}
+extend Z: S<i64> {
+    type Item = Z
+}
+struct W<T> {}
+extend<T> W<T>: S<i64> {
+    type Item = W<T>
+}
+extend<T> W<T>: S<bool> {
+    type Item = W<W<T>>
+}
+enum E<T: S<bool>> {
+    End
+    A(E<T.Item>)
+}
+fn main() {}
+=== expect codes ===
+E0140 20:7
+=== case growth_through_a_link_that_names_no_class_should_be_reported_for_each_form [0: a link that one class chooses as a parameter] ===
+=== source ===
+interface S {
+    type Link: S
+    type Item
+}
+struct Z: S {
+    type Link = Z
+    type Item = i64
+}
+struct V<T: S>: S {
+    type Link = T
+    type Item = i64
+}
+struct W<T: S>: S {
+    type Link = Z
+    type Item = E<V<W<W<T>>>>
+}
+enum E<T: S> {
+    End
+    A(T.Link.Item)
+}
+fn main() {
+    let e: E<V<W<Z>>> = E.End
+    print(e == e)
+}
+
+=== expect codes ===
+E0140 15:17
+=== case growth_through_a_link_that_names_no_class_should_be_reported_for_each_form [1: a link that one class chooses as an associated type] ===
+=== source ===
+interface S {
+    type Link: S
+    type Alt: S
+    type Item
+}
+struct Z: S {
+    type Link = Z
+    type Alt = Z
+    type Item = i64
+}
+struct V<T: S>: S {
+    type Link = T.Alt
+    type Alt = Z
+    type Item = i64
+}
+struct W<T: S>: S {
+    type Link = Z
+    type Alt = W<T>
+    type Item = E<V<W<W<T>>>>
+}
+enum E<T: S> {
+    End
+    A(T.Link.Item)
+}
+fn main() {
+    let e: E<V<W<Z>>> = E.End
+    print(e == e)
+}
+
+=== expect codes ===
+E0140 19:17
+=== case growth_through_a_link_that_names_no_class_should_be_reported_for_each_form [2: a use whose interface argument is a parameter] ===
+=== source ===
+interface S<A> {
+    type Link: S<A>
+    type Item
+}
+struct W<T>: S<bool> {
+    type Link = W<T>
+    type Item = E<W<W<T>>, bool>
+}
+enum E<T: S<U>, U> {
+    End
+    A(T.Link.Item)
+}
+fn main() {
+    let e: E<W<i64>, bool> = E.End
+    print(e == e)
+}
+
+=== expect codes ===
+E0140 7:17
+=== case growth_beside_a_base_of_unbounded_growth_should_be_reported_for_each_form [0: the growth is of one list of interface arguments, the use is] ===
+=== source ===
+interface S<A> {
+    type Next: S<A>
+    type Item
+}
+struct Z: S<i64> {
+    type Next = Z
+    type Item = i64
+}
+struct U<T: S<i64>>: S<i64> {
+    type Next = U<U<T.Next>>
+    type Item = i64
+}
+struct W<T>: S<bool> {
+    type Next = W<T>
+    type Item = E<W<W<T>>>
+}
+enum E<T: S<bool>> {
+    End
+    A(T.Next.Item)
+}
+fn main() {
+    let e: E<W<i64>> = E.End
+    print(e == e)
+}
+=== expect codes ===
+E0140 15:17
+=== case growth_beside_a_base_of_unbounded_growth_should_be_reported_for_each_form [1: the same interface and no arguments, compared] ===
+=== source ===
+interface S {
+    type Next: S
+    type Item
+}
+struct Z: S {
+    type Next = Z
+    type Item = i64
+}
+struct U<T: S>: S {
+    type Next = U<U<T.Next>>
+    type Item = i64
+}
+struct W<T>: S {
+    type Next = W<T>
+    type Item = E<W<W<T>>>
+}
+enum E<T: S> {
+    End
+    A(T.Next.Item)
+}
+fn main() {
+    let e: E<W<i64>> = E.End
+    print(e == e)
+}
+=== expect codes ===
+E0140 15:17
+=== case growth_beside_a_base_of_unbounded_growth_should_be_reported_for_each_form [2: the same, and no query for the value] ===
+=== source ===
+interface S {
+    type Next: S
+    type Item
+}
+struct Z: S {
+    type Next = Z
+    type Item = i64
+}
+struct U<T: S>: S {
+    type Next = U<U<T.Next>>
+    type Item = i64
+}
+struct W<T>: S {
+    type Next = W<T>
+    type Item = E<W<W<T>>>
+}
+enum E<T: S> {
+    End
+    A(T.Next.Item)
+}
+fn main() {
+    let e: E<W<i64>> = E.End
+    print(1)
+}
+=== expect codes ===
+E0140 15:17
+=== case growth_beside_a_base_of_unbounded_growth_should_be_reported_for_each_form [3: a chain of three links, two of them associated types of unbo] ===
+=== source ===
+interface S {
+    type Next: S
+    type Item
+}
+struct Z: S {
+    type Next = Z
+    type Item = i64
+}
+struct U<T: S>: S {
+    type Next = U<U<T.Next>>
+    type Item = i64
+}
+struct W<T>: S {
+    type Next = W<T>
+    type Item = E<W<W<T>>>
+}
+enum E<T: S> {
+    End
+    A(T.Next.Next.Next.Item)
+}
+fn main() {
+    let e: E<W<i64>> = E.End
+    print(e == e)
+}
+=== expect codes ===
+E0140 15:17
+=== case growth_beside_a_base_of_unbounded_growth_should_be_reported_for_each_form [4: a link of unbounded growth beside a link that is bounded] ===
+=== source ===
+interface S {
+    type Next: S
+    type Other: S
+    type Item
+}
+struct Z: S {
+    type Next = Z
+    type Other = Z
+    type Item = i64
+}
+struct U<T: S>: S {
+    type Next = U<U<T.Next>>
+    type Other = U<T>
+    type Item = i64
+}
+struct W<T>: S {
+    type Next = W<T>
+    type Other = W<T>
+    type Item = E<W<W<T>>>
+}
+enum E<T: S> {
+    End
+    A(T.Next.Other.Item)
+}
+fn main() {
+    let e: E<W<i64>> = E.End
+    print(1)
+}
+=== expect codes ===
+E0140 19:17
+=== case growth_beside_a_base_of_unbounded_growth_should_be_reported_for_each_form [5: a link that grows beside a link of unbounded growth] ===
+=== source ===
+interface S {
+    type Next: S
+    type Other: S
+    type Item
+}
+struct Z: S {
+    type Next = Z
+    type Other = Z
+    type Item = i64
+}
+struct U<T: S>: S {
+    type Next = U<U<T.Next>>
+    type Other = U<T>
+    type Item = i64
+}
+struct W<T: S>: S {
+    type Next = W<T>
+    type Other = W<W<T>>
+    type Item = E<W<T>>
+}
+enum E<T: S> {
+    End
+    A(T.Next.Other.Item)
+}
+fn main() {
+    let e: E<W<Z>> = E.End
+    print(1)
+}
+=== expect codes ===
+E0140 19:17
+=== case growth_beside_a_base_of_unbounded_growth_should_be_reported_for_each_form [6: a class holds the associated type] ===
+=== source ===
+interface S {
+    type Next: S
+    type Item
+}
+struct Z: S {
+    type Next = Z
+    type Item = i64
+}
+struct U<T: S>: S {
+    type Next = U<U<T.Next>>
+    type Item = i64
+}
+struct W<T>: S {
+    type Next = W<T>
+    type Item = H<W<W<T>>>
+}
+struct H<T: S> {
+    v: T.Next.Item?
+}
+fn f(_h: H<W<i64>>) {}
+fn main() {}
+=== expect codes ===
+E0140 15:17
+=== case choice_of_a_class_that_a_link_can_choose_should_be_reported_even_when_the_next_turn_cannot ===
+=== source ===
+interface S {
+    type Next: S
+    type Other: S
+    type Item
+}
+struct Z: S {
+    type Next = Z
+    type Other = Z
+    type Item = i64
+}
+struct U<T: S>: S {
+    type Next = U<T>
+    type Other = W<T>
+    type Item = i64
+}
+struct W<T: S>: S {
+    type Next = W<T>
+    type Other = Z
+    type Item = E<W<W<T>>>
+}
+enum E<T: S> {
+    End
+    A(T.Other.Item)
+}
+fn main() {
+    let e: E<W<Z>> = E.End
+    print(e == e)
+}
+=== expect codes ===
+E0140 19:17
+=== case enum_that_holds_the_choice_of_a_link_that_cannot_grow_should_not_be_marked ===
+=== source ===
+interface S {
+    type Next: S
+    type Other: S
+    type Item
+}
+struct Z: S {
+    type Next = Z
+    type Other = Z
+    type Item = i64
+}
+struct U<T: S>: S {
+    type Next = U<T>
+    type Other = U<T>
+    type Item = i64
+}
+struct W<T: S>: S {
+    type Next = W<T>
+    type Other = Z
+    type Item = E<W<W<T>>>
+}
+struct Plain { d: any Display }
+enum E<T: S> {
+    End
+    A(T.Other.Item, Plain)
+}
+fn need_eq<T: Eq>(x: T) {}
+fn f(x: E<W<Z>>) {
+    need_eq(x)
+}
+fn main() {}
+=== expect codes ===
+E0154 28:13
+=== case conformance_lists_should_accept_generated_and_by_name_conformances [0: a listed generated Eq or Display with no method] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Expr: Eq {
+    Num(i64)
+    Add(Expr, Expr)
+}
+enum Wrap<T>: Eq {
+    A(T)
+}
+struct Node: Display {}
+fn main() {}
+=== expect clean ===
+=== case conformance_lists_should_accept_generated_and_by_name_conformances [1: an empty extend block of a generated Eq] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+extend Expr: Eq {}
+fn f(x: Expr) {
+    need_eq(x)
+}
+fn main() {}
+=== expect clean ===
+=== case conformance_lists_should_accept_generated_and_by_name_conformances [2: an empty extend block of a generated Display] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Node {}
+extend Node: Display {}
+fn main() {}
+=== expect clean ===
+=== case conformance_lists_should_accept_generated_and_by_name_conformances [3: written Eq and Ord] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Circle: Eq, Ord {
+    fn eq(self, other: Circle) -> bool { true }
+    fn less(self, other: Circle) -> bool { true }
+}
+fn f(x: Circle) {
+    need_eq(x)
+    need_ord(x)
+}
+fn main() {}
+=== expect clean ===
+=== case conformance_lists_should_accept_generated_and_by_name_conformances [4: a method named to_string] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Circle {
+    fn to_string(self) -> string { "c" }
+}
+fn f(x: Circle) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case conformance_lists_should_accept_generated_and_by_name_conformances [5: a method named to_string in a plain extend block] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Circle {}
+extend Circle {
+    fn to_string(self) -> string { "c" }
+    fn other(self) -> i64 { 1 }
+}
+fn f(x: Circle) {
+    need_display(x)
+}
+fn main() {}
+=== expect clean ===
+=== case conformance_lists_should_accept_generated_and_by_name_conformances [6: a listed Display met by the method of the body] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+struct Circle: Display {
+    fn to_string(self) -> string { "c" }
+}
+fn main() {}
+=== expect clean ===
+=== case conformance_lists_should_accept_generated_and_by_name_conformances [7: an interface that inherits Display, met by the method of the] ===
+=== source ===
+fn need_eq<T: Eq>(x: T) {}
+fn need_ord<T: Ord>(x: T) {}
+fn need_display<T: Display>(x: T) {}
+interface Shape: Display {}
+struct Circle: Shape {
+    fn to_string(self) -> string { "c" }
+}
+fn main() {}
+=== expect clean ===
+=== case conformance_lists_should_report_what_is_not_generated [0: an enum that lists Ord with no method] ===
+=== source ===
+enum E: Ord {
+    A
+}
+fn main() {}
+=== expect codes ===
+E0152 1:9
+=== case conformance_lists_should_report_what_is_not_generated [1: an enum that lists Eq and holds a non-Eq struct] ===
+=== source ===
+struct Node { d: any Display }
+enum H: Eq {
+    N(Node)
+}
+fn main() {}
+=== expect codes ===
+E0152 2:9
+=== case conformance_lists_should_report_what_is_not_generated [2: an enum that lists Eq, with a payload that fails its bound a] ===
+=== source ===
+struct Node { d: any Display }
+struct NeedOrd<T: Ord> {}
+enum H: Eq {
+    A(NeedOrd<bool>)
+    B(Node)
+}
+fn main() {}
+=== expect codes ===
+E0152 3:9
+E0154 4:15
+=== case conformance_lists_should_report_what_is_not_generated [3: a to_string that returns the wrong type] ===
+=== source ===
+struct C {
+    fn to_string(self) -> i64 { 1 }
+}
+fn main() {}
+=== expect codes ===
+E0152 2:8
+=== case conformance_lists_should_report_what_is_not_generated [4: a block of Display beside a method named to_string] ===
+=== source ===
+struct Circle {
+    fn to_string(self) -> string { "c" }
+}
+extend Circle: Display {
+    fn to_string(self) -> string { "c" }
+}
+fn main() {}
+=== expect codes ===
+E0153 4:16
+=== case plain_blocks_and_eq_blocks_should_report_only_what_is_wrong [0: a listed Display and a plain block with a to_string of the w] ===
+=== source ===
+struct C: Display {}
+extend C {
+    fn to_string(self) -> i64 { 1 }
+}
+fn main() {}
+=== expect codes ===
+E0152 3:8
+=== case plain_blocks_and_eq_blocks_should_report_only_what_is_wrong [1: a listed Display of an enum and a plain block with a to_stri] ===
+=== source ===
+enum E: Display {
+    A
+}
+extend E {
+    fn to_string(self) -> i64 { 1 }
+}
+fn main() {}
+=== expect codes ===
+E0152 5:8
+=== case plain_blocks_and_eq_blocks_should_report_only_what_is_wrong [2: a listed Display of a generic struct and a plain block with] ===
+=== source ===
+struct Box<T>: Display {
+    v: T
+}
+extend<T> Box<T> {
+    fn to_string(self) -> i64 { 1 }
+}
+fn main() {}
+=== expect codes ===
+E0152 5:8
+=== case plain_blocks_and_eq_blocks_should_report_only_what_is_wrong [3: a Display of an interface that inherits it and a plain block] ===
+=== source ===
+interface Shape: Display {}
+struct C: Shape {}
+extend C {
+    fn to_string(self) -> i64 { 1 }
+}
+fn main() {}
+=== expect codes ===
+E0152 4:8
+=== case plain_blocks_and_eq_blocks_should_report_only_what_is_wrong [4: a block of Eq with a method of another name, for an enum tha] ===
+=== source ===
+enum E {
+    A
+}
+extend E: Eq {
+    fn helper(self) -> i64 { 1 }
+}
+fn main() {}
+=== expect codes ===
+E0152 4:11
+E0152 5:8
+=== case plain_blocks_and_eq_blocks_should_report_only_what_is_wrong [5: a to_string in the body and in a plain block] ===
+=== source ===
+struct C {
+    fn to_string(self) -> string { "c" }
+}
+extend C {
+    fn to_string(self) -> string { "d" }
+}
+fn main() {}
+=== expect codes ===
+E0034 5:8
+=== case plain_blocks_and_eq_blocks_should_report_only_what_is_wrong [6: a to_string in two plain blocks] ===
+=== source ===
+struct C {}
+extend C {
+    fn to_string(self) -> string { "c" }
+}
+extend C {
+    fn to_string(self) -> string { "d" }
+}
+fn main() {}
+=== expect codes ===
+E0034 6:8
+=== case plain_blocks_and_eq_blocks_should_report_only_what_is_wrong [7: a listed Display, a to_string in the body and in a plain blo] ===
+=== source ===
+struct C: Display {
+    fn to_string(self) -> string { "c" }
+}
+extend C {
+    fn to_string(self) -> string { "d" }
+}
+fn main() {}
+=== expect codes ===
+E0034 5:8
+=== case to_string_through_a_bound_should_check_for_every_type ===
+=== source ===
+enum Expr {
+    Num(i64)
+}
+fn s<T: Display>(x: T) -> string { x.to_string() }
+fn main() {
+    print(s(1))
+    print(s(Expr.Num(1)))
+}
+=== expect clean ===
+=== case to_string_should_check_on_a_value_of_every_type ===
+=== source ===
+struct Node {}
+enum Expr {
+    Num(i64)
+}
+fn any<T>(x: T) -> string { x.to_string() }
+fn main() {
+    let n: i64?? = None
+    print(5.to_string())
+    print(2.5.to_string())
+    print(true.to_string())
+    print('c'.to_string())
+    print("s".to_string())
+    print([1, 2].to_string())
+    print(n.to_string())
+    print(Node().to_string())
+    print(Expr.Num(1).to_string())
+    print(any(1))
+}
+=== expect clean ===
+=== case to_string_with_an_argument_should_report_the_count [0: a number] ===
+=== source ===
+struct C {}
+enum E {
+    A
+}
+fn f(x: i64) -> string {
+    x.to_string(1)
+}
+fn main() {}
+=== expect codes ===
+E0053 6:5

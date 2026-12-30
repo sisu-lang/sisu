@@ -21,7 +21,7 @@ use crate::number::NumberType;
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, ExprKind, Type, TypeKind};
-use crate::types::InferId;
+use crate::types::{InferId, Nominal, intern_nominal, nominal, nominal_of};
 
 mod checker;
 mod defaulting;
@@ -40,14 +40,14 @@ pub(super) use defaulting::DefaultingCache;
 #[cfg(test)]
 use defaulting::{DefaultMatchState, GenericPatTrie, MAX_PAT_TRIE_NODES};
 use sets::{Root, Sets};
+use shape::push_outside_roots;
 pub(super) use shape::{
-    AlphaMap, BindingHead, LiveAnyDag, Nominal, PendingWatches, alpha_eq_args, binding_head,
-    can_fill_clash, has_multiple_hole_places, intern_nominal, leaf_fits, leaf_part, nominal,
-    open_infer_mask, outside_roots, strip_optionals, subst_partial_args, subst_sparse,
+    AlphaMap, BindingHead, LiveAnyDag, PendingWatches, alpha_eq_args, binding_head, can_fill_clash,
+    has_multiple_hole_places, leaf_fits, leaf_part, open_infer_mask, outside_roots,
+    strip_optionals, subst_partial_args, subst_sparse,
 };
 #[cfg(test)]
 use shape::{leaf_fits_exact, subst_sparse_in};
-use shape::{nominal_of, push_outside_roots};
 #[cfg(test)]
 use unify::for_each_open_child_budgeted;
 use unify::{UnifyStop, for_each_open_child};
@@ -539,6 +539,20 @@ pub(super) struct Table {
     open_f32_values: FxHashMap<Span, f32>,
 }
 
+/// Final-settlement event queues drained together by [`Table::take_final_events`].
+pub(super) struct FinalEvents {
+    /// `(small, big)` root merges recorded while `track_final` is true.
+    pub(super) unions: Vec<(u32, u32)>,
+    /// Obligation indices added while `track_final` is true.
+    pub(super) added: Vec<usize>,
+    /// Obligation indices that finished (`done = true`) while `track_final` is true.
+    pub(super) done: Vec<usize>,
+    /// Nodes whose root bound or transitioned `Any -> Int` while `track_final` is true.
+    pub(super) bound: Vec<u32>,
+    /// Obligation indices that became `Int`-watching while `track_final` is true.
+    pub(super) int_woken: Vec<usize>,
+}
+
 /// The memo of `Table::rebuilt`, and the entries that it held before each write inside a snapshot,
 /// which a rollback puts back.
 #[derive(Default)]
@@ -701,20 +715,15 @@ impl Table {
         }
     }
 
-    pub(super) fn take_final_bound(&mut self) -> Vec<u32> {
-        std::mem::take(&mut self.final_bound)
-    }
-
-    pub(super) fn take_int_woken(&mut self) -> Vec<usize> {
-        std::mem::take(&mut self.int_woken)
-    }
-
-    pub(super) fn take_final_done(&mut self) -> Vec<usize> {
-        std::mem::take(&mut self.final_done)
-    }
-
-    pub(super) fn take_final_added(&mut self) -> Vec<usize> {
-        std::mem::take(&mut self.final_added)
+    /// Drains all five final-settlement event queues together.
+    pub(super) fn take_final_events(&mut self) -> FinalEvents {
+        FinalEvents {
+            unions: std::mem::take(&mut self.final_unions),
+            added: std::mem::take(&mut self.final_added),
+            done: std::mem::take(&mut self.final_done),
+            bound: std::mem::take(&mut self.final_bound),
+            int_woken: std::mem::take(&mut self.int_woken),
+        }
     }
 
     pub(super) fn take_final_unions(&mut self) -> Vec<(u32, u32)> {

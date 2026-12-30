@@ -83,7 +83,7 @@ pub(crate) const HOLE_INDEX: u32 = u32::MAX;
 pub(crate) const REJECTED_INDEX: u32 = u32::MAX - 1;
 
 /// The index of a join's mark: the callee's type parameter that a call's join decides, at its
-/// place in a parameter's type (see `check::join::part_at`). A type that the call decided before
+/// place in a parameter's type (see `check::parts::part_at`). A type that the call decided before
 /// can hold a type parameter of the caller with the same name, never one at this index. No
 /// declaration has a parameter at this index.
 pub(crate) const MARK_INDEX: u32 = u32::MAX - 2;
@@ -454,6 +454,60 @@ pub(crate) enum Head {
     Interface(InterfaceId),
     Assoc(InterfaceId, u32),
     Array,
+}
+
+/// The nominal head of a `Struct`, `Enum`, or `Any` type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Nominal {
+    Struct(StructId),
+    Enum(EnumId),
+    Any(InterfaceId),
+}
+
+/// Returns the nominal head and type arguments of `ty` when `ty` is nominal.
+pub(crate) fn nominal(ty: Type) -> Option<(Nominal, TypeArgs)> {
+    match ty.kind() {
+        TypeKind::Struct(id, args) => Some((Nominal::Struct(id), args)),
+        TypeKind::Enum(id, args) => Some((Nominal::Enum(id), args)),
+        TypeKind::Any(id, args) => Some((Nominal::Any(id), args)),
+        TypeKind::Int(_)
+        | TypeKind::Float(_)
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Param(..)
+        | TypeKind::Infer(_)
+        | TypeKind::Array(_)
+        | TypeKind::Optional(_)
+        | TypeKind::Function(..)
+        | TypeKind::Assoc(..) => None,
+    }
+}
+
+/// Extracts the nominal head and type arguments of a matched nominal type.
+pub(crate) fn nominal_of(ty: Type) -> (Nominal, TypeArgs) {
+    let Some(parts) = nominal(ty) else {
+        unreachable!("nominal should decompose every nominal type matched by callers");
+    };
+    parts
+}
+
+/// Interns a nominal type from its head and type arguments.
+pub(crate) fn intern_nominal(head: Nominal, args: TypeArgs) -> Type {
+    match head {
+        Nominal::Struct(id) => Type::intern(TypeKind::Struct(id, args)),
+        Nominal::Enum(id) => Type::intern(TypeKind::Enum(id, args)),
+        Nominal::Any(id) => Type::intern(TypeKind::Any(id, args)),
+    }
+}
+
+/// Returns the type argument lists of `left` and `right` when both share the same nominal head.
+pub(crate) fn same_nominal(left: Type, right: Type) -> Option<(TypeArgs, TypeArgs)> {
+    let (l_head, l_args) = nominal(left)?;
+    let (r_head, r_args) = nominal(right)?;
+    (l_head == r_head).then_some((l_args, r_args))
 }
 
 #[cfg(test)]
@@ -1467,11 +1521,10 @@ impl Type {
             TypeKind::Param(_, i) => args[i as usize],
             TypeKind::Array(element) => Type::array(element.subst_in(args, memo)),
             TypeKind::Optional(payload) => Type::optional(payload.subst_in(args, memo)),
-            TypeKind::Struct(id, list) => {
-                Type::intern(TypeKind::Struct(id, list.subst_in(args, memo)))
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+                let (head, list) = nominal_of(self);
+                intern_nominal(head, list.subst_in(args, memo))
             }
-            TypeKind::Enum(id, list) => Type::intern(TypeKind::Enum(id, list.subst_in(args, memo))),
-            TypeKind::Any(id, list) => Type::intern(TypeKind::Any(id, list.subst_in(args, memo))),
             TypeKind::Function(params, ret, modes) => Type::intern(TypeKind::Function(
                 params.subst_in(args, memo),
                 ret.subst_in(args, memo),
@@ -2575,5 +2628,54 @@ mod tests {
         assert_eq!(dbg, "[Plain, Mut, Move]");
         assert!(!cut);
         assert_eq!(out, "(i64, bool) -> unit");
+    }
+
+    #[test]
+    fn nominal_should_decompose_and_intern_struct_enum_and_any_and_reject_non_nominal() {
+        let args = TypeArgs::intern(&[Type::I64]);
+        for (head, ty) in [
+            (
+                Nominal::Struct(StructId(7)),
+                Type::intern(TypeKind::Struct(StructId(7), args)),
+            ),
+            (
+                Nominal::Enum(EnumId(8)),
+                Type::intern(TypeKind::Enum(EnumId(8), args)),
+            ),
+            (
+                Nominal::Any(InterfaceId(9)),
+                Type::intern(TypeKind::Any(InterfaceId(9), args)),
+            ),
+        ] {
+            assert_eq!(nominal(ty), Some((head, args)));
+            assert_eq!(intern_nominal(head, args), ty);
+        }
+
+        let param = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        for non_nominal in [
+            Type::I64,
+            Type::array(Type::I64),
+            Type::optional(Type::I64),
+            Type::function(&[], Type::UNIT, &[]),
+            param,
+            Type::intern(TypeKind::Infer(InferId(0))),
+            Type::intern(TypeKind::Assoc(param, InterfaceId(0), TypeArgs::NONE, 0)),
+        ] {
+            assert_eq!(nominal(non_nominal), None, "{non_nominal:?}");
+        }
+    }
+
+    #[test]
+    fn same_nominal_should_pair_args_only_for_matching_heads() {
+        let a = TypeArgs::intern(&[Type::I64]);
+        let b = TypeArgs::intern(&[Type::BOOL]);
+        let s0_a = Type::intern(TypeKind::Struct(StructId(0), a));
+        let s0_b = Type::intern(TypeKind::Struct(StructId(0), b));
+        let s1_b = Type::intern(TypeKind::Struct(StructId(1), b));
+        let e0_b = Type::intern(TypeKind::Enum(EnumId(0), b));
+
+        assert_eq!(same_nominal(s0_a, s0_b), Some((a, b)));
+        assert_eq!(same_nominal(s0_a, s1_b), None);
+        assert_eq!(same_nominal(s0_a, e0_b), None);
     }
 }

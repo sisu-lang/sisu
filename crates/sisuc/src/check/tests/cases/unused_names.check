@@ -1,0 +1,1542 @@
+=== case function_should_warn_when_nothing_calls_it ===
+unused: keep
+=== source ===
+fn helper() {
+    print(1)
+}
+fn main() {}
+=== expect diagnostic ===
+W0012 1:4 "helper"
+=== case function_should_not_warn_when_a_live_function_also_calls_it ===
+unused: keep
+=== source ===
+fn format_row() {
+    print(1)
+}
+fn old_report() {
+    format_row()
+}
+fn main() {
+    format_row()
+}
+=== expect found ===
+W0012 4:4
+=== case function_should_warn_when_only_it_calls_itself ===
+unused: keep
+=== source ===
+fn f(n: i64) -> i64 {
+    if n == 0 { 0 } else { f(n - 1) }
+}
+fn main() {}
+=== expect diagnostic ===
+W0012 1:4 "f"
+=== case functions_should_warn_when_they_only_call_each_other ===
+unused: keep
+=== source ===
+fn a() {
+    b()
+}
+fn b() {
+    a()
+}
+fn main() {}
+=== expect found ===
+W0012 1:4 | 5:5
+W0012 4:4 | 2:5
+=== case method_should_warn_when_nothing_calls_it ===
+unused: keep
+=== source ===
+struct P {
+    x: i64
+    fn reset(self) {
+        print(1)
+    }
+}
+fn main() {
+    let p = P(x: 1)
+    print(p.x)
+}
+=== expect diagnostic ===
+W0012 3:8 "reset"
+=== case class_should_warn_when_only_a_type_names_it ===
+unused: keep
+=== source ===
+struct P {
+    x: i64
+    fn reset(self) {
+        print(1)
+    }
+}
+fn show(p: P?) {
+    print(p == None)
+}
+fn main() {
+    show(None)
+}
+=== expect diagnostic ===
+W0012 1:8 "P"
+secondary: 7:12
+=== case enum_should_cite_a_dead_build_of_its_variant ===
+unused: keep
+=== source ===
+enum Light {
+    Red
+    Green
+}
+fn old_report() {
+    let _ = Light.Red
+}
+fn main() {}
+=== expect found ===
+W0012 1:6 | 6:13
+W0012 5:4
+=== case enum_should_warn_when_nothing_builds_a_variant ===
+unused: keep
+=== source ===
+enum E {
+    A
+    B
+    fn name(self) -> i64 {
+        1
+    }
+}
+fn pick(e: E?) -> i64 {
+    e?.name() ?? 0
+}
+fn main() {
+    print(pick(None))
+}
+=== expect diagnostic ===
+W0012 1:6 "E"
+secondary: 8:12
+=== case enum_should_hide_its_dead_method_when_nothing_builds_a_variant ===
+unused: keep
+=== source ===
+enum E {
+    A
+    B
+    fn name(self) -> i64 {
+        1
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+W0012 1:6 "E"
+=== case items_should_cite_their_own_dead_uses_when_they_are_not_the_first_of_their_kind ===
+unused: keep
+=== source ===
+struct A {
+    x: i64
+}
+struct B {
+    y: i64
+}
+enum Light {
+    Red
+}
+const ONE = 1
+const LIMIT = 10
+fn old_report() {
+    print(B(y: LIMIT).y)
+    print(Light.Red == Light.Red)
+}
+fn main() {
+    print(ONE)
+}
+=== expect found ===
+W0012 1:8
+W0012 4:8 | 13:11
+W0012 7:6 | 14:11 14:24
+W0012 11:7 | 13:16
+W0012 12:4
+=== case constant_should_warn_when_nothing_names_it ===
+unused: keep
+=== source ===
+const LIMIT = 10
+fn main() {}
+=== expect diagnostic ===
+W0012 1:7 "LIMIT"
+=== case constant_should_not_warn_when_a_live_constant_names_it ===
+unused: keep
+=== source ===
+const A = 1
+const B = A + 1
+fn main() {
+    print(B)
+}
+=== expect clean ===
+=== case constant_should_warn_when_only_a_dead_function_names_it ===
+unused: keep
+=== source ===
+const LIMIT = 10
+fn old_report() {
+    print(LIMIT)
+}
+fn main() {}
+=== expect found ===
+W0012 1:7 | 3:11
+W0012 2:4
+=== case constant_should_warn_when_a_later_constant_is_unused_beside_a_live_one [0] ===
+unused: keep
+=== source ===
+const A = 1
+const B = 2
+fn main() {
+    print(A)
+}
+=== expect diagnostic ===
+W0012 2:7 "B"
+=== case constant_should_warn_when_a_later_constant_is_unused_beside_a_live_one [1] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+const A = 1.0
+const B = 2.0
+fn main() {
+    print(Circle(r: A).area())
+}
+=== expect diagnostic ===
+W0012 11:7 "B"
+=== case constant_should_cite_its_first_three_dead_uses_in_source_order ===
+unused: keep
+=== source ===
+const LIMIT = 10
+fn a() {
+    print(LIMIT)
+}
+fn b() {
+    print(LIMIT)
+}
+fn c() {
+    print(LIMIT)
+}
+const OTHER = LIMIT + 1
+fn main() {}
+=== expect found ===
+W0012 1:7 | 3:11 6:11 9:11
+W0012 2:4
+W0012 5:4
+W0012 8:4
+W0012 11:7
+=== case underscore_function_should_not_warn ===
+unused: keep
+=== source ===
+fn _helper() {
+    print(1)
+}
+fn main() {}
+=== expect clean ===
+=== case underscore_struct_should_not_warn_when_nothing_builds_it ===
+unused: keep
+=== source ===
+struct _Pad {
+    x: i64
+}
+fn main() {}
+=== expect clean ===
+=== case underscore_function_should_keep_what_it_calls_live ===
+unused: keep
+=== source ===
+fn format_row() {
+    print(1)
+}
+fn _old_report() {
+    format_row()
+}
+fn main() {}
+=== expect clean ===
+=== case dead_function_should_not_warn_when_the_program_has_an_error ===
+unused: keep
+=== source ===
+fn helper() {
+    print(1)
+}
+fn main() {
+    let t = 1
+    let u: i64 = "a"
+}
+=== expect codes ===
+E0032 6:18
+=== case dead_function_should_not_warn_when_its_call_fails ===
+unused: keep
+=== source ===
+fn helper() {
+    print(1)
+}
+fn main() {
+    let t = 1
+    helper(1)
+}
+fn other() {
+    print(2)
+}
+=== expect codes ===
+E0053 6:5
+=== case generic_function_should_not_warn_when_main_calls_it ===
+unused: keep
+=== source ===
+fn first<T>(xs: [T]) -> T {
+    xs[0]
+}
+fn main() {
+    print(first([1, 2]))
+}
+=== expect clean ===
+=== case safe_call_should_keep_its_method_live ===
+unused: keep
+=== source ===
+struct Node {
+    n: i64
+    fn size(self) -> i64 {
+        self.n
+    }
+    fn total(self) -> i64 {
+        self.size()
+    }
+}
+fn count(o: Node?) -> i64 {
+    o?.total() ?? 0
+}
+fn main() {
+    print(count(Node(n: 1)))
+}
+=== expect clean ===
+=== case field_should_warn_when_code_only_writes_it ===
+unused: keep
+=== source ===
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let mut p = P(x: 1, y: 2)
+    p.y = 3
+    print(p.x)
+}
+=== expect diagnostic ===
+W0013 3:5 "y"
+=== case field_should_warn_when_code_only_compound_assigns_it ===
+unused: keep
+=== source ===
+struct P {
+    x: i64
+    n: i64
+}
+fn main() {
+    let mut p = P(x: 1, n: 0)
+    p.n += 1
+    print(p.x)
+}
+=== expect diagnostic ===
+W0013 3:5 "n"
+=== case field_should_warn_when_the_written_eq_of_a_compared_class_does_not_read_it ===
+unused: keep
+=== source ===
+struct P: Eq {
+    x: i64
+    y: i64
+    fn eq(self, other: Self) -> bool { self.x == other.x }
+}
+fn main() {
+    print(P(x: 1, y: 2) == P(x: 1, y: 3))
+}
+=== expect diagnostic ===
+W0013 3:5 "y"
+=== case safe_field_read_should_read_the_field ===
+unused: keep
+=== source ===
+struct P {
+    x: i64
+}
+fn get(o: P?) -> i64 {
+    o?.x ?? 0
+}
+fn main() {
+    print(get(P(x: 1)))
+}
+=== expect clean ===
+=== case equal_should_read_no_field_when_it_compares_with_none ===
+unused: keep
+=== source ===
+struct P {
+    x: i64
+}
+fn show(p: P?) {
+    print(p == None)
+}
+fn main() {
+    show(P(x: 1))
+}
+=== expect diagnostic ===
+W0013 2:5 "x"
+=== case variant_should_warn_when_only_a_pattern_names_it ===
+unused: keep
+=== source ===
+enum Light {
+    Red
+    Green
+}
+fn main() {
+    let l = Light.Green
+    match l {
+        Red => print(1)
+        Green => print(2)
+    }
+}
+=== expect diagnostic ===
+W0013 2:5 "Red"
+=== case field_should_warn_when_only_a_dead_function_reads_it ===
+unused: keep
+=== source ===
+struct P {
+    x: i64
+    y: i64
+}
+fn old_report(p: P) {
+    print(p.y)
+}
+fn main() {
+    let p = P(x: 1, y: 2)
+    print(p.x)
+}
+=== expect found ===
+W0013 3:5 | 6:11
+W0012 5:4
+=== case variant_should_warn_when_only_a_dead_function_builds_it ===
+unused: keep
+=== source ===
+enum Light {
+    Red
+    Green
+}
+fn old_report() -> Light {
+    Light.Red
+}
+fn main() {
+    let l = Light.Green
+    print(l == Light.Green)
+}
+=== expect found ===
+W0013 2:5 | 6:5
+W0012 5:4
+=== case underscore_field_should_not_warn ===
+unused: keep
+=== source ===
+struct P {
+    x: i64
+    _pad: i64
+}
+fn main() {
+    let p = P(x: 1, _pad: 0)
+    print(p.x)
+}
+=== expect clean ===
+=== case variant_should_cite_a_dead_build_of_a_later_variant ===
+unused: keep
+=== source ===
+enum Light {
+    Red
+    Green
+}
+fn old_report() -> Light {
+    Light.Green
+}
+fn main() {
+    let l = Light.Red
+    print(l == Light.Red)
+}
+=== expect found ===
+W0013 3:5 | 6:5
+W0012 5:4
+=== case assigned_value_should_read_its_target ===
+unused: keep
+=== source ===
+fn f() {
+    let mut n = 0
+    n = n + 1
+}
+fn main() {
+    f()
+}
+=== expect clean ===
+=== case interpolation_should_read_its_name ===
+unused: keep
+=== source ===
+fn f() {
+    let x = 1
+    print("{x}")
+}
+fn main() {
+    f()
+}
+=== expect clean ===
+=== case underscore_local_should_not_warn ===
+unused: keep
+=== source ===
+fn f() {
+    let _x = 1
+}
+fn main() {
+    f()
+}
+=== expect clean ===
+=== case parameter_should_not_warn_when_its_function_has_todo ===
+unused: keep
+=== source ===
+fn area(w: i64, h: i64) -> i64 {
+    todo
+}
+fn main() {
+    print(area(1, 2))
+}
+=== expect codes ===
+W0003 2:5
+=== case local_should_warn_when_its_function_has_todo ===
+unused: keep
+=== source ===
+fn area(w: i64, h: i64) -> i64 {
+    let t = 1
+    todo
+}
+fn main() {
+    print(area(1, 2))
+}
+=== expect codes ===
+W0014 2:9
+W0003 3:5
+=== case parameters_should_not_warn_when_both_are_read ===
+unused: keep
+=== source ===
+fn area(w: i64, h: i64) -> i64 {
+    w * h
+}
+fn main() {
+    print(area(1, 2))
+}
+=== expect clean ===
+=== case local_should_not_warn_when_its_function_is_dead ===
+unused: keep
+=== source ===
+fn old_report() {
+    let x = 1
+}
+fn main() {}
+=== expect codes ===
+W0012 1:4
+=== case never_reassigned_should_warn_when_its_function_is_dead ===
+unused: keep
+=== source ===
+fn old_report() {
+    let mut x = 1
+}
+fn main() {}
+=== expect codes ===
+W0012 1:4
+W0002 2:13
+=== case never_reassigned_should_warn_when_the_program_has_an_error ===
+unused: keep
+=== source ===
+fn helper() {
+    print(1)
+}
+fn main() {
+    let mut m = 1
+    let u: i64 = "a"
+}
+=== expect codes ===
+W0002 5:13
+E0032 6:18
+=== case loop_condition_should_read_its_local ===
+unused: keep
+=== source ===
+fn main() {
+    let i = 0
+    while i < 3 { print(1) }
+}
+=== expect codes ===
+W0011 3:11
+=== case never_reassigned_should_warn_when_its_binding_is_read ===
+unused: keep
+=== source ===
+fn f() {
+    let mut k = 1
+    print(k)
+}
+fn main() {
+    f()
+}
+=== expect codes ===
+W0002 2:13
+=== case compound_assign_should_read_its_value_when_it_names_the_target ===
+unused: keep
+=== source ===
+fn f() {
+    let mut n = 1
+    n += n
+}
+fn main() {
+    f()
+}
+=== expect clean ===
+=== case never_reassigned_should_warn_once_when_the_checker_checks_it_twice ===
+unused: keep
+=== source ===
+fn main() {
+    let s: u8 = "a" + if true {
+        let mut t = 1
+        "b"
+    } else {
+        "c"
+    }
+}
+=== expect codes ===
+E0032 2:17
+W0002 3:17
+=== case conformance_method_should_not_warn_when_its_type_is_built [0] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+fn main() {
+    print(Circle(r: 1.0).r)
+}
+=== expect found ===
+W0012 1:11
+=== case conformance_method_should_not_warn_when_its_type_is_built [1] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+fn main() {
+    print(Circle(r: 1.0).r)
+}
+=== expect found ===
+W0012 1:11
+=== case conformance_method_should_not_warn_when_its_type_is_built [2] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+enum Dir {
+    North
+}
+extend Dir: Shape {
+    fn area(self) -> f64 { 1.0 }
+}
+fn main() {
+    let _ = Dir.North
+}
+=== expect found ===
+W0012 1:11
+=== case conformance_method_should_not_warn_when_its_type_is_built [3] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+enum Dir: Shape {
+    North
+    fn area(self) -> f64 { 1.0 }
+}
+fn main() {
+    let _ = Dir.North
+}
+=== expect found ===
+W0012 1:11
+=== case conformance_method_should_not_warn_when_a_root_calls_it_before_its_class_is_built ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+fn main() {
+    print(Circle(r: 1.0).r)
+}
+fn _show(c: Circle) -> f64 {
+    c.area()
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+=== expect clean ===
+=== case helper_should_warn_when_only_the_conformance_method_of_an_unbuilt_class_calls_it ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+fn helper() -> f64 {
+    1.0
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { helper() }
+}
+fn main() {}
+=== expect found ===
+W0012 1:11
+W0012 4:4 | 9:28
+W0012 7:8
+=== case extend_block_should_warn_only_when_its_type_is_built [0] ===
+unused: keep
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle {
+    fn grow(self) -> f64 { 1.0 }
+}
+fn main() {
+    print(Circle(r: 1.0).r)
+}
+=== expect diagnostic ===
+W0012 4:1 "extend Circle"
+=== case extend_block_should_warn_only_when_its_type_is_built [1] ===
+unused: keep
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle {
+    fn grow(self) -> f64 { 1.0 }
+}
+fn main() {}
+=== expect diagnostic ===
+W0012 1:8 "Circle"
+=== case extend_block_should_warn_only_when_its_type_is_built [2] ===
+unused: keep
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle {
+    fn grow(self) -> f64 { 1.0 }
+}
+fn main() {
+    let c = Circle(r: 1.0)
+    print(c.grow() + c.r)
+}
+=== expect clean ===
+=== case extend_block_should_be_live_when_one_of_its_methods_is_live ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+struct Crate<T> {
+    inner: T
+}
+extend<T: Shape> Crate<T> {
+    fn live(self) -> f64 { self.inner.area() }
+    fn spare(self) -> f64 { 1.0 }
+}
+fn main() {
+    print(Crate(inner: Circle(r: 1.0)).live())
+}
+=== expect diagnostic ===
+W0012 15:8 "spare"
+=== case extend_blocks_of_one_type_should_be_judged_one_by_one ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+struct Crate<T> {
+    inner: T
+}
+extend<T: Shape> Crate<T> {
+    fn live(self) -> f64 { self.inner.area() }
+    fn spare(self) -> f64 { 1.0 }
+}
+extend<T> Crate<T> {
+    fn other(self) -> i64 { 1 }
+}
+fn main() {
+    print(Crate(inner: Circle(r: 1.0)).live())
+}
+=== expect found ===
+W0012 15:8
+W0012 17:1
+=== case extend_block_of_an_enum_should_be_judged_as_one_of_a_class_is ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+enum Maybe<T> {
+    Has(T)
+    No
+}
+extend<T: Shape> Maybe<T> {
+    fn spare(self) -> f64 { 1.0 }
+}
+fn main() {
+    let m: Maybe<i64> = Maybe.Has(1)
+    print(m == Maybe.No)
+}
+=== expect found ===
+W0012 1:11 | 8:11
+W0012 8:1
+=== case extend_block_should_be_live_when_one_of_its_methods_starts_with_underscore ===
+unused: keep
+=== source ===
+struct Crate {
+    n: i64
+}
+extend Crate {
+    fn _keep(self) -> i64 { 1 }
+    fn spare(self) -> i64 { 2 }
+}
+fn main() {
+    print(Crate(n: 1).n)
+}
+=== expect diagnostic ===
+W0012 6:8 "spare"
+=== case extend_block_should_cite_the_calls_of_its_methods_in_dead_code [0] ===
+unused: keep
+=== source ===
+struct Crate {
+    n: i64
+}
+extend Crate {
+    fn grow(self) -> i64 { self.n + 1 }
+}
+fn unused(c: Crate) -> i64 {
+    c.grow()
+}
+fn main() {
+    print(Crate(n: 1).n)
+}
+=== expect found ===
+W0012 4:1 | 8:5
+W0012 7:4
+=== case extend_block_should_cite_the_calls_of_its_methods_in_dead_code [1] ===
+unused: keep
+=== source ===
+struct Crate {
+    n: i64
+}
+extend Crate {
+    fn a(self) -> i64 { self.b() }
+}
+extend Crate {
+    fn b(self) -> i64 { self.a() }
+}
+fn main() {
+    print(Crate(n: 1).n)
+}
+=== expect found ===
+W0012 4:1 | 8:25
+W0012 7:1 | 5:25
+=== case extend_block_should_cite_the_calls_of_its_methods_in_dead_code [2] ===
+unused: keep
+=== source ===
+struct Crate {
+    n: i64
+}
+extend Crate {
+    fn a(self) -> i64 { self.b() }
+    fn b(self) -> i64 { 1 }
+}
+fn main() {
+    print(Crate(n: 1).n)
+}
+=== expect found ===
+W0012 4:1
+=== case extend_block_should_be_judged_by_its_own_place_among_blocks [0] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+struct Crate<T> {
+    inner: T
+}
+extend<T> Crate<T> {
+    fn first(self) -> i64 { 1 }
+}
+extend<T> Crate<T> {
+    fn second(self) -> i64 { 1 }
+}
+extend<T: Shape> Crate<T> {
+    fn live(self) -> f64 { self.inner.area() }
+}
+fn main() {
+    print(Crate(inner: Circle(r: 1.0)).live())
+}
+=== expect found ===
+W0012 13:1
+W0012 16:1
+=== case extend_block_should_be_judged_by_its_own_place_among_blocks [1] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Crate<T> {
+    inner: T
+}
+extend<T: Shape> Crate<T> {
+    fn first(self) -> i64 { 1 }
+}
+extend<T: Shape> Crate<T> {
+    fn second(self) -> i64 { 1 }
+}
+fn main() {
+    print(Crate(inner: 1).inner)
+}
+=== expect found ===
+W0012 1:11 | 7:11 10:11
+W0012 7:1
+W0012 10:1
+=== case interface_should_warn_when_no_live_code_names_or_calls_it [0] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+fn main() {}
+=== expect diagnostic ===
+W0012 1:11 "Shape"
+=== case interface_should_warn_when_no_live_code_names_or_calls_it [1] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+fn main() {
+    print(Circle(r: 1.0).r)
+}
+=== expect diagnostic ===
+W0012 1:11 "Shape"
+=== case interface_should_warn_when_no_live_code_names_or_calls_it [2] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+fn dead<T: Shape>(x: T) -> T { x }
+fn main() {}
+=== expect found ===
+W0012 1:11 | 4:12
+W0012 4:4
+=== case interface_should_warn_when_no_live_code_names_or_calls_it [3] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Crate<T> {
+    inner: T
+}
+extend<T: Shape> Crate<T> {
+    fn spelled(self) -> i64 { 1 }
+    fn second(self) -> i64 { 2 }
+}
+fn main() {
+    print(Crate(inner: 1).inner)
+}
+=== expect found ===
+W0012 1:11 | 7:11
+W0012 7:1
+=== case interface_should_warn_when_no_live_code_names_or_calls_it [4] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Crate<T> {
+    inner: T
+}
+extend<T: Shape> Crate<T> {
+}
+fn main() {
+    print(Crate(inner: 1).inner)
+}
+=== expect found ===
+W0012 1:11 | 7:11
+W0012 7:1
+=== case interface_should_warn_when_no_live_code_names_or_calls_it [5] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Crate<T> {
+    inner: T
+}
+extend<T: Shape> Crate<T> {
+    fn one(self) -> i64 { 1 }
+    fn two(self) -> i64 { 2 }
+}
+fn main() {}
+=== expect found ===
+W0012 1:11 | 7:11
+W0012 4:8
+=== case interface_should_warn_when_no_live_code_names_or_calls_it [6] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Crate<T> {
+    inner: T
+}
+extend<T: Shape> Crate<T> {
+}
+fn main() {}
+=== expect found ===
+W0012 1:11 | 7:11
+W0012 4:8
+=== case interface_should_warn_when_no_live_code_names_or_calls_it [7] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Marker {
+}
+struct Crate<T> {
+    inner: T
+}
+extend<T: Shape> Crate<T>: Marker {
+}
+fn unused() {
+    let c = Crate(inner: 1)
+    print(c.inner)
+}
+fn main() {}
+=== expect found ===
+W0012 1:11 | 9:11
+W0012 4:11
+W0012 6:8 | 12:13
+W0012 11:4
+=== case interface_should_not_warn_when_live_code_uses_it [0] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+fn total<T: Shape>(_x: T) -> f64 {
+    1.0
+}
+fn main() {
+    print(total(Circle(r: 1.0)))
+}
+=== expect clean ===
+=== case interface_should_not_warn_when_live_code_uses_it [1] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+extend Circle {
+    fn fit<T: Shape>(self, _x: T) -> f64 { 1.0 }
+}
+fn main() {
+    let c = Circle(r: 1.0)
+    print(c.fit(c))
+}
+=== expect clean ===
+=== case interface_should_not_warn_when_live_code_uses_it [2] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+struct Sorted<T: Shape> {
+    items: [T]
+}
+fn main() {
+    let s: Sorted<Circle> = Sorted(items: [Circle(r: 1.0)])
+    print(s.items.len())
+}
+=== expect clean ===
+=== case interface_should_not_warn_when_live_code_uses_it [3] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+struct Crate<T> {
+    inner: T
+}
+extend<T: Shape> Crate<T> {
+    fn spelled(self) -> f64 { self.inner.area() }
+}
+fn main() {
+    print(Crate(inner: Circle(r: 1.0)).spelled())
+}
+=== expect clean ===
+=== case interface_should_not_warn_when_live_code_uses_it [4] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+interface Other {
+    fn other(self) -> f64
+}
+struct Crate<T> {
+    inner: T
+}
+extend<T: Shape> Crate<T>: Other {
+    fn other(self) -> f64 { self.inner.area() }
+}
+fn main() {
+    print(Crate(inner: Circle(r: 1.0)).other())
+}
+=== expect clean ===
+=== case interface_should_not_warn_when_live_code_uses_it [5] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+struct Crate<T> {
+    inner: T
+}
+extend<T> Crate<T> {
+    fn spelled<U: Shape>(self, _u: U) -> i64 { 3 }
+}
+fn main() {
+    let c = Crate(inner: 1)
+    print(c.inner)
+    print(c.spelled(Circle(r: 1.0)))
+}
+=== expect clean ===
+=== case interface_should_not_warn_when_live_code_uses_it [6] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+interface Marker {
+}
+struct Crate<T> {
+    inner: T
+}
+extend<T: Shape> Crate<T>: Marker {
+}
+fn want<X: Marker>(_x: X) -> i64 {
+    2
+}
+fn main() {
+    let c = Crate(inner: Circle(r: 1.0))
+    print(c.inner.r)
+    print(want(c))
+}
+=== expect clean ===
+=== case interface_should_not_warn_when_live_code_uses_it [7] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+interface Marker {
+}
+enum Maybe<T> {
+    Has(T)
+    No
+}
+extend<T: Shape> Maybe<T>: Marker {
+}
+fn want<X: Marker>(_x: X) -> i64 {
+    2
+}
+fn main() {
+    let m: Maybe<Circle> = Maybe.No
+    print(want(m))
+    print(want(Maybe.Has(Circle(r: 1.0))))
+}
+=== expect clean ===
+=== case interface_should_not_warn_when_live_code_uses_it [8] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { self.r }
+}
+fn main() {
+    print(Circle(r: 1.0).area())
+}
+=== expect clean ===
+=== case interface_should_not_warn_when_live_code_uses_it [9] ===
+unused: keep
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Disc: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+fn main() {
+    print(Disc(r: 1.0).area())
+}
+=== expect clean ===
+=== case interface_should_not_warn_when_live_code_uses_it [10] ===
+unused: keep
+=== source ===
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+struct Disc: Shape {
+    fn name(self) -> string { "d" }
+    fn area(self) -> f64 { 1.0 }
+}
+fn total<T: Shape>(_x: T) -> f64 {
+    1.0
+}
+fn main() {
+    print(total(Disc()))
+}
+=== expect clean ===
+=== case interface_should_not_warn_when_live_code_uses_it [11] ===
+unused: keep
+=== source ===
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Mapper {
+    fn map<U: Same>(self, x: U) -> U
+}
+struct Id: Mapper {
+    fn map<U: Same>(self, x: U) -> U { x }
+}
+fn use_mapper<T: Mapper>(_m: T) -> i64 {
+    1
+}
+fn main() {
+    print(use_mapper(Id()))
+}
+=== expect clean ===
+=== case interface_should_not_warn_when_live_code_uses_it [12] ===
+unused: keep
+=== source ===
+interface _Shape {
+    fn area(self) -> f64
+}
+fn main() {}
+=== expect clean ===
+=== case generic_interface_should_not_warn_when_a_call_selects_its_conformance [0] ===
+unused: keep
+=== source ===
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Fahrenheit {
+    d: f64
+}
+struct Celsius {
+    d: f64
+}
+extend Celsius: Convert<Fahrenheit> {
+    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+fn main() {
+    let f: Fahrenheit = Celsius(d: 1.0).convert()
+    print(f.d)
+}
+=== expect clean ===
+=== case generic_interface_should_not_warn_when_a_call_selects_its_conformance [1] ===
+unused: keep
+=== source ===
+struct Celsius {
+    degrees: f64
+}
+struct Fahrenheit {
+    degrees: f64
+}
+interface Transform<T> {
+    fn transform(self) -> T
+}
+extend Celsius: Transform<Fahrenheit> {
+    fn transform(self) -> Fahrenheit {
+        Fahrenheit(degrees: self.degrees * 1.8 + 32.0)
+    }
+}
+fn main() {
+    let f: Fahrenheit = Celsius(degrees: 100.0).transform()
+    print(f.degrees)
+}
+=== expect clean ===
+=== case interface_should_not_warn_when_the_bound_of_a_used_interfaces_parameter_names_it ===
+unused: keep
+=== source ===
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Feed<T: Same> {
+    fn feed(self, x: T) -> i64
+}
+struct A {
+    n: i64
+}
+extend A: Same {
+    fn same(self, other: A) -> bool { self.n == other.n }
+}
+struct B {
+    m: i64
+}
+extend B: Feed<A> {
+    fn feed(self, x: A) -> i64 { self.m + x.n }
+}
+fn run<T: Feed<A>>(x: T, a: A) -> i64 {
+    x.feed(a)
+}
+fn main() {
+    print(run(B(m: 1), A(n: 2)))
+}
+=== expect clean ===
+=== case interface_should_not_warn_when_the_bound_of_a_used_interfaces_associated_type_names_it ===
+unused: keep
+=== source ===
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { if self.n > 0 { Tag(id: self.n) } else { None } }
+}
+fn first_of<S: Source>(s: S) -> S.Item? {
+    s.next()
+}
+fn main() {
+    print(first_of(Countdown(n: 1)) == None)
+    print(Tag(id: 1).id)
+}
+=== expect clean ===
+=== case generic_interface_should_not_warn_when_live_code_names_it_through_an_alias ===
+unused: keep
+=== source ===
+interface Named {
+    fn name(self) -> string
+}
+interface I<T: Eq> {}
+type A<T> = any I<T>
+fn main() { let _x: A<i64>? = None }
+=== expect found ===
+W0012 1:11
+=== case interface_should_warn_when_only_dead_code_names_it_in_an_any_type [0] ===
+unused: keep
+=== source ===
+interface Named {
+    fn name(self) -> string
+}
+struct H { n: (any Named)? }
+fn main() {}
+=== expect found ===
+W0012 1:11
+W0012 4:8
+=== case interface_should_warn_when_only_dead_code_names_it_in_an_any_type [1] ===
+unused: keep
+=== source ===
+interface Named {
+    fn name(self) -> string
+}
+fn show(x: (any Named)?) -> i64 { if let _ = x { 1 } else { 0 } }
+fn main() {}
+=== expect found ===
+W0012 1:11 | 4:17
+W0012 4:4
+=== case interface_should_warn_when_only_dead_code_names_it_in_an_any_type [2] ===
+unused: keep
+=== source ===
+interface I<T> {}
+enum P<A, B> { X(A, B) }
+fn dead(x: P<any I<i64>, any I<bool>>?) {}
+fn main() {}
+=== expect found ===
+W0012 1:11 | 3:18 3:30
+W0012 2:6 | 3:12
+W0012 3:4
+=== case interface_should_be_cited_once_when_an_alias_argument_names_it_in_dead_code ===
+unused: keep
+=== source ===
+interface Named {
+    fn name(self) -> string
+}
+type Opt<T> = T?
+fn dead() { let _x: Opt<any Named> = None }
+fn main() {}
+=== expect found ===
+W0012 1:11 | 5:29
+W0012 5:4
+=== case field_should_warn_when_live_code_only_pushes_onto_it ===
+unused: keep
+=== source ===
+struct P {
+    xs: [i64]
+}
+fn f(mut p: P) {
+    p.xs.push(2)
+}
+fn main() {
+    let mut p = P(xs: [1])
+    f(mut p)
+    let _ = p
+}
+=== expect diagnostic ===
+W0013 2:5 "xs"
+=== case field_should_warn_when_live_code_only_pushes_onto_one_of_its_elements ===
+unused: keep
+=== source ===
+struct P {
+    b: [[i64]]
+    c: i64
+}
+fn main() {
+    let mut p = P(b: [[1]], c: 0)
+    p.b[p.c].push(2)
+}
+=== expect diagnostic ===
+W0013 2:5 "b"
+=== case an_interface_that_an_alias_names_should_count_as_used [0: any] ===
+unused: keep
+=== source ===
+interface I {
+    fn m(self) -> i64
+}
+type B = any I
+fn main() {}
+=== expect clean ===
+=== case an_interface_that_an_alias_names_should_count_as_used [1: an array] ===
+unused: keep
+=== source ===
+interface I {
+    fn m(self) -> i64
+}
+type B = [any I]
+fn main() {}
+=== expect clean ===
+=== case an_interface_that_an_alias_names_should_count_as_used [2: an optional] ===
+unused: keep
+=== source ===
+interface I {
+    fn m(self) -> i64
+}
+type B = (any I)?
+fn main() {}
+=== expect clean ===
+=== case an_interface_that_an_alias_names_should_count_as_used [3: no interface] ===
+unused: keep
+=== source ===
+interface I {
+    fn m(self) -> i64
+}
+type B<T> = [T]
+fn main() {}
+=== expect diagnostic ===
+W0012 1:11 "I"

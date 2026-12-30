@@ -1,0 +1,3762 @@
+=== case two_param_place_controls_should_stay_unchanged [21: open_assoc_array_field_wrong_settled_type, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+    let b = None
+    take_arr_field(Two(a: true, b: [get_item(b)]))
+    let _k: BInt? = b
+}
+
+=== expect codes ===
+E0032 36:20
+=== case two_param_place_controls_should_stay_unchanged [22: two_param_if_with_open_assoc_wrong_settled_type, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+    let b = None
+    take(if true { Two(a: true, b: Two(a: 1, b: get_item(b))) } else { Two(a: false, b: Two(a: 2, b: None)) })
+    let _k: BInt? = b
+}
+
+=== expect codes ===
+E0032 36:10
+=== case two_param_place_controls_should_stay_unchanged [23: single_param_array_panic_reports_one_e0138, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+    let _z: i64? = ha(true, panic("a"))
+}
+
+=== expect codes ===
+E0138 35:29
+=== case two_param_place_controls_should_stay_unchanged [24: single_param_optional_panic_reports_one_e0138, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+    let _z: i64? = ho(true, panic("a"))
+}
+
+=== expect codes ===
+E0138 35:29
+=== case two_param_place_controls_should_stay_unchanged [25: single_param_bare_panic_reports_one_e0138, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+    let _z: i64? = hp(true, panic("a"))
+}
+
+=== expect codes ===
+E0138 35:29
+=== case two_param_place_controls_should_stay_unchanged [26: rigid_assoc_at_plain_place, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn rigid<T: Has>(x: T?) { take(Two(a: true, b: Two(a: 1, b: get_item(x)))) }
+fn main() {}
+
+=== expect codes ===
+E0032 34:32
+=== case q28_direct_method_and_branch_at_two_param_place_should_stay_closed [0: direct_generic_method] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn main() {
+    let m: i64? = None
+    let _x = fd(C().pair(1, 1), m, 2)
+}
+
+=== expect errors ===
+E0032 9:14
+=== case q28_direct_method_and_branch_at_two_param_place_should_stay_closed [1: direct_if_of_generic_method] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn main() {
+    let c = [1].len() == 1
+    let m: i64? = None
+    let _x = fd(if c { C().pair(1, 1) } else { C().pair(2, 2) }, m, 2)
+}
+
+=== expect errors ===
+E0032 10:14
+=== case q28_direct_method_and_branch_at_two_param_place_should_stay_closed [2: direct_if_of_dup] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn main() {
+    let c = [1].len() == 1
+    let m: i64? = None
+    let _x = fd(if c { dup(1) } else { dup(2) }, m, 2)
+}
+
+=== expect errors ===
+E0032 10:14
+=== case q28_direct_method_and_branch_at_two_param_place_should_stay_closed [3: direct_match_of_dup] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn main() {
+    let c = [1].len() == 1
+    let m: i64? = None
+    let _x = fd(match c { true => dup(1); false => dup(2) }, m, 2)
+}
+
+=== expect errors ===
+E0032 10:14
+=== case q28_direct_method_and_branch_at_two_param_place_should_stay_closed [4: direct_if_let_of_dup] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn main() {
+    let m: i64? = None
+    let _x = fd(if let Some(_) = m { dup(1) } else { dup(2) }, m, 2)
+}
+
+=== expect errors ===
+E0032 9:14
+=== case q28_direct_method_and_branch_at_two_param_place_should_stay_closed [5: direct_loop_of_dup] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn main() {
+    let m: i64? = None
+    let _x = fd(loop { break dup(1) }, m, 2)
+}
+
+=== expect errors ===
+E0032 9:14
+=== case q28_direct_method_and_branch_at_two_param_place_should_stay_closed [6: direct_nested_loop_of_dup] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn main() {
+    let m: i64? = None
+    let _x = fd(loop { break loop { break dup(1) } }, m, 2)
+}
+
+=== expect errors ===
+E0032 9:14
+=== case q28_direct_method_and_branch_at_two_param_place_should_stay_closed [7: direct_if_of_two_beside_none] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn main() {
+    let c = [1].len() == 1
+    let _x = fd(if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }, None, 1)
+}
+
+=== expect errors ===
+E0032 9:14
+=== case early_join_open_assoc_arg_and_assoc_misfit_should_check_clean_or_report_once [0: nested_two_with_open_assoc_valid] ===
+=== source ===
+interface Has { type Item }
+interface HasU<U> { type Item }
+struct Two<X, Y> { _a: X; _b: Y }
+struct AInt: HasU<i64> { type Item = string }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct NoEq { d: any Display }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_late_u<T: HasU<U>, U, V, W>(_a: T, _u: U, _v: V, _w: W, _t: Two<V, Two<W, T.Item>>?) {}
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_opt<V, W>(_t: Two<V, Two<W, string?>>?) {}
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_pair_opt<V>(_t: Two<V, string?>?) {}
+fn take_eq<V: Eq, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn main() {
+let b = None
+take(Two(_a: true, _b: Two(_a: 1, _b: get_item(b))))
+let _k: BStr? = b
+}
+
+=== expect clean ===
+=== case early_join_open_assoc_arg_and_assoc_misfit_should_check_clean_or_report_once [1: if_one_param_open_assoc_first_valid] ===
+=== source ===
+interface Has { type Item }
+interface HasU<U> { type Item }
+struct Two<X, Y> { _a: X; _b: Y }
+struct AInt: HasU<i64> { type Item = string }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct NoEq { d: any Display }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_late_u<T: HasU<U>, U, V, W>(_a: T, _u: U, _v: V, _w: W, _t: Two<V, Two<W, T.Item>>?) {}
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_opt<V, W>(_t: Two<V, Two<W, string?>>?) {}
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_pair_opt<V>(_t: Two<V, string?>?) {}
+fn take_eq<V: Eq, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn main() {
+let b = None
+take_one(if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: None) })
+let _k: BStr? = b
+}
+
+=== expect clean ===
+=== case early_join_open_assoc_arg_and_assoc_misfit_should_check_clean_or_report_once [2: if_one_param_open_assoc_second_valid] ===
+=== source ===
+interface Has { type Item }
+interface HasU<U> { type Item }
+struct Two<X, Y> { _a: X; _b: Y }
+struct AInt: HasU<i64> { type Item = string }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct NoEq { d: any Display }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_late_u<T: HasU<U>, U, V, W>(_a: T, _u: U, _v: V, _w: W, _t: Two<V, Two<W, T.Item>>?) {}
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_opt<V, W>(_t: Two<V, Two<W, string?>>?) {}
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_pair_opt<V>(_t: Two<V, string?>?) {}
+fn take_eq<V: Eq, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn main() {
+let b = None
+take_one(if true { Two(_a: false, _b: None) } else { Two(_a: true, _b: get_item(b)) })
+let _k: BStr? = b
+}
+
+=== expect clean ===
+=== case early_join_open_assoc_arg_and_assoc_misfit_should_check_clean_or_report_once [3: doubly_nested_if_array_open_assoc_valid] ===
+=== source ===
+interface Has { type Item }
+interface HasU<U> { type Item }
+struct Two<X, Y> { _a: X; _b: Y }
+struct AInt: HasU<i64> { type Item = string }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct NoEq { d: any Display }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_late_u<T: HasU<U>, U, V, W>(_a: T, _u: U, _v: V, _w: W, _t: Two<V, Two<W, T.Item>>?) {}
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_opt<V, W>(_t: Two<V, Two<W, string?>>?) {}
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_pair_opt<V>(_t: Two<V, string?>?) {}
+fn take_eq<V: Eq, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn main() {
+let b = None
+take_arr(if true { [Two(_a: true, _b: get_item(b))] } else { [Two(_a: false, _b: None)] })
+let _k: BStr? = b
+}
+
+=== expect clean ===
+=== case early_join_open_assoc_arg_and_assoc_misfit_should_check_clean_or_report_once [4: non_optional_open_assoc_at_optional_slot] ===
+=== source ===
+interface Has { type Item }
+interface HasU<U> { type Item }
+struct Two<X, Y> { _a: X; _b: Y }
+struct AInt: HasU<i64> { type Item = string }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct NoEq { d: any Display }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_late_u<T: HasU<U>, U, V, W>(_a: T, _u: U, _v: V, _w: W, _t: Two<V, Two<W, T.Item>>?) {}
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_opt<V, W>(_t: Two<V, Two<W, string?>>?) {}
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_pair_opt<V>(_t: Two<V, string?>?) {}
+fn take_eq<V: Eq, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn main() {
+let b = None
+take_one(Two(_a: true, _b: get_raw_item(b)))
+let _k: BOpt? = b
+}
+
+=== expect clean ===
+=== case early_join_open_assoc_arg_and_assoc_misfit_should_check_clean_or_report_once [5: non_optional_open_assoc_at_outer_and_inner_optional] ===
+=== source ===
+interface Has { type Item }
+interface HasU<U> { type Item }
+struct Two<X, Y> { _a: X; _b: Y }
+struct AInt: HasU<i64> { type Item = string }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct NoEq { d: any Display }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_late_u<T: HasU<U>, U, V, W>(_a: T, _u: U, _v: V, _w: W, _t: Two<V, Two<W, T.Item>>?) {}
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_opt<V, W>(_t: Two<V, Two<W, string?>>?) {}
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_pair_opt<V>(_t: Two<V, string?>?) {}
+fn take_eq<V: Eq, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn main() {
+let b = None
+take_pair_opt(Two(_a: true, _b: get_raw_item(b)))
+let _k: BOpt? = b
+}
+
+=== expect clean ===
+=== case early_join_open_assoc_arg_and_assoc_misfit_should_check_clean_or_report_once [6: bounded_eq_with_open_assoc_valid] ===
+=== source ===
+interface Has { type Item }
+interface HasU<U> { type Item }
+struct Two<X, Y> { _a: X; _b: Y }
+struct AInt: HasU<i64> { type Item = string }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct NoEq { d: any Display }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_late_u<T: HasU<U>, U, V, W>(_a: T, _u: U, _v: V, _w: W, _t: Two<V, Two<W, T.Item>>?) {}
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_opt<V, W>(_t: Two<V, Two<W, string?>>?) {}
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_pair_opt<V>(_t: Two<V, string?>?) {}
+fn take_eq<V: Eq, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn main() {
+let b = None
+take_eq(Two(_a: true, _b: Two(_a: 1, _b: get_item(b))))
+let _k: BStr? = b
+}
+
+=== expect clean ===
+=== case early_join_open_assoc_arg_and_assoc_misfit_should_check_clean_or_report_once [7: array_field_slot_with_open_assoc_valid] ===
+=== source ===
+interface Has { type Item }
+interface HasU<U> { type Item }
+struct Two<X, Y> { _a: X; _b: Y }
+struct AInt: HasU<i64> { type Item = string }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct NoEq { d: any Display }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_late_u<T: HasU<U>, U, V, W>(_a: T, _u: U, _v: V, _w: W, _t: Two<V, Two<W, T.Item>>?) {}
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_opt<V, W>(_t: Two<V, Two<W, string?>>?) {}
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_pair_opt<V>(_t: Two<V, string?>?) {}
+fn take_eq<V: Eq, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn main() {
+let b = None
+take_arr_field(Two(_a: true, _b: [get_item(b)]))
+let _k: BStr? = b
+}
+
+=== expect clean ===
+=== case early_join_open_assoc_arg_and_assoc_misfit_should_check_clean_or_report_once [8: outer_optional_two_with_open_assoc_valid] ===
+=== source ===
+interface Has { type Item }
+interface HasU<U> { type Item }
+struct Two<X, Y> { _a: X; _b: Y }
+struct AInt: HasU<i64> { type Item = string }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct NoEq { d: any Display }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_late_u<T: HasU<U>, U, V, W>(_a: T, _u: U, _v: V, _w: W, _t: Two<V, Two<W, T.Item>>?) {}
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_opt<V, W>(_t: Two<V, Two<W, string?>>?) {}
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_pair_opt<V>(_t: Two<V, string?>?) {}
+fn take_eq<V: Eq, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn main() {
+let b = None
+take_opt(Two(_a: true, _b: Two(_a: 1, _b: get_item(b))))
+let _k: BStr? = b
+}
+
+=== expect clean ===
+=== case early_join_open_assoc_arg_and_assoc_misfit_should_check_clean_or_report_once [9: assoc_param_misfit_reports_once_at_some] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+interface HasU<U> { type Item }
+struct Two<X, Y> { _a: X; _b: Y }
+struct AInt: HasU<i64> { type Item = string }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct NoEq { d: any Display }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_late_u<T: HasU<U>, U, V, W>(_a: T, _u: U, _v: V, _w: W, _t: Two<V, Two<W, T.Item>>?) {}
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_opt<V, W>(_t: Two<V, Two<W, string?>>?) {}
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_pair_opt<V>(_t: Two<V, string?>?) {}
+fn take_eq<V: Eq, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn main() {
+    let m3 = 1
+    take_late_u(AInt(), m3, true, 1, Some(1))
+}
+
+=== expect errors ===
+E0032 21:38
+=== case early_join_open_assoc_arg_and_assoc_misfit_should_check_clean_or_report_once [10: if_one_param_open_assoc_first_invalid] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+interface HasU<U> { type Item }
+struct Two<X, Y> { _a: X; _b: Y }
+struct AInt: HasU<i64> { type Item = string }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct NoEq { d: any Display }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_late_u<T: HasU<U>, U, V, W>(_a: T, _u: U, _v: V, _w: W, _t: Two<V, Two<W, T.Item>>?) {}
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_opt<V, W>(_t: Two<V, Two<W, string?>>?) {}
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_pair_opt<V>(_t: Two<V, string?>?) {}
+fn take_eq<V: Eq, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn main() {
+    let b = None
+    take_one(if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: None) })
+    let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 21:14
+=== case early_join_open_assoc_arg_and_assoc_misfit_should_check_clean_or_report_once [11: if_one_param_open_assoc_second_invalid] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+interface HasU<U> { type Item }
+struct Two<X, Y> { _a: X; _b: Y }
+struct AInt: HasU<i64> { type Item = string }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct NoEq { d: any Display }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_late_u<T: HasU<U>, U, V, W>(_a: T, _u: U, _v: V, _w: W, _t: Two<V, Two<W, T.Item>>?) {}
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_opt<V, W>(_t: Two<V, Two<W, string?>>?) {}
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_pair_opt<V>(_t: Two<V, string?>?) {}
+fn take_eq<V: Eq, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn main() {
+    let b = None
+    take_one(if true { Two(_a: false, _b: None) } else { Two(_a: true, _b: get_item(b)) })
+    let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 21:14
+=== case early_join_open_assoc_arg_and_assoc_misfit_should_check_clean_or_report_once [12: doubly_nested_if_array_open_assoc_invalid] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+interface HasU<U> { type Item }
+struct Two<X, Y> { _a: X; _b: Y }
+struct AInt: HasU<i64> { type Item = string }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct NoEq { d: any Display }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_late_u<T: HasU<U>, U, V, W>(_a: T, _u: U, _v: V, _w: W, _t: Two<V, Two<W, T.Item>>?) {}
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_opt<V, W>(_t: Two<V, Two<W, string?>>?) {}
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_pair_opt<V>(_t: Two<V, string?>?) {}
+fn take_eq<V: Eq, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn main() {
+    let b = None
+    take_arr(if true { [Two(_a: true, _b: get_item(b))] } else { [Two(_a: false, _b: None)] })
+    let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 21:14
+=== case early_join_open_assoc_arg_and_assoc_misfit_should_check_clean_or_report_once [13: bounded_eq_with_open_assoc_reports_not_conform] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+interface HasU<U> { type Item }
+struct Two<X, Y> { _a: X; _b: Y }
+struct AInt: HasU<i64> { type Item = string }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct NoEq { d: any Display }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_late_u<T: HasU<U>, U, V, W>(_a: T, _u: U, _v: V, _w: W, _t: Two<V, Two<W, T.Item>>?) {}
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_opt<V, W>(_t: Two<V, Two<W, string?>>?) {}
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_pair_opt<V>(_t: Two<V, string?>?) {}
+fn take_eq<V: Eq, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn main() {
+    let b = None
+    take_eq(Two(_a: NoEq(d: 1), _b: Two(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+
+=== expect errors ===
+E0154 21:13
+=== case multi_param_never_argument_should_report_one_e0138_and_keep_second_e0043 [0: two_param_panic] ===
+mode: checked_with_prelude
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct Three<A, B, C> { a: A; b: B; c: C }
+fn h<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn h3<A, B, C>(_c: bool, t: Three<A, B, C>) -> A { t.a }
+fn h_rev<A, B>(p: P<A, B>, _q: P<B, A>) -> A { p.a }
+fn h2<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+    let c = true
+    let _z: i64? = h(c, panic("b"))
+}
+
+=== expect errors ===
+E0138 9:25
+=== case multi_param_never_argument_should_report_one_e0138_and_keep_second_e0043 [1: two_param_loop_panic] ===
+mode: checked_with_prelude
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct Three<A, B, C> { a: A; b: B; c: C }
+fn h<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn h3<A, B, C>(_c: bool, t: Three<A, B, C>) -> A { t.a }
+fn h_rev<A, B>(p: P<A, B>, _q: P<B, A>) -> A { p.a }
+fn h2<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+    let c = true
+    let _z: i64? = h(c, loop { panic("a") })
+}
+
+=== expect errors ===
+E0138 9:25
+=== case multi_param_never_argument_should_report_one_e0138_and_keep_second_e0043 [2: two_param_match_never] ===
+mode: checked_with_prelude
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct Three<A, B, C> { a: A; b: B; c: C }
+fn h<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn h3<A, B, C>(_c: bool, t: Three<A, B, C>) -> A { t.a }
+fn h_rev<A, B>(p: P<A, B>, _q: P<B, A>) -> A { p.a }
+fn h2<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+    let c = true
+    let _z: i64? = h(c, match c { true => todo("a"); false => panic("b") })
+}
+
+=== expect errors ===
+E0138 9:25
+=== case multi_param_never_argument_should_report_one_e0138_and_keep_second_e0043 [3: two_param_block_panic] ===
+mode: checked_with_prelude
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct Three<A, B, C> { a: A; b: B; c: C }
+fn h<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn h3<A, B, C>(_c: bool, t: Three<A, B, C>) -> A { t.a }
+fn h_rev<A, B>(p: P<A, B>, _q: P<B, A>) -> A { p.a }
+fn h2<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+    let c = true
+    let _z: i64? = h(c, { panic("a") })
+}
+
+=== expect errors ===
+E0138 9:25
+=== case multi_param_never_argument_should_report_one_e0138_and_keep_second_e0043 [4: three_param_panic] ===
+mode: checked_with_prelude
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct Three<A, B, C> { a: A; b: B; c: C }
+fn h<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn h3<A, B, C>(_c: bool, t: Three<A, B, C>) -> A { t.a }
+fn h_rev<A, B>(p: P<A, B>, _q: P<B, A>) -> A { p.a }
+fn h2<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+    let _z: i64? = h3(true, panic("a"))
+}
+
+=== expect errors ===
+E0138 8:29
+=== case multi_param_never_argument_should_report_one_e0138_and_keep_second_e0043 [5: reversed_pair_both_panic] ===
+mode: checked_with_prelude
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct Three<A, B, C> { a: A; b: B; c: C }
+fn h<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn h3<A, B, C>(_c: bool, t: Three<A, B, C>) -> A { t.a }
+fn h_rev<A, B>(p: P<A, B>, _q: P<B, A>) -> A { p.a }
+fn h2<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+    let _z: i64? = h_rev(panic("a"), panic("b"))
+}
+
+=== expect errors ===
+E0138 8:26
+E0043 8:38
+=== case multi_param_never_argument_should_report_one_e0138_and_keep_second_e0043 [6: same_pair_both_panic] ===
+mode: checked_with_prelude
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct Three<A, B, C> { a: A; b: B; c: C }
+fn h<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn h3<A, B, C>(_c: bool, t: Three<A, B, C>) -> A { t.a }
+fn h_rev<A, B>(p: P<A, B>, _q: P<B, A>) -> A { p.a }
+fn h2<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+    let _z: i64? = h2(panic("a"), panic("b"))
+}
+
+=== expect errors ===
+E0138 8:23
+E0043 8:35
+=== case late_method_picks_by_context_with_decided_sibling_should_check_clean [0: enum_variant_in_array_literal] ===
+mode: checked_with_prelude
+=== source ===
+interface I1 { fn pick(self) -> string }
+interface I2 { fn pick(self) -> bool }
+struct P {}
+extend P: I1 { fn pick(self) -> string { "ok" } }
+extend P: I2 { fn pick(self) -> bool { true } }
+struct Two<A, B> { a: A; _b: B }
+enum ETwo<A, B> { P(A, B) }
+struct C { fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, _b: b) } }
+fn outer<T, U>(x: Two<T, U>, _y: T) -> Two<T, U> { x }
+fn outer_e<T, U>(x: ETwo<T, U>, _y: T) -> ETwo<T, U> { x }
+fn outer_opt<T, U>(x: Two<T, U>?, _y: T) -> Two<T, U>? { x }
+fn outer_u<T, U>(x: Two<T, U>, _y: U) -> Two<T, U> { x }
+fn main() {
+let p = P()
+let _r = [outer_e(ETwo.P(p.pick(), 1), "hi")]
+}
+
+=== expect errors ===
+=== case late_method_picks_by_context_with_decided_sibling_should_check_clean [1: enum_variant_in_open_let] ===
+mode: checked_with_prelude
+=== source ===
+interface I1 { fn pick(self) -> string }
+interface I2 { fn pick(self) -> bool }
+struct P {}
+extend P: I1 { fn pick(self) -> string { "ok" } }
+extend P: I2 { fn pick(self) -> bool { true } }
+struct Two<A, B> { a: A; _b: B }
+enum ETwo<A, B> { P(A, B) }
+struct C { fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, _b: b) } }
+fn outer<T, U>(x: Two<T, U>, _y: T) -> Two<T, U> { x }
+fn outer_e<T, U>(x: ETwo<T, U>, _y: T) -> ETwo<T, U> { x }
+fn outer_opt<T, U>(x: Two<T, U>?, _y: T) -> Two<T, U>? { x }
+fn outer_u<T, U>(x: Two<T, U>, _y: U) -> Two<T, U> { x }
+fn main() {
+let p = P()
+let _r = outer_e(ETwo.P(p.pick(), 1), "hi")
+}
+
+=== expect errors ===
+=== case late_method_picks_by_context_with_decided_sibling_should_check_clean [2: method_call_in_array_literal] ===
+mode: checked_with_prelude
+=== source ===
+interface I1 { fn pick(self) -> string }
+interface I2 { fn pick(self) -> bool }
+struct P {}
+extend P: I1 { fn pick(self) -> string { "ok" } }
+extend P: I2 { fn pick(self) -> bool { true } }
+struct Two<A, B> { a: A; _b: B }
+enum ETwo<A, B> { P(A, B) }
+struct C { fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, _b: b) } }
+fn outer<T, U>(x: Two<T, U>, _y: T) -> Two<T, U> { x }
+fn outer_e<T, U>(x: ETwo<T, U>, _y: T) -> ETwo<T, U> { x }
+fn outer_opt<T, U>(x: Two<T, U>?, _y: T) -> Two<T, U>? { x }
+fn outer_u<T, U>(x: Two<T, U>, _y: U) -> Two<T, U> { x }
+fn main() {
+let p = P()
+let _r = [outer(C().pair(p.pick(), 1), "hi")]
+}
+
+=== expect errors ===
+=== case late_method_picks_by_context_with_decided_sibling_should_check_clean [3: method_call_in_open_let] ===
+mode: checked_with_prelude
+=== source ===
+interface I1 { fn pick(self) -> string }
+interface I2 { fn pick(self) -> bool }
+struct P {}
+extend P: I1 { fn pick(self) -> string { "ok" } }
+extend P: I2 { fn pick(self) -> bool { true } }
+struct Two<A, B> { a: A; _b: B }
+enum ETwo<A, B> { P(A, B) }
+struct C { fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, _b: b) } }
+fn outer<T, U>(x: Two<T, U>, _y: T) -> Two<T, U> { x }
+fn outer_e<T, U>(x: ETwo<T, U>, _y: T) -> ETwo<T, U> { x }
+fn outer_opt<T, U>(x: Two<T, U>?, _y: T) -> Two<T, U>? { x }
+fn outer_u<T, U>(x: Two<T, U>, _y: U) -> Two<T, U> { x }
+fn main() {
+let p = P()
+let _r = outer(C().pair(p.pick(), 1), "hi")
+}
+
+=== expect errors ===
+=== case late_method_picks_by_context_with_decided_sibling_should_check_clean [4: safe_method_call_in_array_literal] ===
+mode: checked_with_prelude
+=== source ===
+interface I1 { fn pick(self) -> string }
+interface I2 { fn pick(self) -> bool }
+struct P {}
+extend P: I1 { fn pick(self) -> string { "ok" } }
+extend P: I2 { fn pick(self) -> bool { true } }
+struct Two<A, B> { a: A; _b: B }
+enum ETwo<A, B> { P(A, B) }
+struct C { fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, _b: b) } }
+fn outer<T, U>(x: Two<T, U>, _y: T) -> Two<T, U> { x }
+fn outer_e<T, U>(x: ETwo<T, U>, _y: T) -> ETwo<T, U> { x }
+fn outer_opt<T, U>(x: Two<T, U>?, _y: T) -> Two<T, U>? { x }
+fn outer_u<T, U>(x: Two<T, U>, _y: U) -> Two<T, U> { x }
+fn main() {
+let p = P()
+let c: C? = Some(C())
+let _r = [outer_opt(c?.pair(p.pick(), 1), "hi")]
+}
+
+=== expect errors ===
+=== case late_method_picks_by_context_with_decided_sibling_should_check_clean [5: safe_method_call_in_open_let] ===
+mode: checked_with_prelude
+=== source ===
+interface I1 { fn pick(self) -> string }
+interface I2 { fn pick(self) -> bool }
+struct P {}
+extend P: I1 { fn pick(self) -> string { "ok" } }
+extend P: I2 { fn pick(self) -> bool { true } }
+struct Two<A, B> { a: A; _b: B }
+enum ETwo<A, B> { P(A, B) }
+struct C { fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, _b: b) } }
+fn outer<T, U>(x: Two<T, U>, _y: T) -> Two<T, U> { x }
+fn outer_e<T, U>(x: ETwo<T, U>, _y: T) -> ETwo<T, U> { x }
+fn outer_opt<T, U>(x: Two<T, U>?, _y: T) -> Two<T, U>? { x }
+fn outer_u<T, U>(x: Two<T, U>, _y: U) -> Two<T, U> { x }
+fn main() {
+let p = P()
+let c: C? = Some(C())
+let _r = outer_opt(c?.pair(p.pick(), 1), "hi")
+}
+
+=== expect errors ===
+=== case late_method_picks_by_context_with_decided_sibling_should_check_clean [6: second_param_method_call_in_array_literal] ===
+mode: checked_with_prelude
+=== source ===
+interface I1 { fn pick(self) -> string }
+interface I2 { fn pick(self) -> bool }
+struct P {}
+extend P: I1 { fn pick(self) -> string { "ok" } }
+extend P: I2 { fn pick(self) -> bool { true } }
+struct Two<A, B> { a: A; _b: B }
+enum ETwo<A, B> { P(A, B) }
+struct C { fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, _b: b) } }
+fn outer<T, U>(x: Two<T, U>, _y: T) -> Two<T, U> { x }
+fn outer_e<T, U>(x: ETwo<T, U>, _y: T) -> ETwo<T, U> { x }
+fn outer_opt<T, U>(x: Two<T, U>?, _y: T) -> Two<T, U>? { x }
+fn outer_u<T, U>(x: Two<T, U>, _y: U) -> Two<T, U> { x }
+fn main() {
+let p = P()
+let _r = [outer_u(C().pair(1, p.pick()), "hi")]
+}
+
+=== expect errors ===
+=== case late_method_picks_by_context_with_decided_sibling_should_check_clean [7: second_param_method_call_in_open_let] ===
+mode: checked_with_prelude
+=== source ===
+interface I1 { fn pick(self) -> string }
+interface I2 { fn pick(self) -> bool }
+struct P {}
+extend P: I1 { fn pick(self) -> string { "ok" } }
+extend P: I2 { fn pick(self) -> bool { true } }
+struct Two<A, B> { a: A; _b: B }
+enum ETwo<A, B> { P(A, B) }
+struct C { fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, _b: b) } }
+fn outer<T, U>(x: Two<T, U>, _y: T) -> Two<T, U> { x }
+fn outer_e<T, U>(x: ETwo<T, U>, _y: T) -> ETwo<T, U> { x }
+fn outer_opt<T, U>(x: Two<T, U>?, _y: T) -> Two<T, U>? { x }
+fn outer_u<T, U>(x: Two<T, U>, _y: U) -> Two<T, U> { x }
+fn main() {
+let p = P()
+let _r = outer_u(C().pair(1, p.pick()), "hi")
+}
+
+=== expect errors ===
+=== case late_method_picks_by_context_controls_should_stay_unchanged [0: enum_variant_inside_array_arg, unchanged] ===
+=== source ===
+interface I1 { fn pick(self) -> string }
+interface I2 { fn pick(self) -> bool }
+struct P {}
+extend P: I1 { fn pick(self) -> string { "ok" } }
+extend P: I2 { fn pick(self) -> bool { true } }
+struct Two<A, B> { a: A; _b: B }
+enum ETwo<A, B> { P(A, B) }
+struct C { fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, _b: b) } }
+fn outer<T, U>(x: Two<T, U>, _y: T) -> Two<T, U> { x }
+fn outer_e<T, U>(x: ETwo<T, U>, _y: T) -> ETwo<T, U> { x }
+fn outer_arr<T, U>(x: [Two<T, U>], _y: T) -> [Two<T, U>] { x }
+fn outer_arr_e<T, U>(x: [ETwo<T, U>], _y: T) -> [ETwo<T, U>] { x }
+fn main() {
+let p = P()
+let _r = outer_arr_e([ETwo.P(p.pick(), 1)], "hi")
+}
+
+=== expect clean ===
+=== case late_method_picks_by_context_controls_should_stay_unchanged [1: method_call_inside_array_arg, unchanged] ===
+=== source ===
+interface I1 { fn pick(self) -> string }
+interface I2 { fn pick(self) -> bool }
+struct P {}
+extend P: I1 { fn pick(self) -> string { "ok" } }
+extend P: I2 { fn pick(self) -> bool { true } }
+struct Two<A, B> { a: A; _b: B }
+enum ETwo<A, B> { P(A, B) }
+struct C { fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, _b: b) } }
+fn outer<T, U>(x: Two<T, U>, _y: T) -> Two<T, U> { x }
+fn outer_e<T, U>(x: ETwo<T, U>, _y: T) -> ETwo<T, U> { x }
+fn outer_arr<T, U>(x: [Two<T, U>], _y: T) -> [Two<T, U>] { x }
+fn outer_arr_e<T, U>(x: [ETwo<T, U>], _y: T) -> [ETwo<T, U>] { x }
+fn main() {
+let p = P()
+let _r = outer_arr([C().pair(p.pick(), 1)], "hi")
+}
+
+=== expect clean ===
+=== case late_method_picks_by_context_controls_should_stay_unchanged [2: block_wrapped_enum_variant_stays_e0050, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface I1 { fn pick(self) -> string }
+interface I2 { fn pick(self) -> bool }
+struct P {}
+extend P: I1 { fn pick(self) -> string { "ok" } }
+extend P: I2 { fn pick(self) -> bool { true } }
+struct Two<A, B> { a: A; _b: B }
+enum ETwo<A, B> { P(A, B) }
+struct C { fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, _b: b) } }
+fn outer<T, U>(x: Two<T, U>, _y: T) -> Two<T, U> { x }
+fn outer_e<T, U>(x: ETwo<T, U>, _y: T) -> ETwo<T, U> { x }
+fn outer_arr<T, U>(x: [Two<T, U>], _y: T) -> [Two<T, U>] { x }
+fn outer_arr_e<T, U>(x: [ETwo<T, U>], _y: T) -> [ETwo<T, U>] { x }
+fn main() {
+    let p = P()
+    let _r = [outer_e({ ETwo.P(p.pick(), 1) }, "hi")]
+}
+
+=== expect errors ===
+E0050 15:25
+=== case late_method_picks_by_context_controls_should_stay_unchanged [3: block_wrapped_method_call_stays_e0050, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface I1 { fn pick(self) -> string }
+interface I2 { fn pick(self) -> bool }
+struct P {}
+extend P: I1 { fn pick(self) -> string { "ok" } }
+extend P: I2 { fn pick(self) -> bool { true } }
+struct Two<A, B> { a: A; _b: B }
+enum ETwo<A, B> { P(A, B) }
+struct C { fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, _b: b) } }
+fn outer<T, U>(x: Two<T, U>, _y: T) -> Two<T, U> { x }
+fn outer_e<T, U>(x: ETwo<T, U>, _y: T) -> ETwo<T, U> { x }
+fn outer_arr<T, U>(x: [Two<T, U>], _y: T) -> [Two<T, U>] { x }
+fn outer_arr_e<T, U>(x: [ETwo<T, U>], _y: T) -> [ETwo<T, U>] { x }
+fn main() {
+    let p = P()
+    let _r = [outer({ C().pair(p.pick(), 1) }, "hi")]
+}
+
+=== expect errors ===
+E0050 15:27
+=== case pre_mask_open_assoc_owner_and_split_controls_should_stay_unchanged [0: owner_method_valid, unchanged] ===
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+    fn h<V>(self, _x: P<U, P<V, string?>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn g_split<A, B>(_x: P<A, P<B, string?>>, _a: A, _b: B) {}
+fn g_misfit<A, B>(_x: P<A, P<B, string?>>, _a: [A], _b: B) {}
+fn caller_oob<C, D, E>(e: E) {
+    let b = None
+    Box<E>().h(P(_a: e, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_capture<C, D>(d: D) {
+    let b = None
+    Box<D>().h(P(_a: d, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_compound_valid<C, D>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))
+    let _k: BStr? = b
+}
+fn main() {
+let b = None
+Box<string?>().f(Two(_a: get_item(b), _b: 1))
+let _k: BStr? = b
+}
+
+=== expect clean ===
+=== case pre_mask_open_assoc_owner_and_split_controls_should_stay_unchanged [1: caller_oob_param_valid, unchanged] ===
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+    fn h<V>(self, _x: P<U, P<V, string?>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn g_split<A, B>(_x: P<A, P<B, string?>>, _a: A, _b: B) {}
+fn g_misfit<A, B>(_x: P<A, P<B, string?>>, _a: [A], _b: B) {}
+fn caller_oob<C, D, E>(e: E) {
+    let b = None
+    Box<E>().h(P(_a: e, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_capture<C, D>(d: D) {
+    let b = None
+    Box<D>().h(P(_a: d, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_compound_valid<C, D>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))
+    let _k: BStr? = b
+}
+fn main() {
+caller_oob<i64, bool, string>("ok")
+}
+
+=== expect clean ===
+=== case pre_mask_open_assoc_owner_and_split_controls_should_stay_unchanged [2: caller_capture_param_valid, unchanged] ===
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+    fn h<V>(self, _x: P<U, P<V, string?>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn g_split<A, B>(_x: P<A, P<B, string?>>, _a: A, _b: B) {}
+fn g_misfit<A, B>(_x: P<A, P<B, string?>>, _a: [A], _b: B) {}
+fn caller_oob<C, D, E>(e: E) {
+    let b = None
+    Box<E>().h(P(_a: e, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_capture<C, D>(d: D) {
+    let b = None
+    Box<D>().h(P(_a: d, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_compound_valid<C, D>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))
+    let _k: BStr? = b
+}
+fn main() {
+caller_capture<i64, string>("ok")
+}
+
+=== expect clean ===
+=== case pre_mask_open_assoc_owner_and_split_controls_should_stay_unchanged [3: caller_compound_param_valid, unchanged] ===
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+    fn h<V>(self, _x: P<U, P<V, string?>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn g_split<A, B>(_x: P<A, P<B, string?>>, _a: A, _b: B) {}
+fn g_misfit<A, B>(_x: P<A, P<B, string?>>, _a: [A], _b: B) {}
+fn caller_oob<C, D, E>(e: E) {
+    let b = None
+    Box<E>().h(P(_a: e, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_capture<C, D>(d: D) {
+    let b = None
+    Box<D>().h(P(_a: d, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_compound_valid<C, D>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))
+    let _k: BStr? = b
+}
+fn main() {
+caller_compound_valid<i64, bool>(1)
+}
+
+=== expect clean ===
+=== case pre_mask_open_assoc_owner_and_split_controls_should_stay_unchanged [4: split_optional_sibling_valid, unchanged] ===
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+    fn h<V>(self, _x: P<U, P<V, string?>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn g_split<A, B>(_x: P<A, P<B, string?>>, _a: A, _b: B) {}
+fn g_misfit<A, B>(_x: P<A, P<B, string?>>, _a: [A], _b: B) {}
+fn caller_oob<C, D, E>(e: E) {
+    let b = None
+    Box<E>().h(P(_a: e, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_capture<C, D>(d: D) {
+    let b = None
+    Box<D>().h(P(_a: d, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_compound_valid<C, D>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))
+    let _k: BStr? = b
+}
+fn main() {
+let x: i64? = Some(1)
+let b = None
+g_split(P(_a: x, _b: P(_a: true, _b: get_item(b))), 1, true)
+let _k: BStr? = b
+}
+
+=== expect clean ===
+=== case pre_mask_open_assoc_owner_and_split_controls_should_stay_unchanged [5: split_u8_sibling_valid, unchanged] ===
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+    fn h<V>(self, _x: P<U, P<V, string?>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn g_split<A, B>(_x: P<A, P<B, string?>>, _a: A, _b: B) {}
+fn g_misfit<A, B>(_x: P<A, P<B, string?>>, _a: [A], _b: B) {}
+fn caller_oob<C, D, E>(e: E) {
+    let b = None
+    Box<E>().h(P(_a: e, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_capture<C, D>(d: D) {
+    let b = None
+    Box<D>().h(P(_a: d, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_compound_valid<C, D>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))
+    let _k: BStr? = b
+}
+fn main() {
+let u: u8 = 1
+let b = None
+g_split(P(_a: 1, _b: P(_a: true, _b: get_item(b))), u, true)
+let _k: BStr? = b
+}
+
+=== expect clean ===
+=== case pre_mask_open_assoc_owner_and_split_controls_should_stay_unchanged [6: split_open_none_member_valid, unchanged] ===
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+    fn h<V>(self, _x: P<U, P<V, string?>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn g_split<A, B>(_x: P<A, P<B, string?>>, _a: A, _b: B) {}
+fn g_misfit<A, B>(_x: P<A, P<B, string?>>, _a: [A], _b: B) {}
+fn caller_oob<C, D, E>(e: E) {
+    let b = None
+    Box<E>().h(P(_a: e, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_capture<C, D>(d: D) {
+    let b = None
+    Box<D>().h(P(_a: d, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_compound_valid<C, D>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))
+    let _k: BStr? = b
+}
+fn main() {
+let b = None
+g_split(P(_a: None, _b: P(_a: true, _b: get_item(b))), 1, true)
+let _k: BStr? = b
+}
+
+=== expect clean ===
+=== case pre_mask_open_assoc_owner_and_split_controls_should_stay_unchanged [7: owner_split_optional_sibling_valid, unchanged] ===
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+    fn h<V>(self, _x: P<U, P<V, string?>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn g_split<A, B>(_x: P<A, P<B, string?>>, _a: A, _b: B) {}
+fn g_misfit<A, B>(_x: P<A, P<B, string?>>, _a: [A], _b: B) {}
+fn caller_oob<C, D, E>(e: E) {
+    let b = None
+    Box<E>().h(P(_a: e, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_capture<C, D>(d: D) {
+    let b = None
+    Box<D>().h(P(_a: d, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_compound_valid<C, D>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))
+    let _k: BStr? = b
+}
+fn main() {
+let x: i64? = Some(1)
+let b = None
+Box<string?>().g(P(_a: x, _b: P(_a: true, _b: get_item(b))), 1, true)
+let _k: BStr? = b
+}
+
+=== expect clean ===
+=== case pre_mask_open_assoc_owner_and_split_controls_should_stay_unchanged [8: owner_method_invalid_bint, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+    fn h<V>(self, _x: P<U, P<V, string?>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn g_split<A, B>(_x: P<A, P<B, string?>>, _a: A, _b: B) {}
+fn g_misfit<A, B>(_x: P<A, P<B, string?>>, _a: [A], _b: B) {}
+fn caller_oob<C, D, E>(e: E) {
+    let b = None
+    Box<E>().h(P(_a: e, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_capture<C, D>(d: D) {
+    let b = None
+    Box<D>().h(P(_a: d, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_compound_valid<C, D>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))
+    let _k: BStr? = b
+}
+fn main() {
+    let b = None
+    Box<string?>().f(Two(_a: get_item(b), _b: 1))
+    let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 31:22
+=== case pre_mask_open_assoc_owner_and_split_controls_should_stay_unchanged [9: split_optional_sibling_invalid_bint, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+    fn h<V>(self, _x: P<U, P<V, string?>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn g_split<A, B>(_x: P<A, P<B, string?>>, _a: A, _b: B) {}
+fn g_misfit<A, B>(_x: P<A, P<B, string?>>, _a: [A], _b: B) {}
+fn caller_oob<C, D, E>(e: E) {
+    let b = None
+    Box<E>().h(P(_a: e, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_capture<C, D>(d: D) {
+    let b = None
+    Box<D>().h(P(_a: d, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_compound_valid<C, D>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))
+    let _k: BStr? = b
+}
+fn main() {
+    let x: i64? = Some(1)
+    let b = None
+    g_split(P(_a: x, _b: P(_a: true, _b: get_item(b))), 1, true)
+    let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 32:13
+=== case pre_mask_open_assoc_owner_and_split_controls_should_stay_unchanged [10: split_u8_sibling_invalid_bint, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+    fn h<V>(self, _x: P<U, P<V, string?>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn g_split<A, B>(_x: P<A, P<B, string?>>, _a: A, _b: B) {}
+fn g_misfit<A, B>(_x: P<A, P<B, string?>>, _a: [A], _b: B) {}
+fn caller_oob<C, D, E>(e: E) {
+    let b = None
+    Box<E>().h(P(_a: e, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_capture<C, D>(d: D) {
+    let b = None
+    Box<D>().h(P(_a: d, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_compound_valid<C, D>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))
+    let _k: BStr? = b
+}
+fn main() {
+    let u: u8 = 1
+    let b = None
+    g_split(P(_a: 1, _b: P(_a: true, _b: get_item(b))), u, true)
+    let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 32:13
+=== case pre_mask_open_assoc_owner_and_split_controls_should_stay_unchanged [11: split_open_none_member_invalid_bint, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+    fn h<V>(self, _x: P<U, P<V, string?>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn g_split<A, B>(_x: P<A, P<B, string?>>, _a: A, _b: B) {}
+fn g_misfit<A, B>(_x: P<A, P<B, string?>>, _a: [A], _b: B) {}
+fn caller_oob<C, D, E>(e: E) {
+    let b = None
+    Box<E>().h(P(_a: e, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_capture<C, D>(d: D) {
+    let b = None
+    Box<D>().h(P(_a: d, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_compound_valid<C, D>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))
+    let _k: BStr? = b
+}
+fn main() {
+    let b = None
+    g_split(P(_a: None, _b: P(_a: true, _b: get_item(b))), 1, true)
+    let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 31:13
+=== case pre_mask_open_assoc_owner_and_split_controls_should_stay_unchanged [12: owner_split_optional_sibling_invalid_bint, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+    fn h<V>(self, _x: P<U, P<V, string?>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn g_split<A, B>(_x: P<A, P<B, string?>>, _a: A, _b: B) {}
+fn g_misfit<A, B>(_x: P<A, P<B, string?>>, _a: [A], _b: B) {}
+fn caller_oob<C, D, E>(e: E) {
+    let b = None
+    Box<E>().h(P(_a: e, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_capture<C, D>(d: D) {
+    let b = None
+    Box<D>().h(P(_a: d, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_compound_valid<C, D>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))
+    let _k: BStr? = b
+}
+fn main() {
+    let x: i64? = Some(1)
+    let b = None
+    Box<string?>().g(P(_a: x, _b: P(_a: true, _b: get_item(b))), 1, true)
+    let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 32:22
+=== case pre_mask_open_assoc_owner_and_split_controls_should_stay_unchanged [13: unsplit_on_sibling_conflict, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+    fn h<V>(self, _x: P<U, P<V, string?>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn g_split<A, B>(_x: P<A, P<B, string?>>, _a: A, _b: B) {}
+fn g_misfit<A, B>(_x: P<A, P<B, string?>>, _a: [A], _b: B) {}
+fn caller_oob<C, D, E>(e: E) {
+    let b = None
+    Box<E>().h(P(_a: e, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_capture<C, D>(d: D) {
+    let b = None
+    Box<D>().h(P(_a: d, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_compound_valid<C, D>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))
+    let _k: BStr? = b
+}
+fn main() {
+    let b = None
+    g_split(P(_a: 1, _b: P(_a: true, _b: get_item(b))), "bad", true)
+    let _k: BStr? = b
+}
+
+=== expect errors ===
+E0032 31:5
+=== case pre_mask_open_assoc_owner_and_split_controls_should_stay_unchanged [14: unsplit_on_sibling_misfit, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+    fn h<V>(self, _x: P<U, P<V, string?>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn g_split<A, B>(_x: P<A, P<B, string?>>, _a: A, _b: B) {}
+fn g_misfit<A, B>(_x: P<A, P<B, string?>>, _a: [A], _b: B) {}
+fn caller_oob<C, D, E>(e: E) {
+    let b = None
+    Box<E>().h(P(_a: e, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_capture<C, D>(d: D) {
+    let b = None
+    Box<D>().h(P(_a: d, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_compound_valid<C, D>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))
+    let _k: BStr? = b
+}
+fn main() {
+    let b = None
+    g_misfit(P(_a: 1, _b: P(_a: true, _b: get_item(b))), 2, true)
+    let _k: BStr? = b
+}
+
+=== expect errors ===
+E0032 31:58
+=== case pre_mask_open_assoc_owner_and_split_controls_should_stay_unchanged [15: caller_compound_param_invalid_bint, unchanged] ===
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+    fn h<V>(self, _x: P<U, P<V, string?>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn g_split<A, B>(_x: P<A, P<B, string?>>, _a: A, _b: B) {}
+fn g_misfit<A, B>(_x: P<A, P<B, string?>>, _a: [A], _b: B) {}
+fn caller_oob<C, D, E>(e: E) {
+    let b = None
+    Box<E>().h(P(_a: e, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_capture<C, D>(d: D) {
+    let b = None
+    Box<D>().h(P(_a: d, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_compound_valid<C, D>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))
+    let _k: BStr? = b
+}
+fn caller_compound_invalid<C, D>(c: C) {
+let b = None
+Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))
+let _k: BInt? = b
+}
+fn main() { caller_compound_invalid<i64, bool>(1) }
+
+=== expect codes ===
+E0032 31:26
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [0: if_open_assoc_beside_plain_string] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let b = None
+take_one(if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: "s") })
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [1: if_open_assoc_beside_some_string] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let b = None
+take_one(if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: Some("s")) })
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [2: array_open_assoc_beside_plain_string] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let b = None
+take_arr([Two(_a: true, _b: get_item(b)), Two(_a: false, _b: "s")])
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [3: if_raw_open_assoc_beside_none] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let b = None
+take_one(if true { Two(_a: true, _b: get_raw_item(b)) } else { Two(_a: false, _b: None) })
+let _k: BOpt? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [4: if_plain_string_beside_open_assoc] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let b = None
+take_one(if true { Two(_a: false, _b: "s") } else { Two(_a: true, _b: get_item(b)) })
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [5: array_plain_string_beside_open_assoc] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let b = None
+take_arr([Two(_a: false, _b: "s"), Two(_a: true, _b: get_item(b))])
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [6: if_two_distinct_open_assocs] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let b1 = None
+let b2 = None
+take_one(if true { Two(_a: true, _b: get_item(b1)) } else { Two(_a: false, _b: get_item(b2)) })
+let _k1: BStr? = b1
+let _k2: BStr2? = b2
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [7: if_raw_open_assoc_beside_plain_string] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let b = None
+take_one(if true { Two(_a: true, _b: get_raw_item(b)) } else { Two(_a: false, _b: "s") })
+let _k: BOpt? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [8: multi_member_none_sibling_if] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let b = None
+take_two(None, if true { Two(_a: 1, _b: get_item(b)) } else { Two(_a: 2, _b: "s") })
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [9: multi_member_u8_sibling_if] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let b = None
+let u: u8 = 1
+take_two(u, if true { Two(_a: 1, _b: get_item(b)) } else { Two(_a: 2, _b: "s") })
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [10: if_let_open_assoc_beside_plain_string] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let o: i64? = Some(1)
+let b = None
+take_one(if let Some(_) = o { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: "s") })
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [11: match_open_assoc_beside_plain_string] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let n = 0
+let b = None
+take_one(match n { 0 => Two(_a: true, _b: get_item(b)); _ => Two(_a: false, _b: "s") })
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [12: loop_open_assoc_beside_plain_string] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let c = true
+let b = None
+take_one(loop { if c { break Two(_a: true, _b: get_item(b)) }; break Two(_a: false, _b: "s") })
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [13: block_wrapped_if_open_assoc] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let c = true
+let b = None
+take_one({ if c { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: "s") } })
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [14: dbg_wrapped_if_open_assoc] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let c = true
+let b = None
+take_one(dbg(if c { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: "s") }))
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [15: some_wrapped_if_open_assoc] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let c = true
+let b = None
+take_opt(Some(if c { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: "s") }))
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [16: array_of_if_open_assoc] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let c = true
+let b = None
+take_arr([if c { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: "s") }, Two(_a: false, _b: "t")])
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [17: array_fill_of_if_open_assoc] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let c = true
+let b = None
+take_arr([if c { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: "s") }; 2])
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [18: wrapped_array_open_assoc] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let b = None
+take_opt_arr([Two(_a: true, _b: get_item(b)), Two(_a: false, _b: "s")])
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [19: match_with_never_branch_beside_open_assoc] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let n = 0
+let b = None
+take_one(match n { 0 => Two(_a: true, _b: get_item(b)); 1 => Two(_a: false, _b: "s"); _ => panic("x") })
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [20: open_call_in_array_one_param] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let b = None
+take_arr_two(None, [Two(_a: 1, _b: get_item(b)), Two(_a: 2, _b: "s")])
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [21: open_call_in_array_two_params] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let c = true
+let u: u8 = 2
+let b = None
+take_vw_arr(None, u, [if c { Two(_a: 1, _b: Two(_a: 2, _b: get_item(b))) } else { Two(_a: 3, _b: Two(_a: 4, _b: "s")) }])
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [22: concrete_assoc_param_with_open_assoc_leaf] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let c = true
+let a: BStr? = None
+let b = None
+take_assoc(a, None, if c { Two(_a: 1, _b: get_item(b)) } else { Two(_a: 2, _b: "s") })
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [23: settled_by_later_argument_in_same_call] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+let b = None
+take_and_settle(None, if true { Two(_a: 1, _b: get_item(b)) } else { Two(_a: 2, _b: "s") }, b, Some(BStr()))
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [24: bad_concrete_sibling_reports_only_concrete_branch] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+    let b = None
+    take_one(if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: 3) })
+    let _k: BStr? = b
+}
+
+=== expect errors ===
+E0032 20:64
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [25: three_branch_bad_concrete_reports_only_concrete_element] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+    let b = None
+    take_arr([Two(_a: true, _b: "s"), Two(_a: false, _b: 3), Two(_a: true, _b: get_item(b))])
+    let _k: BStr? = b
+}
+
+=== expect errors ===
+E0032 20:39
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [26: two_distinct_open_assocs_second_invalid_reports_branch_two] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+    let b1 = None
+    let b2 = None
+    take_one(if true { Two(_a: true, _b: get_item(b1)) } else { Two(_a: false, _b: get_item(b2)) })
+    let _k1: BStr? = b1
+    let _k2: BInt? = b2
+}
+
+=== expect errors ===
+E0032 21:65
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [27: unconstrained_b_beside_concrete_reports_only_e0050] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+    let b = None
+    take_one(if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: "s") })
+}
+
+=== expect errors ===
+E0050 20:24
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [28: multi_member_none_sibling_invalid_bint] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+    let b = None
+    take_two(None, if true { Two(_a: 1, _b: get_item(b)) } else { Two(_a: 2, _b: "s") })
+    let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 20:30
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [29: open_call_in_array_invalid_bint] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+    let b = None
+    take_arr_two(None, [Two(_a: 1, _b: get_item(b)), Two(_a: 2, _b: "s")])
+    let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 20:25
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [30: concrete_assoc_param_invalid_bint] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+    let a: BStr? = None
+    let b = None
+    take_assoc(a, None, if true { Two(_a: 1, _b: get_item(b)) } else { Two(_a: 2, _b: "s") })
+    let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 21:35
+=== case nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once [31: settled_by_later_argument_invalid_bint] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+fn main() {
+    let b = None
+    take_and_settle(None, if true { Two(_a: 1, _b: get_item(b)) } else { Two(_a: 2, _b: "s") }, b, Some(BInt()))
+}
+
+=== expect errors ===
+E0032 20:37
+=== case nested_join_open_assoc_invalid_controls_should_stay_unchanged [0: if_open_assoc_bint_invalid, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn main() {
+    let b = None
+    take_one(if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: "s") })
+    let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 12:24
+=== case nested_join_open_assoc_invalid_controls_should_stay_unchanged [1: array_open_assoc_bint_invalid, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn main() {
+    let b = None
+    take_arr([Two(_a: true, _b: get_item(b)), Two(_a: false, _b: "s")])
+    let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 12:15
+=== case nested_join_open_assoc_invalid_controls_should_stay_unchanged [2: raw_open_assoc_bstr_invalid, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn main() {
+    let b = None
+    take_one(if true { Two(_a: true, _b: get_raw_item(b)) } else { Two(_a: false, _b: None) })
+    let _k: BStr? = b
+}
+
+=== expect errors ===
+E0032 12:24
+=== case nested_join_open_assoc_invalid_controls_should_stay_unchanged [3: some_of_if_open_assoc_bint_invalid, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn main() {
+    let b = None
+    take_opt(Some(if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: "s") }))
+    let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 12:29
+=== case nested_join_open_assoc_invalid_controls_should_stay_unchanged [4: array_fill_open_assoc_bint_invalid, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn main() {
+    let b = None
+    take_arr([if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: "s") }; 2])
+    let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 12:25
+=== case open_owner_or_mut_param_should_mask_open_assoc_after_sibling_join [0: bare_open_owner_valid_bstr] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct Two<X, Y> { _a: X; _b: Y }
+struct Box<U> {
+    fn f<W, V>(self, _w: Two<W, U>, _x: Two<V, U>) {}
+}
+struct Wrap<U> {
+    _u: U
+    fn f<W, V>(self, _w: Two<W, U>, _x: Two<V, U>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn mk_box<U>() -> Box<U> { Box<U>() }
+fn take_mut<U, W, V>(mut m: U, _w: Two<W, U>, _x: Two<V, U>) { m = m }
+fn main() {
+    let bx = mk_box()
+    let b = None
+    bx.f(Two(_a: 1, _b: Some("ok")), Two(_a: true, _b: get_item(b)))
+    let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case open_owner_or_mut_param_should_mask_open_assoc_after_sibling_join [1: compound_open_owner_valid_bstr] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct Two<X, Y> { _a: X; _b: Y }
+struct Box<U> {
+    fn f<W, V>(self, _w: Two<W, U>, _x: Two<V, U>) {}
+}
+struct Wrap<U> {
+    _u: U
+    fn f<W, V>(self, _w: Two<W, U>, _x: Two<V, U>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn mk_box<U>() -> Box<U> { Box<U>() }
+fn take_mut<U, W, V>(mut m: U, _w: Two<W, U>, _x: Two<V, U>) { m = m }
+fn main() {
+    let bx = Wrap(_u: Two(_a: None, _b: "hi"))
+    let b = None
+    bx.f(Two(_a: 1, _b: Two(_a: Some("ok"), _b: "hi")), Two(_a: true, _b: Two(_a: get_item(b), _b: "hi")))
+    let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case open_owner_or_mut_param_should_mask_open_assoc_after_sibling_join [2: open_mut_param_valid_bstr] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct Two<X, Y> { _a: X; _b: Y }
+struct Box<U> {
+    fn f<W, V>(self, _w: Two<W, U>, _x: Two<V, U>) {}
+}
+struct Wrap<U> {
+    _u: U
+    fn f<W, V>(self, _w: Two<W, U>, _x: Two<V, U>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn mk_box<U>() -> Box<U> { Box<U>() }
+fn take_mut<U, W, V>(mut m: U, _w: Two<W, U>, _x: Two<V, U>) { m = m }
+fn main() {
+    let mut m = None
+    let b = None
+    take_mut(mut m, Two(_a: 1, _b: Some("ok")), Two(_a: true, _b: get_item(b)))
+    let _um = m
+    let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case open_owner_and_compound_split_invalid_controls_should_stay_unchanged [0: bare_open_owner_invalid_bint, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<W, V>(self, _w: Two<W, U>, _x: Two<V, U>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+}
+struct Wrap<U> {
+    _u: U
+    fn f<W, V>(self, _w: Two<W, U>, _x: Two<V, U>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn mk_box<U>() -> Box<U> { Box<U>() }
+fn take_mut<U, W, V>(mut m: U, _w: Two<W, U>, _x: Two<V, U>) { m = m }
+fn main() {
+    let bx = mk_box()
+    let b = None
+    bx.f(Two(_a: 1, _b: Some("ok")), Two(_a: true, _b: get_item(b)))
+    let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 20:38
+=== case open_owner_and_compound_split_invalid_controls_should_stay_unchanged [1: compound_open_owner_invalid_bint, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<W, V>(self, _w: Two<W, U>, _x: Two<V, U>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+}
+struct Wrap<U> {
+    _u: U
+    fn f<W, V>(self, _w: Two<W, U>, _x: Two<V, U>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn mk_box<U>() -> Box<U> { Box<U>() }
+fn take_mut<U, W, V>(mut m: U, _w: Two<W, U>, _x: Two<V, U>) { m = m }
+fn main() {
+    let bx = Wrap(_u: Two(_a: None, _b: "hi"))
+    let b = None
+    bx.f(Two(_a: 1, _b: Two(_a: Some("ok"), _b: "hi")), Two(_a: true, _b: Two(_a: get_item(b), _b: "hi")))
+    let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 20:57
+=== case open_owner_and_compound_split_invalid_controls_should_stay_unchanged [2: open_mut_param_invalid_bint, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<W, V>(self, _w: Two<W, U>, _x: Two<V, U>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+}
+struct Wrap<U> {
+    _u: U
+    fn f<W, V>(self, _w: Two<W, U>, _x: Two<V, U>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn mk_box<U>() -> Box<U> { Box<U>() }
+fn take_mut<U, W, V>(mut m: U, _w: Two<W, U>, _x: Two<V, U>) { m = m }
+fn main() {
+    let mut m = None
+    let b = None
+    take_mut(mut m, Two(_a: 1, _b: Some("ok")), Two(_a: true, _b: get_item(b)))
+    let _um = m
+    let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 20:49
+=== case open_owner_and_compound_split_invalid_controls_should_stay_unchanged [3: compound_caller_param_unsplit_conflict, unchanged] ===
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<W, V>(self, _w: Two<W, U>, _x: Two<V, U>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+}
+struct Wrap<U> {
+    _u: U
+    fn f<W, V>(self, _w: Two<W, U>, _x: Two<V, U>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn mk_box<U>() -> Box<U> { Box<U>() }
+fn take_mut<U, W, V>(mut m: U, _w: Two<W, U>, _x: Two<V, U>) { m = m }
+fn caller_unsplit<C>(c: C) {
+let b = None
+Box<Two<C, string?>>().g(P(_a: 1, _b: P(_a: true, _b: Two(_a: c, _b: get_item(b)))), "bad", true)
+let _k: BStr? = b
+}
+fn main() { caller_unsplit(1) }
+
+=== expect codes ===
+E0032 19:24
+=== case nested_join_open_assoc_rigid_caller_assoc_should_check_clean [0: rigid_caller_optional_assoc_valid_t] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_rigid<T: Has, V>(_x: T, _t: Two<V, T.Item?>) {}
+fn take_rigid_raw<T: Has, V>(_x: T, _t: Two<V, T.Item>) {}
+fn caller<T: Has>(x: T, item: T.Item?) {
+let b = None
+take_rigid(x, if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: item) })
+let _k: T? = b
+}
+fn main() { caller(BStr(), Some("ok")) }
+
+=== expect errors ===
+=== case nested_join_open_assoc_rigid_caller_assoc_should_check_clean [1: rigid_caller_raw_assoc_valid_t] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_rigid<T: Has, V>(_x: T, _t: Two<V, T.Item?>) {}
+fn take_rigid_raw<T: Has, V>(_x: T, _t: Two<V, T.Item>) {}
+fn caller<T: Has>(x: T, item: T.Item) {
+let b = None
+take_rigid_raw(x, if true { Two(_a: true, _b: get_raw_item(b)) } else { Two(_a: false, _b: item) })
+let _k: T? = b
+}
+fn main() { caller(BStr(), "ok") }
+
+=== expect errors ===
+=== case nested_join_open_assoc_acquired_in_join_order_should_check_clean [0: join_order_open_assoc_if_valid_bstr] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn f<T: Has, W, V>(_a: T?, _w1: W, _w2: W, _t: Two<V, T.Item?>) {}
+fn f_arr<T: Has, W, V>(_a: T?, _w1: W, _w2: W, _t: [Two<V, T.Item?>]) {}
+fn main() {
+    let a: BStr? = None
+    let x = None
+    let b = None
+    f(a, get_item(b), x, if true { Two(_a: true, _b: x) } else { Two(_a: false, _b: "s") })
+    let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_open_assoc_acquired_in_join_order_should_check_clean [1: join_order_open_assoc_array_valid_bstr] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn f<T: Has, W, V>(_a: T?, _w1: W, _w2: W, _t: Two<V, T.Item?>) {}
+fn f_arr<T: Has, W, V>(_a: T?, _w1: W, _w2: W, _t: [Two<V, T.Item?>]) {}
+fn main() {
+    let a: BStr? = None
+    let x = None
+    let b = None
+    f_arr(a, get_item(b), x, [Two(_a: true, _b: x), Two(_a: false, _b: "s")])
+    let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case nested_join_rigid_and_join_order_invalid_controls_should_stay_unchanged [0: rigid_caller_optional_assoc_invalid_bint, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_rigid<T: Has, V>(_x: T, _t: Two<V, T.Item?>) {}
+fn take_rigid_raw<T: Has, V>(_x: T, _t: Two<V, T.Item>) {}
+fn f<T: Has, W, V>(_a: T?, _w1: W, _w2: W, _t: Two<V, T.Item?>) {}
+fn f_arr<T: Has, W, V>(_a: T?, _w1: W, _w2: W, _t: [Two<V, T.Item?>]) {}
+fn caller<T: Has>(x: T, item: T.Item?) {
+let b = None
+take_rigid(x, if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: item) })
+let _k: BInt? = b
+}
+fn main() { caller(BStr(), Some("ok")) }
+
+=== expect errors ===
+E0032 13:25
+=== case nested_join_rigid_and_join_order_invalid_controls_should_stay_unchanged [1: rigid_caller_raw_assoc_invalid_bint, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_rigid<T: Has, V>(_x: T, _t: Two<V, T.Item?>) {}
+fn take_rigid_raw<T: Has, V>(_x: T, _t: Two<V, T.Item>) {}
+fn f<T: Has, W, V>(_a: T?, _w1: W, _w2: W, _t: Two<V, T.Item?>) {}
+fn f_arr<T: Has, W, V>(_a: T?, _w1: W, _w2: W, _t: [Two<V, T.Item?>]) {}
+fn caller<T: Has>(x: T, item: T.Item) {
+let b = None
+take_rigid_raw(x, if true { Two(_a: true, _b: get_raw_item(b)) } else { Two(_a: false, _b: item) })
+let _k: BInt? = b
+}
+fn main() { caller(BStr(), "ok") }
+
+=== expect errors ===
+E0032 13:29
+=== case nested_join_rigid_and_join_order_invalid_controls_should_stay_unchanged [2: join_order_open_assoc_if_invalid_bint, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_rigid<T: Has, V>(_x: T, _t: Two<V, T.Item?>) {}
+fn take_rigid_raw<T: Has, V>(_x: T, _t: Two<V, T.Item>) {}
+fn f<T: Has, W, V>(_a: T?, _w1: W, _w2: W, _t: Two<V, T.Item?>) {}
+fn f_arr<T: Has, W, V>(_a: T?, _w1: W, _w2: W, _t: [Two<V, T.Item?>]) {}
+fn main() {
+let a: BStr? = None
+let x = None
+let b = None
+f(a, get_item(b), x, if true { Two(_a: true, _b: x) } else { Two(_a: false, _b: "s") })
+let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 15:32
+=== case nested_join_rigid_and_join_order_invalid_controls_should_stay_unchanged [3: join_order_open_assoc_array_invalid_bint, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take_rigid<T: Has, V>(_x: T, _t: Two<V, T.Item?>) {}
+fn take_rigid_raw<T: Has, V>(_x: T, _t: Two<V, T.Item>) {}
+fn f<T: Has, W, V>(_a: T?, _w1: W, _w2: W, _t: Two<V, T.Item?>) {}
+fn f_arr<T: Has, W, V>(_a: T?, _w1: W, _w2: W, _t: [Two<V, T.Item?>]) {}
+fn main() {
+let a: BStr? = None
+let x = None
+let b = None
+f_arr(a, get_item(b), x, [Two(_a: true, _b: x), Two(_a: false, _b: "s")])
+let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 15:27
+=== case owner_param_misfit_check_should_preserve_caller_type_parameter ===
+=== source ===
+struct Two<X, Y> { _a: X; _b: Y }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+}
+fn caller<C>() {
+    Box<C>().f(Two(_a: 1, _b: true))
+}
+fn main() { caller<string>() }
+
+=== expect codes ===
+E0032 6:24
+=== case non_pre_masked_split_should_keep_open_assoc_tied_for_compound_owner ===
+=== source ===
+interface Has { type Item }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn take<A, B>(self, _x: P<A, P<B, U>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn caller<C>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().take(P(_a: 0, _b: P(_a: 1, _b: Two(_a: c, _b: get_item(b)))))
+    let _k: BInt? = b
+}
+fn main() { caller(1) }
+
+=== expect codes ===
+E0032 11:33
+=== case non_pre_masked_multi_member_join_should_mask_open_assoc_place [0: valid_bstr] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct Box<U> {
+    fn f<W, V>(self, _w: Two<W, U>, _v: V, _x: Two<V, U>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn mk_box<U>() -> Box<U> { Box<U>() }
+fn main() {
+let bx = mk_box()
+let b = None
+bx.f(Two(_a: 1, _b: Some("ok")), None, if true { Two(_a: 2, _b: get_item(b)) } else { Two(_a: 3, _b: None) })
+let _k: BStr? = b
+}
+
+=== expect errors ===
+=== case non_pre_masked_multi_member_join_should_mask_open_assoc_place [1: invalid_bint] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct Box<U> {
+    fn f<W, V>(self, _w: Two<W, U>, _v: V, _x: Two<V, U>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn mk_box<U>() -> Box<U> { Box<U>() }
+fn main() {
+let bx = mk_box()
+let b = None
+bx.f(Two(_a: 1, _b: Some("ok")), None, if true { Two(_a: 2, _b: get_item(b)) } else { Two(_a: 3, _b: None) })
+let _k: BInt? = b
+}
+
+=== expect errors ===
+E0032 13:40
+=== case member_walk_should_defer_operator_arguments_with_context_picked_methods [0: array_fill_picks_by_context] ===
+=== source ===
+interface I1 { fn pick(self) -> i64 }
+interface I2 { fn pick(self) -> string }
+struct P {}
+extend P: I1 { fn pick(self) -> i64 { 1 } }
+extend P: I2 { fn pick(self) -> string { "s" } }
+fn id<T>(x: T) -> T { x }
+fn f(x: i64) -> i64 { x }
+fn pair<T>(_a: T, _b: T) {}
+fn main() {
+let p = P()
+let _a: [i64] = id([p.pick(); 2])
+}
+
+=== expect clean ===
+=== case member_walk_should_defer_operator_arguments_with_context_picked_methods [1: unary_neg] ===
+mode: checked_with_prelude
+=== source ===
+interface I1 { fn pick(self) -> i64 }
+interface I2 { fn pick(self) -> string }
+struct P {}
+extend P: I1 { fn pick(self) -> i64 { 1 } }
+extend P: I2 { fn pick(self) -> string { "s" } }
+fn id<T>(x: T) -> T { x }
+fn f(x: i64) -> i64 { x }
+fn pair<T>(_a: T, _b: T) {}
+fn main() {
+let p = P()
+let u: u8 = 1
+let o: i64? = None
+pair(u, -f(p.pick()))
+}
+
+=== expect errors ===
+E0032 13:9
+=== case member_walk_should_defer_operator_arguments_with_context_picked_methods [2: binary_lhs] ===
+mode: checked_with_prelude
+=== source ===
+interface I1 { fn pick(self) -> i64 }
+interface I2 { fn pick(self) -> string }
+struct P {}
+extend P: I1 { fn pick(self) -> i64 { 1 } }
+extend P: I2 { fn pick(self) -> string { "s" } }
+fn id<T>(x: T) -> T { x }
+fn f(x: i64) -> i64 { x }
+fn pair<T>(_a: T, _b: T) {}
+fn main() {
+let p = P()
+let u: u8 = 1
+let o: i64? = None
+pair(u, f(p.pick()) + 1)
+}
+
+=== expect errors ===
+E0032 13:9
+=== case member_walk_should_defer_operator_arguments_with_context_picked_methods [3: binary_rhs] ===
+mode: checked_with_prelude
+=== source ===
+interface I1 { fn pick(self) -> i64 }
+interface I2 { fn pick(self) -> string }
+struct P {}
+extend P: I1 { fn pick(self) -> i64 { 1 } }
+extend P: I2 { fn pick(self) -> string { "s" } }
+fn id<T>(x: T) -> T { x }
+fn f(x: i64) -> i64 { x }
+fn pair<T>(_a: T, _b: T) {}
+fn main() {
+let p = P()
+let u: u8 = 1
+let o: i64? = None
+pair(u, 1 + f(p.pick()))
+}
+
+=== expect errors ===
+E0032 13:9
+=== case member_walk_should_defer_operator_arguments_with_context_picked_methods [4: coalesce_rhs] ===
+mode: checked_with_prelude
+=== source ===
+interface I1 { fn pick(self) -> i64 }
+interface I2 { fn pick(self) -> string }
+struct P {}
+extend P: I1 { fn pick(self) -> i64 { 1 } }
+extend P: I2 { fn pick(self) -> string { "s" } }
+fn id<T>(x: T) -> T { x }
+fn f(x: i64) -> i64 { x }
+fn pair<T>(_a: T, _b: T) {}
+fn main() {
+let p = P()
+let u: u8 = 1
+let o: i64? = None
+pair(u, o ?? f(p.pick()))
+}
+
+=== expect errors ===
+E0032 13:9
+=== case mask_place_for_open_assoc_should_keep_concrete_siblings_around_nested_assoc [0: constrained_bstr] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take_nested<V>(_t: Two<V, Two<bool, string?>>) {}
+fn main() {
+let b = None
+take_nested(Two(_a: 1, _b: Two(_a: 123, _b: get_item(b))))
+let _k: BStr? = b
+}
+
+=== expect errors ===
+E0032 8:13
+=== case mask_place_for_open_assoc_should_keep_concrete_siblings_around_nested_assoc [1: unconstrained_b_still_reports_mismatch] ===
+mode: checked_with_prelude
+=== source ===
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take_nested<V>(_t: Two<V, Two<bool, string?>>) {}
+fn main() {
+let b = None
+take_nested(Two(_a: 1, _b: Two(_a: 123, _b: get_item(b))))
+}
+
+=== expect errors ===
+E0032 8:13
+E0050 8:13
+=== case one_part_unsettled_nested_join_should_report_mismatch_not_cannot_infer [0: mixed_some_then_plain] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<X, Y> { _a: X; _b: Y }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take1<V>(_t: Two<V, string?>) {}
+fn main() {
+    let c = [1].len() == 1
+    take(if c { Two(_a: true, _b: Two(_a: 1, _b: Some("t"))) } else { Two(_a: false, _b: Two(_a: 2, _b: "s")) })
+}
+
+=== expect errors ===
+E0032 6:71
+=== case one_part_unsettled_nested_join_should_report_mismatch_not_cannot_infer [1: mixed_plain_then_some] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<X, Y> { _a: X; _b: Y }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take1<V>(_t: Two<V, string?>) {}
+fn main() {
+    let c = [1].len() == 1
+    take(if c { Two(_a: false, _b: Two(_a: 2, _b: "s")) } else { Two(_a: true, _b: Two(_a: 1, _b: Some("t"))) })
+}
+
+=== expect errors ===
+E0032 6:17
+=== case one_part_unsettled_nested_join_should_report_mismatch_not_cannot_infer [2: both_plain_strings] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<X, Y> { _a: X; _b: Y }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take1<V>(_t: Two<V, string?>) {}
+fn main() {
+    let c = [1].len() == 1
+    take(if c { Two(_a: true, _b: Two(_a: 1, _b: "s")) } else { Two(_a: false, _b: Two(_a: 2, _b: "t")) })
+}
+
+=== expect errors ===
+E0032 6:10
+=== case one_part_unsettled_nested_join_should_report_mismatch_not_cannot_infer [3: concrete_wrong_ints] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<X, Y> { _a: X; _b: Y }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take1<V>(_t: Two<V, string?>) {}
+fn main() {
+    let c = [1].len() == 1
+    take(if c { Two(_a: true, _b: Two(_a: 1, _b: 10)) } else { Two(_a: false, _b: Two(_a: 2, _b: 20)) })
+}
+
+=== expect errors ===
+E0032 6:10
+=== case one_part_unsettled_nested_join_should_report_mismatch_not_cannot_infer [4: distinct_wrong_leaves] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<X, Y> { _a: X; _b: Y }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take1<V>(_t: Two<V, string?>) {}
+fn main() {
+    let c = [1].len() == 1
+    take(if c { Two(_a: true, _b: Two(_a: 1, _b: "s")) } else { Two(_a: false, _b: Two(_a: 2, _b: 20)) })
+}
+
+=== expect errors ===
+E0032 6:17
+E0032 6:65
+=== case one_part_unsettled_nested_join_should_report_mismatch_not_cannot_infer [5: match_mixed_some_and_plain] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<X, Y> { _a: X; _b: Y }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take1<V>(_t: Two<V, string?>) {}
+fn main() {
+    let c = [1].len() == 1
+    take(match c { true => Two(_a: true, _b: Two(_a: 1, _b: Some("t"))); false => Two(_a: false, _b: Two(_a: 2, _b: "s")) })
+}
+
+=== expect errors ===
+E0032 6:83
+=== case one_part_unsettled_nested_join_should_report_mismatch_not_cannot_infer [6: loop_mixed_some_and_plain] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<X, Y> { _a: X; _b: Y }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take1<V>(_t: Two<V, string?>) {}
+fn main() {
+    let c = [1].len() == 1
+    take(loop { if c { break Two(_a: true, _b: Two(_a: 1, _b: Some("t"))) }; break Two(_a: false, _b: Two(_a: 2, _b: "s")) })
+}
+
+=== expect errors ===
+E0032 6:84
+=== case one_part_unsettled_nested_join_should_report_mismatch_not_cannot_infer [7: one_param_concrete_wrong] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<X, Y> { _a: X; _b: Y }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take1<V>(_t: Two<V, string?>) {}
+fn main() {
+    let c = [1].len() == 1
+    take1(if c { Two(_a: true, _b: 10) } else { Two(_a: false, _b: 20) })
+}
+
+=== expect errors ===
+E0032 6:11
+=== case one_part_array_form_should_stay_clean [0: array_form_mixed_optional, unchanged] ===
+=== source ===
+struct Two<X, Y> { _a: X; _b: Y }
+fn take_arr<V, W>(_t: [Two<V, Two<W, string?>>]) {}
+fn main() {
+    let c = [1].len() == 1
+    take_arr([if c { Two(_a: true, _b: Two(_a: 1, _b: Some("t"))) } else { Two(_a: false, _b: Two(_a: 2, _b: "s")) }])
+}
+
+=== expect clean ===
+=== case one_part_unsettled_distinct_open_assoc_should_defer_unchanged [0: distinct_open_assoc_direct_mismatch, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+    fn item(self) -> Self.Item
+}
+struct BInt: Has {
+    type Item = i64
+    fn item(self) -> i64 { 42 }
+}
+struct BInt2: Has {
+    type Item = i64
+    fn item(self) -> i64 { 7 }
+}
+struct BStr: Has {
+    type Item = string
+    fn item(self) -> string { "hi" }
+}
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(a: T?) -> T.Item {
+    if let Some(v) = a { v.item() } else { panic("none") }
+}
+fn take_opt<U, V>(x: U?, _y: [Two<U, V>]) -> U? { x }
+fn take_assoc<T: Has, U, V>(_t: T?, _x: Two<T.Item, U>, _y: [Two<U, V>]) {}
+fn main() {
+    let mut b1 = None
+    let mut b2 = None
+    let c = [1].len() == 0
+    if c {
+        let r = take_opt(get_item(b2), [if c { Two(_a: get_item(b1), _b: 1) } else { Two(_a: get_item(b1), _b: None) }])
+        if let Some(v) = r { print(v) }
+    }
+    b1 = Some(BInt())
+    b2 = Some(BStr())
+    let _k1: BInt? = b1
+    let _k2: BStr? = b2
+}
+
+=== expect errors ===
+E0032 28:17
+=== case one_part_unsettled_distinct_open_assoc_should_defer_unchanged [1: distinct_open_assoc_deferred_mismatch, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+interface Has {
+    type Item
+    fn item(self) -> Self.Item
+}
+struct BInt: Has {
+    type Item = i64
+    fn item(self) -> i64 { 42 }
+}
+struct BInt2: Has {
+    type Item = i64
+    fn item(self) -> i64 { 7 }
+}
+struct BStr: Has {
+    type Item = string
+    fn item(self) -> string { "hi" }
+}
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(a: T?) -> T.Item {
+    if let Some(v) = a { v.item() } else { panic("none") }
+}
+fn take_opt<U, V>(x: U?, _y: [Two<U, V>]) -> U? { x }
+fn take_assoc<T: Has, U, V>(_t: T?, _x: Two<T.Item, U>, _y: [Two<U, V>]) {}
+fn main() {
+    let mut b1 = None
+    let mut b2 = None
+    let c = [1].len() == 0
+    if c {
+        take_assoc(b1, Two(_a: get_item(b2), _b: 1), [if c { Two(_a: 1, _b: 1) } else { Two(_a: 1, _b: None) }])
+    }
+    b1 = Some(BInt())
+    b2 = Some(BStr())
+    let _k1: BInt? = b1
+    let _k2: BStr? = b2
+}
+
+=== expect errors ===
+E0032 28:24
+=== case one_part_unsettled_distinct_open_assoc_should_defer_unchanged [2: distinct_open_assoc_deferred_matching_item, unchanged] ===
+=== source ===
+interface Has {
+    type Item
+    fn item(self) -> Self.Item
+}
+struct BInt: Has {
+    type Item = i64
+    fn item(self) -> i64 { 42 }
+}
+struct BInt2: Has {
+    type Item = i64
+    fn item(self) -> i64 { 7 }
+}
+struct BStr: Has {
+    type Item = string
+    fn item(self) -> string { "hi" }
+}
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(a: T?) -> T.Item {
+    if let Some(v) = a { v.item() } else { panic("none") }
+}
+fn take_opt<U, V>(x: U?, _y: [Two<U, V>]) -> U? { x }
+fn take_assoc<T: Has, U, V>(_t: T?, _x: Two<T.Item, U>, _y: [Two<U, V>]) {}
+fn main() {
+    let mut b1 = None
+    let mut b2 = None
+    let c = [1].len() == 0
+    if c {
+        take_assoc(b1, Two(_a: get_item(b2), _b: 1), [if c { Two(_a: 1, _b: 1) } else { Two(_a: 1, _b: None) }])
+    }
+    b1 = Some(BInt())
+    b2 = Some(BInt2())
+    let _k1: BInt? = b1
+    let _k2: BInt2? = b2
+}
+
+=== expect clean ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [0: primary_repro_sub] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) - 1
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [1: reversed_operands_sub] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = 1 - get(Clash(v: n))
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [2: add_with_literal_settled] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) + 1
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [3: mul_with_literal_settled] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) * 2
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [4: div_with_literal_settled] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) / 2
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [5: rem_with_literal_settled] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(Clash(v: n)) % 5
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===
+=== case open_assoc_arithmetic_should_defer_until_locals_settle [6: u8_item_sub_literal] ===
+=== source ===
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { "hi" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { "no" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { "no" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic("mk") }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let n = 5
+    let r = get(U8Clash(v: n)) - 1
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+=== expect codes ===

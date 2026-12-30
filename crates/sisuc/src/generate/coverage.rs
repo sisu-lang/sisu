@@ -191,6 +191,18 @@ const EXCLUDED: &[(&str, &str)] = &[
         "the key by which `types::write_type` asks for a name, which is no type",
     ),
     (
+        "types::Nominal::Struct",
+        "a helper view of `types::TypeKind::Struct`, which is no type",
+    ),
+    (
+        "types::Nominal::Enum",
+        "a helper view of `types::TypeKind::Enum`, which is no type",
+    ),
+    (
+        "types::Nominal::Any",
+        "a helper view of `types::TypeKind::Any`, which is no type",
+    ),
+    (
         "types::TypeKind::Infer",
         "an inference variable never leaves the checker: `write_back` replaces it",
     ),

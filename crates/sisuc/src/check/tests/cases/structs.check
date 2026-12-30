@@ -1,0 +1,1492 @@
+=== case words_should_report_their_code [0: record] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let record = 1
+}
+=== expect errors ===
+=== case words_should_report_their_code [1: struct] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let struct = 1
+}
+=== expect errors ===
+E0011 2:9
+=== case words_should_report_their_code [2: move] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let move = 1
+}
+=== expect errors ===
+E0011 2:9
+=== case write_through_a_root_that_cannot_change_should_be_e0001 [0: a local, depth 1] ===
+=== source ===
+struct In { n: i64; xs: [i64] }
+struct T { i: In; n: i64 }
+fn main() {
+    let t = T(i: In(n: 1, xs: [1]), n: 1)
+    t.n = 1
+}
+=== expect codes ===
+E0001 5:5
+=== case write_through_a_root_that_cannot_change_should_be_e0001 [1: a local, depth 2] ===
+=== source ===
+struct In { n: i64; xs: [i64] }
+struct T { i: In; n: i64 }
+fn main() {
+    let t = T(i: In(n: 1, xs: [1]), n: 1)
+    t.i.n = 1
+}
+=== expect codes ===
+E0001 5:5
+=== case write_through_a_root_that_cannot_change_should_be_e0001 [2: a compound write] ===
+=== source ===
+struct In { n: i64; xs: [i64] }
+struct T { i: In; n: i64 }
+fn main() {
+    let t = T(i: In(n: 1, xs: [1]), n: 1)
+    t.i.n += 1
+}
+=== expect codes ===
+E0001 5:5
+=== case write_through_a_root_that_cannot_change_should_be_e0001 [3: an element] ===
+=== source ===
+struct In { n: i64; xs: [i64] }
+struct T { i: In; n: i64 }
+fn main() {
+    let t = T(i: In(n: 1, xs: [1]), n: 1)
+    t.i.xs[0] = 1
+}
+=== expect codes ===
+E0001 5:5
+=== case write_through_a_root_that_cannot_change_should_be_e0001 [4: a built-in mut call] ===
+=== source ===
+struct In { n: i64; xs: [i64] }
+struct T { i: In; n: i64 }
+fn main() {
+    let t = T(i: In(n: 1, xs: [1]), n: 1)
+    t.i.xs.push(1)
+}
+=== expect codes ===
+E0001 5:5
+=== case write_through_a_root_that_cannot_change_should_be_e0001 [5: a parameter] ===
+=== source ===
+struct In { n: i64; xs: [i64] }
+struct T { i: In; n: i64 }
+fn f(t: T) {
+    t.i.n = 1
+}
+fn main() {}
+=== expect codes ===
+E0001 4:5
+=== case write_through_a_root_that_cannot_change_should_be_e0001 [6: a receiver] ===
+=== source ===
+struct In { n: i64; xs: [i64] }
+struct T {
+    i: In
+    n: i64
+    fn m(self) {
+        self.i.n = 1
+    }
+}
+fn main() {}
+=== expect codes ===
+E0001 6:9
+=== case write_through_a_root_that_cannot_change_should_be_e0001 [7: a for binding] ===
+=== source ===
+struct In { n: i64; xs: [i64] }
+struct T { i: In; n: i64 }
+fn f(ts: [T]) {
+    for t in ts {
+        t.n = 1
+    }
+}
+fn main() {}
+=== expect codes ===
+E0001 5:9
+=== case write_through_a_root_that_cannot_change_should_be_e0001 [8: an if let binding] ===
+=== source ===
+struct In { n: i64; xs: [i64] }
+struct T { i: In; n: i64 }
+fn f(o: T?) {
+    if let Some(t) = o {
+        t.n = 1
+    }
+}
+fn main() {}
+=== expect codes ===
+E0001 5:9
+=== case write_through_a_root_that_cannot_change_should_be_e0001 [9: a match binding] ===
+=== source ===
+struct In { n: i64; xs: [i64] }
+struct T { i: In; n: i64 }
+fn f(o: T?) {
+    match o {
+        Some(t) => {
+            t.n = 1
+        }
+        None => {}
+    }
+}
+fn main() {}
+=== expect codes ===
+E0001 6:13
+=== case construction_should_report_the_class_codes [0: a missing field] ===
+=== source ===
+struct P {
+    n: i64
+    m: i64
+}
+fn main() {
+    let p = P(n: 1)
+}
+=== expect codes ===
+E0056 6:13
+=== case construction_should_report_the_class_codes [1: too many arguments] ===
+=== source ===
+struct P {
+    n: i64
+    m: i64
+}
+fn main() {
+    let p = P(n: 1, m: 2, 3)
+}
+=== expect codes ===
+E0064 6:27
+=== case construction_should_report_the_class_codes [2: an argument with no label] ===
+=== source ===
+struct P {
+    n: i64
+    m: i64
+}
+fn main() {
+    let p = P(1, m: 2)
+}
+=== expect codes ===
+E0065 6:15
+=== case construction_should_report_the_class_codes [3: fields out of order] ===
+=== source ===
+struct P {
+    n: i64
+    m: i64
+}
+fn main() {
+    let p = P(m: 2, n: 1)
+}
+=== expect codes ===
+E0066 6:15
+=== case construction_should_report_the_class_codes [4: an unknown field read] ===
+=== source ===
+struct P {
+    n: i64
+    m: i64
+}
+fn main() {
+    let p = P(n: 1, m: 2)
+    print(p.k)
+}
+=== expect codes ===
+E0063 7:13
+=== case write_through_a_temporary_should_be_e0021 [0: f().n] ===
+=== source ===
+struct C {
+    n: i64
+    i: In
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+enum E {
+    A
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+struct In { n: i64; xs: [i64] }
+struct P { n: i64; i: In; xs: [i64]; c: C; e: E; cs: [C] }
+struct Q { n: i64 }
+fn f() -> P {
+    P(n: 1, i: In(n: 1, xs: []), xs: [], c: C(n: 1, i: In(n: 1, xs: [])), e: E.A, cs: [])
+}
+fn add(mut a: i64, b: i64) {
+    a += b
+}
+fn main() {
+    f().n = 2
+}
+=== expect codes ===
+E0021 24:5
+=== case write_through_a_temporary_should_be_e0021 [1: Q(n: 1).n] ===
+=== source ===
+struct C {
+    n: i64
+    i: In
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+enum E {
+    A
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+struct In { n: i64; xs: [i64] }
+struct P { n: i64; i: In; xs: [i64]; c: C; e: E; cs: [C] }
+struct Q { n: i64 }
+fn f() -> P {
+    P(n: 1, i: In(n: 1, xs: []), xs: [], c: C(n: 1, i: In(n: 1, xs: [])), e: E.A, cs: [])
+}
+fn add(mut a: i64, b: i64) {
+    a += b
+}
+fn main() {
+    Q(n: 1).n = 2
+}
+=== expect codes ===
+E0021 24:5
+=== case write_through_a_temporary_should_be_e0021 [2: f().i.n] ===
+=== source ===
+struct C {
+    n: i64
+    i: In
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+enum E {
+    A
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+struct In { n: i64; xs: [i64] }
+struct P { n: i64; i: In; xs: [i64]; c: C; e: E; cs: [C] }
+struct Q { n: i64 }
+fn f() -> P {
+    P(n: 1, i: In(n: 1, xs: []), xs: [], c: C(n: 1, i: In(n: 1, xs: [])), e: E.A, cs: [])
+}
+fn add(mut a: i64, b: i64) {
+    a += b
+}
+fn main() {
+    f().i.n = 2
+}
+=== expect codes ===
+E0021 24:5
+=== case write_through_a_temporary_should_be_e0021 [3: f().xs[0]] ===
+=== source ===
+struct C {
+    n: i64
+    i: In
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+enum E {
+    A
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+struct In { n: i64; xs: [i64] }
+struct P { n: i64; i: In; xs: [i64]; c: C; e: E; cs: [C] }
+struct Q { n: i64 }
+fn f() -> P {
+    P(n: 1, i: In(n: 1, xs: []), xs: [], c: C(n: 1, i: In(n: 1, xs: [])), e: E.A, cs: [])
+}
+fn add(mut a: i64, b: i64) {
+    a += b
+}
+fn main() {
+    f().xs[0] = 1
+}
+=== expect codes ===
+E0021 24:5
+=== case write_through_a_temporary_should_be_e0021 [4: f().xs.push] ===
+=== source ===
+struct C {
+    n: i64
+    i: In
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+enum E {
+    A
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+struct In { n: i64; xs: [i64] }
+struct P { n: i64; i: In; xs: [i64]; c: C; e: E; cs: [C] }
+struct Q { n: i64 }
+fn f() -> P {
+    P(n: 1, i: In(n: 1, xs: []), xs: [], c: C(n: 1, i: In(n: 1, xs: [])), e: E.A, cs: [])
+}
+fn add(mut a: i64, b: i64) {
+    a += b
+}
+fn main() {
+    f().xs.push(1)
+}
+=== expect codes ===
+E0021 24:5
+=== case write_through_a_temporary_should_be_e0021 [5: add(mut f().n)] ===
+=== source ===
+struct C {
+    n: i64
+    i: In
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+enum E {
+    A
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+struct In { n: i64; xs: [i64] }
+struct P { n: i64; i: In; xs: [i64]; c: C; e: E; cs: [C] }
+struct Q { n: i64 }
+fn f() -> P {
+    P(n: 1, i: In(n: 1, xs: []), xs: [], c: C(n: 1, i: In(n: 1, xs: [])), e: E.A, cs: [])
+}
+fn add(mut a: i64, b: i64) {
+    a += b
+}
+fn main() {
+    add(mut f().n, 1)
+}
+=== expect codes ===
+E0169 24:13
+=== case write_through_a_temporary_should_be_e0021 [6: add(mut f().xs[0])] ===
+=== source ===
+struct C {
+    n: i64
+    i: In
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+enum E {
+    A
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+struct In { n: i64; xs: [i64] }
+struct P { n: i64; i: In; xs: [i64]; c: C; e: E; cs: [C] }
+struct Q { n: i64 }
+fn f() -> P {
+    P(n: 1, i: In(n: 1, xs: []), xs: [], c: C(n: 1, i: In(n: 1, xs: [])), e: E.A, cs: [])
+}
+fn add(mut a: i64, b: i64) {
+    a += b
+}
+fn main() {
+    add(mut f().xs[0], 1)
+}
+=== expect codes ===
+E0169 24:13
+=== case write_through_a_temporary_should_be_e0021 [7: f().e.push] ===
+=== source ===
+struct C {
+    n: i64
+    i: In
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+enum E {
+    A
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+struct In { n: i64; xs: [i64] }
+struct P { n: i64; i: In; xs: [i64]; c: C; e: E; cs: [C] }
+struct Q { n: i64 }
+fn f() -> P {
+    P(n: 1, i: In(n: 1, xs: []), xs: [], c: C(n: 1, i: In(n: 1, xs: [])), e: E.A, cs: [])
+}
+fn add(mut a: i64, b: i64) {
+    a += b
+}
+fn main() {
+    f().e.push(1)
+}
+=== expect codes ===
+=== case index_that_exits_should_keep_the_path [0: t.xs[o ?? return].n] ===
+mode: checked_with_prelude
+=== source ===
+struct K {
+    n: i64
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+struct P { n: i64; c: K }
+struct T { xs: [P] }
+fn g(o: i64?, t0: T, xs: [P]) {
+    let mut t = t0
+    t.xs[o ?? return].n = 1
+}
+fn main() {}
+=== expect errors ===
+=== case index_that_exits_should_keep_the_path [1: t.xs[o ?? return].c.push] ===
+mode: checked_with_prelude
+=== source ===
+struct K {
+    n: i64
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+struct P { n: i64; c: K }
+struct T { xs: [P] }
+fn g(o: i64?, t0: T, xs: [P]) {
+    let t = t0
+    t.xs[o ?? return].c.push(1)
+}
+fn main() {}
+=== expect errors ===
+=== case index_that_exits_should_keep_the_path [2: a block] ===
+mode: checked_with_prelude
+=== source ===
+struct K {
+    n: i64
+    fn push(self, x: i64) {
+        print(x)
+    }
+}
+struct P { n: i64; c: K }
+struct T { xs: [P] }
+fn g(o: i64?, t0: T, xs: [P]) {
+    ({ let a = xs; a[0] }).n = 1
+}
+fn main() {}
+=== expect errors ===
+E0021 10:5
+=== case struct_write_should_keep_its_marks [0: t.n] ===
+=== source ===
+struct P { n: i64 }
+struct T { xs: [i64] }
+fn main() {
+    let mut t = P(n: 1)
+    t.n = 1
+}
+=== expect codes ===
+=== case struct_write_should_keep_its_marks [1: t.xs.push] ===
+=== source ===
+struct P { n: i64 }
+struct T { xs: [i64] }
+fn main() {
+    let mut t = T(xs: [])
+    t.xs.push(1)
+}
+=== expect codes ===
+=== case struct_part_should_report_its_own_text [0: parts] ===
+=== source ===
+struct In { n: i64; xs: [i64] }
+struct T { i: In; n: i64 }
+fn f(t: T) {
+    t.n = 2
+    t.i.xs[0] = 1
+}
+fn g(o: T?) {
+    if let Some(t) = o {
+        t.n = 2
+        t.i.xs[0] = 1
+    }
+}
+fn main() {
+    let t = T(i: In(n: 1, xs: [1]), n: 1)
+    t.n = 2
+    t.i.xs[0] = 1
+}
+=== expect codes ===
+E0001 4:5
+E0001 5:5
+E0001 9:9
+E0001 10:9
+E0001 15:5
+E0001 16:5
+=== case struct_mut_argument_should_report_by_its_root_and_overlap [0: let t] ===
+=== source ===
+struct In { n: i64; xs: [i64] }
+struct T {
+    i: In
+    n: i64
+    a: i64
+    fn m(self) {
+        bump(mut self.n, 1)
+    }
+}
+fn add(mut a: [i64], b: i64) {
+    a.push(b)
+}
+fn bump(mut a: i64, b: i64) {
+    a += b
+}
+fn two(mut a: i64, mut b: i64) {
+    a = b
+    b = a
+}
+fn main() {
+    let t = T(i: In(n: 1, xs: []), n: 1, a: 1)
+    add(mut t.i.xs, 9)
+}
+=== expect codes ===
+E0169 7:18
+E0169 22:13
+=== case struct_mut_argument_should_report_by_its_root_and_overlap [1: twice] ===
+=== source ===
+struct In { n: i64; xs: [i64] }
+struct T {
+    i: In
+    n: i64
+    a: i64
+    fn m(self) {
+        bump(mut self.n, 1)
+    }
+}
+fn add(mut a: [i64], b: i64) {
+    a.push(b)
+}
+fn bump(mut a: i64, b: i64) {
+    a += b
+}
+fn two(mut a: i64, mut b: i64) {
+    a = b
+    b = a
+}
+fn main() {
+    let mut t = T(i: In(n: 1, xs: []), n: 1, a: 1)
+    two(mut t.a, mut t.a)
+}
+=== expect codes ===
+E0169 7:18
+E0171 22:22
+=== case broken_base_should_report_once [0: t.nope] ===
+=== source ===
+struct P { n: i64 }
+struct T { xs: [P]; n: i64 }
+fn f() -> P {
+    P(n: 1)
+}
+fn main() {
+    let t = T(xs: [], n: 1)
+    t.nope.n = 1
+}
+=== expect codes ===
+E0063 8:7
+=== case broken_base_should_report_once [1: t.xs[nope]] ===
+=== source ===
+struct P { n: i64 }
+struct T { xs: [P]; n: i64 }
+fn f() -> P {
+    P(n: 1)
+}
+fn main() {
+    let mut t = T(xs: [], n: 1)
+    t.xs[nope].n = 1
+}
+=== expect codes ===
+E0033 8:10
+=== case broken_base_should_report_once [2: t.xs[nope] +=] ===
+=== source ===
+struct P { n: i64 }
+struct T { xs: [P]; n: i64 }
+fn f() -> P {
+    P(n: 1)
+}
+fn main() {
+    let mut t = T(xs: [], n: 1)
+    t.xs[nope].n += 1
+}
+=== expect codes ===
+E0033 8:10
+=== case broken_base_should_report_once [3: f("x")] ===
+=== source ===
+struct P { n: i64 }
+struct T { xs: [P]; n: i64 }
+fn f() -> P {
+    P(n: 1)
+}
+fn main() {
+    f("x").n = 2
+}
+=== expect codes ===
+E0053 7:5
+=== case broken_base_should_report_once [4: K.n] ===
+=== source ===
+struct P { n: i64 }
+struct T { xs: [P]; n: i64 }
+fn f() -> P {
+    P(n: 1)
+}
+const K: P = P(n: 1)
+fn main() {
+    K.n = 1
+}
+=== expect codes ===
+E0085 6:10
+=== case struct_path_should_walk_each_step [0: xs[0].i.ys[1]] ===
+=== source ===
+struct V { ys: [i64] }
+struct W { i: V }
+struct U { s: string }
+fn main() {
+    let mut xs = [W(i: V(ys: [1, 2]))]
+    xs[0].i.ys[1] = 2
+}
+=== expect codes ===
+=== case struct_path_should_walk_each_step [1: t.s +=] ===
+=== source ===
+struct V { ys: [i64] }
+struct W { i: V }
+struct U { s: string }
+fn main() {
+    let mut t = U(s: "")
+    t.s += "x"
+}
+=== expect codes ===
+=== case struct_alias_should_construct_its_struct [0: A(n: 1)] ===
+mode: checked_with_prelude
+=== source ===
+struct P { n: i64 }
+type A = P
+fn main() {
+    let a = A(n: 1)
+    print(a.n)
+}
+=== expect errors ===
+=== case struct_alias_should_construct_its_struct [1: an alias of an alias] ===
+mode: checked_with_prelude
+=== source ===
+struct P { n: i64 }
+type A = P
+type B = A
+fn main() {
+    let a: A = B(n: 1)
+    print(a.n)
+}
+=== expect errors ===
+=== case struct_alias_should_construct_its_struct [2: A()] ===
+mode: checked_with_prelude
+=== source ===
+struct P { n: i64 }
+type A = P
+fn main() {
+    let a = A()
+}
+=== expect errors ===
+E0056 4:13
+=== case struct_alias_should_construct_its_struct [3: A(n: true)] ===
+mode: checked_with_prelude
+=== source ===
+struct P { n: i64 }
+type A = P
+fn main() {
+    let a = A(n: true)
+}
+=== expect errors ===
+E0032 4:18
+=== case struct_alias_should_construct_its_struct [4: a generic alias] ===
+mode: checked_with_prelude
+=== source ===
+struct P { n: i64 }
+type A<T> = P
+fn main() {
+    let a = A(n: 1)
+}
+=== expect errors ===
+E0050 4:13
+=== case struct_order_should_be_e0159 [0: P < P] ===
+=== source ===
+struct P { n: i64 }
+fn main() {
+    print(P(n: 1) < P(n: 2))
+}
+=== expect codes ===
+E0159 3:11
+=== case extend_of_an_optional_should_be_e0155 [0: an alias of `P?`] ===
+mode: checked_with_prelude
+=== source ===
+struct P { x: i64 }
+type A = P?
+extend A {}
+fn main() {}
+=== expect errors ===
+E0155 3:8
+=== case extend_of_an_optional_should_be_e0155 [1: `P?`] ===
+mode: checked_with_prelude
+=== source ===
+struct P { x: i64 }
+extend P? {}
+fn main() {}
+=== expect errors ===
+E0155 2:8
+=== case struct_equality_should_follow_its_field_types [0: a scalar] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct In { n: i64 }
+interface I {
+    fn n(self) -> i64
+}
+struct S { f: i64 }
+fn same(a: S, b: S) -> bool {
+    return a == b
+}
+fn main() {}
+=== expect codes ===
+=== case struct_equality_should_follow_its_field_types [1: a string] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct In { n: i64 }
+interface I {
+    fn n(self) -> i64
+}
+struct S { f: string }
+fn same(a: S, b: S) -> bool {
+    return a == b
+}
+fn main() {}
+=== expect codes ===
+=== case struct_equality_should_follow_its_field_types [2: an array] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct In { n: i64 }
+interface I {
+    fn n(self) -> i64
+}
+struct S { f: [i64] }
+fn same(a: S, b: S) -> bool {
+    return a == b
+}
+fn main() {}
+=== expect codes ===
+=== case struct_equality_should_follow_its_field_types [3: an enum] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct In { n: i64 }
+interface I {
+    fn n(self) -> i64
+}
+struct S { f: E }
+fn same(a: S, b: S) -> bool {
+    return a == b
+}
+fn main() {}
+=== expect codes ===
+=== case struct_equality_should_follow_its_field_types [4: a struct] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct In { n: i64 }
+interface I {
+    fn n(self) -> i64
+}
+struct S { f: In }
+fn same(a: S, b: S) -> bool {
+    return a == b
+}
+fn main() {}
+=== expect codes ===
+=== case struct_equality_should_follow_its_field_types [5: an optional] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct In { n: i64 }
+interface I {
+    fn n(self) -> i64
+}
+struct S { f: i64? }
+fn same(a: S, b: S) -> bool {
+    return a == b
+}
+fn main() {}
+=== expect codes ===
+=== case struct_equality_should_follow_its_field_types [6: an array of the struct itself] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct In { n: i64 }
+interface I {
+    fn n(self) -> i64
+}
+struct S { f: [S] }
+fn same(a: S, b: S) -> bool {
+    return a == b
+}
+fn main() {}
+=== expect codes ===
+=== case struct_equality_should_follow_its_field_types [7: an optional array of structs] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct In { n: i64 }
+interface I {
+    fn n(self) -> i64
+}
+struct S { f: [In]? }
+fn same(a: S, b: S) -> bool {
+    return a == b
+}
+fn main() {}
+=== expect codes ===
+=== case struct_equality_should_follow_its_field_types [8: no `==`] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct In { n: i64 }
+interface I {
+    fn n(self) -> i64
+}
+struct S { f: any I }
+fn same(a: S, b: S) -> bool {
+    return a == b
+}
+fn main() {}
+=== expect codes ===
+E0159 11:12
+=== case struct_equality_should_follow_its_field_types [9: an array of values with no `==`] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct In { n: i64 }
+interface I {
+    fn n(self) -> i64
+}
+struct S { f: [any I] }
+fn same(a: S, b: S) -> bool {
+    return a == b
+}
+fn main() {}
+=== expect codes ===
+E0159 11:12
+=== case struct_equality_should_follow_its_field_types [10: an optional of a value with no `==`] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct In { n: i64 }
+interface I {
+    fn n(self) -> i64
+}
+struct S { f: (any I)? }
+fn same(a: S, b: S) -> bool {
+    return a == b
+}
+fn main() {}
+=== expect codes ===
+E0159 11:12
+=== case struct_equality_should_follow_its_field_types [11: a struct inside a struct] ===
+=== source ===
+enum E {
+    A
+    B
+}
+struct In { n: i64 }
+interface I {
+    fn n(self) -> i64
+}
+struct W { a: any I }
+struct S { w: W }
+fn main() {
+    print(S(w: W(a: x())) == S(w: W(a: x())))
+}
+fn x() -> any I {
+    return Z()
+}
+struct Z: I {
+    fn n(self) -> i64 { 1 }
+}
+=== expect codes ===
+E0159 12:11
+=== case struct_cycle_should_need_a_way_out [0: direct] ===
+mode: checked_with_prelude
+=== source ===
+struct S { s: S }
+fn main() {}
+=== expect errors ===
+E0027 1:8
+=== case struct_cycle_should_need_a_way_out [1: mutual] ===
+mode: checked_with_prelude
+=== source ===
+struct A { b: B }
+struct B { a: A }
+fn main() {}
+=== expect errors ===
+E0027 1:8
+=== case struct_cycle_should_need_a_way_out [2: an optional ends it] ===
+mode: checked_with_prelude
+=== source ===
+struct S { s: S? }
+fn main() {}
+=== expect errors ===
+=== case struct_cycle_should_need_a_way_out [3: an array ends it] ===
+mode: checked_with_prelude
+=== source ===
+struct S { xs: [S] }
+fn main() {}
+=== expect errors ===
+=== case struct_cycle_should_need_a_way_out [4: an enum's variant ends it] ===
+mode: checked_with_prelude
+=== source ===
+struct S { e: E }
+enum E {
+    A(s: S)
+    B
+}
+fn main() {}
+=== expect errors ===
+=== case struct_cycle_should_need_a_way_out [5: an enum with no way out] ===
+mode: checked_with_prelude
+=== source ===
+struct S { e: E }
+enum E {
+    A(s: S)
+}
+fn main() {}
+=== expect errors ===
+E0027 2:6
+=== case struct_cycle_should_need_a_way_out [6: the variant `N` that holds no `S` ends it] ===
+mode: checked_with_prelude
+=== source ===
+enum W<T> {
+    A(x: T)
+    N
+}
+struct S { w: W<S> }
+fn main() {}
+=== expect errors ===
+=== case struct_cycle_should_need_a_way_out [7: an enum's type argument with no way out] ===
+mode: checked_with_prelude
+=== source ===
+enum W<T> {
+    A(x: T)
+}
+struct S { w: W<S> }
+fn main() {}
+=== expect errors ===
+E0027 4:8
+=== case struct_cycle_should_need_a_way_out [8: a function type ends it] ===
+mode: checked_with_prelude
+=== source ===
+struct Node { next: () -> Node }
+fn main() {}
+=== expect errors ===
+=== case struct_write_should_keep_its_w0014 [0: a field write] ===
+unused: keep
+=== source ===
+struct P { n: i64 }
+fn main() {
+    let mut t = P(n: 1)
+    t.n = 1
+}
+=== expect codes ===
+W0013 1:12
+W0014 3:13
+=== case struct_write_should_keep_its_w0014 [1: an index that reads the root] ===
+unused: keep
+=== source ===
+struct A { a: i64 }
+struct P { n: i64; xs: [A] }
+fn main() {
+    let mut t = P(n: 0, xs: [A(a: 0)])
+    t.xs[t.n].a = 1
+}
+=== expect codes ===
+W0013 1:12
+=== case growing_generic_struct_should_be_e0140 [0: its own field] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> { v: T; next: G<[T]>? }
+fn main() {
+    print(G(v: 1, next: None))
+}
+=== expect errors ===
+E0140 1:27
+=== case growing_generic_struct_should_be_e0140 [1: a generated `==`] ===
+mode: checked_with_prelude
+=== source ===
+struct S<T> { v: T }
+struct K<T> { v: T }
+extend<T: Eq> K<T>: Eq {
+    fn eq(self, o: K<T>) -> bool { S(v: K(v: [self.v])) == S(v: K(v: [o.v])) }
+}
+fn main() { print(K(v: 1) == K(v: 1)) }
+=== expect errors ===
+E0140 4:36
+=== case growing_generic_struct_should_be_e0140 [2: a generated `print`] ===
+mode: checked_with_prelude
+=== source ===
+struct S<T> { v: T }
+struct K<T> { v: T }
+extend<T: Display> K<T>: Display {
+    fn to_string(self) -> string { "{S(v: K(v: [self.v]))}" }
+}
+fn main() { print(K(v: 1)) }
+=== expect errors ===
+E0140 4:38
+=== case growing_generic_struct_should_be_e0140 [3: an enum's generated `==`] ===
+mode: checked_with_prelude
+=== source ===
+enum S<T> { A(v: T) }
+struct K<T> { v: T }
+extend<T: Eq> K<T>: Eq {
+    fn eq(self, o: K<T>) -> bool { S.A(v: K(v: [self.v])) == S.A(v: K(v: [o.v])) }
+}
+fn main() { print(K(v: 1) == K(v: 1)) }
+=== expect errors ===
+E0140 4:36
+=== case eq_through_a_generated_eq_should_be_a_cycle [0: the enums] ===
+=== source ===
+enum V {
+    A(n: i64)
+}
+enum W {
+    B(v: V)
+}
+extend V: Eq {
+    fn eq(self, o: V) -> bool {
+        W.B(v: self) == W.B(v: o)
+    }
+}
+fn main() {
+    print(V.A(n: 1) == V.A(n: 1))
+}
+=== expect codes ===
+=== case eq_through_a_generated_eq_should_be_a_cycle [1: the structs] ===
+=== source ===
+struct V { n: i64 }
+struct W { v: V }
+extend V: Eq {
+    fn eq(self, o: V) -> bool {
+        W(v: self) == W(v: o)
+    }
+}
+fn main() {
+    print(V(n: 1) == V(n: 1))
+}
+=== expect codes ===
+=== case conditional_struct_equality_should_follow_its_argument [0: Pair<i64>] ===
+=== source ===
+struct Pair<T> { a: T; b: T }
+interface I {
+    fn n(self) -> i64
+}
+struct Z: I {
+    fn n(self) -> i64 { 1 }
+}
+fn z() -> any I {
+    Z()
+}
+fn main() {
+    print(Pair(a: 1, b: 2) == Pair(a: 1, b: 2))
+}
+=== expect codes ===
+=== case conditional_struct_equality_should_follow_its_argument [1: Pair<any I>] ===
+=== source ===
+struct Pair<T> { a: T; b: T }
+interface I {
+    fn n(self) -> i64
+}
+struct Z: I {
+    fn n(self) -> i64 { 1 }
+}
+fn z() -> any I {
+    Z()
+}
+fn main() {
+    let p: Pair<any I> = Pair(a: z(), b: z())
+    print(p == p)
+}
+=== expect codes ===
+E0159 13:11
+=== case struct_bound_failure_should_report_each_code [0: E0015, a struct] ===
+mode: checked_with_prelude
+=== source ===
+struct P { x: i64, y: i64 }
+fn main() {
+    print(P(x: 1, y: 2).x)
+}
+=== expect errors ===
+E0015 1:18
+=== case struct_bound_failure_should_report_each_code [1: E0016, a struct] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    let x: i64
+}
+fn main() {
+    print(P(x: 1).x)
+}
+=== expect errors ===
+E0016 2:5
+=== case struct_bound_failure_should_report_each_code [2: E0017, a struct] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    x: i64
+    fn m() {}
+}
+fn main() {
+    print(P(x: 1).x)
+}
+=== expect errors ===
+E0017 3:8
+=== case struct_bound_failure_should_report_each_code [3: E0020, a struct] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    x: i64
+    fn m(a: i64, self) {}
+}
+fn main() {
+    print(P(x: 1).x)
+}
+=== expect errors ===
+E0020 3:18
+=== case struct_bound_failure_should_report_each_code [4: E0034, a struct] ===
+mode: checked_with_prelude
+=== source ===
+struct P { x: i64 }
+extend P {
+    fn x(self) {}
+}
+fn main() {
+    print(P(x: 1).x)
+}
+=== expect errors ===
+E0034 3:8
+=== case struct_bound_failure_should_report_each_code [5: E0041, a struct] ===
+mode: checked_with_prelude
+=== source ===
+struct P { x: i64 }
+extend P {
+    fn m(self) {}
+}
+fn show() {
+    print(self.x)
+}
+fn main() {
+    show()
+    P(x: 1).m()
+}
+=== expect errors ===
+E0041 6:11
+=== case struct_bound_failure_should_report_each_code [6: E0057, a struct] ===
+mode: checked_with_prelude
+=== source ===
+struct P { x: i64 }
+extend P {
+    fn m(self) -> i64 { self.x }
+}
+fn main() {
+    print(P(x: 1).m)
+}
+=== expect errors ===
+E0057 6:19
+=== case struct_bound_failure_should_report_each_code [7: E0058, a struct] ===
+mode: checked_with_prelude
+=== source ===
+struct P { x: i64 }
+fn main() {
+    print(P(x: 1).x())
+}
+=== expect errors ===
+E0058 3:19
+=== case struct_bound_failure_should_report_each_code [8: E0070, a struct] ===
+mode: checked_with_prelude
+=== source ===
+struct P { x: i64 }
+extend P {
+    fn m(self) -> i64 { self.x }
+}
+fn main() {
+    print(m(P(x: 1)))
+}
+=== expect errors ===
+E0070 6:11
+=== case struct_bound_failure_should_report_each_code [9: E0148, a conformance list, a struct] ===
+mode: checked_with_prelude
+=== source ===
+struct Q { x: i64 }
+struct P: Q { x: i64 }
+fn main() {
+    print(P(x: 1).x + Q(x: 1).x)
+}
+=== expect errors ===
+E0148 2:11
+=== case struct_bound_failure_should_report_each_code [10: E0148, a bound, a struct] ===
+mode: checked_with_prelude
+=== source ===
+struct Q { x: i64 }
+fn f<T: Q>(t: T) {}
+fn main() {
+    print(Q(x: 1).x)
+}
+=== expect errors ===
+E0148 2:9
+=== case struct_bound_failure_should_report_each_code [11: E0152, a conformance list, a struct] ===
+mode: checked_with_prelude
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct P: Shape { r: f64 }
+fn main() {
+    print(P(r: 1.0).r)
+}
+=== expect errors ===
+E0152 4:11
+=== case struct_bound_failure_should_report_each_code [12: E0152, an extend, a struct] ===
+mode: checked_with_prelude
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct P { r: f64 }
+extend P: Shape {}
+fn main() {
+    print(P(r: 1.0).r)
+}
+=== expect errors ===
+E0152 5:11
+=== case struct_bound_failure_should_report_each_code [13: E0153, a struct] ===
+mode: checked_with_prelude
+=== source ===
+struct P: Display { x: i64 }
+extend P: Display {
+    fn to_string(self) -> string { "p" }
+}
+fn main() {
+    print(P(x: 1))
+}
+=== expect errors ===
+E0153 2:11
+=== case struct_bound_failure_should_report_each_code [14: E0154, an inherited interface, a struct] ===
+mode: checked_with_prelude
+=== source ===
+interface Named {
+    fn name(self) -> string
+}
+interface Shape: Named {
+    fn area(self) -> f64
+}
+struct P { r: f64 }
+extend P: Shape {
+    fn area(self) -> f64 { self.r }
+}
+fn main() {
+    print(P(r: 1.0).area())
+}
+=== expect errors ===
+E0154 8:11
+=== case struct_bound_failure_should_report_each_code [15: E0154, a bound of the type, a struct] ===
+mode: checked_with_prelude
+=== source ===
+interface K {
+    fn k(self) -> i64
+}
+struct P<T: K> { t: T }
+fn main() {
+    let p = P(t: 1)
+    print(p.t)
+}
+=== expect errors ===
+E0154 6:18
+=== case struct_bound_failure_should_report_each_code [16: E0155, a struct] ===
+mode: checked_with_prelude
+=== source ===
+struct P { x: i64 }
+extend<T> P {
+    fn m(self) {}
+}
+fn main() {
+    P(x: 1).m()
+}
+=== expect errors ===
+E0155 2:8
+=== case struct_bound_failure_should_report_each_code [17: E0156, a struct] ===
+mode: checked_with_prelude
+=== source ===
+interface A {
+    fn name(self) -> string
+}
+interface B {
+    fn name(self) -> string
+}
+struct P { x: i64 }
+extend P: A {
+    fn name(self) -> string { "a" }
+}
+extend P: B {
+    fn name(self) -> string { "b" }
+}
+fn main() {
+    let n = P(x: 1).name()
+    print(n)
+}
+=== expect errors ===
+E0156 15:21
+=== case struct_bound_failure_should_report_each_code [18: E0159, a written `Eq` whose bound fails, a struct] ===
+mode: checked_with_prelude
+=== source ===
+struct Q { d: any Display }
+struct Pair<T> { a: T }
+extend<T: Ord> Pair<T>: Eq {
+    fn eq(self, o: Pair<T>) -> bool {
+        self.a < o.a
+    }
+}
+fn main() {
+    print(Pair(a: Q(d: 1)) == Pair(a: Q(d: 1)))
+}
+=== expect errors ===
+E0159 9:11
+=== case own_push_of_a_struct_should_not_change_its_receiver ===
+=== source ===
+struct S { n: i64 }
+extend S {
+    fn push(self, x: i64) { print(x + self.n) }
+}
+fn main() {
+    let mut t = S(n: 1)
+    t.push(3)
+}
+=== expect codes ===
+W0002 6:13
+=== case struct_should_report_the_unused_warnings [0] ===
+unused: keep
+=== source ===
+struct T { n: i64; m: i64 }
+fn main() {
+    let mut t = T(n: 1, m: 1)
+    print(t.n + t.m)
+}
+=== expect found ===
+W0002 3:13
+=== case struct_should_report_the_unused_warnings [1] ===
+unused: keep
+=== source ===
+struct T { n: i64; m: i64 }
+fn main() {
+    let mut t = T(n: 1, m: 1)
+    t.n = 2
+    print(t.n + t.m)
+}
+=== expect found ===
+=== case struct_should_report_the_unused_warnings [2] ===
+unused: keep
+=== source ===
+struct T { n: i64; m: i64 }
+struct U {}
+fn main() {
+    let t = T(n: 1, m: 1)
+    print(t.n + t.m)
+}
+=== expect found ===
+W0012 2:8
+=== case struct_should_report_the_unused_warnings [3] ===
+unused: keep
+=== source ===
+struct T { n: i64; m: i64 }
+fn main() {
+    print(T(n: 1, m: 1).n)
+}
+=== expect found ===
+W0013 1:20
+=== case struct_should_report_the_unused_warnings [4] ===
+unused: keep
+=== source ===
+struct T { n: i64; m: i64 }
+fn main() {
+    print(T(n: 1, m: 1))
+}
+=== expect found ===
+=== case a_type_argument_on_a_struct_without_type_parameters_should_report_e0137_first [0: Tree<i64>.bumpm(t, 1)] ===
+mode: checked_with_prelude
+=== source ===
+struct Tree {
+    n: i64
+    fn bumpm(self, x: i64) {}
+}
+enum E {
+    A
+    fn g(self, x: i64) {}
+}
+fn f(t: Tree) {
+    Tree<i64>.bumpm(t, 1)
+}
+fn main() {}
+=== expect errors ===
+E0137 10:9
+E0120 10:15
+=== case a_type_argument_on_a_struct_without_type_parameters_should_report_e0137_first [1: let _m = Tree<i64>.bumpm] ===
+mode: checked_with_prelude
+=== source ===
+struct Tree {
+    n: i64
+    fn bumpm(self, x: i64) {}
+}
+enum E {
+    A
+    fn g(self, x: i64) {}
+}
+fn f() {
+    let _m = Tree<i64>.bumpm
+}
+fn main() {}
+=== expect errors ===
+E0137 10:18
+E0120 10:24
+=== case a_type_argument_on_a_struct_without_type_parameters_should_report_e0137_first [2: E<i64>.g(e, 1)] ===
+mode: checked_with_prelude
+=== source ===
+struct Tree {
+    n: i64
+    fn bumpm(self, x: i64) {}
+}
+enum E {
+    A
+    fn g(self, x: i64) {}
+}
+fn f(e: E) {
+    E<i64>.g(e, 1)
+}
+fn main() {}
+=== expect errors ===
+E0137 10:6
+E0120 10:12

@@ -495,6 +495,7 @@ struct Codegen<'ctx, 'src> {
     /// for a `mut` parameter. `Out` loads from them. Each slot is an `alloca` in the entry block.
     last_outs: RefCell<Vec<Option<PointerValue<'ctx>>>>,
     /// The LLVM type of each value that stays in memory, by its pointer (`by_memory`).
+    /// `define` resets it for each function. The code after the last function shares it.
     memory_values: RefCell<FxHashMap<PointerValue<'ctx>, BasicTypeEnum<'ctx>>>,
     /// The current function's flagged locals, indexed by `LocalId`: a `Move` of one leaves the
     /// zero value in its slot (every local is flagged under the RC checks, which test it).
@@ -790,6 +791,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.builder.position_at_end(self.blocks[0]);
         self.types = f.locals.iter().map(|local| local.ty).collect();
         self.last_outs.get_mut().clear();
+        *self.memory_values.get_mut() = FxHashMap::default();
         self.flagged = if self.rc_fault.is_some() {
             vec![true; f.locals.len()]
         } else {
@@ -2164,6 +2166,21 @@ pub(crate) fn create_target_machine(level: OptLevel) -> Result<TargetMachine, St
             CodeModel::Default,
         )
         .ok_or_else(|| "LLVM cannot create a target machine for this host".to_string())
+}
+
+/// Makes `context` give no name to a local value (such as `%call`), as LLVM then skips the work to
+/// make and to intern each name. A global value keeps its name. The names show only in the IR text.
+/// Call it before codegen makes a value: a name that a value has already keeps it.
+#[expect(
+    unsafe_code,
+    reason = "inkwell has no call for `LLVMContextSetDiscardValueNames`, so this calls its llvm-sys"
+)]
+pub(crate) fn discard_value_names(context: &Context) {
+    use inkwell::context::AsContextRef;
+
+    // SAFETY: `context.as_ctx_ref()` stays valid for this call; `Context` is `!Sync`, so only
+    // this thread accesses it.
+    unsafe { inkwell::llvm_sys::core::LLVMContextSetDiscardValueNames(context.as_ctx_ref(), 1) };
 }
 
 /// The pass pipeline: `default<O2>` or `default<O3>`, else `always-inline,mem2reg`, which inlines

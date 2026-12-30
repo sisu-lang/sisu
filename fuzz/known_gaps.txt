@@ -68,6 +68,7 @@ check/generic.rs	<sisuc::check::Checker>::advance_deferred_watches
 check/generic.rs	<sisuc::check::Checker>::defer_tied_arg
 check/generic.rs	<sisuc::check::Checker>::normalize_place_for_value
 check/generic.rs	<sisuc::check::Checker>::report_tied_arg
+check/generic.rs	<sisuc::check::Checker>::settled_pair
 check/generic.rs	<sisuc::check::generic::Bindings>::bind_all
 check/generic.rs	<sisuc::check::generic::DeferredCheck>::pending_watches_mut
 check/generic.rs	<sisuc::check::generic::origins::Origins>::raw
@@ -78,11 +79,8 @@ check/infer.rs	<sisuc::check::infer::Table>::find_root
 check/infer.rs	<sisuc::check::infer::Table>::obligation_info
 check/infer.rs	<sisuc::check::infer::Table>::pair_reported_open
 check/infer.rs	<sisuc::check::infer::Table>::slice_reported_open
-check/infer.rs	<sisuc::check::infer::Table>::take_final_added
-check/infer.rs	<sisuc::check::infer::Table>::take_final_bound
-check/infer.rs	<sisuc::check::infer::Table>::take_final_done
+check/infer.rs	<sisuc::check::infer::Table>::take_final_events
 check/infer.rs	<sisuc::check::infer::Table>::take_final_unions
-check/infer.rs	<sisuc::check::infer::Table>::take_int_woken
 check/infer/checker.rs	<sisuc::check::Checker>::commit_default_int_roots
 check/infer/checker.rs	<sisuc::check::Checker>::commit_default_ints
 check/infer/checker.rs	<sisuc::check::Checker>::mask_place_for_open_assoc
@@ -189,3 +187,5 @@ check/infer/checker.rs	<sisuc::check::Checker>::try_unify_speculative
 check/infer/unify.rs	<sisuc::check::infer::Table>::unify_speculative
 ## Only `assert` with an interpolated string reaches `AssertTextScan::at_interp_end`. The generator does not emit interpolated strings inside `assert`.
 check/prelude.rs	<sisuc::check::prelude::AssertTextScan>::at_interp_end
+## Only a call with two `mut` arguments sharing a struct-field prefix on one root reaches `Step::eq`. The generator does not emit sibling `mut` paths under one field. `plain_receiver_should_borrow_nocopy_receivers.sisu` reaches it.
+check/mut_args.rs	<sisuc::check::mut_args::Step as core::cmp::PartialEq>::eq

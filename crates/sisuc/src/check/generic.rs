@@ -13,12 +13,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::alias::{Through, UseCheck, Via};
 use super::array::innermost;
 use super::expr::{option_written, read_jump};
-use super::infer::{Kind, ObligationId, OpenCall};
+use super::infer::{Kind, ObligationId, OpenCall, PendingWatches};
 use super::interface::{AppliedBound, AppliedScope, Bound, Bounds, Required};
-use super::join::{Heading, JoinForm, JoinMember, Place, exact_part_at, part_at, target};
+use super::join::{Heading, JoinForm, JoinMember, Place, target};
 use super::member::FieldOwner;
 use super::mut_args::{MutParts, MutSite, PlaceShape, marked};
 use super::names::{self, ItemId, Resolved};
+use super::parts::{exact_part_at, part_at};
 use super::pattern::{LetPattern, LetValue, arm_key, matchable};
 use super::prelude::PRELUDE;
 use super::reports::{Held, Reported};
@@ -35,7 +36,10 @@ use crate::parser::is_place;
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
-use crate::types::{HOLE_INDEX, MARK_INDEX, REJECTED_INDEX};
+use crate::types::{
+    HOLE_INDEX, MARK_INDEX, Nominal, REJECTED_INDEX, intern_nominal, nominal, nominal_of,
+    same_nominal,
+};
 
 /// How many visits a walk makes before its `WalkMemo` keeps answers. The types of a normal call
 /// are small, so such a walk makes no entry and does no hashing.
@@ -741,7 +745,7 @@ fn mark_carried_params(
     if seen.get(&ty).is_some() {
         return;
     }
-    if let Some((_, args)) = super::infer::nominal(ty) {
+    if let Some((_, args)) = nominal(ty) {
         for &arg in args.get() {
             mark_carried_params(arg, marked, bit, param_args, seen, found);
         }
@@ -999,7 +1003,7 @@ impl Bindings {
         if memo && let Some(met) = self.walked.get(&(pattern, value)) {
             return met;
         }
-        let met = crate::conformance::ensure_stack(|| self.bind_kinds(kind, value));
+        let met = crate::conformance::ensure_stack(|| self.bind_kinds(pattern, kind, value));
         if memo {
             self.walked.put((pattern, value), met);
         }
@@ -1007,8 +1011,8 @@ impl Bindings {
     }
 
     /// `bind`, by the kinds of `pattern` and `value`.
-    fn bind_kinds(&mut self, pattern: TypeKind, value: Type) -> bool {
-        match (pattern, value.kind()) {
+    fn bind_kinds(&mut self, pattern: Type, pattern_kind: TypeKind, value: Type) -> bool {
+        match (pattern_kind, value.kind()) {
             (TypeKind::Param(_, i), _) => {
                 let i = i as usize;
                 if let Some(bound) = self.found[i] {
@@ -1021,9 +1025,13 @@ impl Bindings {
             }
             (TypeKind::Array(p), TypeKind::Array(v))
             | (TypeKind::Optional(p), TypeKind::Optional(v)) => self.bind(p, v),
-            (TypeKind::Struct(a, p), TypeKind::Struct(b, v)) if a == b => self.bind_all(p, v),
-            (TypeKind::Enum(a, p), TypeKind::Enum(b, v)) if a == b => self.bind_all(p, v),
-            (TypeKind::Any(a, p), TypeKind::Any(b, v)) if a == b => self.bind_all(p, v),
+            (TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..), _) => {
+                if let Some((p, v)) = same_nominal(pattern, value) {
+                    self.bind_all(p, v)
+                } else {
+                    false
+                }
+            }
             (TypeKind::Function(ap, ar, am), TypeKind::Function(bp, br, bm))
                 if am == bm && ap.get().len() == bp.get().len() =>
             {
@@ -1043,9 +1051,6 @@ impl Bindings {
                 | TypeKind::Infer(_)
                 | TypeKind::Array(_)
                 | TypeKind::Optional(_)
-                | TypeKind::Enum(..)
-                | TypeKind::Struct(..)
-                | TypeKind::Any(..)
                 | TypeKind::Function(..),
                 _,
             ) => false,
@@ -1149,12 +1154,12 @@ impl Bindings {
         }
         let kind = ty.kind();
         if matches!(kind, TypeKind::Param(..)) {
-            return self.resolve_kind(kind, unbound, seen);
+            return self.resolve_kind(ty, kind, unbound, seen);
         }
         if let Some(resolved) = seen.get(&ty) {
             return resolved;
         }
-        let resolved = self.resolve_kind(kind, unbound, seen);
+        let resolved = self.resolve_kind(ty, kind, unbound, seen);
         seen.put(ty, resolved);
         resolved
     }
@@ -1162,6 +1167,7 @@ impl Bindings {
     /// `resolve`, by `kind`, the kind of a type that has a parameter.
     fn resolve_kind(
         &self,
+        ty: Type,
         kind: TypeKind,
         unbound: Unbound,
         seen: &mut WalkMemo<Type, Option<Type>>,
@@ -1174,14 +1180,9 @@ impl Bindings {
             },
             TypeKind::Array(element) => Type::array(self.resolve(element, unbound, seen)?),
             TypeKind::Optional(payload) => Type::optional(self.resolve(payload, unbound, seen)?),
-            TypeKind::Struct(id, args) => {
-                Type::intern(TypeKind::Struct(id, self.resolve_all(args, unbound, seen)?))
-            }
-            TypeKind::Enum(id, args) => {
-                Type::intern(TypeKind::Enum(id, self.resolve_all(args, unbound, seen)?))
-            }
-            TypeKind::Any(id, args) => {
-                Type::intern(TypeKind::Any(id, self.resolve_all(args, unbound, seen)?))
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+                let (head, args) = nominal_of(ty);
+                intern_nominal(head, self.resolve_all(args, unbound, seen)?)
             }
             TypeKind::Function(params, ret, modes) => Type::intern(TypeKind::Function(
                 self.resolve_all(params, unbound, seen)?,
@@ -1463,8 +1464,7 @@ pub(super) struct Site<'a> {
 }
 
 /// The type arguments after the first `owner` of `found`, which inference found for a callee,
-/// when `site` writes them. Else none: no argument settles a parameter in a call with a failed
-/// part.
+/// when `site` writes them. Else none (see `Checker::failed_call`).
 pub(super) fn written_args<'t>(site: Site<'_>, found: &'t [Type], owner: usize) -> &'t [Type] {
     if site.written.is_empty() {
         &[]
@@ -1527,7 +1527,7 @@ pub(super) struct TiedArgCheck {
     pub(super) tys: [Type; 2],
     pub(super) origin: Origin,
     pub(super) wrapped: bool,
-    pub(super) pending: super::infer::PendingWatches,
+    pub(super) pending: PendingWatches,
 }
 
 /// What triggered a deferred copy check for `E0187`.
@@ -1612,7 +1612,7 @@ impl DeferredCheck {
     }
 
     /// Returns mutable access to the partitioned watch queue for deferred value checks.
-    pub(super) fn pending_watches_mut(&mut self) -> Option<&mut super::infer::PendingWatches> {
+    pub(super) fn pending_watches_mut(&mut self) -> Option<&mut PendingWatches> {
         match self {
             Self::MutArg(entry) => Some(&mut entry.pending),
             Self::TiedArg(entry) => Some(&mut entry.pending),
@@ -2296,7 +2296,7 @@ impl Checker<'_> {
     /// for `named`. `None` too when such a bound exists and `named` is empty: the arguments would
     /// bind it. The corrected call is `Error` in both cases. This reports nothing. A call that
     /// inference checked passes no `bounds`.
-    pub(super) fn fixed_result(
+    fn fixed_result(
         &mut self,
         ret: Option<Type>,
         declared: usize,
@@ -2306,7 +2306,7 @@ impl Checker<'_> {
     ) -> Option<Type> {
         let ret = ret?;
         let bounded = bounds.iter().any(|b| !b.list.is_empty());
-        if !bounded && !ret.has_param() {
+        if !bounded && (declared == 0 || !ret.has_param()) {
             return Some(ret);
         }
         let mut bindings = Bindings::new(declared, owner);
@@ -2322,22 +2322,6 @@ impl Checker<'_> {
         } else {
             Some(ret)
         }
-    }
-
-    /// The result of a construction of a generic class or enum whose arguments `Err`. `held` says
-    /// whether an alias bound held. `ret` is the type with its parameters (`declared` of them) and
-    /// `written` the written type arguments. No argument settles a parameter in a call with a
-    /// failed part, so the call has the type that `fixed_result` gives.
-    pub(super) fn failed_build(
-        &mut self,
-        (held, reported): (bool, Reported),
-        (ret, declared): (Type, usize),
-        written: &[Type],
-    ) -> Checked {
-        let ty = held
-            .then(|| self.fixed_result(Some(ret), declared, &[], &[], written))
-            .flatten();
-        Err(Poisoned::new(ty, reported))
     }
 
     /// The type `ty` that a generic construction that checked builds. `None` when it names an
@@ -2358,8 +2342,9 @@ impl Checker<'_> {
     }
 
     /// The poison of a failed call to a callee with `declared` type parameters and the result
-    /// `ret`. `owner` is the receiver's type arguments, `written` the type arguments that the
-    /// call writes, and `solved` what inference found. `reported` proves the failure.
+    /// `ret`. `owner` holds the receiver's type arguments. `bounds` holds the bounds of the
+    /// callee's own parameters. `written` holds the type arguments that the call writes.
+    /// `solved` is what inference found, and `reported` proves the failure.
     ///
     /// When only the receiver failed (`parted` is false), the receiver is typed and reads as its
     /// type, so `solved` stands. Otherwise the call has a failed part, and no argument settles a
@@ -2367,16 +2352,46 @@ impl Checker<'_> {
     pub(super) fn failed_call(
         &mut self,
         (solved, parted, reported): (Option<Type>, bool, Reported),
-        (ret, declared, owner): (Option<Type>, usize, &[Type]),
+        (ret, declared, owner, bounds): (Option<Type>, usize, &[Type], &[Bounds]),
         written: &[Type],
     ) -> Poisoned {
         match solved {
             Some(solved) if !parted => Poisoned::typed(solved, reported),
             _ => Poisoned::new(
-                self.fixed_result(ret, declared, owner, &[], written),
+                self.fixed_result(ret, declared, owner, bounds, written),
                 reported,
             ),
         }
+    }
+
+    /// The poison of a call at `site` that fails on its count or shape. `reported` proves that
+    /// failure. `declared` holds the callee's type parameters, `owner` the receiver's type
+    /// arguments, `ret` the result type, and `bounds` the bounds of the callee's own parameters.
+    ///
+    /// When `site` writes type arguments for the callee's own parameters, `type_args` checks
+    /// them here. The caller reports the count or shape error first. When the list fails, the
+    /// result is untyped.
+    pub(super) fn failed_counted_call(
+        &mut self,
+        (ret, declared, owner, bounds): (Option<Type>, &[Symbol], &[Type], &[Bounds]),
+        site: Site<'_>,
+        reported: Reported,
+    ) -> Poisoned {
+        let own = declared.get(owner.len()..).unwrap_or_default();
+        // A list on a callee with no parameter of its own is reported elsewhere.
+        let named = if site.written.is_empty() || own.is_empty() {
+            TypeArgs::NONE
+        } else {
+            let Ok(named) = self.type_args(site.name, own, site.written, site.angles) else {
+                return Poisoned::untyped(reported);
+            };
+            named
+        };
+        self.failed_call(
+            (None, true, reported),
+            (ret, declared.len(), owner, bounds),
+            named.get(),
+        )
     }
 
     /// `generic_call`, before what ranking kept is dropped. The closed form follows. Each own type
@@ -2422,8 +2437,11 @@ impl Checker<'_> {
                 Err(reported) => {
                     self.stray(args);
                     // A list that failed binds nothing: only the receiver binds the result.
-                    let ty = self.fixed_result(sig.ret, sig.declared.len(), sig.owner, &[], &[]);
-                    return Err(Poisoned::new(ty, reported));
+                    return Err(self.failed_call(
+                        (None, true, reported),
+                        (sig.ret, sig.declared.len(), sig.owner, &[]),
+                        &[],
+                    ));
                 }
             };
             named = list.get().len();
@@ -3808,20 +3826,7 @@ impl Checker<'_> {
                 .collect();
             // A member argument is checked with no rank first, so its rank walks it again: that
             // walk checks its scrutinee once more. It must not report, bind, or leak open locals.
-            let (snapshot, reports) = (self.table.snapshot(), self.diagnostics.mark());
-            let locals = self.body.state.locals.len();
-            let state_mark = self.table_state.save();
-            let dbg_shown = self.dbg_shown.len();
-            let read_shown = self.read_shown.len();
-            let pending = self.pending.len();
-            let wait = (bad.iter()).all(|&i| self.sibling_waits(&args[i].value));
-            self.table.rollback(snapshot);
-            self.diagnostics.drop_since(reports);
-            self.body.state.locals.truncate(locals);
-            self.table_state.restore(state_mark);
-            self.dbg_shown.truncate(dbg_shown);
-            self.read_shown.truncate(read_shown);
-            self.pending.truncate(pending);
+            let wait = self.speculate(|c| bad.iter().all(|&i| c.sibling_waits(&args[i].value)));
             if let Some(&before) = bad.first()
                 && wait
             {
@@ -3888,17 +3893,20 @@ impl Checker<'_> {
             if let Some((held, _)) = conflict {
                 self.diagnostics.restore(held);
             }
-            // No argument settles a parameter in a failed call: the receiver and the written
-            // type arguments bind the result, or it is untyped. A written type argument that its
-            // bound rejects is `REJECTED` there, and binds no parameter.
+            // See `Checker::failed_call`. A written type argument that its bound rejects is
+            // `REJECTED` there, and binds no parameter.
             let named: Vec<Type> = call.bindings.found[owned..owned + named]
                 .iter()
                 .map(|ty| ty.unwrap_or(*REJECTED))
                 .collect();
-            let ty = self.fixed_result(sig.ret, sig.declared.len(), sig.owner, &[], &named);
+            let poison = self.failed_call(
+                (None, true, reported),
+                (sig.ret, sig.declared.len(), sig.owner, &[]),
+                &named,
+            );
             return Err(Poisoned {
-                kept: ty.is_none() && call.slots.iter().flatten().any(is_kept),
-                ..Poisoned::new(ty, reported)
+                kept: poison.ty.is_none() && call.slots.iter().flatten().any(is_kept),
+                ..poison
             });
         }
         let mut exact_dep = vec![false; args.len()];
@@ -4778,17 +4786,15 @@ impl Checker<'_> {
                 return false;
             }
             if self.may_have_move_only()
-                && let Some((owner, args)) = super::infer::nominal(ty)
-                && !matches!(owner, super::infer::Nominal::Any(_))
+                && let Some((owner, args)) = nominal(ty)
+                && !matches!(owner, Nominal::Any(_))
             {
                 let (params_len, bounds) = match owner {
-                    super::infer::Nominal::Struct(id) => {
+                    Nominal::Struct(id) => {
                         (&self.structs[id.0].type_params, &self.structs[id.0].bounds)
                     }
-                    super::infer::Nominal::Enum(id) => {
-                        (&self.enums[id.0].type_params, &self.enums[id.0].bounds)
-                    }
-                    super::infer::Nominal::Any(_) => unreachable!("filtered out above"),
+                    Nominal::Enum(id) => (&self.enums[id.0].type_params, &self.enums[id.0].bounds),
+                    Nominal::Any(_) => unreachable!("filtered out above"),
                 };
                 let default_bounds = Bounds::default();
                 for k in 0..params_len.len() {
@@ -5040,15 +5046,49 @@ impl Checker<'_> {
         self.bound_breaks_applied(on, &applied, 0)
     }
 
-    /// Queues a deferred tied-argument check watching `watch`.
-    pub(super) fn defer_tied_arg(&mut self, watch: Type, entry: TiedArgCheck) {
-        let id = ObligationId(self.table_state.obligations.len());
-        self.table_state
-            .obligations
-            .push(DeferredCheck::TiedArg(entry));
+    /// Watches `watch` for `id`, draining immediately if `watch` is closed outside an outer
+    /// snapshot.
+    pub(super) fn watch_obligation(&mut self, watch: Type, id: ObligationId) {
         let snapshot = self.table.snapshot();
         self.table.obligation(watch, id);
         self.keep_snapshot(snapshot);
+    }
+
+    /// Appends `check` to `obligations` and watches `watch` inside a kept snapshot.
+    pub(super) fn queue_obligation(&mut self, watch: Type, check: DeferredCheck) {
+        let id = ObligationId(self.table_state.obligations.len());
+        self.table_state.obligations.push(check);
+        self.watch_obligation(watch, id);
+    }
+
+    /// Normalizes a deferred pair and re-watches the next open associated type, or returns the
+    /// settled pair.
+    pub(super) fn settled_pair(
+        &mut self,
+        id: ObligationId,
+        first: Type,
+        second: Type,
+        update: impl FnOnce(&mut DeferredCheck, Type, Type, PendingWatches),
+    ) -> Option<(Type, Type)> {
+        let a = self.normalize_for_deferred(first)?;
+        let b = self.normalize_for_deferred(second)?;
+        let mut pending = self.table.open_assocs_to_watch(a, b);
+        if let Some(watch) = pending.take_next(&self.table) {
+            if self.table.pair_reported_open(a, b) {
+                return None;
+            }
+            if let Some(stored) = self.table_state.obligations.get_mut(id.0) {
+                update(stored, a, b, pending);
+            }
+            self.watch_obligation(watch, id);
+            return None;
+        }
+        Some((a, b))
+    }
+
+    /// Queues a deferred tied-argument check watching `watch`.
+    pub(super) fn defer_tied_arg(&mut self, watch: Type, entry: TiedArgCheck) {
+        self.queue_obligation(watch, DeferredCheck::TiedArg(entry));
     }
 
     /// Advances cached open `Assoc` watches for `id`, returning `true` when `id` stays deferred
@@ -5066,9 +5106,7 @@ impl Checker<'_> {
         if self.table.reported_open(watch) {
             return true;
         }
-        let snapshot = self.table.snapshot();
-        self.table.obligation(watch, id);
-        self.keep_snapshot(snapshot);
+        self.watch_obligation(watch, id);
         true
     }
 
@@ -5100,27 +5138,19 @@ impl Checker<'_> {
                 )
                 | None => return,
             };
-        let Some(want) = self.normalize_for_deferred(entry_want) else {
+        let Some((want, arg_ty)) = self.settled_pair(
+            id,
+            entry_want,
+            entry_arg_ty,
+            |stored, want, arg_ty, pending| {
+                if let DeferredCheck::TiedArg(entry) = stored {
+                    entry.tys = [want, arg_ty];
+                    entry.pending = pending;
+                }
+            },
+        ) else {
             return;
         };
-        let Some(arg_ty) = self.normalize_for_deferred(entry_arg_ty) else {
-            return;
-        };
-        let mut pending = self.table.open_assocs_to_watch(want, arg_ty);
-        if let Some(watch) = pending.take_next(&self.table) {
-            if self.table.pair_reported_open(want, arg_ty) {
-                return;
-            }
-            if let Some(DeferredCheck::TiedArg(stored)) = self.table_state.obligations.get_mut(id.0)
-            {
-                stored.tys = [want, arg_ty];
-                stored.pending = pending;
-            }
-            let snapshot = self.table.snapshot();
-            self.table.obligation(watch, id);
-            self.keep_snapshot(snapshot);
-            return;
-        }
         if self.unify_use(want, arg_ty, at).is_ok() {
             return;
         }
@@ -5194,7 +5224,7 @@ impl Checker<'_> {
                 .is_some_and(|v| self.holds_open_or_wrap(v)),
             tir::ExprKind::Loop { body, crossed, .. } => {
                 let mut found = false;
-                super::join::loop_break_values(body, *crossed, &mut |val| {
+                super::parts::loop_break_values(body, *crossed, &mut |val| {
                     found |= self.holds_open_or_wrap(val);
                 });
                 found
@@ -6334,7 +6364,7 @@ impl Checker<'_> {
                 }
             }
             tir::ExprKind::Loop { body, crossed, .. } => {
-                super::join::loop_break_values(body, *crossed, &mut |val| {
+                super::parts::loop_break_values(body, *crossed, &mut |val| {
                     self.forget_open_at_closed_place(val);
                 });
             }
@@ -8478,7 +8508,7 @@ impl Checker<'_> {
             return Some(Vec::new());
         }
         let mark = self.diagnostics.mark();
-        let resolved = self.written_types(types);
+        let resolved = self.written_types(types).ok();
         self.diagnostics.drop_since(mark);
         resolved
     }
@@ -8595,15 +8625,15 @@ impl Checker<'_> {
         if safe && let TypeKind::Optional(payload) = ty.kind() {
             ty = payload;
         }
-        match super::infer::nominal(ty) {
-            Some((super::infer::Nominal::Struct(_) | super::infer::Nominal::Enum(_), _)) => {
+        match nominal(ty) {
+            Some((Nominal::Struct(_) | Nominal::Enum(_), _)) => {
                 if self.applicable_method(ty, method.name).is_some() {
                     return false;
                 }
                 self.conforming_methods(ty, method.name);
                 self.ambiguous_conforming_shape(ty, types, args).open
             }
-            Some((super::infer::Nominal::Any(_), _)) => {
+            Some((Nominal::Any(_), _)) => {
                 let found = self.required(ty, method.name);
                 self.ambiguous_bound_shape(ty, &found, types, args).open
             }
@@ -9052,9 +9082,7 @@ impl Checker<'_> {
                 at: arg.span,
             }));
         }
-        // `resolve` reported the error of the written type, or its declaration did, but it gives
-        // no token.
-        self.resolve(arg).ok_or_else(|| self.proof(arg.span)) // proof: declaration
+        self.resolve(arg)
     }
 
     /// Reports `main`, which has type parameters. The fix removes them, unless a comment is
@@ -9380,7 +9408,7 @@ fn walk_parts(
     seen: &mut FxHashSet<(Type, Type)>,
 ) {
     #[cfg(test)]
-    super::join::PART_STEPS.set(super::join::PART_STEPS.get() + 1);
+    super::parts::PART_STEPS.set(super::parts::PART_STEPS.get() + 1);
     if !place.has_param() || !seen.insert((place, ty)) {
         return;
     }
@@ -9394,9 +9422,12 @@ fn walk_parts(
             | (TypeKind::Optional(ours), TypeKind::Optional(theirs)) => {
                 return walk_parts(ours, theirs, parts, seen);
             }
-            (TypeKind::Struct(a, ours), TypeKind::Struct(b, theirs)) if a == b => (ours, theirs),
-            (TypeKind::Enum(a, ours), TypeKind::Enum(b, theirs)) if a == b => (ours, theirs),
-            (TypeKind::Any(a, ours), TypeKind::Any(b, theirs)) if a == b => (ours, theirs),
+            (TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..), _) => {
+                let Some(pair) = same_nominal(place, ty) else {
+                    return;
+                };
+                pair
+            }
             (TypeKind::Function(op, or, om), TypeKind::Function(tp, tr, tm))
                 if om == tm && op.get().len() == tp.get().len() =>
             {

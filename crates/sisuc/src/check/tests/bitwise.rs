@@ -650,27 +650,6 @@ fn deferred_bitwise_and_shift_errors_should_report_expected_codes() {
 }
 
 #[test]
-fn deferred_compound_shift_and_mask_paths_should_check() {
-    // GIVEN open integer locals and associated types shifted by exact or masked amounts
-    let ok = [
-        "fn main() {\n    let mut x = 1\n    x <<= 2\n    let _b: u8 = x\n}\n",
-        "struct Box { v: i64 }\nfn main() {\n    let mut o: Box? = Some(Box(v: 1))\n    o?.v <<= 2\n}\n",
-        "struct OptBox<T> { v: T }\nfn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    let mut o = Some(OptBox(v: mk()))\n    o?.v <<= 2\n    let _b: u8? = o?.v\n}\n",
-        "fn main() {\n    let n = 0\n    let mut x = 1\n    x <<= (n & 7)\n    let _b: u8 = x\n}\n",
-        "fn main() {\n    let n = 0\n    let _ = u8(1) << (n & 15)\n}\n",
-        "interface Boxed {\n    type Item\n    fn item(self) -> Self.Item\n}\nstruct Wrap<T> {\n    v: T\n}\nextend<T> Wrap<T>: Boxed {\n    type Item = T\n    fn item(self) -> T { self.v }\n}\nfn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    let n = 0\n    let b = Wrap(v: mk())\n    let _ = b.item() << (n & 3)\n    let _u: u8 = b.v\n}\n",
-    ];
-    // WHEN checked
-    // THEN every valid shift and mask compiles with zero diagnostics
-    with_prelude();
-    for src in ok {
-        let (program, ds) = checked(src);
-        assert!(program.is_some(), "{src}: {ds:?}");
-        assert!(ds.is_empty(), "{src}: {ds:?}");
-    }
-}
-
-#[test]
 fn bitwise_error_recovery_and_param_paths_should_report_expected_codes() {
     // GIVEN generic parameters and invalid closed compound or bitwise forms
     with_prelude();
@@ -802,7 +781,7 @@ fn known_int_log_should_clear_on_table_state_restore() {
 
     // GIVEN a Checker with a memoized known_int span recorded after a save
     with_checker("fn main() {}\n", |c| {
-        let mark = c.table_state.save();
+        let mark = c.table_state.take_for_speculation();
         let span = Span::new(10, 11);
         let expr = tir::Expr::new(tir::ExprKind::Int(3), IntType::I64.ty(), span);
         assert_eq!(c.known_int(&expr), Some((3, IntType::I64)));

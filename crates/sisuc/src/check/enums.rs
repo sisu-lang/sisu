@@ -22,6 +22,7 @@ use crate::graph::components;
 use crate::source::{Span, removal_end};
 use crate::symbol::Symbol;
 use crate::tir::{self, EnumId, Rank, Type, TypeArgs, TypeKind};
+use crate::types::{Nominal, nominal};
 
 pub(super) struct EnumInfo {
     pub(super) name: ast::Ident,
@@ -539,8 +540,11 @@ impl Checker<'_> {
         let labeled = match shape {
             Ok(labeled) => labeled,
             Err(reported) => {
-                let fixed = self.counted_result(Some(ret), &declared, &[], &bounds, site);
-                return Err(Poisoned::new(fixed, reported));
+                return Err(self.failed_counted_call(
+                    (Some(ret), &declared, &[], &bounds),
+                    site,
+                    reported,
+                ));
             }
         };
         let sig = GenericSig {
@@ -577,9 +581,12 @@ impl Checker<'_> {
                 let reported = (args.err().map(|failed| failed.reported()))
                     .or(refused)
                     .expect("a variant that fails should have a failed part");
-                // No argument settles a parameter in a call with a failed part.
                 let written = written_args(site, list.get(), 0);
-                self.failed_build((held.is_ok(), reported), (ret, declared.len()), written)
+                Err(self.failed_call(
+                    (None, true, reported),
+                    (held.is_ok().then_some(ret), declared.len(), &[], &[]),
+                    written,
+                ))
             }
         }
     }
@@ -1078,22 +1085,22 @@ impl Checker<'_> {
                 ty = inner;
                 continue;
             }
-            let yes = crate::conformance::ensure_stack(|| match super::infer::nominal(ty) {
-                Some((super::infer::Nominal::Enum(id), args)) => {
+            let yes = crate::conformance::ensure_stack(|| match nominal(ty) {
+                Some((Nominal::Enum(id), args)) => {
                     self.holds_table.enums[id.0].move_only
                         || args
                             .get()
                             .iter()
                             .any(|&arg| self.is_move_only_with_param(arg, memo))
                 }
-                Some((super::infer::Nominal::Struct(id), args)) => {
+                Some((Nominal::Struct(id), args)) => {
                     self.holds_table.structs[id.0].move_only
                         || args
                             .get()
                             .iter()
                             .any(|&arg| self.is_move_only_with_param(arg, memo))
                 }
-                Some((super::infer::Nominal::Any(..), _)) => false,
+                Some((Nominal::Any(..), _)) => false,
                 None => {
                     if let TypeKind::Param(_, place) = ty.kind() {
                         self.body

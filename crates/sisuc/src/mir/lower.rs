@@ -746,7 +746,7 @@ impl<'a> Lowering<'a> {
                 return Some(dest);
             }
         }
-        let Some(prelude_temps) = self.eval_mut_call_prelude(call, muts) else {
+        let Some(prelude_temps) = self.eval_mut_call_prelude(call, muts, safe.plain) else {
             self.scope.truncate(step2_mark);
             self.current = Some(join);
             return Some(dest);
@@ -884,6 +884,7 @@ impl<'a> Lowering<'a> {
             lowering.goto(join);
         };
         let take_receiver = safe.plain.is_none() && take_flags[0];
+        let mut borrow_plain = None;
         let walked_receiver = if take_receiver {
             // Take the receiver right after `rewalk_optional_place` so sibling `copy_in_part`
             // releases cannot sit between `TestPresent` and `Take`.
@@ -915,9 +916,13 @@ impl<'a> Lowering<'a> {
             let read_place = Self::indexed(root, steps);
             if let Some(plain_temp) = safe.plain {
                 let ty = self.locals[plain_temp.0].ty;
-                self.locals[plain_temp.0].scope = self.here();
-                let target = valued(ty).then_some(plain_temp);
-                self.read_place(ty, read_place, None, target);
+                if self.locals[plain_temp.0].counted && self.is_move_only(ty) {
+                    borrow_plain = Some((plain_temp, read_place));
+                } else {
+                    self.locals[plain_temp.0].scope = self.here();
+                    let target = valued(ty).then_some(plain_temp);
+                    self.read_place(ty, read_place, None, target);
+                }
             } else {
                 let m0 = &muts[0];
                 let ty = self.locals[m0.temp.0].ty;
@@ -955,8 +960,24 @@ impl<'a> Lowering<'a> {
             }
         }
         // Phase 3: run the call and read `Out` values into temporaries.
+        let borrow_plain_temp = if let Some((plain_temp, read_place)) = borrow_plain {
+            self.locals[plain_temp.0].scope = self.here();
+            self.owners.insert(plain_temp, read_place.local);
+            self.guarded[plain_temp.0] = true;
+            self.push(Statement::Assign {
+                dest: Some(plain_temp),
+                value: Rvalue::Borrow(read_place),
+            });
+            Some(plain_temp)
+        } else {
+            None
+        };
         let call_dest = valued(call.ty).then(|| self.temp(call.ty));
-        let Some(call_value) = self.call_with_prelude(call, prelude_temps, call_dest) else {
+        let call_value = self.call_with_prelude(call, prelude_temps, call_dest);
+        if let Some(plain_temp) = borrow_plain_temp {
+            self.guarded[plain_temp.0] = false;
+        }
+        let Some(call_value) = call_value else {
             return;
         };
         let mut rest = muts.iter().peekable();
@@ -976,6 +997,9 @@ impl<'a> Lowering<'a> {
             rest.next().is_none(),
             "each `mut` argument of the call should be its temporary, in order"
         );
+        if let Some(plain_temp) = borrow_plain_temp {
+            self.push(Statement::End(plain_temp));
+        }
         // Phase 4a: store back all taken parts in the same block before any branching store-back.
         if let Some(place) = walked_receiver {
             let m0 = &muts[0];
@@ -1010,7 +1034,8 @@ impl<'a> Lowering<'a> {
         }
         // Phase 4b: run branching store-backs for non-taken receiver and non-taken siblings.
         if let Some(plain_temp) = safe.plain {
-            if self.locals[plain_temp.0].counted {
+            if self.locals[plain_temp.0].counted && !self.is_move_only(self.locals[plain_temp.0].ty)
+            {
                 self.push(Statement::ScopeRelease(plain_temp));
             }
         } else if !take_receiver {
@@ -1163,7 +1188,12 @@ impl<'a> Lowering<'a> {
         clippy::too_many_lines,
         reason = "keeps mut-call argument evaluation order and receiver snapshotting in one place"
     )]
-    fn eval_mut_call_prelude(&mut self, call: &Expr, muts: &[tir::MutArg]) -> Option<CallPrelude> {
+    fn eval_mut_call_prelude(
+        &mut self,
+        call: &Expr,
+        muts: &[tir::MutArg],
+        plain_receiver: Option<LocalId>,
+    ) -> Option<CallPrelude> {
         let (callee_expr, args) = if let ExprKind::Call { args, .. }
         | ExprKind::DynCall { args, .. } = &call.kind
         {
@@ -1216,6 +1246,9 @@ impl<'a> Lowering<'a> {
             {
                 return false;
             }
+            if plain_receiver.is_some_and(|p| local_of(arg) == Some(p)) {
+                return false;
+            }
             !self.is_simple_call_arg(arg, later_has_move[i]) || self.has_non_simple_index(arg)
         });
         let is_move_self_call = matches!(&call.kind, ExprKind::Call { func, .. }
@@ -1237,6 +1270,8 @@ impl<'a> Lowering<'a> {
                 for stmt in &m.setup {
                     self.stmt(stmt)?;
                 }
+                temps.push(ArgPrelude::None);
+            } else if plain_receiver.is_some_and(|p| local_of(arg) == Some(p)) {
                 temps.push(ArgPrelude::None);
             } else if self.is_move_only_place_read(arg)
                 || (is_move_self_call && i == 0 && is_place_expr(arg))
@@ -1621,7 +1656,7 @@ impl<'a> Lowering<'a> {
         dest: Option<LocalId>,
     ) -> Lowered {
         let prelude_mark = self.scope.len();
-        let Some(prelude_temps) = self.eval_mut_call_prelude(call, muts) else {
+        let Some(prelude_temps) = self.eval_mut_call_prelude(call, muts, None) else {
             self.scope.truncate(prelude_mark);
             return None;
         };

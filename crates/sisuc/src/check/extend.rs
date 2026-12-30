@@ -24,7 +24,7 @@ use crate::lexer::{TokenKind, lex};
 use crate::number::NumberType;
 use crate::source::Span;
 use crate::tir::{self, InterfaceId, Type, TypeArgs, TypeKind, head_of};
-use crate::types::Head;
+use crate::types::{Head, Nominal, nominal};
 
 /// Transitive conformances for one receiver type, indexed for smaller-side extension probing.
 #[derive(Default)]
@@ -207,15 +207,13 @@ impl<'a> Checker<'_> {
             let bound = self.bound(ty, target)?;
             if self.is_no_copy(bound.interface) {
                 if let Some(target) = target {
-                    let reason = match super::infer::nominal(target) {
-                        Some((super::infer::Nominal::Struct(id), _)) => {
-                            NoCopyReason::ExtendStruct {
-                                name: self.structs[id.0].name.name.to_string(),
-                                already_marked: self.structs[id.0].no_copy,
-                            }
-                        }
-                        Some((super::infer::Nominal::Enum(_), _)) => NoCopyReason::Enum,
-                        Some((super::infer::Nominal::Any(..), _)) | None => {
+                    let reason = match nominal(target) {
+                        Some((Nominal::Struct(id), _)) => NoCopyReason::ExtendStruct {
+                            name: self.structs[id.0].name.name.to_string(),
+                            already_marked: self.structs[id.0].no_copy,
+                        },
+                        Some((Nominal::Enum(_), _)) => NoCopyReason::Enum,
+                        Some((Nominal::Any(..), _)) | None => {
                             unreachable!("extend target should be a struct or enum")
                         }
                     };
@@ -812,7 +810,7 @@ impl<'a> Checker<'_> {
         }
         let uses = self.aliases.uses;
         self.extend_head = Some(ty.span.start());
-        let resolved = self.resolve(ty);
+        let resolved = self.resolve(ty).ok();
         self.extend_head = None;
         let resolved = resolved?;
         if let ast::TypeKind::Applied(applied) = &ty.kind

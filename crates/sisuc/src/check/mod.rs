@@ -31,6 +31,7 @@ mod names;
 mod number;
 mod operator;
 mod optional;
+mod parts;
 mod pattern;
 mod place;
 mod prelude;
@@ -104,7 +105,7 @@ use unused_names::{Owner, Pending, Use, Used};
 /// A callee whose result names a parameter that only the arguments bind gives an untyped value,
 /// as `dbg`, `get` and a conversion do. So does a call whose written type arguments fail. So
 /// does a call that gives a bound to its own parameter, when that bound fails or no list is
-/// written. The corrected call is untyped then (`Checker::counted_result`).
+/// written. The corrected call is untyped then (`Checker::failed_counted_call`).
 ///
 /// A construction of a generic class or variant keeps the type that its written list, or its
 /// alias, fixes. It is untyped when that list fails, or fails a bound.
@@ -1121,7 +1122,7 @@ struct TableState {
     pick_neutral: FxHashMap<Span, bool>,
 }
 
-/// Snapshot of `TableState` saved before a speculative check in `sibling_waits`.
+/// Snapshot of `TableState` saved before a speculative check.
 struct TableStateMark {
     obligations: usize,
     misfits: usize,
@@ -1173,7 +1174,9 @@ impl PickMode {
 }
 
 impl TableState {
-    fn save(&mut self) -> TableStateMark {
+    /// Saves the table state and resets `waits`, `labeled_waits`, `let_bindings`, `open_let_span`,
+    /// `dropped_held`, and `pick_guide` with `take` for a speculative check.
+    fn take_for_speculation(&mut self) -> TableStateMark {
         TableStateMark {
             obligations: self.obligations.len(),
             misfits: self.misfits.len(),
@@ -1663,10 +1666,6 @@ pub(crate) fn check<'src>(
 /// `check`, applying `mode` to `main` presence requirements.
 // `scripts/scaling.py` reads this function's instruction count.
 #[inline(never)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "runs each check pass and gathers deferred diagnostics in one place"
-)]
 pub(crate) fn check_with_mode<'src>(
     program: &'src ast::Program,
     prelude: &'src PreludeProgram,
@@ -1682,15 +1681,11 @@ pub(crate) fn check_with_mode<'src>(
     let items: Vec<&ast::Item> = (program.items.iter())
         .chain(prelude.program.items.iter().filter(|item| !option(item)))
         .collect();
-    let (declared, normalized) =
-        checker.declare_items(&items, program.items.len(), &program.broken);
+    let declared = checker.declare_items(&items, program.items.len(), &program.broken);
     checker.fold_constants(&items);
     (checker.lowered_enums, checker.lowered_structs) = checker.lower_types();
     for d in payload_limit::diagnostics(&checker.lowered_enums, &checker.lowered_structs, &[]) {
         checker.diagnostics.error(d);
-    }
-    if normalized {
-        checker.holds_table = checker.holds_table();
     }
     checker.check_main(&declared, &program.broken, mode, has_broken_test_attr);
     // Every body is checked, so this collects into a `Vec` before it gives up on a `None`.
@@ -2275,7 +2270,7 @@ impl Checker<'_> {
         items: &[&'a ast::Item],
         user_items: usize,
         broken: &[ast::Broken],
-    ) -> (Vec<(&'a ast::Function, SelfType)>, bool) {
+    ) -> Vec<(&'a ast::Function, SelfType)> {
         self.collect_names(items, user_items, broken);
         self.lang = self.language_interfaces();
         self.conformances
@@ -2298,8 +2293,7 @@ impl Checker<'_> {
             .set_move_only(move_only_structs, move_only_enums);
         self.conformances(items);
         self.collect_ambiguous_methods();
-        let normalized = self.normalize_declarations();
-        (declared, normalized)
+        declared
     }
 
     /// Collects every method name that two or more interfaces or conformances can answer.
@@ -2336,6 +2330,40 @@ impl Checker<'_> {
         let result = f(self);
         self.table_state.pick_guide = outer;
         result
+    }
+
+    /// Runs `f` with `open_let_span` set to `span`, then restores the outer value.
+    pub(super) fn with_open_let<R>(
+        &mut self,
+        span: Option<Span>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let outer = self.table_state.open_let_span;
+        self.table_state.open_let_span = span;
+        let result = f(self);
+        self.table_state.open_let_span = outer;
+        result
+    }
+
+    /// Runs `f` inside a speculative checkpoint and rolls back `table`, `diagnostics`,
+    /// `body.state.locals`, `table_state`, `dbg_shown`, `read_shown`, and `pending`.
+    pub(super) fn speculate<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let snapshot = self.table.snapshot();
+        let reports = self.diagnostics.mark();
+        let locals = self.body.state.locals.len();
+        let state_mark = self.table_state.take_for_speculation();
+        let dbg_shown = self.dbg_shown.len();
+        let read_shown = self.read_shown.len();
+        let pending = self.pending.len();
+        let out = f(self);
+        self.table.rollback(snapshot);
+        self.diagnostics.drop_since(reports);
+        self.body.state.locals.truncate(locals);
+        self.table_state.restore(state_mark);
+        self.dbg_shown.truncate(dbg_shown);
+        self.read_shown.truncate(read_shown);
+        self.pending.truncate(pending);
+        out
     }
 
     /// Records the pre-`default_open` type of an `Expectation::Member` join at `span`.
@@ -3044,7 +3072,7 @@ impl Checker<'_> {
             .map(|(i, p)| {
                 let from = self.queued();
                 let uses = self.aliases.uses;
-                let ty = self.resolve(&p.ty);
+                let ty = self.resolve(&p.ty).ok();
                 self.keep_at(from..self.queued(), Slot::Param(func, i));
                 let shown = self.shown_text(&p.ty, uses);
                 (ty, shown.filter(|_| ty.is_some_and(|ty| !ty.has_param())))
@@ -3055,7 +3083,7 @@ impl Checker<'_> {
         let ret = f
             .ret
             .as_ref()
-            .map_or(Some(Type::UNIT), |ty| self.resolve(ty));
+            .map_or(Some(Type::UNIT), |ty| self.resolve(ty).ok());
         let ret_shown = (f.ret.as_ref())
             .and_then(|ty| self.shown_text(ty, uses))
             .filter(|_| ret.is_some_and(|ty| !ty.has_param()));
@@ -3223,14 +3251,14 @@ impl Checker<'_> {
     /// `resolve`, and the applied names written in `ty`, each with its span.
     fn resolve_written(&mut self, ty: &ast::TypeExpr) -> (Option<Type>, Vec<(Type, Span)>) {
         self.written = Some(Vec::new());
-        let resolved = self.resolve(ty);
+        let resolved = self.resolve(ty).ok();
         (resolved, self.written.take().unwrap_or_default())
     }
 
-    /// `None`, reported at the name without its `?`, for an unknown type, and for type
-    /// arguments that do not fit. The aliases in `ty` are replaced, within the limits of an alias:
-    /// the depth of the type, and the size of the work that the outermost written type causes.
-    fn resolve(&mut self, ty: &ast::TypeExpr) -> Option<Type> {
+    /// `Err`, reported at the name without its `?`, for an unknown type, and for type arguments
+    /// that do not fit. The aliases in `ty` are replaced, within the limits of an alias: the depth
+    /// of the type, and the size of the work that the outermost written type causes.
+    fn resolve(&mut self, ty: &ast::TypeExpr) -> Result<Type, Reported> {
         let outermost = self.begin_written();
         let uses = self.aliases.uses;
         let resolved = self.resolve_type(ty);
@@ -3242,7 +3270,7 @@ impl Checker<'_> {
     }
 
     /// `resolve` without the limits of aliases.
-    fn resolve_type(&mut self, ty: &ast::TypeExpr) -> Option<Type> {
+    fn resolve_type(&mut self, ty: &ast::TypeExpr) -> Result<Type, Reported> {
         let named = match &ty.kind {
             ast::TypeKind::Array(element) => Type::array(self.resolve(element)?),
             ast::TypeKind::Applied(applied) => {
@@ -3251,10 +3279,9 @@ impl Checker<'_> {
             ast::TypeKind::Name(name) => self.named_type(ty, *name, &[], ty.span)?,
             ast::TypeKind::SelfType => match self.body.types.self_type {
                 SelfType::Known(declared) => declared,
-                SelfType::Failed => return None,
+                SelfType::Failed => return Err(self.proof(ty.bare)), // proof: declaration
                 SelfType::Absent => {
-                    self.error(DiagnosticKind::SelfOutside { at: ty.bare });
-                    return None;
+                    return Err(self.error(DiagnosticKind::SelfOutside { at: ty.bare }));
                 }
             },
             ast::TypeKind::Member { base, name } => self.member_type(ty, base, name)?,
@@ -3276,7 +3303,7 @@ impl Checker<'_> {
             // Without the `?`: the type that grows is the instance, not the optional of it.
             written.push((named, Span::new(ty.span.start(), applied.angles.end())));
         }
-        Some((0..ty.optional).fold(named, |ty, _| optional_of(ty)))
+        Ok((0..ty.optional).fold(named, |ty, _| optional_of(ty)))
     }
 
     /// The type `name`, written in `ty` with the type arguments `args` in `angles`.
@@ -3286,7 +3313,7 @@ impl Checker<'_> {
         name: Symbol,
         args: &[ast::TypeExpr],
         angles: Span,
-    ) -> Option<Type> {
+    ) -> Result<Type, Reported> {
         // Built only for `type_args`, which reads it when `args` do not fit: most names have
         // none, and their declarations take none.
         let ident = || ast::Ident {
@@ -3296,9 +3323,9 @@ impl Checker<'_> {
         // A type parameter or a built-in type is not generic.
         let plain = |c: &mut Self, ty| {
             if args.is_empty() {
-                return Some(ty);
+                return Ok(ty);
             }
-            c.type_args(&ident(), &[], args, angles).ok().map(|_| ty)
+            c.type_args(&ident(), &[], args, angles).map(|_| ty)
         };
         let answer = self.meaning(name, names::Site::new(Position::Type, false));
         self.deprecated_item(ident().span, answer);
@@ -3316,18 +3343,17 @@ impl Checker<'_> {
             }
             Resolved::AssocType => match self.assoc_named(name, ident().span) {
                 Named::Type(ty) => plain(self, ty),
-                Named::Failed | Named::Unknown => None,
+                Named::Failed | Named::Unknown => Err(self.proof(ident().span)), // proof: declaration
             },
             // A broken name poisons every use, a built-in type's too. Its own error is reported,
             // and so are the errors of the arguments that the use writes.
-            Resolved::Poisoned(..) => {
+            Resolved::Poisoned(_, reported) => {
                 self.resolve_args(args);
-                None
+                Err(self.poison_token(reported, ident().span))
             }
             Resolved::Item(ItemId::Alias(id)) => self.alias(id, ty, name, args, angles),
             Resolved::Item(ItemId::Interface(id)) => {
-                self.interface_as_type(id, name.to_string(), ty, ident().span);
-                None
+                Err(self.interface_as_type(id, name.to_string(), ty, ident().span))
             }
             Resolved::BuiltinType(named) => plain(self, named),
             Resolved::Item(ItemId::Struct(id)) => {
@@ -3337,11 +3363,11 @@ impl Checker<'_> {
                     TypeArgs::NONE
                 } else {
                     let declared = self.structs[id.0].type_params.clone();
-                    self.type_args(&ident(), &declared, args, angles).ok()?
+                    self.type_args(&ident(), &declared, args, angles)?
                 };
                 let ty = Type::intern(TypeKind::Struct(id, list));
-                self.bounded(self.structs[id.0].bounded, ty, args)
-                    .then_some(ty)
+                self.bounded(self.structs[id.0].bounded, ty, args)?;
+                Ok(ty)
             }
             Resolved::Item(ItemId::Enum(id)) => {
                 self.reaches_prelude(id.0 >= self.prelude.enums, ident().span);
@@ -3350,16 +3376,16 @@ impl Checker<'_> {
                     TypeArgs::NONE
                 } else {
                     let declared = self.enums[id.0].type_params.clone();
-                    self.type_args(&ident(), &declared, args, angles).ok()?
+                    self.type_args(&ident(), &declared, args, angles)?
                 };
                 let ty = Type::intern(TypeKind::Enum(id, list));
-                self.bounded(self.enums[id.0].bounded, ty, args)
-                    .then_some(ty)
+                self.bounded(self.enums[id.0].bounded, ty, args)?;
+                Ok(ty)
             }
             // `Option<T>` is `T?`: the prelude's declaration of it makes no enum.
             Resolved::OptionType => {
-                let args = (self.type_args(&ident(), &[Symbol::intern("T")], args, angles)).ok()?;
-                Some(optional_of(args.get()[0]))
+                let args = self.type_args(&ident(), &[Symbol::intern("T")], args, angles)?;
+                Ok(optional_of(args.get()[0]))
             }
             _ => {
                 let types =
@@ -3372,14 +3398,13 @@ impl Checker<'_> {
                 let candidates = (types.into_iter().chain(classes).chain(enums))
                     .chain(interfaces)
                     .chain(aliases);
-                self.error(DiagnosticKind::UnknownType {
+                Err(self.error(DiagnosticKind::UnknownType {
                     name: name.to_string(),
                     at: ident().span,
                     form: UnknownForm::Name {
                         suggestion: suggestion(name.as_str(), candidates),
                     },
-                });
-                None
+                }))
             }
         }
     }
@@ -3390,25 +3415,28 @@ impl Checker<'_> {
         self.holds_table.has_no_copy_structs || self.body.types.bounds.iter().any(|b| b.no_copy)
     }
 
-    /// Whether the applied type `ty` meets the bounds of its struct or enum, including
+    /// Checks that the applied type `ty` meets the bounds of its struct or enum, including
     /// implicit copy requirements on plain type parameters. `written` are its arguments as written.
-    fn bounded(&mut self, bounded: bool, ty: Type, written: &[ast::TypeExpr]) -> bool {
+    fn bounded(
+        &mut self,
+        bounded: bool,
+        ty: Type,
+        written: &[ast::TypeExpr],
+    ) -> Result<(), Reported> {
         if written.is_empty() {
-            return true;
+            return Ok(());
         }
         if !bounded && !self.holds_table.has_no_copy_structs && !self.has_no_copy_bounds {
-            return true;
+            return Ok(());
         }
         // In an alias body, a type that names a parameter waits for each use of the alias.
         if self.body.types.alias.is_some() && ty.has_param() {
-            return self
-                .make_check(UseCheck::Applied(ty), Span::new(0, 0))
-                .is_ok();
+            return self.make_check(UseCheck::Applied(ty), Span::new(0, 0));
         }
         if !bounded && !self.may_have_move_only() {
-            return true;
+            return Ok(());
         }
-        (self.check_applied(ty, written.iter().map(|arg| arg.span).collect())).is_ok()
+        self.check_applied(ty, written.iter().map(|arg| arg.span).collect())
     }
 
     /// `function`, except that a method of a block that failed has a failed `self` and is not

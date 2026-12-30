@@ -14,16 +14,17 @@ mod join_report;
 
 use super::any::Conversion;
 use super::infer::{
-    HeldReady, Table, can_fill_clash, has_multiple_hole_places, intern_nominal, leaf_fits,
-    leaf_part, nominal, open_infer_mask, strip_optionals,
+    HeldReady, Table, can_fill_clash, has_multiple_hole_places, leaf_fits, leaf_part,
+    open_infer_mask, strip_optionals,
 };
+use super::parts::{each_loop_break_block_mut, each_loop_break_expr_mut, part_at};
 use super::reports::{Held, Reported};
 use super::{Checked, Checker, Expectation, Poisoned, WaitKey, as_optional, is_failed_some};
-use crate::conformance::ensure_stack;
+use crate::conformance::{NormalizeMemo, ensure_stack};
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, ExprKind, Type, TypeArgs, TypeKind};
-use crate::types::{HOLE_INDEX, MARK_INDEX};
+use crate::types::{HOLE_INDEX, MARK_INDEX, intern_nominal, nominal, nominal_of};
 
 #[cfg(test)]
 thread_local! {
@@ -39,9 +40,6 @@ thread_local! {
     pub(super) static LEAF_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many distinct types `fill` has filled, on this thread.
     pub(super) static FILLED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// How many times `part_in` has compared a part of a place with a part of a type, on this
-    /// thread.
-    pub(super) static PART_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many value positions `converts_at` has visited, on this thread.
     pub(super) static CONVERTS_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many times `required_join` has walked the result of a call, on this thread.
@@ -617,10 +615,9 @@ impl Checker<'_> {
                     JoinForm::If | JoinForm::Match | JoinForm::Loop | JoinForm::Coalesce
                 ) && site.heading.whole == p)
         });
-        let id = super::infer::ObligationId(self.table_state.obligations.len());
-        self.table_state
-            .obligations
-            .push(super::generic::DeferredCheck::Join(DeferredJoin {
+        self.queue_obligation(
+            watch,
+            super::generic::DeferredCheck::Join(DeferredJoin {
                 site: *site,
                 binding,
                 dropped: self.body.hints.flags.dropped_join,
@@ -629,10 +626,8 @@ impl Checker<'_> {
                 tys,
                 pending,
                 members: Some(held_members),
-            }));
-        let snapshot = self.table.snapshot();
-        self.table.obligation(watch, id);
-        self.keep_snapshot(snapshot);
+            }),
+        );
         Some(JoinOutcome {
             result: Ok(result_ty),
             waiting: None,
@@ -703,7 +698,7 @@ impl Checker<'_> {
         &self,
         ty: Type,
         resolve_memo: &mut FxHashMap<Type, Type>,
-        norm_memo: &mut FxHashMap<Type, Type>,
+        norm_memo: &mut NormalizeMemo,
     ) -> Type {
         if !ty.holds_infer() && !ty.has_assoc() {
             return ty;
@@ -761,7 +756,7 @@ impl Checker<'_> {
                 | None => return,
             };
         let mut resolve_memo: FxHashMap<Type, Type> = FxHashMap::default();
-        let mut norm_memo: FxHashMap<Type, Type> = FxHashMap::default();
+        let mut norm_memo: NormalizeMemo = NormalizeMemo::default();
         let resolved_res =
             self.resolve_and_normalize_deferred_type(result_ty, &mut resolve_memo, &mut norm_memo);
         let res_reported = self.table.reported_open(resolved_res);
@@ -799,9 +794,7 @@ impl Checker<'_> {
                 stored.tys = new_tys;
                 stored.pending = pending;
             }
-            let snapshot = self.table.snapshot();
-            self.table.obligation(watch, id);
-            self.keep_snapshot(snapshot);
+            self.watch_obligation(watch, id);
             return;
         }
         if self.table.slice_reported_open(&member_watch_tys) {
@@ -865,9 +858,7 @@ impl Checker<'_> {
                 stored.pending = pending;
                 stored.members = Some(members);
             }
-            let snapshot = self.table.snapshot();
-            self.table.obligation(watch, id);
-            self.keep_snapshot(snapshot);
+            self.watch_obligation(watch, id);
             return;
         }
         if self.table.slice_reported_open(&leaf_tys) {
@@ -1789,8 +1780,11 @@ impl Checker<'_> {
         non_assoc_ready: &mut VecDeque<HeldIdx>,
         kahn: &mut FinalKahn,
     ) {
-        self.drain_final_unions(kahn);
-        for ob_idx in self.table.take_final_added() {
+        let events = self.table.take_final_events();
+        for (small, big) in events.unions {
+            kahn.merge_union(small, big, &self.table);
+        }
+        for ob_idx in events.added {
             let Some((id, watch, done)) = self.table.obligation_info(ob_idx) else {
                 continue;
             };
@@ -1808,7 +1802,7 @@ impl Checker<'_> {
                 self.sync_final_check(id, watch, true, kahn);
             }
         }
-        for ob_idx in self.table.take_final_done() {
+        for ob_idx in events.done {
             let Some((id, _, _)) = self.table.obligation_info(ob_idx) else {
                 continue;
             };
@@ -1816,7 +1810,7 @@ impl Checker<'_> {
                 kahn.retire(FallbackId::Check(id), &self.table);
             }
         }
-        for node in self.table.take_final_bound() {
+        for node in events.bound {
             let Some(indices) = held_watch.remove(&node) else {
                 continue;
             };
@@ -1866,7 +1860,7 @@ impl Checker<'_> {
                 }
             }
         }
-        for ob_idx in self.table.take_int_woken() {
+        for ob_idx in events.int_woken {
             let Some((id, watch, _)) = self.table.obligation_info(ob_idx) else {
                 continue;
             };
@@ -4311,188 +4305,6 @@ fn block_positions(block: &mut tir::Block, span: Span, f: &mut impl FnMut(&mut t
     }
 }
 
-/// Calls `f` on each `break` value in `body` that exits the enclosing loop, without recording
-/// `VALUE_STEPS` or synthesizing `unit` nodes for bare `break`s.
-pub(super) fn loop_break_values(
-    body: &mut tir::Block,
-    crossed: bool,
-    f: &mut impl FnMut(&mut tir::Expr),
-) {
-    each_loop_break_block_mut(
-        body,
-        0,
-        crossed,
-        &mut |_, _, _| {},
-        &mut |e, depth| {
-            if let ExprKind::Break {
-                depth: target,
-                value: Some(val),
-            } = &mut e.kind
-                && *target == depth
-            {
-                f(val);
-            }
-        },
-        &mut || {},
-    );
-}
-
-/// Walks `block` tracking loop depth across both `ExprKind::Loop` and `Stmt::ForArray`.
-/// Enters nested loops only when `crossed` is true.
-pub(super) fn each_loop_break_block_mut(
-    block: &mut tir::Block,
-    depth: usize,
-    crossed: bool,
-    on_before: &mut impl FnMut(&mut tir::Expr, usize, bool),
-    on_after: &mut impl FnMut(&mut tir::Expr, usize),
-    on_for_array: &mut impl FnMut(),
-) {
-    for stmt in &mut block.stmts {
-        match stmt {
-            tir::Stmt::Let { init: e, .. } | tir::Stmt::Expr(e) => {
-                each_loop_break_expr_mut(e, depth, crossed, on_before, on_after, on_for_array);
-            }
-            tir::Stmt::Assign { place, value, .. }
-            | tir::Stmt::Append { place, value, .. }
-            | tir::Stmt::Push { place, value, .. }
-            | tir::Stmt::Compound { place, value, .. } => {
-                place.each_expr_mut(&mut |e| {
-                    each_loop_break_expr_mut(e, depth, crossed, on_before, on_after, on_for_array);
-                });
-                each_loop_break_expr_mut(value, depth, crossed, on_before, on_after, on_for_array);
-            }
-            tir::Stmt::LetElse {
-                scrutinee,
-                else_block,
-                ..
-            } => {
-                each_loop_break_expr_mut(
-                    scrutinee,
-                    depth,
-                    crossed,
-                    on_before,
-                    on_after,
-                    on_for_array,
-                );
-                each_loop_break_block_mut(
-                    else_block,
-                    depth,
-                    crossed,
-                    on_before,
-                    on_after,
-                    on_for_array,
-                );
-            }
-            tir::Stmt::ForArray { iterable, body, .. } => {
-                each_loop_break_expr_mut(
-                    iterable,
-                    depth,
-                    crossed,
-                    on_before,
-                    on_after,
-                    on_for_array,
-                );
-                if crossed {
-                    on_for_array();
-                    each_loop_break_block_mut(
-                        body,
-                        depth + 1,
-                        crossed,
-                        on_before,
-                        on_after,
-                        on_for_array,
-                    );
-                }
-            }
-        }
-    }
-    if let Some(value) = &mut block.value {
-        each_loop_break_expr_mut(value, depth, crossed, on_before, on_after, on_for_array);
-    }
-}
-
-pub(super) fn each_loop_break_expr_mut(
-    e: &mut tir::Expr,
-    depth: usize,
-    crossed: bool,
-    on_before: &mut impl FnMut(&mut tir::Expr, usize, bool),
-    on_after: &mut impl FnMut(&mut tir::Expr, usize),
-    on_for_array: &mut impl FnMut(),
-) {
-    let nested = matches!(e.kind, ExprKind::Loop { .. });
-    if nested && !crossed {
-        return;
-    }
-    on_before(e, depth, nested);
-    let inner = depth + usize::from(nested);
-    ensure_stack(|| {
-        if let ExprKind::Block(block) | ExprKind::Loop { body: block, .. } = &mut e.kind {
-            each_loop_break_block_mut(block, inner, crossed, on_before, on_after, on_for_array);
-        } else if let ExprKind::If {
-            cond,
-            then_block,
-            else_block,
-            ..
-        } = &mut e.kind
-        {
-            each_loop_break_expr_mut(cond, inner, crossed, on_before, on_after, on_for_array);
-            each_loop_break_block_mut(
-                then_block,
-                inner,
-                crossed,
-                on_before,
-                on_after,
-                on_for_array,
-            );
-            if let Some(eb) = else_block {
-                each_loop_break_block_mut(eb, inner, crossed, on_before, on_after, on_for_array);
-            }
-        } else if let ExprKind::IfSome {
-            scrutinee,
-            then_block,
-            else_block,
-            ..
-        } = &mut e.kind
-        {
-            each_loop_break_expr_mut(scrutinee, inner, crossed, on_before, on_after, on_for_array);
-            each_loop_break_block_mut(
-                then_block,
-                inner,
-                crossed,
-                on_before,
-                on_after,
-                on_for_array,
-            );
-            if let Some(eb) = else_block {
-                each_loop_break_block_mut(eb, inner, crossed, on_before, on_after, on_for_array);
-            }
-        } else if let ExprKind::Match {
-            scrutinee, arms, ..
-        } = &mut e.kind
-        {
-            each_loop_break_expr_mut(scrutinee, inner, crossed, on_before, on_after, on_for_array);
-            for arm in arms {
-                if let Some(g) = &mut arm.guard {
-                    each_loop_break_expr_mut(g, inner, crossed, on_before, on_after, on_for_array);
-                }
-                each_loop_break_block_mut(
-                    &mut arm.body,
-                    inner,
-                    crossed,
-                    on_before,
-                    on_after,
-                    on_for_array,
-                );
-            }
-        } else {
-            e.each_child_mut(&mut |child| {
-                each_loop_break_expr_mut(child, inner, crossed, on_before, on_after, on_for_array);
-            });
-        }
-    });
-    on_after(e, depth);
-}
-
 fn applied_type(mut ty: Type, steps: &[Conversion]) -> Type {
     for &step in steps {
         ty = match step {
@@ -4539,9 +4351,10 @@ fn fill_in(place: Type, hole: Symbol, with: Type, memo: &mut FxHashMap<Type, Typ
             TypeKind::Param(name, MARK_INDEX) if name == hole => with,
             TypeKind::Array(inner) => Type::array(fill_in(inner, hole, with, memo)),
             TypeKind::Optional(inner) => Type::optional(fill_in(inner, hole, with, memo)),
-            TypeKind::Struct(id, list) => Type::intern(TypeKind::Struct(id, args(list, memo))),
-            TypeKind::Enum(id, list) => Type::intern(TypeKind::Enum(id, args(list, memo))),
-            TypeKind::Any(id, list) => Type::intern(TypeKind::Any(id, args(list, memo))),
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+                let (head, list) = nominal_of(place);
+                intern_nominal(head, args(list, memo))
+            }
             TypeKind::Assoc(base, interface, list, k) => {
                 let base = fill_in(base, hole, with, memo);
                 Type::intern(TypeKind::Assoc(base, interface, args(list, memo), k))
@@ -4556,128 +4369,6 @@ fn fill_in(place: Type, hole: Symbol, with: Type, memo: &mut FxHashMap<Type, Typ
     });
     memo.insert(place, done);
     done
-}
-
-/// The part of `ty` at `hole` in `place` without peeling an optional layer from `place`.
-pub(super) fn exact_part_at(place: Type, hole: Symbol, ty: Type) -> Option<Type> {
-    let mut misses = FxHashSet::default();
-    part_in(place, hole, ty, &mut misses)
-}
-
-/// Counts leading optional layers around `ty`, stepping through bound inference variables.
-fn optional_prefix(table: &Table, mut ty: Type) -> (u32, Type) {
-    let mut wraps = 0;
-    loop {
-        let base = ty.without_optionals();
-        wraps += ty.depth() - base.depth();
-        let next = table.shallow(base);
-        if next == base {
-            return (wraps, base);
-        }
-        ty = next;
-    }
-}
-
-/// Whether `ty` has an open `Any` payload inside fewer optional layers than `place`.
-fn optional_meets_open_any(table: &Table, place: Type, ty: Type) -> bool {
-    let (ty_wraps, ty_base) = optional_prefix(table, ty);
-    if !table.is_open_any(ty_base) {
-        return false;
-    }
-    let (place_wraps, _) = optional_prefix(table, place);
-    ty_wraps < place_wraps
-}
-
-/// The part of `ty`, an argument's type, at `hole` in its parameter's type `place`. The hole is
-/// the join's mark, as in `fill`. An argument with one fewer `?` than `place` wraps once at its
-/// top. An open `Any` payload at a deeper optional place skips that peel.
-pub(super) fn part_at(table: &Table, place: Type, hole: Symbol, ty: Type) -> Option<Type> {
-    let mut misses = FxHashSet::default();
-    if let Some(found) = part_in(place, hole, ty, &mut misses) {
-        return Some(found);
-    }
-    if let TypeKind::Optional(inner) = place.kind()
-        && !optional_meets_open_any(table, place, ty)
-    {
-        return part_in(inner, hole, ty, &mut misses);
-    }
-    None
-}
-
-/// `part_at` below the top. `misses` holds each pair of a place and a type that gave `None`. So a
-/// type with shared parts is walked once for each distinct pair, not for each path.
-fn part_in(
-    place: Type,
-    hole: Symbol,
-    ty: Type,
-    misses: &mut FxHashSet<(Type, Type)>,
-) -> Option<Type> {
-    #[cfg(test)]
-    PART_STEPS.set(PART_STEPS.get() + 1);
-    if !place.has_param() || misses.contains(&(place, ty)) {
-        return None;
-    }
-    let found = ensure_stack(|| {
-        let lists = match (place.kind(), ty.kind()) {
-            (TypeKind::Param(name, MARK_INDEX), _) if name == hole => return Some(ty),
-            (TypeKind::Array(ours), TypeKind::Array(theirs)) => {
-                return part_in(ours, hole, theirs, misses);
-            }
-            (TypeKind::Optional(_), TypeKind::Optional(_)) => {
-                let p_base = place.without_optionals();
-                let t_base = ty.without_optionals();
-                let p_wraps = place.depth() - p_base.depth();
-                let t_wraps = ty.depth() - t_base.depth();
-                if p_wraps == t_wraps {
-                    return part_in(p_base, hole, t_base, misses);
-                }
-                if p_wraps < t_wraps
-                    && matches!(p_base.kind(), TypeKind::Param(name, MARK_INDEX) if name == hole)
-                {
-                    if p_wraps <= t_wraps - p_wraps {
-                        let mut out = ty;
-                        for _ in 0..p_wraps {
-                            #[cfg(test)]
-                            PART_STEPS.set(PART_STEPS.get() + 1);
-                            let TypeKind::Optional(inner) = out.kind() else {
-                                unreachable!(
-                                    "`p_wraps < t_wraps` should leave a leading `Optional` in `ty`"
-                                );
-                            };
-                            out = inner;
-                        }
-                        return Some(out);
-                    }
-                    let mut out = t_base;
-                    for _ in 0..(t_wraps - p_wraps) {
-                        #[cfg(test)]
-                        PART_STEPS.set(PART_STEPS.get() + 1);
-                        out = Type::optional(out);
-                    }
-                    return Some(out);
-                }
-                return None;
-            }
-            (TypeKind::Struct(a, ours), TypeKind::Struct(b, theirs)) if a == b => (ours, theirs),
-            (TypeKind::Enum(a, ours), TypeKind::Enum(b, theirs)) if a == b => (ours, theirs),
-            (TypeKind::Any(a, ours), TypeKind::Any(b, theirs)) if a == b => (ours, theirs),
-            (TypeKind::Function(op, or, om), TypeKind::Function(tp, tr, tm))
-                if om == tm && op.get().len() == tp.get().len() =>
-            {
-                if let Some(found) = part_in(or, hole, tr, misses) {
-                    return Some(found);
-                }
-                (op, tp)
-            }
-            _ => return None,
-        };
-        (lists.0.get().iter().zip(lists.1.get()))
-            .find_map(|(&ours, &theirs)| part_in(ours, hole, theirs, misses))
-    });
-    if found.is_none() {
-        misses.insert((place, ty));
-    }
-    found
 }
 
 /// How `open_wrap_if_needed` routes remaining open waits from an opened `Wrap` call.
@@ -4778,6 +4469,7 @@ mod tests {
     use super::*;
     use crate::check::expectation::Origin;
     use crate::check::infer::{Kind, LiteralCheck, ObligationId};
+    use crate::check::parts::{exact_part_at, optional_meets_open_any};
     use crate::check::tests::joins::with_params;
     use crate::diagnostic::Code;
     use crate::mir::tests::assert_near_linear;

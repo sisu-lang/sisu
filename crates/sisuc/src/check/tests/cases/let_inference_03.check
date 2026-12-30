@@ -1,0 +1,1813 @@
+=== case unsettled_literal_origin_controls_should_keep_existing_behavior [5: plain None, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let found = None
+}
+
+=== expect errors ===
+E0050 2:17
+=== case unsettled_literal_origin_controls_should_keep_existing_behavior [6: plain empty array, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = []
+}
+
+=== expect errors ===
+E0050 2:13
+=== case unsettled_literal_origin_controls_should_keep_existing_behavior [7: plain array of None, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let _ = [None]
+}
+
+=== expect errors ===
+E0050 2:14
+=== case unsettled_literal_origin_controls_should_keep_existing_behavior [8] ===
+=== source ===
+fn main() {
+    let a = []
+    if let x = a[0] {
+        let y: i64 = x
+        print(y)
+    }
+}
+
+=== expect local-type main a ===
+[i64?]
+=== case unsettled_literal_origin_controls_should_keep_existing_behavior [9] ===
+=== source ===
+fn main() {
+    let mut a = []
+    if let x = a[0] {
+        let _ = x
+        print(1)
+    }
+    a.push(Some(1))
+}
+
+=== expect local-type main a ===
+[i64?]
+=== case open_pattern_should_report_mismatch_or_open_use_when_incompatible [0: if let literal on open any local] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = []
+    if let 1 = a[0] {
+        print(1)
+    }
+}
+
+=== expect errors ===
+E0051 3:16
+=== case open_pattern_should_report_mismatch_or_open_use_when_incompatible [1: open int local matched against string literal] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = 1
+    match x {
+        "a" => print(1)
+        _ => print(2)
+    }
+}
+
+=== expect errors ===
+E0032 4:9
+=== case open_pattern_should_report_mismatch_or_open_use_when_incompatible [2: open int local matched against char range] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = 1
+    match x {
+        'a'..'z' => print(1)
+        _ => print(2)
+    }
+}
+
+=== expect errors ===
+E0032 4:9
+=== case open_pattern_should_report_mismatch_or_open_use_when_incompatible [3: open int local matched against None] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = 1
+    match x {
+        None => print(1)
+        _ => print(2)
+    }
+}
+
+=== expect errors ===
+E0032 4:9
+=== case open_pattern_should_report_mismatch_or_open_use_when_incompatible [4: open any local matched against unqualified non-Some variant] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = []
+    match a[0] {
+        Foo(x) => print(1)
+        _ => print(2)
+    }
+}
+
+=== expect errors ===
+E0050 4:9
+=== case open_pattern_should_report_mismatch_or_open_use_when_incompatible [5: open any local matched against wildcard only] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = []
+    match a[0] {
+        _ => print(1)
+    }
+}
+
+=== expect errors ===
+E0050 3:11
+=== case open_pattern_should_report_mismatch_or_open_use_when_incompatible [6: settled i64 open local matched against bool literal] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = []
+    let n: i64 = a[0]
+    print(n)
+    match a[0] {
+        true => print(1)
+        _ => print(2)
+    }
+}
+
+=== expect errors ===
+E0032 6:9
+=== case open_pattern_should_report_mismatch_or_open_use_when_incompatible [7: settled i64 open local matched against string literal] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = []
+    let n: i64 = a[0]
+    print(n)
+    match a[0] {
+        "hi" => print(1)
+        _ => print(2)
+    }
+}
+
+=== expect errors ===
+E0032 6:9
+=== case open_pattern_should_report_mismatch_or_open_use_when_incompatible [8: settled i64 open local matched against char range] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = []
+    let n: i64 = a[0]
+    print(n)
+    match a[0] {
+        'a'..'z' => print(1)
+        _ => print(2)
+    }
+}
+
+=== expect errors ===
+E0032 6:9
+=== case open_pattern_should_report_mismatch_or_open_use_when_incompatible [9: settled char open local matched against int range] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = []
+    let c: char = a[0]
+    print(c)
+    match a[0] {
+        1..5 => print(1)
+        _ => print(2)
+    }
+}
+
+=== expect errors ===
+E0032 6:9
+=== case open_pattern_should_report_mismatch_or_open_use_when_incompatible [10: occurs-conflicted open local matched against optional patter] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let mut a = []
+    a.push(a)
+    match a[0] {
+        None => print(1)
+        Some(_) => print(2)
+    }
+}
+
+=== expect errors ===
+E0050 2:17
+E0032 3:12
+=== case open_pattern_should_report_mismatch_or_open_use_when_incompatible [11: open local matched against generic enum variant with wrong a] ===
+mode: checked_with_prelude
+=== source ===
+enum Pair<T> {
+    Two(T, T)
+}
+fn main() {
+    let mut a = []
+    match a[0] {
+        Pair.Two(x) => print(x)
+        _ => print(0)
+    }
+    a.push(Pair.Two(1, 2))
+}
+
+=== expect errors ===
+E0128 7:9
+=== case open_pattern_should_report_mismatch_or_open_use_when_incompatible [12: open local matched against or-pattern with disagreeing bindi] ===
+mode: checked_with_prelude
+=== source ===
+enum E<T> {
+    A(T)
+    B(string)
+}
+fn main() {
+    let mut a = []
+    match a[0] {
+        E.A(x) | E.B(x) => print(x)
+    }
+    a.push(E.A(1))
+}
+
+=== expect errors ===
+E0032 10:16
+=== case deferred_operator_should_report_when_open_local_settles_to_invalid_type [0: unary negation settled to char] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let mut a = []
+    let _b = -a[0]
+    a.push('a')
+}
+
+=== expect errors ===
+E0032 3:15
+=== case deferred_operator_should_report_when_open_local_settles_to_invalid_type [1: unary negation settled to optional i64] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let mut a = []
+    let _b = -a[0]
+    a.push(Some(1))
+}
+
+=== expect errors ===
+E0032 3:15
+=== case deferred_operator_should_report_when_open_local_settles_to_invalid_type [2: unary negation settled to string] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let mut a = []
+    let _b = -a[0]
+    a.push("hi")
+}
+
+=== expect errors ===
+E0032 3:15
+=== case deferred_operator_should_report_when_open_local_settles_to_invalid_type [3: unary negation left unsettled] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = []
+    let _b = -a[0]
+}
+
+=== expect errors ===
+E0050 2:13
+=== case deferred_operator_should_report_when_open_local_settles_to_invalid_type [4: unary negation on occurs-conflicted open local] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let mut a = []
+    a.push(a)
+    let _b = -a[0]
+}
+
+=== expect errors ===
+E0032 3:12
+=== case deferred_operator_should_report_when_open_local_settles_to_invalid_type [5: addition settled to optional i64] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let mut a = []
+    let _b = a[0] + a[1]
+    a.push(Some(1))
+}
+
+=== expect errors ===
+E0032 3:14
+=== case deferred_operator_should_report_when_open_local_settles_to_invalid_type [6: subtraction left unsettled] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = []
+    let _b = a[0] - a[1]
+}
+
+=== expect errors ===
+E0050 2:13
+=== case deferred_operator_should_report_when_open_local_settles_to_invalid_type [7: compound assignment with char right operand] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let mut x = 1
+    x += 'a'
+    print(x)
+}
+
+=== expect errors ===
+E0094 3:7
+=== case open_use_should_report_for_identity_equality_for_loop_convert_and_method [0: equality between open None local and None] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = None
+    print(x == None)
+}
+
+=== expect errors ===
+E0050 3:11
+=== case open_use_should_report_for_identity_equality_for_loop_convert_and_method [1: ordering on open any local rewritten after later push] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let mut a = []
+    print(a[0] < a[1])
+    a.push("hi")
+}
+
+=== expect errors ===
+E0050 3:11
+=== case open_use_should_report_for_identity_equality_for_loop_convert_and_method [2: for loop over open None local] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = None
+    for v in x {
+        print(1)
+    }
+}
+
+=== expect errors ===
+E0062 3:14
+=== case open_use_should_report_for_identity_equality_for_loop_convert_and_method [3: conversion of open any local] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = []
+    let _y = i64(a[0])
+}
+
+=== expect errors ===
+E0050 3:18
+=== case open_use_should_report_for_identity_equality_for_loop_convert_and_method [4: conversion of open int local to i64] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = 1
+    let _y = i64(x)
+}
+
+=== expect errors ===
+E0054 3:18
+=== case open_use_should_report_for_identity_equality_for_loop_convert_and_method [5: method call on open any local] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = []
+    a[0].foo()
+}
+
+=== expect errors ===
+E0050 3:5
+=== case open_use_should_report_for_identity_equality_for_loop_convert_and_method [6: deferred format spec on unsettled open local] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = []
+    let _s = "{a[0]:5}"
+}
+
+=== expect errors ===
+E0050 2:13
+=== case open_use_should_report_for_identity_equality_for_loop_convert_and_method [7: deferred extension bound fails when open bound argument sett] ===
+mode: checked_with_prelude
+=== source ===
+interface Match<U> {
+    fn ok(self, u: U) -> bool
+}
+struct Tag {
+    v: i64
+}
+extend Tag: Match<i64> {
+    fn ok(self, u: i64) -> bool { self.v == u }
+}
+struct Pair<T, U> {
+    first: T
+    second: U
+}
+extend<T: Match<U>, U> Pair<T, U> {
+    fn check(self) -> bool { self.first.ok(self.second) }
+}
+fn main() {
+    let mut a = []
+    let p = Pair(first: Tag(v: 1), second: a[0])
+    print(p.check())
+    a.push("bad")
+}
+
+=== expect errors ===
+E0154 20:11
+=== case open_use_conflict_should_report_across_joins_literals_classes_and_interfaces [0: join conflicts with Some, multi-element array, fill, and opt] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let mut a = []
+    a.push(1)
+    let _w = [Some(a[0]), Some("hi")]
+    let _arr = [[a[0], a[0]], ["hi", "lo"]]
+    let _fill = [[a[0]; 2], ["hi"; 2]]
+    let _opt_sib = [a[0], Some("hi")]
+    let _opt_sib2 = [Some(a[0]), "hi"]
+}
+
+=== expect errors ===
+E0032 4:14
+E0032 5:16
+E0032 6:17
+E0032 7:20
+E0032 8:21
+=== case open_use_conflict_should_report_across_joins_literals_classes_and_interfaces [1: hex and negated integer literals conflicting with f64] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let h = 0x10
+    let _f1: f64 = h
+    let n = -5
+    let _f2: f64 = n
+}
+
+=== expect errors ===
+E0032 3:20
+E0032 5:20
+=== case open_use_conflict_should_report_across_joins_literals_classes_and_interfaces [2: occurs check through generic class] ===
+mode: checked_with_prelude
+=== source ===
+struct Node<T> {
+    next: T
+}
+fn main() {
+    let mut a = []
+    let n = Node(next: a[0])
+    a.push(n)
+}
+
+=== expect errors ===
+E0032 7:12
+=== case open_use_conflict_should_report_across_joins_literals_classes_and_interfaces [3: use conflict through generic class and any interface] ===
+mode: checked_with_prelude
+=== source ===
+interface Holder<T> {
+    fn get(self) -> T
+}
+struct Box<T>: Holder<T> {
+    val: T
+    fn get(self) -> T { self.val }
+}
+fn box_any<T>(x: Box<T>) -> any Holder<T> { x }
+fn main() {
+    let a = []
+    let b = Box(val: a[0])
+    let _c1: Box<i64> = b
+    let _c2: Box<string> = b
+    let d = []
+    let h = box_any(Box(val: d[0]))
+    let _h1: any Holder<i64> = h
+    let _h2: any Holder<string> = h
+}
+
+=== expect errors ===
+E0032 13:28
+E0154 17:35
+=== case open_use_conflict_should_report_across_joins_literals_classes_and_interfaces [4: aliased open local conflicting in reverse declaration order] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = []
+    let b = a
+    let _x: [i64] = b
+    let _y: [string] = a
+}
+
+=== expect errors ===
+E0032 5:24
+=== case third_conflicting_use_should_append_or_stay_quiet_across_patterns_and_operators [0: third conflicting uses in patterns append without cascading] ===
+mode: checked_with_prelude
+=== source ===
+enum E {
+    A
+    B
+}
+type MyBox = E
+type MyOpt<T> = T?
+fn main() {
+    let mut a = []
+    a.push(1)
+    a.push("hi")
+    match a[0] {
+        None => print(1)
+        Some(_) => print(2)
+        E.A => print(3)
+        MyBox.B => print(4)
+        MyOpt.Some(_) => print(5)
+        Option.Some(_) => print(6)
+        'a' => print(7)
+        'a'..'z' => print(8)
+        _ => print(9)
+    }
+}
+
+=== expect errors ===
+E0032 10:12
+=== case third_conflicting_use_should_append_or_stay_quiet_across_patterns_and_operators [1: deferred operators stay quiet after a conflict] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let mut a = []
+    a.push(1)
+    a.push("hi")
+    let _x = -a[0]
+    let _y = a[0] + a[1]
+}
+
+=== expect errors ===
+E0032 4:12
+=== case third_conflicting_use_should_append_or_stay_quiet_across_patterns_and_operators [2: deferred operators stay quiet after an open-use report] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = []
+    a[0].foo()
+    let _x = -a[0]
+    let _y = a[0] + a[1]
+}
+
+=== expect errors ===
+E0050 3:5
+=== case third_conflicting_use_should_append_or_stay_quiet_across_patterns_and_operators [3: deferred operators reject non-negatable optional and bool] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let mut a = []
+    let _x = -a[0]
+    a.push(Some(true))
+    let mut b = []
+    let _y = b[0] + b[1]
+    b.push(true)
+}
+
+=== expect errors ===
+E0032 3:15
+E0032 6:14
+=== case third_conflicting_use_should_append_or_stay_quiet_across_patterns_and_operators [4: concrete compound addition rejects char right operand] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let mut x: i64 = 1
+    x += 'a'
+    print(x)
+}
+
+=== expect errors ===
+E0094 3:7
+=== case third_conflicting_use_should_append_or_stay_quiet_across_patterns_and_operators [5: non-literal range bounds on open local report open use and c] ===
+mode: checked_with_prelude
+=== source ===
+const LO: i64 = 1
+const HI: i64 = 5
+fn main() {
+    let a = []
+    match a[0] {
+        LO..HI => print(1)
+        _ => print(2)
+    }
+}
+
+=== expect errors ===
+E0050 5:11
+E0126 6:9
+E0126 6:13
+=== case third_conflicting_use_should_append_or_stay_quiet_across_patterns_and_operators [6: if let on open local reports subpattern count and non-option] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = []
+    if let Some(1, 2) = a[0] {
+        print(1)
+    }
+    let b = []
+    if let true = b[0] {
+        print(2)
+    }
+}
+
+=== expect errors ===
+E0050 2:13
+E0128 3:12
+E0051 7:19
+=== case third_conflicting_use_should_append_or_stay_quiet_across_patterns_and_operators [7: match on open local rejects non-enum alias qualifier] ===
+mode: checked_with_prelude
+=== source ===
+type Num = i64
+fn main() {
+    let a = []
+    match a[0] {
+        Num.A => print(1)
+        _ => print(2)
+    }
+}
+
+=== expect errors ===
+E0032 5:9
+=== case join_conflict_should_inspect_open_member_siblings_and_literal_fixes [0: join conflicts with Member-checked open siblings] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let mut a = []
+    a.push("hi")
+    let _w = [Some(a[0]), Some(1)]
+    let _arr = [[a[0]], [1, 2]]
+    let _arr_mix = [[a[0]], [1, "x"]]
+    let _fill = [[a[0]], [1; 2]]
+    let _opt = [a[0], Some(1)]
+    let _bad = [a[0], 1, missing]
+}
+
+=== expect errors ===
+E0032 4:14
+E0032 5:16
+E0032 6:20
+E0032 7:17
+E0032 8:16
+E0032 9:16
+E0033 9:26
+=== case join_conflict_should_inspect_open_member_siblings_and_literal_fixes [1: join conflicts with negated and hex integer literals beside] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = -5
+    let _a = [x, 1.5]
+    let h = 0x10
+    let _b = [h, 1.5]
+}
+
+=== expect errors ===
+E0032 3:14
+E0032 5:14
+=== case open_local_owner_and_occurs_checks_should_work_across_nominal_and_assoc_types [0: class, mixed-literal struct, and double-open struct owners r] ===
+mode: checked_with_prelude
+=== source ===
+struct Box<T> {
+    val: T
+}
+struct Pair<A, B> {
+    first: A
+    second: B
+}
+fn main() {
+    let b = Box(val: None)
+    let _b1: Box<i64?> = b
+    let _b2: Box<string?> = b
+    let p = Pair(first: 1, second: None)
+    let _p1: Pair<i64, i64?> = p
+    let _p2: Pair<i64, string?> = p
+    let q = Pair(first: [], second: [])
+    let _q1: Pair<[i64], [i64]> = q
+    let _q2: Pair<[string], [i64]> = q
+}
+
+=== expect errors ===
+E0032 11:29
+E0032 14:35
+E0032 17:38
+=== case open_local_owner_and_occurs_checks_should_work_across_nominal_and_assoc_types [1: occurs check rejects self-containment through struct and enu] ===
+mode: checked_with_prelude
+=== source ===
+struct S<T> {
+    v: T
+}
+enum E<T> {
+    Wrap(T)
+}
+fn main() {
+    let mut a = []
+    a.push(S(v: a[0]))
+    let mut b = []
+    b.push(E.Wrap(b[0]))
+}
+
+=== expect errors ===
+E0032 9:12
+E0032 11:12
+=== case open_local_owner_and_occurs_checks_should_work_across_nominal_and_assoc_types [2: two-optional clash with associated types and open seeds repo] ===
+mode: checked_with_prelude
+=== source ===
+interface Show {
+    fn show(self) -> string
+}
+interface Has<K> {
+    type Item: Show
+    fn item(self) -> Self.Item
+}
+fn f<T: Has<i64>, U: Has<i64>>(t: T, u: U) {
+    let a = [Some(t.item()), Some(u.item())]
+    let mut c = []
+    let b = [Some(t.item()), Some(u.item()), Some(c[0])]
+    print(a.len() + b.len())
+    c.push(t.item())
+}
+fn main() {}
+
+=== expect errors ===
+E0032 9:13
+E0032 11:13
+=== case generic_calls_should_handle_branch_joins_optional_lifting_and_mut_open_conflicts [0] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pair_opt<T>(a: T?, b: T) -> T? {
+    if let x = a { Some(x) } else { Some(b) }
+}
+fn main() {
+    let c = true
+    let a = id(dbg(if c { 1 } else { 2 }))
+    let b = id(Some(if c { 1 } else { 2 }))
+    let mut xs = []
+    let r = pair_opt(xs[0], 1)
+    xs.push(2)
+    print(a + (b ?? 0) + (r ?? 0))
+}
+
+=== expect local-type main a ===
+i64
+=== case generic_calls_should_handle_branch_joins_optional_lifting_and_mut_open_conflicts [1] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pair_opt<T>(a: T?, b: T) -> T? {
+    if let x = a { Some(x) } else { Some(b) }
+}
+fn main() {
+    let c = true
+    let a = id(dbg(if c { 1 } else { 2 }))
+    let b = id(Some(if c { 1 } else { 2 }))
+    let mut xs = []
+    let r = pair_opt(xs[0], 1)
+    xs.push(2)
+    print(a + (b ?? 0) + (r ?? 0))
+}
+
+=== expect local-type main b ===
+i64?
+=== case generic_calls_should_handle_branch_joins_optional_lifting_and_mut_open_conflicts [2] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn pair_opt<T>(a: T?, b: T) -> T? {
+    if let x = a { Some(x) } else { Some(b) }
+}
+fn main() {
+    let c = true
+    let a = id(dbg(if c { 1 } else { 2 }))
+    let b = id(Some(if c { 1 } else { 2 }))
+    let mut xs = []
+    let r = pair_opt(xs[0], 1)
+    xs.push(2)
+    print(a + (b ?? 0) + (r ?? 0))
+}
+
+=== expect local-type main xs ===
+[i64?]
+=== case generic_calls_should_handle_branch_joins_optional_lifting_and_mut_open_conflicts [3: generic mut parameter reports conflict when open local disag] ===
+mode: checked_with_prelude
+=== source ===
+fn swap<T>(mut a: T, b: T) {
+    a = b
+}
+fn main() {
+    let mut xs = []
+    xs.push(1)
+    swap(mut xs[0], "bad")
+}
+
+=== expect errors ===
+E0032 7:21
+=== case generic_inference_should_handle_classes_never_safe_calls_late_args_and_mut_context [0] ===
+=== source ===
+interface Has {
+    type Item
+    fn item(self) -> Self.Item
+}
+struct Num: Has {
+    type Item = i64
+    v: i64
+    fn item(self) -> i64 { self.v }
+}
+fn get_item<T: Has>(x: T) -> T.Item { x.item() }
+fn take_item<T: Has>(x: T, y: T.Item) -> T.Item { y }
+fn main() {
+    let mut a = []
+    let v = get_item(a[0])
+    let n = -v
+    let s = v + v
+    let d = dbg(v)
+    let t = take_item(a[0], 2)
+    a.push(Num(v: 3))
+    print(n + s + d + t)
+}
+
+=== expect local-type main a ===
+[Num]
+=== case generic_inference_should_handle_classes_never_safe_calls_late_args_and_mut_context [1] ===
+=== source ===
+interface Has {
+    type Item
+    fn item(self) -> Self.Item
+}
+struct Num: Has {
+    type Item = i64
+    v: i64
+    fn item(self) -> i64 { self.v }
+}
+fn get_item<T: Has>(x: T) -> T.Item { x.item() }
+fn take_item<T: Has>(x: T, y: T.Item) -> T.Item { y }
+fn main() {
+    let mut a = []
+    let v = get_item(a[0])
+    let n = -v
+    let s = v + v
+    let d = dbg(v)
+    let t = take_item(a[0], 2)
+    a.push(Num(v: 3))
+    print(n + s + d + t)
+}
+
+=== expect local-type main s ===
+i64
+=== case generic_inference_should_handle_classes_never_safe_calls_late_args_and_mut_context [2] ===
+=== source ===
+struct Box<T> {
+    val: T
+}
+struct S {
+    fn m<U>(self, x: U) -> U { x }
+}
+fn id<T>(x: T) -> T { x }
+fn pair_box<T>(a: Box<T>, b: Box<T>) -> T { a.val }
+fn take_mut<T>(mut x: T, next: T) -> T {
+    x = next
+    x
+}
+fn nested<T>(x: [[T]], y: T) -> T { y }
+fn main() {
+    let b1: Box<i64?> = id(Box(val: None))
+    let v = pair_box(Box(val: None), Box(val: 1))
+    let mut a = []
+    let ok: i64 = take_mut(mut a[0], 2)
+    a.push(1)
+    let st = S()
+    let r = id(st.m<i64>(1))
+    let n1 = nested([[1]], 2)
+    let n2 = nested([[]], 2)
+    print((b1.val ?? 0) + (v ?? 0) + ok + r + n1 + n2)
+}
+
+=== expect local-type main a ===
+[i64]
+=== case generic_inference_should_handle_classes_never_safe_calls_late_args_and_mut_context [3] ===
+=== source ===
+struct Box<T> {
+    val: T
+}
+struct S {
+    fn m<U>(self, x: U) -> U { x }
+}
+fn id<T>(x: T) -> T { x }
+fn pair_box<T>(a: Box<T>, b: Box<T>) -> T { a.val }
+fn take_mut<T>(mut x: T, next: T) -> T {
+    x = next
+    x
+}
+fn nested<T>(x: [[T]], y: T) -> T { y }
+fn main() {
+    let b1: Box<i64?> = id(Box(val: None))
+    let v = pair_box(Box(val: None), Box(val: 1))
+    let mut a = []
+    let ok: i64 = take_mut(mut a[0], 2)
+    a.push(1)
+    let st = S()
+    let r = id(st.m<i64>(1))
+    let n1 = nested([[1]], 2)
+    let n2 = nested([[]], 2)
+    print((b1.val ?? 0) + (v ?? 0) + ok + r + n1 + n2)
+}
+
+=== expect local-type main r ===
+i64
+=== case generic_inference_should_handle_classes_never_safe_calls_late_args_and_mut_context [4: generic struct parameter rejects unrelated struct] ===
+mode: checked_with_prelude
+=== source ===
+struct Box<T> {
+    val: T
+}
+struct Other<T> {
+    val: T
+}
+fn unwrap_box<T>(b: Box<T>) -> T { b.val }
+fn main() {
+    let _bad = unwrap_box(Other(val: 1))
+}
+
+=== expect errors ===
+E0032 9:27
+=== case generic_inference_should_handle_classes_never_safe_calls_late_args_and_mut_context [5: never arguments report invalid type argument] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn both<T>(a: T, b: T) -> T { a }
+fn f() -> i64 {
+    let _a = id(return 1)
+    let _b = both(return 1, return 2)
+    let _c: i64 = id(return 3)
+    let _d = [Some(return 4), Some(1)]
+    0
+}
+fn main() { print(f()) }
+
+=== expect errors ===
+E0138 4:17
+E0138 5:19
+E0043 5:29
+E0138 6:22
+E0043 7:20
+=== case generic_inference_should_handle_classes_never_safe_calls_late_args_and_mut_context [6: safe generic call in non-optional context and late argument] ===
+mode: checked_with_prelude
+=== source ===
+struct S {
+    fn id<T>(self, x: T) -> T { x }
+}
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn take<T>(x: Two<T, bool>) { print(x.b) }
+fn f(o: S?) {
+    let _x: i64 = o?.id(1)
+    let _y: i64? = o?.id(None)
+    take(Two(a: None, b: "bad"))
+}
+fn main() {}
+
+=== expect errors ===
+E0032 10:19
+E0032 12:26
+=== case generic_inference_should_handle_classes_never_safe_calls_late_args_and_mut_context [7: mut argument type mismatch against context-bound generic par] ===
+mode: checked_with_prelude
+=== source ===
+type MyNum = i64
+fn id<T>(x: T) -> T { x }
+fn take_mut<T>(mut x: T, next: T) -> T {
+    x = next
+    x
+}
+fn main() {
+    let mut s = "hi"
+    let _bad: i64 = take_mut(mut s, 1)
+    let _p = id(MyNum.foo())
+}
+
+=== expect errors ===
+E0170 9:34
+E0105 10:17
+=== case operators_and_any_conversions_should_handle_misfits_chains_and_nested_optionals [0] ===
+=== source ===
+interface I {
+    fn f(self) -> i64
+}
+struct S: I {
+    fn f(self) -> i64 { 1 }
+}
+fn to_opt(s: S) -> (any I)? { s }
+fn main() {
+    let x = to_opt(S())
+    if let Some(v) = x {
+        print(v.f())
+    }
+}
+
+=== expect local-type main x ===
+(any I)?
+=== case operators_and_any_conversions_should_handle_misfits_chains_and_nested_optionals [1: equality with unbounded param, mismatched optionals, misfit] ===
+mode: checked_with_prelude
+=== source ===
+fn mk<T>() -> [T] { [] }
+fn f<T>(x: T) {
+    let _e1 = x == missing
+    let _e2 = None == None
+    let _e3: i64? = Some(1)
+    let _e4: string? = Some("a")
+    let _e5 = _e3 == _e4
+    let _e6 = mk() == 1
+    let _e7 = 1 == mk()
+    let _e8 = true < true < true
+}
+fn g() -> bool {
+    let x = None
+    let _a = None == x
+    let _b = (return false) < 1
+    let _c = (return false) < (return true)
+    false
+}
+fn main() {}
+
+=== expect errors ===
+E0139 3:15
+E0033 3:20
+E0050 4:15
+E0047 7:15
+E0047 8:15
+E0047 9:15
+E0159 10:15
+E0050 14:22
+E0043 15:14
+E0043 16:14
+E0043 16:31
+=== case operators_and_any_conversions_should_handle_misfits_chains_and_nested_optionals [2: any conversion rejects failed block, wrong any, non-conformi] ===
+mode: checked_with_prelude
+=== source ===
+interface I {
+    fn f(self) -> i64
+}
+interface J {
+    fn g(self) -> i64
+}
+struct S: I {
+    fn f(self) -> i64 { 1 }
+}
+struct Plain {}
+fn fail_block() -> any I { missing }
+fn wrong_any(j: any J, p: Plain, o: S?) {
+    let _a: any I = j
+    let _b: any I = p
+    let _c: any I = o
+    let _d: any I = main()
+}
+fn main() {}
+
+=== expect errors ===
+E0033 11:28
+E0154 13:21
+E0154 14:21
+E0032 15:21
+E0043 16:21
+=== case string_array_range_and_number_edges_should_report_expected_diagnostics [0: deferred format specs stay quiet after open report or confli] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = []
+    a[0].foo()
+    let _s1 = "{a[0]:5}"
+    let mut b = []
+    b.push(1)
+    b.push("hi")
+    let _s2 = "{b[0]:5}"
+}
+
+=== expect errors ===
+E0050 3:5
+E0032 7:12
+=== case string_array_range_and_number_edges_should_report_expected_diagnostics [1: array fill with failed length standalone and inside array li] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let c = []
+    let _f1 = [c[0]; missing]
+    let _f2 = [[c[0]; missing], [1]]
+}
+
+=== expect errors ===
+E0033 3:22
+E0033 4:23
+=== case string_array_range_and_number_edges_should_report_expected_diagnostics [2: non-numeric array sum, range get with extra arg, inclusive r] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let _sum = ["a"].sum()
+    let xs = [1, 2, 3]
+    let _g = xs.get(0..1, 2)
+    let _r1 = xs[0..=]
+    let _r2 = 0..=9223372036854775807
+    let p = 1
+    let q = 2
+    let _r3 = 0..=(p + q)
+    let math = 1
+    print(math.foo())
+}
+
+=== expect errors ===
+E0069 2:22
+E0053 4:14
+E0032 4:21
+E0023 5:18
+E0063 11:16
+=== case place_member_conform_assoc_and_enum_edges_should_report_expected_diagnostics [0: duplicate inherent extend method, self outside method, assoc] ===
+mode: checked_with_prelude
+=== source ===
+struct S {
+    x: i64
+}
+extend S {
+    fn dup(self) -> i64 { 1 }
+    fn dup(self) -> i64 { 2 }
+}
+enum E {
+    V(i64, i64)
+}
+fn bump(mut v: i64) { v += 1 }
+fn take_self() {
+    bump(mut self)
+}
+fn bad_assoc(x: S.Item, y: E.Item) {}
+fn main() {
+    let o: S? = Some(S(x: 1))
+    let _m = o
+        .x
+    let _e = E.V(a: 1, 2)
+}
+
+=== expect errors ===
+E0034 6:8
+E0041 13:14
+E0030 15:17
+E0030 15:28
+E0062 18:14
+E0055 20:18
+=== case generic_and_operator_edges_should_report_mismatches_and_open_conflicts [0: generic hole fill, nested join misfits, no-return openable c] ===
+mode: checked_with_prelude
+=== source ===
+struct Cell<T> {
+    val: T
+}
+fn id<T>(x: T) -> T { x }
+fn same<T>(a: T, b: T) -> T { a }
+fn pair<T>(a: T, b: [T]) -> T { a }
+fn store<T>(a: T, b: T) {}
+fn main() {
+    let mut b = []
+    b.push(id(Cell(val: None)))
+    let _s1 = same([1, 2], ["hi"])
+    let c = true
+    let _s2 = same(if c { 1 } else { 2 }, "hi")
+    store(None, None)
+    let _o1 = id(id(None))
+    let _o2: i64 = id(id(None))
+    let p = []
+    let _oc = pair(p[0], p)
+}
+
+=== expect errors ===
+E0050 10:12
+E0032 11:15
+E0032 13:15
+E0050 14:5
+E0050 15:15
+E0032 16:26
+E0050 18:15
+=== case generic_and_operator_edges_should_report_mismatches_and_open_conflicts [1: failed operands in arithmetic and compare, conflicted multip] ===
+mode: checked_with_prelude
+=== source ===
+fn mk<T>() -> [T] { [] }
+fn main() {
+    let _m1 = missing + 1 + 2.0
+    let _m2 = "a" < "b" < 1
+    let _m3 = missing * "a"
+    let _m4 = missing == 1
+    let mut conf = []
+    conf.push(1)
+    conf.push("hi")
+    let _m5 = conf[0] * conf[1]
+    let _m6: bool = conf[0]
+    let u = []
+    match u[0] {
+        Unknown.A => print(1)
+        _ => print(2)
+    }
+    let mut w = []
+    w.push(1)
+    w[0] = mk()
+}
+
+=== expect errors ===
+E0033 3:15
+E0032 4:19
+E0033 5:15
+E0033 6:15
+E0032 9:15
+E0050 13:11
+E0030 14:9
+E0032 19:12
+=== case join_report_edges_should_handle_units_conflicts_wraps_and_clashed_open_seeds [0: unit beside non-unit under optional unit, required join open] ===
+mode: checked_with_prelude
+=== source ===
+fn g() {}
+fn main() {
+    let c = true
+    let _u1: unit? = if c { g() } else { 1 }
+    let _u2 = [g(), g()]
+    let mut a = []
+    a.push(1)
+    let _j1: string = if c { a[0] } else { a[0] }
+    let _j2: [i64?] = [Some("hi")]
+    let n: i64 = 1
+    let _j3 = [n, 1.5]
+    let x = []
+    let y = []
+    let _cl = [Some(x[0]), Some(y[0]), Some(1), Some("hi")]
+}
+
+=== expect errors ===
+E0032 4:42
+E0032 8:23
+E0032 9:29
+E0032 11:15
+E0050 12:13
+E0050 13:13
+E0032 14:15
+=== case use_report_conflicts_and_float_fixes_should_handle_multiple_locals_optionals_and_negations [0: multiple open uses and conflicts, nested optional array writ] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+let a = []
+a[0].foo()
+let b = []
+b[0].bar()
+let mut c = []
+c.push(1)
+c.push("x")
+let mut d = []
+d.push(1)
+d.push("y")
+let mut e = []
+e[0] = Some([1])
+e[1] = Some(["hi"])
+let mut f1 = []
+f1.push(-1)
+f1.push(1.5)
+let mut f2 = []
+f2.push(-(1))
+f2.push(1.5)
+let mut f3 = []
+f3.push(0xff)
+f3.push(1.5)
+let mut g = []
+g.push(1)
+g.push("hi")
+let _g1 = [g[0], Some(true)]
+let mut h = []
+h.push(Some(1))
+h.push(Some("hi"))
+let _h1 = [h[0], true]
+let mut k = []
+k.push([1])
+k.push(["hi"])
+let _k1 = [k[0], [1, "x"]]
+}
+
+=== expect errors ===
+E0050 3:1
+E0050 5:1
+E0032 8:8
+E0032 11:8
+E0032 14:8
+E0032 17:9
+E0032 20:9
+E0032 23:9
+E0032 26:8
+E0032 30:8
+E0032 34:8
+=== case pattern_aliases_variants_and_alternatives_should_report_expected_diagnostics [0: option and optional alias bad variants, alias use conflict,] ===
+mode: checked_with_prelude
+=== source ===
+type MyOpt<T> = T?
+type IntOpt = i64?
+enum UnitE {
+    Unit
+}
+enum Box<T> {
+    Val(T)
+}
+enum Two<T> {
+    A(T)
+    B(string)
+}
+fn main() {
+let o: i64? = Some(1)
+match o {
+Option.None() => print(1)
+Option.Bogus => print(2)
+_ => print(3)
+}
+match o {
+MyOpt.None() => print(1)
+MyOpt.Bogus => print(2)
+_ => print(3)
+}
+let mut s = []
+s.push(Some("hi"))
+match s[0] {
+IntOpt.Some(v) => print(v)
+_ => print(0)
+}
+let u = UnitE.Unit
+match u {
+UnitE.Unit(
+// note
+) => print(1)
+}
+let mut bx = []
+bx.push(Box.Val(1))
+match bx[0] {
+Box.Val(1, 2) => print(1)
+Box.Val => print(2)
+_ => print(3)
+}
+let mut t1 = []
+match t1[0] {
+Two.A(x) | Two.B(x) => print(x)
+}
+t1.push(Two.A(1))
+let mut t2 = []
+match t2[0] {
+Two.B(x) | Two.A(x) => print(x)
+}
+t2.push(Two.A(1))
+}
+
+=== expect errors ===
+E0119 16:12
+E0118 17:8
+E0119 21:11
+E0118 22:7
+E0032 28:1
+E0119 33:11
+E0128 40:1
+E0119 41:5
+E0032 48:15
+E0032 53:15
+=== case deferred_ops_open_patterns_and_multi_open_conflicts_should_stay_quiet_or_report [0: deferred ops before open report and conflict, settled open e] ===
+mode: checked_with_prelude
+=== source ===
+enum Box<T> {
+    Val(T)
+}
+enum TwoArr<T> {
+    A([T])
+    B(string)
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+fn main() {
+let mut d = []
+let _d1 = d[0] + d[0]
+let _d2 = -d[0]
+d[0].foo()
+d.push(true)
+let mut e = []
+let _e1 = e[0] + e[0]
+let _e2 = -e[0]
+e.push(true)
+e.push("hi")
+let mut bx = []
+bx.push(1)
+match bx[0] {
+Box.Val(1, 2) => print(1)
+Box.Val => print(2)
+_ => print(3)
+}
+let mut t1 = []
+match t1[0] {
+TwoArr.A(x) | TwoArr.B(x) => print(x)
+}
+let mut t2 = []
+match t2[0] {
+TwoArr.B(x) | TwoArr.A(x) => print(x)
+}
+let o1 = []
+let 1 = o1[0]
+let mut p = Pair(a: [], b: [])
+p.a.push(1)
+p.a.push("hi")
+let mut w = []
+w.push(1)
+w.push("hi")
+w[0] = true
+let mut f1 = []
+f1.push(-1)
+let _j1 = [f1[0], 1.5]
+let mut f2 = []
+f2.push(-(1))
+let _j2 = [f2[0], 1.5]
+let n = 0
+let _never_join: bool = match n {
+0 => 1
+1 => "hi"
+_ => panic("x")
+}
+}
+
+=== expect errors ===
+E0032 14:11
+E0032 15:12
+E0050 16:1
+E0032 22:8
+E0032 26:1
+E0032 27:1
+E0032 32:24
+E0032 36:24
+E0051 39:9
+E0050 40:13
+E0032 42:10
+E0032 45:8
+E0032 49:11
+E0032 52:11
+E0032 55:6
+E0032 56:6
+=== case member_conform_operator_and_pattern_edges_should_report_expected_diagnostics [0: multiline field error, broken extend field, struct if-let wr] ===
+mode: checked_with_prelude
+=== source ===
+interface I {}
+struct C {}
+extend C: I {}
+extend C: I {}
+struct S {
+    v: i64
+}
+extend S: Missing {}
+fn main() {
+let _mf = (if true {
+                1
+            } else {
+                2
+            }).bad_field
+let _bf = S(v: 1).bad_field
+let opt_s: S? = Some(S(v: 1))
+if let s = opt_s {
+                s.v = 2
+            }
+let _s1 = "a" < missing
+let _n1 = None == None
+let mut d = []
+let _d1 = d[0] + d[0]
+d.push(true)
+let v = 1
+match v {}
+match v {
+                "a" => print(1)
+                _ => print(2)
+            }
+let mut late = []
+let _j1 = [late[0], "hi"]
+late.push(1)
+let mut late2 = []
+let _j2 = [late2[0], missing, "hi"]
+late2.push(1)
+let mut f = []
+let _j3 = [f[0], 1.5]
+f.push(1)
+}
+
+=== expect errors ===
+E0153 4:11
+E0030 8:11
+E0063 14:16
+E0063 15:19
+E0001 18:17
+E0033 20:17
+E0050 21:11
+E0032 23:11
+E0130 26:1
+E0032 28:17
+E0032 33:11
+E0033 35:22
+E0032 36:12
+=== case generic_and_join_advanced_edges_should_handle_occurs_bounds_and_waits [0: split occurs, failed optional lift, late array lit, assoc bo] ===
+mode: checked_with_prelude
+=== source ===
+interface I {
+    fn f(self) -> i64
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface BoundedSeq {
+    type Item: Tag
+    fn head(self) -> Self.Item
+}
+struct S1: I {
+    fn f(self) -> i64 { 1 }
+}
+struct NoEq {
+    v: i64
+}
+struct BadSeq: BoundedSeq {
+    type Item = i64
+    fn head(self) -> i64 { 1 }
+}
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn id<T>(x: T) -> T { x }
+fn same<T>(a: T, b: T) -> T { a }
+fn take_two<T, U>(a: Two<T, U>, b: T, c: U) -> Two<T, U> { a }
+fn take_opt_same<T>(a: T, b: T?) -> T? { b }
+fn take_late_arr<T>(a: T, b: [T]) -> T { a }
+fn take_assoc_bound<T: BoundedSeq>(s: T, x: T.Item) -> T.Item { x }
+fn need_eq<T: Eq>(a: T, b: T) -> T { a }
+fn main() {
+let mut p = []
+let _sp = take_two(Two(a: p[0], b: p[0]), p, p)
+let mut q = []
+let _ol = take_opt_same(q[0], [q[0]])
+let _la1 = take_late_arr(1, [1, 2])
+let _la2 = take_late_arr(None, [None])
+let mut seqs = []
+let _ab = take_assoc_bound(seqs[0], 1)
+seqs.push(BadSeq())
+let mut a = []
+let _ow = [a[0], id(None)]
+let _ne: NoEq = need_eq(NoEq(v: 1), NoEq(v: 2))
+let x: any I = S1()
+let b = []
+let _cl = [Some(Two(a: x, b: b[0])), Some(Some(Two(a: x, b: b[0]))), Some(Two(a: x, b: 1)), Some(Two(a: x, b: "hi"))]
+let c = true
+let mut oc = []
+let _no1 = same(oc, [Some(oc)])
+let mut oc2 = []
+let _no2 = same(oc2, [if c { panic("x") } else { oc2 }])
+}
+
+=== expect errors ===
+E0154 18:17
+E0032 34:20
+E0032 36:25
+E0050 38:12
+E0050 43:18
+E0032 47:11
+E0050 47:17
+E0050 49:14
+E0032 50:12
+E0050 51:15
+E0032 52:12
+=== case in_join_settle_nested_occurs_and_operator_edges_should_report_expected_diagnostics [0: in-join settle spans, failed member in float join, nested wr] ===
+mode: checked_with_prelude
+=== source ===
+fn take_wrap<T>(a: T, b: T?) -> T { a }
+fn unit_fn() {}
+fn main() {
+let mut a = []
+let _j1 = [{ a.push(1); a[0] }, "hi"]
+let mut f = []
+let _j2 = [{ f.push(1); f[0] }, 1.5]
+let mut f2 = []
+f2.push(1)
+let _j3 = [missing, f2[0], 1.5]
+let mut x = []
+let _w1 = take_wrap(x[0], Some([x[0]]))
+let c = true
+let mut x2 = []
+let _w2 = take_wrap(x2[0], if c { panic("x") } else { Some([x2[0]]) })
+let _c1 = "a" < 1
+let _c2 = panic("x") < 1
+let o = []
+o[0].foo()
+let _e1 = o[0] == "hi"
+let _e2 = "hi" == o[0]
+let _u: i64 = dbg(unit_fn())
+}
+
+=== expect errors ===
+E0032 5:11
+E0032 7:11
+E0032 10:11
+E0033 10:12
+E0032 12:21
+E0032 15:21
+E0032 16:15
+E0043 17:11
+E0050 19:1
+E0043 22:15
+=== case mut_conflicts_generic_none_alias_ambiguous_open_methods_and_loop_edges_should_report [0: mut arg use conflict, chain mut hole, generic alias None, op] ===
+mode: checked_with_prelude
+=== source ===
+type GenOpt<T> = T?
+type IntA = i64
+interface Match<U> {
+    fn ok(self, u: U) -> bool
+}
+interface A {
+    fn ping(self) -> i64
+}
+interface B {
+    fn ping(self) -> i64
+}
+struct Hold {
+    x: i64
+}
+struct Box<T> {
+    val: T
+    fn pair<U: Match<T>>(self, u: U) -> U { u }
+}
+struct Both<T> {
+    val: T
+}
+extend<T> Both<T>: A {
+    fn ping(self) -> i64 { 1 }
+}
+extend<T> Both<T>: B {
+    fn ping(self) -> i64 { 2 }
+}
+struct Brk<T> {
+    val: T
+}
+extend<T> Brk<T>: Missing {
+    fn ping(self) -> i64 { 1 }
+}
+extend<T> Brk<T>: A {
+    fn ping(self) -> i64 { 1 }
+}
+fn take_str_mut(mut s: string) { let _ = s }
+fn mut_pair<T, U>(mut a: T, b: U) -> U { b }
+fn id<T>(x: T) -> T { x }
+fn main() {
+let mut a = []
+a.push(1)
+take_str_mut(mut a[0])
+let opt: Hold? = Some(Hold(x: 1))
+let _mp = mut_pair(mut opt?.x, missing)
+let _gn = GenOpt.None
+let _ie = IntA.Foo
+let mut oa = []
+let b = Box(val: oa[0])
+let _wc = b.pair<i64>()
+oa.push(1)
+let _amb = Both(val: 1).ping()
+let mut ob = []
+let _brk = Brk(val: ob[0]).ping()
+ob.push(1)
+let _rn = id([id(None)])
+let _arr_rn = [id(None), 1]
+let _blk = { id(None) }
+let disp: any Display = 1
+let oi: i64? = Some(1)
+let _cmp_any = disp == oi
+let _lp = loop {
+                break missing
+            }
+break 1
+}
+
+=== expect errors ===
+E0030 31:19
+E0032 43:18
+E0170 45:24
+E0033 45:32
+E0050 46:11
+E0063 47:16
+E0053 50:11
+E0156 52:25
+E0050 56:11
+E0050 58:14
+E0047 61:16
+E0033 63:23
+E0038 65:1
+=== case pattern_loops_enums_and_operators_should_handle_open_unmatchable_and_label_reuse_cases [0: open unmatchable scrutinee with never arm, empty match on po] ===
+mode: checked_with_prelude
+=== source ===
+struct Obj {
+    v: i64
+}
+struct Bad {
+    x: UnknownType
+}
+struct Hold<T> {
+    item: T
+    n: i64
+}
+enum Pos {
+    P(i64)
+}
+enum Lab {
+    L(a: i64)
+}
+fn take_opt_arr<T>(a: T, b: T?) -> T { a }
+fn unit_fn() {}
+fn make_bad() -> Hold<Bad> { panic("x") }
+fn main() {
+let a = []
+match a {
+                _ => return
+            }
+match missing {}
+outer: while true {
+                outer: while true {
+                    break
+                }
+                break
+            }
+unused_w: while false {}
+outer_f: for i in 0..1 {
+                outer_f: for j in 0..1 {
+                    break
+                }
+            }
+unused_f: for k in 0..1 {}
+let h1 = Hold(item: Obj(v: 1), n: 1)
+while h1.n > 0 {
+                break
+            }
+let h2 = make_bad()
+while h2.n > 0 {
+                break
+            }
+let mut m = 1
+let _p = Pos.P(mut m)
+let _l = Lab.L(a: mut m)
+let _arith = missing + Obj(v: 1)
+let c = true
+let mut oa = []
+let _lift1 = take_opt_arr(1, oa)
+let _lift2 = take_opt_arr(1, if c { unit_fn() })
+}
+
+=== expect errors ===
+E0030 5:8
+E0050 21:9
+E0124 22:7
+E0033 25:7
+E0143 27:17
+E0143 34:17
+E0167 48:16
+E0167 49:19
+E0033 50:14
+E0050 52:14
+E0032 53:14
+E0043 54:30
+=== case open_float_inference_errors_should_match_spec [0: overflow float literal settled to f32] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = 1e39
+    let y: f32 = x
+    print(y)
+}
+
+=== expect errors ===
+E0103 2:13
+=== case open_float_inference_errors_should_match_spec [1: closed integer local assigned to f32] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let n = 1
+    let y: f32 = n
+    print(y)
+}
+
+=== expect errors ===
+E0032 3:18
+=== case open_float_inference_errors_should_match_spec [2: boxing open float to any Display settles to f64] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = 0.5
+    let _: any Display = x
+    let y: f32 = x
+    print(y)
+}
+
+=== expect errors ===
+E0032 4:18
+=== case open_float_inference_errors_should_match_spec [3: closed integer local added to open float] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let n = 1
+    let z = n + 0.5
+    print(z)
+}
+
+=== expect errors ===
+E0032 3:15

@@ -1897,17 +1897,12 @@ impl Checker<'_> {
                 }
                 Via::Error => return Err(self.failed_alias_token(q.span)),
                 _ => {
-                    let resolved = self.resolve(&ast::TypeExpr {
+                    self.resolve(&ast::TypeExpr {
                         kind: ast::TypeKind::Name(q.name),
                         optional: 0,
                         span: q.span,
                         bare: q.span,
-                    });
-                    if resolved.is_none() {
-                        // `resolve` reported the error of the written type, or its declaration
-                        // did, but it gives no token.
-                        return Err(self.proof(q.span)); // proof: declaration
-                    }
+                    })?;
                     false
                 }
             },
@@ -2017,43 +2012,39 @@ impl Checker<'_> {
             return None;
         }
         // Speculatively match payload subpatterns to settle the generic enum's type arguments.
-        let (snapshot, reports) = (self.table.snapshot(), self.diagnostics.mark());
-        let locals = self.body.state.locals.len();
-        let state_mark = self.table_state.save();
-        self.body.state.scopes.push(FxHashMap::default());
-        let fresh: Vec<Type> = (0..param_count)
-            .map(|_| self.table.fresh(super::infer::Kind::Any, q.span))
-            .collect();
-        let enum_ty = match alias_ty {
-            Some(base_ty) => base_ty.subst(&fresh),
-            None => Type::intern(TypeKind::Enum(enum_id, TypeArgs::intern(&fresh))),
-        };
-        let TypeKind::Enum(_, args) = enum_ty.kind() else {
-            unreachable!("`qualifier_conflict_type` should substitute an enum type");
-        };
-        let mut scratch = Bound {
-            top: q.span,
-            use_span: q.span,
-            arm: None,
-            mutable: None,
-            names: FxHashMap::default(),
-            order: Vec::new(),
-            locals: Vec::new(),
-            alternatives: Vec::new(),
-        };
-        for (i, field) in fields.iter().enumerate() {
-            if let Some(decl_ty) = self.enums[enum_id.0].variants[variant].fields[i]
-                && let Some(field_ty) = self.subst(decl_ty, args.get())
-            {
-                drop(self.pattern(field, field_ty, None, "match", &mut scratch));
+        let concrete = self.speculate(|c| {
+            c.body.state.scopes.push(FxHashMap::default());
+            let fresh: Vec<Type> = (0..param_count)
+                .map(|_| c.table.fresh(super::infer::Kind::Any, q.span))
+                .collect();
+            let enum_ty = match alias_ty {
+                Some(base_ty) => base_ty.subst(&fresh),
+                None => Type::intern(TypeKind::Enum(enum_id, TypeArgs::intern(&fresh))),
+            };
+            let TypeKind::Enum(_, args) = enum_ty.kind() else {
+                unreachable!("`qualifier_conflict_type` should substitute an enum type");
+            };
+            let mut scratch = Bound {
+                top: q.span,
+                use_span: q.span,
+                arm: None,
+                mutable: None,
+                names: FxHashMap::default(),
+                order: Vec::new(),
+                locals: Vec::new(),
+                alternatives: Vec::new(),
+            };
+            for (i, field) in fields.iter().enumerate() {
+                if let Some(decl_ty) = c.enums[enum_id.0].variants[variant].fields[i]
+                    && let Some(field_ty) = c.subst(decl_ty, args.get())
+                {
+                    drop(c.pattern(field, field_ty, None, "match", &mut scratch));
+                }
             }
-        }
-        let concrete = self.table.default_open(enum_ty);
-        self.body.state.scopes.pop();
-        self.table.rollback(snapshot);
-        self.diagnostics.drop_since(reports);
-        self.body.state.locals.truncate(locals);
-        self.table_state.restore(state_mark);
+            let concrete = c.table.default_open(enum_ty);
+            c.body.state.scopes.pop();
+            concrete
+        });
         Some(concrete)
     }
 

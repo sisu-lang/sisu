@@ -7,7 +7,6 @@ use super::call::{Dot, takes_range};
 use super::expr::{if_some, local, no_member, no_member_suggested, path};
 use super::extend::{holder_of, method_holder};
 use super::generic::{Site, named_params};
-use super::infer::{Nominal, nominal};
 use super::place::{Change, is_struct};
 use super::reports::Reported;
 use super::unused_names::Used;
@@ -22,6 +21,7 @@ use crate::diagnostic::{
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, InterfaceId, Type, TypeArgs, TypeKind};
+use crate::types::{Nominal, nominal};
 
 /// How a field access uses the field.
 #[derive(Clone, Copy)]
@@ -1026,22 +1026,22 @@ impl Checker<'_> {
         let checked = Err(Poisoned::typed(inner, held));
         // The call reports its own mistakes, and its type waits for the fix. Clear `open_let_span`
         // because this call's value is discarded and will not bind an open local.
-        let outer_open = self.table_state.open_let_span.take();
         let dot = Dot::Payload {
             failed: value.is_err(),
         };
         let mut safe_method = SafeMethod::Pending;
-        drop(self.method_call(
-            span,
-            dot,
-            checked,
-            receiver,
-            site,
-            args,
-            None,
-            &mut safe_method,
-        ));
-        self.table_state.open_let_span = outer_open;
+        self.with_open_let(None, |c| {
+            drop(c.method_call(
+                span,
+                dot,
+                checked,
+                receiver,
+                site,
+                args,
+                None,
+                &mut safe_method,
+            ));
+        });
         let name = site.name;
         if self.body.memos.failed_lookups.contains(&name.span) {
             return Err(Poisoned::untyped(held));
@@ -1252,12 +1252,7 @@ impl Checker<'_> {
         if site.written.is_empty() {
             return Ok(Vec::new());
         }
-        match self.written_types(site.written) {
-            Some(types) => Ok(types),
-            // `resolve` reported the error of the written type, or its declaration did, but it
-            // gives no token.
-            None => Err(self.proof(site.angles)), // proof: declaration
-        }
+        self.written_types(site.written)
     }
 
     /// Finds the candidate of `site` at `span`, on a receiver of type `ty`, whose result in `rets`
@@ -1360,12 +1355,16 @@ impl Checker<'_> {
     }
 
     /// The types `written`, resolved as a call's type arguments are, without a report: the call
-    /// reports them when it checks its arguments. `None` when one does not resolve; then its
+    /// reports them when it checks its arguments. `Err` when one does not resolve; then its
     /// reports stay, as no later step makes them.
-    pub(super) fn written_types(&mut self, written: &[ast::TypeExpr]) -> Option<Vec<Type>> {
+    pub(super) fn written_types(
+        &mut self,
+        written: &[ast::TypeExpr],
+    ) -> Result<Vec<Type>, Reported> {
         let before = self.diagnostics.mark();
-        let types: Option<Vec<Type>> = written.iter().map(|ty| self.resolve(ty)).collect();
-        if types.is_some() {
+        let types: Result<Vec<Type>, Reported> =
+            written.iter().map(|ty| self.resolve(ty)).collect();
+        if types.is_ok() {
             // The types hold no poisoned value, so no value outlives the reports that are cut.
             self.diagnostics.drop_since(before);
         }

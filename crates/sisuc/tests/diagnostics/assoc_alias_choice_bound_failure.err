@@ -1,0 +1,15 @@
+error[E0154]: `Plain` does not conform to `Tag`
+  --> assoc_alias_choice_bound_failure.sisu:18:18
+   |
+18 |     type ItemB = ItA<Good>
+   |                  ^^^^^^^^^
+   |
+  ::: assoc_alias_choice_bound_failure.sisu:10:17
+   |
+10 |     type ItemB: Tag
+   |                 --- required by this bound
+   |
+   = help: make `Plain` conform to `Tag`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0154

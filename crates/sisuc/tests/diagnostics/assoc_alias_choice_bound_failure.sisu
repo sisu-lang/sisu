@@ -1,0 +1,20 @@
+// GIVEN a choice bound that fails through an associated-type alias
+// WHEN `sisu check` runs on it
+// THEN it reports E0154 at 18:18 for `Plain`
+
+interface Tag {}
+interface SrcA {
+    type ItemA
+}
+interface SrcB {
+    type ItemB: Tag
+}
+type ItA<T> = T.ItemA
+struct Plain {}
+struct Good: SrcA {
+    type ItemA = Plain
+}
+struct W: SrcB {
+    type ItemB = ItA<Good>
+}
+fn main() {}
