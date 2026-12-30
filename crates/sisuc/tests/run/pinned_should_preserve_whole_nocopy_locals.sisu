@@ -1,6 +1,8 @@
 // GIVEN whole counted `NoCopy` locals, `[NoCopy]` arrays, wide `NoCopy` structs, optionals, and enums.
 // WHEN `CallValue`, `DynCall`, and `[NoCopy]` indexing pin operands against later expressions that mention them.
 // THEN every call and index prints its expected value with zero leaks or memory errors, and controls stay unchanged.
+// o2-indirect-calls: helper_borrowed 1
+// o2-indirect-calls: dyn_early 2
 
 struct Token: NoCopy {
     name: string
@@ -94,6 +96,10 @@ fn take_token(t: Token, n: i64) -> i64 {
     n
 }
 
+fn take_token_alt(t: Token, n: i64) -> i64 {
+    t.name.len() + n
+}
+
 fn take_two(a: Token, b: Token) -> i64 {
     a.name.len() + b.name.len()
 }
@@ -124,8 +130,8 @@ fn take_inner(x: Inner, n: i64) -> i64 {
     x.v + n
 }
 
-fn helper_borrowed(tok: Token, early: bool) -> i64 {
-    let f: (Token, i64) -> i64 = take_token
+@noinline
+fn helper_borrowed(f: (Token, i64) -> i64, tok: Token, early: bool) -> i64 {
     f(tok, if early && tok.name.len() > 0 { return 0 } else { 1 })
 }
 
@@ -214,6 +220,7 @@ struct OwnedWorker: Worker {
     }
 }
 
+@noinline
 fn dyn_early(w: any Worker, tok: Token, early: bool) -> i64 {
     w.work(tok, if early && tok.name.len() > 0 { return 0 } else { 2 })
 }
@@ -224,10 +231,11 @@ fn main() {
     let no = !yes
 
     // CallValue early exit: borrowed param, owned param, live local, dead local.
+    let f_early: (Token, i64) -> i64 = if yes { take_token } else { take_token_alt }
     let t_b = Token(name: "{seed} world")
-    print(helper_borrowed(t_b, yes)) // 0
+    print(helper_borrowed(f_early, t_b, yes)) // 0
     print(t_b.name) // hello world
-    print(helper_borrowed(t_b, no)) // hello world, 1
+    print(helper_borrowed(f_early, t_b, no)) // hello world, 1
     print(t_b.name) // hello world
 
     let t_o1 = Token(name: "{seed} own1")

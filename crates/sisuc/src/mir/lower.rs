@@ -2096,9 +2096,9 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// `op`, an operand of a statement whose later operands are `later`. When `op` reads an
-    /// uncounted or copyable whole local and `later` mentions it, `pinned` reads `op` into a
-    /// temporary now. Projected reads and whole counted move-only reads stay in place, and
+    /// `op`, an operand of a statement whose later operands are `later`. When `op` is a `Use`,
+    /// `Guarded`, or uncounted whole `Read` and `later` mentions its local, `pinned` reads `op`
+    /// into a temporary now. Projected reads and whole counted `Read` operands stay in place, and
     /// `pin_place` pins their index operands against `later`.
     fn pinned(&mut self, mut op: Operand, later: &[&Expr]) -> Operand {
         let local = match &mut op {
