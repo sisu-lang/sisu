@@ -2460,3 +2460,110 @@ fn check() {
         map.points.len()
     );
 }
+
+fn verify_built(src: &str) -> (Program, String, usize, crate::coverage::CoverageMap) {
+    let prelude = crate::front_end::prelude_program(crate::front_end::PRELUDE_SOURCE);
+    let parsed = crate::parser::parse_ok(src);
+    let (checked, diags) =
+        crate::check::check_with_mode(&parsed, &prelude, src, &[], tir::CompileMode::Verify, false);
+    assert!(diags.is_empty(), "verify check diagnostics: {diags:?}");
+    let mut checked = checked.expect("source should check");
+    let map = crate::coverage::number_program(&mut checked);
+    let mono = crate::mono::instantiate_with_mode(checked, tir::CompileMode::Verify)
+        .expect("source should monomorphize");
+    PATH_COPIES.set(0);
+    let mir = build_for_mode(&mono, tir::CompileMode::Verify);
+    let copies = PATH_COPIES.get();
+    let printed = print(&mir, &mono);
+    (mir, printed, copies, map)
+}
+
+#[test]
+fn optional_boxed_chain_write_should_stay_linear_in_verify_mode() {
+    let mut block_counts = Vec::new();
+    for k in [16, 32, 64] {
+        let path = ".next?".repeat(k);
+        let src = format!(
+            "struct N {{\n    v: i64\n    next: N?\n}}\n\
+             fn touch(mut n: N) {{\n    n{path}.v = 1\n}}\n\
+             @test\nfn check() {{\n    let mut n = N(v: 0, next: None)\n    touch(mut n)\n    assert(n.v == 0)\n}}"
+        );
+        let (copies, uniques, chains, singles, blocks, touch) = crate::on_compiler_stack(|| {
+            let (mir, printed, copies, _) = verify_built(&src);
+            let touch = function(&printed, "touch");
+            let uniques = touch.matches("make_unique ").count();
+            let chains = touch.matches("test_present_chain ").count();
+            let singles = touch.matches("test_present ").count();
+            let blocks = mir
+                .functions
+                .iter()
+                .find(|f| f.name == "touch")
+                .expect("touch should exist")
+                .blocks
+                .len();
+            (copies, uniques, chains, singles, blocks, touch)
+        });
+        assert_eq!(copies, 2 * k, "depth {k}");
+        assert_eq!(uniques, 1, "depth {k}");
+        assert_eq!(chains, 2, "depth {k}:\n{touch}");
+        assert_eq!(singles, 0, "depth {k}:\n{touch}");
+        let chain_lines: Vec<&str> = touch
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("test_present_chain "))
+            .collect();
+        let cover_list = chain_lines[0]
+            .split_once(" cover [")
+            .and_then(|(_, rest)| rest.strip_suffix(']'))
+            .unwrap_or_else(|| {
+                panic!("depth {k}: first test_present_chain should print cover pairs:\n{touch}")
+            });
+        assert_eq!(
+            cover_list.split(", ").count(),
+            k,
+            "depth {k}: expected {k} cover pairs:\n{}",
+            chain_lines[0]
+        );
+        assert!(
+            !chain_lines[1].contains("cover ["),
+            "depth {k}: step-3 rewalk should print no cover pairs:\n{}",
+            chain_lines[1]
+        );
+        block_counts.push(blocks);
+    }
+    assert_eq!(
+        block_counts[0], block_counts[1],
+        "block count should stay constant"
+    );
+    assert_eq!(
+        block_counts[1], block_counts[2],
+        "block count should stay constant"
+    );
+
+    let unnumbered_src = "\
+struct B { c: i64 }
+struct A { b: B? }
+@test
+fn unnumbered() {
+    let mut a: A? = A(b: B(c: 0))
+    a?.b?.c = 1
+    assert(a?.b?.c == 1)
+}
+";
+    let (_, printed, _, _) = verify_built(unnumbered_src);
+    let unnumbered = function(&printed, "unnumbered");
+    assert_eq!(
+        unnumbered.matches("test_present_chain ").count(),
+        2,
+        "unnumbered @test should keep test_present_chain:\n{unnumbered}"
+    );
+    assert_eq!(
+        unnumbered.matches("test_present ").count(),
+        0,
+        "unnumbered @test should emit no single test_present:\n{unnumbered}"
+    );
+    assert!(
+        !unnumbered.contains("cover ["),
+        "unnumbered @test should print no cover pairs:\n{unnumbered}"
+    );
+}

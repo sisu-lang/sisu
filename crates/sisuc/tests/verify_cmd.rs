@@ -2380,3 +2380,49 @@ fn covers_all_none() {
         );
     }
 }
+
+/// GIVEN a valid program with 36 statements of a 240-step optional write chain
+/// WHEN `sisu verify` compiles and runs it under `ASan` and `--rc-checks`
+/// THEN verification exits 0 and passes without overflowing the stack
+#[test]
+fn verify_should_handle_deep_optional_write_chain_without_stack_overflow() {
+    use std::fmt::Write as _;
+
+    let path = ".next?".repeat(240);
+    let mut stmts = String::new();
+    for i in 1..=36 {
+        let _ = writeln!(stmts, "    n?{path}.val = {i}");
+    }
+    let src = format!(
+        "struct Node {{\n    val: i64\n    next: Node?\n}}\n\n\
+         fn f(mut n: Node?) -> Node? {{\n{stmts}    n\n}}\n\n\
+         @test\nfn deep_chain() {{\n    let mut none_n: Node? = None\n    assert(f(mut none_n) == None)\n    let mut one: Node? = Node(val: 0, next: None)\n    assert(f(mut one)?.val == 0)\n}}\n"
+    );
+    let dir = TempDir::new("deep_optional_chain", &[]);
+    init_git_repo(dir.path());
+    commit_file(dir.path(), "deep_chain.sisu", &src, "init");
+    fs::write(dir.path().join("deep_chain.sisu"), format!("{src}// run\n"))
+        .expect("updates deep_chain.sisu");
+
+    let out = run_sisu(
+        dir.path(),
+        &["verify", "--format", "json", "deep_chain.sisu"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "deep optional write chain should pass verify without stack overflow:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines = parse_json_lines(&out.stdout);
+    let summary = lines.last().expect("terminal verify_summary");
+    let want_asan = if cfg!(target_os = "linux") {
+        "enabled"
+    } else {
+        "unsupported"
+    };
+    assert_eq!(summary["config"]["asan"], want_asan, "{summary}");
+    assert_eq!(summary["gates"]["tests"], "pass", "{summary}");
+    assert_eq!(summary["passed"], true, "{summary}");
+}
