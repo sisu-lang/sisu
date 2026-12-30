@@ -422,7 +422,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             .enumerate()
             .skip(1)
         {
-            if function.borrowed[i] && local.counted && !local.move_only {
+            if function.borrowed[i] && !local.move_only {
                 self.release(method_args[i].0, local.ty);
             }
         }
