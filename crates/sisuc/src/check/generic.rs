@@ -15,10 +15,11 @@ use super::array::innermost;
 use super::expr::{option_written, read_jump};
 use super::infer::{Kind, ObligationId, OpenCall, PendingWatches};
 use super::interface::{AppliedBound, AppliedScope, Bound, Bounds, Required};
-use super::join::{Heading, JoinForm, JoinMember, Place, exact_part_at, part_at, target};
+use super::join::{Heading, JoinForm, JoinMember, Place, target};
 use super::member::FieldOwner;
 use super::mut_args::{MutParts, MutSite, PlaceShape, marked};
 use super::names::{self, ItemId, Resolved};
+use super::parts::{exact_part_at, part_at};
 use super::pattern::{LetPattern, LetValue, arm_key, matchable};
 use super::prelude::PRELUDE;
 use super::reports::{Held, Reported};
@@ -5224,7 +5225,7 @@ impl Checker<'_> {
                 .is_some_and(|v| self.holds_open_or_wrap(v)),
             tir::ExprKind::Loop { body, crossed, .. } => {
                 let mut found = false;
-                super::join::loop_break_values(body, *crossed, &mut |val| {
+                super::parts::loop_break_values(body, *crossed, &mut |val| {
                     found |= self.holds_open_or_wrap(val);
                 });
                 found
@@ -6363,7 +6364,7 @@ impl Checker<'_> {
                 }
             }
             tir::ExprKind::Loop { body, crossed, .. } => {
-                super::join::loop_break_values(body, *crossed, &mut |val| {
+                super::parts::loop_break_values(body, *crossed, &mut |val| {
                     self.forget_open_at_closed_place(val);
                 });
             }
@@ -9298,7 +9299,7 @@ fn walk_parts(
     seen: &mut FxHashSet<(Type, Type)>,
 ) {
     #[cfg(test)]
-    super::join::PART_STEPS.set(super::join::PART_STEPS.get() + 1);
+    super::parts::PART_STEPS.set(super::parts::PART_STEPS.get() + 1);
     if !place.has_param() || !seen.insert((place, ty)) {
         return;
     }

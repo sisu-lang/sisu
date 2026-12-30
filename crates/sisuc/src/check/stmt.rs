@@ -1914,7 +1914,7 @@ impl Checker<'_> {
             #[cfg(test)]
             super::WRAP_LOOPS.set(super::WRAP_LOOPS.get() + 1);
         };
-        super::join::each_loop_break_block_mut(
+        super::parts::each_loop_break_block_mut(
             body,
             0,
             frame.crossed,
@@ -1939,7 +1939,7 @@ impl Checker<'_> {
                     "`resolve_stashed` should return only a `BreakSlot::Value(_, Ok(_))` slot"
                 );
             };
-            super::join::each_loop_break_expr_mut(
+            super::parts::each_loop_break_expr_mut(
                 expr,
                 dest.depth - inner_depth,
                 frame.crossed,

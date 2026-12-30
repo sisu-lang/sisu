@@ -82,7 +82,7 @@ impl Checker<'_> {
                 }
             }
             ExprKind::Loop { body, crossed, .. } => {
-                crate::check::join::loop_break_values(body, *crossed, &mut |val| {
+                crate::check::parts::loop_break_values(body, *crossed, &mut |val| {
                     self.collect_nested_leaf_types(val, out, seen);
                 });
             }
