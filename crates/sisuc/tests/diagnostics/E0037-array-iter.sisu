@@ -1,0 +1,8 @@
+// GIVEN an array iterator returned from a `unit` function
+// WHEN checking the program
+// THEN E0037 reports `<iterator of i64>` with no autofix
+fn f(xs: [i64]) {
+    return xs.iter()
+}
+
+fn main() {}

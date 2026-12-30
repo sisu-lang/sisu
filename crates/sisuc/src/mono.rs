@@ -3576,6 +3576,16 @@ mod tests {
         assert_eq!(function_names(&program), ["main"], "{row}");
     }
 
+    #[test]
+    fn prelude_structs_should_keep_mono_fast_path() {
+        let before = FAST_PATHS.get();
+        let (program, diagnostics) = crate::front_end::front_end("fn main() {\n    print(1)\n}");
+        let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
+        assert_eq!(FAST_PATHS.get(), before + 1, "mono fast path should run");
+        assert!(program.fast_path);
+        assert_eq!(function_names(&program), ["main"]);
+    }
+
     /// The prelude of the tests below: a struct, an enum and a function that are not generic, so
     /// `mono` roots them only when the user's file reaches them.
     const ITEMS_PRELUDE: &str =
