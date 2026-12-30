@@ -92,8 +92,10 @@ with a red script test fails. A test file imports
 its script by its bare name, so run one test class from `scripts/`:
 `(cd scripts && python3 -m unittest test_hook_scripts.TestWording)`.
 
-The pre-commit hook also runs `crates/sisuc/tests/architecture.rs` when a commit
-changes a file that the test reads. CI's lint job skips that hook, because its
+The pre-commit hook also runs `crates/architecture/tests/architecture.rs` when a commit
+changes a file that the test reads. Because `sisu-architecture` is its own
+workspace package with no dependency on `sisuc`, the hook runs without
+rebuilding or linking the compiler. CI's lint job skips that hook, because its
 test job runs the test.
 
 CI runs the `Test` job in two parts, `Test (part 1 of 2)` and `Test (part 2 of 2)`.
@@ -131,9 +133,11 @@ command. Run a script directly for the flags no target passes, such as
 
 The `dev` and `test` profiles build `sisuc` at `opt-level = 1`, with debug
 assertions and overflow checks on, because the tests run the checker thousands
-of times. They set `debug = 0` and `lto = "off"` so incremental edits stay
-fast; panics still print file and line, and `CARGO_PROFILE_DEV_DEBUG=2` turns
-full debug info back on for a debugger.
+of times. They also build `syn` and `proc-macro2` at `opt-level = 2` so the
+static-rule tests parse the compiler's Rust files fast. They set `debug = 0`
+and `lto = "off"` so incremental edits stay fast; panics still print file and
+line, and `CARGO_PROFILE_DEV_DEBUG=2` turns full debug info back on for a
+debugger.
 
 The end-to-end cases are files. The `cases` test binary runs one test per
 `.sisu` file in three directories under `crates/sisuc/tests`:
@@ -347,7 +351,7 @@ tests fewer of them than it was given.
 A mutant of a `LIB_ONLY` file that only an integration test kills shows as
 missed, never as caught. So a wrong entry costs a false survivor and hides
 none. A test in `scripts/test_mutants.py` checks the list against
-`crates/sisuc/tests/architecture.rs` and against the tests, binaries and
+`crates/architecture/tests/architecture.rs` and against the tests, binaries and
 `lib.rs`. The log prints one line before each group, and lists the caught
 mutants (`--caught`). The summary adds the counts of all the passes.
 Arguments after `--` choose the tests yourself; the script then runs one pass with them. Each mutant still costs one build, so a large diff takes a long time. Choose files by risk every time, not only above 300 mutants. Target new algorithms and accept/reject rules, at roughly 100 mutants or fewer. Leave out code that only passes a value on, code that a change renamed or moved, and lines whose every change the fixtures already show. `scripts/mutants.sh <base> --list` lists the mutants, with the file in the name of each one. Test the chosen files in one run, so that one log holds the summary: `LOG=<file> scripts/mutants.sh <base> --file <a> --file <b>`. A diff of more than 300 mutants still fails before pass 1 with `mutation-test: FAIL: N mutants, more than 300`. When one file alone has more than 300, ask the user. Set `MUTANTS_MAX=<n>` to test all of the diff only when the user asks for it.
@@ -1838,6 +1842,7 @@ must accept any syntax those programs use.
 
 | Path | What it is |
 | --- | --- |
+| `crates/architecture` | `sisu-architecture`, the static-rule and module-layer tests for `sisuc`. |
 | `crates/sisuc` | The compiler: lexer, parser, checker, codegen and linking. |
 | `crates/sisuc/tests/run`, `run-fail`, `diagnostics` | End-to-end cases, each with the output it must print. |
 | `crates/sisuc/tests/programs` | The programs the small-stack tests run. |

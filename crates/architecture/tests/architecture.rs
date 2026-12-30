@@ -276,8 +276,12 @@ fn source(path: &Path) -> syn::File {
     syn::parse_file(&text).unwrap_or_else(|e| panic!("{} should parse: {e}", path.display()))
 }
 
+fn sisuc_src() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../sisuc/src")
+}
+
 fn lib() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs")
+    sisuc_src().join("lib.rs")
 }
 
 /// The top-level modules that `lib.rs` declares, outside test code.
@@ -567,7 +571,7 @@ fn optimize_callers(file: &syn::File) -> Vec<String> {
 /// not see `optimize` under another name, or a direct call of `run_passes`.
 #[test]
 fn codegen_tests_should_call_optimize_only_in_optimized_after() {
-    let ast = source(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/codegen/tests.rs"));
+    let ast = source(&sisuc_src().join("codegen/tests.rs"));
     assert_eq!(
         optimize_callers(&ast),
         ["optimized_after"],
@@ -1002,7 +1006,7 @@ fn count_infer_matches(file: &syn::File) -> usize {
 /// The non-test files of `src/` outside `check/infer.rs` and `check/infer/` that use
 /// `TypeKind::Infer` in code, with how many times each file uses it.
 fn infer_matches() -> BTreeMap<String, usize> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let root = sisuc_src();
     let mut found = BTreeMap::new();
     for (file, parsed) in non_test_files(&root, &[lib(), root.join("main.rs")]) {
         if file == "check/infer.rs" || file.starts_with("check/infer/") {
@@ -2645,7 +2649,7 @@ fn check_type_kind_wildcards(
 }
 
 fn ir_wildcards(target: WildcardTarget) -> WildcardReport {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let root = sisuc_src();
     let seeds = match target {
         WildcardTarget::TypeKind => vec![root.join("check/mod.rs"), root.join("codegen/mod.rs")],
         WildcardTarget::TirExprKind => vec![lib(), root.join("main.rs")],
@@ -3809,7 +3813,7 @@ fn coverage_walker_rest_patterns(file: &syn::File) -> Vec<String> {
 /// THEN all three walkers exist and destructure every `tir::` field explicitly
 #[test]
 fn coverage_walkers_should_not_use_rest_patterns() {
-    let file = source(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/coverage.rs"));
+    let file = source(&sisuc_src().join("coverage.rs"));
     let violations = coverage_walker_rest_patterns(&file);
     assert!(
         violations.is_empty(),
@@ -3894,7 +3898,7 @@ fn raw_check_find_calls(file_name: &str, file: &syn::File) -> Vec<String> {
 /// THEN none exist, so callers use `Source::token_in_gap` or `Source.comments`
 #[test]
 fn check_module_should_not_use_raw_find_for_optional_chain_or_comments() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = sisuc_src();
     let mut violations = Vec::new();
     for (file, parsed) in non_test_files(&src, &[src.join("check/mod.rs")]) {
         violations.extend(raw_check_find_calls(&file, &parsed));

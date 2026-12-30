@@ -19,7 +19,7 @@ How the Sisu compiler turns source text into a native executable, one stage at a
 
   <div class="w doc">
     <nav class="toc" aria-label="On this page"><details open><summary>On this page</summary><ol>
-      <li><a href="#crates">The four crates</a></li>
+      <li><a href="#crates">The five crates</a></li>
       <li><a href="#pipeline">The pipeline</a></li>
       <li><a href="#memory">Memory</a></li>
       <li><a href="#runtime">The runtime</a></li>
@@ -29,11 +29,12 @@ How the Sisu compiler turns source text into a native executable, one stage at a
     </ol></details></nav>
 
     <article class="prose">
-      <h2 id="crates">The four crates</h2>
-      <p>The repository is one Cargo workspace with four crates. All are written in Rust.</p>
+      <h2 id="crates">The five crates</h2>
+      <p>The repository is one Cargo workspace with five crates. All are written in Rust.</p>
       <div class="tbl-wrap"><table class="tbl">
         <thead><tr><th>Crate</th><th>What it is</th></tr></thead>
         <tbody>
+          <tr><td><code class="nowrap">sisu-architecture</code></td><td>In <code>crates/architecture</code>. Static-rule and module-layer tests for <code>sisuc</code>.</td></tr>
           <tr><td><code>sisuc</code></td><td>In <code>crates/sisuc</code>. The compiler. A library that holds every stage, and a small binary that runs it.</td></tr>
           <tr><td><code class="nowrap">sisu-runtime</code></td><td>In <code>crates/runtime</code>. The runtime's code: a library with a C ABI.</td></tr>
           <tr><td><code class="nowrap">sisu-runtime-mimalloc</code></td><td>In <code>crates/runtime-mimalloc</code>. A static library that links <code>sisu-runtime</code> and allocates with mimalloc. Compiled programs link it by default.</td></tr>
