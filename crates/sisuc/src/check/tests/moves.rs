@@ -1712,3 +1712,288 @@ fn take(move t: Tok) -> i64 { t.id }";
     ];
     check_rows("use_after_move_in_assert", &rows);
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single table covering all held implicit-return forms"
+)]
+fn implicit_return_of_held_nocopy_local_should_report_overlap() {
+    let h = "struct Handle: NoCopy { s: string }\n";
+    let opt = "struct Handle: NoCopy { s: string }\nenum Opt { Full(Handle); Empty }\n";
+    let primary = "\
+struct Handle: NoCopy { s: string }
+enum Opt { Full(Handle); Empty }
+fn f() -> Opt {
+    let x = Opt.Full(Handle(s: \"hello\"))
+    let Opt.Full(h) = x else { return Opt.Empty }
+    print(h.s)
+    return x
+}
+fn main() { let _ = f() }";
+    let rows = vec![
+        ("let else return", primary.to_owned(), vec![Overlap]),
+        (
+            "let else tail",
+            format!(
+                "{opt}fn f() -> Opt {{ let x = Opt.Full(Handle(s: \"hello\")); let Opt.Full(h) = x else {{ return Opt.Empty }}; print(h.s); x }}\nfn main() {{ let _ = f() }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "for return",
+            format!(
+                "{h}fn f() -> [Handle] {{ let xs = [Handle(s: \"hello\")]; for h in xs {{ print(h.s); return xs }}; xs }}\nfn main() {{ let _ = f() }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "if let return",
+            format!(
+                "{h}fn f() -> Handle? {{ let x: Handle? = Handle(s: \"hello\"); if let h = x {{ print(h.s); return x }}; None }}\nfn main() {{ let _ = f() }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "if let tail",
+            format!(
+                "{h}fn f() -> Handle? {{ let x: Handle? = Handle(s: \"hello\"); if let h = x {{ print(h.s); x }} else {{ None }} }}\nfn main() {{ let _ = f() }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "match arm return",
+            format!(
+                "{opt}fn f() -> Opt {{ let x = Opt.Full(Handle(s: \"hello\")); match x {{ Opt.Full(h) => {{ print(h.s); return x }}; Opt.Empty => Opt.Empty }} }}\nfn main() {{ let _ = f() }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "match guard return",
+            format!(
+                "{opt}fn f(cond: bool) -> Opt {{ let x = Opt.Full(Handle(s: \"hello\")); match x {{ Opt.Full(h) if if cond {{ return x }} else {{ h.s.len() > 0 }} => {{ print(h.s); Opt.Empty }}; _ => Opt.Empty }} }}\nfn main() {{ let _ = f(true) }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "wrapped return",
+            format!(
+                "{h}fn f() -> Handle?? {{ let x: Handle? = Handle(s: \"hello\"); if let h = x {{ print(h.s); return x }}; None }}\nfn main() {{ let _ = f() }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "move param return",
+            format!(
+                "{h}fn f(move x: Handle?) -> Handle? {{ if let h = x {{ print(h.s); return x }}; x }}\nfn main() {{ let _ = f(Handle(s: \"hello\")) }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "owned binding return",
+            format!(
+                "{h}fn f() -> Handle? {{ let x: Handle?? = Some(Some(Handle(s: \"hello\"))); if let opt = move x {{ if let h = opt {{ print(h.s); return opt }} }}; None }}\nfn main() {{ let _ = f() }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "open call return",
+            format!(
+                "{h}fn sink(h: Handle, n: i64) {{ print(h.s); print(n) }}\nfn f(cond: bool) -> Handle {{ let h = Handle(s: \"hello\"); sink(h, if cond {{ return h }} else {{ 1 }}); h }}\nfn main() {{ let _ = f(true) }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "open index return",
+            format!(
+                "{h}fn f(cond: bool) -> [Handle] {{ let xs = [Handle(s: \"hello\")]; print(xs[if cond {{ return xs }} else {{ 0 }}].s); xs }}\nfn main() {{ let _ = f(true) }}"
+            ),
+            vec![Overlap],
+        ),
+    ];
+    check_rows("implicit_return_of_held_nocopy_local", &rows);
+
+    let (_, ds) = checked(primary);
+    assert_eq!(ds.len(), 1, "primary repro diagnostics: {ds:?}");
+    assert_eq!(ds[0].code(), Overlap);
+    let span = ds[0].span();
+    assert_eq!(at(primary, span), (7, 12), "span should start on `x`");
+    assert_eq!(
+        &primary[span.start()..span.end()],
+        "x",
+        "span should cover `x` in `return x`"
+    );
+}
+
+#[test]
+fn counted_binding_of_nocopy_enum_should_hold_scrutinee() {
+    let opt = "\
+struct Handle: NoCopy { s: string }
+enum OptStr { Full(Handle, string); Empty }
+";
+    let wrap = "\
+struct Handle: NoCopy { s: string }
+enum Wrap<T> { Full(Handle, T); Empty }
+";
+    let rows = vec![
+        (
+            "let else return x",
+            format!(
+                "{opt}fn f() -> OptStr {{ let h = Handle(s: \"hello\"); print(h.s); let x = OptStr.Full(move h, \"tag\"); let OptStr.Full(_, t) = x else {{ return OptStr.Empty }}; print(t); return x }}\nfn main() {{ let _ = f() }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "let else return move x",
+            format!(
+                "{opt}fn f() -> OptStr {{ let h = Handle(s: \"hello\"); print(h.s); let x = OptStr.Full(move h, \"tag\"); let OptStr.Full(_, t) = x else {{ return OptStr.Empty }}; print(t); return move x }}\nfn main() {{ let _ = f() }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "let else assign x",
+            format!(
+                "{opt}fn main() {{ let h = Handle(s: \"hello\"); print(h.s); let mut x = OptStr.Full(move h, \"tag\"); let OptStr.Full(_, t) = x else {{ return }}; x = OptStr.Empty; print(t) }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "match return x",
+            format!(
+                "{opt}fn f() -> OptStr {{ let h = Handle(s: \"hello\"); print(h.s); let x = OptStr.Full(move h, \"tag\"); match x {{ OptStr.Full(_, t) => {{ print(t); return x }}; OptStr.Empty => OptStr.Empty }} }}\nfn main() {{ let _ = f() }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "match return move x",
+            format!(
+                "{opt}fn f() -> OptStr {{ let h = Handle(s: \"hello\"); print(h.s); let x = OptStr.Full(move h, \"tag\"); match x {{ OptStr.Full(_, t) => {{ print(t); return move x }}; OptStr.Empty => OptStr.Empty }} }}\nfn main() {{ let _ = f() }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "match assign x",
+            format!(
+                "{opt}fn main() {{ let h = Handle(s: \"hello\"); print(h.s); let mut x = OptStr.Full(move h, \"tag\"); match x {{ OptStr.Full(_, t) => {{ x = OptStr.Empty; print(t) }}; OptStr.Empty => {{}} }} }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "generic wrap let else return x",
+            format!(
+                "{wrap}fn g<T>(move x: Wrap<T>) -> Wrap<T> {{ let Wrap.Full(_, t) = x else {{ return Wrap.Empty }}; let _ = t; return x }}\nfn main() {{ let h = Handle(s: \"hello\"); print(h.s); let _ = g(Wrap.Full(move h, \"tag\")) }}"
+            ),
+            vec![Overlap],
+        ),
+    ];
+    check_rows("counted_binding_of_nocopy_enum", &rows);
+}
+
+#[test]
+fn move_required_while_held_by_read_binding_should_omit_safe_fix() {
+    let h = "struct Handle: NoCopy { s: string }\n";
+    let opt = "struct Handle: NoCopy { s: string }\nenum Opt { Full(Handle); Empty }\n";
+    let cases = [
+        (
+            "let else held binding",
+            format!(
+                "{opt}fn f() -> Opt {{ let x = Opt.Full(Handle(s: \"hello\")); let Opt.Full(h) = x else {{ return Opt.Empty }}; print(h.s); let y = x; y }}\nfn main() {{ let _ = f() }}"
+            ),
+            false,
+        ),
+        (
+            "if let held binding",
+            format!(
+                "{h}fn f() -> Handle? {{ let x: Handle? = Handle(s: \"hello\"); if let h = x {{ print(h.s); let y = x; let _ = y }}; None }}\nfn main() {{ let _ = f() }}"
+            ),
+            false,
+        ),
+        (
+            "unheld local, unchanged",
+            format!(
+                "{opt}fn f() -> Opt {{ let x = Opt.Full(Handle(s: \"hello\")); let y = x; y }}\nfn main() {{ let _ = f() }}"
+            ),
+            true,
+        ),
+    ];
+    for (label, src, expect_safe) in &cases {
+        let (_, ds) = checked(src);
+        let req = ds
+            .iter()
+            .find(|d| d.code() == MoveRequired)
+            .unwrap_or_else(|| panic!("row `{label}` should report MoveRequired, got {ds:?}"));
+        assert_eq!(
+            req.fixes().iter().any(Fix::safe),
+            *expect_safe,
+            "row `{label}` safe fix mismatch: {:?}",
+            req.fixes()
+        );
+    }
+}
+
+#[test]
+fn unheld_return_and_copyable_binding_controls_should_stay_accepted() {
+    let opt = "struct Handle: NoCopy { s: string }\nenum Opt { Full(Handle); Empty }\n";
+    let opt_int = "struct Handle: NoCopy { s: string }\nenum OptInt { Full(Handle, i64); Empty }\n";
+    let box_s = "enum BoxS { Has(string); Empty }\n";
+    let pair = "\
+struct Handle: NoCopy { s: string }
+enum OptStr { Full(Handle, string); Empty }
+struct Pair { opt: OptStr; n: i64 }
+";
+    let rows = vec![
+        (
+            "uncounted i64 binding assign, unchanged",
+            format!(
+                "{opt_int}fn main() {{ let h = Handle(s: \"hello\"); print(h.s); let mut x = OptInt.Full(move h, 7); let OptInt.Full(_, n) = x else {{ return }}; x = OptInt.Empty; print(n) }}"
+            ),
+            vec![],
+        ),
+        (
+            "uncounted i64 binding return, unchanged",
+            format!(
+                "{opt_int}fn f() -> OptInt {{ let h = Handle(s: \"hello\"); print(h.s); let x = OptInt.Full(move h, 7); let OptInt.Full(_, n) = x else {{ return OptInt.Empty }}; print(n); return x }}\nfn main() {{ let _ = f() }}"
+            ),
+            vec![],
+        ),
+        (
+            "wildcard binding return, unchanged",
+            format!(
+                "{opt}fn f() -> Opt {{ let h = Handle(s: \"hello\"); print(h.s); let x = Opt.Full(move h); let Opt.Full(_) = x else {{ return Opt.Empty }}; return x }}\nfn main() {{ let _ = f() }}"
+            ),
+            vec![],
+        ),
+        (
+            "copyable enum match return move, unchanged",
+            format!(
+                "{box_s}fn f() -> BoxS {{ let x = BoxS.Has(\"tag\"); match x {{ BoxS.Has(t) => {{ print(t); return move x }}; BoxS.Empty => BoxS.Empty }} }}\nfn main() {{ let _ = f() }}"
+            ),
+            vec![],
+        ),
+        (
+            "copyable enum let else return, unchanged",
+            format!(
+                "{box_s}fn f() -> BoxS {{ let x = BoxS.Has(\"tag\"); let BoxS.Has(t) = x else {{ return BoxS.Empty }}; print(t); return x }}\nfn main() {{ let _ = f() }}"
+            ),
+            vec![],
+        ),
+        (
+            "copyable if let return, unchanged",
+            "fn f() -> string? { let opt: string? = \"tag\"; if let s = opt { print(s); return opt }; None }\nfn main() { let _ = f() }".to_owned(),
+            vec![],
+        ),
+        (
+            "copyable for return, unchanged",
+            "fn f() -> [string] { let xs = [\"tag\"]; for s in xs { print(s); return xs }; xs }\nfn main() { let _ = f() }".to_owned(),
+            vec![],
+        ),
+        (
+            "disjoint struct field write, unchanged",
+            format!(
+                "{pair}fn f() -> OptStr {{ let h = Handle(s: \"hello\"); print(h.s); let mut b = Pair(opt: OptStr.Full(move h, \"tag\"), n: 1); let OptStr.Full(_, t) = b.opt else {{ return OptStr.Empty }}; b.n = 2; print(b.n); print(t); OptStr.Empty }}\nfn main() {{ let _ = f() }}"
+            ),
+            vec![],
+        ),
+    ];
+    check_rows("unheld_return_and_copyable_binding_controls", &rows);
+}
