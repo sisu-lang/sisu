@@ -2279,6 +2279,51 @@ fn rc_checks_should_guard_retain_release_drop_and_exit() {
     assert!(after_check.contains("ret i32 0"), "{main}");
 }
 
+/// Asserts that `body` checks the loaded box count `< 1` before `count == 1`, branching to
+/// `rc.fault*` (`sisu_rc_fault(1)`) or `rc.ok*` where `count == 1` lives. Returns the box pointer,
+/// the `slt`/`br`/`eq` line indices, and the `rc.ok*` block label.
+fn assert_box_count_checked<'a>(
+    label: &str,
+    body: &'a str,
+) -> (&'a str, usize, usize, usize, &'a str) {
+    let eq_step = |t: &str| t.starts_with("icmp eq i64 ") && t.ends_with(", 1");
+    assert_count_checked(body, 1, &eq_step);
+
+    let lines: Vec<&str> = body.lines().map(str::trim).collect();
+    let (eq_at, _, eq_text) = instruction(&lines, &eq_step)
+        .unwrap_or_else(|| panic!("{label}: no uniqueness check in\n{body}"));
+    let count_val = i64_operand(eq_text)
+        .unwrap_or_else(|| panic!("{label}: {eq_text:?} should use an i64 count in\n{body}"));
+    let box_ptr = count_owner(&lines, eq_text)
+        .unwrap_or_else(|| panic!("{label}: {eq_text:?} should use a loaded box count in\n{body}"));
+    let (slt_at, dead, _) = instruction(&lines, &|t| {
+        t.starts_with("icmp slt i64 ")
+            && t.ends_with(", 1")
+            && i64_operand(t) == Some(count_val)
+            && count_owner(&lines, t) == Some(box_ptr)
+    })
+    .unwrap_or_else(|| {
+        panic!("{label}: no `< 1` check reusing loaded count {count_val} of {box_ptr} in\n{body}")
+    });
+    let (branch_at, fault_lbl, ok_lbl) = cond_branch(&lines, dead)
+        .unwrap_or_else(|| panic!("{label}: no branch on {dead} in\n{body}"));
+    assert_eq!(
+        assert_faults_on(&lines, dead, 1, body),
+        branch_at,
+        "{label}: fault branch should match conditional branch in\n{body}"
+    );
+    assert!(
+        fault_lbl.starts_with("rc.fault") && ok_lbl.starts_with("rc.ok"),
+        "{label}: expected rc.fault/rc.ok targets, got {fault_lbl}/{ok_lbl} in\n{body}"
+    );
+    assert_eq!(
+        block_of(body, eq_at),
+        Some(ok_lbl),
+        "{label}: uniqueness check should live in {ok_lbl} in\n{body}"
+    );
+    (box_ptr, slt_at, branch_at, eq_at, ok_lbl)
+}
+
 /// GIVEN a program with a recursive enum that unboxes a boxed payload.
 /// WHEN codegen compiles it with `--rc-checks`.
 /// THEN `@sisu_rc.unbox.Expr` checks `count < 1` before loading payload or testing `count == 1`.
@@ -2307,36 +2352,9 @@ fn main() {
         .print_to_string()
         .to_string();
     let body = function_body(&ir, "define internal ptr @sisu_rc.unbox.Expr(ptr");
-    let eq_step = |t: &str| t.starts_with("icmp eq i64 ") && t.ends_with(", 1");
-    assert_count_checked(body, 1, &eq_step);
-
+    let (box_ptr, slt_at, branch_at, eq_at, ok_lbl) =
+        assert_box_count_checked("unbox_checked", body);
     let lines: Vec<&str> = body.lines().map(str::trim).collect();
-    let (eq_at, _, eq_text) =
-        instruction(&lines, &eq_step).unwrap_or_else(|| panic!("no uniqueness check in\n{body}"));
-    let count_val = i64_operand(eq_text)
-        .unwrap_or_else(|| panic!("{eq_text:?} should use an i64 count in\n{body}"));
-    let box_ptr = count_owner(&lines, eq_text)
-        .unwrap_or_else(|| panic!("{eq_text:?} should use a loaded box count in\n{body}"));
-    let (slt_at, dead, _) = instruction(&lines, &|t| {
-        t.starts_with("icmp slt i64 ")
-            && t.ends_with(", 1")
-            && i64_operand(t) == Some(count_val)
-            && count_owner(&lines, t) == Some(box_ptr)
-    })
-    .unwrap_or_else(|| {
-        panic!("no `< 1` check reusing loaded count {count_val} of {box_ptr} in\n{body}")
-    });
-    let (branch_at, fault_lbl, ok_lbl) =
-        cond_branch(&lines, dead).unwrap_or_else(|| panic!("no branch on {dead} in\n{body}"));
-    assert_eq!(
-        assert_faults_on(&lines, dead, 1, body),
-        branch_at,
-        "fault branch should match conditional branch in\n{body}"
-    );
-    assert!(
-        fault_lbl.starts_with("rc.fault") && ok_lbl.starts_with("rc.ok"),
-        "expected rc.fault/rc.ok targets, got {fault_lbl}/{ok_lbl} in\n{body}"
-    );
 
     let gep_suffix = format!("ptr {box_ptr}, i32 0, i32 1");
     let (gep_at, payload_ptr, _) = instruction(&lines, &|t| {
@@ -2400,7 +2418,6 @@ fn main() {
     let checked = compiled_with(&context, src, true)
         .print_to_string()
         .to_string();
-    let eq_step = |t: &str| t.starts_with("icmp eq i64 ") && t.ends_with(", 1");
     for (label, header) in [
         (
             "drop_box_checked, unchanged",
@@ -2412,24 +2429,7 @@ fn main() {
         ),
     ] {
         let body = function_body(&checked, header);
-        assert_count_checked(body, 1, &eq_step);
-        let lines: Vec<&str> = body.lines().map(str::trim).collect();
-        let (_, _, eq_text) = instruction(&lines, &eq_step)
-            .unwrap_or_else(|| panic!("{label}: no uniqueness check in\n{body}"));
-        let count_val = i64_operand(eq_text)
-            .unwrap_or_else(|| panic!("{label}: {eq_text:?} should use an i64 count in\n{body}"));
-        let (_, dead, _) = instruction(&lines, &|t| {
-            t.starts_with("icmp slt i64 ")
-                && t.ends_with(", 1")
-                && i64_operand(t) == Some(count_val)
-        })
-        .unwrap_or_else(|| {
-            panic!("{label}: no `< 1` check reusing loaded count {count_val} in\n{body}")
-        });
-        assert!(
-            cond_branch(&lines, dead).is_some(),
-            "{label}: no branch on {dead} in\n{body}"
-        );
+        assert_box_count_checked(label, body);
     }
 
     let plain = compiled_with(&context, src, false)
