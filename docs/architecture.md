@@ -410,6 +410,8 @@ A `push`, write, compound write or `mut self` call through `?.` uses
 before the right side or arguments run, and again before writing or storing
 back. For multi-step chains, `if_present_all` emits one
 `Terminator::TestPresentChain` so `mir`, codegen and the certifier stay linear.
+When `sisu verify` records branch coverage, `if_present_all` emits per-step
+`TestPresent` blocks so each `?.` step records its own `Cover` point.
 In the second pass, presence tests run before `MakeUnique`, so a `None` no-op
 copies nothing. A `?.` `mut self` call on a local root takes when the take
 rules hold. Using `--no-take`, or a same-root `mut` argument
