@@ -67,10 +67,15 @@ impl Checker<'_> {
         let labeled = match self.positional_shape(span, &path, 1, args) {
             Ok(labeled) => labeled,
             Err(reported) => {
+                if let Some(ty) = closed_alias(through) {
+                    return Err(Poisoned::typed(ty, reported));
+                }
                 let (declared, _, ret) = some_shape(open);
-                let fixed = closed_alias(through)
-                    .or_else(|| self.counted_result(Some(ret), &declared, &[], &[], site));
-                return Err(Poisoned::new(fixed, reported));
+                return Err(self.failed_counted_call(
+                    (Some(ret), &declared, &[], &[]),
+                    site,
+                    reported,
+                ));
             }
         };
         // An alias `type M<T> = T?` is `Option` over its parameter: an expected optional fixes
@@ -191,33 +196,18 @@ impl Checker<'_> {
                 let reported = (arg.err().map(|failed| failed.reported()))
                     .or(labeled)
                     .expect("a `Some` that fails should have a failed part");
-                // No argument settles the payload in a call with a failed part.
-                let ty = self.failed_some((through, open), site, list.get());
-                Err(Poisoned::new(ty, reported))
+                if let Some(ty) = closed_alias(through) {
+                    return Err(Poisoned::typed(ty, reported));
+                }
+                let (declared, _, ret) = some_shape(open);
+                let written = written_args(site, list.get(), 0);
+                Err(self.failed_call(
+                    (None, true, reported),
+                    (Some(ret), declared.len(), &[], &[]),
+                    written,
+                ))
             }
         }
-    }
-
-    /// The type of a `Some` at `site`, through `through`, whose argument fails. `open` is
-    /// `through` when it takes parameters. `list` is the type arguments that the call found. An
-    /// alias with no open parameter fixes the type, as does a written list; else `None`, as no
-    /// argument settles the payload in a call with a failed part.
-    fn failed_some(
-        &mut self,
-        (through, open): (Option<&Through>, Option<&Through>),
-        site: Site<'_>,
-        list: &[Type],
-    ) -> Option<Type> {
-        closed_alias(through).or_else(|| {
-            let (declared, _, ret) = some_shape(open);
-            self.fixed_result(
-                Some(ret),
-                declared.len(),
-                &[],
-                &[],
-                written_args(site, list, 0),
-            )
-        })
     }
 
     /// `Option.member`, or `Option.member(args)` when `call` gives the arguments and the span of

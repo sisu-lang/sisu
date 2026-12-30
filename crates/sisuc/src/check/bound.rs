@@ -137,8 +137,12 @@ impl Checker<'_> {
         owner.extend_from_slice(iargs.get());
         Checker::stamp_mut_params(args, &requirement.modes, &mut self.body.memos.mut_values);
         if params.len() != args.len() {
-            let fixed = self.counted_result(ret, &declared, &owner, &bounds, site);
-            return self.wrong_count(span, name, params.len(), args, fixed);
+            let reported = self.wrong_count(span, name, params.len(), args);
+            return Err(self.failed_counted_call(
+                (ret, &declared, &owner, &bounds),
+                site,
+                reported,
+            ));
         }
         let mut_site = MutSite {
             callee: &name,
@@ -201,8 +205,11 @@ impl Checker<'_> {
                     (Ok(_), None) => self.proof(span), // proof: declaration
                 };
                 let written = written_args(site, list.get(), owner.len());
-                let sig = (ret, declared.len(), &owner[..]);
-                Err(self.failed_call((solved, parted, reported), sig, written))
+                Err(self.failed_call(
+                    (solved, parted, reported),
+                    (ret, declared.len(), &owner[..], &[]),
+                    written,
+                ))
             }
         }
     }

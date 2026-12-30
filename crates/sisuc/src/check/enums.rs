@@ -540,8 +540,11 @@ impl Checker<'_> {
         let labeled = match shape {
             Ok(labeled) => labeled,
             Err(reported) => {
-                let fixed = self.counted_result(Some(ret), &declared, &[], &bounds, site);
-                return Err(Poisoned::new(fixed, reported));
+                return Err(self.failed_counted_call(
+                    (Some(ret), &declared, &[], &bounds),
+                    site,
+                    reported,
+                ));
             }
         };
         let sig = GenericSig {
@@ -578,9 +581,12 @@ impl Checker<'_> {
                 let reported = (args.err().map(|failed| failed.reported()))
                     .or(refused)
                     .expect("a variant that fails should have a failed part");
-                // No argument settles a parameter in a call with a failed part.
                 let written = written_args(site, list.get(), 0);
-                self.failed_build((held.is_ok(), reported), (ret, declared.len()), written)
+                Err(self.failed_call(
+                    (None, true, reported),
+                    (held.is_ok().then_some(ret), declared.len(), &[], &[]),
+                    written,
+                ))
             }
         }
     }

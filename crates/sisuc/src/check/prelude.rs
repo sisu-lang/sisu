@@ -103,7 +103,8 @@ impl Checker<'_> {
             Ok(shown) => shown,
             Err(failed) => return failed,
         };
-        // No argument settles `T` in a call with a failed part.
+        // As `failed_call` states, no argument settles `T` in a call with a failed part.
+        // `dbg` has no receiver and takes no written type arguments, so the result is untyped.
         let ty = match &checked {
             Ok(value) => value.ty,
             Err(failed) => {

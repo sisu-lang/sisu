@@ -101,7 +101,7 @@ use unused_names::{Owner, Pending, Use, Used};
 /// A callee whose result names a parameter that only the arguments bind gives an untyped value,
 /// as `dbg`, `get` and a conversion do. So does a call whose written type arguments fail. So
 /// does a call that gives a bound to its own parameter, when that bound fails or no list is
-/// written. The corrected call is untyped then (`Checker::counted_result`).
+/// written. The corrected call is untyped then (`Checker::failed_counted_call`).
 ///
 /// A construction of a generic class or variant keeps the type that its written list, or its
 /// alias, fixes. It is untyped when that list fails, or fails a bound.
