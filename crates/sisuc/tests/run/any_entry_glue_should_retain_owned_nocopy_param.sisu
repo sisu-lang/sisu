@@ -1,0 +1,349 @@
+// GIVEN `any` interfaces whose concrete methods own plain `NoCopy` counted arguments across value shapes
+// WHEN `main` selects conformances at run time and calls each method through `any`
+// THEN each call keeps the caller's values live and prints each expected value with no memory error
+// AND `-O2` keeps every indirect `any` dispatch in the helper functions
+// o2-indirect-calls: call_worker 10
+// o2-indirect-calls: call_child 4
+// o2-indirect-calls: call_mut 2
+
+struct Token: NoCopy {
+    name: string
+}
+
+struct Pad {
+    a: i64
+    _b: i64
+    _c: i64
+    _d: i64
+    _e: i64
+    _f: i64
+    _g: i64
+    _h: i64
+}
+
+struct Big: NoCopy {
+    name: string
+    p1: Pad
+    p2: Pad
+    p3: Pad
+    p4: Pad
+}
+
+enum Opt {
+    Full(Token)
+    Empty
+}
+
+struct Z: NoCopy {
+    fn mark(self) -> i64 {
+        0
+    }
+}
+
+struct U: NoCopy {
+    n: i64
+}
+
+fn sink_tok(t: Token, n: i64) -> i64 {
+    print(t.name)
+    n
+}
+
+fn sink_big(b: Big, n: i64) -> i64 {
+    print(b.name)
+    b.p1.a + b.p2.a + b.p3.a + b.p4.a + n
+}
+
+fn sink_opt(o: Opt, n: i64) -> i64 {
+    match o {
+        Opt.Full(t) => t.name.len() + n
+        Opt.Empty => n
+    }
+}
+
+fn sink_arr(xs: [Token], n: i64) -> i64 {
+    xs[0].name.len() + n
+}
+
+fn sink_maybe(m: Token?, n: i64) -> i64 {
+    match m {
+        Some(t) => t.name.len() + n
+        None => n
+    }
+}
+
+fn sink_u(u: U, n: i64) -> i64 {
+    u.n + n
+}
+
+fn sink_str(s: string, n: i64) -> i64 {
+    s.len() + n
+}
+
+fn sink_w1(w: W1, n: i64) -> i64 {
+    w.tag.len() + n
+}
+
+fn sink_w2(w: W2, n: i64) -> i64 {
+    w.tag.len() + n
+}
+
+interface Worker {
+    fn work_tok(self, t: Token) -> i64
+    fn work_big(self, b: Big) -> i64
+    fn work_opt(self, o: Opt) -> i64
+    fn work_arr(self, xs: [Token]) -> i64
+    fn work_maybe(self, m: Token?) -> i64
+    fn work_mixed(self, a: Token, b: string, mut c: Token, move d: Token, e: Token) -> i64
+    fn work_zst(self, u: unit, z: Z, t: Token) -> i64
+    fn work_controls(self, borrowed: Token, owned_str: string, borrowed_str: string, uncounted: U) -> i64
+}
+
+interface Child: Worker {
+    fn label(self) -> string
+}
+
+interface MutWorker {
+    fn work_mut(mut self, t: Token) -> i64
+    fn count(self) -> i64
+}
+
+struct W1: Child {
+    tag: string
+    fn label(self) -> string {
+        self.tag
+    }
+    fn work_tok(self, t: Token) -> i64 {
+        let a = sink_w1(self, if self.tag.len() > 0 { 1 } else { 2 })
+        let b = sink_tok(t, if t.name.len() > 0 { 1 } else { 2 })
+        a + b
+    }
+    fn work_big(self, b: Big) -> i64 {
+        sink_big(b, if b.name.len() > 0 { 29 } else { 2 })
+    }
+    fn work_opt(self, o: Opt) -> i64 {
+        sink_opt(
+            o,
+            match o {
+                Opt.Full(t) => if t.name.len() > 0 { 1 } else { 2 }
+                Opt.Empty => 2
+            }
+        )
+    }
+    fn work_arr(self, xs: [Token]) -> i64 {
+        sink_arr(xs, if xs.len() > 0 { 1 } else { 2 })
+    }
+    fn work_maybe(self, m: Token?) -> i64 {
+        sink_maybe(
+            m,
+            match m {
+                Some(t) => if t.name.len() > 0 { 1 } else { 2 }
+                None => 2
+            }
+        )
+    }
+    fn work_mixed(self, a: Token, b: string, mut c: Token, move d: Token, e: Token) -> i64 {
+        let n = sink_tok(a, if a.name.len() > 0 { 1 } else { 2 })
+        c.name = c.name + "!"
+        n + b.len() + d.name.len() + e.name.len()
+    }
+    fn work_zst(self, _u: unit, z: Z, t: Token) -> i64 {
+        sink_tok(t, if t.name.len() > 0 { 12 + z.mark() } else { 2 })
+    }
+    fn work_controls(self, borrowed: Token, owned_str: string, borrowed_str: string, uncounted: U) -> i64 {
+        let o = sink_str(owned_str, if owned_str.len() > 0 { 1 } else { 2 })
+        let u = sink_u(uncounted, if uncounted.n > 0 { 1 } else { 2 })
+        borrowed.name.len() + o + borrowed_str.len() + u
+    }
+}
+
+struct W2: Child {
+    tag: string
+    fn label(self) -> string {
+        self.tag + ":alt"
+    }
+    fn work_tok(self, t: Token) -> i64 {
+        let a = sink_w2(self, if self.tag.len() > 0 { 10 } else { 20 })
+        let b = sink_tok(t, if t.name.len() > 0 { 10 } else { 20 })
+        a + b
+    }
+    fn work_big(self, b: Big) -> i64 {
+        sink_big(b, if b.name.len() > 0 { 40 } else { 20 })
+    }
+    fn work_opt(self, o: Opt) -> i64 {
+        sink_opt(
+            o,
+            match o {
+                Opt.Full(t) => if t.name.len() > 0 { 10 } else { 20 }
+                Opt.Empty => 20
+            }
+        )
+    }
+    fn work_arr(self, xs: [Token]) -> i64 {
+        sink_arr(xs, if xs.len() > 0 { 10 } else { 20 })
+    }
+    fn work_maybe(self, m: Token?) -> i64 {
+        sink_maybe(
+            m,
+            match m {
+                Some(t) => if t.name.len() > 0 { 10 } else { 20 }
+                None => 20
+            }
+        )
+    }
+    fn work_mixed(self, a: Token, b: string, mut c: Token, move d: Token, e: Token) -> i64 {
+        let n = sink_tok(a, if a.name.len() > 0 { 10 } else { 20 })
+        c.name = c.name + "?"
+        n + b.len() + d.name.len() + e.name.len()
+    }
+    fn work_zst(self, _u: unit, z: Z, t: Token) -> i64 {
+        sink_tok(t, if t.name.len() > 0 { 22 + z.mark() } else { 20 })
+    }
+    fn work_controls(self, borrowed: Token, owned_str: string, borrowed_str: string, uncounted: U) -> i64 {
+        let o = sink_str(owned_str, if owned_str.len() > 0 { 10 } else { 20 })
+        let u = sink_u(uncounted, if uncounted.n > 0 { 10 } else { 20 })
+        borrowed.name.len() + o + borrowed_str.len() + u
+    }
+}
+
+struct M1: MutWorker {
+    total: i64
+    tag: string
+    fn work_mut(mut self, t: Token) -> i64 {
+        let n = sink_tok(t, if t.name.len() > 0 { 11 } else { 2 })
+        self.total += n + self.tag.len()
+        self.total
+    }
+    fn count(self) -> i64 {
+        self.total
+    }
+}
+
+struct M2: MutWorker {
+    total: i64
+    tag: string
+    fn work_mut(mut self, t: Token) -> i64 {
+        let n = sink_tok(t, if t.name.len() > 0 { 21 } else { 2 })
+        self.total += n + self.tag.len()
+        self.total
+    }
+    fn count(self) -> i64 {
+        self.total
+    }
+}
+
+fn pad(n: i64) -> Pad {
+    Pad(a: n, _b: 0, _c: 0, _d: 0, _e: 0, _f: 0, _g: 0, _h: 0)
+}
+
+fn pick_child(use_first: bool, tag: string) -> any Child {
+    if use_first {
+        W1(tag: tag)
+    } else {
+        W2(tag: tag)
+    }
+}
+
+fn pick_mut(use_first: bool, tag: string) -> any MutWorker {
+    if use_first {
+        M1(total: 10, tag: tag)
+    } else {
+        M2(total: 20, tag: tag)
+    }
+}
+
+@noinline
+fn call_worker(w: any Worker, seed: string) {
+    let tok = Token(name: seed + " world")
+    print(w.work_tok(tok)) // hello world, 11
+    print(tok.name) // hello world
+
+    let big = Big(name: seed + " world", p1: pad(1), p2: pad(1), p3: pad(1), p4: pad(1))
+    print(w.work_big(big)) // hello world, 33
+    print(big.name) // hello world
+
+    let full = Opt.Full(Token(name: seed + " world"))
+    print(w.work_opt(full)) // 12
+    match full {
+        Opt.Full(t) => print(t.name) // hello world
+        Opt.Empty => print("empty")
+    }
+    let empty = Opt.Empty
+    print(w.work_opt(empty)) // 2
+
+    let arr = [Token(name: seed + " world")]
+    print(w.work_arr(arr)) // 12
+    print(arr[0].name) // hello world
+
+    let some_tok: Token? = Some(Token(name: seed + " world"))
+    print(w.work_maybe(some_tok)) // 12
+    match some_tok {
+        Some(t) => print(t.name) // hello world
+        None => print("none")
+    }
+    let none_tok: Token? = None
+    print(w.work_maybe(none_tok)) // 2
+
+    let a = Token(name: seed + " a")
+    let b = seed + " b"
+    let mut c = Token(name: seed + " c")
+    let d = Token(name: seed + " d")
+    let e = Token(name: seed + " e")
+    print(w.work_mixed(a, b, mut c, move d, e)) // hello a, 22
+    print(a.name) // hello a
+    print(b) // hello b
+    print(c.name) // hello c!
+    print(e.name) // hello e
+
+    let ztok = Token(name: seed + " world")
+    let u: unit = {}
+    print(w.work_zst(u, Z(), ztok)) // hello world, 12
+    print(ztok.name) // hello world
+
+    let borrowed = Token(name: seed + " ctrl")
+    let owned_str = seed + " own"
+    let borrowed_str = seed + " brw"
+    let uncounted = U(n: 7)
+    print(w.work_controls(borrowed, owned_str, borrowed_str, uncounted)) // 37
+    print(borrowed.name) // hello ctrl
+    print(owned_str) // hello own
+    print(borrowed_str) // hello brw
+    print(uncounted.n) // 7
+}
+
+@noinline
+fn call_child(c: any Child, opt_some: (any Worker)?, opt_none: (any Worker)?, seed: string) {
+    let tok = Token(name: seed + " child")
+    print(c.work_tok(tok)) // hello child, 11
+    print(c.label()) // hello tag
+    print(tok.name) // hello child
+
+    let opt_tok = Token(name: seed + " opt")
+    print(opt_some?.work_tok(opt_tok) ?? -1) // hello opt, 11
+    print(opt_none?.work_tok(opt_tok) ?? -1) // -1
+    print(opt_tok.name) // hello opt
+}
+
+@noinline
+fn call_mut(mut m: any MutWorker, seed: string) {
+    let tok = Token(name: seed + " mut")
+    print(m.work_mut(tok)) // hello mut, 28
+    print(m.count()) // 28
+    print(tok.name) // hello mut
+}
+
+fn main() {
+    let seed = read_line() ?? "hello"
+    let use_first = seed == "hello"
+    let w: any Worker = pick_child(use_first, seed + " tag")
+    call_worker(w, seed)
+
+    let c: any Child = pick_child(use_first, seed + " tag")
+    let some_w: (any Worker)? = if use_first { Some(pick_child(use_first, seed + " tag")) } else { None }
+    let none_w: (any Worker)? = if !use_first { Some(pick_child(use_first, seed + " tag")) } else { None }
+    call_child(c, some_w, none_w, seed)
+
+    let mut m: any MutWorker = pick_mut(use_first, seed + " m")
+    call_mut(mut m, seed)
+    print(m.count()) // 28
+}
