@@ -4906,3 +4906,30 @@ fn an_associated_type_alias_choice_chain_should_obey_choice_depth_limit_in_eithe
         }
     }
 }
+
+#[test]
+fn an_associated_type_alias_choice_past_the_limit_should_not_cascade_bound_errors() {
+    let limit = conformance::CHOICE_DEPTH_LIMIT;
+    let mut src = String::from(
+        "interface Tag {}\n\
+         interface Source {\n    type Item\n}\n\
+         interface Bounded {\n    type Out: Tag\n}\n\
+         type It<T> = T.Item\n\
+         struct Bad {}\n\
+         struct C0: Source {\n    type Item = Bad\n}\n",
+    );
+    for i in 1..=limit {
+        let _ = writeln!(
+            src,
+            "struct C{i}: Source {{\n    type Item = It<C{}>\n}}",
+            i - 1,
+        );
+    }
+    let _ = writeln!(
+        src,
+        "struct W: Bounded {{\n    type Out = It<C{limit}>\n}}\nfn main() {{}}"
+    );
+    let (_, ds) = checked(&src);
+    let got: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(got, vec![Code::UnknownType]);
+}

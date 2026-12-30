@@ -4119,7 +4119,19 @@ mod tests {
         let pair = |a, b| class(PAIR, &[a, b]);
         let limit = CHOICE_DEPTH_LIMIT;
         let limit_u16 = u16::try_from(limit).expect("choice depth limit should fit in u16");
-        let (all, chain) = choice_chain_fixture(limit);
+        let (mut all, chain) = choice_chain_fixture(limit);
+        all.add(
+            iface,
+            Conformance {
+                type_params: 1,
+                target: boxed(param(0)),
+                args: TypeArgs::NONE,
+                methods: Vec::<FuncId>::new(),
+                assoc: vec![Some(param(0))],
+                bounds: Vec::new(),
+                no_copy: Vec::new(),
+            },
+        );
         let (mut memo, mut none, mut stuck) =
             (NormalizeMemo::default(), FxHashSet::default(), Vec::new());
 
@@ -4128,6 +4140,10 @@ mod tests {
         for (ty, expected) in [
             (
                 pair(item(chain[1]), item(chain[limit])),
+                pair(Type::I64, Type::I64),
+            ),
+            (
+                pair(item(chain[limit]), item(chain[1])),
                 pair(Type::I64, Type::I64),
             ),
             (
@@ -4141,6 +4157,21 @@ mod tests {
             (
                 Type::array(Type::optional(item(chain[limit]))),
                 Type::array(Type::optional(Type::I64)),
+            ),
+            (item(boxed(item(chain[limit]))), Type::I64),
+            (
+                Type::intern(TypeKind::Assoc(
+                    param(0),
+                    InterfaceId(1),
+                    TypeArgs::intern(&[item(chain[limit])]),
+                    0,
+                )),
+                Type::intern(TypeKind::Assoc(
+                    param(0),
+                    InterfaceId(1),
+                    TypeArgs::intern(&[Type::I64]),
+                    0,
+                )),
             ),
         ] {
             assert_eq!(
