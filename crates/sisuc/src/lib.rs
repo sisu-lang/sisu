@@ -100,7 +100,15 @@ enum Mode {
         source: Source,
         args: Vec<OsString>,
         backend: Backend,
+        options: RunOptions,
     },
+}
+
+/// Cache and logging options for `sisu run`.
+#[derive(Clone, Copy)]
+pub(crate) struct RunOptions {
+    pub(crate) no_cache: bool,
+    pub(crate) verbose: bool,
 }
 
 /// Where the program's text comes from.
@@ -272,7 +280,8 @@ fn execute(mut reporter: Report, format: &Format, mode: Mode) -> ExitCode {
             source,
             args,
             backend,
-        } => return run::run(reporter, format, &source, &args, &backend),
+            options,
+        } => return run::run(reporter, format, &source, &args, &backend, options),
         Mode::Test(_) | Mode::Verify(_) => {
             unreachable!("`cli` should dispatch `Mode::Test` and `Mode::Verify` before `execute`")
         }

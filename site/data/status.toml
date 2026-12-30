@@ -415,8 +415,7 @@ notes = [["Developing Sisu", "docs/development.md#the-nightly-build"]]
 
 [[area.feature]]
 text = "<code>sisu run</code> reuses the build of an unchanged script"
-state = "next"
-horizon = "horizon-1"
+state = "works"
 notes = [["Roadmap: early tooling", "docs/roadmap.md#early-tooling"]]
 
 [[area.feature]]

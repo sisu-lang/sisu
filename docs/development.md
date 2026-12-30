@@ -1508,10 +1508,24 @@ $ ./fib
 832040
 ```
 
-`sisu run` builds into a private temporary directory, runs the program and
-removes the directory. The program has `sisu`'s stdin, stdout and stderr, gets
-everything after the file as its arguments (a `--` there is not passed on), and
-its exit code is `sisu`'s; a panic gives 101. `sisu`'s own flags go before the
+`sisu run` caches clean executables (builds with no warnings) for files and
+inline programs. On a miss, it builds in a staging directory inside the cache,
+moves the executable into place, and runs it. When a build has warnings, or
+caching is disabled or unavailable, it builds in a private temporary directory. The cache lives in `$SISU_CACHE_DIR/run`, else in
+`$XDG_CACHE_HOME/sisu/run` when `XDG_CACHE_HOME` is absolute, else in
+`~/Library/Caches/sisu/run` on macOS or `~/.cache/sisu/run` on Linux.
+`SISU_CACHE_MAX_SIZE` sets the LRU size cap (default 1 GiB) and accepts
+`unlimited`, `0`, bytes, binary suffixes (`K`/`KiB`–`T`/`TiB`), or decimal
+suffixes (`KB`–`TB`). `--no-cache` bypasses lookup and storage once without
+replacing a stored entry. `-v` or `--verbose` logs cache decisions to stderr
+and conflicts with `--format json`. Because the cache key omits `cc` and `PATH`,
+an external `cc`, libc, or `libasan` upgrade can leave a broken cached entry.
+Delete the cache directory, or set `SISU_CACHE_DIR` to a new directory, to
+clear stale entries.
+
+The program shares `sisu`'s stdin, stdout and stderr. It gets everything
+after the file as its arguments (a `--` there is not passed on). Its exit code
+is `sisu`'s, or 101 on a panic. `sisu`'s own flags go before the
 file. A program that does not compile does not run, and `sisu` exits with 1:
 
 ```console

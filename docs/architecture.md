@@ -18,10 +18,9 @@ the terms.
 ## The stages
 
 **Driver** (`crates/sisuc/src/lib.rs`). Reads the command line, runs the
-stages in order and prints diagnostics. `args.rs` parses the command line with
-clap into a `Mode`, one per subcommand plus `--version` and the usage, and `run.rs`
-links a program into a private temporary directory, runs it and removes the
-directory. The `sisu` binary (`main.rs`) runs it on a thread with a 64 MiB
+stages in order and prints diagnostics. `args.rs` parses the command line with clap into a `Mode`, one per subcommand plus `--version`
+and the usage. `run/mod.rs` and `run/cache.rs` run clean programs from the executable cache,
+or build in a private temporary directory, run them, and remove it. The `sisu` binary (`main.rs`) runs it on a thread with a 64 MiB
 stack, and allocates with mimalloc. It reads at most 1 GiB of source,
 so every span offset fits in a `u32`; a larger file is a tool error. The
 commands `check` and `build` (without `--emit`) do not free the typed program,
@@ -666,7 +665,8 @@ threads.
 
 **Link step** (`link.rs`). Before it reads the source, the driver checks
 that the runtime archive exists, and that the output's directory and the
-temporary directory exist. The temporary directory must be writable. For the
+temporary directory exist. `sisu run` reads the source first, and a cache hit
+skips the checks of the temporary directory and `cc`. The temporary directory must be writable. For the
 output, either the existing file or its directory must be writable, and a
 symbolic link is not checked. On macOS, the existing file must be writable,
 because Apple's `ld64` does not replace it. If its directory cannot be

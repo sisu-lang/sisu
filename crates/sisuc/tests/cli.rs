@@ -502,7 +502,7 @@ fn run_should_take_codegen_units() {
     let code = "fn one() -> i64 {\n    1\n}\n\nfn main() {\n    print(one() + 1)\n}\n";
     let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
         .current_dir(env!("CARGO_TARGET_TMPDIR"))
-        .args(["run", "--codegen-units", "2", "-e", code])
+        .args(["run", "--no-cache", "--codegen-units", "2", "-e", code])
         .output()
         .expect("sisu starts");
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -539,7 +539,7 @@ fn main() {
 ";
     let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
         .current_dir(env!("CARGO_TARGET_TMPDIR"))
-        .args(["run", "--codegen-units", "2", "-e", code])
+        .args(["run", "--no-cache", "--codegen-units", "2", "-e", code])
         .output()
         .expect("sisu starts");
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -599,7 +599,7 @@ fn main() {
 ";
     let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
         .current_dir(env!("CARGO_TARGET_TMPDIR"))
-        .args(["run", "--codegen-units", "2", "-e", code])
+        .args(["run", "--no-cache", "--codegen-units", "2", "-e", code])
         .output()
         .expect("sisu starts");
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -2718,7 +2718,7 @@ fn build_and_run_should_accept_an_empty_temporary_directory() {
     let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
         .current_dir(&dir)
         .env("TMPDIR", "")
-        .args(["run", "one.sisu"])
+        .args(["run", "--no-cache", "one.sisu"])
         .output()
         .expect("sisu starts");
     assert_eq!(
@@ -3045,6 +3045,18 @@ fn sisu_run(tmp: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_sisu"));
     command
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests"))
+        .env("TMPDIR", tmp)
+        .arg("run")
+        .arg("--no-cache");
+    command
+}
+
+/// `sisu run`, run from `tests/` with `SISU_CACHE_DIR` set to `cache` and `TMPDIR` set to `tmp`.
+fn sisu_run_cached(cache: &Path, tmp: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sisu"));
+    command
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests"))
+        .env("SISU_CACHE_DIR", cache)
         .env("TMPDIR", tmp)
         .arg("run");
     command
@@ -3574,7 +3586,7 @@ fn run_should_succeed_and_leave_nothing_under_a_restrictive_umask() {
     let out = Command::new("sh")
         .args(["-c", "umask 0200; exec \"$@\"", "sh"])
         .arg(env!("CARGO_BIN_EXE_sisu"))
-        .args(["run", "-e", "fn main() { print(42) }"])
+        .args(["run", "--no-cache", "-e", "fn main() { print(42) }"])
         .env("TMPDIR", &tmp)
         .output()
         .expect("sh starts");
@@ -4312,29 +4324,59 @@ fn run_should_reject_timings() {
 }
 
 /// GIVEN a program that runs
-/// WHEN a command gets a flag of the root command, such as `-v` or `--version`, in any place
+/// WHEN a command gets a flag of the root command or `sisu run` in any place
 /// THEN the exit code is 2
-/// AND standard error says that the command does not take the flag
-/// AND standard error says that only `sisu` with no command takes it
+/// AND standard error names the command that takes the flag
 /// AND standard error has no `--` tip for the flag
 #[test]
 fn commands_should_reject_a_root_flag_with_no_tip_for_a_value() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     fs::write(dir.join("root_flag.sisu"), CLEAN).expect("writes");
-    let rows: [(&[&str], &str, &str); 7] = [
-        (&["check", "-v", "root_flag.sisu"], "check", "-v"),
+    let rows: [(&[&str], &str, &str, &str); 7] = [
+        (
+            &["check", "-v", "root_flag.sisu"],
+            "check",
+            "-v",
+            "`sisu run` takes it",
+        ),
         (
             &["check", "--verbose", "root_flag.sisu"],
             "check",
             "--verbose",
+            "`sisu run` takes it",
         ),
-        (&["build", "-V", "root_flag.sisu"], "build", "-V"),
-        (&["run", "--version", "root_flag.sisu"], "run", "--version"),
-        (&["check", "root_flag.sisu", "-v"], "check", "-v"),
-        (&["explain", "-v", "E0001"], "explain", "-v"),
-        (&["check", "-vV", "root_flag.sisu"], "check", "-v"),
+        (
+            &["build", "-V", "root_flag.sisu"],
+            "build",
+            "-V",
+            "only `sisu` with no command takes it",
+        ),
+        (
+            &["run", "--version", "root_flag.sisu"],
+            "run",
+            "--version",
+            "only `sisu` with no command takes it",
+        ),
+        (
+            &["check", "root_flag.sisu", "-v"],
+            "check",
+            "-v",
+            "`sisu run` takes it",
+        ),
+        (
+            &["explain", "-v", "E0001"],
+            "explain",
+            "-v",
+            "`sisu run` takes it",
+        ),
+        (
+            &["check", "-vV", "root_flag.sisu"],
+            "check",
+            "-v",
+            "`sisu run` takes it",
+        ),
     ];
-    for (args, command, flag) in rows {
+    for (args, command, flag, owner) in rows {
         let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
             .current_dir(dir)
             .args(args)
@@ -4342,9 +4384,7 @@ fn commands_should_reject_a_root_flag_with_no_tip_for_a_value() {
             .expect("sisu starts");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
-        let want = format!(
-            "`sisu {command}` does not take `{flag}`; only `sisu` with no command takes it"
-        );
+        let want = format!("`sisu {command}` does not take `{flag}`; {owner}");
         assert!(stderr.contains(&want), "{args:?}: {stderr}");
         assert!(
             !stderr.contains(&format!("-- {flag}")),
@@ -4709,4 +4749,1773 @@ fn adding_test_should_not_hide_mono_error_in_unused_function() {
     assert_eq!(build.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(stderr.contains("E0163"), "stderr: {stderr}");
+}
+
+/// GIVEN an inline program that prints 1
+/// WHEN `sisu run` runs with `--format json` and either `--verbose` or `-v`
+/// THEN the exit code is 2
+/// AND standard error says that `--verbose` does not work with `--format json`
+#[test]
+fn run_should_reject_verbose_with_json_format() {
+    for flag in ["--verbose", "-v"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
+            .current_dir(env!("CARGO_TARGET_TMPDIR"))
+            .args([
+                "run",
+                flag,
+                "--format",
+                "json",
+                "-e",
+                "fn main() { print(1) }",
+            ])
+            .output()
+            .expect("sisu starts");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{flag}: {stderr}");
+        assert!(
+            stderr.contains("`--verbose` does not work with `--format json`"),
+            "{flag}: {stderr}"
+        );
+    }
+}
+
+/// GIVEN commands other than `sisu run`
+/// WHEN they get `--no-cache` or `-v`
+/// THEN the exit code is 2 and standard error names `sisu run` as the command that takes it
+/// AND `sisu -vV` still exits 0 and prints `commit:`, `host:`, and `llvm:`
+#[test]
+fn run_cache_flags_should_be_rejected_by_other_commands() {
+    let rows: [(&[&str], &str, &str); 3] = [
+        (&["build", "--no-cache"], "build", "--no-cache"),
+        (&["check", "--no-cache"], "check", "--no-cache"),
+        (&["build", "-v"], "build", "-v"),
+    ];
+    for (args, command, flag) in rows {
+        let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
+            .current_dir(env!("CARGO_TARGET_TMPDIR"))
+            .args(args)
+            .output()
+            .expect("sisu starts");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
+        let want = format!("`sisu {command}` does not take `{flag}`; `sisu run` takes it");
+        assert!(stderr.contains(&want), "{args:?}: {stderr}");
+    }
+    let version = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .arg("-vV")
+        .output()
+        .expect("sisu starts");
+    let stdout = String::from_utf8_lossy(&version.stdout);
+    let stderr = String::from_utf8_lossy(&version.stderr);
+    assert_eq!(version.status.code(), Some(0), "{stderr}");
+    assert!(stdout.contains("commit: "), "{stdout}");
+    assert!(stdout.contains("host: "), "{stdout}");
+    assert!(stdout.contains("llvm: "), "{stdout}");
+}
+
+/// GIVEN an inline program that prints `args.len()`
+/// WHEN `sisu run -e` runs with trailing `-v` and `--no-cache`
+/// THEN the exit code is 0 and standard output is `2`
+#[test]
+fn run_should_pass_trailing_cache_flags_to_main() {
+    let cache = scratch_path::empty_dir("run_trailing_cache_flags_cache");
+    let tmp = scratch_path::empty_dir("run_trailing_cache_flags_tmp");
+    let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .env("SISU_CACHE_DIR", &cache)
+        .env("TMPDIR", &tmp)
+        .args([
+            "run",
+            "-e",
+            "fn main(args: [string]) { print(args.len()) }",
+            "-v",
+            "--no-cache",
+        ])
+        .output()
+        .expect("sisu starts");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "2\n", "{stderr}");
+}
+
+/// Returns sorted entry names in `cache/run`, or an empty list when `cache/run` is absent.
+fn cache_entries(cache: &Path) -> Vec<std::ffi::OsString> {
+    let run_dir = cache.join("run");
+    let Ok(read) = fs::read_dir(&run_dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<_> = read
+        .map(|entry| entry.expect("reads cache entry").file_name())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Asserts that `cache/run` holds no `.tmp-sisu-*` staging entries.
+fn assert_no_staging_dirs(cache: &Path) {
+    let left: Vec<_> = cache_entries(cache)
+        .into_iter()
+        .filter(|name| name.to_string_lossy().starts_with(".tmp-sisu-"))
+        .collect();
+    assert!(
+        left.is_empty(),
+        "staging directories left in {}: {left:?}",
+        cache.join("run").display()
+    );
+}
+
+/// Creates a `PATH` prefix with a custom `cc` shell script body.
+fn custom_cc(name: &str, body: &str) -> std::ffi::OsString {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = scratch_path::empty_dir(name);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("cc"))
+        .find(|cc| cc.is_file())
+        .expect("cc is on PATH");
+    let script = format!("#!/bin/sh\nREAL_CC='{}'\n{body}\n", real.display());
+    let cc = dir.join("cc");
+    fs::write(&cc, script).expect("writes fake cc");
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("sets fake cc mode");
+    std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&path)))
+        .expect("PATH joins")
+}
+
+/// GIVEN a clean Sisu file and an empty `SISU_CACHE_DIR`
+/// WHEN `sisu run` runs once with `cc` on `PATH` and again with empty `PATH` and absent `TMPDIR`
+/// THEN both runs exit 0 and print the expected output
+/// AND the cache directory holds one mode `0o700` executable and no `.tmp-sisu-*` entries
+#[test]
+fn run_cached_file_should_hit_without_cc_or_temp_dir() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let real_cache = scratch_path::empty_dir("run_cached_file_symlink_target");
+    fs::set_permissions(&real_cache, fs::Permissions::from_mode(0o700))
+        .expect("sets target cache mode");
+    let sym_root = scratch_path::empty_dir("run_cached_file_symlink_root");
+    let sym_cache = sym_root.join("cache");
+    std::os::unix::fs::symlink(&real_cache, &sym_cache).expect("links cache directory");
+
+    let cases = [
+        ("direct", scratch_path::empty_dir("run_cached_file_direct")),
+        ("symlink", sym_cache),
+    ];
+    for (label, cache) in cases {
+        let tmp = scratch_path::empty_dir(&format!("run_cached_file_{label}_tmp"));
+        let src_dir = scratch_path::empty_dir(&format!("run_cached_file_{label}_src"));
+        let src = src_dir.join("hello.sisu");
+        fs::write(&src, "fn main() { print(\"hello\") }\n").expect("writes source");
+
+        let first = sisu_run_cached(&cache, &tmp)
+            .arg(&src)
+            .output()
+            .expect("sisu starts");
+        let first_err = String::from_utf8_lossy(&first.stderr);
+        assert_eq!(first.status.code(), Some(0), "{label}: {first_err}");
+        assert_eq!(String::from_utf8_lossy(&first.stdout), "hello\n", "{label}");
+        assert_eq!(first_err, "", "{label}");
+
+        let entries = cache_entries(&cache);
+        assert_eq!(entries.len(), 1, "{label}: {entries:?}");
+        assert_no_staging_dirs(&cache);
+        let exe_meta =
+            fs::symlink_metadata(cache.join("run").join(&entries[0])).expect("reads cached exe");
+        assert!(exe_meta.is_file(), "{label}");
+        assert_eq!(exe_meta.permissions().mode() & 0o777, 0o700, "{label}");
+
+        let missing_tmp = tmp.join("absent");
+        let second = sisu_run_cached(&cache, &missing_tmp)
+            .env("PATH", "")
+            .arg(&src)
+            .output()
+            .expect("sisu starts");
+        let second_err = String::from_utf8_lossy(&second.stderr);
+        assert_eq!(second.status.code(), Some(0), "{label}: {second_err}");
+        assert_eq!(
+            String::from_utf8_lossy(&second.stdout),
+            "hello\n",
+            "{label}"
+        );
+        assert_eq!(second_err, "", "{label}");
+        assert_eq!(cache_entries(&cache), entries, "{label}");
+        assert_empty(&tmp);
+    }
+}
+
+/// GIVEN a clean inline program and an empty `SISU_CACHE_DIR`
+/// WHEN `sisu run -e` runs once with `cc` on `PATH` and again with an empty `PATH`
+/// THEN both runs exit 0 and print the expected output
+/// AND the cache directory holds one executable file
+#[test]
+fn run_cached_inline_program_should_hit_without_cc() {
+    let cache = scratch_path::empty_dir("run_cached_inline_cache");
+    let tmp = scratch_path::empty_dir("run_cached_inline_tmp");
+    let code = "fn main() { print(42) }";
+
+    let first = sisu_run_cached(&cache, &tmp)
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    let first_err = String::from_utf8_lossy(&first.stderr);
+    assert_eq!(first.status.code(), Some(0), "{first_err}");
+    assert_eq!(String::from_utf8_lossy(&first.stdout), "42\n");
+
+    let second = sisu_run_cached(&cache, &tmp)
+        .env("PATH", "")
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    let second_err = String::from_utf8_lossy(&second.stderr);
+    assert_eq!(second.status.code(), Some(0), "{second_err}");
+    assert_eq!(String::from_utf8_lossy(&second.stdout), "42\n");
+
+    assert_eq!(cache_entries(&cache).len(), 1);
+    assert_no_staging_dirs(&cache);
+}
+
+/// GIVEN a clean Sisu file that prints its first argument, cached in `SISU_CACHE_DIR`
+/// WHEN `sisu run` runs with `alpha`, `--format json` and `beta`, and `-v` and `gamma` without
+/// `PATH`
+/// THEN all three exit 0 and print `alpha`, `beta`, and `gamma`
+/// AND `--format json` prints one clean summary and `-v` logs `sisu: cache: hit`
+/// AND the cache directory still holds one executable file
+#[test]
+fn run_cache_should_reuse_entry_across_args_format_and_verbose() {
+    let cache = scratch_path::empty_dir("run_cache_reuse_cache");
+    let tmp = scratch_path::empty_dir("run_cache_reuse_tmp");
+    let src_dir = scratch_path::empty_dir("run_cache_reuse_src");
+    let src = src_dir.join("echo.sisu");
+    fs::write(&src, "fn main(args: [string]) { print(args[0]) }\n").expect("writes source");
+
+    let warm = sisu_run_cached(&cache, &tmp)
+        .arg(&src)
+        .arg("warmup")
+        .output()
+        .expect("sisu starts");
+    assert_eq!(
+        warm.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&warm.stderr)
+    );
+
+    let plain = sisu_run_cached(&cache, &tmp)
+        .env("PATH", "")
+        .arg(&src)
+        .arg("alpha")
+        .output()
+        .expect("sisu starts");
+    assert_eq!(plain.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&plain.stdout), "alpha\n");
+    assert_eq!(String::from_utf8_lossy(&plain.stderr), "");
+
+    let json = sisu_run_cached(&cache, &tmp)
+        .env("PATH", "")
+        .args(["--format", "json"])
+        .arg(&src)
+        .arg("beta")
+        .output()
+        .expect("sisu starts");
+    assert_eq!(json.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&json.stdout), "beta\n");
+    let json_err = String::from_utf8_lossy(&json.stderr);
+    let lines: Vec<_> = json_err.lines().collect();
+    assert_eq!(lines.len(), 1, "{json_err}");
+    let summary: serde_json::Value =
+        serde_json::from_str(lines[0]).expect("stderr should hold JSON summary");
+    assert_eq!(summary["kind"], "summary");
+    assert_eq!(summary["errors"], 0);
+    assert_eq!(summary["warnings"], 0);
+
+    let verbose = sisu_run_cached(&cache, &tmp)
+        .env("PATH", "")
+        .arg("-v")
+        .arg(&src)
+        .arg("gamma")
+        .output()
+        .expect("sisu starts");
+    assert_eq!(verbose.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&verbose.stdout), "gamma\n");
+    let verbose_err = String::from_utf8_lossy(&verbose.stderr);
+    assert!(verbose_err.contains("sisu: cache: hit "), "{verbose_err}");
+    assert_eq!(cache_entries(&cache).len(), 1);
+}
+
+/// GIVEN a cached program in `SISU_CACHE_DIR`
+/// WHEN its source bytes, file path, or inline kind changes
+/// THEN each change misses the cache and matches the new input output
+#[test]
+fn run_cache_should_invalidate_on_source_path_and_kind_changes() {
+    let tmp = scratch_path::empty_dir("run_cache_src_tmp");
+    let src_dir = scratch_path::empty_dir("run_cache_src_files");
+
+    let edit_cache = scratch_path::empty_dir("run_cache_edit_cache");
+    let edited = src_dir.join("edit.sisu");
+    fs::write(&edited, "fn main() { print(\"one\") }\n").expect("writes first version");
+    let out1 = sisu_run_cached(&edit_cache, &tmp)
+        .arg(&edited)
+        .output()
+        .expect("sisu starts");
+    assert_eq!(String::from_utf8_lossy(&out1.stdout), "one\n");
+    fs::write(&edited, "fn main() { print(\"two\") }\n").expect("writes second version");
+    let out2 = sisu_run_cached(&edit_cache, &tmp)
+        .arg(&edited)
+        .output()
+        .expect("sisu starts");
+    assert_eq!(String::from_utf8_lossy(&out2.stdout), "two\n");
+    assert_eq!(cache_entries(&edit_cache).len(), 2);
+
+    let path_cache = scratch_path::empty_dir("run_cache_path_cache");
+    let panic_src = "fn main() { let a = [1]; print(a[5]) }\n";
+    let p1 = src_dir.join("p1.sisu");
+    let p2 = src_dir.join("p2.sisu");
+    fs::write(&p1, panic_src).expect("writes p1");
+    fs::write(&p2, panic_src).expect("writes p2");
+    let panic1 = sisu_run_cached(&path_cache, &tmp)
+        .arg(&p1)
+        .output()
+        .expect("sisu starts");
+    assert!(!panic1.status.success());
+    let panic2 = sisu_run_cached(&path_cache, &tmp)
+        .arg(&p2)
+        .output()
+        .expect("sisu starts");
+    assert!(!panic2.status.success());
+    let panic2_err = String::from_utf8_lossy(&panic2.stderr);
+    assert!(panic2_err.contains("p2.sisu"), "{panic2_err}");
+    assert_eq!(cache_entries(&path_cache).len(), 2);
+
+    let kind_cache = scratch_path::empty_dir("run_cache_kind_cache");
+    let same = "fn main() { print(\"same\") }";
+    fs::write(src_dir.join("<inline>"), same).expect("writes file named <inline>");
+    let file_run = sisu_run_cached(&kind_cache, &tmp)
+        .current_dir(&src_dir)
+        .arg("<inline>")
+        .output()
+        .expect("sisu starts");
+    assert_eq!(file_run.status.code(), Some(0));
+    let inline_run = sisu_run_cached(&kind_cache, &tmp)
+        .args(["-e", same])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(inline_run.status.code(), Some(0));
+    assert_eq!(cache_entries(&kind_cache).len(), 2);
+}
+
+/// GIVEN a clean program cached at default `-O0`
+/// WHEN `sisu run` runs with `-O2`, `-O3`, `--rc-checks`, `--codegen-units 2`, and `--no-take`
+/// THEN each flag produces its own cached executable
+#[test]
+fn run_cache_should_invalidate_on_codegen_and_opt_flags() {
+    let cache = scratch_path::empty_dir("run_cache_flags_cache");
+    let tmp = scratch_path::empty_dir("run_cache_flags_tmp");
+    let code = "fn main() { print(1) }";
+
+    let variants: [&[&str]; 6] = [
+        &[],
+        &["-O2"],
+        &["-O3"],
+        &["--rc-checks"],
+        &["--codegen-units", "2"],
+        &["--no-take"],
+    ];
+    for (idx, flags) in variants.into_iter().enumerate() {
+        let out = sisu_run_cached(&cache, &tmp)
+            .args(flags)
+            .args(["-e", code])
+            .output()
+            .expect("sisu starts");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{flags:?}: {stderr}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "1\n", "{flags:?}");
+        assert_eq!(cache_entries(&cache).len(), idx + 1, "{flags:?}");
+    }
+}
+
+/// GIVEN a clean program cached with default allocator and linker
+/// WHEN `sisu run` runs with `--allocator system`, `--linker lld`, or `--sanitize address`
+/// THEN each flag produces its own cached executable
+#[test]
+fn run_cache_should_invalidate_on_allocator_linker_and_sanitizer() {
+    let cache = scratch_path::empty_dir("run_cache_backend_cache");
+    let tmp = scratch_path::empty_dir("run_cache_backend_tmp");
+    let code = "fn main() { print(1) }";
+
+    let mut expected = 0usize;
+    let base = sisu_run_cached(&cache, &tmp)
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(base.status.code(), Some(0));
+    expected += 1;
+    assert_eq!(cache_entries(&cache).len(), expected);
+
+    let system = sisu_run_cached(&cache, &tmp)
+        .args(["--allocator", "system", "-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(
+        system.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&system.stderr)
+    );
+    expected += 1;
+    assert_eq!(cache_entries(&cache).len(), expected);
+
+    if cfg!(target_os = "linux") {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let lld_path = std::env::join_paths(
+            std::iter::once(Path::new(env!("LLVM_SYS_231_PREFIX")).join("bin"))
+                .chain(std::env::split_paths(&path)),
+        )
+        .expect("PATH joins");
+        let lld = sisu_run_cached(&cache, &tmp)
+            .env("PATH", &lld_path)
+            .args(["--linker", "lld", "-e", code])
+            .output()
+            .expect("sisu starts");
+        assert_eq!(
+            lld.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&lld.stderr)
+        );
+        expected += 1;
+        assert_eq!(cache_entries(&cache).len(), expected);
+
+        let asan = sisu_run_cached(&cache, &tmp)
+            .args(["--sanitize", "address", "-e", code])
+            .output()
+            .expect("sisu starts");
+        assert_eq!(
+            asan.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&asan.stderr)
+        );
+        expected += 1;
+        assert_eq!(cache_entries(&cache).len(), expected);
+    }
+}
+
+/// GIVEN isolated compiler and runtime archive pairs in scratch directories
+/// WHEN either the copied runtime archive or the copied compiler binary changes mtime
+/// THEN the next `sisu run` misses the cache and stores a second executable
+#[test]
+fn run_cache_should_invalidate_on_compiler_or_runtime_stamp_change() {
+    use std::time::{Duration, SystemTime};
+
+    let real_sisu = Path::new(env!("CARGO_BIN_EXE_sisu"));
+    let real_rt = real_sisu.with_file_name("libsisu_runtime_mimalloc.a");
+    let code = "fn main() { print(9) }";
+    let tmp = scratch_path::empty_dir("run_cache_stamp_tmp");
+
+    let bump_mtime = |path: &Path| {
+        let next = fs::metadata(path)
+            .expect("reads metadata")
+            .modified()
+            .unwrap_or(SystemTime::UNIX_EPOCH)
+            + Duration::from_secs(10);
+        let file = fs::File::options()
+            .write(true)
+            .open(path)
+            .expect("opens copy for mtime update");
+        file.set_modified(next).expect("updates mtime");
+    };
+
+    // Copy only the runtime archive and hard-link sisu so target/debug mtimes never change.
+    let rt_dir = scratch_path::empty_dir("run_cache_stamp_rt_bin");
+    let rt_cache = scratch_path::empty_dir("run_cache_stamp_rt_cache");
+    let rt_sisu = rt_dir.join("sisu");
+    let rt_copy = rt_dir.join("libsisu_runtime_mimalloc.a");
+    fs::hard_link(real_sisu, &rt_sisu).expect("hard-links sisu");
+    fs::copy(&real_rt, &rt_copy).expect("copies runtime archive");
+    let out1 = Command::new(&rt_sisu)
+        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .env("SISU_CACHE_DIR", &rt_cache)
+        .env("TMPDIR", &tmp)
+        .args(["run", "-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(out1.status.code(), Some(0));
+    bump_mtime(&rt_copy);
+    let out2 = Command::new(&rt_sisu)
+        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .env("SISU_CACHE_DIR", &rt_cache)
+        .env("TMPDIR", &tmp)
+        .args(["run", "-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(out2.status.code(), Some(0));
+    assert_eq!(cache_entries(&rt_cache).len(), 2, "runtime stamp pair");
+
+    // Copy only sisu and hard-link the runtime archive so target/debug mtimes never change.
+    let cc_dir = scratch_path::empty_dir("run_cache_stamp_cc_bin");
+    let cc_cache = scratch_path::empty_dir("run_cache_stamp_cc_cache");
+    let cc_copy = cc_dir.join("sisu");
+    let cc_rt = cc_dir.join("libsisu_runtime_mimalloc.a");
+    fs::copy(real_sisu, &cc_copy).expect("copies sisu");
+    fs::hard_link(&real_rt, &cc_rt).expect("hard-links runtime archive");
+    let out3 = Command::new(&cc_copy)
+        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .env("SISU_CACHE_DIR", &cc_cache)
+        .env("TMPDIR", &tmp)
+        .args(["run", "-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(out3.status.code(), Some(0));
+    bump_mtime(&cc_copy);
+    let out4 = Command::new(&cc_copy)
+        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .env("SISU_CACHE_DIR", &cc_cache)
+        .env("TMPDIR", &tmp)
+        .args(["run", "-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(out4.status.code(), Some(0));
+    assert_eq!(cache_entries(&cc_cache).len(), 2, "compiler stamp pair");
+}
+
+/// GIVEN a Sisu program with warning W0002 and an empty `SISU_CACHE_DIR`
+/// WHEN `sisu run` runs it twice
+/// THEN both runs exit 0 and print the warning, summary, and program output
+/// AND the cache directory holds zero cached executables
+#[test]
+fn run_with_warning_should_skip_cache() {
+    let cache = scratch_path::empty_dir("run_warning_skip_cache");
+    let tmp = scratch_path::empty_dir("run_warning_skip_tmp");
+
+    for _ in 0..2 {
+        let out = sisu_run_cached(&cache, &tmp)
+            .args(["-e", WARNS])
+            .output()
+            .expect("sisu starts");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{stderr}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "1\n");
+        assert!(stderr.contains("W0002"), "{stderr}");
+        assert!(stderr.contains(WARNS_SUMMARY), "{stderr}");
+    }
+    assert_eq!(cache_entries(&cache), Vec::<std::ffi::OsString>::new());
+}
+
+/// GIVEN a clean Sisu program and an empty `SISU_CACHE_DIR`
+/// WHEN `sisu run --no-cache` runs it
+/// THEN it exits 0, prints the output, and leaves the cache empty
+/// AND after caching, `sisu run --no-cache` without `PATH` fails to run `cc`
+#[test]
+fn run_with_no_cache_should_bypass_lookup_and_storage() {
+    let cache = scratch_path::empty_dir("run_no_cache_bypass_cache");
+    let tmp = scratch_path::empty_dir("run_no_cache_bypass_tmp");
+    let code = "fn main() { print(7) }";
+
+    let first = sisu_run_cached(&cache, &tmp)
+        .args(["--no-cache", "-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(first.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&first.stdout), "7\n");
+    assert_eq!(cache_entries(&cache), Vec::<std::ffi::OsString>::new());
+
+    let warm = sisu_run_cached(&cache, &tmp)
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(warm.status.code(), Some(0));
+    assert_eq!(cache_entries(&cache).len(), 1);
+
+    let bypassed = sisu_run_cached(&cache, &tmp)
+        .env("PATH", "")
+        .args(["--no-cache", "-e", code])
+        .output()
+        .expect("sisu starts");
+    let stderr = String::from_utf8_lossy(&bypassed.stderr);
+    assert_eq!(bypassed.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("cannot run cc"), "{stderr}");
+}
+
+/// GIVEN a clean program, a warning program, and an unwritable `SISU_CACHE_DIR`
+/// WHEN `sisu run -v` runs across miss, hit, `--no-cache`, warning, and fallback cases
+/// THEN stderr logs the exact cache decision line and stdout holds only program output
+#[test]
+fn run_verbose_should_log_each_cache_decision() {
+    let cache = scratch_path::empty_dir("run_verbose_cache");
+    let tmp = scratch_path::empty_dir("run_verbose_tmp");
+    let code = "fn main() { print(5) }";
+
+    let miss = sisu_run_cached(&cache, &tmp)
+        .args(["-v", "-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(miss.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&miss.stdout), "5\n");
+    assert!(String::from_utf8_lossy(&miss.stderr).contains("sisu: cache: miss, stored "));
+
+    let hit = sisu_run_cached(&cache, &tmp)
+        .args(["-v", "-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(hit.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&hit.stdout), "5\n");
+    assert!(String::from_utf8_lossy(&hit.stderr).contains("sisu: cache: hit "));
+
+    let disabled = sisu_run_cached(&cache, &tmp)
+        .args(["--no-cache", "-v", "-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(disabled.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&disabled.stdout), "5\n");
+    assert!(
+        String::from_utf8_lossy(&disabled.stderr).contains("sisu: cache: disabled (--no-cache)")
+    );
+
+    let disabled_warn = sisu_run_cached(&cache, &tmp)
+        .args(["--no-cache", "-v", "-e", WARNS])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(disabled_warn.status.code(), Some(0));
+    let disabled_warn_err = String::from_utf8_lossy(&disabled_warn.stderr);
+    assert!(disabled_warn_err.contains("sisu: cache: disabled (--no-cache)"));
+    assert!(!disabled_warn_err.contains("sisu: cache: skipped (build has warnings)"));
+
+    let skipped = sisu_run_cached(&cache, &tmp)
+        .args(["-v", "-e", WARNS])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(skipped.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&skipped.stdout), "1\n");
+    assert!(
+        String::from_utf8_lossy(&skipped.stderr)
+            .contains("sisu: cache: skipped (build has warnings)")
+    );
+
+    let file_root = scratch_path::empty_dir("run_verbose_file_root");
+    let file_cache = file_root.join("not-a-dir");
+    fs::write(&file_cache, b"keep").expect("writes file");
+    let lookup_fallback = sisu_run_cached(&file_cache, &tmp)
+        .args(["-v", "-e", code])
+        .output()
+        .expect("sisu starts");
+    let lookup_err = String::from_utf8_lossy(&lookup_fallback.stderr);
+    assert_eq!(lookup_fallback.status.code(), Some(0), "{lookup_err}");
+    assert_eq!(String::from_utf8_lossy(&lookup_fallback.stdout), "5\n");
+    assert!(
+        lookup_err.contains("sisu: cache: fallback (cannot access cache directory "),
+        "{lookup_err}"
+    );
+
+    let ro_cache = scratch_path::empty_dir("run_verbose_ro_cache");
+    if make_unwritable(&ro_cache) {
+        let fallback = sisu_run_cached(&ro_cache, &tmp)
+            .args(["-v", "-e", code])
+            .output()
+            .expect("sisu starts");
+        let stderr = String::from_utf8_lossy(&fallback.stderr);
+        assert_eq!(fallback.status.code(), Some(0), "{stderr}");
+        assert_eq!(String::from_utf8_lossy(&fallback.stdout), "5\n");
+        assert!(stderr.contains("sisu: cache: fallback ("), "{stderr}");
+    }
+}
+
+/// GIVEN a dangling `run` symlink, a mode `0o500` `run` dir, and a mode `0o300` `run` dir
+/// WHEN `sisu run -v` runs a clean program against each cache path
+/// THEN each run exits 0, prints program output, and logs the expected fallback or eviction line
+#[test]
+fn run_verbose_should_log_dir_and_eviction_fallbacks() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = scratch_path::empty_dir("run_verbose_dir_fallbacks_tmp");
+    let code = "fn main() { print(5) }";
+
+    let dangling_cache = scratch_path::empty_dir("run_verbose_dangling_cache");
+    std::os::unix::fs::symlink(
+        dangling_cache.join("missing-target"),
+        dangling_cache.join("run"),
+    )
+    .expect("creates dangling symlink");
+    let dangling = sisu_run_cached(&dangling_cache, &tmp)
+        .args(["-v", "-e", code])
+        .output()
+        .expect("sisu starts");
+    let dangling_err = String::from_utf8_lossy(&dangling.stderr);
+    assert_eq!(dangling.status.code(), Some(0), "{dangling_err}");
+    assert_eq!(String::from_utf8_lossy(&dangling.stdout), "5\n");
+    assert!(
+        dangling_err.contains("sisu: cache: fallback (cannot access cache directory "),
+        "{dangling_err}"
+    );
+
+    let ro_run_cache = scratch_path::empty_dir("run_verbose_0500_cache");
+    let ro_run_dir = ro_run_cache.join("run");
+    fs::create_dir(&ro_run_dir).expect("creates run dir");
+    fs::set_permissions(&ro_run_dir, fs::Permissions::from_mode(0o500)).expect("sets 0o500 mode");
+    let probe_500 = ro_run_dir.join("probe");
+    if fs::write(&probe_500, "").is_ok() {
+        fs::remove_file(&probe_500).expect("removes probe");
+        fs::set_permissions(&ro_run_dir, fs::Permissions::from_mode(0o700))
+            .expect("restores 0o700 mode");
+    } else {
+        let fallback_500 = sisu_run_cached(&ro_run_cache, &tmp)
+            .args(["-v", "-e", code])
+            .output()
+            .expect("sisu starts");
+        fs::set_permissions(&ro_run_dir, fs::Permissions::from_mode(0o700))
+            .expect("restores 0o700 mode");
+        let err_500 = String::from_utf8_lossy(&fallback_500.stderr);
+        assert_eq!(fallback_500.status.code(), Some(0), "{err_500}");
+        assert_eq!(String::from_utf8_lossy(&fallback_500.stdout), "5\n");
+        assert!(
+            err_500.contains("sisu: cache: fallback (cannot create "),
+            "{err_500}"
+        );
+    }
+
+    let wo_run_cache = scratch_path::empty_dir("run_verbose_0300_cache");
+    let wo_run_dir = wo_run_cache.join("run");
+    fs::create_dir(&wo_run_dir).expect("creates run dir");
+    fs::set_permissions(&wo_run_dir, fs::Permissions::from_mode(0o300)).expect("sets 0o300 mode");
+    if fs::read_dir(&wo_run_dir).is_err() {
+        let evict_fail = sisu_run_cached(&wo_run_cache, &tmp)
+            .args(["-v", "-e", code])
+            .output()
+            .expect("sisu starts");
+        fs::set_permissions(&wo_run_dir, fs::Permissions::from_mode(0o700))
+            .expect("restores 0o700 mode");
+        let evict_err = String::from_utf8_lossy(&evict_fail.stderr);
+        assert_eq!(evict_fail.status.code(), Some(0), "{evict_err}");
+        assert_eq!(String::from_utf8_lossy(&evict_fail.stdout), "5\n");
+        assert!(
+            evict_err.contains("sisu: cache: eviction failed ("),
+            "{evict_err}"
+        );
+    } else {
+        fs::set_permissions(&wo_run_dir, fs::Permissions::from_mode(0o700))
+            .expect("restores 0o700 mode");
+    }
+}
+
+/// GIVEN stderr redirected to `/dev/full`
+/// WHEN `sisu run -v` runs on a miss and on a warm hit
+/// THEN both exit 1 with empty stdout and leave zero `.tmp-sisu-*` directories
+#[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "/dev/full is Linux only")]
+fn run_verbose_should_exit_1_and_not_start_when_stderr_is_full() {
+    let tmp = scratch_path::empty_dir("run_verbose_full_tmp");
+    let code = "fn main() { print(1) }";
+
+    let miss_cache = scratch_path::empty_dir("run_verbose_full_miss_cache");
+    let full = fs::File::options()
+        .write(true)
+        .open("/dev/full")
+        .expect("opens /dev/full");
+    let miss = sisu_run_cached(&miss_cache, &tmp)
+        .args(["-v", "-e", code])
+        .stderr(Stdio::from(full))
+        .output()
+        .expect("sisu starts");
+    assert_eq!(miss.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&miss.stdout), "");
+    assert_no_staging_dirs(&miss_cache);
+
+    let hit_cache = scratch_path::empty_dir("run_verbose_full_hit_cache");
+    let warm = sisu_run_cached(&hit_cache, &tmp)
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(warm.status.code(), Some(0));
+    let full = fs::File::options()
+        .write(true)
+        .open("/dev/full")
+        .expect("opens /dev/full");
+    let hit = sisu_run_cached(&hit_cache, &tmp)
+        .args(["-v", "-e", code])
+        .stderr(Stdio::from(full))
+        .output()
+        .expect("sisu starts");
+    assert_eq!(hit.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&hit.stdout), "");
+    assert_no_staging_dirs(&hit_cache);
+}
+
+/// GIVEN a fake `cc` that creates a directory at the cache key path before linking
+/// WHEN `sisu run -v` runs on a clean program
+/// THEN it exits 0, prints the output, logs the install fallback, and leaves no staging dirs
+#[test]
+fn run_cache_should_fall_back_and_clean_when_install_fails() {
+    let cache = scratch_path::empty_dir("run_cache_install_fail_cache");
+    let tmp = scratch_path::empty_dir("run_cache_install_fail_tmp");
+    let code = "fn main() { print(\"staged-ok\") }";
+
+    let warm = sisu_run_cached(&cache, &tmp)
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(warm.status.code(), Some(0));
+    let key = cache_entries(&cache)
+        .into_iter()
+        .next()
+        .expect("warm run writes cache entry");
+    let target = cache.join("run").join(&key);
+    fs::remove_file(&target).expect("removes cached file");
+
+    let path = custom_cc(
+        "run_cache_install_fail_cc",
+        "mkdir -p \"$FAKE_BLOCK_PATH\"\nexec \"$REAL_CC\" \"$@\"",
+    );
+    let out = sisu_run_cached(&cache, &tmp)
+        .env("PATH", &path)
+        .env("FAKE_BLOCK_PATH", &target)
+        .args(["-v", "-e", code])
+        .output()
+        .expect("sisu starts");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "staged-ok\n");
+    assert!(
+        stderr.contains("sisu: cache: fallback (cannot install cached executable:"),
+        "{stderr}"
+    );
+    assert_no_staging_dirs(&cache);
+    assert_empty(&tmp);
+    fs::remove_dir(&target).expect("removes blocking directory");
+
+    let quiet = sisu_run_cached(&cache, &tmp)
+        .env("PATH", &path)
+        .env("FAKE_BLOCK_PATH", &target)
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    let quiet_err = String::from_utf8_lossy(&quiet.stderr);
+    assert_eq!(quiet.status.code(), Some(0), "{quiet_err}");
+    assert_eq!(String::from_utf8_lossy(&quiet.stdout), "staged-ok\n");
+    assert_eq!(quiet_err, "");
+    assert_no_staging_dirs(&cache);
+    assert_empty(&tmp);
+    fs::remove_dir(&target).expect("removes blocking directory");
+
+    let state_dir = scratch_path::empty_dir("run_cache_install_spawn_fail_state");
+    let state = state_dir.join("called");
+    let spawn_fail_cc = custom_cc(
+        "run_cache_install_spawn_fail_cc",
+        "if [ \"$1\" = \"--version\" ]; then exec \"$REAL_CC\" \"$@\"; fi\n\
+         out=''\n\
+         prev=''\n\
+         for arg in \"$@\"; do\n\
+           if [ \"$prev\" = \"-o\" ]; then out=$arg; fi\n\
+           prev=$arg\n\
+         done\n\
+         if [ ! -f \"$FAKE_STATE\" ]; then\n\
+           : > \"$FAKE_STATE\"\n\
+           mkdir -p \"$FAKE_BLOCK_PATH\"\n\
+           printf '#!/nonexistent/sisu-missing-interp\\n' > \"$out\"\n\
+           chmod 700 \"$out\"\n\
+           exit 0\n\
+         fi\n\
+         exec \"$REAL_CC\" \"$@\"",
+    );
+    let both = sisu_run_cached(&cache, &tmp)
+        .env("PATH", &spawn_fail_cc)
+        .env("FAKE_BLOCK_PATH", &target)
+        .env("FAKE_STATE", &state)
+        .args(["-v", "-e", code])
+        .output()
+        .expect("sisu starts");
+    let both_err = String::from_utf8_lossy(&both.stderr);
+    assert_eq!(both.status.code(), Some(0), "{both_err}");
+    assert_eq!(String::from_utf8_lossy(&both.stdout), "staged-ok\n");
+    assert!(
+        both_err.contains("sisu: cache: fallback (cannot install cached executable:"),
+        "{both_err}"
+    );
+    assert!(
+        both_err.contains("sisu: cache: fallback (cannot run "),
+        "{both_err}"
+    );
+    assert_no_staging_dirs(&cache);
+    assert_empty(&tmp);
+    fs::remove_dir(&target).expect("removes blocking directory");
+}
+
+/// GIVEN a fake `cc` that succeeds without writing the staged output executable
+/// WHEN `sisu run` runs on a clean program
+/// THEN it exits 1, reports `cannot run`, and leaves zero staging dirs and an empty `TMPDIR`
+#[test]
+fn run_cache_should_report_missing_linker_output_and_clean_staging() {
+    let cache = scratch_path::empty_dir("run_cache_no_output_cache");
+    let tmp = scratch_path::empty_dir("run_cache_no_output_tmp");
+    let path = fake_cc("run_cache_no_output_cc");
+
+    let out = sisu_run_cached(&cache, &tmp)
+        .env("PATH", &path)
+        .env("FAKE_CC", "no-output")
+        .args(["-e", "fn main() { print(1) }"])
+        .output()
+        .expect("sisu starts");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("cannot run "), "{stderr}");
+    assert_no_staging_dirs(&cache);
+    assert_empty(&tmp);
+}
+
+/// GIVEN a fake `cc` that writes an unrunnable script on call 1 and links normally on call 2
+/// WHEN `sisu run` runs on a clean program
+/// THEN it falls back to `TMPDIR`, exits 0, prints the output, and leaves no staging dirs
+#[test]
+fn run_cache_should_fall_back_when_installed_miss_fails_spawn() {
+    let cache = scratch_path::empty_dir("run_cache_miss_spawn_cache");
+    let tmp = scratch_path::empty_dir("run_cache_miss_spawn_tmp");
+    let state_dir = scratch_path::empty_dir("run_cache_miss_spawn_state");
+    let state = state_dir.join("called");
+    let path = custom_cc(
+        "run_cache_miss_spawn_cc",
+        "if [ \"$1\" = \"--version\" ]; then exec \"$REAL_CC\" \"$@\"; fi\n\
+         out=''\n\
+         prev=''\n\
+         for arg in \"$@\"; do\n\
+           if [ \"$prev\" = \"-o\" ]; then out=$arg; fi\n\
+           prev=$arg\n\
+         done\n\
+         if [ ! -f \"$FAKE_STATE\" ]; then\n\
+           : > \"$FAKE_STATE\"\n\
+           printf '#!/nonexistent/x\\n' > \"$out\"\n\
+           chmod 700 \"$out\"\n\
+           exit 0\n\
+         fi\n\
+         exec \"$REAL_CC\" \"$@\"",
+    );
+    let out = sisu_run_cached(&cache, &tmp)
+        .env("PATH", &path)
+        .env("FAKE_STATE", &state)
+        .args(["-e", "fn main() { print(\"fallback-ok\") }"])
+        .output()
+        .expect("sisu starts");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "fallback-ok\n");
+    assert_no_staging_dirs(&cache);
+    assert!(state.is_file(), "fake cc should have run at least once");
+    assert_empty(&tmp);
+}
+
+/// Checks whether setting `dir` to mode `0o600` blocks lookups. Returns `false` when the user can
+/// still traverse it, as root can.
+fn make_unsearchable(dir: &Path) -> bool {
+    use std::io::ErrorKind;
+    use std::os::unix::fs::PermissionsExt;
+
+    let marker = dir.join("probe");
+    fs::write(&marker, b"").expect("writes probe file");
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o600)).expect("locks directory");
+    let blocked =
+        fs::symlink_metadata(&marker).is_err_and(|e| e.kind() == ErrorKind::PermissionDenied);
+    if !blocked {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).expect("unlocks directory");
+        fs::remove_file(&marker).expect("removes probe file");
+    }
+    blocked
+}
+
+/// GIVEN a clean program and an unusable or untrusted cache directory
+/// WHEN `sisu run` runs without `-v`
+/// THEN it exits 0, prints stdout, prints no stderr, and leaves `TMPDIR` empty
+#[test]
+fn run_should_fall_back_silently_for_unusable_cache_dir() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = scratch_path::empty_dir("run_unusable_cache_dir_tmp");
+    let code = "fn main() { print(\"dir-ok\") }";
+
+    let assert_ok = |label: &str, out: Output| {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{label}: {stderr}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "dir-ok\n", "{label}");
+        assert_eq!(stderr, "", "{label}");
+        assert_empty(&tmp);
+    };
+
+    // Row 1: all cache env vars unset.
+    let unset = sisu_run_cached(&tmp, &tmp)
+        .env_remove("SISU_CACHE_DIR")
+        .env_remove("XDG_CACHE_HOME")
+        .env_remove("HOME")
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_ok("all env vars unset", unset);
+
+    // Row 2: SISU_CACHE_DIR points to a regular file.
+    let file_root = scratch_path::empty_dir("run_unusable_cache_file_root");
+    let file_cache = file_root.join("not-a-dir");
+    fs::write(&file_cache, b"keep").expect("writes file");
+    let file_out = sisu_run_cached(&file_cache, &tmp)
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_ok("cache root is regular file", file_out);
+    assert_eq!(fs::read(&file_cache).expect("reads file"), b"keep");
+
+    // Row 3: SISU_CACHE_DIR points to a mode 0o555 directory.
+    let ro_cache = scratch_path::empty_dir("run_unusable_cache_ro");
+    if make_unwritable(&ro_cache) {
+        let ro_out = sisu_run_cached(&ro_cache, &tmp)
+            .args(["-e", code])
+            .output()
+            .expect("sisu starts");
+        fs::set_permissions(&ro_cache, fs::Permissions::from_mode(0o700)).expect("unlocks dir");
+        assert_ok("mode 0o555 dir", ro_out);
+    }
+
+    // Row 4: SISU_CACHE_DIR/run has mode 0o600 (unsearchable).
+    let unsearchable_cache = scratch_path::empty_dir("run_unusable_cache_0600");
+    let unsearchable_run = unsearchable_cache.join("run");
+    fs::create_dir(&unsearchable_run).expect("creates run dir");
+    if make_unsearchable(&unsearchable_run) {
+        let out = sisu_run_cached(&unsearchable_cache, &tmp)
+            .args(["-e", code])
+            .output()
+            .expect("sisu starts");
+        fs::set_permissions(&unsearchable_run, fs::Permissions::from_mode(0o700))
+            .expect("unlocks run dir");
+        assert_ok("mode 0o600 run dir", out);
+    }
+
+    // Row 5: SISU_CACHE_DIR/run has mode 0o777 (group/world-writable).
+    let world_cache = scratch_path::empty_dir("run_unusable_cache_0777");
+    let world_run = world_cache.join("run");
+    fs::create_dir(&world_run).expect("creates run dir");
+    fs::set_permissions(&world_run, fs::Permissions::from_mode(0o777)).expect("sets mode 0o777");
+    let world_out = sisu_run_cached(&world_cache, &tmp)
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(
+        fs::metadata(&world_run)
+            .expect("reads metadata")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o777
+    );
+    assert_eq!(
+        cache_entries(&world_cache),
+        Vec::<std::ffi::OsString>::new(),
+        "untrusted 0o777 run dir should stay empty"
+    );
+    assert_ok("mode 0o777 run dir", world_out);
+}
+
+/// GIVEN a clean program and an untrusted entry at its cache key
+/// WHEN `sisu run` runs without `-v`
+/// THEN it exits 0, prints stdout, prints no stderr, and leaves `TMPDIR` empty
+/// AND the pre-existing entry at `<key>` stays untouched
+#[test]
+fn run_should_fall_back_silently_for_untrusted_cache_entry() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = scratch_path::empty_dir("run_untrusted_entry_tmp");
+    let code = "fn main() { print(\"entry-ok\") }";
+
+    // Warm once in a scratch dir to learn the cache key name.
+    let key_cache = scratch_path::empty_dir("run_untrusted_entry_key");
+    let warm = sisu_run_cached(&key_cache, &tmp)
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(warm.status.code(), Some(0));
+    let key = cache_entries(&key_cache)
+        .into_iter()
+        .next()
+        .expect("warm run stores cache entry");
+
+    let run_case = |label: &str, setup: &dyn Fn(&Path)| -> std::path::PathBuf {
+        let cache = scratch_path::empty_dir(&format!("run_untrusted_entry_{label}"));
+        let run_dir = cache.join("run");
+        fs::create_dir(&run_dir).expect("creates run dir");
+        fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o700)).expect("sets run mode");
+        let entry = run_dir.join(&key);
+        setup(&entry);
+
+        let out = sisu_run_cached(&cache, &tmp)
+            .args(["-e", code])
+            .output()
+            .expect("sisu starts");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{label}: {stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "entry-ok\n",
+            "{label}"
+        );
+        assert_eq!(stderr, "", "{label}");
+        assert_empty(&tmp);
+        entry
+    };
+
+    // Row 1: symlink at <key> pointing to an executable script.
+    let target_dir = scratch_path::empty_dir("run_untrusted_entry_symlink_target");
+    let target = target_dir.join("target");
+    fs::write(&target, b"#!/bin/sh\necho UNTRUSTED\n").expect("writes symlink target");
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o700)).expect("sets target mode");
+    let sym = run_case("symlink", &|entry| {
+        std::os::unix::fs::symlink(&target, entry).expect("creates symlink");
+    });
+    assert!(
+        fs::symlink_metadata(&sym)
+            .expect("stats symlink")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read_link(&sym).expect("reads symlink"), target);
+
+    // Row 2: directory at <key>.
+    let dir_entry = run_case("dir", &|entry| {
+        fs::create_dir(entry).expect("creates dir");
+        fs::write(entry.join("marker"), b"keep").expect("writes marker");
+    });
+    assert!(dir_entry.is_dir());
+    assert_eq!(
+        fs::read(dir_entry.join("marker")).expect("reads marker"),
+        b"keep"
+    );
+
+    // Row 3: empty 0-byte mode 0o700 file at <key>.
+    let empty_entry = run_case("empty", &|entry| {
+        fs::write(entry, b"").expect("writes empty file");
+        fs::set_permissions(entry, fs::Permissions::from_mode(0o700)).expect("sets mode 0o700");
+    });
+    assert_eq!(fs::symlink_metadata(&empty_entry).expect("stats").len(), 0);
+
+    // Row 4: mode 0o600 non-executable file at <key>.
+    let mode_0600 = run_case("mode_0600", &|entry| {
+        fs::write(entry, b"keep-0600").expect("writes file");
+        fs::set_permissions(entry, fs::Permissions::from_mode(0o600)).expect("sets mode 0o600");
+    });
+    assert_eq!(
+        fs::symlink_metadata(&mode_0600)
+            .expect("stats")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    assert_eq!(fs::read(&mode_0600).expect("reads"), b"keep-0600");
+
+    // Row 5: mode 0o777 writable executable script at <key>.
+    let payload_0777 = b"#!/bin/sh\necho UNTRUSTED\n";
+    let mode_0777 = run_case("mode_0777", &|entry| {
+        fs::write(entry, payload_0777).expect("writes file");
+        fs::set_permissions(entry, fs::Permissions::from_mode(0o777)).expect("sets mode 0o777");
+    });
+    assert_eq!(
+        fs::symlink_metadata(&mode_0777)
+            .expect("stats")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o777
+    );
+    assert_eq!(fs::read(&mode_0777).expect("reads"), payload_0777);
+}
+
+/// GIVEN a mode `0o700` cache entry whose bytes fail to execute on `spawn`
+/// WHEN `sisu run` runs in text mode, `-v` mode, and `--format json` mode
+/// THEN it falls back to `TMPDIR`, exits 0, logs the fallback with `-v`, and emits one JSON summary
+#[test]
+fn run_should_fall_back_on_any_cached_spawn_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = scratch_path::empty_dir("run_spawn_err_tmp");
+    let code = "fn main() { print(\"spawn-ok\") }";
+    let key_cache = scratch_path::empty_dir("run_spawn_err_key");
+    let warm = sisu_run_cached(&key_cache, &tmp)
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(warm.status.code(), Some(0));
+    let key = cache_entries(&key_cache)
+        .into_iter()
+        .next()
+        .expect("warm run writes entry");
+
+    let interp_dir = scratch_path::empty_dir("run_spawn_err_interp");
+    let bad_interp = interp_dir.join("noexec-interp");
+    fs::write(&bad_interp, b"#!/bin/sh\n").expect("writes interp file");
+    fs::set_permissions(&bad_interp, fs::Permissions::from_mode(0o600)).expect("sets mode 0o600");
+    let eacces_payload = format!("#!{}\n", bad_interp.display());
+
+    let mut payloads: Vec<(&str, Vec<u8>)> = vec![
+        ("enoent", b"#!/nonexistent/sisu-missing-interp\n".to_vec()),
+        ("eacces", eacces_payload.into_bytes()),
+    ];
+    if cfg!(target_os = "linux") {
+        payloads.push(("enoexec", vec![0u8; 4096]));
+    }
+
+    for (label, bytes) in &payloads {
+        let cache = scratch_path::empty_dir(&format!("run_spawn_err_{label}"));
+        let run_dir = cache.join("run");
+        fs::create_dir(&run_dir).expect("creates run dir");
+        fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o700)).expect("sets run mode");
+        let entry = run_dir.join(&key);
+        fs::write(&entry, bytes).expect("writes payload");
+        fs::set_permissions(&entry, fs::Permissions::from_mode(0o700)).expect("sets entry mode");
+
+        let text = sisu_run_cached(&cache, &tmp)
+            .args(["-e", code])
+            .output()
+            .expect("sisu starts");
+        let text_err = String::from_utf8_lossy(&text.stderr);
+        assert_eq!(text.status.code(), Some(0), "{label} text: {text_err}");
+        assert_eq!(
+            String::from_utf8_lossy(&text.stdout),
+            "spawn-ok\n",
+            "{label}"
+        );
+        assert_eq!(text_err, "", "{label} text");
+        assert_empty(&tmp);
+
+        if *label == "enoent" {
+            let verbose = sisu_run_cached(&cache, &tmp)
+                .args(["-v", "-e", code])
+                .output()
+                .expect("sisu starts");
+            let verbose_err = String::from_utf8_lossy(&verbose.stderr);
+            assert_eq!(
+                verbose.status.code(),
+                Some(0),
+                "{label} verbose: {verbose_err}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&verbose.stdout),
+                "spawn-ok\n",
+                "{label}"
+            );
+            assert!(
+                verbose_err.contains("sisu: cache: fallback (cannot run "),
+                "{label} verbose: {verbose_err}"
+            );
+            assert_empty(&tmp);
+        }
+
+        let json = sisu_run_cached(&cache, &tmp)
+            .args(["--format", "json", "-e", code])
+            .output()
+            .expect("sisu starts");
+        let json_err = String::from_utf8_lossy(&json.stderr);
+        assert_eq!(json.status.code(), Some(0), "{label} json: {json_err}");
+        assert_eq!(
+            String::from_utf8_lossy(&json.stdout),
+            "spawn-ok\n",
+            "{label}"
+        );
+        let summaries = json_err
+            .lines()
+            .filter(|line| {
+                serde_json::from_str::<serde_json::Value>(line)
+                    .is_ok_and(|value| value["kind"] == "summary")
+            })
+            .count();
+        assert_eq!(summaries, 1, "{label} json: {json_err}");
+        assert_empty(&tmp);
+    }
+}
+
+/// GIVEN a mode `0o700` cache entry that fails to execute on `spawn` and an empty `PATH`
+/// WHEN `sisu run` runs in text mode and in `--format json` mode
+/// THEN it exits 1, reports `cannot run cc`, and emits one JSON summary
+#[test]
+fn run_should_report_missing_cc_after_cached_spawn_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = scratch_path::empty_dir("run_spawn_err_no_cc_tmp");
+    let code = "fn main() { print(\"spawn-ok\") }";
+    let key_cache = scratch_path::empty_dir("run_spawn_err_no_cc_key");
+    let warm = sisu_run_cached(&key_cache, &tmp)
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(warm.status.code(), Some(0));
+    let key = cache_entries(&key_cache)
+        .into_iter()
+        .next()
+        .expect("warm run writes entry");
+
+    let no_cc_cache = scratch_path::empty_dir("run_spawn_err_no_cc");
+    let no_cc_run = no_cc_cache.join("run");
+    fs::create_dir(&no_cc_run).expect("creates run dir");
+    fs::set_permissions(&no_cc_run, fs::Permissions::from_mode(0o700)).expect("sets run mode");
+    let no_cc_entry = no_cc_run.join(&key);
+    fs::write(&no_cc_entry, b"#!/nonexistent/sisu-missing-interp\n").expect("writes payload");
+    fs::set_permissions(&no_cc_entry, fs::Permissions::from_mode(0o700)).expect("sets entry mode");
+
+    let text_fail = sisu_run_cached(&no_cc_cache, &tmp)
+        .env("PATH", "")
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    let text_fail_err = String::from_utf8_lossy(&text_fail.stderr);
+    assert_eq!(text_fail.status.code(), Some(1), "{text_fail_err}");
+    assert!(text_fail_err.contains("cannot run cc"), "{text_fail_err}");
+    assert_empty(&tmp);
+
+    let json_fail = sisu_run_cached(&no_cc_cache, &tmp)
+        .env("PATH", "")
+        .args(["--format", "json", "-e", code])
+        .output()
+        .expect("sisu starts");
+    let json_fail_err = String::from_utf8_lossy(&json_fail.stderr);
+    assert_eq!(json_fail.status.code(), Some(1), "{json_fail_err}");
+    let mut summary_count = 0usize;
+    let mut tool_error_found = false;
+    for line in json_fail_err.lines() {
+        let value: serde_json::Value = serde_json::from_str(line).expect("stderr line is JSON");
+        if value["kind"] == "summary" {
+            summary_count += 1;
+        }
+        if value["kind"] == "tool_error"
+            && value["message"]
+                .as_str()
+                .is_some_and(|msg| msg.contains("cannot run cc"))
+        {
+            tool_error_found = true;
+        }
+    }
+    assert_eq!(summary_count, 1, "{json_fail_err}");
+    assert!(tool_error_found, "{json_fail_err}");
+    assert_empty(&tmp);
+}
+
+/// GIVEN a fake `cc` that writes a broken shebang on call 1 and fails or repeats on call 2
+/// WHEN `sisu run` falls back in text mode and in `--format json` mode
+/// THEN it exits 1, reports the error after one JSON summary, and leaves `TMPDIR` empty
+#[test]
+fn run_should_report_fallback_compile_and_spawn_failures() {
+    let tmp = scratch_path::empty_dir("run_fallback_fail_tmp");
+    let state_dir = scratch_path::empty_dir("run_fallback_fail_state");
+    let state = state_dir.join("called");
+    let code = "fn main() { print(\"unreachable\") }";
+
+    let fail_second_cc = custom_cc(
+        "run_fallback_fail_second_cc",
+        "if [ \"$1\" = \"--version\" ]; then exec \"$REAL_CC\" \"$@\"; fi\n\
+         out=''\n\
+         prev=''\n\
+         for arg in \"$@\"; do\n\
+           if [ \"$prev\" = \"-o\" ]; then out=$arg; fi\n\
+           prev=$arg\n\
+         done\n\
+         if [ ! -f \"$FAKE_STATE\" ]; then\n\
+           : > \"$FAKE_STATE\"\n\
+           printf '#!/nonexistent/x\\n' > \"$out\"\n\
+           chmod 700 \"$out\"\n\
+           exit 0\n\
+         fi\n\
+         exit 1",
+    );
+
+    let text_cache = scratch_path::empty_dir("run_fallback_fail_second_text_cache");
+    let text_out = sisu_run_cached(&text_cache, &tmp)
+        .env("PATH", &fail_second_cc)
+        .env("FAKE_STATE", &state)
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    let text_err = String::from_utf8_lossy(&text_out.stderr);
+    assert_eq!(text_out.status.code(), Some(1), "{text_err}");
+    assert!(text_err.contains("cc failed"), "{text_err}");
+    assert_empty(&tmp);
+
+    fs::remove_file(&state).expect("resets fake cc state");
+    let json_cache = scratch_path::empty_dir("run_fallback_fail_second_json_cache");
+    let json_out = sisu_run_cached(&json_cache, &tmp)
+        .env("PATH", &fail_second_cc)
+        .env("FAKE_STATE", &state)
+        .args(["--format", "json", "-e", code])
+        .output()
+        .expect("sisu starts");
+    let json_err = String::from_utf8_lossy(&json_out.stderr);
+    assert_eq!(json_out.status.code(), Some(1), "{json_err}");
+    let mut summary_index = None;
+    let mut summary_count = 0usize;
+    let mut tool_error_after_summary_found = false;
+    for (idx, line) in json_err.lines().enumerate() {
+        let value: serde_json::Value = serde_json::from_str(line).expect("stderr line is JSON");
+        if value["kind"] == "summary" {
+            summary_count += 1;
+            summary_index = Some(idx);
+        }
+        if value["kind"] == "tool_error"
+            && value["message"]
+                .as_str()
+                .is_some_and(|msg| msg.contains("cc failed"))
+            && summary_index.is_some_and(|s| idx > s)
+        {
+            tool_error_after_summary_found = true;
+        }
+    }
+    assert_eq!(summary_count, 1, "{json_err}");
+    assert!(tool_error_after_summary_found, "{json_err}");
+    assert_empty(&tmp);
+
+    let always_bad_cc = custom_cc(
+        "run_fallback_always_bad_cc",
+        "if [ \"$1\" = \"--version\" ]; then exec \"$REAL_CC\" \"$@\"; fi\n\
+         out=''\n\
+         prev=''\n\
+         for arg in \"$@\"; do\n\
+           if [ \"$prev\" = \"-o\" ]; then out=$arg; fi\n\
+           prev=$arg\n\
+         done\n\
+         printf '#!/nonexistent/x\\n' > \"$out\"\n\
+         chmod 700 \"$out\"",
+    );
+    let spawn_cache = scratch_path::empty_dir("run_fallback_always_bad_cache");
+    let spawn_out = sisu_run_cached(&spawn_cache, &tmp)
+        .env("PATH", &always_bad_cc)
+        .args(["-e", code])
+        .output()
+        .expect("sisu starts");
+    let spawn_err = String::from_utf8_lossy(&spawn_out.stderr);
+    assert_eq!(spawn_out.status.code(), Some(1), "{spawn_err}");
+    assert!(spawn_err.contains("cannot run"), "{spawn_err}");
+    assert_empty(&tmp);
+}
+
+/// GIVEN cached entries A, B, and C with strictly increasing mtimes and unrelated files
+/// WHEN A is hit, D is written with a tight cap, and E is written with an invalid cap
+/// THEN B is evicted while A, C, D, and unrelated files stay
+/// AND invalid `SISU_CACHE_MAX_SIZE` warns only on cache writes, never on hits
+#[test]
+fn run_cache_should_evict_lru_entries_and_preserve_non_cache_files() {
+    use std::collections::BTreeSet;
+    use std::time::{Duration, SystemTime};
+
+    let cache = scratch_path::empty_dir("run_cache_lru_cache");
+    let tmp = scratch_path::empty_dir("run_cache_lru_tmp");
+    let run_dir = cache.join("run");
+
+    let build_one = |target_cache: &Path, code: &str, max_size: &str, verbose: bool| {
+        let before: BTreeSet<_> = cache_entries(target_cache).into_iter().collect();
+        let mut cmd = sisu_run_cached(target_cache, &tmp);
+        cmd.env("SISU_CACHE_MAX_SIZE", max_size);
+        if verbose {
+            cmd.arg("-v");
+        }
+        let out = cmd.args(["-e", code]).output().expect("sisu starts");
+        let after: BTreeSet<_> = cache_entries(target_cache).into_iter().collect();
+        let added: Vec<_> = after.difference(&before).cloned().collect();
+        (out, added)
+    };
+
+    let code_a = "fn main() { print(\"A\") }";
+    let code_b = "fn main() { print(\"B\") }";
+    let code_c = "fn main() { print(\"C\") }";
+    let code_d = "fn main() { print(\"D\") }";
+    let code_e = "fn main() { print(\"E\") }";
+
+    let (out_a, added_a) = build_one(&cache, code_a, "unlimited", false);
+    assert_eq!(out_a.status.code(), Some(0));
+    let entry_a = added_a.into_iter().next().expect("entry A stored");
+
+    let (out_b, added_b) = build_one(&cache, code_b, "unlimited", false);
+    assert_eq!(out_b.status.code(), Some(0));
+    let entry_b = added_b.into_iter().next().expect("entry B stored");
+
+    let (out_c, added_c) = build_one(&cache, code_c, "unlimited", false);
+    assert_eq!(out_c.status.code(), Some(0));
+    let entry_c = added_c.into_iter().next().expect("entry C stored");
+
+    let path_a = run_dir.join(&entry_a);
+    let path_b = run_dir.join(&entry_b);
+    let path_c = run_dir.join(&entry_c);
+
+    let now = SystemTime::now();
+    let set_mtime = |path: &Path, age_secs: u64| {
+        let file = fs::File::options()
+            .write(true)
+            .open(path)
+            .expect("opens cached entry");
+        file.set_modified(now - Duration::from_secs(age_secs))
+            .expect("sets entry mtime");
+    };
+    set_mtime(&path_a, 30);
+    set_mtime(&path_b, 20);
+    set_mtime(&path_c, 10);
+
+    let notes = run_dir.join("notes.txt");
+    let tmp_notes = run_dir.join(".tmp-notes");
+    fs::write(&notes, b"keep-notes").expect("writes notes.txt");
+    fs::write(&tmp_notes, b"keep-tmp-notes").expect("writes .tmp-notes");
+
+    // Cache hit ignores invalid SISU_CACHE_MAX_SIZE and refreshes A's mtime.
+    let hit_a = sisu_run_cached(&cache, &tmp)
+        .env("SISU_CACHE_MAX_SIZE", "bogus")
+        .args(["-v", "-e", code_a])
+        .output()
+        .expect("sisu starts");
+    let hit_err = String::from_utf8_lossy(&hit_a.stderr);
+    assert_eq!(hit_a.status.code(), Some(0), "{hit_err}");
+    assert_eq!(String::from_utf8_lossy(&hit_a.stdout), "A\n");
+    assert!(hit_err.contains("sisu: cache: hit "), "{hit_err}");
+    assert!(
+        !hit_err.contains("invalid SISU_CACHE_MAX_SIZE"),
+        "{hit_err}"
+    );
+
+    // Measure D in a scratch cache so the cap matches size(A) + size(C) + size(D).
+    let measure_cache = scratch_path::empty_dir("run_cache_lru_measure");
+    let (measure_out, added_measure) = build_one(&measure_cache, code_d, "unlimited", false);
+    assert_eq!(measure_out.status.code(), Some(0));
+    let entry_measure = added_measure.into_iter().next().expect("measured D stored");
+    let size_a = fs::metadata(&path_a).expect("stats A").len();
+    let size_c = fs::metadata(&path_c).expect("stats C").len();
+    let size_d = fs::metadata(measure_cache.join("run").join(&entry_measure))
+        .expect("stats D")
+        .len();
+    let cap = size_a + size_c + size_d;
+
+    let (out_d, added_d) = build_one(&cache, code_d, &cap.to_string(), true);
+    let err_d = String::from_utf8_lossy(&out_d.stderr);
+    assert_eq!(out_d.status.code(), Some(0), "{err_d}");
+    assert_eq!(String::from_utf8_lossy(&out_d.stdout), "D\n");
+    assert!(err_d.contains("sisu: cache: evicted 1 entry ("), "{err_d}");
+    let entry_d = added_d.into_iter().next().expect("entry D stored");
+    let path_d = run_dir.join(&entry_d);
+
+    assert!(!path_b.exists(), "oldest entry B should be evicted");
+    assert!(path_a.exists(), "refreshed entry A should remain");
+    assert!(path_c.exists(), "newer entry C should remain");
+    assert!(path_d.exists(), "new entry D should remain");
+    assert!(notes.exists(), "notes.txt should remain");
+    assert!(tmp_notes.exists(), ".tmp-notes should remain");
+
+    // Cache miss logs the invalid SISU_CACHE_MAX_SIZE warning.
+    let (out_e, _) = build_one(&cache, code_e, "bogus", true);
+    let err_e = String::from_utf8_lossy(&out_e.stderr);
+    assert_eq!(out_e.status.code(), Some(0), "{err_e}");
+    assert_eq!(String::from_utf8_lossy(&out_e.stdout), "E\n");
+    assert!(
+        err_e.contains("sisu: cache: invalid SISU_CACHE_MAX_SIZE (bogus); using default 1 GiB"),
+        "{err_e}"
+    );
+}
+
+/// GIVEN existing cached entries A and B in `SISU_CACHE_DIR`
+/// WHEN a distinct program C runs with `SISU_CACHE_MAX_SIZE=0` and `-v`
+/// THEN entries A and B are evicted, entry C stays, and stderr reports `2 entries`
+#[test]
+fn run_cache_should_keep_installed_entry_when_larger_than_cap() {
+    let cache = scratch_path::empty_dir("run_cache_keep_installed_cache");
+    let tmp = scratch_path::empty_dir("run_cache_keep_installed_tmp");
+
+    let first = sisu_run_cached(&cache, &tmp)
+        .args(["-e", "fn main() { print(\"A\") }"])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(first.status.code(), Some(0));
+    let entry_a = cache_entries(&cache)
+        .into_iter()
+        .next()
+        .expect("entry A stored");
+
+    let second = sisu_run_cached(&cache, &tmp)
+        .args(["-e", "fn main() { print(\"B\") }"])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(second.status.code(), Some(0));
+    let entry_b = cache_entries(&cache)
+        .into_iter()
+        .find(|entry| entry != &entry_a)
+        .expect("entry B stored");
+
+    let third = sisu_run_cached(&cache, &tmp)
+        .env("SISU_CACHE_MAX_SIZE", "0")
+        .args(["-v", "-e", "fn main() { print(\"C\") }"])
+        .output()
+        .expect("sisu starts");
+    let stderr = String::from_utf8_lossy(&third.stderr);
+    assert_eq!(third.status.code(), Some(0), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&third.stdout), "C\n");
+    assert!(
+        stderr.contains("sisu: cache: evicted 2 entries ("),
+        "{stderr}"
+    );
+
+    let entries = cache_entries(&cache);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_ne!(entries[0], entry_a, "entry A should be evicted");
+    assert_ne!(entries[0], entry_b, "entry B should be evicted");
+}
+
+/// GIVEN four parallel `sisu run` processes sharing one `SISU_CACHE_DIR`
+/// WHEN they run cold with `-v` and then warm without `-v`
+/// THEN all eight exit 0 with expected output and zero fallback lines
+/// AND the cache holds one executable and zero `.tmp-sisu-*` directories
+#[test]
+fn run_cache_should_handle_concurrent_cold_and_warm_runs() {
+    let cache = scratch_path::empty_dir("run_cache_concurrent_cache");
+    let tmp = scratch_path::empty_dir("run_cache_concurrent_tmp");
+    let code = "fn main() { print(\"race-ok\") }";
+
+    let cold: Vec<_> = (0..4)
+        .map(|_| {
+            sisu_run_cached(&cache, &tmp)
+                .args(["-v", "-e", code])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("sisu starts")
+        })
+        .collect();
+    for (idx, child) in cold.into_iter().enumerate() {
+        let out = child.wait_with_output().expect("sisu exits");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "cold {idx}: {stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "race-ok\n",
+            "cold {idx}"
+        );
+        assert!(
+            !stderr.contains("sisu: cache: fallback"),
+            "cold {idx}: {stderr}"
+        );
+    }
+
+    let warm: Vec<_> = (0..4)
+        .map(|_| {
+            sisu_run_cached(&cache, &tmp)
+                .args(["-e", code])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("sisu starts")
+        })
+        .collect();
+    for (idx, child) in warm.into_iter().enumerate() {
+        let out = child.wait_with_output().expect("sisu exits");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "warm {idx}: {stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "race-ok\n",
+            "warm {idx}"
+        );
+        assert_eq!(stderr, "", "warm {idx}");
+    }
+
+    assert_eq!(cache_entries(&cache).len(), 1);
+    assert_no_staging_dirs(&cache);
+}
+
+/// GIVEN `umask 0200` and a nested `SISU_CACHE_DIR` that does not exist yet
+/// WHEN `sisu run` runs a clean program twice
+/// THEN both runs exit 0 and print stdout
+/// AND both the `run` directory and cached executable have mode `0o700`
+#[test]
+fn run_cache_should_create_owner_only_entry_under_restrictive_umask() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = scratch_path::empty_dir("run_cache_umask_root");
+    let cache = root.join("nested").join("cache");
+    let tmp = scratch_path::empty_dir("run_cache_umask_tmp");
+    let code = "fn main() { print(42) }";
+
+    for run in 0..2 {
+        let out = Command::new("sh")
+            .args(["-c", "umask 0200; exec \"$@\"", "sh"])
+            .arg(env!("CARGO_BIN_EXE_sisu"))
+            .args(["run", "-e", code])
+            .env("SISU_CACHE_DIR", &cache)
+            .env("TMPDIR", &tmp)
+            .output()
+            .expect("sh starts");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "run {run}: {stderr}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "42\n", "run {run}");
+    }
+
+    let run_dir = cache.join("run");
+    let run_mode = fs::metadata(&run_dir)
+        .expect("reads run dir metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(run_mode, 0o700);
+    let entries = cache_entries(&cache);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    let exe_mode = fs::symlink_metadata(run_dir.join(&entries[0]))
+        .expect("reads entry metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(exe_mode, 0o700);
+}
+
+/// GIVEN a compile error, a missing `cc`, and a failing `cc` wrapper
+/// WHEN `sisu run` runs each with an empty `SISU_CACHE_DIR`
+/// THEN each exits 1 with the expected error
+/// AND the cache holds zero executables and zero `.tmp-sisu-*` directories
+#[test]
+fn run_cache_should_fail_and_clean_staging_on_compile_or_link_error() {
+    let tmp = scratch_path::empty_dir("run_cache_errors_tmp");
+    let diagnostics = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/diagnostics"));
+
+    let compile_cache = scratch_path::empty_dir("run_cache_error_compile");
+    let compile_out = sisu_run_cached(&compile_cache, &tmp)
+        .current_dir(diagnostics)
+        .arg("E0001.sisu")
+        .output()
+        .expect("sisu starts");
+    assert_eq!(compile_out.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&compile_out.stdout), "");
+    assert_eq!(
+        String::from_utf8_lossy(&compile_out.stderr),
+        fs::read_to_string(diagnostics.join("E0001.err")).expect("reads E0001.err")
+    );
+    assert_eq!(
+        cache_entries(&compile_cache),
+        Vec::<std::ffi::OsString>::new()
+    );
+
+    let missing_cc_cache = scratch_path::empty_dir("run_cache_error_no_cc");
+    let missing_cc_out = sisu_run_cached(&missing_cc_cache, &tmp)
+        .env("PATH", "")
+        .args(["-e", "fn main() { print(1) }"])
+        .output()
+        .expect("sisu starts");
+    let missing_cc_err = String::from_utf8_lossy(&missing_cc_out.stderr);
+    assert_eq!(missing_cc_out.status.code(), Some(1), "{missing_cc_err}");
+    assert!(
+        missing_cc_err.starts_with("sisu: cannot run cc: "),
+        "{missing_cc_err}"
+    );
+    assert_eq!(
+        cache_entries(&missing_cc_cache),
+        Vec::<std::ffi::OsString>::new()
+    );
+
+    let fail_cc_cache = scratch_path::empty_dir("run_cache_error_cc_fail");
+    let fail_cc_path = custom_cc(
+        "run_cache_error_cc_fail_bin",
+        "if [ \"$1\" = \"--version\" ]; then exec \"$REAL_CC\" \"$@\"; fi\n\
+         echo link-boom >&2\n\
+         exit 1",
+    );
+    let fail_cc_out = sisu_run_cached(&fail_cc_cache, &tmp)
+        .env("PATH", &fail_cc_path)
+        .args(["-e", "fn main() { print(1) }"])
+        .output()
+        .expect("sisu starts");
+    let fail_cc_err = String::from_utf8_lossy(&fail_cc_out.stderr);
+    assert_eq!(fail_cc_out.status.code(), Some(1), "{fail_cc_err}");
+    assert!(fail_cc_err.contains("cc failed"), "{fail_cc_err}");
+    assert_eq!(
+        cache_entries(&fail_cc_cache),
+        Vec::<std::ffi::OsString>::new()
+    );
+    assert_no_staging_dirs(&fail_cc_cache);
 }

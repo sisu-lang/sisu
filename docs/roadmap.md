@@ -680,14 +680,16 @@ so it does not wait for later horizons:
     version.
 
   A build directory and `sisu clean` wait for separate compilation (see
-  "Modules"), when per-file objects are worth keeping. Before that,
-  `sisu run` caches its built executable as a standalone early-tooling task.
-  An unchanged script starts without a rebuild. The cache lives under the XDG
-  cache directory (or `~/Library/Caches/sisu/run` on macOS), with
-  `SISU_CACHE_DIR` and `--no-cache`. Its key hashes the source bytes, source
-  path (panics print it), build flags, compiler commit, and runtime archive.
-  Writes use atomic temp-file renames with a size cap. Builds with warnings
-  skip the cache so warnings never disappear silently.
+  "Modules"), when per-file objects are worth keeping. `sisu run` caches its
+  built executable, done as a standalone early-tooling task. An unchanged file
+  or inline program starts without a rebuild. The cache lives under
+  `$XDG_CACHE_HOME/sisu/run` when `XDG_CACHE_HOME` is absolute, else
+  `~/.cache/sisu/run` on Linux or `~/Library/Caches/sisu/run` on macOS. `SISU_CACHE_DIR` overrides the location,
+  and `SISU_CACHE_MAX_SIZE` sets the size cap (default 1 GiB). Its key hashes
+  source kind, path and bytes, build flags, compiler identity, and runtime
+  archive identity. Writes use atomic renames and LRU eviction. Builds with
+  warnings skip the cache. `--no-cache` bypasses the cache once, and `-v` or
+  `--verbose` logs cache decisions to stderr.
   No manifest at first: a single file, or a directory whose entry point is
   `main.sisu`, builds without one. A `sisu.toml` arrives when a project needs
   dependencies.
@@ -766,7 +768,7 @@ static reflection, and self-hosting all land before any stability freeze.
 
 | Horizon | Focus | Key deliverables |
 | --- | --- | --- |
-| Immediate standalone | Fast script iteration | `sisu run` build caching (`XDG` cache, atomic writes, size cap, skip on warnings, `--no-cache`) |
+| Immediate standalone | Fast script iteration | Done: `sisu run` build caching (`SISU_CACHE_DIR`, `SISU_CACHE_MAX_SIZE` default 1 GiB, atomic writes, LRU eviction, skip on warnings, `--no-cache`, `-v`/`--verbose`) |
 | Horizon 1 | Core language and correctness | `M9` -> `M12` -> `NoCopy` implicit `drop` -> `M10` -> core language completeness -> `M11` incremental-ready modules and core primitives (`string` methods, `Map`, `Set`, `Deque`, `Heap`, `Bytes`) |
 | Horizon 2 | Systems and application bring-up | `@cfg`, `is` patterns, `let`-chains, `Arena<T>`, `FixedArray<T, N>`, `Simd<T, N>`, full `std` (`io`, `fs`/`path`, `process`, `env`, `signal`, injectable `time` and `rand`, `net`, `json`), colorless high-scale I/O (reactor -> M:N + `Shared<T>`), C FFI ([ADR 0060](adr/0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md)), `sisu.toml` packages with capability guards, `sisu fmt`/`fix`/`lsp`/`bench`, DWARF/stack traces, Tree-sitter, musl/`--target`, `selfhost/parser.sisu` |
 | Horizon 3 | Verification, metaprogramming, and self-hosting | Advanced `sisu verify` (determinism, `@property`, `@fuzz`, `--mutate`, struct `where` invariants, offline Z3 verifier, `--report-*`, `--emit api`), `const fn` on MIR interpreter + static reflection, `--lib` exports, `wasm32-wasip1` (+ browser playground), Windows, full self-hosted `sisuc` via LLVM C FFI |
