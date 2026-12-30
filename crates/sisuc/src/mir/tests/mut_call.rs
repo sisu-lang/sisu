@@ -1169,3 +1169,67 @@ fn eval_mut_call_prelude_should_evaluate_complex_arg_zero_before_sibling_mut() {
         "expected `{call_pat}` reusing `{idx_local}`:\n{f}"
     );
 }
+
+/// GIVEN a `safe.plain` `?.` call with a complex `NoCopy` `args[1]` index and a sibling `mut b[0]`
+/// WHEN its MIR is built (including an index reading `b[0]` or clearing `opt`)
+/// THEN prelude lowering evaluates the `args[1]` index before taking `b[0]` and certifies cleanly
+#[test]
+fn eval_mut_call_prelude_should_evaluate_complex_arg_after_safe_plain_before_sibling_mut() {
+    let cases = [
+        (
+            "index reading sibling mut b[0]",
+            "struct C: NoCopy { name: string }\n\
+             interface I { fn step(mut self, a: C, mut b: C) -> i64 }\n\
+             extend C: I {\n\
+                 fn step(self, a: C, mut b: C) -> i64 {\n\
+                     b.name += \"!\"\n\
+                     self.name.len() + a.name.len() + b.name.len()\n\
+                 }\n\
+             }\n\
+             fn run<T: I & NoCopy>(mut opt: T?, xs: [C], mut b: [C]) -> i64? {\n\
+                 opt?.step(xs[b[0].name.len() - 2], mut b[0])\n\
+             }\n\
+             fn main() {\n\
+                 let mut opt: C? = C(name: \"hello\")\n\
+                 let xs = [C(name: \"xy\")]\n\
+                 let mut b = [C(name: \"ab\")]\n\
+                 print(run(mut opt, xs, mut b) ?? -1)\n\
+             }",
+        ),
+        (
+            "index clearing optional receiver",
+            "struct C: NoCopy { name: string }\n\
+             interface I { fn step(mut self, a: C, mut b: C) -> i64 }\n\
+             extend C: I {\n\
+                 fn step(self, a: C, mut b: C) -> i64 {\n\
+                     b.name += \"!\"\n\
+                     self.name.len() + a.name.len() + b.name.len()\n\
+                 }\n\
+             }\n\
+             fn run<T: I & NoCopy>(mut opt: T?, xs: [C], mut b: [C]) -> i64? {\n\
+                 opt?.step(xs[{ opt = None; 0 }], mut b[0])\n\
+             }\n\
+             fn main() {\n\
+                 let mut opt: C? = C(name: \"hello\")\n\
+                 let xs = [C(name: \"xy\")]\n\
+                 let mut b = [C(name: \"ab\")]\n\
+                 print(run(mut opt, xs, mut b) ?? -1)\n\
+             }",
+        ),
+    ];
+    for (row, src) in cases {
+        let printed = built(src);
+        let f = raw_function(&printed, "run<C>");
+        let take_pos = f
+            .find("= take b#2[0]")
+            .unwrap_or_else(|| panic!("row '{row}': expected `= take b#2[0]`:\n{f}"));
+        let second_test_pos = f.match_indices("test_present opt#0").nth(1).map_or_else(
+            || panic!("row '{row}': expected two `test_present opt#0`:\n{f}"),
+            |(idx, _)| idx,
+        );
+        assert!(
+            second_test_pos < take_pos,
+            "row '{row}': expected second `test_present` before `= take b#2[0]`:\n{f}"
+        );
+    }
+}
