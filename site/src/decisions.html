@@ -6,7 +6,7 @@ The design decisions behind Sisu, each written down as a short record with its r
     <p class="lede">Every design choice in Sisu is written down with its reasons, as a short decision record. This page lists them all.</p>
     <p class="meta">{{adr-count}} records · at commit 6d7902c9</p>
   </div></section>
-  <!-- source: docs/adr/ (63 files, 0001 to 0063), README.md ("Read why a design choice was made") -->
+  <!-- source: docs/adr/ (64 files, 0001 to 0064), README.md ("Read why a design choice was made") -->
 
   <div class="w doc">
     <nav class="toc" aria-label="On this page"><details open><summary>On this page</summary><ol>
@@ -136,8 +136,9 @@ The design decisions behind Sisu, each written down as a short record with its r
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0048-a-large-value-stays-in-memory.md"><span class="num">0048</span><b>A large value stays in memory</b><span>A value over 256 bytes is a pointer to a stack slot, so a large enum builds in bounded memory; a smaller one is an LLVM value, as before.</span></a></li>
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0050-reference-rules-have-ids-that-tests-name.md"><span class="num">0050</span><b>Reference rules have IDs that tests name</b><span>Each rule of a joined language reference page has an ID, and a test names the ID with a hash of the rule text. A check fails on a gap or on a stale hash.</span></a></li>
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0058-tests-run-in-isolated-processes-with-compiler-coverage.md"><span class="num">0058</span><b>Tests run in isolated processes with compiler coverage</b><span><code>sisu test</code> is the fast inner loop and <code>sisu verify</code> is the strict acceptance gate; one binary runs each <code>@test</code> in a child process and records compiler-native coverage in <code>mir</code>.</span></a></li>
+        <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0064-packages-use-sisu-toml-mvs-and-capability-guards.md"><span class="num">0064</span><b>Projects use <code>sisu.toml</code>, MVS, and capability guards<small>proposed</small></b><span>Path and Git dependencies resolve by single-version MVS with content-hashed lockfiles, standalone <code>---</code> script frontmatter, declarative C links, and non-delegating per-project capability guards.</span></a></li>
       </ul>
-      <!-- source: docs/adr/0026-one-compiler-crate.md, docs/adr/0033-every-language-feature-has-a-generator-rule.md, docs/adr/0041-special-cases-are-attributes-not-compiler-name-lists.md, docs/adr/0045-codegen-units-split-by-default.md, docs/adr/0048-a-large-value-stays-in-memory.md, docs/adr/0050-reference-rules-have-ids-that-tests-name.md, docs/adr/0058-tests-run-in-isolated-processes-with-compiler-coverage.md -->
+      <!-- source: docs/adr/0026-one-compiler-crate.md, docs/adr/0033-every-language-feature-has-a-generator-rule.md, docs/adr/0041-special-cases-are-attributes-not-compiler-name-lists.md, docs/adr/0045-codegen-units-split-by-default.md, docs/adr/0048-a-large-value-stays-in-memory.md, docs/adr/0050-reference-rules-have-ids-that-tests-name.md, docs/adr/0058-tests-run-in-isolated-processes-with-compiler-coverage.md, docs/adr/0064-packages-use-sisu-toml-mvs-and-capability-guards.md -->
 
       <h2 id="avoided">What Sisu deliberately avoids</h2>
       <p>These come from the roadmap's <a href="https://github.com/sisu-lang/sisu/blob/main/docs/roadmap.md#deliberately-avoided">Deliberately avoided</a> list.</p>

@@ -1443,20 +1443,30 @@ the C boundary:
 
 ### Packages and projects
 
-"Deliberately avoided" defers a central package registry and puts path and Git
-dependencies first ([ADR 0035](adr/0035-a-file-is-a-module-and-its-names-are-private-unless-pub.md)):
+Status: proposed in
+[ADR 0064](adr/0064-packages-use-sisu-toml-mvs-and-capability-guards.md)
+(2026-12-30). "Deliberately avoided" defers a central package registry and puts
+path and Git dependencies first
+([ADR 0035](adr/0035-a-file-is-a-module-and-its-names-are-private-unless-pub.md)):
 
-- **Manifest and lockfile:** `sisu.toml` (`[project]`, `[bin]`,
-  `[dependencies]`), minimal version selection (Go-style), `sisu add`,
-  `sisu update`, `sisu.lock` with commits and hashes, `--offline`, and zero
-  build scripts.
-- **Script frontmatter:** single-file scripts declare dependencies in a top
-  `---` fence (Cargo RFC 3503 style) with `sisu lock`.
-- **Workspaces and library evolution:** multi-package workspaces, `pub`
-  re-exports, project-level visibility, and `@non_exhaustive` enums.
-- **Supply-chain capability guards:** a dependency cannot use `import unsafe`
-  unless the root `sisu.toml` explicitly allows it. Extending that guard to
-  OS modules (`net`, `fs`, `process`) is an open design call.
+- **Manifest, MVS, and lockfile:** `sisu.toml` defines `[project]`, `[[bin]]`,
+  `[lib]`, `[dependencies]`, `[permissions]`, and `[profile.*]` (including
+  `codegen-units` and `lto`) with a `src/` root. Path and Git dependencies
+  resolve by single-version MVS with content-hashed `sisu.lock` files.
+  `sisu init`, `add`, `update`, `lock`, and `clean` ship with `--offline`,
+  `--locked`, and zero build scripts.
+- **Script frontmatter:** standalone entry scripts support `#!` shebangs and a
+  top `---` TOML fence with an optional sidecar `<script>.lock` via
+  `sisu lock`.
+- **Workspaces and library evolution:** `pub import` re-exports,
+  `pub(project)` visibility, and `@non_exhaustive` on `pub enum` in Stage 1;
+  multi-project `[workspace]` repos and incremental object caching in Stage 2.
+- **Supply-chain capability guards:** dependencies start with zero
+  capabilities. They cannot import or reference `unsafe`, `std.fs`, `std.net`,
+  `std.process`, `std.env`, or `std.signal` (directly or via `pub import`)
+  unless the root `sisu.toml` grants them per project. Silent transitive
+  delegation is forbidden, and declarative `[native]` C links require
+  `"unsafe"`.
 
 ### Core developer experience and tooling
 
