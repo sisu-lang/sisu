@@ -2086,19 +2086,31 @@ impl<'a> Lowering<'a> {
             .or_else(|| local_of(e).map(|local| self.read(local)))
     }
 
-    /// `op`, an operand of a statement whose later operands are `later`. When `op` reads a whole
-    /// source local and a later operand mentions that local, `op` is read into a temporary now.
-    /// Then the statement sees the value the local had here.
+    /// Pins each index operand in `place`'s projections against `later`.
+    fn pin_place(&mut self, place: &mut MirPlace, later: &[&Expr]) {
+        for projection in &mut place.projections {
+            if let Projection::Index { index, .. } = projection {
+                let prev = std::mem::replace(index, Operand::Const(Const::Unit));
+                *index = self.pinned(prev, later);
+            }
+        }
+    }
+
+    /// `op`, an operand of a statement whose later operands are `later`. When `op` reads an
+    /// uncounted or copyable whole local and `later` mentions it, `pinned` reads `op` into a
+    /// temporary now. Projected reads and whole counted move-only reads stay in place, and
+    /// `pin_place` pins their index operands against `later`.
     fn pinned(&mut self, mut op: Operand, later: &[&Expr]) -> Operand {
         let local = match &mut op {
             Operand::Use(local) | Operand::Guarded(local) => *local,
-            Operand::Read(place) if !place.projections.is_empty() => {
-                for projection in &mut place.projections {
-                    if let Projection::Index { index, .. } = projection {
-                        let prev = std::mem::replace(index, Operand::Const(Const::Unit));
-                        *index = self.pinned(prev, later);
-                    }
-                }
+            Operand::Read(place)
+                if !place.projections.is_empty() || self.locals[place.local.0].counted =>
+            {
+                debug_assert!(
+                    !place.projections.is_empty() || self.locals[place.local.0].move_only,
+                    "a whole counted `Operand::Read` reaching `pinned` should be move-only"
+                );
+                self.pin_place(place, later);
                 return op;
             }
             Operand::Read(place) => place.local,
@@ -2339,11 +2351,7 @@ impl<'a> Lowering<'a> {
                     self.scope.push((t, false));
                 }
                 if !leaves_locals(index) && self.is_move_only(base.ty) {
-                    let Operand::Read(pinned_place) = self.pinned(Operand::Read(place), &[index])
-                    else {
-                        unreachable!("pinning a place operand should return a place operand");
-                    };
-                    place = pinned_place;
+                    self.pin_place(&mut place, &[index]);
                 }
                 let at = self.operand(index);
                 self.scope.truncate(mark);
@@ -2723,29 +2731,8 @@ impl<'a> Lowering<'a> {
                     span: *span,
                 }
             }
-            ExprKind::Index { base, index } => {
-                let borrow_base = leaves_locals(index) || self.is_move_only(base.ty);
-                let (mut place, temp) = self.base(base, borrow_base)?;
-                let mark = self.scope.len();
-                if let Some(t) = temp
-                    && self.tracks_scope(t)
-                {
-                    self.scope.push((t, false));
-                }
-                if !leaves_locals(index) && self.is_move_only(base.ty) {
-                    let Operand::Read(pinned_place) = self.pinned(Operand::Read(place), &[index])
-                    else {
-                        unreachable!("pinning a place operand should return a place operand");
-                    };
-                    place = pinned_place;
-                }
-                let at = self.operand(index);
-                self.scope.truncate(mark);
-                let at = at?;
-                place.projections.push(Projection::Index {
-                    index: at,
-                    span: index.span,
-                });
+            ExprKind::Index { .. } => {
+                let (place, temp) = self.path(e)?;
                 return Some(self.read_place(e.ty, place, temp, dest));
             }
             ExprKind::Len(base) => {
