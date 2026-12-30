@@ -61,6 +61,7 @@ check/infer.rs	sisuc::check::infer::assoc_side_key
 ## Only a held associated-type argument that settles after its join reaches this helper. The generator's `gap_put` settles inside its join. `open_assoc_inference.sisu` and `held_assoc_optional_wrap.sisu` reach it.
 check/join.rs	sisuc::check::join::put_back_many
 ## Only a deferred `mut`, tied, binary-arithmetic, or join associated-type check and producer-ordered final settlement reach these helpers. The generator does not emit deferred associated-type checks or `Int`-only producer-consumer chains. `deferred_mut_assoc.sisu`, `deferred_tied_assoc.sisu`, `open_assoc_arithmetic_settles.sisu`, `open_assoc_join_settles.sisu`, and `final_held_default_settlement_should_run_chained_and_nested_values.sisu` reach them.
+check/assoc.rs	<sisuc::check::Checker>::normalize_open_with_memo
 check/assoc.rs	sisuc::check::assoc::pick_open_assoc_pair
 check/generic.rs	<sisuc::check::Checker>::advance_deferred_watches
 check/generic.rs	<sisuc::check::Checker>::defer_tied_arg
@@ -116,6 +117,7 @@ check/join.rs	<sisuc::check::Checker>::drain_final_events
 check/join.rs	<sisuc::check::Checker>::drain_final_unions
 check/join.rs	<sisuc::check::Checker>::register_held_producer
 check/join.rs	<sisuc::check::Checker>::report_deferred_join
+check/join.rs	<sisuc::check::Checker>::resolve_and_normalize_deferred_type
 check/join.rs	<sisuc::check::Checker>::settle_held_slot
 check/join.rs	<sisuc::check::Checker>::settle_one_held_final
 check/join.rs	<sisuc::check::Checker>::sync_final_check
@@ -156,6 +158,7 @@ check/operator.rs	<sisuc::check::Checker>::report_compare
 check/operator.rs	<sisuc::check::Checker>::report_equal
 check/operator.rs	<sisuc::check::Checker>::settle_deferred_own_joins
 check/operator.rs	<sisuc::check::Checker>::warn_deferred_nan
+conformance.rs	sisuc::conformance::normalize_open_memo
 conformance.rs	sisuc::conformance::normalize_with
 types.rs	<sisuc::types::Type>::assoc_wild
 ## Only an openable call with a dependent late argument (such as an associated-type or context-picked method parameter) reaches these helpers. The generator does not emit that shape. `deferred_tied_assoc.sisu` reaches them.
