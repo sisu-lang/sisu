@@ -882,3 +882,59 @@ fn extension_probes_should_stay_linear_across_single_interface_structs() {
         EXTENSION_PROBES.get()
     });
 }
+
+#[test]
+fn interface_extension_should_reject_unsatisfied_bound_on_bound_and_concrete_receiver() {
+    let src = "\
+interface Marker {}
+interface Base {
+    type Item
+    fn id(self) -> Item
+}
+extend<T: Marker> Base<Item = T> {
+    fn tagged(self) -> T {
+        self.id()
+    }
+}
+struct Plain: Base {
+    type Item = i64
+    fn id(self) -> i64 {
+        0
+    }
+}
+fn call_bound<U: Base>(u: U) -> U.Item {
+    u.tagged()
+}
+fn main() {
+    let p = Plain()
+    let _ = p.tagged()
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+    let errors: Vec<_> = ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(Diagnostic::code)
+        .collect();
+    assert!(
+        errors.len() >= 2 && errors.iter().all(|&c| c == Code::NotConform),
+        "expected NotConform on bound and concrete receivers, got {ds:?}"
+    );
+}
+
+#[test]
+fn interface_extension_should_reject_unused_param_and_self_annotation() {
+    let unused = "interface I {}\nextend<T> I { fn m(self) -> i64 { 0 } }\nfn main() {}\n";
+    assert!(
+        codes_over(PRELUDE_SOURCE, unused)
+            .into_iter()
+            .any(|(c, _)| c == Code::CannotExtend)
+    );
+
+    let self_ann = "interface I {}\nextend I { fn m(mut self: I) -> i64 { 0 } }\nfn main() {}\n";
+    assert!(
+        codes_over(PRELUDE_SOURCE, self_ann)
+            .into_iter()
+            .any(|(c, _)| c == Code::Expected)
+    );
+}

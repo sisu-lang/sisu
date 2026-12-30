@@ -722,3 +722,10 @@ fn assoc_binding_rev_chain_should_reduce_in_linear_steps() {
         crate::check::assoc::REDUCE_STEPS.get()
     });
 }
+
+#[test]
+fn assoc_binding_positional_arg_after_binding_should_fail_parse() {
+    let src = "fn f<T: Iterator<Item = i64, bool>>(t: T) {}\nfn main() {}\n";
+    let (_, ds) = crate::front_end::checked_with(super::PRELUDE_SOURCE, src);
+    assert!(ds.iter().any(|d| d.code() == Code::Expected), "{ds:?}");
+}

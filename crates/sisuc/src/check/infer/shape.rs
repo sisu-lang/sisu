@@ -917,3 +917,87 @@ pub(in crate::check) fn can_fill_clash(
     memo.insert((seed, skeleton), ok);
     ok
 }
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::*;
+    use crate::ast::ParamMode;
+    use crate::tir::{EnumId, InterfaceId, StructId};
+    use crate::types::ModeList;
+
+    #[test]
+    fn alpha_eq_args_should_match_bijectively_and_fix_self() {
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("Self"), 0));
+        let p1 = Type::intern(TypeKind::Param(Symbol::intern("A"), 1));
+        let p2 = Type::intern(TypeKind::Param(Symbol::intern("B"), 2));
+        let s0 = StructId(1);
+        let e0 = EnumId(2);
+        let i0 = InterfaceId(3);
+        let wrap = |t: Type| {
+            let opt = Type::optional(t);
+            let en = Type::intern(TypeKind::Enum(e0, TypeArgs::intern(&[opt])));
+            let an = Type::intern(TypeKind::Any(i0, TypeArgs::intern(&[en])));
+            let as_ = Type::intern(TypeKind::Assoc(an, i0, TypeArgs::intern(&[t]), 0));
+            Type::intern(TypeKind::Function(
+                TypeArgs::intern(&[
+                    as_,
+                    Type::intern(TypeKind::Struct(s0, TypeArgs::intern(&[p0]))),
+                ]),
+                Type::array(t),
+                ModeList::intern(&[ParamMode::Plain, ParamMode::Plain]),
+            ))
+        };
+        assert!(alpha_eq_args(
+            TypeArgs::intern(&[wrap(p1), p2]),
+            TypeArgs::intern(&[wrap(p2), p1]),
+            &mut AlphaMap::default(),
+        ));
+        assert!(!alpha_eq_args(
+            TypeArgs::intern(&[p0]),
+            TypeArgs::intern(&[p1]),
+            &mut AlphaMap::default(),
+        ));
+        assert!(!alpha_eq_args(
+            TypeArgs::intern(&[p1, p1]),
+            TypeArgs::intern(&[p1, p2]),
+            &mut AlphaMap::default(),
+        ));
+        assert!(!alpha_eq_args(
+            TypeArgs::intern(&[p1]),
+            TypeArgs::intern(&[p1, p2]),
+            &mut AlphaMap::default(),
+        ));
+    }
+
+    #[test]
+    fn subst_partial_args_should_substitute_all_type_kinds() {
+        let p1 = Type::intern(TypeKind::Param(Symbol::intern("T"), 1));
+        let s0 = StructId(1);
+        let e0 = EnumId(2);
+        let i0 = InterfaceId(3);
+        let compound = Type::intern(TypeKind::Function(
+            TypeArgs::intern(&[
+                Type::array(p1),
+                Type::optional(p1),
+                Type::intern(TypeKind::Struct(s0, TypeArgs::intern(&[p1]))),
+                Type::intern(TypeKind::Enum(e0, TypeArgs::intern(&[p1]))),
+                Type::intern(TypeKind::Any(i0, TypeArgs::intern(&[p1]))),
+                Type::intern(TypeKind::Assoc(p1, i0, TypeArgs::intern(&[p1]), 0)),
+            ]),
+            Type::I64,
+            ModeList::NONE,
+        ));
+        let out = subst_partial_args(
+            TypeArgs::intern(&[compound, Type::BOOL]),
+            &[None, Some(Type::STRING)],
+        );
+        assert_eq!(out.get()[1], Type::BOOL);
+        assert_ne!(out.get()[0], compound);
+        assert!(!out.get()[0].has_param());
+        assert_eq!(
+            subst_partial_args(TypeArgs::intern(&[Type::I64]), &[Some(Type::BOOL)]),
+            TypeArgs::intern(&[Type::I64]),
+        );
+    }
+}

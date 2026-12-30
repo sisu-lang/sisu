@@ -744,3 +744,84 @@ fn main() {{
         "open shared-DAG iterator should stay linear, took {steps} TYPE_WALK_STEPS"
     );
 }
+
+#[test]
+fn generated_iter_should_reject_arguments_and_type_args() {
+    let args_src = "\
+fn main() {
+    let r = 0..3
+    let _ = r.iter(1)
+}
+";
+    let codes: Vec<_> = diags(args_src).into_iter().map(|d| d.code()).collect();
+    assert_eq!(codes, [Code::ArgumentCount]);
+
+    let ty_args_src = "\
+fn main() {
+    let r = 0..3
+    let _ = r.iter<i64>()
+}
+";
+    let codes: Vec<_> = diags(ty_args_src).into_iter().map(|d| d.code()).collect();
+    assert_eq!(codes, [Code::TypeArguments]);
+}
+
+#[test]
+fn for_move_on_temporary_iterable_should_be_rejected() {
+    let src = "\
+fn make() -> [i64] {
+    [1, 2]
+}
+
+fn main() {
+    for x in move make() {
+        print(x)
+    }
+}
+";
+    let codes: Vec<_> = diags(src).into_iter().map(|d| d.code()).collect();
+    assert!(codes.contains(&Code::CannotMove), "{codes:?}");
+}
+
+#[test]
+fn for_on_moved_iterator_should_report_use_after_move() {
+    let src = "\
+struct Counter: Iterator, NoCopy {
+    type Item = i64
+    n: i64
+
+    fn next(mut self) -> i64? {
+        None
+    }
+}
+
+fn main() {
+    let c = Counter(n: 0)
+    for x in move c {
+        print(x)
+    }
+    for y in move c {
+        print(y)
+    }
+}
+";
+    let codes: Vec<_> = diags(src).into_iter().map(|d| d.code()).collect();
+    assert!(codes.contains(&Code::UseAfterMove), "{codes:?}");
+}
+
+#[test]
+fn range_slice_on_move_only_array_should_be_rejected() {
+    let src = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+fn main() {
+    let files = [File(fd: 1), File(fd: 2)]
+    let r = 0..1
+    let _ = files[r]
+}
+";
+    let codes: Vec<_> = diags(src).into_iter().map(|d| d.code()).collect();
+    assert_eq!(codes, [Code::MoveOnlyNeedsCopy]);
+}

@@ -2678,4 +2678,47 @@ mod tests {
         assert_eq!(same_nominal(s0_a, s1_b), None);
         assert_eq!(same_nominal(s0_a, e0_b), None);
     }
+
+    #[test]
+    fn map_children_should_rebuild_only_changed_variants() {
+        let p = Type::I64;
+        let q = Type::STRING;
+        let s0 = StructId(1);
+        let e0 = EnumId(2);
+        let i0 = InterfaceId(3);
+        let flip = |t: Type| if t == p { q } else { t };
+
+        assert_eq!(Type::array(p).map_children(flip), Type::array(q));
+        assert_eq!(Type::array(q).map_children(flip), Type::array(q));
+        assert_eq!(Type::optional(p).map_children(flip), Type::optional(q));
+        assert_eq!(
+            Type::intern(TypeKind::Struct(s0, TypeArgs::intern(&[p, q]))).map_children(flip),
+            Type::intern(TypeKind::Struct(s0, TypeArgs::intern(&[q, q]))),
+        );
+        assert_eq!(
+            Type::intern(TypeKind::Enum(e0, TypeArgs::intern(&[q, p]))).map_children(flip),
+            Type::intern(TypeKind::Enum(e0, TypeArgs::intern(&[q, q]))),
+        );
+        assert_eq!(
+            Type::intern(TypeKind::Any(i0, TypeArgs::intern(&[p]))).map_children(flip),
+            Type::intern(TypeKind::Any(i0, TypeArgs::intern(&[q]))),
+        );
+        assert_eq!(
+            Type::intern(TypeKind::Function(
+                TypeArgs::intern(&[p, q]),
+                p,
+                ModeList::NONE,
+            ))
+            .map_children(flip),
+            Type::intern(TypeKind::Function(
+                TypeArgs::intern(&[q, q]),
+                q,
+                ModeList::NONE,
+            )),
+        );
+        assert_eq!(
+            Type::intern(TypeKind::Assoc(p, i0, TypeArgs::intern(&[p]), 0)).map_children(flip),
+            Type::intern(TypeKind::Assoc(q, i0, TypeArgs::intern(&[q]), 0)),
+        );
+    }
 }
