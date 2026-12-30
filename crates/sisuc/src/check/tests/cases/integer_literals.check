@@ -1,0 +1,217 @@
+=== case out_of_range_integer_literals_should_report_e0040_or_e0009 [0] ===
+=== source ===
+fn main() {
+    let x: i8 = 128
+}
+=== expect codes ===
+E0040 2:17
+=== case out_of_range_integer_literals_should_report_e0040_or_e0009 [1] ===
+=== source ===
+fn main() {
+    let x: i8 = -129
+}
+=== expect codes ===
+E0040 2:17
+=== case out_of_range_integer_literals_should_report_e0040_or_e0009 [2] ===
+=== source ===
+fn main() {
+    let x: u16 = 65536
+}
+=== expect codes ===
+E0040 2:18
+=== case out_of_range_integer_literals_should_report_e0040_or_e0009 [3] ===
+=== source ===
+fn main() {
+    let x: i8 = 0xFF
+}
+=== expect codes ===
+E0040 2:17
+=== case out_of_range_integer_literals_should_report_e0040_or_e0009 [4] ===
+=== source ===
+fn main() {
+    let x: i8 = -0xFF
+}
+=== expect codes ===
+E0040 2:17
+=== case out_of_range_integer_literals_should_report_e0040_or_e0009 [5] ===
+=== source ===
+fn main() {
+    let x: i16 = 0x8000
+}
+=== expect codes ===
+E0040 2:18
+=== case out_of_range_integer_literals_should_report_e0040_or_e0009 [6] ===
+=== source ===
+fn main() {
+    let x = 9223372036854775808
+}
+=== expect codes ===
+E0040 2:13
+=== case out_of_range_integer_literals_should_report_e0040_or_e0009 [7] ===
+=== source ===
+fn main() {
+    let x = 0xFFFF_FFFF_FFFF_FFFF
+}
+=== expect codes ===
+E0040 2:13
+=== case out_of_range_integer_literals_should_report_e0040_or_e0009 [8] ===
+=== source ===
+fn main() {
+    let x: u64 = 18446744073709551616
+}
+=== expect codes ===
+E0009 2:18
+=== case literal_in_u16_join_should_report_e0040 ===
+=== source ===
+fn main() {
+    let a: u16 = 1000
+    print(a < 70000)
+}
+=== expect codes ===
+E0040 3:15
+=== case negative_literals_should_respect_whitespace_parens_and_unsigned_zero [0] ===
+=== source ===
+fn main() {
+    let x: i8 = -128
+}
+=== expect clean ===
+=== case negative_literals_should_respect_whitespace_parens_and_unsigned_zero [1] ===
+=== source ===
+fn main() {
+    let x: i8 = - 128
+}
+=== expect clean ===
+=== case negative_literals_should_respect_whitespace_parens_and_unsigned_zero [2] ===
+=== source ===
+fn main() {
+    let x: i8 = -
+128
+}
+=== expect clean ===
+=== case negative_literals_should_respect_whitespace_parens_and_unsigned_zero [3] ===
+=== source ===
+fn main() {
+    let x: i8 = - // comment
+128
+}
+=== expect clean ===
+=== case negative_literals_should_respect_whitespace_parens_and_unsigned_zero [4] ===
+=== source ===
+fn main() {
+    let x: i8 = -0x80
+}
+=== expect clean ===
+=== case negative_literals_should_respect_whitespace_parens_and_unsigned_zero [5] ===
+=== source ===
+fn main() {
+    let x: i8 = -0
+}
+=== expect clean ===
+=== case negative_literals_should_respect_whitespace_parens_and_unsigned_zero [6] ===
+=== source ===
+fn main() {
+    let x: f64 = -0
+}
+=== expect clean ===
+=== case negative_literals_should_respect_whitespace_parens_and_unsigned_zero [7] ===
+=== source ===
+fn main() {
+    let x = [-0, 0.0]
+}
+=== expect clean ===
+=== case negative_literals_should_respect_whitespace_parens_and_unsigned_zero [8] ===
+=== source ===
+fn main() {
+    let x = [0.0, -0]
+}
+=== expect clean ===
+=== case negative_literals_should_respect_whitespace_parens_and_unsigned_zero [9] ===
+=== source ===
+fn main() {
+    let x: u64 = 18446744073709551615
+}
+=== expect clean ===
+=== case negative_literals_should_respect_whitespace_parens_and_unsigned_zero [10] ===
+=== source ===
+fn main() {
+    let x = 9223372036854775808
+    let y: u64 = x
+}
+=== expect clean ===
+=== case negative_literals_should_respect_whitespace_parens_and_unsigned_zero [11] ===
+=== source ===
+fn main() {
+    let x: i8 = - 129
+}
+=== expect codes ===
+E0040 2:17
+=== case negative_literals_should_respect_whitespace_parens_and_unsigned_zero [12] ===
+=== source ===
+fn main() {
+    let x: i8 = -(128)
+}
+=== expect codes ===
+E0040 2:18
+=== case negative_literals_should_respect_whitespace_parens_and_unsigned_zero [13] ===
+=== source ===
+fn main() {
+    let x: i8 = -0xFF
+}
+=== expect codes ===
+E0040 2:17
+=== case negative_literals_should_respect_whitespace_parens_and_unsigned_zero [14] ===
+=== source ===
+fn main() {
+    let x: u8 = -0
+}
+=== expect codes ===
+E0042 2:17
+=== case negative_literals_should_respect_whitespace_parens_and_unsigned_zero [15] ===
+=== source ===
+fn main() {
+    let x: u16 = -0
+}
+=== expect codes ===
+E0042 2:18
+=== case negative_literals_should_respect_whitespace_parens_and_unsigned_zero [16] ===
+=== source ===
+fn main() {
+    let x: u32 = -0
+}
+=== expect codes ===
+E0042 2:18
+=== case negative_literals_should_respect_whitespace_parens_and_unsigned_zero [17] ===
+=== source ===
+fn main() {
+    let x: u64 = -0
+}
+=== expect codes ===
+E0042 2:18
+=== case const_error_initializer_should_not_panic [0] ===
+=== source ===
+const A: u8 = 1
+const B: u8 = 256 + A
+fn main() {}
+=== expect codes ===
+E0040 2:15
+=== case const_error_initializer_should_not_panic [1] ===
+=== source ===
+const A: u8 = 1
+const B: u8 = A + 256
+fn main() {}
+=== expect codes ===
+E0040 2:19
+=== case const_error_initializer_should_not_panic [2] ===
+=== source ===
+const A = 1
+const B = 9223372036854775808 + A
+fn main() {}
+=== expect codes ===
+E0040 2:11
+=== case const_error_initializer_should_not_panic [3] ===
+=== source ===
+const A = 1
+const B = A + 9223372036854775808
+fn main() {}
+=== expect codes ===
+E0040 2:15

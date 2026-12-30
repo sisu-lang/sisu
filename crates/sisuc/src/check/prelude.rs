@@ -76,12 +76,13 @@ impl Checker<'_> {
     /// `dbg(x)`, of the type of `x`, which it checks against `expected`. It does not warn when
     /// `x` is an optional: `dbg` is meant to be run.
     fn dbg(&mut self, span: Span, args: &[ast::Arg], expected: Expectation) -> Checked {
-        let outer_open = self.table_state.open_let_span;
         let open_let =
             expected == Expectation::None && self.open_let_value(span) && args.len() == 1;
-        if open_let {
-            self.table_state.open_let_span = Some(args[0].value.span);
-        }
+        let open_let_span = if open_let {
+            Some(args[0].value.span)
+        } else {
+            self.table_state.open_let_span
+        };
         let outer_waits = open_let || expected == Expectation::Member;
         let guide = (args.len() == 1)
             .then(|| {
@@ -96,9 +97,10 @@ impl Checker<'_> {
         {
             self.body.hints.flags.some_payload = Some((s, args[0].value.span));
         }
-        let shown = self.with_pick_guide(guide, |c| c.shown(span, args, "dbg", (expected, None)));
+        let shown = self.with_open_let(open_let_span, |c| {
+            c.with_pick_guide(guide, |c| c.shown(span, args, "dbg", (expected, None)))
+        });
         self.body.hints.flags.some_payload = outer_some;
-        self.table_state.open_let_span = outer_open;
         let (arg, checked, labeled) = match shown {
             Ok(shown) => shown,
             Err(failed) => return failed,

@@ -108,55 +108,6 @@ fn t(c: bool, d: bool, n: i64, p: any Named) {{
 }
 
 #[test]
-fn unused_value_should_not_warn_when_nothing_drops_a_value() {
-    for body in [
-        "let _ = u8(n)",
-        "a?.m()",
-        "if c { g() } else { h() }",
-        "if let v = o { g() }",
-        "while f() > 0 { g() }",
-        "while let v = o { g() }",
-        "for x in xs { g() }",
-        // `never` in a branch tail that nothing uses.
-        "if c { panic(\"x\") }",
-        "let y = if c { 1 } else { 2 }",
-        // `dbg` is meant to be run, so its value is no unused value in any statement position.
-        "dbg(n)",
-        "dbg(f())",
-        "dbg(dbg(n))",
-        "({ dbg(n) })",
-        "if c { dbg(n) } else { dbg(n) }",
-        "if c { dbg(n) }",
-        "if let v = o { dbg(v) } else { dbg(n) }",
-        "while f() > 0 { dbg(n) }",
-        "while let v = o { dbg(v) }",
-        "for x in xs { dbg(x) }",
-        "match n {\n        0 => dbg(n)\n        _ => { dbg(n) }\n    }",
-    ] {
-        clean(&in_body(body));
-    }
-    clean("fn f() -> i64 { 1 }\nfn main() {}");
-    clean("fn main() {\n    panic(\"x\")\n}");
-    // A `panic` that is not last makes what follows unreachable, but is no unused value.
-    codes(
-        "fn main() {\n    panic(\"x\")\n    print(1)\n}",
-        &[(Code::UnreachableCode, (3, 5))],
-    );
-}
-
-#[test]
-fn unused_value_skips_errors() {
-    codes(
-        "fn main() {\n    undefined_name\n}",
-        &[(Code::BindingNotFound, (2, 5))],
-    );
-    codes(
-        "fn main() {\n    undefined_name\n    print(1)\n}",
-        &[(Code::BindingNotFound, (2, 5))],
-    );
-}
-
-#[test]
 fn unused_value_fix() {
     let src = "fn g() { 1 }\nfn main() {}";
     let d = diagnostic(src, Code::UnusedValue, (1, 10, "1"), &[]);

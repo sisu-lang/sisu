@@ -1,0 +1,2168 @@
+=== case required_type_should_settle_the_local [0] ===
+=== source ===
+fn main() {
+    let n = 2
+    let b: u8 = n
+    print(b)
+}
+
+=== expect local-type main n ===
+u8
+=== case required_type_should_settle_the_local [1] ===
+=== source ===
+fn take(b: u8) {}
+fn main() {
+    let n = 2
+    take(n)
+}
+
+=== expect local-type main n ===
+u8
+=== case required_type_should_settle_the_local [2] ===
+=== source ===
+fn f() -> u8 {
+    let n = 2
+    return n
+}
+fn main() {
+    print(f())
+}
+
+=== expect local-type f n ===
+u8
+=== case required_type_should_settle_the_local [3] ===
+=== source ===
+struct P {
+    v: u8
+}
+fn main() {
+    let n = 2
+    let p = P(v: n)
+    print(p.v)
+}
+
+=== expect local-type main n ===
+u8
+=== case required_type_should_settle_the_local [4] ===
+=== source ===
+fn main() {
+    let mut q: u8 = 0
+    let n = 2
+    q = n
+    print(q)
+}
+
+=== expect local-type main n ===
+u8
+=== case required_type_should_settle_the_local [5] ===
+=== source ===
+fn main() {
+    let v = []
+    if v.len() > 0 && v[0] {
+        print(1)
+    }
+}
+
+=== expect local-type main v ===
+[bool]
+=== case required_type_should_settle_the_local [6] ===
+=== source ===
+fn main() {
+    let n = 2
+    let o: u8? = Some(n)
+    print(o ?? 0)
+}
+
+=== expect local-type main n ===
+u8
+=== case required_type_should_settle_the_local [7] ===
+=== source ===
+fn main() {
+    let mut out: [u8] = []
+    let n = 65
+    out.push(n)
+    print(out.len())
+}
+
+=== expect local-type main n ===
+u8
+=== case required_type_should_settle_the_local [8] ===
+=== source ===
+fn f(c: bool) -> u8 {
+    let n = 2
+    if c {
+        n
+    } else {
+        0
+    }
+}
+fn main() {
+    print(f(true))
+}
+
+=== expect local-type f n ===
+u8
+=== case required_type_should_settle_the_local [9] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let b: u8 = if c {
+        n
+    } else {
+        0
+    }
+    print(b)
+}
+
+=== expect local-type main n ===
+u8
+=== case printing_should_settle_nothing [0] ===
+=== source ===
+fn main() {
+    let mut v = []
+    dbg(v)
+    v.push(1)
+    print(v.len())
+}
+
+=== expect local-type main v ===
+[i64]
+=== case printing_should_settle_nothing [1] ===
+=== source ===
+fn main() {
+    let n = 2
+    print(n)
+    let b: u8 = n
+    print(b)
+}
+
+=== expect local-type main n ===
+u8
+=== case copied_local_should_share_the_open_variable [0] ===
+=== source ===
+fn main() {
+    let x = None
+    let y = x
+    let b: u8? = y
+    print(b ?? 0)
+}
+
+=== expect local-type main x ===
+u8?
+=== case copied_local_should_share_the_open_variable [1] ===
+=== source ===
+fn main() {
+    let x = None
+    let y = x
+    let b: u8? = y
+    print(b ?? 0)
+}
+
+=== expect local-type main y ===
+u8?
+=== case later_use_should_settle_a_parameter ===
+=== source ===
+fn none<T>() -> T? {
+    None
+}
+fn main() {
+    let x = none()
+    print(x ?? 1)
+}
+
+=== expect local-type main x ===
+i64?
+=== case join_member_should_settle_the_local [0] ===
+=== source ===
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() > 0 {
+        Some(xs[0])
+    } else {
+        None
+    }
+}
+fn main() {
+    let x = first([])
+    print(x ?? 1)
+}
+
+=== expect local-type main x ===
+i64?
+=== case join_member_should_settle_the_local [1] ===
+=== source ===
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() > 0 {
+        Some(xs[0])
+    } else {
+        None
+    }
+}
+fn main() {
+    let x = first([])
+    let y: u8 = x ?? 1
+    print(y)
+}
+
+=== expect local-type main x ===
+u8?
+=== case join_member_should_settle_the_local [2] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let a: u8 = 3
+    let m = if c {
+        n
+    } else {
+        a
+    }
+    print(m)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [3] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let a: u8 = 3
+    let m = if c {
+        n
+    } else {
+        a
+    }
+    print(m)
+}
+
+=== expect local-type main m ===
+u8
+=== case join_member_should_settle_the_local [4] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let a: u8 = 3
+    let m = if c {
+        a
+    } else {
+        n
+    }
+    print(m)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [5] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let a: u8 = 3
+    let m = if c {
+        a
+    } else {
+        n
+    }
+    print(m)
+}
+
+=== expect local-type main m ===
+u8
+=== case join_member_should_settle_the_local [6] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let a: u8 = 3
+    let m: u8 = if c {
+        n
+    } else {
+        a
+    }
+    print(m)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [7] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let a: u8 = 3
+    let m: u8 = if c {
+        a
+    } else {
+        n
+    }
+    print(m)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [8] ===
+=== source ===
+fn main() {
+    let n = 2
+    let b: u8 = 3
+    print(n == b)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [9] ===
+=== source ===
+fn main() {
+    let n = 2
+    let b: u8 = 3
+    print(b == n)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [10] ===
+=== source ===
+fn main() {
+    let n = 2
+    let b: u8 = 3
+    let r: bool = n == b
+    print(r)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [11] ===
+=== source ===
+fn main() {
+    let n = 2
+    let b: u8 = 3
+    let r: bool = b == n
+    print(r)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [12] ===
+=== source ===
+fn main() {
+    let a = 1
+    let b = 2
+    let d: u8 = a + b
+    print(d)
+}
+
+=== expect local-type main a ===
+u8
+=== case join_member_should_settle_the_local [13] ===
+=== source ===
+fn main() {
+    let a = 1
+    let b = 2
+    let d: u8 = a + b
+    print(d)
+}
+
+=== expect local-type main b ===
+u8
+=== case join_member_should_settle_the_local [14] ===
+=== source ===
+fn main() {
+    let a = 1
+    let b = 2
+    let d: u8 = b + a
+    print(d)
+}
+
+=== expect local-type main a ===
+u8
+=== case join_member_should_settle_the_local [15] ===
+=== source ===
+fn main() {
+    let a = 1
+    let b = 2
+    let d: u8 = b + a
+    print(d)
+}
+
+=== expect local-type main b ===
+u8
+=== case join_member_should_settle_the_local [16] ===
+=== source ===
+fn main() {
+    let mut total = 0
+    let b: u8 = 3
+    total += b
+    print(total)
+}
+
+=== expect local-type main total ===
+u8
+=== case join_member_should_settle_the_local [17] ===
+=== source ===
+fn main() {
+    let n = 2
+    let a: u8 = 3
+    let m = match a {
+        3 => n
+        _ => a
+    }
+    print(m)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [18] ===
+=== source ===
+fn main() {
+    let n = 2
+    let a: u8 = 3
+    let m = match a {
+        3 => n
+        _ => a
+    }
+    print(m)
+}
+
+=== expect local-type main m ===
+u8
+=== case join_member_should_settle_the_local [19] ===
+=== source ===
+fn main() {
+    let n = 2
+    let a: u8 = 3
+    let m = match a {
+        3 => a
+        _ => n
+    }
+    print(m)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [20] ===
+=== source ===
+fn main() {
+    let n = 2
+    let a: u8 = 3
+    let m = match a {
+        3 => a
+        _ => n
+    }
+    print(m)
+}
+
+=== expect local-type main m ===
+u8
+=== case join_member_should_settle_the_local [21] ===
+=== source ===
+fn main() {
+    let n = 2
+    let a: u8 = 3
+    let m: u8 = match a {
+        3 => n
+        _ => a
+    }
+    print(m)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [22] ===
+=== source ===
+fn main() {
+    let n = 2
+    let a: u8 = 3
+    let m: u8 = match a {
+        3 => a
+        _ => n
+    }
+    print(m)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [23] ===
+=== source ===
+fn main() {
+    let n = 2
+    let a: u8 = 3
+    let xs = [n, a]
+    print(xs.len())
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [24] ===
+=== source ===
+fn main() {
+    let n = 2
+    let a: u8 = 3
+    let xs = [n, a]
+    print(xs.len())
+}
+
+=== expect local-type main xs ===
+[u8]
+=== case join_member_should_settle_the_local [25] ===
+=== source ===
+fn main() {
+    let n = 2
+    let a: u8 = 3
+    let xs = [a, n]
+    print(xs.len())
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [26] ===
+=== source ===
+fn main() {
+    let n = 2
+    let a: u8 = 3
+    let xs = [a, n]
+    print(xs.len())
+}
+
+=== expect local-type main xs ===
+[u8]
+=== case join_member_should_settle_the_local [27] ===
+=== source ===
+fn main() {
+    let n = 2
+    let a: u8 = 3
+    let xs: [u8] = [n, a]
+    print(xs.len())
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [28] ===
+=== source ===
+fn main() {
+    let n = 2
+    let a: u8 = 3
+    let xs: [u8] = [a, n]
+    print(xs.len())
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [29] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let a: u8 = 3
+    let m = loop {
+        if c {
+            break n
+        }
+        break a
+    }
+    print(m)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [30] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let a: u8 = 3
+    let m = loop {
+        if c {
+            break n
+        }
+        break a
+    }
+    print(m)
+}
+
+=== expect local-type main m ===
+u8
+=== case join_member_should_settle_the_local [31] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let a: u8 = 3
+    let m = loop {
+        if c {
+            break a
+        }
+        break n
+    }
+    print(m)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [32] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let a: u8 = 3
+    let m = loop {
+        if c {
+            break a
+        }
+        break n
+    }
+    print(m)
+}
+
+=== expect local-type main m ===
+u8
+=== case join_member_should_settle_the_local [33] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let a: u8 = 3
+    let m: u8 = loop {
+        if c {
+            break n
+        }
+        break a
+    }
+    print(m)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [34] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let a: u8 = 3
+    let m: u8 = loop {
+        if c {
+            break a
+        }
+        break n
+    }
+    print(m)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [35] ===
+=== source ===
+fn pair<T>(a: T, b: T) {}
+fn pair_first<T>(a: T, b: T) -> T {
+    a
+}
+fn main() {
+    let n = 2
+    let a: u8 = 3
+    pair(n, a)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [36] ===
+=== source ===
+fn pair<T>(a: T, b: T) {}
+fn pair_first<T>(a: T, b: T) -> T {
+    a
+}
+fn main() {
+    let n = 2
+    let a: u8 = 3
+    pair(a, n)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [37] ===
+=== source ===
+fn pair<T>(a: T, b: T) {}
+fn pair_first<T>(a: T, b: T) -> T {
+    a
+}
+fn main() {
+    let n = 2
+    let a: u8 = 3
+    let m: u8 = pair_first(n, a)
+    print(m)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [38] ===
+=== source ===
+fn pair<T>(a: T, b: T) {}
+fn pair_first<T>(a: T, b: T) -> T {
+    a
+}
+fn main() {
+    let n = 2
+    let a: u8 = 3
+    let m: u8 = pair_first(a, n)
+    print(m)
+}
+
+=== expect local-type main n ===
+u8
+=== case join_member_should_settle_the_local [39] ===
+=== source ===
+fn first<T>(_xs: [T]) -> T? {
+    return None
+}
+fn main() {
+    let xs = [1, 2]
+    let y: u8? = first(xs)
+    print(y ?? 0)
+}
+
+=== expect local-type main xs ===
+[u8]
+=== case join_member_should_settle_the_local [40] ===
+=== source ===
+fn take_with<T>(_xs: [T], b: T) {}
+fn take_with_rev<T>(b: T, _xs: [T]) {}
+fn main() {
+    let xs = [1, 2]
+    let a: u8 = 3
+    take_with(xs, a)
+}
+
+=== expect local-type main xs ===
+[u8]
+=== case join_member_should_settle_the_local [41] ===
+=== source ===
+fn take_with<T>(_xs: [T], b: T) {}
+fn take_with_rev<T>(b: T, _xs: [T]) {}
+fn main() {
+    let xs = [1, 2]
+    let a: u8 = 3
+    take_with_rev(a, xs)
+}
+
+=== expect local-type main xs ===
+[u8]
+=== case join_member_should_settle_the_local [42] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let a = None
+    let m = if c {
+        a ?? 1
+    } else {
+        2.5
+    }
+    print(m)
+}
+
+=== expect local-type main a ===
+f64?
+=== case join_member_should_settle_the_local [43] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let a = None
+    let m = if c {
+        a ?? 1
+    } else {
+        2.5
+    }
+    print(m)
+}
+
+=== expect local-type main m ===
+f64
+=== case join_member_should_settle_the_local [44] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let a = None
+    let m = if c {
+        2.5
+    } else {
+        a ?? 1
+    }
+    print(m)
+}
+
+=== expect local-type main a ===
+f64?
+=== case join_member_should_settle_the_local [45] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let a = None
+    let m = if c {
+        2.5
+    } else {
+        a ?? 1
+    }
+    print(m)
+}
+
+=== expect local-type main m ===
+f64
+=== case join_member_should_settle_the_local [46] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let a = None
+    let m: f64 = if c {
+        a ?? 1
+    } else {
+        2.5
+    }
+    print(m)
+}
+
+=== expect local-type main a ===
+f64?
+=== case join_member_should_settle_the_local [47] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let a = None
+    let m: f64 = if c {
+        2.5
+    } else {
+        a ?? 1
+    }
+    print(m)
+}
+
+=== expect local-type main a ===
+f64?
+=== case join_member_should_settle_the_local [48] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let mut v = []
+    let m = loop {
+        if c {
+            break v[0] + 1
+        }
+        break 2.5
+    }
+    print(m)
+}
+
+=== expect local-type main v ===
+[f64]
+=== case join_member_should_settle_the_local [49] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let mut v = []
+    let m = loop {
+        if c {
+            break v[0] + 1
+        }
+        break 2.5
+    }
+    print(m)
+}
+
+=== expect local-type main m ===
+f64
+=== case join_member_should_settle_the_local [50] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let mut v = []
+    let m = loop {
+        if c {
+            break 2.5
+        }
+        break v[0] + 1
+    }
+    print(m)
+}
+
+=== expect local-type main v ===
+[f64]
+=== case join_member_should_settle_the_local [51] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let mut v = []
+    let m = loop {
+        if c {
+            break 2.5
+        }
+        break v[0] + 1
+    }
+    print(m)
+}
+
+=== expect local-type main m ===
+f64
+=== case join_member_should_settle_the_local [52] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let mut v = []
+    let m: f64 = loop {
+        if c {
+            break v[0] + 1
+        }
+        break 2.5
+    }
+    print(m)
+}
+
+=== expect local-type main v ===
+[f64]
+=== case join_member_should_settle_the_local [53] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let mut v = []
+    let m: f64 = loop {
+        if c {
+            break 2.5
+        }
+        break v[0] + 1
+    }
+    print(m)
+}
+
+=== expect local-type main v ===
+[f64]
+=== case coalesce_should_not_close_its_left_side [0: print None ?? 0] ===
+=== source ===
+fn main() {
+    print(None ?? 0)
+}
+
+=== expect clean ===
+=== case coalesce_should_not_close_its_left_side [1] ===
+=== source ===
+fn main() {
+    let x = None
+    let d: u8 = 1
+    print(x ?? d)
+}
+
+=== expect local-type main x ===
+u8?
+=== case coalesce_should_not_close_its_left_side [2] ===
+=== source ===
+fn main() {
+    let x = None
+    let d: u8 = 1
+    let r: u8 = x ?? d
+    print(r)
+}
+
+=== expect local-type main x ===
+u8?
+=== case coalesce_should_not_close_its_left_side [3] ===
+=== source ===
+fn main() {
+    let r = None ?? 0
+    print(r)
+}
+
+=== expect local-type main r ===
+i64
+=== case coalesce_should_not_close_its_left_side [4] ===
+=== source ===
+fn main() {
+    let r: u8 = None ?? 0
+    print(r)
+}
+
+=== expect local-type main r ===
+u8
+=== case coalesce_should_not_close_its_left_side [5] ===
+=== source ===
+fn main() {
+    let x: i64?? = None
+    let r = x ?? None ?? 0
+    print(r ?? 0)
+}
+
+=== expect local-type main r ===
+i64?
+=== case coalesce_should_not_close_its_left_side [6] ===
+=== source ===
+fn main() {
+    let x: i64?? = None
+    let r: i64? = x ?? None ?? 0
+    print(r ?? 0)
+}
+
+=== expect local-type main r ===
+i64?
+=== case close_should_keep_a_local_open [0] ===
+=== source ===
+fn main() {
+    let n = 10
+    if n > 5 {
+        print(1)
+    }
+    let b: u8 = n
+    print(b)
+}
+
+=== expect local-type main n ===
+u8
+=== case close_should_keep_a_local_open [1] ===
+=== source ===
+fn main() {
+    let n = 2
+    print(n + 1)
+    let b: u8 = n
+    print(b)
+}
+
+=== expect local-type main n ===
+u8
+=== case close_should_keep_a_local_open [2] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let m = if c {
+        n
+    } else {
+        1
+    }
+    let b: u8 = n
+    print(b)
+    print(m)
+}
+
+=== expect local-type main n ===
+u8
+=== case close_should_keep_a_local_open [3] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let m = if c {
+        n
+    } else {
+        1
+    }
+    let b: u8 = n
+    print(b)
+    print(m)
+}
+
+=== expect local-type main m ===
+u8
+=== case close_should_keep_a_local_open [4] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let m = if c {
+        1
+    } else {
+        n
+    }
+    let b: u8 = n
+    print(b)
+    print(m)
+}
+
+=== expect local-type main n ===
+u8
+=== case close_should_keep_a_local_open [5] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let m = if c {
+        1
+    } else {
+        n
+    }
+    let b: u8 = n
+    print(b)
+    print(m)
+}
+
+=== expect local-type main m ===
+u8
+=== case close_should_keep_a_local_open [6] ===
+=== source ===
+fn id<T>(x: T) -> T {
+    x
+}
+fn len_of<T>(xs: [T]) -> i64 {
+    xs.len()
+}
+fn ignore<T>(_x: T) -> i64 {
+    0
+}
+fn pair<T>(a: T, b: T) {}
+fn pair_count<T>(_a: T, _b: T) -> i64 {
+    0
+}
+fn main() {
+    let n = 2
+    let z = id(n)
+    let b: u8 = n
+    print(b)
+    print(z)
+}
+
+=== expect local-type main n ===
+u8
+=== case close_should_keep_a_local_open [7] ===
+=== source ===
+fn id<T>(x: T) -> T {
+    x
+}
+fn len_of<T>(xs: [T]) -> i64 {
+    xs.len()
+}
+fn ignore<T>(_x: T) -> i64 {
+    0
+}
+fn pair<T>(a: T, b: T) {}
+fn pair_count<T>(_a: T, _b: T) -> i64 {
+    0
+}
+fn main() {
+    let n = 2
+    let z = id(n)
+    let b: u8 = n
+    print(b)
+    print(z)
+}
+
+=== expect local-type main z ===
+u8
+=== case close_should_keep_a_local_open [8] ===
+=== source ===
+fn main() {
+    let c = [1].len() == 1
+    let m = if c {
+        1
+    } else {
+        2
+    }
+    let b: u8 = m
+    print(b)
+}
+
+=== expect local-type main m ===
+u8
+=== case close_should_keep_a_local_open [9] ===
+=== source ===
+fn id<T>(x: T) -> T {
+    x
+}
+fn len_of<T>(xs: [T]) -> i64 {
+    xs.len()
+}
+fn ignore<T>(_x: T) -> i64 {
+    0
+}
+fn pair<T>(a: T, b: T) {}
+fn pair_count<T>(_a: T, _b: T) -> i64 {
+    0
+}
+fn main() {
+    let mut v = []
+    let m: i64 = len_of(v)
+    v.push(1)
+    print(m)
+}
+
+=== expect local-type main v ===
+[i64]
+=== case close_should_keep_a_local_open [10] ===
+=== source ===
+fn id<T>(x: T) -> T {
+    x
+}
+fn len_of<T>(xs: [T]) -> i64 {
+    xs.len()
+}
+fn ignore<T>(_x: T) -> i64 {
+    0
+}
+fn pair<T>(a: T, b: T) {}
+fn pair_count<T>(_a: T, _b: T) -> i64 {
+    0
+}
+fn main() {
+    let mut v = []
+    print(len_of(v))
+    v.push(1)
+}
+
+=== expect local-type main v ===
+[i64]
+=== case close_should_keep_a_local_open [11] ===
+=== source ===
+fn id<T>(x: T) -> T {
+    x
+}
+fn len_of<T>(xs: [T]) -> i64 {
+    xs.len()
+}
+fn ignore<T>(_x: T) -> i64 {
+    0
+}
+fn pair<T>(a: T, b: T) {}
+fn pair_count<T>(_a: T, _b: T) -> i64 {
+    0
+}
+fn main() {
+    let mut v = []
+    let xs = [len_of(v), 1]
+    v.push(1)
+    print(xs.len())
+}
+
+=== expect local-type main v ===
+[i64]
+=== case close_should_keep_a_local_open [12] ===
+=== source ===
+fn id<T>(x: T) -> T {
+    x
+}
+fn len_of<T>(xs: [T]) -> i64 {
+    xs.len()
+}
+fn ignore<T>(_x: T) -> i64 {
+    0
+}
+fn pair<T>(a: T, b: T) {}
+fn pair_count<T>(_a: T, _b: T) -> i64 {
+    0
+}
+fn main() {
+    let n = 2
+    let m: i64 = ignore(n)
+    let b: u8 = n
+    print(m)
+    print(b)
+}
+
+=== expect local-type main n ===
+u8
+=== case close_should_keep_a_local_open [13] ===
+=== source ===
+fn id<T>(x: T) -> T {
+    x
+}
+fn len_of<T>(xs: [T]) -> i64 {
+    xs.len()
+}
+fn ignore<T>(_x: T) -> i64 {
+    0
+}
+fn pair<T>(a: T, b: T) {}
+fn pair_count<T>(_a: T, _b: T) -> i64 {
+    0
+}
+fn main() {
+    let n = 2
+    print(ignore(n))
+    let b: u8 = n
+    print(b)
+}
+
+=== expect local-type main n ===
+u8
+=== case close_should_keep_a_local_open [14] ===
+=== source ===
+fn id<T>(x: T) -> T {
+    x
+}
+fn len_of<T>(xs: [T]) -> i64 {
+    xs.len()
+}
+fn ignore<T>(_x: T) -> i64 {
+    0
+}
+fn pair<T>(a: T, b: T) {}
+fn pair_count<T>(_a: T, _b: T) -> i64 {
+    0
+}
+fn main() {
+    let n = 2
+    let xs = [ignore(n), 1]
+    let b: u8 = n
+    print(xs.len())
+    print(b)
+}
+
+=== expect local-type main n ===
+u8
+=== case close_should_keep_a_local_open [15] ===
+=== source ===
+fn id<T>(x: T) -> T {
+    x
+}
+fn len_of<T>(xs: [T]) -> i64 {
+    xs.len()
+}
+fn ignore<T>(_x: T) -> i64 {
+    0
+}
+fn pair<T>(a: T, b: T) {}
+fn pair_count<T>(_a: T, _b: T) -> i64 {
+    0
+}
+fn main() {
+    let mut v = []
+    v.push([])
+    let m: i64 = len_of(v[0])
+    v[0].push(1)
+    print(m)
+}
+
+=== expect local-type main v ===
+[[i64]]
+=== case close_should_keep_a_local_open [16] ===
+=== source ===
+fn main() {
+    let n = 2
+    dbg(n)
+    let b: u8 = n
+    print(b)
+}
+
+=== expect local-type main n ===
+u8
+=== case close_should_keep_a_local_open [17] ===
+=== source ===
+fn main() {
+    let n = 2
+    if n == 2 {
+        print(1)
+    }
+    let b: u8 = n
+    print(b)
+}
+
+=== expect local-type main n ===
+u8
+=== case close_should_keep_a_local_open [18] ===
+=== source ===
+fn main() {
+    let n = 2
+    if 2 == n {
+        print(1)
+    }
+    let b: u8 = n
+    print(b)
+}
+
+=== expect local-type main n ===
+u8
+=== case close_should_keep_a_local_open [19] ===
+=== source ===
+fn id<T>(x: T) -> T {
+    x
+}
+fn len_of<T>(xs: [T]) -> i64 {
+    xs.len()
+}
+fn ignore<T>(_x: T) -> i64 {
+    0
+}
+fn pair<T>(a: T, b: T) {}
+fn pair_count<T>(_a: T, _b: T) -> i64 {
+    0
+}
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    pair(n, if c {
+        1
+    } else {
+        2
+    })
+    let b: u8 = n
+    print(b)
+}
+
+=== expect local-type main n ===
+u8
+=== case close_should_keep_a_local_open [20] ===
+=== source ===
+fn id<T>(x: T) -> T {
+    x
+}
+fn len_of<T>(xs: [T]) -> i64 {
+    xs.len()
+}
+fn ignore<T>(_x: T) -> i64 {
+    0
+}
+fn pair<T>(a: T, b: T) {}
+fn pair_count<T>(_a: T, _b: T) -> i64 {
+    0
+}
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    pair(if c {
+        1
+    } else {
+        2
+    }, n)
+    let b: u8 = n
+    print(b)
+}
+
+=== expect local-type main n ===
+u8
+=== case close_should_keep_a_local_open [21] ===
+=== source ===
+fn id<T>(x: T) -> T {
+    x
+}
+fn len_of<T>(xs: [T]) -> i64 {
+    xs.len()
+}
+fn ignore<T>(_x: T) -> i64 {
+    0
+}
+fn pair<T>(a: T, b: T) {}
+fn pair_count<T>(_a: T, _b: T) -> i64 {
+    0
+}
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let m: i64 = pair_count(n, if c {
+        1
+    } else {
+        2
+    })
+    let b: u8 = n
+    print(b)
+    print(m)
+}
+
+=== expect local-type main n ===
+u8
+=== case close_should_keep_a_local_open [22] ===
+=== source ===
+fn id<T>(x: T) -> T {
+    x
+}
+fn len_of<T>(xs: [T]) -> i64 {
+    xs.len()
+}
+fn ignore<T>(_x: T) -> i64 {
+    0
+}
+fn pair<T>(a: T, b: T) {}
+fn pair_count<T>(_a: T, _b: T) -> i64 {
+    0
+}
+fn main() {
+    let c = [1].len() == 1
+    let n = 2
+    let m: i64 = pair_count(if c {
+        1
+    } else {
+        2
+    }, n)
+    let b: u8 = n
+    print(b)
+    print(m)
+}
+
+=== expect local-type main n ===
+u8
+=== case write_should_settle_the_local [0] ===
+=== source ===
+fn main() {
+    let mut x = None
+    x = Some(1)
+    let _ = x
+}
+
+=== expect local-type main x ===
+i64?
+=== case write_should_settle_the_local [1] ===
+=== source ===
+fn main() {
+    let mut v = []
+    v.push(2)
+    print(v.len())
+}
+
+=== expect local-type main v ===
+[i64]
+=== case write_should_settle_the_local [2] ===
+=== source ===
+fn main() {
+    let mut x = None
+    x = 1
+    let _ = x
+}
+
+=== expect local-type main x ===
+i64?
+=== case write_should_settle_the_local [3] ===
+=== source ===
+fn main() {
+    let mut v = [0]
+    let b: u8 = 3
+    v.push(b)
+    print(v[0])
+}
+
+=== expect local-type main v ===
+[u8]
+=== case write_should_settle_the_local [4] ===
+=== source ===
+fn main() {
+    let mut v = [None; 3]
+    v[0] = Some(1)
+    print(v.len())
+}
+
+=== expect local-type main v ===
+[i64?]
+=== case write_should_settle_the_local [5] ===
+=== source ===
+fn main() {
+    let mut v = [0, 0]
+    let b: u8 = 3
+    v[0] = b
+    print(v[0])
+}
+
+=== expect local-type main v ===
+[u8]
+=== case write_should_settle_the_local [6] ===
+=== source ===
+struct Box<T> {
+    v: T?
+}
+fn main() {
+    let mut p = Box(v: None)
+    p.v = Some(1)
+    let _ = p.v
+}
+
+=== expect local-type main p ===
+Box<i64>
+=== case write_should_settle_the_local [7] ===
+=== source ===
+struct Box<T> {
+    v: T?
+}
+fn main() {
+    let mut p = Box(v: None)
+    p.v = Some(1)
+    let _ = p.v
+}
+
+=== expect local-type main p ===
+Box<i64>
+=== case write_should_settle_the_local [8] ===
+=== source ===
+struct Node<T> {
+    inner: T
+}
+fn make<T>() -> Node<T> {
+    panic("x")
+}
+fn main() {
+    let mut c = make()
+    c.inner = [1]
+    let b: u8 = 2
+    c.inner[0] += b
+    print(c.inner[0])
+}
+
+=== expect local-type main c ===
+Node<[u8]>
+=== case write_should_settle_the_local [9] ===
+=== source ===
+fn main() {
+    let mut v = []
+    v.push([1, 2])
+    print(v)
+}
+
+=== expect local-type main v ===
+[[i64]]
+=== case write_should_settle_the_local [10] ===
+=== source ===
+fn main() {
+    let mut r = []
+    r = [1]
+    print(r.len())
+}
+
+=== expect local-type main r ===
+[i64]
+=== case write_should_settle_the_local [11] ===
+=== source ===
+fn main() {
+    let mut nested = []
+    nested.push([])
+    nested.push([1])
+    print(nested.len())
+}
+
+=== expect local-type main nested ===
+[[i64]]
+=== case write_should_settle_the_local [12] ===
+=== source ===
+fn main() {
+    let mut v = []
+    v[0] = [1]
+    print(v.len())
+}
+
+=== expect local-type main v ===
+[[i64]]
+=== case write_should_settle_the_local [13] ===
+=== source ===
+fn main() {
+    let mut x = None
+    x = [1, 2]
+    print(x ?? [])
+}
+
+=== expect local-type main x ===
+[i64]?
+=== case write_should_settle_the_local [14] ===
+=== source ===
+fn main() {
+    let mut r = []
+    r = [[1]]
+    print(r.len())
+}
+
+=== expect local-type main r ===
+[[i64]]
+=== case pattern_should_settle_the_scrutinee [0] ===
+=== source ===
+fn main() {
+    let x = None
+    match x {
+        Some("a") => print(1)
+        _ => print(2)
+    }
+}
+
+=== expect local-type main x ===
+string?
+=== case pattern_should_settle_the_scrutinee [1] ===
+=== source ===
+fn main() {
+    let x = None
+    if let Some("a") = x {
+        print(1)
+    }
+}
+
+=== expect local-type main x ===
+string?
+=== case pattern_should_settle_the_scrutinee [2] ===
+=== source ===
+fn main() {
+    let mut x = None
+    while let Some(1) = x {
+        x = None
+    }
+}
+
+=== expect local-type main x ===
+i64?
+=== case pattern_should_settle_the_scrutinee [3] ===
+=== source ===
+fn main() {
+    let x = None
+    let Some(1) = x else {
+        return
+    }
+}
+
+=== expect local-type main x ===
+i64?
+=== case pattern_should_settle_the_scrutinee [4] ===
+=== source ===
+enum Color {
+    Red
+    Blue
+}
+fn main() {
+    let x = None
+    match x {
+        Some(Color.Red) => print(1)
+        _ => print(2)
+    }
+}
+
+=== expect local-type main x ===
+Color?
+=== case pattern_should_settle_the_scrutinee [5] ===
+=== source ===
+enum E<T> {
+    A(T)
+    B(i64)
+}
+fn main() {
+    let x = E.B(1)
+    match x {
+        E.A(v) | E.B(v) => print(v)
+    }
+}
+
+=== expect local-type main x ===
+E<i64>
+=== case pattern_should_settle_the_scrutinee [6] ===
+=== source ===
+enum E<T> {
+    A(T)
+    B(i64)
+}
+fn main() {
+    let x = E.B(1)
+    match x {
+        E.B(v) | E.A(v) => print(v)
+    }
+}
+
+=== expect local-type main x ===
+E<i64>
+=== case mut_argument_should_settle_its_place [0] ===
+=== source ===
+fn swap<T>(mut a: T, mut b: T) {
+    let t = a
+    a = b
+    b = t
+}
+fn main() {
+    let mut k = 3
+    let mut m: u8 = 2
+    swap(mut k, mut m)
+    print(k)
+}
+
+=== expect local-type main k ===
+u8
+=== case mut_argument_should_settle_its_place [1] ===
+=== source ===
+fn swap<T>(mut a: T, mut b: T) {
+    let t = a
+    a = b
+    b = t
+}
+fn main() {
+    let mut k = 3
+    let mut m: u8 = 2
+    swap(mut m, mut k)
+    print(k)
+}
+
+=== expect local-type main k ===
+u8
+=== case receiver_should_need_only_its_kind [0] ===
+prelude: std
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    print(xs.len())
+    let ys: [u8] = xs
+    print(ys.len())
+}
+
+=== expect local-type main xs ===
+[u8]
+=== case receiver_should_need_only_its_kind [1] ===
+prelude: std
+=== source ===
+fn main() {
+    let mut v = []
+    if v.contains(3) {
+        print(1)
+    }
+    v.push(4)
+    print(v.len())
+}
+
+=== expect local-type main v ===
+[i64]
+=== case receiver_should_need_only_its_kind [2] ===
+prelude: std
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    for x in xs {
+        let b: u8 = x
+        print(b)
+    }
+}
+
+=== expect local-type main xs ===
+[u8]
+=== case receiver_should_need_only_its_kind [3] ===
+prelude: std
+=== source ===
+struct Stack<T> {
+    items: [T]
+}
+extend<T> Stack<T> {
+    fn push(mut self, x: T) {
+        self.items.push(x)
+    }
+}
+fn main() {
+    let mut s = Stack(items: [])
+    s.push(1)
+    print(s.items.len())
+}
+
+=== expect local-type main s ===
+Stack<i64>
+=== case literal_should_take_f64_in_its_own_statement ===
+=== source ===
+fn main() {
+    let mut v = []
+    v.push(2.5)
+    v.push(7)
+    print(v[0])
+}
+
+=== expect local-type main v ===
+[f64]
+=== case bind_param_should_settle_open_local_through_generic_call [0] ===
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn take<T, U>(mut x: T, mut y: Two<T, [U]>) {
+    let _ = x
+    let _ = y
+}
+fn main() {
+    let mut a = []
+    let mut b = []
+    let mut t = Two(a: [1], b: b)
+    take(mut a, mut t)
+    b.push(1)
+    print(a)
+    print(b)
+}
+
+=== expect local-type main a ===
+[i64]
+=== case bind_param_should_settle_open_local_through_generic_call [1] ===
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn take<T, U>(mut x: T, mut y: Two<T, [U]>) {
+    let _ = x
+    let _ = y
+}
+fn main() {
+    let mut a = []
+    let mut b = []
+    let mut t = Two(a: [1], b: b)
+    take(mut a, mut t)
+    b.push(1)
+    print(a)
+    print(b)
+}
+
+=== expect local-type main b ===
+[i64]
+=== case bind_param_should_leave_unreferenced_param_for_later_argument [0] ===
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn take<T, U, V>(mut x: T, mut y: Two<T, [U]>, z: V) {
+    let _ = x
+    let _ = y
+    let _ = z
+}
+fn main() {
+    let mut a = []
+    let mut b = []
+    let mut t = Two(a: [1], b: b)
+    take(mut a, mut t, "ok")
+    b.push(1)
+    print(a)
+    print(b)
+}
+
+=== expect local-type main a ===
+[i64]
+=== case bind_param_should_leave_unreferenced_param_for_later_argument [1] ===
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn take<T, U, V>(mut x: T, mut y: Two<T, [U]>, z: V) {
+    let _ = x
+    let _ = y
+    let _ = z
+}
+fn main() {
+    let mut a = []
+    let mut b = []
+    let mut t = Two(a: [1], b: b)
+    take(mut a, mut t, "ok")
+    b.push(1)
+    print(a)
+    print(b)
+}
+
+=== expect local-type main b ===
+[i64]
+=== case array_fill_under_open_none_should_keep_element_open [0] ===
+=== source ===
+fn main() {
+    let mut x = None
+    x = [None; 3]
+    x = [Some(1)]
+    print(x ?? [])
+}
+
+=== expect local-type main x ===
+[i64?]?
+=== case array_fill_under_open_none_should_keep_element_open [1] ===
+=== source ===
+fn main() {
+    let mut x = None
+    x = [[]; 3]
+    x = [[1]]
+    print(x ?? [])
+}
+
+=== expect local-type main x ===
+[[i64]]?
+=== case array_fill_under_open_none_should_keep_element_open [2] ===
+=== source ===
+fn main() {
+    let mut x = None
+    x = [1; 3]
+    let y: [u8]? = x
+    print(y ?? [])
+}
+
+=== expect local-type main x ===
+[u8]?
+=== case array_fill_under_open_none_should_keep_element_open [3] ===
+=== source ===
+fn main() {
+    let mut x = None
+    x = Some(None)
+    x = Some([None; 2])
+    x = Some([Some(1)])
+    print(x)
+}
+
+=== expect local-type main x ===
+[i64?]??
+=== case unwrap_pattern_on_open_any_should_keep_valid_optional_and_enum_forms [0] ===
+=== source ===
+fn main() {
+    let mut w = []
+    if w.len() > 0 {
+        if let None = w[0] {}
+    }
+    w.push(Some(1))
+}
+
+=== expect local-type main w ===
+[i64?]
+=== case unwrap_pattern_on_open_any_should_keep_valid_optional_and_enum_forms [1] ===
+=== source ===
+fn main() {
+    let mut w = []
+    if w.len() > 0 {
+        if let Some(x) = w[0] {
+            print(x)
+        }
+    }
+    w.push(Some(1))
+}
+
+=== expect local-type main w ===
+[i64?]
+=== case unwrap_pattern_on_open_any_should_keep_valid_optional_and_enum_forms [2] ===
+=== source ===
+fn main() {
+    let mut w = []
+    if w.len() > 0 {
+        if let Some(1) | None = w[0] {}
+    }
+    w.push(Some(2))
+}
+
+=== expect local-type main w ===
+[i64?]
+=== case unwrap_pattern_on_open_any_should_keep_valid_optional_and_enum_forms [3] ===
+=== source ===
+fn main() {
+    let mut w = []
+    if w.len() > 0 {
+        let Some(x) = w[0] else {
+            return
+        }
+        print(x)
+    }
+    w.push(Some(1))
+}
+
+=== expect local-type main w ===
+[i64?]
+=== case unwrap_pattern_on_open_any_should_keep_valid_optional_and_enum_forms [4] ===
+=== source ===
+fn main() {
+    let mut w = []
+    if w.len() > 0 {
+        while let Some(x) = w[0] {
+            print(x)
+            break
+        }
+    }
+    w.push(Some(1))
+}
+
+=== expect local-type main w ===
+[i64?]
+=== case unwrap_pattern_on_open_any_should_keep_valid_optional_and_enum_forms [5] ===
+=== source ===
+enum Color {
+    Red
+    Blue
+}
+fn main() {
+    let mut w = []
+    if w.len() > 0 {
+        if let Color.Red = w[0] {}
+    }
+    w.push(Color.Blue)
+}
+
+=== expect local-type main w ===
+[Color]
+=== case array_fill_should_keep_valid_value_struct_for_open_locals ===
+=== source ===
+struct S {
+    n: i64
+}
+fn main() {
+    let mut y = None
+    let mut out = []
+    for i in 0..2 {
+        if i == 1 {
+            out = [y; 3]
+        }
+        y = Some(S(n: 1))
+    }
+    print(out.len())
+}
+
+=== expect local-type main y ===
+S?
+=== case subexpression_settling_open_local_should_expose_settled_type_to_parent [0] ===
+=== source ===
+fn main() {
+    let mut v = []
+    if let Some(x) = v[{ v.push(Some(1)); 0 }] {
+        print(x)
+    }
+}
+
+=== expect local-type main v ===
+[i64?]
+=== case subexpression_settling_open_local_should_expose_settled_type_to_parent [1] ===
+=== source ===
+fn main() {
+    let mut v = []
+    match v[{ v.push(Some(1)); 0 }] {
+        Some(x) => print(x)
+        None => {}
+    }
+}
+
+=== expect local-type main v ===
+[i64?]
+=== case subexpression_settling_open_local_should_expose_settled_type_to_parent [2] ===
+=== source ===
+fn main() {
+    let mut v = []
+    match v[{ v.push(Some(1)); 0 }..1][0] {
+        Some(x) => print(x)
+        None => {}
+    }
+}
+
+=== expect local-type main v ===
+[i64?]
+=== case subexpression_settling_open_local_should_expose_settled_type_to_parent [3] ===
+=== source ===
+fn main() {
+    let mut v = []
+    match [v[0]; { v.push(Some(1)); 1 }][0] {
+        Some(x) => print(x)
+        None => {}
+    }
+}
+
+=== expect local-type main v ===
+[i64?]
+=== case subexpression_settling_open_local_should_expose_settled_type_to_parent [4] ===
+=== source ===
+struct S {
+    n: i64
+}
+fn main() {
+    let mut v = []
+    let n = v[{ v.push(S(n: 7)); 0 }].n
+    print(n)
+}
+
+=== expect local-type main v ===
+[S]
+=== case subexpression_settling_open_local_should_expose_settled_type_to_parent [5] ===
+=== source ===
+struct S {
+    n: i64
+}
+fn main() {
+    let mut v = []
+    v[{ v.push(S(n: 1)); 0 }].n = 2
+    print(v[0].n)
+}
+
+=== expect local-type main v ===
+[S]
+=== case subexpression_settling_open_local_should_expose_settled_type_to_parent [6] ===
+=== source ===
+struct S {
+    n: i64
+    fn get(self) -> i64 {
+        self.n
+    }
+}
+fn main() {
+    let mut v = []
+    let n = v[{ v.push(S(n: 7)); 0 }].get()
+    print(n)
+}
+
+=== expect local-type main v ===
+[S]

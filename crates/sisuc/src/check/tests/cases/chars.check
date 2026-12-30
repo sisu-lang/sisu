@@ -1,0 +1,391 @@
+=== case char_values ===
+=== source ===
+fn f(c: char, m: char?) {
+    print(c)
+    print(i64(c))
+    let _ = char(228)
+    print(c < 'z' <= c)
+    print(m == 'a')
+    let cs: [char] = ['a']
+}
+fn main() {
+    let c = 'ä'
+}
+=== expect tir ===
+"'\u00e4'"
+"(i64 c#0)"
+"(char? 228)"
+=== case char_comparison_takes_chars ===
+=== source ===
+fn f(c: char, d: char) {
+    print(c == d)
+    print(c != d)
+    print(c < d)
+    print(c >= d)
+}
+fn main() {}
+=== expect tir ===
+"(== c#0 d#1)"
+"(!= c#0 d#1)"
+"(< c#0 d#1)"
+"(>= c#0 d#1)"
+=== case char_compound_inside_arithmetic ===
+=== source ===
+fn f(c: char) {
+    let mut n = 1
+    print(c + {
+        n += c
+        1
+    })
+}
+fn main() {}
+=== expect codes ===
+E0094 3:13
+E0094 4:11
+=== case char_value_on_element_or_field_should_be_reported_alone [0] ===
+=== source ===
+struct P {
+    f: string?
+}
+fn f(c: char, p: P) {
+    let mut xs: [string?] = []
+    xs[0] += 'x'
+}
+fn main() {}
+=== expect codes ===
+E0094 6:11
+=== case char_value_on_element_or_field_should_be_reported_alone [1] ===
+=== source ===
+struct P {
+    f: string?
+}
+fn f(c: char, p: P) {
+    let mut xs: [string?] = []
+    xs[0] += c
+}
+fn main() {}
+=== expect codes ===
+E0094 6:11
+=== case char_value_on_element_or_field_should_be_reported_alone [2] ===
+=== source ===
+struct P {
+    f: string?
+}
+fn f(c: char, mut p: P) {
+    p.f += 'x'
+}
+fn main() {}
+=== expect codes ===
+E0094 5:9
+=== case char_value_on_element_or_field_should_be_reported_alone [3] ===
+=== source ===
+struct P {
+    f: string?
+}
+fn f(c: char, mut p: P) {
+    p.f += c
+}
+fn main() {}
+=== expect codes ===
+E0094 5:9
+=== case char_value_on_element_or_field_should_be_reported_alone [4] ===
+=== source ===
+struct P {
+    f: bool
+}
+fn f(c: char, p: P) {
+    let mut xs: [bool] = []
+    xs[0] += 'x'
+}
+fn main() {}
+=== expect codes ===
+E0094 6:11
+=== case char_value_on_element_or_field_should_be_reported_alone [5] ===
+=== source ===
+struct P {
+    f: bool
+}
+fn f(c: char, p: P) {
+    let mut xs: [bool] = []
+    xs[0] += c
+}
+fn main() {}
+=== expect codes ===
+E0094 6:11
+=== case char_value_on_element_or_field_should_be_reported_alone [6] ===
+=== source ===
+struct P {
+    f: bool
+}
+fn f(c: char, mut p: P) {
+    p.f += 'x'
+}
+fn main() {}
+=== expect codes ===
+E0094 5:9
+=== case char_value_on_element_or_field_should_be_reported_alone [7] ===
+=== source ===
+struct P {
+    f: bool
+}
+fn f(c: char, mut p: P) {
+    p.f += c
+}
+fn main() {}
+=== expect codes ===
+E0094 5:9
+=== case char_value_on_element_or_field_should_be_reported_alone [8] ===
+=== source ===
+struct P {
+    f: bool
+}
+fn f(c: char, p: P) {
+    let mut xs: [bool] = []
+    xs[0] -= 'x'
+}
+fn main() {}
+=== expect codes ===
+E0094 6:11
+=== case char_value_on_element_or_field_should_be_reported_alone [9] ===
+=== source ===
+struct P {
+    f: bool
+}
+fn f(c: char, p: P) {
+    let mut xs: [bool] = []
+    xs[0] -= c
+}
+fn main() {}
+=== expect codes ===
+E0094 6:11
+=== case char_value_on_element_or_field_should_be_reported_alone [10] ===
+=== source ===
+struct P {
+    f: bool
+}
+fn f(c: char, mut p: P) {
+    p.f -= 'x'
+}
+fn main() {}
+=== expect codes ===
+E0094 5:9
+=== case char_value_on_element_or_field_should_be_reported_alone [11] ===
+=== source ===
+struct P {
+    f: bool
+}
+fn f(c: char, mut p: P) {
+    p.f -= c
+}
+fn main() {}
+=== expect codes ===
+E0094 5:9
+=== case char_value_on_element_or_field_should_be_reported_alone [12] ===
+=== source ===
+struct P {
+    f: f64?
+}
+fn f(c: char, p: P) {
+    let mut xs: [f64?] = []
+    xs[0] *= 'x'
+}
+fn main() {}
+=== expect codes ===
+E0094 6:11
+=== case char_value_on_element_or_field_should_be_reported_alone [13] ===
+=== source ===
+struct P {
+    f: f64?
+}
+fn f(c: char, p: P) {
+    let mut xs: [f64?] = []
+    xs[0] *= c
+}
+fn main() {}
+=== expect codes ===
+E0094 6:11
+=== case char_value_on_element_or_field_should_be_reported_alone [14] ===
+=== source ===
+struct P {
+    f: f64?
+}
+fn f(c: char, mut p: P) {
+    p.f *= 'x'
+}
+fn main() {}
+=== expect codes ===
+E0094 5:9
+=== case char_value_on_element_or_field_should_be_reported_alone [15] ===
+=== source ===
+struct P {
+    f: f64?
+}
+fn f(c: char, mut p: P) {
+    p.f *= c
+}
+fn main() {}
+=== expect codes ===
+E0094 5:9
+=== case char_value_on_element_or_field_should_be_reported_alone [16] ===
+=== source ===
+struct P {
+    f: string
+}
+fn f(c: char, p: P) {
+    let mut xs: [string] = []
+    xs[0] -= 'x'
+}
+fn main() {}
+=== expect codes ===
+E0094 6:11
+=== case char_value_on_element_or_field_should_be_reported_alone [17] ===
+=== source ===
+struct P {
+    f: string
+}
+fn f(c: char, p: P) {
+    let mut xs: [string] = []
+    xs[0] -= c
+}
+fn main() {}
+=== expect codes ===
+E0094 6:11
+=== case char_value_on_element_or_field_should_be_reported_alone [18] ===
+=== source ===
+struct P {
+    f: string
+}
+fn f(c: char, mut p: P) {
+    p.f -= 'x'
+}
+fn main() {}
+=== expect codes ===
+E0094 5:9
+=== case char_value_on_element_or_field_should_be_reported_alone [19] ===
+=== source ===
+struct P {
+    f: string
+}
+fn f(c: char, mut p: P) {
+    p.f -= c
+}
+fn main() {}
+=== expect codes ===
+E0094 5:9
+=== case arithmetic_on_a_char_should_be_reported_once [0] ===
+=== source ===
+fn f(c: char) {
+    print(c + 1 + 2)
+}
+fn main() {}
+=== expect codes ===
+E0094 2:13
+=== case arithmetic_on_a_char_should_be_reported_once [1] ===
+=== source ===
+fn f(c: char) {
+    print(c + (1.0 + 2.0))
+    print(c + { let k = 1.5
+ k })
+}
+fn main() {}
+=== expect codes ===
+E0094 2:13
+E0094 3:13
+=== case arithmetic_on_a_char_should_be_reported_once [2] ===
+=== source ===
+fn f(c: char) {
+    print(c + { let k = None; k })
+    print(c + { let k = []; k })
+    print(c + if true { 1.0 } else { 2 })
+}
+fn main() {}
+=== expect codes ===
+E0094 2:13
+E0094 3:13
+E0094 4:13
+=== case arithmetic_on_a_char_should_be_reported_once [3] ===
+=== source ===
+fn f(c: char) {
+    print(c + { None })
+    print(c + { [] })
+}
+fn main() {}
+=== expect codes ===
+E0094 2:13
+E0094 3:13
+=== case arithmetic_on_a_char_should_be_reported_once [4] ===
+=== source ===
+fn f(c: char, b: u8, n: i64) {
+    print(b + c)
+    print(n * c)
+    print(c + b)
+    print(c - n)
+    print(b + c + b)
+}
+fn main() {}
+=== expect codes ===
+E0094 2:13
+E0094 3:13
+E0094 4:13
+E0094 5:13
+E0094 6:13
+=== case arithmetic_on_a_char_should_be_reported_once [5] ===
+=== source ===
+fn f(c: char) {
+    print(true + c)
+    print(c + true)
+    print(None + c)
+    print(c + None)
+    let y: u8 = None + c
+    let z: u8 = 300 + c
+}
+fn main() {}
+=== expect codes ===
+E0094 2:16
+E0094 3:13
+E0094 4:16
+E0094 5:13
+E0094 6:22
+E0094 7:21
+=== case arithmetic_on_a_char_should_be_reported_once [6] ===
+=== source ===
+fn f(c: char) {
+    print(c + z)
+    print(z + c)
+    print([z] + c)
+}
+fn main() {}
+=== expect codes ===
+E0033 2:15
+E0033 3:11
+E0033 4:12
+=== case optional_char_arithmetic ===
+=== source ===
+fn f(m: char?) {
+    print(m + 1)
+}
+fn main() {}
+=== expect codes ===
+E0032 2:11
+=== case char_copy_compound_assignment ===
+=== source ===
+fn f(c: char) {
+    let d = c
+    d += 1
+}
+fn main() {}
+=== expect codes ===
+E0001 3:5
+E0094 3:7
+=== case char_built_in_name_should_be_rejected [0] ===
+=== source ===
+fn char() {}
+fn main() {}
+=== expect codes ===
+E0026 1:4
+=== case char_built_in_name_should_be_rejected [1] ===
+=== source ===
+struct char {}
+fn main() {}
+=== expect codes ===
+E0026 1:8

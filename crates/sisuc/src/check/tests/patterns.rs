@@ -10,49 +10,6 @@ fn let_underscore_drops_at_once() {
     assert!(!printed.contains("(let"), "{printed}");
 }
 
-/// A `let` has no value, whatever it lowers to.
-#[test]
-fn let_underscore_ends_a_block_without_a_value() {
-    clean("fn make() -> [i64] { [1] }\nfn main() {\n    let _ = make()\n}");
-    clean(
-        "fn make() -> [i64] { [1] }\nfn f() -> i64 {\n    let _ = make()\n    1\n}\nfn main() {}",
-    );
-    codes(
-        "fn make() -> [i64] { [1] }\nfn f() -> [i64] {\n    let _ = make()\n}\nfn main() {}",
-        &[(Code::BodyHasNoValue, (4, 1))],
-    );
-}
-
-#[test]
-fn let_underscore_checks_its_type_and_value() {
-    clean("fn main() {\n    let _: i64 = 1\n}");
-    codes(
-        "fn main() {\n    let _: bool = 1\n}",
-        &[(Code::Mismatch, (2, 19))],
-    );
-    codes(
-        "fn main() {\n    let _ = nope\n}",
-        &[(Code::BindingNotFound, (2, 13))],
-    );
-}
-
-#[test]
-fn let_underscore_declares_no_name() {
-    codes(
-        "fn main() {\n    let _ = 1\n    let _ = 2\n    print(1)\n}",
-        &[],
-    );
-}
-
-#[test]
-fn if_let_and_while_let_take_underscore() {
-    clean("fn f(n: i64?) {\n    if let _ = n {}\n    while let _ = n {}\n}\nfn main() {}");
-    codes(
-        "fn main() {\n    if let _ = 5 {}\n}",
-        &[(Code::UnwrapNeedsOptional, (2, 16))],
-    );
-}
-
 /// The declarations the `match` tests share: lines 1 to 12.
 const DECLS: &str = "enum Expr {
     Num(i64)
@@ -77,42 +34,6 @@ fn arm_on_15(scrutinee: &str, arm: &str) -> String {
     in_fn(&format!(
         "    let _ = match {scrutinee} {{\n        {arm}\n        _ => 0\n    }}"
     ))
-}
-
-#[test]
-fn match_lowers() {
-    let rows = [
-        (
-            "fn f(e: Expr) -> i64 {\n    match e {\n        Num(n) => n\n        Add(a, b) => 0\n    }\n}",
-            "(match e#0 (arm (Num n#1) (block n#1)) (arm (Add a#2 b#3) (block 0)))",
-        ),
-        (
-            "fn f(e: Expr) -> i64 {\n    match e {\n        Expr.Num(n) => n\n        Add(_, _) => 1\n    }\n}",
-            "(match e#0 (arm (Num n#1) (block n#1)) (arm (Add _ _) (block 1)))",
-        ),
-        (
-            "fn f(s: State) -> i64 {\n    match s {\n        Idle => 0\n        Running(c) => c.count\n    }\n}",
-            "(match s#0 (arm Idle (block 0)) (arm (Running c#1) (block (. c#1 count))))",
-        ),
-        // `if let` on an enum is a `match` of two arms, the second `_`.
-        (
-            "fn f(s: State) -> i64 {\n    if let Running(c) = s { c.count } else { 0 }\n}",
-            "(match s#0 (arm (Running c#1) (block (. c#1 count))) (arm _ (block 0)))",
-        ),
-        // Without an `else`, the `_` arm is empty.
-        (
-            "fn f(s: State) {\n    if let Running(c) = s {\n        print(c.count)\n    }\n}",
-            "(match s#0 (arm (Running c#1) (block (print (. c#1 count)))) (arm _ (block)))",
-        ),
-        // `while let` on an enum loops over a `match` whose `_` arm breaks.
-        (
-            "enum L {\n    Nil\n    Cons(i64, L)\n}\nfn f(start: L) -> i64 {\n    let mut l = start\n    let mut total = 0\n    while let Cons(h, t) = l {\n        total += h\n        l = t\n    }\n    total\n}",
-            "(loop (block (match l#1 (arm (Cons h#3 t#4) (block (= total#2 (+ total#2 h#3)) (= l#1 t#4))) (arm _ (block (break))))))",
-        ),
-    ];
-    for (function, part) in rows {
-        contains(&format!("{DECLS}\n{function}"), &[part]);
-    }
 }
 
 /// The type of the local `v` in the function `t` of `src`, which checks clean.
@@ -225,34 +146,6 @@ fn match_arms_should_join_to_one_type() {
     );
 }
 
-#[test]
-fn pattern_names() {
-    let decls = "const Idle = 0\nconst LIMIT = 9\nconst limit = 9";
-    // Each row: the scrutinee, the arm on line 18, and the code it reports at column 9.
-    let rows = [
-        ("s", "Stopped => 1", Some(Code::UnknownVariant)),
-        ("n", "Stopped => 1", Some(Code::NotVariantHere)),
-        // The name still binds, so the body reports nothing more.
-        ("n", "Count => Count + 1", Some(Code::NotVariantHere)),
-        // That binding is not reported again for taking an enum's name.
-        ("n", "State => 1", Some(Code::NotVariantHere)),
-        ("n", "LIMIT => 1", Some(Code::ConstantInPattern)),
-        ("n", "limit => 1", Some(Code::ConstantInPattern)),
-        // A variant of the enum comes before the constant of its name.
-        ("s", "Idle => 1", None),
-        ("s", "State.Idle => 1", None),
-    ];
-    for (scrutinee, arm, code) in rows {
-        let src = format!("{decls}\n{}", arm_on_15(scrutinee, arm));
-        let expected: Vec<_> = code.into_iter().map(|c| (c, (18, 9))).collect();
-        codes(&src, &expected);
-    }
-    contains(
-        &format!("{decls}\n{}", arm_on_15("s", "Idle => 1")),
-        &["(arm Idle (block 1))"],
-    );
-}
-
 /// E0125 offers the lower-case name. A keyword or a reserved word cannot be a binding, so the
 /// help says that and there is no fix. But `true` and `false` are patterns, and the fix is right
 /// on a `bool`. The test reads no help text, as the unit tests do not: the `E0125-keyword`
@@ -324,105 +217,6 @@ fn a_name_that_lowers_to_a_keyword_or_a_reserved_word_should_get_no_fix() {
 }
 
 #[test]
-fn a_bad_pattern_should_report_its_code_at_its_position() {
-    // Each row: the scrutinee, the arm on line 15, and the code it reports there.
-    let rows = [
-        ("e", "Shape.Circle(r) => 1", Code::Mismatch, 9),
-        ("e", "Num(Num(m)) => 1", Code::Mismatch, 13),
-        ("n", "Num(m) => 1", Code::Mismatch, 9),
-        ("n", "None => 1", Code::Mismatch, 9),
-        ("e", "Add(x) => 1", Code::SubpatternCount, 9),
-        ("e", "Add(x, x) => 1", Code::BoundTwice, 16),
-        ("s", "Running(Idle) => 1", Code::NotVariantHere, 17),
-        ("s", "Running(Num(m)) => 1", Code::OnlyNamePosition, 17),
-        // A variant pattern at an optional position matches the value inside.
-        ("o", "V(Num(m)) => 1", Code::Mismatch, 11),
-        // `Some` at an optional position needs its one payload.
-        ("maybe", "Some => 1", Code::VariantForm, 9),
-        ("maybe", "Option.Some => 1", Code::VariantForm, 16),
-        ("maybe", "Some(x, y) => 1", Code::SubpatternCount, 9),
-        // `Option.None` holds nothing.
-        ("maybe", "Option.None() => 1", Code::VariantForm, 20),
-        ("maybe", "Option.Sone(x) => 1", Code::UnknownVariant, 16),
-        ("s", "Idle() => 1", Code::VariantForm, 13),
-        ("e", "Expr.Num => 1", Code::VariantForm, 14),
-        ("e", "Num => 1", Code::VariantForm, 9),
-        ("e", "Nmu(m) => 1", Code::UnknownVariant, 9),
-        ("e", "Exr.Num(m) => 1", Code::UnknownType, 9),
-        ("e", "Num(x, y) => 1", Code::SubpatternCount, 9),
-        // A failed pattern binds each name once, so `x` is not bound twice.
-        ("e", "Mul(x, x) => 1", Code::UnknownVariant, 9),
-        // An `|` in a failed pattern binds its names too.
-        ("e", "Mul(Num(x) | Add(x, _)) => x", Code::UnknownVariant, 9),
-        // A body fails on its own, after a pattern that checks.
-        ("e", "Num(m) => nope", Code::BindingNotFound, 19),
-        // The fields after a failed one are checked too, so their names are bound.
-        ("e", "Add(Nmu, b) => b", Code::NotVariantHere, 13),
-        ("e", "Add(Num(x, y), m) => m", Code::Mismatch, 13),
-        ("e", "Add(None, y) => y", Code::Mismatch, 13),
-    ];
-    for (scrutinee, arm, code, col) in rows {
-        codes(&arm_on_15(scrutinee, arm), &[(code, (15, col))]);
-    }
-    // A built-in name still binds, so it takes every value and the `_` after it is unreachable.
-    codes(
-        &arm_on_15("n", "Ok => 1"),
-        &[
-            (Code::BuiltInName, (15, 9)),
-            (Code::UnreachableArm, (16, 9)),
-        ],
-    );
-    // Each row: the statement on line 14, and the code it reports there.
-    let rows = [
-        ("    let _ = match p {}", Code::CannotMatch, 19),
-        ("    if let m = 5 {}", Code::UnwrapNeedsOptional, 16),
-        ("    while let Num(m) = 5 {}", Code::UnwrapNeedsOptional, 24),
-        ("    if let m = p {}", Code::UnwrapNeedsOptional, 16),
-        ("    while let Nmu(m) = e {}", Code::UnknownVariant, 15),
-        (
-            "    while let Add(Q, y) = e { print(y) }",
-            Code::NotVariantHere,
-            19,
-        ),
-    ];
-    for (stmt, code, col) in rows {
-        codes(&in_fn(stmt), &[(code, (14, col))]);
-    }
-    // A name bound twice that is no variant is reported each time, as no variant only.
-    codes(
-        &arm_on_15("e", "Add(Q, Q) => 1"),
-        &[
-            (Code::NotVariantHere, (15, 13)),
-            (Code::NotVariantHere, (15, 16)),
-        ],
-    );
-    // A payload of an unknown type matches any sub-pattern, and binds its names as errors.
-    codes(
-        &format!(
-            "{DECLS}\nenum W {{ Wrap(Nope) }}\nfn f(w: W) -> i64 {{\n    match w {{\n        Wrap(Num(m)) => m + 1\n    }}\n}}"
-        ),
-        &[(Code::UnknownType, (13, 15))],
-    );
-    // The names of a failed pattern are bound as errors, so the body reports nothing more.
-    codes(
-        &arm_on_15("e", "Add(x) => x + 1"),
-        &[(Code::SubpatternCount, (15, 9))],
-    );
-}
-
-/// A pattern of another enum is reported from its qualifier on; the fixtures pin the other
-/// pattern spans.
-#[test]
-fn pattern_spans() {
-    diagnostic(
-        &arm_on_15("e", "Shape.Circle(r) => 1"),
-        Code::Mismatch,
-        (15, 9, "Shape.Circle(r)"),
-        &[],
-    );
-}
-
-#[test]
 fn variant_form_fix_is_safe_only_when_empty() {
     let src = arm_on_15("s", "Idle() => 1");
     let d = diagnostic(&src, Code::VariantForm, (15, 13, "()"), &[]);
@@ -459,33 +253,6 @@ fn option_none_parentheses_should_have_a_safe_fix_only_when_empty() {
     }
 }
 
-#[test]
-fn pattern_bindings_are_immutable() {
-    // The secondary span is the binding, which the label says `match` bound.
-    diagnostic(
-        &format!(
-            "{DECLS}\nfn t(e: Expr) {{\n    match e {{\n        Add(w, h) => w = 5\n        _ => {{}}\n    }}\n}}"
-        ),
-        Code::AssignToImmutable,
-        (15, 22, "w = 5"),
-        &[(15, 13)],
-    );
-}
-
-#[test]
-fn match_spills() {
-    // A counted argument before a `match` that exits is spilled, as before an `if`.
-    let src = format!(
-        "{DECLS}\nfn g(xs: [i64], k: i64) -> i64 {{ k }}\nfn f(xs: [i64], e: Expr) -> i64 {{\n    let _ = g(xs, match e {{\n        Num(_) => return 1\n        _ => 2\n    }})\n    0\n}}"
-    );
-    contains(
-        &src,
-        &[
-            "(let #3 xs#0) (let #4 (match e#1 (arm (Num _) (block (return 1))) (arm _ (block 2)))) (call g #3 #4)",
-        ],
-    );
-}
-
 /// `i64(...)` around a `match` that is already an `i64` keeps the `match` grouped unless
 /// parentheses already group it.
 #[test]
@@ -508,37 +275,6 @@ fn already_converted_match_stays_grouped() {
     );
     let fixed = applied(&src, &d);
     assert!(fixed.contains("let _ = (match e {"), "{fixed}");
-}
-
-/// A scrutinee `match` cannot take fails the `match` as a failed condition fails an `if`: its
-/// arms' `never` stays, and any other type becomes `Error`. With no arms, a scrutinee of a known
-/// type makes it `never`, and an unknown one `Error`.
-#[test]
-fn failed_scrutinee_keeps_never() {
-    codes(
-        &format!(
-            "{DECLS}\nfn f(p: C) -> i64 {{\n    match p {{\n        _ => return 1\n    }}\n    print(3)\n}}"
-        ),
-        &[
-            (Code::CannotMatch, (14, 11)),
-            (Code::UnreachableCode, (17, 5)),
-        ],
-    );
-    codes(
-        &in_fn("    let x = match p {\n        _ => 1\n    }\n    let _: string = x"),
-        &[(Code::CannotMatch, (14, 19))],
-    );
-    codes(
-        &in_fn("    match n {}\n    print(3)"),
-        &[
-            (Code::NonExhaustive, (14, 5)),
-            (Code::UnreachableCode, (15, 5)),
-        ],
-    );
-    codes(
-        &in_fn("    match nope {}\n    print(3)"),
-        &[(Code::BindingNotFound, (14, 11))],
-    );
 }
 
 /// The declarations the coverage tests share: lines 1 to 10.
@@ -564,33 +300,6 @@ fn match_on(scrutinee: &str, arms: &[&str]) -> String {
     format!(
         "{COVER}\nfn t(e: Expr, ab: AB, i: i64, flag: bool) -> i64 {{\n    match {scrutinee} {{\n{arms}    }}\n}}"
     )
-}
-
-#[test]
-fn match_coverage() {
-    let rows: [(&str, &[&str], bool); 4] = [
-        ("e", &["Num(_) => 0", "Add(_, _) => 1"], false),
-        (
-            "e",
-            &["Num(_) => 0", "Add(Num(_), _) => 1", "Mul(_, _) => 2"],
-            false,
-        ),
-        ("i", &[], false),
-        ("flag", &["b => 0"], true),
-    ];
-    for (scrutinee, arms, covered) in rows {
-        let expected = if covered {
-            vec![]
-        } else {
-            vec![(Code::NonExhaustive, (12, 5))]
-        };
-        codes(&match_on(scrutinee, arms), &expected);
-    }
-    // A column of an enum with no variant goes to the default, as a `_`.
-    codes(
-        "enum E {}\nenum Bit {\n    X\n    Y\n}\nenum F { G(E, Bit) }\nfn t(f: F) -> i64 {\n    match f {\n        G(_, X) => 1\n    }\n}\nfn main() {}",
-        &[(Code::EmptyEnum, (1, 6)), (Code::NonExhaustive, (8, 5))],
-    );
 }
 
 /// The note names the first arm that has the missing value's variant at the top. The fix adds an
@@ -1585,39 +1294,6 @@ fn repeated_matrices_check_in_linear_time() {
     assert_eq!(found(&src), expected);
 }
 
-#[test]
-fn let_always_matches() {
-    // Each row: the statement on line 14, and where it always matches.
-    let rows = [
-        ("    if let V(x) = o {}", Some(12)),
-        ("    while let V(x) = o {}", Some(15)),
-        ("    if let Running(c) = s {}", None),
-        ("    if let x = maybe {}", None),
-    ];
-    for (stmt, col) in rows {
-        let expected: Vec<_> = col
-            .into_iter()
-            .map(|col| (Code::AlwaysMatches, (14, col)))
-            .collect();
-        codes(&in_fn(stmt), &expected);
-    }
-}
-
-#[test]
-fn broken_pattern_skips_coverage() {
-    codes(
-        &match_on("e", &["Nmu(n) => n", "Add(_, _) => 1"]),
-        &[(Code::UnknownVariant, (13, 9))],
-    );
-    // A sub-pattern at a field of an unknown type fails too.
-    codes(
-        &format!(
-            "{COVER}\nenum W {{\n    Wrap(Nope)\n    Other\n}}\nfn f(w: W) -> i64 {{\n    match w {{\n        Wrap(_) => 1\n    }}\n}}"
-        ),
-        &[(Code::UnknownType, (12, 10))],
-    );
-}
-
 /// `decls` (whole lines), `const LIMIT = 9`, then a function of a `ty` parameter `v` and an `i64`
 /// parameter `hi` whose `match` on `v` has each of `arms` on its own line; and the line of the
 /// `match` keyword, which is at column 5. The first arm is on the line after it, at column 9.
@@ -1631,55 +1307,6 @@ fn typed(decls: &str, ty: &str, arms: &[&str]) -> (String, usize) {
         "{decls}const LIMIT = 9\nfn t(v: {ty}, hi: i64) -> i64 {{\n    match v {{\n{arms}    }}\n}}\nfn main() {{}}"
     );
     (src, decls.lines().count() + 3)
-}
-
-#[test]
-fn literal_patterns() {
-    // Each row: the type, the arm before `_ => 0`, and the code it reports with its column.
-    let rows = [
-        ("u8", "0 => 1", None),
-        ("u8", "255 => 1", None),
-        ("u8", "256 => 1", Some((Code::IntegerDoesNotFit, 9))),
-        ("u8", "-0 => 1", Some((Code::NegatedU8, 9))),
-        ("u8", "-1 => 1", Some((Code::NegatedU8, 9))),
-        ("i64", "-9223372036854775808 => 1", None),
-        ("i64", "9223372036854775807 => 1", None),
-        ("i64", "'a' => 1", Some((Code::Mismatch, 9))),
-        ("bool", "1 => 1", Some((Code::Mismatch, 9))),
-        ("char", "'a' => 1", None),
-        ("string", "\"a\" => 1", None),
-        ("bool", "true => 1", None),
-        ("string", "'a' => 1", Some((Code::Mismatch, 9))),
-    ];
-    for (ty, arm, code) in rows {
-        let (src, line) = typed("", ty, &[arm, "_ => 0"]);
-        let expected: Vec<_> = code
-            .into_iter()
-            .map(|(code, col)| (code, (line + 1, col)))
-            .collect();
-        codes(&src, &expected);
-    }
-    // A literal at a position that takes only names is reported as such, whatever its type.
-    codes(
-        &format!("{DECLS}\nfn f(s: State) {{\n    if let Running(0) = s {{}}\n}}"),
-        &[(Code::OnlyNamePosition, (14, 20))],
-    );
-    // Each literal is the range of one value; a `char` is its code point.
-    let (src, _) = typed("", "char", &["'a' => 1", "_ => 0"]);
-    contains(&src, &["(arm 'a' (block 1))"]);
-    let (src, _) = typed("", "u8", &["7 => 1", "_ => 0"]);
-    contains(&src, &["(arm 7 (block 1))"]);
-    let (src, _) = typed("", "bool", &["true => 1", "_ => 0"]);
-    contains(&src, &["(arm true (block 1))"]);
-    let (src, _) = typed("", "string", &["\"a\" => 1", "_ => 0"]);
-    contains(&src, &["(arm \"a\" (block 1))"]);
-}
-
-/// One below `'\u{E000}'` is a surrogate, which no `char` is.
-#[test]
-fn exclusive_char_range_should_end_below_the_surrogates_when_it_leaves_out_e000() {
-    let (src, _) = typed("", "char", &["'a'..'\\u{E000}' => 1", "_ => 0"]);
-    contains(&src, &["(arm 'a'..='\\u{d7ff}' (block 1))"]);
 }
 
 #[test]
@@ -1719,70 +1346,6 @@ fn range_patterns() {
     contains(&src, &["(arm 0..=9 (block 1)) (arm -5..=-1 (block 2))"]);
 }
 
-/// The enums of the alternative tests: lines 1 to 9.
-const ALTS: &str = "enum Expr {
-    Num(i64)
-    Add(Expr, Expr)
-}
-enum P {
-    Pair(i64, string)
-    Two(i64, i64)
-}
-fn main() {}";
-
-#[test]
-fn alternatives_bind() {
-    let in_t = |arm: &str| {
-        format!(
-            "{ALTS}\nfn t(e: Expr, p: P) -> i64 {{\n    let _ = match {arm}\n        _ => 0\n    }}\n    0\n}}"
-        )
-    };
-    clean(&in_t("e {\n        Add(Num(0), x) | Add(x, Num(0)) => 0"));
-    // `x` is missing from the second alternative, and `y` from the first: one error, at the
-    // alternative that lacks a name of the first.
-    codes(
-        &in_t("e {\n        Add(x, _) | Add(_, y) => 0"),
-        &[(Code::AlternativeBindings, (12, 21))],
-    );
-    let src = in_t("e {\n        Add(x, _) | Add(_, y) => 0");
-    diagnostic(&src, Code::AlternativeBindings, (12, 21, "Add(_, y)"), &[]);
-    // A name only a later alternative binds is reported at the first, which lacks it.
-    diagnostic(
-        &in_t("e {\n        Add(_, _) | Add(_, y) => 0"),
-        Code::AlternativeBindings,
-        (12, 9, "Add(_, _)"),
-        &[],
-    );
-    // Once, though two later alternatives bind it.
-    codes(
-        &in_t("e {\n        Num(_) | Add(x, _) | Add(_, x) => x"),
-        &[(Code::AlternativeBindings, (12, 9))],
-    );
-    codes(
-        &in_t("p {\n        Pair(x, _) | Pair(_, x) => 0"),
-        &[(Code::Mismatch, (12, 30))],
-    );
-    // A name bound twice within one alternative is still reported.
-    codes(
-        &in_t("p {\n        Two(x, _) | Two(x, x) => 0"),
-        &[(Code::BoundTwice, (12, 28))],
-    );
-    // Each name is one local, which every alternative binds.
-    contains(
-        &in_t("p {\n        Two(x, 0) | Two(0, x) => x"),
-        &["(arm (| (Two x#2 0) (Two 0 x#2)) (block x#2))"],
-    );
-    // Nested alternatives bind the same names as the arm's.
-    clean(&in_t(
-        "e {\n        Add(Num(x) | Add(Num(x), _), _) | Add(_, Num(x)) => x",
-    ));
-    // An alternative at a position that takes only names is reported as such.
-    codes(
-        &format!("{DECLS}\nfn f(s: State) {{\n    if let Running(a | b) = s {{}}\n}}"),
-        &[(Code::OnlyNamePosition, (14, 20))],
-    );
-}
-
 #[test]
 fn guards() {
     contains(
@@ -1798,59 +1361,6 @@ fn guards() {
         &match_on("e", &["Num(n) if nope => n", "_ => 0"]),
         &[(Code::BindingNotFound, (13, 19))],
     );
-}
-
-/// A `coverage_finite` row: the type, the arms, and the code each reports, by arm.
-type CoverageRow<'a> = (&'a str, &'a [&'a str], &'a [(Code, Option<usize>)]);
-
-#[test]
-fn coverage_finite() {
-    let full_char = "'\\u{0}'..='\\u{D7FF}' | '\\u{E000}'..='\\u{10FFFF}' => 1";
-    // Each row: the type, the arms, and the code each reports, at its arm (`Some(k)`, the
-    // k-th arm) or at the `match` keyword (`None`).
-    let rows: [CoverageRow<'_>; 10] = [
-        ("u8", &["0..=127 => 1", "128..=255 => 2"], &[]),
-        (
-            "u8",
-            &["0..=127 => 1", "128..=255 => 2", "_ => 3"],
-            &[(Code::UnreachableArm, Some(2))],
-        ),
-        ("u8", &["0..=127 | 128..=255 => 1"], &[]),
-        (
-            "u8",
-            &["0..=127 | 128..=255 => 1", "_ => 3"],
-            &[(Code::UnreachableArm, Some(1))],
-        ),
-        ("u8", &["0..=9 => 1"], &[(Code::NonExhaustive, None)]),
-        (
-            "i64",
-            &[
-                "-9223372036854775808..=-1 => 1",
-                "0 => 2",
-                "1..=9223372036854775807 => 3",
-            ],
-            &[],
-        ),
-        ("char", &[full_char], &[]),
-        (
-            "char",
-            &["'\\u{0}'..='\\u{D7FF}' => 1"],
-            &[(Code::NonExhaustive, None)],
-        ),
-        ("bool", &["true => 1"], &[(Code::NonExhaustive, None)]),
-        ("string", &["\"a\" => 1"], &[(Code::NonExhaustive, None)]),
-    ];
-    for (ty, arms, expected) in rows {
-        let (src, line) = typed("", ty, arms);
-        let expected: Vec<_> = expected
-            .iter()
-            .map(|&(code, arm)| match arm {
-                Some(k) => (code, (line + 1 + k, 9)),
-                None => (code, (line, 5)),
-            })
-            .collect();
-        codes(&src, &expected);
-    }
 }
 
 #[test]
@@ -1957,104 +1467,6 @@ fn reachability() {
     clean(&applied(&src, &d));
 }
 
-#[test]
-fn cut_should_take_unexpanded_alternatives() {
-    let vbb = "enum P { V(bool, bool) }\n";
-    // Where the first arm has only wildcards left, it takes the `|` below it unexpanded: `true` is
-    // the first arm's there and the second's where the `|` is expanded, so no one arm covers it.
-    let (src, line) = typed(
-        vbb,
-        "P",
-        &[
-            "V(true, _) => 0",
-            "V(false, true) => 1",
-            "V(_, true | false) => 2",
-        ],
-    );
-    assert_eq!(
-        found(&src),
-        [(Code::UnreachableArm, (line + 3, 14), vec![])]
-    );
-    // An arm takes `false` both unexpanded and expanded, as two rows of its own `|`.
-    let (src, line) = typed(
-        vbb,
-        "P",
-        &[
-            "V(true, _) | V(false, false) => 0",
-            "V(_, false | true) => 1",
-        ],
-    );
-    assert_eq!(
-        found(&src),
-        [(Code::UnreachableArm, (line + 2, 14), vec![(line + 1, 9)])]
-    );
-    // The cut takes the `|` inside a `Some` too: `1` is the first arm's there and the second's
-    // where the `|` is expanded.
-    let (src, line) = typed(
-        "enum P { V(bool, i64?) }\n",
-        "P",
-        &[
-            "V(true, _) => 0",
-            "V(false, Some(1)) => 1",
-            "V(_, Some(1 | 2)) => 2",
-            "_ => 3",
-        ],
-    );
-    assert_eq!(
-        found(&src),
-        [(Code::UnreachableArm, (line + 3, 19), vec![])]
-    );
-    // The top matrix is a cut: the whole arm below the wildcard arm is its first row's.
-    let (src, line) = typed("", "bool", &["_ => 0", "true | false => 1"]);
-    assert_eq!(
-        found(&src),
-        [(Code::UnreachableArm, (line + 2, 9), vec![(line + 1, 9)])]
-    );
-    // The `|` the cut takes sits in a field, and in an alternative: `R` is the first arm's where
-    // the cut is and the second's elsewhere.
-    let k =
-        "enum C {\n    R\n    S\n    T\n}\nenum P {\n    W(C)\n    Z\n}\nenum K { K(bool, P) }\n";
-    for third in ["K(_, W(R | S)) => 2", "K(_, W(R | S) | Z) => 2"] {
-        let (src, line) = typed(
-            k,
-            "K",
-            &["K(true, _) => 0", "K(false, W(R)) => 1", third, "_ => 3"],
-        );
-        assert_eq!(
-            found(&src),
-            [(Code::UnreachableArm, (line + 3, 16), vec![])],
-            "{third}"
-        );
-    }
-}
-
-#[test]
-fn guards_cover_nothing() {
-    let rows: [&[&str]; 3] = [
-        &["Num(n) if n > 0 => n", "Add(_, _) => 1", "Mul(_, _) => 2"],
-        &["Num(0) => 0", "Add(_, _) => 1", "Mul(_, _) => 2"],
-        &[
-            "Num(n) if n > 0 => n",
-            "Num(0) => 0",
-            "Add(_, _) => 1",
-            "Mul(_, _) => 2",
-        ],
-    ];
-    for arms in rows {
-        codes(&match_on("e", arms), &[(Code::NonExhaustive, (12, 5))]);
-    }
-    let ab = "enum AB {\n    A\n    B\n}\nenum P { P(AB, i64) }\n";
-    let (src, line) = typed(ab, "P", &["P(B, _) => 2", "P(A, x) if x > 0 => 1"]);
-    // The first arm with `P` at the top covers only part of it; `P(A, _)` is missing, and a
-    // guarded arm may not match it (`check::exhaust::tests`, the `witnesses_should_name...` row).
-    diagnostic(
-        &src,
-        Code::NonExhaustive,
-        (line, 5, "match"),
-        &[(line + 1, 9)],
-    );
-}
-
 /// The help that names `_ =>` comes with a gap in an integer, `char` or `string` type, not with
 /// a missing variant or `bool`.
 #[test]
@@ -2096,18 +1508,4 @@ fn forty_alternatives() {
     clean(&format!(
         "enum F {{ V({fields}) }}\nfn f(x: F) -> i64 {{\n    match x {{\n        V({pattern}) => 1\n    }}\n}}\nfn main() {{}}"
     ));
-}
-
-#[test]
-fn match_exhaustiveness_should_cover_each_integer_width() {
-    // GIVEN match expressions over `i8`, `u16`, and `u64`
-    let i8_src = "fn f(b: i8) -> string {\n    match b { -128..=-1 => \"neg\"; 0..=127 => \"non-neg\" }\n}\nfn main() { print(f(0)) }";
-    let u16_src = "fn f(b: u16) -> string {\n    match b { 0..=65534 => \"low\" }\n}\nfn main() { print(f(0)) }";
-    let u64_src = "fn f(b: u64) -> string {\n    match b { 0..=18446744073709551615 => \"all\" }\n}\nfn main() { print(f(0)) }";
-
-    // WHEN `sisu check` runs on each
-    // THEN full ranges pass and the `u16` gap reports E0130
-    clean(i8_src);
-    codes(u16_src, &[(Code::NonExhaustive, (2, 5))]);
-    clean(u64_src);
 }

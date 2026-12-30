@@ -1,0 +1,575 @@
+=== case function_should_warn_when_every_path_calls_itself ===
+=== source ===
+fn f(n: i64) -> i64 {
+    f(n)
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 2:5
+=== case function_should_warn_when_a_generic_function_calls_itself ===
+=== source ===
+fn first<T>(xs: [T]) -> T {
+    first(xs)
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "first"
+secondary: 2:5
+=== case if_should_warn_when_both_branches_call_itself ===
+=== source ===
+fn f(n: i64) -> i64 {
+    if n > 0 { f(n - 1) } else { f(n + 1) }
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 2:16 2:34
+=== case function_should_not_warn_when_a_path_avoids_the_self_call [0: one branch returns a value] ===
+=== source ===
+fn f(n: i64) -> i64 {
+    if n == 0 { 0 } else { f(n - 1) }
+}
+fn main() {}
+=== expect clean ===
+=== case function_should_not_warn_when_a_path_avoids_the_self_call [1: return before the call] ===
+=== source ===
+fn f(n: i64) -> i64 {
+    if n == 0 { return 0 }
+    f(n - 1)
+}
+fn main() {}
+=== expect clean ===
+=== case function_should_not_warn_when_a_path_avoids_the_self_call [2: panic before the call] ===
+=== source ===
+fn f(n: i64) -> i64 {
+    if n < 0 { panic("x") }
+    f(n - 1)
+}
+fn main() {}
+=== expect clean ===
+=== case function_should_not_warn_when_a_path_avoids_the_self_call [3: call on the right of and] ===
+=== source ===
+fn f(c: bool) -> bool {
+    c && f(c)
+}
+fn main() {}
+=== expect clean ===
+=== case function_should_not_warn_when_a_path_avoids_the_self_call [4: call on the right of or] ===
+=== source ===
+fn f(c: bool) -> bool {
+    c || f(c)
+}
+fn main() {}
+=== expect clean ===
+=== case function_should_not_warn_when_a_path_avoids_the_self_call [5: one match arm returns a value] ===
+=== source ===
+enum T {
+    Leaf
+    Node(i64)
+}
+fn f(t: T) -> i64 {
+    match t {
+        Leaf => 0
+        Node(n) => f(t)
+    }
+}
+fn main() {}
+=== expect clean ===
+=== case function_should_not_warn_when_a_path_avoids_the_self_call [6: call only in the body of if let] ===
+=== source ===
+fn f(o: i64?) -> i64 {
+    if let x = o { f(o) } else { 0 }
+}
+fn main() {}
+=== expect clean ===
+=== case function_should_not_warn_when_a_path_avoids_the_self_call [7: call only in the default of a coalesce] ===
+=== source ===
+fn f(o: i64?) -> i64 {
+    o ?? f(o)
+}
+fn main() {}
+=== expect clean ===
+=== case function_should_not_warn_when_a_path_avoids_the_self_call [8: call only in a safe call] ===
+=== source ===
+struct Node {
+    n: i64
+    fn size(self, o: Node?) -> i64 {
+        o?.size(None) ?? 0
+    }
+}
+fn main() {}
+=== expect clean ===
+=== case todo_should_end_a_path_before_the_self_call ===
+=== source ===
+fn f(n: i64) -> i64 {
+    if n < 0 { todo }
+    f(n - 1)
+}
+fn main() {}
+=== expect codes ===
+W0003 2:16
+=== case return_should_warn_when_its_operand_calls_itself ===
+=== source ===
+fn f(n: i64) -> i64 {
+    return f(n - 1)
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 2:12
+=== case self_call_should_warn_after_a_plain_statement ===
+=== source ===
+fn f(n: i64) -> i64 {
+    print(n)
+    f(n - 1)
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 3:5
+=== case self_call_should_warn_inside_an_operand ===
+=== source ===
+fn f(n: i64) -> i64 {
+    1 + f(n - 1)
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 2:9
+=== case match_should_warn_when_every_arm_calls_itself ===
+=== source ===
+enum T {
+    Leaf
+    Node(i64)
+}
+fn f(t: T) -> i64 {
+    match t {
+        Leaf => f(t)
+        Node(n) => f(t)
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 5:4 "f"
+secondary: 7:17 8:20
+=== case loop_should_warn_when_its_body_calls_itself ===
+=== source ===
+fn f() {
+    loop { f() }
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 2:12
+=== case while_should_not_warn_when_its_body_may_not_run ===
+=== source ===
+fn f(n: i64) {
+    let mut i = n
+    while i > 0 {
+        i -= 1
+        f(i)
+    }
+}
+fn main() {}
+=== expect clean ===
+=== case while_true_should_warn_when_its_body_calls_itself ===
+=== source ===
+fn f() {
+    while true { f() }
+}
+fn main() {}
+=== expect codes ===
+W0010 1:4
+W0009 2:5
+=== case while_should_warn_when_its_condition_calls_itself ===
+=== source ===
+fn f() -> i64 {
+    while f() > 0 { }
+    0
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 2:11
+=== case finishing_loop_should_end_a_path_before_the_self_call ===
+=== source ===
+fn f(n: i64) -> i64 {
+    let mut i = n
+    while i > 0 { i -= 1 }
+    f(n)
+}
+fn main() {}
+=== expect clean ===
+=== case chain_should_not_warn_when_only_a_later_operand_calls_itself ===
+=== source ===
+fn f(n: i64) -> i64 {
+    if 0 < n < f(n - 1) { 1 } else { 0 }
+}
+fn main() {}
+=== expect clean ===
+=== case function_should_not_warn_when_its_signature_has_an_error ===
+=== source ===
+fn f(a: Fooo) -> i64 {
+    f(1)
+}
+fn main() {}
+=== expect codes ===
+E0030 1:9
+=== case function_should_warn_when_it_starts_a_file_without_main ===
+=== source ===
+fn f(n: i64) -> i64 { f(n) }
+=== expect codes ===
+E0028 1:1
+W0010 1:4
+=== case main_should_not_warn_when_its_signature_has_an_error ===
+=== source ===
+fn main() -> i64 { main() }
+=== expect codes ===
+E0029 1:4
+=== case method_should_warn_when_it_calls_itself_on_a_field ===
+=== source ===
+struct Node {
+    kids: [Node]
+    fn size(self) -> i64 { self.kids[0].size() }
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 3:8 "size"
+secondary: 3:28
+=== case mutual_recursion_should_not_warn ===
+=== source ===
+fn f(n: i64) -> i64 {
+    g(n)
+}
+fn g(n: i64) -> i64 {
+    f(n)
+}
+fn main() {}
+=== expect clean ===
+=== case function_should_not_warn_when_its_body_has_an_error ===
+=== source ===
+enum Color { Red }
+fn f(n: i64) -> i64 {
+    let Color = 1
+    f(n)
+}
+fn main() {}
+=== expect codes ===
+E0116 3:9
+=== case function_should_not_warn_when_its_body_has_no_typed_tree ===
+=== source ===
+fn f(n: i64) -> i64 {
+    j += 1
+    f(n)
+}
+fn main() {}
+=== expect codes ===
+E0033 2:5
+=== case function_should_warn_when_another_function_has_an_error ===
+=== source ===
+fn f(n: i64) -> i64 {
+    f(n)
+}
+fn g() {
+    let i = 0
+    i = 1
+}
+fn main() {}
+=== expect codes ===
+W0010 1:4
+E0001 6:5
+=== case fib_bench_should_not_warn ===
+=== source ===
+fn fib(n: i64) -> i64 {
+    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+
+fn main() {
+    print(fib(40))
+}
+
+=== expect clean ===
+=== case function_should_not_warn_when_its_error_follows_a_warning ===
+=== source ===
+fn f(n: i64) -> i64 { f(n) }
+enum Color { Red }
+fn g(n: i64) -> i64 {
+    let Color = 1
+    g(n)
+}
+fn main() {}
+=== expect codes ===
+W0010 1:4
+E0116 4:9
+=== case method_should_not_warn_when_it_calls_the_same_name_on_another_class ===
+=== source ===
+struct Leaf {
+    n: i64
+    fn size(self) -> i64 { self.n }
+}
+struct Node {
+    child: Leaf
+    fn size(self) -> i64 { self.child.size() }
+}
+fn main() {}
+=== expect clean ===
+=== case nested_self_call_should_mark_only_the_inner_call ===
+=== source ===
+fn f(n: i64) -> i64 {
+    f(f(n))
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 2:7
+=== case and_should_warn_when_its_left_side_calls_itself ===
+=== source ===
+fn f(c: bool) -> bool {
+    f(c) && c
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 2:5
+=== case secondaries_should_be_in_source_order_when_an_argument_calls_itself ===
+=== source ===
+fn f(n: i64) -> i64 {
+    f(if n > 0 { f(0) } else { 0 })
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 2:5 2:18
+=== case element_write_should_mark_the_call_that_runs_first ===
+=== source ===
+fn f(n: i64) -> i64 {
+    let mut xs = [0]
+    xs[f(1)] = f(2)
+    0
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 3:8
+=== case function_should_warn_when_an_earlier_function_has_an_error ===
+=== source ===
+fn g() {
+    let i = 0
+    i = 1
+}
+fn f(n: i64) -> i64 {
+    f(n)
+}
+fn main() {}
+=== expect codes ===
+E0001 3:5
+W0010 5:4
+=== case and_should_mark_its_right_side_only_when_no_self_call_ran_before ===
+=== source ===
+fn f(c: bool) -> bool {
+    let a = c && f(c)
+    let b = f(c)
+    c && f(c)
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 2:18 3:13
+=== case chain_should_mark_a_later_operand_only_when_no_self_call_ran_before ===
+=== source ===
+fn f(n: i64) -> i64 {
+    let a = 0 < n < f(n)
+    let b = f(n)
+    if 0 < n < f(n) { 1 } else { 0 }
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 2:21 3:13
+=== case self_call_should_not_be_marked_after_a_self_call_on_every_path ===
+=== source ===
+fn f(n: i64) -> i64 {
+    let mut xs = [0]
+    xs[0] = f(n)
+    xs[f(n)] = 1
+    let ys = [f(n)]
+    let a = if n > 0 { f(n) } else { f(n) }
+    for i in 0..n { let d = f(i) }
+    match n {
+        0 if n > 1 => f(n)
+        _ => 0
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 3:13
+=== case guard_should_end_every_later_path_after_a_pattern_that_always_matches [0] ===
+=== source ===
+fn f(n: i64) -> bool {
+    match n {
+        _ if f(n) => f(1)
+        _ => f(2)
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 3:14
+=== case guard_should_end_every_later_path_after_a_pattern_that_always_matches [1] ===
+=== source ===
+fn f(n: i64) -> bool {
+    match n {
+        m if f(n) => f(1)
+        _ => f(2)
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 3:14
+=== case guard_should_end_every_later_path_after_a_pattern_that_always_matches [2] ===
+=== source ===
+fn f(n: i64) -> bool {
+    match n {
+        0 | _ if f(n) => f(1)
+        _ => f(2)
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 3:18
+=== case guard_should_warn_when_it_calls_itself_before_every_arm ===
+=== source ===
+fn f(n: i64) -> bool {
+    match n {
+        _ if f(n) => true
+        _ => false
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 3:14
+=== case unreachable_arm_should_not_be_marked ===
+=== source ===
+fn f(n: i64) -> bool {
+    match n {
+        _ => f(0)
+        _ => f(1)
+    }
+}
+fn main() {}
+=== expect found ===
+W0010 1:4 | 3:14
+W0006 4:9 | 3:9
+=== case arm_should_not_count_when_an_earlier_arm_covers_its_pattern [0] ===
+=== source ===
+fn f(n: i64) -> i64 {
+    match n {
+        0 => f(0)
+        0 => f(1)
+        _ => f(2)
+    }
+}
+fn main() {}
+=== expect found ===
+W0010 1:4 | 3:14 5:14
+W0006 4:9 | 3:9
+=== case arm_should_not_count_when_an_earlier_arm_covers_its_pattern [1] ===
+=== source ===
+fn f(n: i64) -> i64 {
+    match n {
+        0 => f(0)
+        0 => 0
+        _ => f(2)
+    }
+}
+fn main() {}
+=== expect found ===
+W0010 1:4 | 3:14 5:14
+W0006 4:9 | 3:9
+=== case guard_should_not_end_later_paths_when_it_does_not_call_itself ===
+=== source ===
+fn f(n: i64) -> bool {
+    match n {
+        _ if n > 0 => f(n)
+        _ => false
+    }
+}
+fn main() {}
+=== expect clean ===
+=== case guard_should_not_end_later_paths_after_a_pattern_that_may_not_match [0] ===
+=== source ===
+fn f(n: i64) -> bool {
+    match n {
+        0 if f(n) => true
+        _ => false
+    }
+}
+fn main() {}
+=== expect clean ===
+=== case guard_should_not_end_later_paths_after_a_pattern_that_may_not_match [1] ===
+=== source ===
+fn f(n: i64) -> bool {
+    match n {
+        0 | 1 if f(n) => true
+        _ => false
+    }
+}
+fn main() {}
+=== expect clean ===
+=== case function_should_not_warn_when_its_body_has_a_format_spec_error ===
+mode: front_end
+=== source ===
+fn f(n: i64) -> i64 {
+    print("{n:zz}")
+    f(n)
+}
+fn main() {}
+=== expect front-end-codes ===
+E0109
+=== case function_should_warn_when_an_error_starts_right_after_it ===
+mode: front_end
+=== source ===
+fn f(n: i64) -> i64 {
+    f(n)
+}$
+fn main() {}
+=== expect front-end-codes ===
+W0010
+E0010
+=== case function_should_warn_when_it_calls_itself_with_a_mut_argument ===
+=== source ===
+fn f(n: i64, mut xs: [i64]) -> i64 {
+    xs[0] = n
+    f(n - 1, mut xs)
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 3:5
+=== case function_should_name_the_first_self_call_before_a_mut_call ===
+=== source ===
+fn f(n: i64, mut xs: [i64]) -> i64 {
+    xs[0] = n
+    let _ = f(n - 1, mut xs)
+    f(n - 2, mut xs)
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 1:4 "f"
+secondary: 3:13
+=== case mut_arg_setup_should_report_unconditional_recursion ===
+=== source ===
+struct File: NoCopy { name: string }
+fn two(f: File, mut x: i64) -> i64 { x += f.name.len(); x }
+fn boom(f: File, mut xs: [i64]) -> i64 {
+    two(f, mut xs[boom(f, mut xs)])
+}
+fn main() {}
+=== expect diagnostic ===
+W0010 3:4 "boom"
+secondary: 4:19

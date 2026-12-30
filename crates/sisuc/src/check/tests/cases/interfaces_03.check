@@ -1,0 +1,6622 @@
+=== case an_applied_type_in_a_bound_should_see_the_other_bounds_of_its_declaration [4] ===
+=== source ===
+interface R {
+    fn m<T: I, U: J<C<T>>>(self, x: U)
+}
+interface I {}
+interface J<X> {}
+struct C<T: I> {
+    v: T
+}
+fn main() {}
+=== expect clean ===
+=== case an_applied_type_in_a_bound_should_see_the_other_bounds_of_its_declaration [5] ===
+=== source ===
+struct P {
+    fn m<T: I, U: J<C<T>>>(self, x: U) {}
+}
+interface I {}
+interface J<X> {}
+struct C<T: I> {
+    v: T
+}
+fn main() {}
+=== expect clean ===
+=== case an_applied_type_in_a_bound_should_see_the_other_bounds_of_its_declaration [6] ===
+=== source ===
+struct Circle {}
+extend<T: I, U: J<C<T>>> Circle {}
+interface I {}
+interface J<X> {}
+struct C<T: I> {
+    v: T
+}
+fn main() {}
+=== expect codes ===
+E0155 2:8
+E0155 2:14
+=== case an_applied_type_in_a_bound_should_see_the_other_bounds_of_its_declaration [7] ===
+=== source ===
+fn f<T, U: J<C<T>>>(x: U) {}
+interface I {}
+interface J<X> {}
+struct C<T: I> {
+    v: T
+}
+fn main() {}
+=== expect codes ===
+E0154 1:16
+=== case a_bound_that_passes_the_limit_should_be_reported_where_it_is_declared [0] ===
+=== source ===
+fn _f<T: C257>(_x: T) {}
+interface C1 {
+    fn deep(self) -> i64
+}
+interface C2: C1 {}
+interface C3: C2 {}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+fn main() {}
+=== expect codes ===
+E0157 1:10
+=== case a_bound_that_passes_the_limit_should_be_reported_where_it_is_declared [1] ===
+=== source ===
+struct H<T: C257> {
+    v: T
+}
+interface C1 {
+    fn deep(self) -> i64
+}
+interface C2: C1 {}
+interface C3: C2 {}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+fn main() {}
+=== expect codes ===
+E0157 1:13
+=== case a_bound_that_passes_the_limit_should_be_reported_where_it_is_declared [2] ===
+=== source ===
+enum E<T: C257> {
+    V(T)
+}
+interface C1 {
+    fn deep(self) -> i64
+}
+interface C2: C1 {}
+interface C3: C2 {}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+fn main() {}
+=== expect codes ===
+E0157 1:11
+=== case a_bound_that_passes_the_limit_should_be_reported_where_it_is_declared [3] ===
+=== source ===
+interface R {
+    fn m<T: C257>(self, x: T)
+}
+interface C1 {
+    fn deep(self) -> i64
+}
+interface C2: C1 {}
+interface C3: C2 {}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+fn main() {}
+=== expect codes ===
+E0157 2:13
+=== case a_bound_that_passes_the_limit_should_be_reported_where_it_is_declared [4] ===
+=== source ===
+struct K {}
+extend K {
+    fn m<T: C257>(self, x: T) {}
+}
+interface C1 {
+    fn deep(self) -> i64
+}
+interface C2: C1 {}
+interface C3: C2 {}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+fn main() {}
+=== expect codes ===
+E0157 3:13
+=== case a_bound_that_passes_the_limit_should_be_reported_where_it_is_declared [5] ===
+=== source ===
+interface J<X: C257> {}
+interface C1 {
+    fn deep(self) -> i64
+}
+interface C2: C1 {}
+interface C3: C2 {}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+fn main() {}
+=== expect codes ===
+E0157 1:16
+=== case a_bound_that_passes_the_limit_should_be_reported_where_it_is_declared [6] ===
+=== source ===
+fn _f<T: C257>(x: T) {
+    need(x)
+}
+fn need<T: C1>(_y: T) {}
+interface C1 {
+    fn deep(self) -> i64
+}
+interface C2: C1 {}
+interface C3: C2 {}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+fn main() {}
+=== expect codes ===
+E0157 1:10
+=== case a_bound_that_passes_the_limit_should_give_no_requirement [0] ===
+=== source ===
+fn _use<T: C257>(x: T) {
+    print(x.deep(1))
+}
+fn need<T: C1>(_y: T) {}
+interface C1 {
+    fn deep(self) -> i64
+}
+interface C2: C1 {}
+interface C3: C2 {}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+fn main() {}
+=== expect codes ===
+E0157 1:12
+=== case a_bound_that_passes_the_limit_should_give_no_requirement [1] ===
+=== source ===
+fn _use<T: C257>(x: T) {
+    let s: string = x.deep()
+    print(s)
+}
+fn need<T: C1>(_y: T) {}
+interface C1 {
+    fn deep(self) -> i64
+}
+interface C2: C1 {}
+interface C3: C2 {}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+fn main() {}
+=== expect codes ===
+E0157 1:12
+=== case a_bound_that_passes_the_limit_should_give_no_requirement [2] ===
+=== source ===
+fn _use<T: D1 & C257>(x: T) {
+    print(x.deep(1))
+}
+interface D1 {
+    fn deep(self) -> i64
+}
+interface C1 {
+    fn deep(self) -> i64
+}
+interface C2: C1 {}
+interface C3: C2 {}
+interface C4: C3 {}
+interface C5: C4 {}
+interface C6: C5 {}
+interface C7: C6 {}
+interface C8: C7 {}
+interface C9: C8 {}
+interface C10: C9 {}
+interface C11: C10 {}
+interface C12: C11 {}
+interface C13: C12 {}
+interface C14: C13 {}
+interface C15: C14 {}
+interface C16: C15 {}
+interface C17: C16 {}
+interface C18: C17 {}
+interface C19: C18 {}
+interface C20: C19 {}
+interface C21: C20 {}
+interface C22: C21 {}
+interface C23: C22 {}
+interface C24: C23 {}
+interface C25: C24 {}
+interface C26: C25 {}
+interface C27: C26 {}
+interface C28: C27 {}
+interface C29: C28 {}
+interface C30: C29 {}
+interface C31: C30 {}
+interface C32: C31 {}
+interface C33: C32 {}
+interface C34: C33 {}
+interface C35: C34 {}
+interface C36: C35 {}
+interface C37: C36 {}
+interface C38: C37 {}
+interface C39: C38 {}
+interface C40: C39 {}
+interface C41: C40 {}
+interface C42: C41 {}
+interface C43: C42 {}
+interface C44: C43 {}
+interface C45: C44 {}
+interface C46: C45 {}
+interface C47: C46 {}
+interface C48: C47 {}
+interface C49: C48 {}
+interface C50: C49 {}
+interface C51: C50 {}
+interface C52: C51 {}
+interface C53: C52 {}
+interface C54: C53 {}
+interface C55: C54 {}
+interface C56: C55 {}
+interface C57: C56 {}
+interface C58: C57 {}
+interface C59: C58 {}
+interface C60: C59 {}
+interface C61: C60 {}
+interface C62: C61 {}
+interface C63: C62 {}
+interface C64: C63 {}
+interface C65: C64 {}
+interface C66: C65 {}
+interface C67: C66 {}
+interface C68: C67 {}
+interface C69: C68 {}
+interface C70: C69 {}
+interface C71: C70 {}
+interface C72: C71 {}
+interface C73: C72 {}
+interface C74: C73 {}
+interface C75: C74 {}
+interface C76: C75 {}
+interface C77: C76 {}
+interface C78: C77 {}
+interface C79: C78 {}
+interface C80: C79 {}
+interface C81: C80 {}
+interface C82: C81 {}
+interface C83: C82 {}
+interface C84: C83 {}
+interface C85: C84 {}
+interface C86: C85 {}
+interface C87: C86 {}
+interface C88: C87 {}
+interface C89: C88 {}
+interface C90: C89 {}
+interface C91: C90 {}
+interface C92: C91 {}
+interface C93: C92 {}
+interface C94: C93 {}
+interface C95: C94 {}
+interface C96: C95 {}
+interface C97: C96 {}
+interface C98: C97 {}
+interface C99: C98 {}
+interface C100: C99 {}
+interface C101: C100 {}
+interface C102: C101 {}
+interface C103: C102 {}
+interface C104: C103 {}
+interface C105: C104 {}
+interface C106: C105 {}
+interface C107: C106 {}
+interface C108: C107 {}
+interface C109: C108 {}
+interface C110: C109 {}
+interface C111: C110 {}
+interface C112: C111 {}
+interface C113: C112 {}
+interface C114: C113 {}
+interface C115: C114 {}
+interface C116: C115 {}
+interface C117: C116 {}
+interface C118: C117 {}
+interface C119: C118 {}
+interface C120: C119 {}
+interface C121: C120 {}
+interface C122: C121 {}
+interface C123: C122 {}
+interface C124: C123 {}
+interface C125: C124 {}
+interface C126: C125 {}
+interface C127: C126 {}
+interface C128: C127 {}
+interface C129: C128 {}
+interface C130: C129 {}
+interface C131: C130 {}
+interface C132: C131 {}
+interface C133: C132 {}
+interface C134: C133 {}
+interface C135: C134 {}
+interface C136: C135 {}
+interface C137: C136 {}
+interface C138: C137 {}
+interface C139: C138 {}
+interface C140: C139 {}
+interface C141: C140 {}
+interface C142: C141 {}
+interface C143: C142 {}
+interface C144: C143 {}
+interface C145: C144 {}
+interface C146: C145 {}
+interface C147: C146 {}
+interface C148: C147 {}
+interface C149: C148 {}
+interface C150: C149 {}
+interface C151: C150 {}
+interface C152: C151 {}
+interface C153: C152 {}
+interface C154: C153 {}
+interface C155: C154 {}
+interface C156: C155 {}
+interface C157: C156 {}
+interface C158: C157 {}
+interface C159: C158 {}
+interface C160: C159 {}
+interface C161: C160 {}
+interface C162: C161 {}
+interface C163: C162 {}
+interface C164: C163 {}
+interface C165: C164 {}
+interface C166: C165 {}
+interface C167: C166 {}
+interface C168: C167 {}
+interface C169: C168 {}
+interface C170: C169 {}
+interface C171: C170 {}
+interface C172: C171 {}
+interface C173: C172 {}
+interface C174: C173 {}
+interface C175: C174 {}
+interface C176: C175 {}
+interface C177: C176 {}
+interface C178: C177 {}
+interface C179: C178 {}
+interface C180: C179 {}
+interface C181: C180 {}
+interface C182: C181 {}
+interface C183: C182 {}
+interface C184: C183 {}
+interface C185: C184 {}
+interface C186: C185 {}
+interface C187: C186 {}
+interface C188: C187 {}
+interface C189: C188 {}
+interface C190: C189 {}
+interface C191: C190 {}
+interface C192: C191 {}
+interface C193: C192 {}
+interface C194: C193 {}
+interface C195: C194 {}
+interface C196: C195 {}
+interface C197: C196 {}
+interface C198: C197 {}
+interface C199: C198 {}
+interface C200: C199 {}
+interface C201: C200 {}
+interface C202: C201 {}
+interface C203: C202 {}
+interface C204: C203 {}
+interface C205: C204 {}
+interface C206: C205 {}
+interface C207: C206 {}
+interface C208: C207 {}
+interface C209: C208 {}
+interface C210: C209 {}
+interface C211: C210 {}
+interface C212: C211 {}
+interface C213: C212 {}
+interface C214: C213 {}
+interface C215: C214 {}
+interface C216: C215 {}
+interface C217: C216 {}
+interface C218: C217 {}
+interface C219: C218 {}
+interface C220: C219 {}
+interface C221: C220 {}
+interface C222: C221 {}
+interface C223: C222 {}
+interface C224: C223 {}
+interface C225: C224 {}
+interface C226: C225 {}
+interface C227: C226 {}
+interface C228: C227 {}
+interface C229: C228 {}
+interface C230: C229 {}
+interface C231: C230 {}
+interface C232: C231 {}
+interface C233: C232 {}
+interface C234: C233 {}
+interface C235: C234 {}
+interface C236: C235 {}
+interface C237: C236 {}
+interface C238: C237 {}
+interface C239: C238 {}
+interface C240: C239 {}
+interface C241: C240 {}
+interface C242: C241 {}
+interface C243: C242 {}
+interface C244: C243 {}
+interface C245: C244 {}
+interface C246: C245 {}
+interface C247: C246 {}
+interface C248: C247 {}
+interface C249: C248 {}
+interface C250: C249 {}
+interface C251: C250 {}
+interface C252: C251 {}
+interface C253: C252 {}
+interface C254: C253 {}
+interface C255: C254 {}
+interface C256: C255 {}
+interface C257: C256 {}
+fn main() {}
+=== expect codes ===
+E0157 1:17
+=== case a_type_that_fails_its_bound_should_be_unknown_at_its_place [0] ===
+=== source ===
+fn f(x: C<Node>) {
+    g(x)
+}
+interface I {}
+struct Node {}
+struct C<T: I> {
+    v: T
+}
+fn g<T: I>(_y: T) {}
+fn main() {}
+=== expect codes ===
+E0154 1:11
+=== case a_type_that_fails_its_bound_should_be_unknown_at_its_place [1] ===
+=== source ===
+struct H {
+    c: C<Node>
+}
+fn f(h: H) {
+    g(h.c)
+}
+interface I {}
+struct Node {}
+struct C<T: I> {
+    v: T
+}
+fn g<T: I>(_y: T) {}
+fn main() {}
+=== expect codes ===
+E0154 2:10
+=== case a_type_that_fails_its_bound_should_be_unknown_at_its_place [2] ===
+=== source ===
+enum E {
+    A(C<Node>)
+}
+fn f(e: E) {
+    match e {
+        E.A(c) => g(c)
+    }
+}
+interface I {}
+struct Node {}
+struct C<T: I> {
+    v: T
+}
+fn g<T: I>(_y: T) {}
+fn main() {}
+=== expect codes ===
+E0154 2:9
+=== case a_type_that_fails_its_bound_should_be_unknown_at_its_place [3] ===
+=== source ===
+fn mk() -> C<Node> {
+    panic("x")
+}
+fn f() {
+    g(mk())
+}
+interface I {}
+struct Node {}
+struct C<T: I> {
+    v: T
+}
+fn g<T: I>(_y: T) {}
+fn main() {}
+=== expect codes ===
+E0154 1:14
+=== case a_type_that_fails_its_bound_should_be_unknown_at_its_place [4] ===
+=== source ===
+fn f(xs: [C<Node>]) {
+    for x in xs {
+        g(x)
+    }
+}
+interface I {}
+struct Node {}
+struct C<T: I> {
+    v: T
+}
+fn g<T: I>(_y: T) {}
+fn main() {}
+=== expect codes ===
+E0154 1:13
+=== case a_type_that_fails_its_bound_should_be_unknown_at_its_place [5] ===
+=== source ===
+interface R {
+    fn m(self, c: C<Node>)
+}
+struct X {}
+extend X: R {
+    fn m(self, c: i64) {}
+}
+interface I {}
+struct Node {}
+struct C<T: I> {
+    v: T
+}
+fn g<T: I>(_y: T) {}
+fn main() {}
+=== expect codes ===
+E0154 2:21
+=== case a_type_that_fails_its_bound_should_be_unknown_at_its_place [6] ===
+=== source ===
+interface R {
+    fn m(self) -> C<Node>
+}
+struct X {}
+extend X: R {
+    fn m(self) -> i64 { 1 }
+}
+interface I {}
+struct Node {}
+struct C<T: I> {
+    v: T
+}
+fn g<T: I>(_y: T) {}
+fn main() {}
+=== expect codes ===
+E0154 2:21
+=== case equal_results_that_name_self_should_make_the_call_ambiguous_at_once ===
+=== source ===
+interface A {
+    fn same(self) -> Self
+}
+interface B {
+    fn same(self) -> Self
+}
+fn id<T>(a: T) -> T {
+    a
+}
+fn f<T: A & B>(x: T) {
+    let n = id(x.same())
+}
+fn main() {}
+=== expect codes ===
+E0156 11:18
+=== case generic_extension_should_check_clean [0] ===
+prelude: std
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend<T> Stack<T> {
+    fn top(self) -> T? {
+        if self.items.len() == 0 { None } else { self.items[0] }
+    }
+}
+fn main() {
+    print(Stack(items: [1]).top() ?? 0)
+    print(Stack(items: ["a"]).top() ?? "")
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case generic_extension_should_check_clean [1] ===
+prelude: std
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend Stack<i64> {
+    fn total(self) -> i64 { self.items.sum() }
+}
+fn main() {
+    print(Stack(items: [1, 2]).total())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case generic_extension_should_check_clean [2] ===
+prelude: std
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend<T: Same> Pair<T>: Same {
+    fn same(self, other: Self) -> bool {
+        self.first.same(other.first) && self.second.same(other.second)
+    }
+}
+fn agree<T: Same>(a: T, b: T) -> bool { a.same(b) }
+fn main() {
+    let c = Circle(r: 1.0)
+    let p = Pair(first: c, second: c)
+    print(agree(p, p))
+    print(agree(Pair(first: p, second: p), Pair(first: p, second: p)))
+    print(p.same(p))
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case generic_extension_should_check_clean [3] ===
+prelude: std
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend<T> Stack<[T]> {
+    fn flat(self) -> [T] { self.items[0] }
+}
+fn main() {
+    print(Stack(items: [[1], [2]]).flat().len())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case generic_extension_should_check_clean [4] ===
+prelude: std
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend Stack<i64> {
+    fn sum2(self) -> i64 { self.items.sum() * 2 }
+}
+extend Stack<f64> {
+    fn sum2(self) -> f64 { self.items.sum() * 2.0 }
+}
+fn main() {
+    print(Stack(items: [1]).sum2())
+    print(Stack(items: [1.5]).sum2())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case generic_extension_should_check_clean [5] ===
+prelude: std
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend Stack<i64> {
+    fn make<U>(self) -> [U] { [] }
+}
+fn take<T>(x: T, y: T) -> T { [x, y][0] }
+fn main() {
+    print(take(Stack(items: [1]).make(), [1]).len())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case generic_extension_should_check_clean [6] ===
+prelude: std
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend<T: Same> Stack<T> {
+    fn twice(self, other: Self) -> bool {
+        self.items[0].same(other.items[0])
+    }
+}
+fn main() {
+    let s = Stack(items: [Circle(r: 1.0)])
+    print(s.twice(s))
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case generic_extension_should_check_clean [7] ===
+prelude: std
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend Stack<i64>: Label {
+    fn name(self) -> string { "ints" }
+}
+extend Stack<f64>: Code {
+    fn name(self) -> i64 { 1 }
+}
+fn main() {
+    print(Stack(items: [1]).name())
+    print(Stack(items: [1.5]).name())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case generic_extension_should_check_clean [8] ===
+prelude: std
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+interface DupA {
+    fn dup(self) -> Self
+}
+interface DupB {
+    fn dup(self) -> [Self]
+}
+extend<T> Stack<T>: DupA {
+    fn dup(self) -> Self { self }
+}
+extend<T> Stack<T>: DupB {
+    fn dup(self) -> [Self] { [self] }
+}
+fn main() {
+    let d: Stack<i64> = Stack(items: [1]).dup()
+    print(d.items.len())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case generic_extension_should_check_clean [9] ===
+prelude: std
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+struct Two<A, B> {
+    a: A
+    b: B
+}
+extend<T> Two<T, [T]> {
+    fn m(self) -> i64 { 1 }
+}
+extend<U> Two<[U], U> {
+    fn m(self) -> i64 { 2 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case generic_extension_should_check_clean [10] ===
+prelude: std
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+interface Run {
+    fn run(self)
+}
+struct Box<T> {
+    value: T
+}
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn dispatch<T: Run>(x: T) {
+    x.run()
+}
+extend<T> Box<[T]>: Run {
+    fn run(self) {
+        dispatch(Box(value: self.value))
+    }
+}
+extend<T> Box<T?>: Run {
+    fn run(self) {
+        dispatch(Box(value: self.value))
+    }
+}
+extend<T> Two<[i64], T>: Run {
+    fn run(self) {}
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case generic_extension_should_check_clean [11] ===
+prelude: std
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+struct Two<A, B> {
+    a: A
+    b: B
+}
+extend<T> Two<T, [T]>: Same {
+    fn same(self, other: Self) -> bool { true }
+}
+extend<U> Two<[U], U>: Same {
+    fn same(self, other: Self) -> bool { false }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case generic_extension_should_check_clean [12] ===
+prelude: std
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+interface Area {
+    fn area(self) -> f64
+}
+struct Unit {
+    r: f64
+}
+extend Unit: Area {
+    fn area(self) -> f64 { self.r }
+}
+extend<T: Area> Pair<T>: Area {
+    fn area(self) -> f64 { total([self]) }
+}
+fn total<T: Area>(xs: [T]) -> f64 {
+    let mut sum = 0.0
+    for x in xs {
+        sum += x.area()
+    }
+    sum
+}
+fn main() {
+    print(total([Pair(first: Unit(r: 1.0), second: Unit(r: 2.0))]))
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case generic_extension_should_report_what_it_cannot_take [0] ===
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend<T> Stack<T> {
+    fn top(self) -> i64 { 1 }
+}
+extend Stack<i64> {
+    fn top(self) -> i64 { 2 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0034 20:8 | 17:8
+=== case generic_extension_should_report_what_it_cannot_take [1] ===
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend<T> Stack<T>: Named {
+    fn name(self) -> string { "a" }
+}
+extend Stack<i64>: Named {
+    fn name(self) -> string { "b" }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0153 19:20 | 16:21
+=== case generic_extension_should_report_what_it_cannot_take [2] ===
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+extend<T> P2<T, i64>: Named {
+    fn name(self) -> string { "a" }
+}
+extend<U> P2<i64, U>: Named {
+    fn name(self) -> string { "b" }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0153 23:23 | 20:23
+=== case generic_extension_should_report_what_it_cannot_take [3] ===
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend<T: Same> Pair<T>: Same {
+    fn same(self, other: Self) -> bool { true }
+}
+fn agree<T: Same>(a: T, b: T) -> bool { a.same(b) }
+fn main() {
+    let p = Pair(first: Node(id: 1), second: Node(id: 2))
+    print(agree(p, p))
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0154 22:17 | 19:13 16:11
+=== case generic_extension_should_report_what_it_cannot_take [4] ===
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend<T: Same> Pair<T>: Same {
+    fn same(self, other: Self) -> bool { true }
+}
+fn main() {
+    let p = Pair(first: Node(id: 1), second: Node(id: 2))
+    print(p.same(p))
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0154 21:11 | 16:11
+=== case generic_extension_should_report_what_it_cannot_take [5] ===
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend Stack<i64> {
+    fn total(self) -> i64 { 1 }
+}
+fn main() {
+    print(Stack(items: [1.5]).total())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0063 20:31
+=== case generic_extension_should_report_what_it_cannot_take [6] ===
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend Stack<i64> {
+    fn top(self) -> i64 { 1 }
+}
+extend<T> Stack<T> {
+    fn top(self) -> i64 { 2 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0034 20:8 | 17:8
+=== case generic_extension_should_report_what_it_cannot_take [7] ===
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+struct Pile<V> {
+    items: [V]
+    fn top(self) -> i64 { 1 }
+}
+extend<T> Pile<T> {
+    fn top(self) -> i64 { 2 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0034 21:8 | 18:8
+=== case generic_extension_should_report_what_it_cannot_take [8] ===
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend<T: Same> Stack<T> {
+    fn twice(self) -> bool { true }
+}
+fn main() {
+    print(Stack(items: [Node(id: 1)]).twice())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0154 20:11 | 16:11
+=== case generic_extension_should_report_what_it_cannot_take [9] ===
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+struct Cell<T> {
+    value: T
+}
+extend<T> Cell<T?> {
+    fn get(self) -> T { panic("x") }
+}
+fn main() {
+    print(Cell(value: 1).get())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0063 23:26
+=== case an_inherited_conformance_should_hold_under_the_conditions_of_the_block [0] ===
+=== source ===
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+struct Heap<T> {
+    items: [T]
+}
+extend<T: Same> Heap<T>: Ord2 {
+    fn less(self, other: Self) -> bool { true }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0154 7:26 | 1:17
+=== case an_inherited_conformance_should_hold_under_the_conditions_of_the_block [1] ===
+=== source ===
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+struct Heap<T> {
+    items: [T]
+}
+extend<T: Ord2> Heap<T>: Same {
+    fn same(self, other: Self) -> bool { true }
+}
+extend<T: Same> Heap<T>: Ord2 {
+    fn less(self, other: Self) -> bool { true }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0154 10:26 | 1:17 7:11
+=== case an_inherited_conformance_should_hold_under_the_conditions_of_the_block [2] ===
+=== source ===
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+struct Heap<T> {
+    items: [T]
+}
+extend<T> Heap<T>: Ord2 {
+    fn less(self, other: Self) -> bool { true }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0154 7:20 | 1:17
+=== case an_inherited_conformance_should_hold_under_the_conditions_of_the_block [3] ===
+=== source ===
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+struct Heap<T> {
+    items: [T]
+}
+extend<T: Same> Heap<T>: Same {
+    fn same(self, other: Self) -> bool { true }
+}
+extend<T: Same> Heap<T>: Ord2 {
+    fn less(self, other: Self) -> bool { true }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case an_inherited_conformance_should_hold_under_the_conditions_of_the_block [4] ===
+=== source ===
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+struct Heap<T> {
+    items: [T]
+}
+extend<T: Same> Heap<T>: Same {
+    fn same(self, other: Self) -> bool { true }
+}
+extend<T: Same & Named> Heap<T>: Ord2 {
+    fn less(self, other: Self) -> bool { true }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case a_listed_conformance_should_hold_the_bounds_of_a_block_that_gives_an_inherited_one [0] ===
+=== source ===
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+struct Heap<T> {
+    items: [T]
+}
+struct Stack<T>: Ord2 {
+    items: [T]
+    fn less(self, other: Self) -> bool { true }
+}
+extend<T: Ord2> Stack<T>: Same {
+    fn same(self, other: Self) -> bool { true }
+}
+struct Node {
+    id: i64
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0154 7:18 | 1:17 11:11
+=== case a_listed_conformance_should_hold_the_bounds_of_a_block_that_gives_an_inherited_one [1] ===
+=== source ===
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+struct Heap<T> {
+    items: [T]
+}
+struct Stack<T>: Ord2 {
+    items: [T]
+    fn less(self, other: Self) -> bool { true }
+}
+extend<T: Same> Stack<T>: Same {
+    fn same(self, other: Self) -> bool { true }
+}
+struct Node {
+    id: i64
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0154 7:18 | 1:17 11:11
+=== case a_listed_conformance_should_hold_the_bounds_of_a_block_that_gives_an_inherited_one [2] ===
+=== source ===
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+struct Heap<T> {
+    items: [T]
+}
+struct Stack<T: Ord2>: Ord2 {
+    items: [T]
+    fn less(self, other: Self) -> bool { true }
+}
+extend<T: Ord2> Stack<T>: Same {
+    fn same(self, other: Self) -> bool { true }
+}
+struct Node {
+    id: i64
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case a_listed_conformance_should_hold_the_bounds_of_a_block_that_gives_an_inherited_one [3] ===
+=== source ===
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+struct Heap<T> {
+    items: [T]
+}
+struct Stack<T>: Ord2, Same, Solid {
+    items: [T]
+    fn less(self, other: Self) -> bool { true }
+    fn same(self, other: Self) -> bool { true }
+    fn volume(self) -> f64 { 1.0 }
+    fn name(self) -> string { "s" }
+}
+extend<T: Same> Stack<T>: Named {
+    fn name(self) -> string { "s" }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0154 7:30 | 27:18 14:11
+=== case a_cycle_through_a_conformance_should_be_reported_at_the_call_that_grows [0] ===
+=== source ===
+interface First {
+    fn first(self)
+}
+interface Run {
+    fn run(self)
+}
+struct Box<T> {
+    value: T
+}
+struct Done<T> {
+    value: T
+}
+extend<T> Done<T>: Run {
+    fn run(self) {}
+}
+fn dispatch<T: Run>(x: T) {
+    x.run()
+}
+extend<T> Box<T>: Run {
+    fn run(self) {
+        dispatch(Box(value: self))
+    }
+}
+fn main() {}
+=== expect found ===
+E0140 21:9 | 17:5
+=== case a_cycle_through_a_conformance_should_be_reported_at_the_call_that_grows [1] ===
+=== source ===
+interface First {
+    fn first(self)
+}
+interface Run {
+    fn run(self)
+}
+struct Box<T> {
+    value: T
+}
+struct Done<T> {
+    value: T
+}
+extend<T> Done<T>: Run {
+    fn run(self) {}
+}
+fn dispatch<T: Run>(x: T) {
+    x.run()
+}
+extend<T> Box<T>: Run {
+    fn run(self) {
+        dispatch(Done(value: [self.value]))
+    }
+}
+fn main() {}
+=== expect found ===
+E0140 21:9 | 17:5
+=== case a_cycle_through_a_conformance_should_be_reported_at_the_call_that_grows [2] ===
+=== source ===
+interface First {
+    fn first(self)
+}
+interface Run {
+    fn run(self)
+}
+struct Box<T> {
+    value: T
+}
+struct Done<T> {
+    value: T
+}
+extend<T> Done<T>: Run {
+    fn run(self) {}
+}
+fn dispatch<T: Run>(x: T) {
+    x.run()
+}
+extend<T> Box<T>: Run {
+    fn run(self) {
+        dispatch(self)
+    }
+}
+fn main() {}
+=== expect found ===
+=== case a_component_with_a_zero_cycle_should_report_the_cycle_that_grows ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+struct Unit {
+    r: f64
+}
+extend Unit: Shape {
+    fn area(self) -> f64 { self.r }
+}
+struct Pair<T> {
+    first: T
+}
+struct Box<T> {
+    value: T
+}
+extend<T: Shape> Pair<T>: Shape {
+    fn area(self) -> f64 {
+        total([self])
+    }
+}
+extend<T: Shape> Box<T>: Shape {
+    fn area(self) -> f64 {
+        dispatch(Box(value: self))
+    }
+}
+fn total<T: Shape>(xs: [T]) -> f64 {
+    xs[0].area()
+}
+fn dispatch<T: Shape>(x: T) -> f64 {
+    x.area()
+}
+fn main() {
+    print(total([Unit(r: 1.0)]))
+}
+=== expect found ===
+E0140 23:9 | 30:5
+=== case an_argument_should_grow_by_the_greatest_depth_of_its_parameter [0] ===
+=== source ===
+interface Run {
+    fn run(self)
+}
+struct Box<T> {
+    value: T
+}
+struct Two<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> Two<A, B>: Run {
+    fn run(self) {}
+}
+fn dispatch<T: Run>(x: T) {
+    x.run()
+}
+extend<T> Box<Box<T>>: Run {
+    fn run(self) {
+        let v = self.value.value
+        dispatch(Two(a: v, b: [[v]]))
+    }
+}
+fn main() {}
+=== expect found ===
+E0140 20:9 | 15:5
+=== case an_argument_should_grow_by_the_greatest_depth_of_its_parameter [1] ===
+=== source ===
+interface Run {
+    fn run(self)
+}
+struct Box<T> {
+    value: T
+}
+struct Two<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> Two<A, B>: Run {
+    fn run(self) {}
+}
+fn dispatch<T: Run>(x: T) {
+    x.run()
+}
+extend<T> Box<Box<T>>: Run {
+    fn run(self) {
+        let v = self.value.value
+        dispatch(Two(a: v, b: v))
+    }
+}
+fn main() {}
+=== expect clean ===
+=== case a_bound_of_an_extend_block_should_be_checked_for_the_limit ===
+=== source ===
+struct Stack<T> {
+    items: [T]
+}
+extend<T: D257> Stack<T> {
+    fn top(self) -> i64 { 1 }
+}
+fn main() {}
+interface D1 {}
+interface D2: D1 {}
+interface D3: D2 {}
+interface D4: D3 {}
+interface D5: D4 {}
+interface D6: D5 {}
+interface D7: D6 {}
+interface D8: D7 {}
+interface D9: D8 {}
+interface D10: D9 {}
+interface D11: D10 {}
+interface D12: D11 {}
+interface D13: D12 {}
+interface D14: D13 {}
+interface D15: D14 {}
+interface D16: D15 {}
+interface D17: D16 {}
+interface D18: D17 {}
+interface D19: D18 {}
+interface D20: D19 {}
+interface D21: D20 {}
+interface D22: D21 {}
+interface D23: D22 {}
+interface D24: D23 {}
+interface D25: D24 {}
+interface D26: D25 {}
+interface D27: D26 {}
+interface D28: D27 {}
+interface D29: D28 {}
+interface D30: D29 {}
+interface D31: D30 {}
+interface D32: D31 {}
+interface D33: D32 {}
+interface D34: D33 {}
+interface D35: D34 {}
+interface D36: D35 {}
+interface D37: D36 {}
+interface D38: D37 {}
+interface D39: D38 {}
+interface D40: D39 {}
+interface D41: D40 {}
+interface D42: D41 {}
+interface D43: D42 {}
+interface D44: D43 {}
+interface D45: D44 {}
+interface D46: D45 {}
+interface D47: D46 {}
+interface D48: D47 {}
+interface D49: D48 {}
+interface D50: D49 {}
+interface D51: D50 {}
+interface D52: D51 {}
+interface D53: D52 {}
+interface D54: D53 {}
+interface D55: D54 {}
+interface D56: D55 {}
+interface D57: D56 {}
+interface D58: D57 {}
+interface D59: D58 {}
+interface D60: D59 {}
+interface D61: D60 {}
+interface D62: D61 {}
+interface D63: D62 {}
+interface D64: D63 {}
+interface D65: D64 {}
+interface D66: D65 {}
+interface D67: D66 {}
+interface D68: D67 {}
+interface D69: D68 {}
+interface D70: D69 {}
+interface D71: D70 {}
+interface D72: D71 {}
+interface D73: D72 {}
+interface D74: D73 {}
+interface D75: D74 {}
+interface D76: D75 {}
+interface D77: D76 {}
+interface D78: D77 {}
+interface D79: D78 {}
+interface D80: D79 {}
+interface D81: D80 {}
+interface D82: D81 {}
+interface D83: D82 {}
+interface D84: D83 {}
+interface D85: D84 {}
+interface D86: D85 {}
+interface D87: D86 {}
+interface D88: D87 {}
+interface D89: D88 {}
+interface D90: D89 {}
+interface D91: D90 {}
+interface D92: D91 {}
+interface D93: D92 {}
+interface D94: D93 {}
+interface D95: D94 {}
+interface D96: D95 {}
+interface D97: D96 {}
+interface D98: D97 {}
+interface D99: D98 {}
+interface D100: D99 {}
+interface D101: D100 {}
+interface D102: D101 {}
+interface D103: D102 {}
+interface D104: D103 {}
+interface D105: D104 {}
+interface D106: D105 {}
+interface D107: D106 {}
+interface D108: D107 {}
+interface D109: D108 {}
+interface D110: D109 {}
+interface D111: D110 {}
+interface D112: D111 {}
+interface D113: D112 {}
+interface D114: D113 {}
+interface D115: D114 {}
+interface D116: D115 {}
+interface D117: D116 {}
+interface D118: D117 {}
+interface D119: D118 {}
+interface D120: D119 {}
+interface D121: D120 {}
+interface D122: D121 {}
+interface D123: D122 {}
+interface D124: D123 {}
+interface D125: D124 {}
+interface D126: D125 {}
+interface D127: D126 {}
+interface D128: D127 {}
+interface D129: D128 {}
+interface D130: D129 {}
+interface D131: D130 {}
+interface D132: D131 {}
+interface D133: D132 {}
+interface D134: D133 {}
+interface D135: D134 {}
+interface D136: D135 {}
+interface D137: D136 {}
+interface D138: D137 {}
+interface D139: D138 {}
+interface D140: D139 {}
+interface D141: D140 {}
+interface D142: D141 {}
+interface D143: D142 {}
+interface D144: D143 {}
+interface D145: D144 {}
+interface D146: D145 {}
+interface D147: D146 {}
+interface D148: D147 {}
+interface D149: D148 {}
+interface D150: D149 {}
+interface D151: D150 {}
+interface D152: D151 {}
+interface D153: D152 {}
+interface D154: D153 {}
+interface D155: D154 {}
+interface D156: D155 {}
+interface D157: D156 {}
+interface D158: D157 {}
+interface D159: D158 {}
+interface D160: D159 {}
+interface D161: D160 {}
+interface D162: D161 {}
+interface D163: D162 {}
+interface D164: D163 {}
+interface D165: D164 {}
+interface D166: D165 {}
+interface D167: D166 {}
+interface D168: D167 {}
+interface D169: D168 {}
+interface D170: D169 {}
+interface D171: D170 {}
+interface D172: D171 {}
+interface D173: D172 {}
+interface D174: D173 {}
+interface D175: D174 {}
+interface D176: D175 {}
+interface D177: D176 {}
+interface D178: D177 {}
+interface D179: D178 {}
+interface D180: D179 {}
+interface D181: D180 {}
+interface D182: D181 {}
+interface D183: D182 {}
+interface D184: D183 {}
+interface D185: D184 {}
+interface D186: D185 {}
+interface D187: D186 {}
+interface D188: D187 {}
+interface D189: D188 {}
+interface D190: D189 {}
+interface D191: D190 {}
+interface D192: D191 {}
+interface D193: D192 {}
+interface D194: D193 {}
+interface D195: D194 {}
+interface D196: D195 {}
+interface D197: D196 {}
+interface D198: D197 {}
+interface D199: D198 {}
+interface D200: D199 {}
+interface D201: D200 {}
+interface D202: D201 {}
+interface D203: D202 {}
+interface D204: D203 {}
+interface D205: D204 {}
+interface D206: D205 {}
+interface D207: D206 {}
+interface D208: D207 {}
+interface D209: D208 {}
+interface D210: D209 {}
+interface D211: D210 {}
+interface D212: D211 {}
+interface D213: D212 {}
+interface D214: D213 {}
+interface D215: D214 {}
+interface D216: D215 {}
+interface D217: D216 {}
+interface D218: D217 {}
+interface D219: D218 {}
+interface D220: D219 {}
+interface D221: D220 {}
+interface D222: D221 {}
+interface D223: D222 {}
+interface D224: D223 {}
+interface D225: D224 {}
+interface D226: D225 {}
+interface D227: D226 {}
+interface D228: D227 {}
+interface D229: D228 {}
+interface D230: D229 {}
+interface D231: D230 {}
+interface D232: D231 {}
+interface D233: D232 {}
+interface D234: D233 {}
+interface D235: D234 {}
+interface D236: D235 {}
+interface D237: D236 {}
+interface D238: D237 {}
+interface D239: D238 {}
+interface D240: D239 {}
+interface D241: D240 {}
+interface D242: D241 {}
+interface D243: D242 {}
+interface D244: D243 {}
+interface D245: D244 {}
+interface D246: D245 {}
+interface D247: D246 {}
+interface D248: D247 {}
+interface D249: D248 {}
+interface D250: D249 {}
+interface D251: D250 {}
+interface D252: D251 {}
+interface D253: D252 {}
+interface D254: D253 {}
+interface D255: D254 {}
+interface D256: D255 {}
+interface D257: D256 {}
+
+=== expect codes ===
+E0157 4:11
+=== case a_method_of_an_extend_block_should_print_the_type_it_extends ===
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend<T> Stack<[T]> {
+    fn flat(self) -> [T] { self.items[0] }
+}
+extend Stack<i64> {
+    fn make<U>(self) -> [U] { [] }
+}
+extend<T: Same> Pair<T>: Same {
+    fn same(self, other: Self) -> bool { true }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect tir ===
+"(fn Stack<[T]>.flat ((self#0 Stack<[T]>)) [T] "
+"(fn Stack<i64>.make<U> ((self#0 Stack<i64>)) [U] "
+"(fn Pair<T>.Same.same ("
+=== case a_cycle_should_be_labeled_at_its_first_growing_step_in_source_order [0] ===
+=== source ===
+interface Run {
+    fn run(self)
+}
+struct Box<T> {
+    value: T
+}
+fn f<T: Run>(x: T) {
+    g(Box(value: x))
+}
+fn g<T: Run>(y: T) {
+    y.run()
+}
+extend<T> Box<T>: Run {
+    fn run(self) {
+        f(Box(value: self))
+    }
+}
+
+fn main() {}
+=== expect found ===
+E0140 8:5 | 11:5 15:9
+=== case a_cycle_should_be_labeled_at_its_first_growing_step_in_source_order [1] ===
+=== source ===
+interface Run {
+    fn run(self)
+}
+struct Box<T> {
+    value: T
+}
+extend<T> Box<T>: Run {
+    fn run(self) {
+        f(Box(value: self))
+    }
+}
+fn f<T: Run>(x: T) {
+    g(Box(value: x))
+}
+fn g<T: Run>(y: T) {
+    y.run()
+}
+
+fn main() {}
+=== expect found ===
+E0140 9:9 | 13:5 16:5
+=== case conditional_bound_violations_should_be_reported_once_at_the_use [0] ===
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend<T: Same> Pair<T>: Same {
+    fn same(self, other: Self) -> bool { true }
+}
+fn agree<T: Same>(a: T, b: T) -> bool { a.same(b) }
+fn h<T>(p: Pair<T>) -> bool {
+    p.same(p)
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0154 21:5 | 16:11
+=== case conditional_bound_violations_should_be_reported_once_at_the_use [1] ===
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend<T: Same> Pair<T>: Same {
+    fn same(self, other: Self) -> bool { true }
+}
+fn agree<T: Same>(a: T, b: T) -> bool { a.same(b) }
+fn g<T>(p: Pair<T>) -> bool {
+    agree(p, p)
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0154 21:11 | 19:13 16:11
+=== case conditional_bound_violations_should_be_reported_once_at_the_use [2] ===
+=== source ===
+struct Stack<T>: Same {
+    items: [T]
+    fn same(self, other: Self) -> bool { self.items.len() == other.items.len() }
+}
+struct Pair<T> {
+    first: T
+    second: T
+}
+struct Circle: Same {
+    r: f64
+    fn same(self, other: Circle) -> bool { self.r == other.r }
+}
+struct Node {
+    id: i64
+}
+extend<T: Same> Pair<T>: Same {
+    fn same(self, other: Self) -> bool { true }
+}
+fn agree<T: Same>(a: T, b: T) -> bool { a.same(b) }
+fn k<T>(p: Pair<T>) -> i64 {
+    let b = p.same(p)
+    if b { 1 } else { 0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect found ===
+E0154 21:13 | 16:11
+=== case generic_interfaces_should_check_clean [0] ===
+=== source ===
+fn main() {
+    let c = Celsius(d: 1.0)
+    let k = Kelvin(d: 1.0)
+    let f: Fahrenheit = c.convert()
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Fahrenheit {
+    d: f64
+}
+struct Kelvin {
+    d: f64
+}
+struct Celsius {
+    d: f64
+}
+extend Celsius: Convert<Fahrenheit> {
+    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Celsius: Convert<Kelvin> {
+    fn convert(self) -> Kelvin { Kelvin(d: self.d) }
+}
+struct Holder {
+    k: Kelvin
+}
+struct Box<T> {
+    value: T
+}
+fn take_kelvin(k: Kelvin) -> f64 { k.d }
+fn take<T>(a: T, b: T) -> T { a }
+fn unbox<T>(b: Box<T>, x: T) -> T { x }
+
+=== expect clean ===
+=== case generic_interfaces_should_check_clean [1] ===
+=== source ===
+fn main() {
+    let c = Celsius(d: 1.0)
+    let k = Kelvin(d: 1.0)
+    let _ = take_kelvin(c.convert())
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Fahrenheit {
+    d: f64
+}
+struct Kelvin {
+    d: f64
+}
+struct Celsius {
+    d: f64
+}
+extend Celsius: Convert<Fahrenheit> {
+    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Celsius: Convert<Kelvin> {
+    fn convert(self) -> Kelvin { Kelvin(d: self.d) }
+}
+struct Holder {
+    k: Kelvin
+}
+struct Box<T> {
+    value: T
+}
+fn take_kelvin(k: Kelvin) -> f64 { k.d }
+fn take<T>(a: T, b: T) -> T { a }
+fn unbox<T>(b: Box<T>, x: T) -> T { x }
+
+=== expect clean ===
+=== case generic_interfaces_should_check_clean [2] ===
+=== source ===
+fn kelvin_of(c: Celsius) -> Kelvin {
+    c.convert()
+}
+fn main() {
+    let c = Celsius(d: 1.0)
+    let k = Kelvin(d: 1.0)
+    let _ = kelvin_of(c)
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Fahrenheit {
+    d: f64
+}
+struct Kelvin {
+    d: f64
+}
+struct Celsius {
+    d: f64
+}
+extend Celsius: Convert<Fahrenheit> {
+    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Celsius: Convert<Kelvin> {
+    fn convert(self) -> Kelvin { Kelvin(d: self.d) }
+}
+struct Holder {
+    k: Kelvin
+}
+struct Box<T> {
+    value: T
+}
+fn take_kelvin(k: Kelvin) -> f64 { k.d }
+fn take<T>(a: T, b: T) -> T { a }
+fn unbox<T>(b: Box<T>, x: T) -> T { x }
+
+=== expect clean ===
+=== case generic_interfaces_should_check_clean [3] ===
+=== source ===
+fn main() {
+    let c = Celsius(d: 1.0)
+    let k = Kelvin(d: 1.0)
+    let _ = Holder(k: c.convert())
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Fahrenheit {
+    d: f64
+}
+struct Kelvin {
+    d: f64
+}
+struct Celsius {
+    d: f64
+}
+extend Celsius: Convert<Fahrenheit> {
+    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Celsius: Convert<Kelvin> {
+    fn convert(self) -> Kelvin { Kelvin(d: self.d) }
+}
+struct Holder {
+    k: Kelvin
+}
+struct Box<T> {
+    value: T
+}
+fn take_kelvin(k: Kelvin) -> f64 { k.d }
+fn take<T>(a: T, b: T) -> T { a }
+fn unbox<T>(b: Box<T>, x: T) -> T { x }
+
+=== expect clean ===
+=== case generic_interfaces_should_check_clean [4] ===
+=== source ===
+fn to<T: Convert<Kelvin>>(x: T) -> Kelvin {
+    x.convert()
+}
+fn main() {
+    let c = Celsius(d: 1.0)
+    let k = Kelvin(d: 1.0)
+    let _ = to(c)
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Fahrenheit {
+    d: f64
+}
+struct Kelvin {
+    d: f64
+}
+struct Celsius {
+    d: f64
+}
+extend Celsius: Convert<Fahrenheit> {
+    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Celsius: Convert<Kelvin> {
+    fn convert(self) -> Kelvin { Kelvin(d: self.d) }
+}
+struct Holder {
+    k: Kelvin
+}
+struct Box<T> {
+    value: T
+}
+fn take_kelvin(k: Kelvin) -> f64 { k.d }
+fn take<T>(a: T, b: T) -> T { a }
+fn unbox<T>(b: Box<T>, x: T) -> T { x }
+
+=== expect clean ===
+=== case generic_interfaces_should_check_clean [5] ===
+=== source ===
+fn both<T: Convert<Fahrenheit> & Convert<Kelvin>>(x: T) -> f64 {
+    let f: Fahrenheit = x.convert()
+    let k: Kelvin = x.convert()
+    f.d + k.d
+}
+fn main() {
+    let c = Celsius(d: 1.0)
+    let k = Kelvin(d: 1.0)
+    let _ = both(c)
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Fahrenheit {
+    d: f64
+}
+struct Kelvin {
+    d: f64
+}
+struct Celsius {
+    d: f64
+}
+extend Celsius: Convert<Fahrenheit> {
+    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Celsius: Convert<Kelvin> {
+    fn convert(self) -> Kelvin { Kelvin(d: self.d) }
+}
+struct Holder {
+    k: Kelvin
+}
+struct Box<T> {
+    value: T
+}
+fn take_kelvin(k: Kelvin) -> f64 { k.d }
+fn take<T>(a: T, b: T) -> T { a }
+fn unbox<T>(b: Box<T>, x: T) -> T { x }
+
+=== expect clean ===
+=== case generic_interfaces_should_check_clean [6] ===
+=== source ===
+fn main() {
+    let c = Celsius(d: 1.0)
+    let k = Kelvin(d: 1.0)
+    let f: Fahrenheit? = c.convert()
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Fahrenheit {
+    d: f64
+}
+struct Kelvin {
+    d: f64
+}
+struct Celsius {
+    d: f64
+}
+extend Celsius: Convert<Fahrenheit> {
+    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Celsius: Convert<Kelvin> {
+    fn convert(self) -> Kelvin { Kelvin(d: self.d) }
+}
+struct Holder {
+    k: Kelvin
+}
+struct Box<T> {
+    value: T
+}
+fn take_kelvin(k: Kelvin) -> f64 { k.d }
+fn take<T>(a: T, b: T) -> T { a }
+fn unbox<T>(b: Box<T>, x: T) -> T { x }
+
+=== expect clean ===
+=== case generic_interfaces_should_check_clean [7] ===
+=== source ===
+fn main() {
+    let c = Celsius(d: 1.0)
+    let k = Kelvin(d: 1.0)
+    let _ = take(c.convert(), k)
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Fahrenheit {
+    d: f64
+}
+struct Kelvin {
+    d: f64
+}
+struct Celsius {
+    d: f64
+}
+extend Celsius: Convert<Fahrenheit> {
+    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Celsius: Convert<Kelvin> {
+    fn convert(self) -> Kelvin { Kelvin(d: self.d) }
+}
+struct Holder {
+    k: Kelvin
+}
+struct Box<T> {
+    value: T
+}
+fn take_kelvin(k: Kelvin) -> f64 { k.d }
+fn take<T>(a: T, b: T) -> T { a }
+fn unbox<T>(b: Box<T>, x: T) -> T { x }
+
+=== expect clean ===
+=== case generic_interfaces_should_check_clean [8] ===
+=== source ===
+fn main() {
+    let c = Celsius(d: 1.0)
+    let k = Kelvin(d: 1.0)
+    let _ = unbox(Box(value: c.convert()), k)
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Fahrenheit {
+    d: f64
+}
+struct Kelvin {
+    d: f64
+}
+struct Celsius {
+    d: f64
+}
+extend Celsius: Convert<Fahrenheit> {
+    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Celsius: Convert<Kelvin> {
+    fn convert(self) -> Kelvin { Kelvin(d: self.d) }
+}
+struct Holder {
+    k: Kelvin
+}
+struct Box<T> {
+    value: T
+}
+fn take_kelvin(k: Kelvin) -> f64 { k.d }
+fn take<T>(a: T, b: T) -> T { a }
+fn unbox<T>(b: Box<T>, x: T) -> T { x }
+
+=== expect clean ===
+=== case generic_interfaces_should_check_clean [9] ===
+=== source ===
+interface Convert1<T> {
+    fn convert(self, by: i64) -> T
+}
+struct Meter {
+    d: f64
+}
+extend Meter: Convert1<Fahrenheit> {
+    fn convert(self, by: i64) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Meter: Convert1<Kelvin> {
+    fn convert(self, by: i64) -> Kelvin { Kelvin(d: self.d) }
+}
+fn main() {
+    let c = Celsius(d: 1.0)
+    let k = Kelvin(d: 1.0)
+    let _ = take(Meter(d: 1.0).convert(1), k)
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Fahrenheit {
+    d: f64
+}
+struct Kelvin {
+    d: f64
+}
+struct Celsius {
+    d: f64
+}
+extend Celsius: Convert<Fahrenheit> {
+    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Celsius: Convert<Kelvin> {
+    fn convert(self) -> Kelvin { Kelvin(d: self.d) }
+}
+struct Holder {
+    k: Kelvin
+}
+struct Box<T> {
+    value: T
+}
+fn take_kelvin(k: Kelvin) -> f64 { k.d }
+fn take<T>(a: T, b: T) -> T { a }
+fn unbox<T>(b: Box<T>, x: T) -> T { x }
+
+=== expect clean ===
+=== case generic_interfaces_should_check_clean [10] ===
+=== source ===
+interface Pick<T> {
+    fn pick<U>(self, x: U) -> T
+}
+struct Meter {
+    d: f64
+}
+extend Meter: Pick<Fahrenheit> {
+    fn pick<U>(self, x: U) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Meter: Pick<Kelvin> {
+    fn pick<U>(self, x: U) -> Kelvin { Kelvin(d: self.d) }
+}
+fn main() {
+    let c = Celsius(d: 1.0)
+    let k = Kelvin(d: 1.0)
+    let _ = take(Meter(d: 1.0).pick<i64>(1), k)
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Fahrenheit {
+    d: f64
+}
+struct Kelvin {
+    d: f64
+}
+struct Celsius {
+    d: f64
+}
+extend Celsius: Convert<Fahrenheit> {
+    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Celsius: Convert<Kelvin> {
+    fn convert(self) -> Kelvin { Kelvin(d: self.d) }
+}
+struct Holder {
+    k: Kelvin
+}
+struct Box<T> {
+    value: T
+}
+fn take_kelvin(k: Kelvin) -> f64 { k.d }
+fn take<T>(a: T, b: T) -> T { a }
+fn unbox<T>(b: Box<T>, x: T) -> T { x }
+
+=== expect clean ===
+=== case generic_interfaces_should_check_clean [11] ===
+=== source ===
+interface Feed<T>: Convert<T> {}
+struct Probe: Feed<Kelvin> {
+    d: f64
+    fn convert(self) -> Kelvin { Kelvin(d: self.d) }
+}
+fn fed<T: Feed<Kelvin>>(x: T) -> Kelvin {
+    x.convert()
+}
+fn main() {
+    let c = Celsius(d: 1.0)
+    let k = Kelvin(d: 1.0)
+    let _ = fed(Probe(d: 1.0))
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Fahrenheit {
+    d: f64
+}
+struct Kelvin {
+    d: f64
+}
+struct Celsius {
+    d: f64
+}
+extend Celsius: Convert<Fahrenheit> {
+    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Celsius: Convert<Kelvin> {
+    fn convert(self) -> Kelvin { Kelvin(d: self.d) }
+}
+struct Holder {
+    k: Kelvin
+}
+struct Box<T> {
+    value: T
+}
+fn take_kelvin(k: Kelvin) -> f64 { k.d }
+fn take<T>(a: T, b: T) -> T { a }
+fn unbox<T>(b: Box<T>, x: T) -> T { x }
+
+=== expect clean ===
+=== case generic_interfaces_should_check_clean [12] ===
+=== source ===
+extend<T> Box<T>: Convert<T> {
+    fn convert(self) -> T { self.value }
+}
+fn main() {
+    let c = Celsius(d: 1.0)
+    let k = Kelvin(d: 1.0)
+    let n: i64 = Box(value: 1).convert()
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Fahrenheit {
+    d: f64
+}
+struct Kelvin {
+    d: f64
+}
+struct Celsius {
+    d: f64
+}
+extend Celsius: Convert<Fahrenheit> {
+    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Celsius: Convert<Kelvin> {
+    fn convert(self) -> Kelvin { Kelvin(d: self.d) }
+}
+struct Holder {
+    k: Kelvin
+}
+struct Box<T> {
+    value: T
+}
+fn take_kelvin(k: Kelvin) -> f64 { k.d }
+fn take<T>(a: T, b: T) -> T { a }
+fn unbox<T>(b: Box<T>, x: T) -> T { x }
+
+=== expect clean ===
+=== case generic_interfaces_should_check_clean [13] ===
+=== source ===
+extend<T> Box<T>: Convert<T> {
+    fn convert(self) -> T { self.value }
+}
+extend Box<i64>: Convert<string> {
+    fn convert(self) -> string { "i" }
+}
+fn main() {
+    let c = Celsius(d: 1.0)
+    let k = Kelvin(d: 1.0)
+    let s: string = Box(value: 1).convert()
+    let n: i64 = Box(value: 1).convert()
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Fahrenheit {
+    d: f64
+}
+struct Kelvin {
+    d: f64
+}
+struct Celsius {
+    d: f64
+}
+extend Celsius: Convert<Fahrenheit> {
+    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Celsius: Convert<Kelvin> {
+    fn convert(self) -> Kelvin { Kelvin(d: self.d) }
+}
+struct Holder {
+    k: Kelvin
+}
+struct Box<T> {
+    value: T
+}
+fn take_kelvin(k: Kelvin) -> f64 { k.d }
+fn take<T>(a: T, b: T) -> T { a }
+fn unbox<T>(b: Box<T>, x: T) -> T { x }
+
+=== expect clean ===
+=== case generic_interfaces_should_check_clean [14] ===
+=== source ===
+extend<T> Box<T>: Convert<T> {
+    fn convert(self) -> T { self.value }
+}
+extend<U> Box<U>: Convert<[U]> {
+    fn convert(self) -> [U] { [self.value] }
+}
+fn main() {
+    let c = Celsius(d: 1.0)
+    let k = Kelvin(d: 1.0)
+    let a: [i64] = Box(value: 1).convert()
+    let n: i64 = Box(value: 1).convert()
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Fahrenheit {
+    d: f64
+}
+struct Kelvin {
+    d: f64
+}
+struct Celsius {
+    d: f64
+}
+extend Celsius: Convert<Fahrenheit> {
+    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Celsius: Convert<Kelvin> {
+    fn convert(self) -> Kelvin { Kelvin(d: self.d) }
+}
+struct Holder {
+    k: Kelvin
+}
+struct Box<T> {
+    value: T
+}
+fn take_kelvin(k: Kelvin) -> f64 { k.d }
+fn take<T>(a: T, b: T) -> T { a }
+fn unbox<T>(b: Box<T>, x: T) -> T { x }
+
+=== expect clean ===
+=== case interface_arguments_should_meet_the_bounds_of_their_parameters [0] ===
+=== source ===
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Feed<T: Same> {
+    fn feed(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Feeder {
+    n: i64
+}
+struct Wire: Feed<Node> {
+    fn feed(self) -> Node { Node(id: 1) }
+}
+fn main() {}
+=== expect codes ===
+E0154 13:19
+=== case interface_arguments_should_meet_the_bounds_of_their_parameters [1] ===
+=== source ===
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Feed<T: Same> {
+    fn feed(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Feeder {
+    n: i64
+}
+extend Feeder: Feed<Node> {
+    fn feed(self) -> Node { Node(id: 1) }
+}
+fn main() {}
+=== expect codes ===
+E0154 13:21
+=== case interface_arguments_should_meet_the_bounds_of_their_parameters [2] ===
+=== source ===
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Feed<T: Same> {
+    fn feed(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Feeder {
+    n: i64
+}
+fn first<F: Feed<Node>>(feeder: F) -> i64 { 0 }
+fn main() {}
+=== expect codes ===
+E0154 13:18
+=== case interface_arguments_should_meet_the_bounds_of_their_parameters [3] ===
+=== source ===
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Feed<T: Same> {
+    fn feed(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Feeder {
+    n: i64
+}
+interface Relay<T>: Feed<T> {}
+fn main() {}
+=== expect codes ===
+E0154 13:26
+=== case interface_arguments_that_meet_the_bounds_should_check_clean [0] ===
+=== source ===
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Feed<T: Same> {
+    fn feed(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Feeder {
+    n: i64
+}
+struct Wire: Feed<Node> {
+    fn feed(self) -> Node { Node(id: 1) }
+}
+extend Node: Same {
+    fn same(self, other: Node) -> bool { self.id == other.id }
+}
+fn main() {}
+=== expect clean ===
+=== case interface_arguments_that_meet_the_bounds_should_check_clean [1] ===
+=== source ===
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Feed<T: Same> {
+    fn feed(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Feeder {
+    n: i64
+}
+extend Feeder: Feed<Node> {
+    fn feed(self) -> Node { Node(id: 1) }
+}
+extend Node: Same {
+    fn same(self, other: Node) -> bool { self.id == other.id }
+}
+fn main() {}
+=== expect clean ===
+=== case interface_arguments_that_meet_the_bounds_should_check_clean [2] ===
+=== source ===
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Feed<T: Same> {
+    fn feed(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Feeder {
+    n: i64
+}
+fn first<F: Feed<Node>>(feeder: F) -> i64 { 0 }
+extend Node: Same {
+    fn same(self, other: Node) -> bool { self.id == other.id }
+}
+fn main() {}
+=== expect clean ===
+=== case interface_arguments_that_meet_the_bounds_should_check_clean [3] ===
+=== source ===
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Feed<T: Same> {
+    fn feed(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Feeder {
+    n: i64
+}
+interface Relay<T: Same>: Feed<T> {}
+extend Node: Same {
+    fn same(self, other: Node) -> bool { self.id == other.id }
+}
+fn main() {}
+=== expect clean ===
+=== case interface_arguments_that_meet_the_bounds_should_check_clean [4] ===
+=== source ===
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Feed<T: Same> {
+    fn feed(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Feeder {
+    n: i64
+}
+fn second<T: Same, F: Feed<T>>(feeder: F) -> i64 { 0 }
+extend Node: Same {
+    fn same(self, other: Node) -> bool { self.id == other.id }
+}
+fn main() {}
+=== expect clean ===
+=== case interface_arguments_that_meet_the_bounds_should_check_clean [5] ===
+=== source ===
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Feed<T: Same> {
+    fn feed(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Feeder {
+    n: i64
+}
+struct Crate<T> {
+    value: T
+}
+extend<T: Same> Crate<T>: Feed<T> {
+    fn feed(self) -> T { self.value }
+}
+extend Node: Same {
+    fn same(self, other: Node) -> bool { self.id == other.id }
+}
+fn main() {}
+=== expect clean ===
+=== case an_interface_argument_should_meet_a_bound_that_names_self [0] ===
+=== source ===
+interface Back<S> {
+    fn back(self) -> S
+}
+interface Link<T: Back<Self>> {
+    fn link(self) -> T
+}
+struct Wrap<S> {
+    value: S
+}
+extend<S> Wrap<S>: Back<S> {
+    fn back(self) -> S { self.value }
+}
+fn f<A, B: Link<Wrap<B>>>(x: B) {}
+fn main() {}
+=== expect clean ===
+=== case an_interface_argument_should_meet_a_bound_that_names_self [1] ===
+=== source ===
+interface Back<S> {
+    fn back(self) -> S
+}
+interface Link<T: Back<Self>> {
+    fn link(self) -> T
+}
+struct Wrap<S> {
+    value: S
+}
+extend<S> Wrap<S>: Back<S> {
+    fn back(self) -> S { self.value }
+}
+struct K<Q> {
+    n: Q
+    fn m<B: Link<Wrap<B>>>(self, x: B) {}
+}
+fn main() {}
+=== expect clean ===
+=== case an_interface_argument_should_meet_a_bound_that_names_self [2] ===
+=== source ===
+interface Back<S> {
+    fn back(self) -> S
+}
+interface Link<T: Back<Self>> {
+    fn link(self) -> T
+}
+struct Wrap<S> {
+    value: S
+}
+extend<S> Wrap<S>: Back<S> {
+    fn back(self) -> S { self.value }
+}
+interface Outer<T: Link<Wrap<T>>> {}
+fn main() {}
+=== expect clean ===
+=== case generic_conformance_methods_should_lower_with_their_interface_arguments [0] ===
+=== source ===
+fn main() {
+    let c = Celsius(d: 1.0)
+    let k = Kelvin(d: 1.0)
+    let f: Fahrenheit = c.convert()
+    let o: Kelvin = c.convert()
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Fahrenheit {
+    d: f64
+}
+struct Kelvin {
+    d: f64
+}
+struct Celsius {
+    d: f64
+}
+extend Celsius: Convert<Fahrenheit> {
+    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Celsius: Convert<Kelvin> {
+    fn convert(self) -> Kelvin { Kelvin(d: self.d) }
+}
+struct Holder {
+    k: Kelvin
+}
+struct Box<T> {
+    value: T
+}
+fn take_kelvin(k: Kelvin) -> f64 { k.d }
+fn take<T>(a: T, b: T) -> T { a }
+fn unbox<T>(b: Box<T>, x: T) -> T { x }
+
+=== expect tir ===
+"(fn Celsius.Convert<Fahrenheit>.convert ((self#0 Celsius)) Fahrenheit "
+"(fn Celsius.Convert<Kelvin>.convert ((self#0 Celsius)) Kelvin "
+"(call Celsius.Convert<Fahrenheit>.convert c#"
+"(call Celsius.Convert<Kelvin>.convert c#"
+=== case generic_conformance_methods_should_lower_with_their_interface_arguments [1] ===
+=== source ===
+extend<T> Box<T>: Convert<T> {
+    fn convert(self) -> T { self.value }
+}
+fn main() {
+    let n: i64 = Box(value: 1).convert()
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Fahrenheit {
+    d: f64
+}
+struct Kelvin {
+    d: f64
+}
+struct Celsius {
+    d: f64
+}
+extend Celsius: Convert<Fahrenheit> {
+    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }
+}
+extend Celsius: Convert<Kelvin> {
+    fn convert(self) -> Kelvin { Kelvin(d: self.d) }
+}
+struct Holder {
+    k: Kelvin
+}
+struct Box<T> {
+    value: T
+}
+fn take_kelvin(k: Kelvin) -> f64 { k.d }
+fn take<T>(a: T, b: T) -> T { a }
+fn unbox<T>(b: Box<T>, x: T) -> T { x }
+
+=== expect tir ===
+"(fn Box<T>.Convert<T>.convert ((self#0 Box<T>)) T "
+=== case associated_types_should_normalize_through_generic_code [0] ===
+=== source ===
+fn first_of<S: Source>(s: S) -> S.Item? { s.next() }
+fn g<S: Source>(s: S) -> S.Item? { first_of(s) }
+fn t() {
+    let a: Tag? = g(Countdown(n: 1))
+    let b: Tag? = first_of(Countdown(n: 1))
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [1] ===
+=== source ===
+fn drain<S: Source>(s: S) -> [S.Item] {
+    let mut last: [S.Item] = []
+    while let x = s.next() {
+        let y: S.Item = x
+        last = [y]
+    }
+    last
+}
+fn firsts<S: Source>(s: S) -> [S.Item?] { [s.next()] }
+fn t() {
+    let xs: [Tag] = drain(Countdown(n: 1))
+    let ys: [Tag?] = firsts(Countdown(n: 1))
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [2] ===
+=== source ===
+fn t() {
+    let c = Countdown(n: 1)
+    let a: Tag = pass(c, Tag(id: 5))
+    let b: Tag = pass2(Tag(id: 6), c)
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [3] ===
+=== source ===
+interface Keyed {
+    type Key: Same
+    fn key(self) -> Key
+}
+interface Bag {
+    type Elem: Keyed
+    fn pick(self) -> Elem
+}
+fn both<S: Source>(a: S.Item, b: S.Item) -> bool { a.same(b) }
+fn key_of<B: Bag>(b: B) -> B.Elem.Key { b.pick().key() }
+struct Row: Keyed {
+    type Key = Tag
+    fn key(self) -> Key { Tag(id: 1) }
+}
+struct Rows: Bag {
+    type Elem = Row
+    fn pick(self) -> Elem { Row() }
+}
+fn t() {
+    let r = both<Countdown>(Tag(id: 1), Tag(id: 2))
+    let k: Tag = key_of(Rows())
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [4] ===
+=== source ===
+struct Words {
+    n: i64
+}
+extend Words: Source {
+    type Item = Tag
+    fn next(self) -> Item? { None }
+}
+extend<T: Same> Wrap<T>: Source {
+    type Item = T
+    fn next(self) -> Item? { self.value }
+}
+struct Relay<S: Source> {
+    inner: S
+}
+extend<S: Source> Relay<S>: Source {
+    type Item = S.Item
+    fn next(self) -> Item? { self.inner.next() }
+}
+fn t() {
+    let a: Tag = pass(Words(n: 1), Tag(id: 1))
+    let b: Tag = pass(Wrap(value: Tag(id: 1)), Tag(id: 2))
+    let c: Tag = pass(Relay(inner: Countdown(n: 1)), Tag(id: 3))
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [5] ===
+=== source ===
+struct Holder<S: Source> {
+    item: S.Item
+    fn get(self) -> S.Item { self.item }
+}
+enum Got<S: Source> {
+    Got(S.Item)
+    Nothing
+}
+fn t() {
+    let h: Holder<Countdown> = Holder(item: Tag(id: 4))
+    let x: Tag = h.item
+    let y: Tag = h.get()
+    let e: Got<Countdown> = Got.Got(Tag(id: 1))
+    match e {
+        Got.Got(v) => print(v.id)
+        Got.Nothing => print(0)
+    }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [6] ===
+=== source ===
+interface Tree {
+    type Child: Tree
+    fn kids(self) -> [Child]
+}
+fn size<T: Tree>(t: T) -> i64 {
+    let mut n = 1
+    for k in t.kids() {
+        n += size(k)
+    }
+    n
+}
+struct Dir: Tree {
+    type Child = Dir
+    name: string
+    fn kids(self) -> [Child] { [] }
+}
+fn t() {
+    print(size(Dir(name: "a")))
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [7] ===
+=== source ===
+struct Local: Source {
+    type Item = Tag
+    fn next(self) -> Item? {
+        let t: Item = Tag(id: 1)
+        t
+    }
+}
+extend Wrap<Tag>: Source {
+    type Item = Tag
+    fn next(self) -> Item? {
+        let t: [Item] = []
+        if t.len() == 0 { self.value } else { None }
+    }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [8] ===
+=== source ===
+interface Mapper {
+    type Item
+    fn put<U: Convert<Item>>(self, u: U) -> i64
+}
+struct Sink: Mapper {
+    type Item = Tag
+    n: i64
+    fn put<U: Convert<Item>>(self, u: U) -> i64 { self.n }
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [9] ===
+=== source ===
+extend Countdown: Convert<i64> {
+    fn convert(self) -> i64 { 1 }
+}
+fn conv<U, S: Source & Convert<U>>(s: S, x: S.Item, u: U) -> U { s.convert() }
+fn two<S: Source, T>(s: S, x: S.Item, t: T) -> T { t }
+fn t() {
+    let a: i64 = conv(Countdown(n: 1), Tag(id: 1), 5)
+    let b: i64 = two(Countdown(n: 1), Tag(id: 1), 5)
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===
+=== case associated_types_should_normalize_through_generic_code [10] ===
+=== source ===
+interface Conv2<A> {
+    type Out
+}
+interface Pick {
+    type Item
+}
+struct Duo2<T, U> {
+    a: T
+    b: U
+}
+extend<T: Conv2<U>, U> Duo2<T, U>: Pick {
+    type Item = T.Out
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Marker {
+    fn mark(self) -> i64
+}
+interface Source {
+    type Item: Same
+    fn next(self) -> Item?
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Node {
+    id: i64
+}
+struct Tag: Same {
+    id: i64
+    fn same(self, other: Tag) -> bool { self.id == other.id }
+}
+struct Countdown: Source {
+    type Item = Tag
+    n: i64
+    fn next(self) -> Item? { None }
+}
+struct Wrap<T> {
+    value: T
+}
+struct Peek<S> {
+    inner: S
+}
+fn pass<S: Source>(s: S, x: S.Item) -> S.Item { s.next() ?? x }
+fn pass2<S: Source>(x: S.Item, s: S) -> S.Item { s.next() ?? x }
+fn main() {}
+
+=== expect clean ===

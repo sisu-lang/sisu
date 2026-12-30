@@ -1,0 +1,530 @@
+=== case mut_self_call_should_report_no_unused_warning ===
+unused: keep
+=== source ===
+struct Point {
+    x: i64
+    y: i64
+    fn move_by(mut self, dx: i64, dy: i64) {
+        self.x += dx
+        self.y += dy
+    }
+}
+fn main() {
+    let mut p = Point(x: 1, y: 2)
+    p.move_by(3, 4)
+    print(p)
+}
+
+=== expect codes ===
+=== case mut_self_call_should_count_as_a_write_of_its_copy ===
+unused: keep
+=== source ===
+struct P { x: i64; fn show(mut self) { print(self.x); self.x = 0 } }
+fn main() { let p = P(x: 1); let mut q = p; q.x = 2; q.show(); print(p.x) }
+=== expect codes ===
+W0014 2:38
+=== case mut_self_should_parse_where_it_has_meaning [0: a struct body] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    x: i64
+    fn f(mut self) { self.x = 1 }
+}
+fn main() {}
+=== expect errors ===
+=== case mut_self_should_parse_where_it_has_meaning [1: an enum body] ===
+mode: checked_with_prelude
+=== source ===
+enum E {
+    A
+    B
+    fn f(mut self) { self = E.B }
+}
+fn main() {}
+=== expect errors ===
+=== case mut_self_should_parse_where_it_has_meaning [2: an `extend` of a struct] ===
+mode: checked_with_prelude
+=== source ===
+struct P { x: i64 }
+extend P {
+    fn f(mut self) { self = P(x: 1) }
+}
+fn main() {}
+=== expect errors ===
+=== case mut_self_should_parse_where_it_has_meaning [3: an `extend` of an enum] ===
+mode: checked_with_prelude
+=== source ===
+enum E { A; B }
+extend E {
+    fn f(mut self) { self = E.B }
+}
+fn main() {}
+=== expect errors ===
+=== case mut_self_should_parse_where_it_has_meaning [4: a type on `mut self` in a struct body] ===
+mode: checked_with_prelude
+=== source ===
+struct P {
+    x: i64
+    fn f(mut self: P) {}
+}
+fn main() {}
+=== expect errors ===
+E0011 3:18
+=== case mut_self_should_parse_where_it_has_meaning [5: a type on `mut self` in an `extend` of a struct] ===
+mode: checked_with_prelude
+=== source ===
+struct P { x: i64 }
+extend P {
+    fn f(mut self: P) {}
+}
+fn main() {}
+=== expect errors ===
+E0011 3:18
+=== case mut_self_should_parse_where_it_has_meaning [6: `self = e` in a plain struct body method] ===
+mode: checked_with_prelude
+=== source ===
+struct T {
+    n: i64
+    fn f(self) { self = T(n: 1) }
+}
+fn main() {}
+=== expect errors ===
+E0073 3:18
+=== case mut_self_should_parse_where_it_has_meaning [7: `self = e` in a plain enum body method] ===
+mode: checked_with_prelude
+=== source ===
+enum E {
+    A
+    B
+    fn f(self) { self = E.B }
+}
+fn main() {}
+=== expect errors ===
+E0073 4:18
+=== case mut_self_should_parse_where_it_has_meaning [8: `self = e` in a plain method of an `extend` of a struct] ===
+mode: checked_with_prelude
+=== source ===
+struct P { x: i64 }
+extend P {
+    fn f(self) { self = P(x: 1) }
+}
+fn main() {}
+=== expect errors ===
+E0073 3:18
+=== case mut_self_should_parse_where_it_has_meaning [9: `self = e` in a plain method of an `extend` of an enum] ===
+mode: checked_with_prelude
+=== source ===
+enum E { A; B }
+extend E {
+    fn f(self) { self = E.B }
+}
+fn main() {}
+=== expect errors ===
+E0073 3:18
+=== case mut_self_should_parse_where_it_has_meaning [10: `self[0] = 1` in a struct body] ===
+mode: checked_with_prelude
+=== source ===
+struct T {
+    n: i64
+    fn f(self) { self[0] = 1 }
+}
+fn main() {}
+=== expect errors ===
+E0021 3:18
+=== case mut_self_should_parse_where_it_has_meaning [11: an `extend` of an alias of a struct] ===
+mode: checked_with_prelude
+=== source ===
+struct P { x: i64 }
+type A = P
+extend A { fn m(mut self) { self.x += 1 } }
+fn main() { let mut p = P(x: 1); p.m(); print(p.x) }
+=== expect errors ===
+=== case mut_self_should_parse_where_it_has_meaning [12: `self[0] = 1` in a free function] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    self[0] = 1
+}
+=== expect errors ===
+E0021 2:5
+=== case any_mut_self_receiver_without_a_changeable_root_should_be_rejected [0: a parameter] ===
+mode: checked_with_prelude
+=== source ===
+interface K { fn add(mut self) }
+struct S: K { count: i64; fn add(mut self) { self.count += 1 } }
+fn f(k: any K) { k.add() }
+fn main() {}
+=== expect errors ===
+E0001 3:18
+=== case any_mut_self_receiver_without_a_changeable_root_should_be_rejected [1: a `let`] ===
+mode: checked_with_prelude
+=== source ===
+interface K { fn add(mut self) }
+struct S: K { count: i64; fn add(mut self) { self.count += 1 } }
+fn main() { let a: any K = S(count: 0); a.add() }
+=== expect errors ===
+E0001 3:41
+=== case any_mut_self_receiver_without_a_changeable_root_should_be_rejected [2: a `for` binding] ===
+mode: checked_with_prelude
+=== source ===
+interface K { fn add(mut self) }
+struct S: K { count: i64; fn add(mut self) { self.count += 1 } }
+fn main() { let ks: [any K] = [S(count: 0)]; for k in ks { k.add() } }
+=== expect errors ===
+E0001 3:60
+=== case any_mut_self_receiver_without_a_changeable_root_should_be_rejected [3: a temporary] ===
+mode: checked_with_prelude
+=== source ===
+interface K { fn add(mut self) }
+struct S: K { count: i64; fn add(mut self) { self.count += 1 } }
+fn mk() -> any K { S(count: 0) }
+fn main() { mk().add() }
+=== expect errors ===
+E0021 4:13
+=== case mut_self_call_should_count_as_a_change_in_a_while [0: a call in the body] ===
+=== source ===
+struct T {
+    n: i64
+    fn step(mut self) { self.n += 1 }
+    fn next(mut self) -> i64 {
+        self.n += 1
+        self.n
+    }
+}
+fn main() {
+    let mut t = T(n: 0)
+    let u = T(n: 3)
+    while t != u { t.step() }
+    print(t.n)
+    print(u.n)
+}
+
+=== expect codes ===
+=== case mut_self_call_should_count_as_a_change_in_a_while [1: no change] ===
+=== source ===
+struct T {
+    n: i64
+    fn step(mut self) { self.n += 1 }
+    fn next(mut self) -> i64 {
+        self.n += 1
+        self.n
+    }
+}
+fn main() {
+    let mut t = T(n: 0)
+    let u = T(n: 3)
+    while t != u { print(t.n) }
+    print(t.n)
+    print(u.n)
+}
+
+=== expect codes ===
+W0011 12:11
+=== case mut_self_call_should_count_as_a_change_in_a_while [2: a call with a result in the condition] ===
+=== source ===
+struct T {
+    n: i64
+    fn step(mut self) { self.n += 1 }
+    fn next(mut self) -> i64 {
+        self.n += 1
+        self.n
+    }
+}
+fn main() {
+    let mut t = T(n: 0)
+    let u = T(n: 3)
+    while t.next() < 3 {}
+    print(t.n)
+    print(u.n)
+}
+
+=== expect codes ===
+=== case mut_self_should_count_a_write_of_self_and_a_requirement [0: a requirement keeps the `mut`] ===
+unused: keep
+=== source ===
+interface K { fn add(mut self) }
+struct G<T> { v: T }
+extend<T> G<T>: K { fn add(mut self) {} }
+fn main() {
+    let mut g = G(v: 1)
+    g.add()
+    print(g.v)
+}
+
+=== expect codes ===
+=== case mut_self_should_count_a_write_of_self_and_a_requirement [1: a whole write of `self`] ===
+unused: keep
+=== source ===
+struct T {
+    n: i64
+    fn f(mut self) { self = T(n: 9) }
+}
+fn main() {
+    let mut t = T(n: 1)
+    t.f()
+    print(t.n)
+}
+
+=== expect codes ===
+=== case mut_self_should_count_a_write_of_self_and_a_requirement [2: a loop that writes `self`] ===
+unused: keep
+=== source ===
+struct T {
+    n: i64
+    fn f(mut self) {
+        while self.n < 3 { self = T(n: self.n + 1) }
+    }
+}
+fn main() {
+    let mut t = T(n: 1)
+    t.f()
+    print(t.n)
+}
+
+=== expect codes ===
+=== case mut_self_call_on_a_field_should_read_the_field ===
+unused: keep
+=== source ===
+struct Point {
+    x: i64
+    y: i64
+    fn move_by(mut self, dx: i64, dy: i64) {
+        self.x += dx
+        self.y += dy
+    }
+}
+struct S {
+    p: Point
+    k: i64
+}
+fn main() {
+    let mut s = S(p: Point(x: 1, y: 2), k: 3)
+    s.p.move_by(1, 1)
+    print(s.k)
+    let q = Point(x: 1, y: 2)
+    print(q.x + q.y)
+}
+
+=== expect codes ===
+=== case mut_self_push_and_pop_on_a_field_should_read_the_field [0: concrete struct field] ===
+unused: keep
+=== source ===
+interface Pushable {
+    fn push(mut self)
+    fn pop(mut self) -> i64
+}
+struct Bag: Pushable {
+    n: i64
+    fn push(mut self) { self.n += 1 }
+    fn pop(mut self) -> i64 { self.n -= 1; self.n }
+}
+struct Holder {
+    bag: Bag
+    fn step(mut self) -> i64 { self.bag.push(); self.bag.pop() }
+}
+fn main() { let mut h = Holder(bag: Bag(n: 0)); print(h.step()) }
+
+=== expect codes ===
+=== case mut_self_push_and_pop_on_a_field_should_read_the_field [1: generic T: Pushable field] ===
+unused: keep
+=== source ===
+interface Pushable {
+    fn push(mut self)
+    fn pop(mut self) -> i64
+}
+struct Bag: Pushable {
+    n: i64
+    fn push(mut self) { self.n += 1 }
+    fn pop(mut self) -> i64 { self.n -= 1; self.n }
+}
+struct Holder<T: Pushable> {
+    bag: T
+    fn step(mut self) -> i64 { self.bag.push(); self.bag.pop() }
+}
+fn main() { let mut h = Holder(bag: Bag(n: 0)); print(h.step()) }
+
+=== expect codes ===
+=== case mut_self_push_and_pop_on_a_field_should_read_the_field [2: any Pushable field] ===
+unused: keep
+=== source ===
+interface Pushable {
+    fn push(mut self)
+    fn pop(mut self) -> i64
+}
+struct Bag: Pushable {
+    n: i64
+    fn push(mut self) { self.n += 1 }
+    fn pop(mut self) -> i64 { self.n -= 1; self.n }
+}
+struct Holder {
+    bag: any Pushable
+    fn step(mut self) -> i64 { self.bag.push(); self.bag.pop() }
+}
+fn main() { let mut h = Holder(bag: Bag(n: 0)); print(h.step()) }
+
+=== expect codes ===
+=== case mut_self_push_and_pop_on_a_field_should_read_the_field [3: optional field with ?.push()] ===
+unused: keep
+=== source ===
+struct Bag {
+    n: i64
+    fn push(mut self) -> i64 { self.n += 1; self.n }
+}
+struct Holder {
+    bag: Bag?
+    fn step(mut self) -> i64 { self.bag?.push() ?? 0 }
+}
+fn main() { let mut h = Holder(bag: Bag(n: 0)); print(h.step()) }
+
+=== expect codes ===
+=== case mut_self_push_and_pop_on_a_field_should_read_the_field [4: nested optional field with ?.bag?.push()] ===
+unused: keep
+=== source ===
+struct Bag {
+    n: i64
+    fn push(mut self) -> i64 { self.n += 1; self.n }
+}
+struct Inner { bag: Bag? }
+struct Holder {
+    inner: Inner?
+    fn step(mut self) -> i64 { self.inner?.bag?.push() ?? 0 }
+}
+fn main() { let mut h = Holder(inner: Inner(bag: Bag(n: 0))); print(h.step()) }
+
+=== expect codes ===
+=== case mut_self_push_and_pop_on_a_field_should_read_the_field [5: pop-only struct field] ===
+unused: keep
+=== source ===
+struct Bag {
+    n: i64
+    fn pop(mut self) -> i64 { self.n -= 1; self.n }
+}
+struct Holder {
+    bag: Bag
+    fn step(mut self) -> i64 { self.bag.pop() }
+}
+fn main() { let mut h = Holder(bag: Bag(n: 0)); print(h.step()) }
+
+=== expect codes ===
+=== case mut_self_push_and_pop_on_a_field_should_read_the_field [6: indexed nested struct field with push] ===
+unused: keep
+=== source ===
+struct Bag {
+    n: i64
+    fn push(mut self) -> i64 { self.n += 1; self.n }
+}
+struct Inner { bag: Bag }
+struct Holder {
+    items: [Inner]
+    fn step(mut self) -> i64 { self.items[0].bag.push() }
+}
+fn main() { let mut h = Holder(items: [Inner(bag: Bag(n: 0))]); print(h.step()) }
+
+=== expect codes ===
+=== case mut_self_push_and_pop_on_a_field_should_read_the_field [7] ===
+unused: keep
+=== source ===
+struct Bag {
+    n: i64
+    fn push(mut self) { self.n += 1 }
+}
+struct Holder {
+    bag: Bag
+    k: i64
+}
+fn main() {
+    let mut h = Holder(bag: Bag(n: 0), k: 1)
+    h.bag.push()
+}
+
+=== expect codes ===
+W0013 2:5
+W0013 7:5
+W0014 10:13
+=== case mut_self_push_and_pop_on_a_field_should_read_the_field [8] ===
+unused: keep
+=== source ===
+struct Bag {
+    n: i64
+    fn push(mut self) { self.n += 1 }
+}
+fn main() {
+    let mut b = Bag(n: 0)
+    b.push()
+}
+
+=== expect codes ===
+W0013 2:5
+W0014 6:13
+=== case mut_self_call_through_an_optional_part_of_self_should_succeed [0] ===
+=== source ===
+struct P {
+    x: i64
+    fn bump(mut self) { self.x += 1 }
+}
+struct L {
+    o: P?
+}
+struct T {
+    n: i64
+    o: P?
+    l: L
+    fn f(mut self) { self.o?.bump() }
+}
+fn main() {}
+
+=== expect clean ===
+=== case mut_self_call_through_an_optional_part_of_self_should_succeed [1] ===
+=== source ===
+struct P {
+    x: i64
+    fn bump(mut self) { self.x += 1 }
+}
+struct L {
+    o: P?
+}
+struct T {
+    n: i64
+    o: P?
+    l: L
+    fn f(mut self) { self.l.o?.bump() }
+}
+fn main() {}
+
+=== expect clean ===
+=== case mut_self_call_through_an_optional_part_of_self_should_succeed [2] ===
+=== source ===
+struct P {
+    x: i64
+    fn bump(mut self) { self.x += 1 }
+}
+struct L {
+    o: P?
+}
+struct T {
+    n: i64
+    o: P?
+    l: L
+    fn f(mut self) { if self.n > 0 { self.o?.bump() } }
+}
+fn main() {}
+
+=== expect clean ===
+=== case mut_self_call_through_an_optional_part_of_self_should_succeed [3] ===
+=== source ===
+struct P {
+    x: i64
+    fn bump(mut self) { self.x += 1 }
+}
+struct L {
+    o: P?
+}
+struct T {
+    n: i64
+    o: P?
+    l: L
+    fn f(mut self) { while self.n > 0 { self.o?.bump(); break } }
+}
+fn main() {}
+
+=== expect clean ===

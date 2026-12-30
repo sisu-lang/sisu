@@ -1,0 +1,4297 @@
+=== case subexpression_settling_open_local_should_expose_settled_type_to_parent [7] ===
+=== source ===
+fn main() {
+    let mut v = []
+    for x in v[{ v.push([7]); 0 }] {
+        print(x)
+    }
+}
+
+=== expect local-type main v ===
+[[i64]]
+=== case subexpression_settling_open_local_should_expose_settled_type_to_parent [8] ===
+=== source ===
+fn main() {
+    let mut v = []
+    let n = v[{ v.push([7]); 0 }][0]
+    print(n)
+}
+
+=== expect local-type main v ===
+[[i64]]
+=== case subexpression_settling_open_local_should_expose_settled_type_to_parent [9] ===
+=== source ===
+struct S {
+    n: i64
+}
+fn main() {
+    let mut v = []
+    let n = v[{ v.push(Some(S(n: 7))); 0 }]?.n
+    print(n ?? 0)
+}
+
+=== expect local-type main v ===
+[S?]
+=== case subexpression_settling_open_local_should_expose_settled_type_to_parent [10] ===
+=== source ===
+fn main() {
+    let mut v = []
+    v[{ v.push([1]); 0 }][0] = 2
+    print(v[0][0])
+}
+
+=== expect local-type main v ===
+[[i64]]
+=== case place_read_should_resolve_generic_struct_field_after_index_settlement [0] ===
+=== source ===
+struct Box<T> {
+    xs: [T]
+}
+fn main() {
+    let mut b = Box(xs: [])
+    b.xs[{ b.xs.push([1]); 0 }][0] += 1
+    print(b.xs[0][0])
+}
+
+=== expect local-type main b ===
+Box<[i64]>
+=== case place_read_should_resolve_generic_struct_field_after_index_settlement [1] ===
+=== source ===
+struct Box<T> {
+    xs: [T]
+}
+fn main() {
+    let mut b = Box(xs: [])
+    b.xs[{ b.xs.push([[1]]); 0 }][0].push(2)
+    print(b.xs[0][0].len())
+}
+
+=== expect local-type main b ===
+Box<[[i64]]>
+=== case place_read_should_resolve_generic_struct_field_after_index_settlement [2] ===
+=== source ===
+struct Box<T> {
+    xs: [T]
+}
+struct S {
+    n: i64
+    fn inc(mut self) {
+        self.n += 1
+    }
+}
+fn main() {
+    let mut b = Box(xs: [])
+    b.xs[{ b.xs.push(S(n: 1)); 0 }].inc()
+    print(b.xs[0].n)
+}
+
+=== expect local-type main b ===
+Box<S>
+=== case place_read_should_resolve_generic_struct_field_after_index_settlement [3] ===
+=== source ===
+struct Box<T> {
+    xs: [T]
+}
+struct S {
+    n: i64
+}
+struct Outer {
+    s: S
+}
+fn main() {
+    let mut b = Box(xs: [])
+    b.xs[{ b.xs.push(Outer(s: S(n: 1))); 0 }].s.n += 1
+    print(b.xs[0].s.n)
+}
+
+=== expect local-type main b ===
+Box<Outer>
+=== case place_read_should_resolve_generic_struct_field_after_index_settlement [4] ===
+=== source ===
+struct Box<T> {
+    xs: [T]
+}
+fn bump(mut x: i64) {
+    x += 1
+}
+fn main() {
+    let mut b = Box(xs: [])
+    bump(mut b.xs[{ b.xs.push([1]); 0 }][0])
+    print(b.xs[0][0])
+}
+
+=== expect local-type main b ===
+Box<[i64]>
+=== case expected_type_should_resolve_when_subexpression_settles_open_local [0] ===
+=== source ===
+fn main() {
+    let x: u8 = 1
+    let mut v = []
+    v[0] = { v.push(x); 2 }
+    print(v[0])
+}
+
+=== expect local-type main v ===
+[u8]
+=== case expected_type_should_resolve_when_subexpression_settles_open_local [1] ===
+=== source ===
+fn main() {
+    let mut v = []
+    v[0] = { v.push(1.0); 2 }
+    print(v[0])
+}
+
+=== expect local-type main v ===
+[f64]
+=== case expected_type_should_resolve_when_subexpression_settles_open_local [2] ===
+=== source ===
+fn main() {
+    let mut v = []
+    v.push({ v.push(1.0); 2 })
+    print(v[0])
+}
+
+=== expect local-type main v ===
+[f64]
+=== case expected_type_should_resolve_when_subexpression_settles_open_local [3] ===
+=== source ===
+fn main() {
+    let mut x = None
+    x = { let _: u8? = x; 2 }
+    print(x ?? 0)
+}
+
+=== expect local-type main x ===
+u8?
+=== case expected_type_should_resolve_when_subexpression_settles_open_local [4] ===
+=== source ===
+fn main() {
+    let mut v = []
+    v[0] = { v.push([1]); [] }
+    print(v[0].len())
+}
+
+=== expect local-type main v ===
+[[i64]]
+=== case expected_type_should_resolve_when_subexpression_settles_open_local [5] ===
+=== source ===
+fn main() {
+    let mut v = []
+    v[0] = { v.push(Some(1)); None }
+    print(v[0] ?? 0)
+}
+
+=== expect local-type main v ===
+[i64?]
+=== case expected_type_should_resolve_when_subexpression_settles_open_local [6] ===
+=== source ===
+fn main() {
+    let mut v = []
+    v[0] = { v.push([1.0]); [2] }
+    print(v[0][0])
+}
+
+=== expect local-type main v ===
+[[f64]]
+=== case expected_type_should_resolve_when_subexpression_settles_open_local [7] ===
+=== source ===
+fn main() {
+    let mut v = []
+    v[0] = { v.push([1.0]); [2; 3] }
+    print(v[0][0])
+}
+
+=== expect local-type main v ===
+[[f64]]
+=== case expected_type_should_resolve_when_subexpression_settles_open_local [8] ===
+=== source ===
+fn main() {
+    let x: u8 = 1
+    let mut v = []
+    v[0] = if { v.push(x); true } { 2 } else { 3 }
+    print(v[0])
+}
+
+=== expect local-type main v ===
+[u8]
+=== case expected_type_should_resolve_when_subexpression_settles_open_local [9] ===
+=== source ===
+fn main() {
+    let x: u8 = 1
+    let mut v = []
+    v[0] = { v.push(x); match true { true => 2; false => 3 } }
+    print(v[0])
+}
+
+=== expect local-type main v ===
+[u8]
+=== case expected_type_should_resolve_when_subexpression_settles_open_local [10] ===
+=== source ===
+fn main() {
+    let x: u8 = 1
+    let mut v = []
+    v[0] = { v.push(x); loop { break 2 } }
+    print(v[0])
+}
+
+=== expect local-type main v ===
+[u8]
+=== case join_assigned_to_open_compound_local_should_join_members_in_either_order [0] ===
+=== source ===
+fn main() {
+    let mut v = []
+    v = if true {
+        [1]
+    } else {
+        [None]
+    }
+    print(v.len())
+}
+
+=== expect local-type main v ===
+[i64?]
+=== case join_assigned_to_open_compound_local_should_join_members_in_either_order [1] ===
+=== source ===
+fn main() {
+    let mut v = []
+    v = match true {
+        true => [1]
+        false => [None]
+    }
+    print(v.len())
+}
+
+=== expect local-type main v ===
+[i64?]
+=== case join_assigned_to_open_compound_local_should_join_members_in_either_order [2] ===
+=== source ===
+fn main() {
+    let mut v = []
+    v = loop {
+        if true {
+            break [if true { false } else { None }]
+        }
+        break [if true { false } else { None }; 5]
+    }
+    print(v.len())
+}
+
+=== expect local-type main v ===
+[bool?]
+=== case join_assigned_to_open_compound_local_should_keep_reverse_order_and_open_literals [0] ===
+=== source ===
+fn main() {
+    let mut v = []
+    v = if true {
+        [None]
+    } else {
+        [1]
+    }
+    print(v.len())
+}
+
+=== expect local-type main v ===
+[i64?]
+=== case join_assigned_to_open_compound_local_should_keep_reverse_order_and_open_literals [1] ===
+=== source ===
+fn main() {
+    let mut v = []
+    v = if true {
+        [1]
+    } else {
+        [2]
+    }
+    let w: [u8] = v
+    print(w.len())
+}
+
+=== expect local-type main v ===
+[u8]
+=== case join_assigned_to_open_compound_local_should_keep_reverse_order_and_open_literals [2] ===
+=== source ===
+fn main() {
+    let mut v = []
+    v = if true {
+        []
+    } else {
+        []
+    }
+    v.push(1)
+    print(v.len())
+}
+
+=== expect local-type main v ===
+[i64]
+=== case join_assigned_to_open_optional_array_should_lift_branch_elements [0] ===
+=== source ===
+fn main() {
+    let mut v = [None]
+    v = if true {
+        [1]
+    } else {
+        [2]
+    }
+    print(v[0] ?? 0)
+}
+
+=== expect local-type main v ===
+[i64?]
+=== case join_assigned_to_open_optional_array_should_lift_branch_elements [1] ===
+=== source ===
+fn main() {
+    let mut v = [None]
+    v = match true {
+        true => [1]
+        false => [2]
+    }
+    print(v[0] ?? 0)
+}
+
+=== expect local-type main v ===
+[i64?]
+=== case join_assigned_to_open_optional_array_should_lift_branch_elements [2] ===
+=== source ===
+fn main() {
+    let mut v = [None; 2]
+    v = if true {
+        [1, 2]
+    } else {
+        []
+    }
+    print(v.len())
+}
+
+=== expect local-type main v ===
+[i64?]
+=== case join_assigned_to_open_optional_array_should_lift_branch_elements [3] ===
+=== source ===
+fn main() {
+    let mut v = [None]
+    v.push(Some(5))
+    v = if true {
+        [1]
+    } else {
+        [2]
+    }
+    print(v[0] ?? 0)
+}
+
+=== expect local-type main v ===
+[i64?]
+=== case negation_should_wait_for_the_type [0: typed let settles negated open local to u8] ===
+prelude: std
+=== source ===
+fn main() {
+    let n = 5
+    let m = -n
+    print(m)
+    let b: u8 = n
+    print(b)
+}
+
+=== expect diagnostic ===
+E0042 3:13 "-n"
+secondary: 5:17
+=== case negation_should_wait_for_the_type [1: typed let on result settles negated open local to u8] ===
+prelude: std
+=== source ===
+fn main() {
+    let n = 5
+    let m = -n
+    let b: u8 = m
+    print(b)
+}
+
+=== expect diagnostic ===
+E0042 3:13 "-n"
+secondary: 4:17
+=== case negation_should_wait_for_the_type [2: equality settles negated open local to u8] ===
+prelude: std
+=== source ===
+fn main() {
+    let n = 5
+    let m = -n
+    print(m)
+    let a: u8 = 1
+    print(n == a)
+}
+
+=== expect diagnostic ===
+E0042 3:13 "-n"
+secondary: 6:16
+=== case negation_should_wait_for_the_type [3: in-expression negation keeps no overlapping second label] ===
+prelude: std
+=== source ===
+fn main() {
+    let n = 1
+    let b: u8 = -n + 1
+    print(b)
+}
+
+=== expect diagnostic ===
+E0042 3:17 "-n"
+=== case negation_should_wait_for_the_type [4: direct unsigned negation keeps no second label] ===
+prelude: std
+=== source ===
+fn main() {
+    let a: u8 = 5
+    let m = -a
+    print(m)
+}
+
+=== expect diagnostic ===
+E0042 3:13 "-a"
+=== case negation_should_wait_for_the_type [5: chained negations on open local report one E0042] ===
+prelude: std
+=== source ===
+fn main() {
+    let n = 5
+    let m = -n
+    let k = -m
+    let b: u8 = k
+    print(b)
+}
+
+=== expect diagnostic ===
+E0042 3:13 "-n"
+secondary: 5:17
+=== case generic_call_returning_assoc_type_should_settle_open_local [0] ===
+=== source ===
+interface Wrap {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Box {
+    n: i64
+}
+extend Box: Wrap {
+    type Item = i64
+    fn get(self) -> i64 { self.n }
+}
+fn read<T: Wrap>(x: T) -> T.Item { x.get() }
+fn main() {
+    let mut v = []
+    v.push(read(Box(n: 1)))
+    print(v[0])
+}
+
+=== expect local-type main v ===
+[i64]
+=== case generic_call_returning_assoc_type_should_settle_open_local [1] ===
+=== source ===
+interface Wrap {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Box {
+    n: i64
+}
+extend Box: Wrap {
+    type Item = i64
+    fn get(self) -> i64 { self.n }
+}
+fn read<T: Wrap>(x: T) -> T.Item { x.get() }
+fn main() {
+    let mut x = None
+    x = Some(read(Box(n: 1)))
+    print(x ?? 0)
+}
+
+=== expect local-type main x ===
+i64?
+=== case generic_call_returning_assoc_type_should_settle_open_local [2] ===
+=== source ===
+interface Wrap {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Box {
+    n: i64
+}
+extend Box: Wrap {
+    type Item = i64
+    fn get(self) -> i64 { self.n }
+}
+fn read<T: Wrap>(x: T) -> T.Item { x.get() }
+fn main() {
+    let mut x = None
+    x = read(Box(n: 1))
+    print(x ?? 0)
+}
+
+=== expect local-type main x ===
+i64?
+=== case generic_call_returning_assoc_type_should_settle_open_local [3] ===
+=== source ===
+interface Wrap {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Box {
+    n: i64
+}
+extend Box: Wrap {
+    type Item = i64
+    fn get(self) -> i64 { self.n }
+}
+fn read<T: Wrap>(x: T) -> T.Item { x.get() }
+fn main() {
+    let mut v = []
+    if false {
+        v[0] = read(Box(n: 1))
+    }
+    v.push(0)
+    print(v[0])
+}
+
+=== expect local-type main v ===
+[i64]
+=== case comparison_should_settle_open_enum_through_associated_type ===
+=== source ===
+interface I {
+    type Item
+}
+enum Wrap<T> {
+    N
+    X(T)
+}
+struct W6<T>: I {
+    type Item = E6<W6<T>>
+}
+enum E6<T: I> {
+    End
+    A(Wrap<T.Item>)
+}
+fn main() {
+    let e6: E6<W6<i64>> = E6.End
+    let g = E6.A(Wrap.X(e6))
+    print(g == e6)
+}
+
+=== expect local-type main g ===
+E6<W6<i64>>
+=== case generic_call_should_lift_nested_optional_and_branch_open_args [0] ===
+=== source ===
+fn f<T>(a: T??, b: T?) -> T?? {
+    if false { a } else { Some(b) }
+}
+fn main() {
+    let mut x = None
+    let r = f(x, x)
+    x = Some(1)
+    print(((r ?? Some(Some(0))) ?? Some(0)) ?? 0)
+}
+
+=== expect local-type main x ===
+i64?
+=== case generic_call_should_lift_nested_optional_and_branch_open_args [1] ===
+=== source ===
+fn f<T>(a: T?, b: T) -> T? {
+    if false { a } else { Some(b) }
+}
+fn main() {
+    let mut x = None
+    let r = f(if true { x } else { x }, x)
+    x = Some(1)
+    print((r ?? Some(0)) ?? 0)
+}
+
+=== expect local-type main x ===
+i64?
+=== case generic_call_should_lift_nested_optional_and_branch_open_args [2] ===
+=== source ===
+fn f<T>(a: T?, b: T) -> T? {
+    if false { a } else { Some(b) }
+}
+fn main() {
+    let mut v = []
+    if false {
+        let r = f(if true { v[0] } else { v[0] }, v[0])
+        print(r ?? 0)
+    }
+    v.push(1)
+    print(v[0])
+}
+
+=== expect local-type main v ===
+[i64]
+=== case generic_call_should_lift_nested_optional_and_branch_open_args [3] ===
+=== source ===
+fn f<T>(a: T, b: T?) -> T? {
+    if false { Some(a) } else { b }
+}
+fn main() {
+    let mut v = []
+    if false {
+        let r = f(v[0], if true { v[0] } else { v[0] })
+        print(r ?? 0)
+    }
+    v.push(1)
+    print(v[0])
+}
+
+=== expect local-type main v ===
+[i64]
+=== case generic_call_should_lift_nested_optional_and_branch_open_args [4] ===
+=== source ===
+fn f<T>(a: T??, b: T?) -> T?? {
+    if true { a } else { Some(b) }
+}
+fn main() {
+    let mut x = None
+    let r = f(if true { x } else { x }, x)
+    x = Some(1)
+    print(((r ?? Some(Some(0))) ?? Some(0)) ?? 0)
+}
+
+=== expect local-type main x ===
+i64?
+=== case convert_arg_should_settle_open_int_to_i64 [0] ===
+=== source ===
+fn main() {
+    let n = 5
+    let _ = u32(n)
+    let k: u16 = n
+    print(k)
+}
+
+=== expect codes ===
+E0032 4:18
+=== case convert_arg_should_settle_open_int_to_i64 [1] ===
+=== source ===
+fn main() {
+    let n = 5
+    let _ = u32(wrapping: n)
+    let k: u16 = n
+    print(k)
+}
+
+=== expect codes ===
+E0032 4:18
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [0: struct field i64] ===
+mode: checked_with_prelude
+=== source ===
+struct S {
+    g1: i64
+}
+fn main() {
+    let x = 1
+    let _ = S(g1: ({
+        let y: char = true
+        x
+    }))
+}
+
+=== expect errors ===
+E0032 7:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [1: struct field u8] ===
+mode: checked_with_prelude
+=== source ===
+struct S {
+    g1: u8
+}
+fn main() {
+    let x = 1
+    let _ = S(g1: ({
+        let y: char = true
+        x
+    }))
+}
+
+=== expect errors ===
+E0032 7:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [2: struct field optional i64] ===
+mode: checked_with_prelude
+=== source ===
+struct S {
+    g1: i64?
+}
+fn main() {
+    let x = 1
+    let _ = S(g1: ({
+        let y: char = true
+        x
+    }))
+}
+
+=== expect errors ===
+E0032 7:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [3: struct field optional u8] ===
+mode: checked_with_prelude
+=== source ===
+struct S {
+    g1: u8?
+}
+fn main() {
+    let x = 1
+    let _ = S(g1: ({
+        let y: char = true
+        x
+    }))
+}
+
+=== expect errors ===
+E0032 7:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [4: struct field array of i64 direct] ===
+mode: checked_with_prelude
+=== source ===
+struct S {
+    g1: [i64]
+}
+fn main() {
+    let x = [1]
+    let _ = S(g1: ({
+        let y: char = true
+        x
+    }))
+}
+
+=== expect errors ===
+E0032 7:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [5: struct field array of i64 via index] ===
+mode: checked_with_prelude
+=== source ===
+struct S {
+    g1: [i64]
+}
+fn main() {
+    let x = [[1]]
+    let _ = S(g1: ({
+        let y: char = true
+        x[0]
+    }))
+}
+
+=== expect errors ===
+E0032 7:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [6: typed let i64] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = 1
+    let _: i64 = ({
+        let y: char = true
+        x
+    })
+}
+
+=== expect errors ===
+E0032 4:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [7: typed let u8] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = 1
+    let _: u8 = ({
+        let y: char = true
+        x
+    })
+}
+
+=== expect errors ===
+E0032 4:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [8: function argument] ===
+mode: checked_with_prelude
+=== source ===
+fn take(v: i64) {}
+fn main() {
+    let x = 1
+    take(({
+        let y: char = true
+        x
+    }))
+}
+
+=== expect errors ===
+E0032 5:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [9: return statement] ===
+mode: checked_with_prelude
+=== source ===
+fn f() -> i64 {
+    let x = 1
+    return ({
+        let y: char = true
+        x
+    })
+}
+fn main() {}
+
+=== expect errors ===
+E0032 4:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [10: assignment] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let mut q: i64 = 0
+    let x = 1
+    q = ({
+        let y: char = true
+        x
+    })
+}
+
+=== expect errors ===
+E0032 5:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [11: element write] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let mut qs: [i64] = [0]
+    let x = 1
+    qs[0] = ({
+        let y: char = true
+        x
+    })
+}
+
+=== expect errors ===
+E0032 5:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [12: array index] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let xs = [10]
+    let x = 0
+    let _ = xs[({
+        let y: char = true
+        x
+    })]
+}
+
+=== expect errors ===
+E0032 5:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [13: Some payload] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = 1
+    let _: i64? = Some(({
+        let y: char = true
+        x
+    }))
+}
+
+=== expect errors ===
+E0032 4:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [14: Result Ok payload] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = 1
+    let _: Result<i64, bool> = Result<i64, bool>.Ok(({
+        let y: char = true
+        x
+    }))
+}
+
+=== expect errors ===
+E0032 4:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [15: array fill length] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = 2
+    let _ = [0; ({
+        let y: char = true
+        x
+    })]
+}
+
+=== expect errors ===
+E0032 4:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [16: range bound] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = 2
+    for _i in 0..({
+        let y: char = true
+        x
+    }) {}
+}
+
+=== expect errors ===
+E0032 4:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [17: slice bound] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let xs = [1, 2, 3]
+    let x = 2
+    let _ = xs[0..({
+        let y: char = true
+        x
+    })]
+}
+
+=== expect errors ===
+E0032 5:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [18: open None local under optional i64] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = None
+    let _: i64? = ({
+        let y: char = true
+        x
+    })
+}
+
+=== expect errors ===
+E0032 4:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [19: open empty array local under array of i64] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = []
+    let _: [i64] = ({
+        let y: char = true
+        x
+    })
+}
+
+=== expect errors ===
+E0032 4:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [20: open Box under any MyI] ===
+mode: checked_with_prelude
+=== source ===
+interface MyI {
+    fn m(self) -> i64
+}
+struct Box<T> {
+    v: T
+}
+extend Box<i64>: MyI {
+    fn m(self) -> i64 { self.v }
+}
+struct No {}
+fn main() {
+    let x = Box(v: 1)
+    let _: any MyI = ({
+        let y: char = true
+        x
+    })
+}
+
+=== expect errors ===
+E0032 14:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [21: open Box under optional any MyI] ===
+mode: checked_with_prelude
+=== source ===
+interface MyI {
+    fn m(self) -> i64
+}
+struct Box<T> {
+    v: T
+}
+extend Box<i64>: MyI {
+    fn m(self) -> i64 { self.v }
+}
+struct No {}
+fn main() {
+    let x = Box(v: 1)
+    let _: (any MyI)? = ({
+        let y: char = true
+        x
+    })
+}
+
+=== expect errors ===
+E0032 14:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [22: 300 into u8 field] ===
+mode: checked_with_prelude
+=== source ===
+struct S {
+    g1: u8
+}
+fn main() {
+    let x = 300
+    let _ = S(g1: ({
+        let y: char = true
+        x
+    }))
+}
+
+=== expect errors ===
+E0040 5:13
+E0032 7:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [23: 300 into optional u8 field] ===
+mode: checked_with_prelude
+=== source ===
+struct S {
+    g1: u8?
+}
+fn main() {
+    let x = 300
+    let _ = S(g1: ({
+        let y: char = true
+        x
+    }))
+}
+
+=== expect errors ===
+E0040 5:13
+E0032 7:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [24: negative one into u8 field] ===
+mode: checked_with_prelude
+=== source ===
+struct S {
+    g1: u8
+}
+fn main() {
+    let x = -1
+    let _ = S(g1: ({
+        let y: char = true
+        x
+    }))
+}
+
+=== expect errors ===
+E0042 5:13
+E0032 7:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [25: open int unified to u8 conflicts with i64] ===
+mode: checked_with_prelude
+=== source ===
+struct S {
+    g1: u8
+}
+fn main() {
+    let x = 1
+    let _ = S(g1: ({
+        let y: char = true
+        x
+    }))
+    let _: i64 = x
+}
+
+=== expect errors ===
+E0032 7:23
+E0032 10:18
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [26: failed block returning string under i64, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let _: i64 = ({
+        let y: char = true
+        "bad"
+    })
+}
+
+=== expect errors ===
+E0032 2:18
+E0032 3:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [27: failed block returning non-conforming No under any MyI, unch] ===
+mode: checked_with_prelude
+=== source ===
+interface MyI {
+    fn m(self) -> i64
+}
+struct Box<T> {
+    v: T
+}
+extend Box<i64>: MyI {
+    fn m(self) -> i64 { self.v }
+}
+struct No {}
+fn main() {
+    let _: any MyI = ({
+        let y: char = true
+        No()
+    })
+}
+
+=== expect errors ===
+E0154 12:22
+E0032 13:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [28: if without else returning integer under optional unit, uncha] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let _: unit? = if 1 { 2 }
+}
+
+=== expect errors ===
+E0043 2:20
+E0032 2:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [29: if without else with failed block under optional unit, uncha] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let _: unit? = if true {
+        let y: char = true
+    }
+}
+
+=== expect errors ===
+E0032 3:23
+=== case poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type [30: function body return 300 as u8 with failed statement, unchan] ===
+mode: checked_with_prelude
+=== source ===
+fn f() -> u8 {
+    let x = 300
+    let y: char = true
+    x
+}
+fn main() {}
+
+=== expect errors ===
+E0040 2:13
+E0032 3:19
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [0: struct call with None and missing] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut x = G(a: None, b: missing)
+    x.a = Some(1)
+    let _ = x.a
+}
+
+=== expect errors ===
+E0033 64:31
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [1: struct call reversed with missing first] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut x = GR(b: missing, a: None)
+    x.a = Some(1)
+    let _ = x.a
+}
+
+=== expect errors ===
+E0033 64:23
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [2: struct call with empty array and missing] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut x = GA(a: [], b: missing, c: 1)
+    x.a = [1]
+    let _ = x.a
+}
+
+=== expect errors ===
+E0033 64:30
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [3: enum variant with None and missing] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut x = E.V(None, missing)
+    x = E.V(Some(1), 1.0)
+    let _ = x
+}
+
+=== expect errors ===
+E0033 64:27
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [4: generic function with None and missing] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut x = make(None, missing)
+    x = Some(1)
+    let _ = x
+}
+
+=== expect errors ===
+E0033 64:28
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [5: generic method with None and missing] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut x = S().make(None, missing)
+    x = Some(1)
+    let _ = x
+}
+
+=== expect errors ===
+E0033 64:32
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [6: block around failed generic call] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut x = { G(a: None, b: missing) }
+    x.a = Some(1)
+    let _ = x.a
+}
+
+=== expect errors ===
+E0033 64:33
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [7: parens around failed generic call] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut x = (G(a: None, b: missing))
+    x.a = Some(1)
+    let _ = x.a
+}
+
+=== expect errors ===
+E0033 64:32
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [8: dbg around failed generic call] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut x = dbg(G(a: None, b: missing))
+    x.a = Some(1)
+    let _ = x.a
+}
+
+=== expect errors ===
+E0033 64:35
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [9: array fill around failed generic call] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut x = [G(a: None, b: missing); 2]
+    x[0].a = Some(1)
+    let _ = x
+}
+
+=== expect errors ===
+E0033 64:32
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [10: argument mismatch on sibling] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut x = G(a: None, b: "wrong")
+    x.a = Some(1)
+    let _ = x.a
+}
+
+=== expect errors ===
+E0032 64:31
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [11: waiting call mk then missing] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut x = G(a: mk(), b: missing)
+    x.a = Some(1)
+    let _ = x.a
+}
+
+=== expect errors ===
+E0033 64:31
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [12: missing then waiting call mk] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut x = GR(b: missing, a: mk())
+    x.a = Some(1)
+    let _ = x.a
+}
+
+=== expect errors ===
+E0033 64:23
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [13: missing then late method call] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut x = GR(b: missing, a: Bm().opt(true))
+    x.a = Some(1)
+    let _ = x.a
+}
+
+=== expect errors ===
+E0033 64:23
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [14: missing then bare-param waiting method call] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let s = S()
+    let mut x = GR(b: missing, a: Bm().opt(s.f()))
+    x.a = Some(true)
+    let _ = x.a
+}
+
+=== expect errors ===
+E0033 65:23
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [15: bare-param waiting method call then missing] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let s = S()
+    let mut x = G(a: Bm().opt(s.f()), b: missing)
+    x.a = Some(true)
+    let _ = x.a
+}
+
+=== expect errors ===
+E0033 65:42
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [16: open local in named let generic call] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let u = None
+    let mut x = G(a: u, b: missing)
+    x.a = Some(1)
+    let _ = x.a
+}
+
+=== expect errors ===
+E0033 65:28
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [17: open local in Member generic call] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let u = None
+    let _xs = [G(a: u, b: missing)]
+}
+
+=== expect errors ===
+E0033 65:27
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [18: mut-bound open local in failed generic call] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut n = None
+    let mut r = take_mut(None, mut n, missing)
+    r = Some(1)
+    let _ = r
+}
+
+=== expect errors ===
+E0033 65:39
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [19: failed block inside parameter arg] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut x = G(a: ({
+        let y: char = true
+        None
+    }), b: 1.0)
+    x.a = Some(1)
+    let _ = x.a
+}
+
+=== expect errors ===
+E0032 65:23
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [20: open local with failed sibling array join] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let u = None
+    let mut x = H(a: u, b: [1, "s"])
+    x.a = Some(1)
+    let _ = x.a
+}
+
+=== expect errors ===
+E0032 65:17
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [21: waiting call with failed sibling branch join] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut x = H(a: mk(), b: if 1.0 { None } else { None })
+    x.a = Some(1)
+    let _ = x.a
+}
+
+=== expect errors ===
+E0032 64:34
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [22: dbg with failed block in open let] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let u = None
+    let _x = dbg({
+        let bad: char = true
+        u
+    })
+}
+
+=== expect errors ===
+E0032 4:25
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [23: dbg with labeled open local in open let] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let u = None
+    let _x = dbg(x: u)
+}
+
+=== expect errors ===
+E0055 3:18
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [24: dbg with failed block in Member] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let u = None
+    let _x = [dbg({
+        let bad: char = true
+        u
+    })]
+}
+
+=== expect errors ===
+E0032 4:25
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [25: dbg with labeled open local in Member] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let u = None
+    let _x = [dbg(x: u)]
+}
+
+=== expect errors ===
+E0055 3:19
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [26: array fill with open local and bad len in open let] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let u = None
+    let _x = [u; "bad"]
+}
+
+=== expect errors ===
+E0032 3:18
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [27: array fill with open local and bad len in Member] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let u = None
+    let _x = [[u; "bad"]]
+}
+
+=== expect errors ===
+E0032 3:19
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [28: array fill with failed block and bad len in open let] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let u = None
+    let _x = [{
+        let bad: char = true
+        u
+    }; "bad"]
+}
+
+=== expect errors ===
+E0032 4:25
+E0032 6:8
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [29: open let mut_final alongside failed sibling] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut n: i64 = 1
+    let mut x = mut_i64_opt(None, mut n, missing)
+}
+
+=== expect errors ===
+E0170 65:39
+E0033 65:42
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [30: open let mut_overlaps alongside failed sibling] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut n = 1
+    let mut x = mut_pair(None, mut n, mut n, missing)
+}
+
+=== expect errors ===
+E0171 65:43
+E0033 65:46
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [31: open let bounded generic alias use_checks alongside failed s] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut x = NeedAlias(a: None, b: NeedBad(n: 1), c: missing)
+}
+
+=== expect errors ===
+E0154 64:17
+E0033 64:57
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [32: open int 300 in failed open let keeps E0040, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let u = 300
+    let mut x = G(a: u, b: missing)
+    let _y: u8 = u
+}
+
+=== expect errors ===
+E0040 64:13
+E0033 65:28
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [33: open int -1 in failed open let keeps E0042, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let u = -1
+    let mut x = G(a: u, b: missing)
+    let _y: u8 = u
+}
+
+=== expect errors ===
+E0042 64:13
+E0033 65:28
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [34: open local conflict in failed open let keeps E0032, unchange] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let u = None
+    let mut x = G(a: u, b: missing)
+    let _: i64? = u
+    let _: string? = u
+}
+
+=== expect errors ===
+E0033 65:28
+E0032 67:22
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [35: Member mut_final alongside failed sibling, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut n: i64 = 1
+    let _xs = [mut_i64_opt(None, mut n, missing)]
+}
+
+=== expect errors ===
+E0170 65:38
+E0033 65:41
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [36: Member mut_overlaps alongside failed sibling, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut n = 1
+    let _xs = [mut_pair(None, mut n, mut n, missing)]
+}
+
+=== expect errors ===
+E0171 65:42
+E0033 65:45
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [37: Member bounded generic alias use_checks alongside failed sib] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let _xs = [NeedAlias(a: None, b: NeedBad(n: 1), c: missing)]
+}
+
+=== expect errors ===
+E0154 64:16
+E0033 64:56
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [38: parameter named only under assoc type in failed open let kee] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let mut x = assoc_fn(None, missing)
+}
+
+=== expect errors ===
+E0050 64:17
+E0033 64:32
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [39: wildcard let with failed generic call keeps E0050, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    let _ = G(a: None, b: missing)
+}
+
+=== expect errors ===
+E0050 64:13
+E0033 64:27
+=== case failed_generic_call_in_outer_waits_should_not_cascade_e0050 [40: statement with failed generic call keeps E0050, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+struct G<T> {
+    a: T?
+    b: f64
+}
+struct GR<T> {
+    b: f64
+    a: T?
+}
+struct GA<T> {
+    a: [T]
+    b: f64
+    c: i64
+}
+enum E<T> {
+    V(T?, f64)
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {
+    fn make<T>(self, a: T?, b: f64) -> T? { a }
+}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+fn make<T>(a: T?, b: f64) -> T? { a }
+fn mk<T>() -> T? { None }
+fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }
+fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }
+fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    type Item = i64
+}
+fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }
+interface Need {
+    fn need(self) -> i64
+}
+struct NeedBad {
+    n: i64
+}
+struct NeedPair<T, U: Need> {
+    a: T?
+    b: U
+    c: f64
+}
+type NeedAlias<T> = NeedPair<T, NeedBad>
+fn main() {
+    G(a: None, b: missing)
+}
+
+=== expect errors ===
+E0050 64:5
+E0033 64:19
+=== case failed_non_result_param_in_outer_waits_should_not_cascade_e0050 [0: mut non-place local in open let] ===
+mode: checked_with_prelude
+=== source ===
+fn f<U>(mut b: U) -> i64 { 1 }
+fn main() {
+    let y = 1
+    let x = f(mut y)
+    let _ = x
+}
+
+=== expect errors ===
+E0169 4:19
+=== case failed_non_result_param_in_outer_waits_should_not_cascade_e0050 [1: mut missing binding in open let] ===
+mode: checked_with_prelude
+=== source ===
+fn f<U>(mut b: U) -> i64 { 1 }
+fn main() {
+    let x = f(mut missing)
+    let _ = x
+}
+
+=== expect errors ===
+E0033 3:19
+=== case failed_non_result_param_in_outer_waits_should_not_cascade_e0050 [2: mut missing field in open let] ===
+mode: checked_with_prelude
+=== source ===
+struct S {
+    a: i64
+}
+fn f<U>(mut b: U) -> i64 { 1 }
+fn main() {
+    let mut s = S(a: 1)
+    let x = f(mut s.nope)
+    let _ = x
+}
+
+=== expect errors ===
+E0063 7:21
+=== case failed_non_result_param_in_outer_waits_should_not_cascade_e0050 [3: mut literal after first param in open let] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T, U>(a: T, mut b: U) -> T { a }
+fn main() {
+    let x = f(1, mut 1)
+    let _ = x
+}
+
+=== expect errors ===
+E0169 3:22
+=== case failed_non_result_param_in_outer_waits_should_not_cascade_e0050 [4: mut non-place local in Member context] ===
+mode: checked_with_prelude
+=== source ===
+fn f<U>(mut b: U) -> i64 { 1 }
+fn main() {
+    let y = 1
+    let _xs = [f(mut y)]
+}
+
+=== expect errors ===
+E0169 4:22
+=== case failed_non_result_param_in_outer_waits_should_not_cascade_e0050 [5: broken parameter type in Member context] ===
+mode: checked_with_prelude
+=== source ===
+fn bad<U>(_x: NoSuch, _y: U?) -> i64 { 1 }
+fn main() {
+    let _xs = [bad(1, None)]
+}
+
+=== expect errors ===
+E0030 1:15
+=== case failed_generic_method_on_open_owner_should_poison_only_when_unfixed [0: unwritten own param in return discards result and poisons ow] ===
+mode: checked_with_prelude
+=== source ===
+struct Pair<T, U> {
+    a: T?
+    b: U?
+}
+interface Need {
+    fn need(self) -> i64
+}
+struct NoConform {
+    n: i64
+}
+struct Box<T> {
+    v: T?
+    fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip_bound<U: Need>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip_mut<U>(self, mut x: U, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: Some(x)) }
+    fn keep(self, _y: f64) -> Box<T> { self }
+    fn tag<U>(self, _x: U?, _y: f64) -> Box<T> { self }
+}
+fn main() {
+    let b = Box(v: None)
+    let mut r = b.zip(None, missing)
+    r.a = Some(1)
+    r.b = Some(true)
+    let _ = r
+}
+
+=== expect errors ===
+E0033 21:29
+=== case failed_generic_method_on_open_owner_should_poison_only_when_unfixed [1: inferred unwritten own param in return discards result and p] ===
+mode: checked_with_prelude
+=== source ===
+struct Pair<T, U> {
+    a: T?
+    b: U?
+}
+interface Need {
+    fn need(self) -> i64
+}
+struct NoConform {
+    n: i64
+}
+struct Box<T> {
+    v: T?
+    fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip_bound<U: Need>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip_mut<U>(self, mut x: U, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: Some(x)) }
+    fn keep(self, _y: f64) -> Box<T> { self }
+    fn tag<U>(self, _x: U?, _y: f64) -> Box<T> { self }
+}
+fn main() {
+    let b = Box(v: None)
+    let mut r = b.zip(Some(true), missing)
+    r.a = Some(1)
+    let _ = r
+}
+
+=== expect errors ===
+E0033 21:35
+=== case failed_generic_method_on_open_owner_should_poison_only_when_unfixed [2: unwritten own param in Member context discards result and po] ===
+mode: checked_with_prelude
+=== source ===
+struct Pair<T, U> {
+    a: T?
+    b: U?
+}
+interface Need {
+    fn need(self) -> i64
+}
+struct NoConform {
+    n: i64
+}
+struct Box<T> {
+    v: T?
+    fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip_bound<U: Need>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip_mut<U>(self, mut x: U, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: Some(x)) }
+    fn keep(self, _y: f64) -> Box<T> { self }
+    fn tag<U>(self, _x: U?, _y: f64) -> Box<T> { self }
+}
+fn main() {
+    let b = Box(v: None)
+    let mut rs = [b.zip(None, missing)]
+    rs.push(Pair(a: Some(1), b: Some(true)))
+}
+
+=== expect errors ===
+E0033 21:31
+=== case failed_generic_method_on_open_owner_should_poison_only_when_unfixed [3: bound-rejected written own param in return discards result a] ===
+mode: checked_with_prelude
+=== source ===
+struct Pair<T, U> {
+    a: T?
+    b: U?
+}
+interface Need {
+    fn need(self) -> i64
+}
+struct NoConform {
+    n: i64
+}
+struct Box<T> {
+    v: T?
+    fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip_bound<U: Need>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip_mut<U>(self, mut x: U, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: Some(x)) }
+    fn keep(self, _y: f64) -> Box<T> { self }
+    fn tag<U>(self, _x: U?, _y: f64) -> Box<T> { self }
+}
+fn main() {
+    let b = Box(v: None)
+    let mut r = b.zip_bound<NoConform>(None, missing)
+    let _ = r
+}
+
+=== expect errors ===
+E0154 21:29
+E0033 21:46
+=== case failed_generic_method_on_open_owner_should_poison_only_when_unfixed [4: failed mut arg with unfixed own param in return poisons owne] ===
+mode: checked_with_prelude
+=== source ===
+struct Pair<T, U> {
+    a: T?
+    b: U?
+}
+interface Need {
+    fn need(self) -> i64
+}
+struct NoConform {
+    n: i64
+}
+struct Box<T> {
+    v: T?
+    fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip_bound<U: Need>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip_mut<U>(self, mut x: U, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: Some(x)) }
+    fn keep(self, _y: f64) -> Box<T> { self }
+    fn tag<U>(self, _x: U?, _y: f64) -> Box<T> { self }
+}
+fn main() {
+    let b = Box(v: None)
+    let mut r = b.zip_mut(mut 1, 1.0)
+    r.a = Some(1)
+    let _ = r
+}
+
+=== expect errors ===
+E0169 21:31
+=== case failed_generic_method_on_open_owner_should_poison_only_when_unfixed [5: method without own params keeps typed result and owner, unch] ===
+mode: checked_with_prelude
+=== source ===
+struct Pair<T, U> {
+    a: T?
+    b: U?
+}
+interface Need {
+    fn need(self) -> i64
+}
+struct NoConform {
+    n: i64
+}
+struct Box<T> {
+    v: T?
+    fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip_bound<U: Need>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip_mut<U>(self, mut x: U, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: Some(x)) }
+    fn keep(self, _y: f64) -> Box<T> { self }
+    fn tag<U>(self, _x: U?, _y: f64) -> Box<T> { self }
+}
+fn main() {
+    let b = Box(v: None)
+    let mut r = b.keep(missing)
+    r.v = Some(1)
+    let _: string? = b.v
+}
+
+=== expect errors ===
+E0033 21:24
+E0032 23:22
+=== case failed_generic_method_on_open_owner_should_poison_only_when_unfixed [6: written own param keeps typed result and owner, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+struct Pair<T, U> {
+    a: T?
+    b: U?
+}
+interface Need {
+    fn need(self) -> i64
+}
+struct NoConform {
+    n: i64
+}
+struct Box<T> {
+    v: T?
+    fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip_bound<U: Need>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip_mut<U>(self, mut x: U, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: Some(x)) }
+    fn keep(self, _y: f64) -> Box<T> { self }
+    fn tag<U>(self, _x: U?, _y: f64) -> Box<T> { self }
+}
+fn main() {
+    let b = Box(v: None)
+    let mut r = b.zip<bool>(None, missing)
+    r.a = Some(1)
+    let _: string? = b.v
+}
+
+=== expect errors ===
+E0033 21:35
+E0032 23:22
+=== case failed_generic_method_on_open_owner_should_poison_only_when_unfixed [7: unwritten own param absent from return keeps owner and repor] ===
+mode: checked_with_prelude
+=== source ===
+struct Pair<T, U> {
+    a: T?
+    b: U?
+}
+interface Need {
+    fn need(self) -> i64
+}
+struct NoConform {
+    n: i64
+}
+struct Box<T> {
+    v: T?
+    fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip_bound<U: Need>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip_mut<U>(self, mut x: U, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: Some(x)) }
+    fn keep(self, _y: f64) -> Box<T> { self }
+    fn tag<U>(self, _x: U?, _y: f64) -> Box<T> { self }
+}
+fn main() {
+    let b = Box(v: None)
+    let mut r = b.tag(None, missing)
+    r.v = Some(1)
+    let _: string? = b.v
+}
+
+=== expect errors ===
+E0050 21:19
+E0033 21:29
+E0032 23:22
+=== case wildcard_let_should_report_e0050_on_failed_calls [0: late generic argument inside wildcard let] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn main() {
+    let _ = id(first(xs: []))
+}
+
+=== expect errors ===
+E0050 4:16
+E0055 4:22
+=== case wildcard_let_should_report_e0050_on_failed_calls [1: late generic method argument inside wildcard let] ===
+mode: checked_with_prelude
+=== source ===
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, _xs: [U]) -> [U] { [] }
+}
+fn take<T>(xs: [T]) -> [T] { xs }
+fn main() {
+    let b = Box(v: 1)
+    let _ = take(b.map_all(u: []))
+}
+
+=== expect errors ===
+E0050 8:20
+E0055 8:28
+=== case wildcard_let_should_report_e0050_on_failed_calls [2: failed method on open owner in wildcard let] ===
+mode: checked_with_prelude
+=== source ===
+struct Pair<T, U> {
+    a: T?
+    b: U?
+}
+struct Box<T> {
+    v: T?
+    fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip2<U, V>(self, x: U?, _y: V) -> Pair<T, U> { Pair(a: self.v, b: x) }
+}
+fn main() {
+    let b = Box(v: None)
+    let _ = b.zip(None, "bad")
+}
+
+=== expect errors ===
+E0050 11:13
+E0050 12:15
+E0032 12:25
+=== case wildcard_let_should_report_e0050_on_failed_calls [3: failed generic arg on method on open owner in wildcard let] ===
+mode: checked_with_prelude
+=== source ===
+struct Pair<T, U> {
+    a: T?
+    b: U?
+}
+struct Box<T> {
+    v: T?
+    fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip2<U, V>(self, x: U?, _y: V) -> Pair<T, U> { Pair(a: self.v, b: x) }
+}
+fn main() {
+    let b = Box(v: None)
+    let _ = b.zip2(None, missing)
+}
+
+=== expect errors ===
+E0050 11:13
+E0033 12:26
+=== case wildcard_let_should_report_e0050_on_failed_calls [4: bare waiting method inside failed block in wildcard let] ===
+mode: checked_with_prelude
+=== source ===
+struct Box<T> {
+    v: T?
+    fn make<U>(self) -> U? { None }
+}
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let b = Box(v: Some(1))
+    let _ = id({ let _n = nope; b.make() })
+}
+
+=== expect errors ===
+E0050 8:13
+E0033 8:27
+=== case wildcard_let_should_report_e0050_on_failed_calls [5: labeled dbg on open owner in wildcard let] ===
+mode: checked_with_prelude
+=== source ===
+struct Box<T> {
+    v: T?
+}
+fn main() {
+    let b = Box(v: None)
+    let _ = dbg(x: b)
+}
+
+=== expect errors ===
+E0050 5:13
+E0055 6:17
+=== case wildcard_let_should_report_e0050_on_failed_calls [6: bare waiting method with context-picked argument in wildcard] ===
+mode: checked_with_prelude
+=== source ===
+interface PickBool {
+    fn f(self) -> bool
+}
+interface PickInt {
+    fn f(self) -> i64
+}
+struct S {}
+extend S: PickBool {
+    fn f(self) -> bool { true }
+}
+extend S: PickInt {
+    fn f(self) -> i64 { 1 }
+}
+struct Bm {
+    fn opt<T>(self, c: bool) -> T? { None }
+}
+struct H<T, U> {
+    a: T?
+    b: U
+}
+fn main() {
+    let s = S()
+    let _ = H(a: Bm().opt(s.f()), b: missing)
+}
+
+=== expect errors ===
+E0050 23:23
+E0033 23:38
+=== case outer_waiting_method_should_poison_owner_only_when_unfixed [0: unwritten own param in Member context poisons open owner] ===
+mode: checked_with_prelude
+=== source ===
+struct Pair<T, U> {
+    a: T?
+    b: U?
+}
+struct Box<T> {
+    v: T?
+    fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip2<U, V>(self, x: U?, _y: V) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn tag<U>(self, _x: U?, _y: f64) -> Box<T> { self }
+}
+fn main() {
+    let b = Box(v: None)
+    let _rs = [b.zip(None, "bad")]
+}
+
+=== expect errors ===
+E0032 13:28
+=== case outer_waiting_method_should_poison_owner_only_when_unfixed [1: failed generic arg on unwritten own param in Member context] ===
+mode: checked_with_prelude
+=== source ===
+struct Pair<T, U> {
+    a: T?
+    b: U?
+}
+struct Box<T> {
+    v: T?
+    fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip2<U, V>(self, x: U?, _y: V) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn tag<U>(self, _x: U?, _y: f64) -> Box<T> { self }
+}
+fn main() {
+    let b = Box(v: None)
+    let _rs = [b.zip2(None, missing)]
+}
+
+=== expect errors ===
+E0033 13:29
+=== case outer_waiting_method_should_poison_owner_only_when_unfixed [2: written own type arg keeps open owner unpoisoned] ===
+mode: checked_with_prelude
+=== source ===
+struct Pair<T, U> {
+    a: T?
+    b: U?
+}
+struct Box<T> {
+    v: T?
+    fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip2<U, V>(self, x: U?, _y: V) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn tag<U>(self, _x: U?, _y: f64) -> Box<T> { self }
+}
+fn main() {
+    let b = Box(v: None)
+    let r = b.zip<bool>(None, missing)
+    let _ = r
+}
+
+=== expect errors ===
+E0050 12:13
+E0033 13:31
+=== case outer_waiting_method_should_poison_owner_only_when_unfixed [3: unwritten own param absent from return keeps open owner unpo] ===
+mode: checked_with_prelude
+=== source ===
+struct Pair<T, U> {
+    a: T?
+    b: U?
+}
+struct Box<T> {
+    v: T?
+    fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn zip2<U, V>(self, x: U?, _y: V) -> Pair<T, U> { Pair(a: self.v, b: x) }
+    fn tag<U>(self, _x: U?, _y: f64) -> Box<T> { self }
+}
+fn main() {
+    let b = Box(v: None)
+    let r = b.tag(None, missing)
+    let _ = r
+}
+
+=== expect errors ===
+E0050 12:13
+E0050 13:15
+E0033 13:25
+=== case unsettled_literal_origin_controls_should_keep_existing_behavior [0: None earlier than empty array in join, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let b = None
+    let a = []
+    let _ = [b, a[0]]
+}
+
+=== expect errors ===
+E0050 2:13
+=== case unsettled_literal_origin_controls_should_keep_existing_behavior [1: open use inside if let, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = []
+    if let x = a[0] {
+        print(x.len())
+    }
+}
+
+=== expect errors ===
+E0050 4:15
+=== case unsettled_literal_origin_controls_should_keep_existing_behavior [2: generic call returning open optional, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+fn make<U>() -> U? {
+    None
+}
+fn main() {
+    if let x = make() {
+        print(1)
+    }
+}
+
+=== expect errors ===
+E0050 5:16
+=== case unsettled_literal_origin_controls_should_keep_existing_behavior [3: nested Some(None), unchanged] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let v = Some(None)
+    if let x = v {
+        if let y = x {
+            print(1)
+        }
+    }
+}
+
+=== expect errors ===
+E0050 2:13
+=== case unsettled_literal_origin_controls_should_keep_existing_behavior [4: alias Opt.None, unchanged] ===
+mode: checked_with_prelude
+=== source ===
+type Opt<T> = T?
+fn main() {
+    let x = Opt.None
+}
+
+=== expect errors ===
+E0050 3:13

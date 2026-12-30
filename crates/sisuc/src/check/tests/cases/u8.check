@@ -1,0 +1,352 @@
+=== case u8_literal_from_each_source_should_type_as_u8 [0] ===
+=== source ===
+fn main() { let x: u8 = 200 }
+=== expect tir ===
+"200u8"
+=== case u8_literal_from_each_source_should_type_as_u8 [1] ===
+=== source ===
+fn f(b: u8) -> u8 { b }
+fn main() { print(f(7)) }
+=== expect tir ===
+"(call f 7u8)"
+=== case u8_literal_from_each_source_should_type_as_u8 [2] ===
+=== source ===
+fn g() -> u8 { 3 }
+fn main() {}
+=== expect tir ===
+"3u8"
+=== case u8_literal_from_each_source_should_type_as_u8 [3] ===
+=== source ===
+struct P {
+    b: u8
+}
+fn main() { let p = P(b: 1) }
+=== expect tir ===
+"(struct P 1u8)"
+=== case u8_literal_from_each_source_should_type_as_u8 [4] ===
+=== source ===
+fn main() {
+    let mut y: u8 = 0
+    y = 5
+}
+=== expect tir ===
+"(= y#0 5u8)"
+=== case expected_flows_into_arithmetic ===
+=== source ===
+fn main() { let x: u8 = 1 + 2 }
+=== expect tir ===
+"(+ 1u8 2u8)"
+=== case literal_typed_by_sibling ===
+=== source ===
+fn f(b: u8, m: u8?, c: bool) {
+    print(b + 1)
+    print(1 + b)
+    print(b != 0)
+    print(0 < b < 10)
+    print(m == 5)
+    print(1 + 2 + b)
+    print(if c { 1 } else { b })
+}
+fn main() {}
+=== expect tir ===
+"(+ b#0 1u8)"
+"(+ 1u8 b#0)"
+"(!= b#0 0u8)"
+"(< 0u8 b#0 < 10u8)"
+"(== m#1 (wrap 5u8))"
+"(+ (+ 1u8 2u8) b#0)"
+"(block 1u8)"
+=== case optional_literal ===
+=== source ===
+fn main() { let m: u8? = 1 }
+=== expect tir ===
+"(wrap 1u8)"
+=== case branch_order ===
+=== source ===
+fn f(c: bool, m: u8?) {
+    let a = if c { 1 } else { None }
+    let b = if c { None } else { 1 }
+    print(5 == m)
+}
+fn main() {}
+=== expect tir ===
+"(let a#2 (if c#0 (block (wrap 1)) (block None)))"
+"(let b#3 (if c#0 (block None) (block (wrap 1))))"
+"(== (wrap 5u8) m#1)"
+=== case u8_compound_assign_should_type_its_literal [0] ===
+=== source ===
+fn main() {
+    let mut c: u8 = 0
+    c += 250
+}
+=== expect tir ===
+"(= c#0 (+ c#0 250u8))"
+=== case u8_compound_assign_should_type_its_literal [1] ===
+=== source ===
+struct P {
+    b: u8
+}
+fn main() {
+    let mut p = P(b: 0)
+    p.b += 250
+}
+=== expect tir ===
+"(= (. p#0 b) (+ (. p#0 b) 250u8))"
+=== case conversions ===
+=== source ===
+fn f(b: u8, n: i64) -> i64 { i64(b) + i64(u8(n) ?? 0) }
+fn main() {}
+=== expect tir ===
+"(i64 b#0)"
+"(i64 (if-some #2 (u8? n#1) (block #2) (block 0u8)))"
+=== case literal_argument_should_give_plain_type ===
+=== source ===
+fn main() {
+    let b = u8(65)
+    let c: u8 = b
+    print(c)
+}
+=== expect clean ===
+=== case literal_does_not_fit [0] ===
+=== source ===
+fn main() { let x: u8 = 300 }
+=== expect codes ===
+E0040 1:25
+=== case literal_does_not_fit [1] ===
+=== source ===
+fn f(b: u8) { print(b + 300) }
+fn main() {}
+=== expect codes ===
+E0040 1:25
+=== case hex_literal_follows_the_u8_rules [0] ===
+=== source ===
+fn main() { let b: u8 = 0xFF }
+=== expect tir ===
+"255u8"
+=== case hex_literal_follows_the_u8_rules [1] ===
+=== source ===
+fn main() { let b: u8 = 0x100 }
+=== expect codes ===
+E0040 1:25
+=== case u8_cannot_be_negative [0] ===
+=== source ===
+fn main() { let x: u8 = -1 }
+=== expect codes ===
+E0042 1:25
+=== case u8_cannot_be_negative [1] ===
+=== source ===
+fn main() { let x: u8 = -300 }
+=== expect codes ===
+E0042 1:25
+=== case u8_cannot_be_negative [2] ===
+=== source ===
+fn main() { let x: u8 = -9223372036854775808 }
+=== expect codes ===
+E0042 1:25
+=== case u8_cannot_be_negative [3] ===
+=== source ===
+fn main() { let x: u8 = (-9223372036854775808) }
+=== expect codes ===
+E0042 1:25
+=== case u8_cannot_be_negative [4] ===
+=== source ===
+fn f(b: u8) { print(-b) }
+fn main() {}
+=== expect codes ===
+E0042 1:21
+=== case integer_operands_of_two_types_should_report_at_the_operator ===
+=== source ===
+fn f(b: u8, x: i64) {
+    print(b + x)
+    print(x + b)
+    print(b == x)
+    print(b < x)
+}
+fn main() {}
+=== expect codes ===
+E0032 2:13
+E0032 3:13
+E0032 4:13
+E0032 5:13
+=== case conversion_argument_type ===
+=== source ===
+fn main() { print(u8(true)) }
+=== expect codes ===
+E0032 1:22
+=== case conversion_arity ===
+=== source ===
+fn main() { print(u8(1, 2)) }
+=== expect codes ===
+E0053 1:19
+=== case built_in_names_should_reject_redeclaration [0] ===
+=== source ===
+fn u8() {}
+fn main() {}
+=== expect codes ===
+E0026 1:4
+=== case built_in_names_should_reject_redeclaration [1] ===
+=== source ===
+fn i64() {}
+fn main() {}
+=== expect codes ===
+E0026 1:4
+=== case built_in_names_should_reject_redeclaration [2] ===
+=== source ===
+fn bool() {}
+fn main() {}
+=== expect codes ===
+E0026 1:4
+=== case built_in_names_should_reject_redeclaration [3] ===
+=== source ===
+struct u8 {}
+fn main() {}
+=== expect codes ===
+E0026 1:8
+=== case print_takes_u8 ===
+=== source ===
+fn f(b: u8) { print(b) }
+fn main() {}
+=== expect clean ===
+=== case an_operand_that_holds_a_literal_should_take_the_type_of_the_other_operand [0: let _a = { 1 } + x] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let _a = { 1 } + x
+}
+=== expect clean ===
+=== case an_operand_that_holds_a_literal_should_take_the_type_of_the_other_operand [1: let _a = x + { 1 }] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let _a = x + { 1 }
+}
+=== expect clean ===
+=== case an_operand_that_holds_a_literal_should_take_the_type_of_the_other_operand [2: let _a = id(1) + x] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let _a = id(1) + x
+}
+=== expect clean ===
+=== case an_operand_that_holds_a_literal_should_take_the_type_of_the_other_operand [3: let _a = x + id(1)] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let _a = x + id(1)
+}
+=== expect clean ===
+=== case an_operand_that_holds_a_literal_should_take_the_type_of_the_other_operand [4: let _a = (if c { 1 } else { 2 }) + x] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let _a = (if c { 1 } else { 2 }) + x
+}
+=== expect clean ===
+=== case an_operand_that_holds_a_literal_should_take_the_type_of_the_other_operand [5: let _a = x + (if c { 1 } else { 2 })] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let _a = x + (if c { 1 } else { 2 })
+}
+=== expect clean ===
+=== case an_operand_that_holds_a_literal_should_take_the_type_of_the_other_operand [6: let _a = { 1 } < x] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let _a = { 1 } < x
+}
+=== expect clean ===
+=== case an_operand_that_holds_a_literal_should_take_the_type_of_the_other_operand [7: let _a = x < { 1 }] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let _a = x < { 1 }
+}
+=== expect clean ===
+=== case an_operand_that_holds_a_literal_should_take_the_type_of_the_other_operand [8: let _a = { 1 } == x] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let _a = { 1 } == x
+}
+=== expect clean ===
+=== case an_operand_that_holds_a_literal_should_take_the_type_of_the_other_operand [9: let _a = x == { 1 }] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let _a = x == { 1 }
+}
+=== expect clean ===
+=== case an_operand_that_holds_a_literal_should_take_the_type_of_the_other_operand [10: let _a = id(1) == x] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let _a = id(1) == x
+}
+=== expect clean ===
+=== case an_operand_that_holds_a_literal_should_take_the_type_of_the_other_operand [11: let _a = dbg({ 1 }) == x] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let _a = dbg({ 1 }) == x
+}
+=== expect clean ===
+=== case an_operand_that_holds_a_literal_should_take_the_type_of_the_other_operand [12: let _a = ({ ({ 1 }) }) + x] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let _a = ({ ({ 1 }) }) + x
+}
+=== expect clean ===
+=== case an_operand_that_holds_a_literal_should_take_the_type_of_the_other_operand [13: let _a = (match c { true => 1 false => 2 }) + x] ===
+prelude: std
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = true
+    let x: u8 = 3
+    let _a = (match c {
+        true => 1
+        false => 2
+    }) + x
+}
+=== expect clean ===

@@ -1,0 +1,68 @@
+=== case no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts [41: Some wrapping no-else if loop blames inner valueless if] ===
+prelude: std
+=== source ===
+fn g() {}
+fn id<T>(x: T) -> T { x }
+enum E { A(i64); B }
+fn f(a: bool, c: bool, d: bool) { let _u = Some(if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } }) }
+fn main() {}
+=== expect codes ===
+E0043 4:83
+=== case no_else_if_wrapping_loop_should_keep_valid_controls [0: unit-branch if in no-else if loop, unchanged] ===
+=== source ===
+fn g() {}
+fn f(a: bool, c: bool, d: bool) {
+    let _u = if a { loop { if c { break if c { if d { g() } } else { g() } } else { break g() } } }
+}
+fn main() {
+    f(true, true, true)
+}
+=== expect clean ===
+=== case no_else_if_wrapping_loop_should_keep_valid_controls [1: dropped statement no-else if loop, unchanged] ===
+=== source ===
+fn g() {}
+fn f(a: bool, c: bool, d: bool) {
+    if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } }
+}
+fn main() {
+    f(true, true, true)
+}
+=== expect clean ===
+=== case no_else_if_wrapping_loop_should_keep_valid_controls [2: array in if-else holding unlifted-only loop, unchanged] ===
+=== source ===
+fn g() {}
+fn f(a: bool, b: bool, c: bool, d: bool) {
+    let _u = if b { [if a { loop { if c { break if d { g() } } else { break g() } } }] } else { [g()] }
+}
+fn main() {
+    f(true, true, true, true)
+}
+=== expect clean ===
+=== case no_else_if_wrapping_loop_should_keep_lifted_controls [0: direct lifted loop with unit-branch if, unchanged] ===
+=== source ===
+fn g() {}
+fn f(b: bool, d: bool) { let _u: unit? = loop { if b { break if d { g() } } else { break g() } } }
+fn main() {}
+=== expect codes ===
+E0043 2:62
+=== case no_else_if_wrapping_loop_should_keep_lifted_controls [1: member-mode lifted loop with unit-branch if, unchanged] ===
+=== source ===
+fn g() {}
+fn f(a: bool, b: bool, d: bool) { let _u = if a { loop { if b { break if d { g() } } else { break g() } } } else { None } }
+fn main() {}
+=== expect codes ===
+E0043 2:71
+=== case no_else_if_wrapping_loop_should_keep_lifted_controls [2: optional unit then block blames outer if, unchanged] ===
+=== source ===
+fn g() {}
+fn f(a: bool, c: bool, d: bool) { let _u = if a { loop { if c { break if d { g() } } else { break None } } } }
+fn main() {}
+=== expect codes ===
+E0043 2:44
+=== case no_else_if_wrapping_loop_should_keep_lifted_controls [3: lifted outer if-else blames outer if, unchanged] ===
+=== source ===
+fn g() {}
+fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if b { if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } } } else { None } }
+fn main() {}
+=== expect codes ===
+E0043 2:60

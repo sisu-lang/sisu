@@ -3476,13 +3476,7 @@ impl Checker<'_> {
         obligation: super::generic::BoundObligation,
         wait_on: Type,
     ) {
-        let id = super::infer::ObligationId(self.table_state.obligations.len());
-        self.table_state
-            .obligations
-            .push(super::generic::DeferredCheck::Bound(obligation));
-        let snapshot = self.table.snapshot();
-        self.table.obligation(wait_on, id);
-        self.keep_snapshot(snapshot);
+        self.queue_obligation(wait_on, super::generic::DeferredCheck::Bound(obligation));
     }
 
     pub(super) fn record_copy_obligation(
@@ -3490,25 +3484,14 @@ impl Checker<'_> {
         obligation: super::generic::CopyObligation,
         wait_on: Type,
     ) {
-        let id = super::infer::ObligationId(self.table_state.obligations.len());
-        self.table_state
-            .obligations
-            .push(super::generic::DeferredCheck::Copy(obligation));
-        let snapshot = self.table.snapshot();
-        self.table.obligation(wait_on, id);
-        self.keep_snapshot(snapshot);
+        self.queue_obligation(wait_on, super::generic::DeferredCheck::Copy(obligation));
     }
 
     pub(super) fn record_display_obligation(&mut self, on: Type, at: Span) {
-        let id = super::infer::ObligationId(self.table_state.obligations.len());
-        self.table_state
-            .obligations
-            .push(super::generic::DeferredCheck::Display(
-                super::generic::DisplayObligation { at, on },
-            ));
-        let snapshot = self.table.snapshot();
-        self.table.obligation(on, id);
-        self.keep_snapshot(snapshot);
+        self.queue_obligation(
+            on,
+            super::generic::DeferredCheck::Display(super::generic::DisplayObligation { at, on }),
+        );
     }
 
     /// Rejects a move-only type passed to a plain (non-`NoCopy`) type parameter.

@@ -8,7 +8,7 @@ use Code::{
     CannotInfer, ConformanceBody, ConformsTwice, Expected, FloatNeedsDigits, FunctionNotFound,
     InterfaceAsType, MayBeNone, MethodNotField, Mismatch, MutArgumentNotPlace, MutMarkerMissing,
     MutPlaceTwice, NeverReassigned, NoMember, SelfOutsideMethod, TypeArguments,
-    UnchangedLoopCondition, UnexpectedReturnValue, UnknownType, UnusedMember, UnusedVariable,
+    UnexpectedReturnValue, UnknownType, UnusedMember, UnusedVariable,
 };
 
 /// `Point` with the `mut self` method `move_by`, in eight lines.
@@ -36,28 +36,6 @@ fn codes_without(src: &str, extra: &str) -> Vec<Wanted> {
 fn all_codes(src: &str) -> Vec<Wanted> {
     let (_, ds) = checked(src);
     ds.iter().map(|d| (d.code(), at(src, d.span()))).collect()
-}
-
-/// GIVEN `Point` with `move_by`. WHEN `main` runs `let mut p = Point(x: 1, y: 2)`,
-/// `p.move_by(3, 4)` and prints `p`. THEN `sisu check` reports no W0002 and no W0014.
-#[test]
-fn mut_self_call_should_report_no_unused_warning() {
-    judge_unused();
-    let src = format!(
-        "{POINT}fn main() {{\n    let mut p = Point(x: 1, y: 2)\n    p.move_by(3, 4)\n    print(p)\n}}\n"
-    );
-    codes(&src, &[]);
-}
-
-/// GIVEN `struct P` with `fn show(mut self)`, `let p = P(x: 1)` and `let mut q = p`. WHEN `main`
-/// writes `q.x = 2`, calls `q.show()` and prints `p.x`. THEN `sisu check` reports W0014 at `q`
-/// only: the call writes the copy, so no W0016 says that the write is lost.
-#[test]
-fn mut_self_call_should_count_as_a_write_of_its_copy() {
-    judge_unused();
-    let src = "struct P { x: i64; fn show(mut self) { print(self.x); self.x = 0 } }\n\
-               fn main() { let p = P(x: 1); let mut q = p; q.x = 2; q.show(); print(p.x) }";
-    codes(src, &[(UnusedVariable, (2, 38))]);
 }
 
 /// GIVEN `Point` with `move_by`, `struct L { p: Point; ps: [Point] }`, `let ps = [...]`,
@@ -714,92 +692,6 @@ fn plain_method_with_a_mut_self_name_should_keep_its_receiver_rules() {
     }
 }
 
-/// GIVEN a method body with `mut self` in a struct, an enum, an `extend` of each, or a class.
-/// WHEN the program is checked. THEN `mut self` has no error where it has meaning, and each
-/// other form keeps its code.
-#[test]
-fn mut_self_should_parse_where_it_has_meaning() {
-    let assign = |decl: &str, holder: &str, value: &str, recv: &str| {
-        format!(
-            "{decl}\nextend {holder} {{\n    fn f({recv}) {{ self = {value} }}\n}}\nfn main() {{}}"
-        )
-    };
-    let rows: Vec<(&str, String, Vec<Wanted>)> = vec![
-        (
-            "a struct body",
-            "struct P {\n    x: i64\n    fn f(mut self) { self.x = 1 }\n}\nfn main() {}"
-                .to_string(),
-            vec![],
-        ),
-        (
-            "an enum body",
-            "enum E {\n    A\n    B\n    fn f(mut self) { self = E.B }\n}\nfn main() {}"
-                .to_string(),
-            vec![],
-        ),
-        (
-            "an `extend` of a struct",
-            assign("struct P { x: i64 }", "P", "P(x: 1)", "mut self"),
-            vec![],
-        ),
-        (
-            "an `extend` of an enum",
-            assign("enum E { A; B }", "E", "E.B", "mut self"),
-            vec![],
-        ),
-        (
-            "a type on `mut self` in a struct body",
-            "struct P {\n    x: i64\n    fn f(mut self: P) {}\n}\nfn main() {}".to_string(),
-            vec![(Expected, (3, 18))],
-        ),
-        (
-            "a type on `mut self` in an `extend` of a struct",
-            "struct P { x: i64 }\nextend P {\n    fn f(mut self: P) {}\n}\nfn main() {}"
-                .to_string(),
-            vec![(Expected, (3, 18))],
-        ),
-        (
-            "`self = e` in a plain struct body method",
-            "struct T {\n    n: i64\n    fn f(self) { self = T(n: 1) }\n}\nfn main() {}"
-                .to_string(),
-            vec![(AssignToSelf, (3, 18))],
-        ),
-        (
-            "`self = e` in a plain enum body method",
-            "enum E {\n    A\n    B\n    fn f(self) { self = E.B }\n}\nfn main() {}".to_string(),
-            vec![(AssignToSelf, (4, 18))],
-        ),
-        (
-            "`self = e` in a plain method of an `extend` of a struct",
-            assign("struct P { x: i64 }", "P", "P(x: 1)", "self"),
-            vec![(AssignToSelf, (3, 18))],
-        ),
-        (
-            "`self = e` in a plain method of an `extend` of an enum",
-            assign("enum E { A; B }", "E", "E.B", "self"),
-            vec![(AssignToSelf, (3, 18))],
-        ),
-        (
-            "`self[0] = 1` in a struct body",
-            "struct T {\n    n: i64\n    fn f(self) { self[0] = 1 }\n}\nfn main() {}".to_string(),
-            vec![(AssignToExpression, (3, 18))],
-        ),
-        (
-            "an `extend` of an alias of a struct",
-            "struct P { x: i64 }\ntype A = P\nextend A { fn m(mut self) { self.x += 1 } }\n\
-             fn main() { let mut p = P(x: 1); p.m(); print(p.x) }"
-                .to_string(),
-            vec![],
-        ),
-        (
-            "`self[0] = 1` in a free function",
-            "fn main() {\n    self[0] = 1\n}".to_string(),
-            vec![(AssignToExpression, (2, 5))],
-        ),
-    ];
-    error_rows(&rows);
-}
-
 /// GIVEN `struct A { n: i64; fn bump(mut self) }`, after a program that uses a bare `self`.
 /// WHEN the program is checked. THEN a bare `self` is a place in a struct or an enum method only,
 /// and each row has its codes.
@@ -1336,40 +1228,6 @@ fn any_should_allow_an_interface_with_a_mut_self_requirement() {
     }
 }
 
-/// GIVEN `interface K { fn add(mut self) }`, a conforming struct `S`, and `fn mk() -> any K`.
-/// WHEN a `mut self` requirement is called on a parameter, a `let`, a `for` binding, or a
-/// temporary. THEN `sisu check` reports E0001 on the bindings and E0021 on the temporary.
-#[test]
-fn any_mut_self_receiver_without_a_changeable_root_should_be_rejected() {
-    let s = "struct S: K { count: i64; fn add(mut self) { self.count += 1 } }\n";
-    let mk = "fn mk() -> any K { S(count: 0) }\n";
-    let rows: Vec<(&str, String, Vec<Wanted>)> = vec![
-        (
-            "a parameter",
-            format!("{K_ADD}{s}fn f(k: any K) {{ k.add() }}\nfn main() {{}}"),
-            vec![(AssignToImmutable, (3, 18))],
-        ),
-        (
-            "a `let`",
-            format!("{K_ADD}{s}fn main() {{ let a: any K = S(count: 0); a.add() }}"),
-            vec![(AssignToImmutable, (3, 41))],
-        ),
-        (
-            "a `for` binding",
-            format!(
-                "{K_ADD}{s}fn main() {{ let ks: [any K] = [S(count: 0)]; for k in ks {{ k.add() }} }}"
-            ),
-            vec![(AssignToImmutable, (3, 60))],
-        ),
-        (
-            "a temporary",
-            format!("{K_ADD}{s}{mk}fn main() {{ mk().add() }}"),
-            vec![(AssignToExpression, (4, 13))],
-        ),
-    ];
-    error_rows(&rows);
-}
-
 /// The code, the span and whether a help is present, of each error of `src`.
 fn error_shapes(src: &str) -> Vec<(Code, Span, bool)> {
     let (_, ds) = checked_with(PRELUDE_SOURCE, src);
@@ -1427,37 +1285,6 @@ fn interface_with_a_mut_self_requirement_as_a_type_should_offer_help() {
     let start = K_ADD.len() + "fn f(k: ".len();
     let wanted = [(InterfaceAsType, Span::new(start, start + 1), true)];
     assert_eq!(error_shapes(&src), wanted);
-}
-
-/// `T` with `step` and `next`, and the `u` that its loops compare with.
-const STEP: &str = "struct T {\n    n: i64\n    fn step(mut self) { self.n += 1 }\n    fn next(mut self) -> i64 {\n        self.n += 1\n        self.n\n    }\n}\n";
-
-/// GIVEN `struct T` with `fn step(mut self)` and `fn next(mut self) -> i64`, `let mut t = T(n: 0)`
-/// and `let u = T(n: 3)`. WHEN the program has a `while` whose condition reads `t`. THEN `sisu
-/// check` reports W0011 at the condition only when nothing in the loop changes `t`.
-#[test]
-fn mut_self_call_should_count_as_a_change_in_a_while() {
-    let program = |lp: &str| {
-        format!(
-            "{STEP}fn main() {{\n    let mut t = T(n: 0)\n    let u = T(n: 3)\n    {lp}\n    print(t.n)\n    print(u.n)\n}}\n"
-        )
-    };
-    let rows = [
-        ("a call in the body", "while t != u { t.step() }", vec![]),
-        (
-            "no change",
-            "while t != u { print(t.n) }",
-            vec![(UnchangedLoopCondition, (12, 11))],
-        ),
-        (
-            "a call with a result in the condition",
-            "while t.next() < 3 {}",
-            vec![],
-        ),
-    ];
-    for (row, lp, wanted) in rows {
-        codes_row(row, &program(lp), &wanted);
-    }
 }
 
 /// GIVEN `Point` with `move_by`. WHEN `sisu check` runs on a program that calls it, or on a
@@ -1697,155 +1524,6 @@ fn safe_unit_call_with_branched_argument_should_report_unused_variable() {
             ),
             "row `{row}`: expected W0014 at `o`: {ds:?}"
         );
-    }
-}
-
-/// GIVEN `extend<T> G<T>: K { fn add(mut self) {} }`, a `struct T` whose `f` does `self = T(n: 9)`,
-/// and one whose `f` loops with `self = T(n: self.n + 1)`. WHEN `sisu check` runs on each. THEN
-/// no row has W0002, and the loop has no W0011: a write of `self` counts as a change.
-#[test]
-fn mut_self_should_count_a_write_of_self_and_a_requirement() {
-    judge_unused();
-    let rows = [
-        (
-            "a requirement keeps the `mut`",
-            "interface K { fn add(mut self) }\nstruct G<T> { v: T }\nextend<T> G<T>: K { fn add(mut self) {} }\nfn main() {\n    let mut g = G(v: 1)\n    g.add()\n    print(g.v)\n}\n",
-        ),
-        (
-            "a whole write of `self`",
-            "struct T {\n    n: i64\n    fn f(mut self) { self = T(n: 9) }\n}\nfn main() {\n    let mut t = T(n: 1)\n    t.f()\n    print(t.n)\n}\n",
-        ),
-        (
-            "a loop that writes `self`",
-            "struct T {\n    n: i64\n    fn f(mut self) {\n        while self.n < 3 { self = T(n: self.n + 1) }\n    }\n}\nfn main() {\n    let mut t = T(n: 1)\n    t.f()\n    print(t.n)\n}\n",
-        ),
-    ];
-    for (row, src) in rows {
-        codes_row(row, src, &[]);
-    }
-}
-
-/// GIVEN `struct S { p: Point; k: i64 }` and `let mut s = S(p: Point(x: 1, y: 2), k: 3)`. WHEN
-/// `main` calls `s.p.move_by(1, 1)` and prints `s.k`, and nothing else reads `p`. THEN `sisu check`
-/// reports no W0013 at `p`, as `bump(mut s.p)` has none.
-#[test]
-fn mut_self_call_on_a_field_should_read_the_field() {
-    judge_unused();
-    let src = format!(
-        "{POINT}struct S {{\n    p: Point\n    k: i64\n}}\nfn main() {{\n    let mut s = S(p: Point(x: 1, y: 2), k: 3)\n    s.p.move_by(1, 1)\n    print(s.k)\n    let q = Point(x: 1, y: 2)\n    print(q.x + q.y)\n}}\n"
-    );
-    codes(&src, &[]);
-}
-
-/// GIVEN a struct field `bag` whose type defines `mut self` methods `push` and `pop`.
-/// It covers a concrete struct, `T: Pushable`, `any Pushable`, and `?.push()` fields.
-/// WHEN a method calls `push` and `pop` on `bag`, and nothing else reads `bag`.
-/// THEN `sisu check` reports no W0013 on `bag`, and still reports W0014 on an unread local.
-#[test]
-fn mut_self_push_and_pop_on_a_field_should_read_the_field() {
-    judge_unused();
-    let push_pop = "\
-interface Pushable {
-    fn push(mut self)
-    fn pop(mut self) -> i64
-}
-struct Bag: Pushable {
-    n: i64
-    fn push(mut self) { self.n += 1 }
-    fn pop(mut self) -> i64 { self.n -= 1; self.n }
-}
-";
-    let opt_bag =
-        "struct Bag {\n    n: i64\n    fn push(mut self) -> i64 { self.n += 1; self.n }\n}\n";
-    let cases = [
-        (
-            "concrete struct field",
-            format!(
-                "{push_pop}struct Holder {{\n    bag: Bag\n    fn step(mut self) -> i64 {{ self.bag.push(); self.bag.pop() }}\n}}\nfn main() {{ let mut h = Holder(bag: Bag(n: 0)); print(h.step()) }}\n"
-            ),
-        ),
-        (
-            "generic T: Pushable field",
-            format!(
-                "{push_pop}struct Holder<T: Pushable> {{\n    bag: T\n    fn step(mut self) -> i64 {{ self.bag.push(); self.bag.pop() }}\n}}\nfn main() {{ let mut h = Holder(bag: Bag(n: 0)); print(h.step()) }}\n"
-            ),
-        ),
-        (
-            "any Pushable field",
-            format!(
-                "{push_pop}struct Holder {{\n    bag: any Pushable\n    fn step(mut self) -> i64 {{ self.bag.push(); self.bag.pop() }}\n}}\nfn main() {{ let mut h = Holder(bag: Bag(n: 0)); print(h.step()) }}\n"
-            ),
-        ),
-        (
-            "optional field with ?.push()",
-            format!(
-                "{opt_bag}struct Holder {{\n    bag: Bag?\n    fn step(mut self) -> i64 {{ self.bag?.push() ?? 0 }}\n}}\nfn main() {{ let mut h = Holder(bag: Bag(n: 0)); print(h.step()) }}\n"
-            ),
-        ),
-        (
-            "nested optional field with ?.bag?.push()",
-            format!(
-                "{opt_bag}struct Inner {{ bag: Bag? }}\nstruct Holder {{\n    inner: Inner?\n    fn step(mut self) -> i64 {{ self.inner?.bag?.push() ?? 0 }}\n}}\nfn main() {{ let mut h = Holder(inner: Inner(bag: Bag(n: 0))); print(h.step()) }}\n"
-            ),
-        ),
-        (
-            "pop-only struct field",
-            "struct Bag {\n    n: i64\n    fn pop(mut self) -> i64 { self.n -= 1; self.n }\n}\nstruct Holder {\n    bag: Bag\n    fn step(mut self) -> i64 { self.bag.pop() }\n}\nfn main() { let mut h = Holder(bag: Bag(n: 0)); print(h.step()) }\n".to_string(),
-        ),
-        (
-            "indexed nested struct field with push",
-            format!(
-                "{opt_bag}struct Inner {{ bag: Bag }}\nstruct Holder {{\n    items: [Inner]\n    fn step(mut self) -> i64 {{ self.items[0].bag.push() }}\n}}\nfn main() {{ let mut h = Holder(items: [Inner(bag: Bag(n: 0))]); print(h.step()) }}\n"
-            ),
-        ),
-    ];
-    for (row, src) in cases {
-        codes_row(row, &src, &[]);
-    }
-    let unread_local = "\
-struct Bag {
-    n: i64
-    fn push(mut self) { self.n += 1 }
-}
-struct Holder {
-    bag: Bag
-    k: i64
-}
-fn main() {
-    let mut h = Holder(bag: Bag(n: 0), k: 1)
-    h.bag.push()
-}
-";
-    codes(
-        unread_local,
-        &[
-            (UnusedMember, (2, 5)),
-            (UnusedMember, (7, 5)),
-            (UnusedVariable, (10, 13)),
-        ],
-    );
-    let direct = "struct Bag {\n    n: i64\n    fn push(mut self) { self.n += 1 }\n}\nfn main() {\n    let mut b = Bag(n: 0)\n    b.push()\n}\n";
-    codes(direct, &[(UnusedMember, (2, 5)), (UnusedVariable, (6, 13))]);
-}
-
-/// GIVEN `struct P` with `fn bump(mut self)`, and a `struct T` with the fields `o: P?` and `l: L`.
-/// `L` has `o: P?`. WHEN a `mut self` method of `T` calls `bump` through a `?.` on a part of
-/// `self`. THEN `sisu check` reports no errors and no W0002.
-#[test]
-fn mut_self_call_through_an_optional_part_of_self_should_succeed() {
-    let rows = [
-        ("a field", "self.o?.bump()"),
-        ("a field of a field", "self.l.o?.bump()"),
-        ("in an `if`", "if self.n > 0 { self.o?.bump() }"),
-        ("in a `while`", "while self.n > 0 { self.o?.bump(); break }"),
-    ];
-    for (row, body) in rows {
-        let src = format!(
-            "struct P {{\n    x: i64\n    fn bump(mut self) {{ self.x += 1 }}\n}}\nstruct L {{\n    o: P?\n}}\n\
-             struct T {{\n    n: i64\n    o: P?\n    l: L\n    fn f(mut self) {{ {body} }}\n}}\nfn main() {{}}\n"
-        );
-        let (_, ds) = checked(&src);
-        assert!(ds.is_empty(), "row `{row}`: {ds:?}");
     }
 }
 

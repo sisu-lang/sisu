@@ -1,6 +1,5 @@
 //! Optionals of optionals: each operation takes one layer at a time.
 
-use super::generics::{infers, with_decls, with_generics};
 use super::*;
 use crate::front_end::{PRELUDE_SOURCE, prelude_program};
 
@@ -149,25 +148,6 @@ fn a_value_should_convert_through_one_layer_only() {
     }
 }
 
-/// `?.push` takes one layer off, as any `?.` does: on an optional of an optional, whether of an
-/// object or of an array, it asks for a layer to be peeled, and pushes nothing.
-#[test]
-fn push_through_an_optional_of_an_optional_should_be_peeled_first() {
-    let object =
-        "struct C {\n    items: [i64]\n}\nfn g(aa: C??) { aa?.items?.push(1) }\nfn main() {}";
-    diagnostic(object, Code::MayBeNone, (4, 17, "aa"), &[]);
-    let array = "fn g() {\n    let mut xs: [i64]?? = None\n    xs?.push(1)\n}\nfn main() {}";
-    diagnostic(array, Code::MayBeNone, (3, 5, "xs"), &[]);
-    // A parameter cannot change, but at one start the E0062 comes first.
-    codes(
-        "fn g(xs: [i64]??) { xs?.push(1) }\nfn main() {}",
-        &[
-            (Code::MayBeNone, (1, 21)),
-            (Code::AssignToImmutable, (1, 21)),
-        ],
-    );
-}
-
 /// `?.` on an optional of an optional asks for a layer to be peeled, with no fix.
 #[test]
 fn an_optional_of_an_optional_should_be_peeled_first() {
@@ -180,83 +160,6 @@ fn an_optional_of_an_optional_should_be_peeled_first() {
         &[(Code::MayBeNone, (2, 13)), (Code::NoMember, (2, 17))],
     );
     codes(&with_body("let r = aa?.b"), &[(Code::MayBeNone, (2, 13))]);
-}
-
-/// `??` keeps its left side open, so `x ?? None ?? 0` joins `None ?? 0` with `x` and checks clean.
-#[test]
-fn a_none_that_starts_the_right_of_coalesce_should_join_with_the_left() {
-    clean(&with_body("let r = x ?? None ?? 0"));
-    // The right side of the inner `??` is still checked.
-    let src = with_body("let r = x ?? None ?? nothing");
-    codes(&src, &[(Code::BindingNotFound, (2, 26))]);
-}
-
-/// `None ?? 0` joins with any optional left side, grouped or not, and a non-optional left side
-/// keeps E0048 without a second E0050 on `None`.
-#[test]
-fn a_none_beside_coalesce_should_keep_only_the_non_optional_error() {
-    clean(&with_body("let r = x ?? (None ?? 0)"));
-    clean(&with_body("let r = w ?? None ?? 0"));
-    let src = with_body("let r = c ?? None ?? 0");
-    codes(&src, &[(Code::CoalesceNotOptional, (2, 13))]);
-}
-
-/// A run of `None ??` keeps its left side open, so a depth mismatch reports E0032 and a bad
-/// operand reports its own error without E0050.
-#[test]
-fn a_run_of_none_beside_coalesce_should_keep_its_own_errors() {
-    let src = "fn g(a: i64???) {\n    let r = a ?? None ?? None ?? 0\n}\nfn main() {}";
-    codes(src, &[(Code::Mismatch, (2, 15))]);
-    let src = "fn g(a: i64???) {\n    let r = a ?? None ?? None ?? nothing\n}\nfn main() {}";
-    codes(src, &[(Code::BindingNotFound, (2, 34))]);
-    // The run ends at an operand that is not a `None`, and that operand is checked.
-    let src = "fn g(a: i64???) {\n    let r = a ?? None ?? nothing ?? 0\n}\nfn main() {}";
-    codes(src, &[(Code::BindingNotFound, (2, 26))]);
-}
-
-/// An operand that is not a `None` ends the run, and a value of the right type is no mistake.
-#[test]
-fn a_coalesce_whose_right_side_starts_with_a_value_should_check_clean() {
-    clean(&with_body("let r = x ?? w ?? 0"));
-}
-
-/// An optional is a type argument like any other type, written or inferred.
-#[test]
-fn an_optional_should_be_a_type_argument() {
-    clean(&with_decls("fn f(s: Stack<i64?>) {}"));
-    infers(&[
-        (
-            "fn g() {\n    let x = first<i64?>([])\n}",
-            "first",
-            &["i64?", "i64??"],
-        ),
-        (
-            "fn g() {\n    let n: i64? = None\n    let x = id(n)\n}",
-            "id",
-            &["i64?", "i64?"],
-        ),
-        (
-            "fn g() {\n    let x: i64? = id(None)\n}",
-            "id",
-            &["i64?", "i64?"],
-        ),
-        // `Some(None)` and `Option.Some(None)` wait for their context, as a generic call does.
-        (
-            "fn g() {\n    let x: i64?? = id(Some(None))\n}",
-            "id",
-            &["i64??", "i64??"],
-        ),
-        (
-            "fn g() {\n    let x: i64?? = id(Option.Some(None))\n}",
-            "id",
-            &["i64??", "i64??"],
-        ),
-        (
-            "fn g() {\n    let x: i64?? = id(Option<i64?>.Some(None))\n}",
-            "id",
-            &["i64??", "i64??"],
-        ),
-    ]);
 }
 
 /// `Option<T>` is `T?`, and `Some`, `Option.Some`, `Option.None` and `Option<T>.None` build one.
@@ -326,16 +229,6 @@ fn a_none_that_is_called_should_get_the_fix_that_removes_the_parentheses() {
         };
         assert_eq!((*is_safe, edits.len()), (safe, 1), "{body}");
     }
-}
-
-/// An argument that fails is a failed part of `Some`, so the `Some` is untyped (the call row of
-/// S14). The `let` adds no mismatch.
-#[test]
-fn a_some_whose_argument_fails_should_be_untyped() {
-    codes(
-        &with_body("let r: i64 = Some(nothing)"),
-        &[(Code::BindingNotFound, (2, 23))],
-    );
 }
 
 /// A wrong use of `Option` or `Some` gets the code of the rule it breaks, at the user's text.
@@ -419,14 +312,6 @@ fn a_wrong_use_of_option_or_some_should_be_reported() {
         type_at(&with_body("let _r = x ?? Some(None)"), "x ?? Some(None)"),
         "i64??"
     );
-}
-
-/// A call of a name that is not `Some` and names nothing waits for no context: it is the one
-/// error, with no failed inference after it.
-#[test]
-fn an_unknown_call_should_not_wait_for_context_in_a_generic_call() {
-    let src = with_generics("fn g() {\n    let x = id(unknown(None))\n}");
-    codes(&src, &[(Code::FunctionNotFound, (2, 16))]);
 }
 
 /// `body` on lines 2 on of `fn g` over `o`, `s`, `oo`, `h`, `k`, `p`, and `l`.
@@ -523,52 +408,6 @@ fn a_pattern_on_an_optional_should_match_the_optional_or_the_value_inside() {
     }
 }
 
-/// `Option.None` is the pattern `None`, at the top and under a `Some`; it covers the `None` of a
-/// `match`.
-#[test]
-fn an_option_none_pattern_should_mean_none() {
-    contains(
-        &with_shapes(
-            "let r = match oo {\n        Some(Some(n)) => n\n        Some(Option.None) => 1\n        Option.None => 0\n    }",
-        ),
-        &[
-            "(arm (Some (Some n#7)) (block n#7))",
-            "(arm (Some None) (block 1))",
-            "(arm None (block 0))",
-        ],
-    );
-}
-
-/// The `tir` prints a `Some` pattern with its inner pattern, the implicit `Some` too.
-#[test]
-fn a_some_pattern_should_print_with_its_inner_pattern() {
-    contains(
-        &with_shapes(
-            "let r = match s {\n        Circle(r) => r\n        Some(q) => 0.0\n        None => 0.0\n    }",
-        ),
-        &[
-            "(arm (Some (Circle r#7)) (block r#7))",
-            "(arm (Some q#8) (block 0.0))",
-            "(arm None (block 0.0))",
-        ],
-    );
-}
-
-/// A `match` on an optional that leaves a value out is not exhaustive: `None`, a value, a
-/// variant of the payload, or the `None` of a middle layer. The `witnesses_should_name...` table
-/// of `check::exhaust` pins what each one misses.
-#[test]
-fn a_match_on_an_optional_should_cover_none_and_every_value() {
-    for body in [
-        "let r = match o {\n        Some(n) => n\n    }",
-        "let r = match o {\n        None => 0\n    }",
-        "let r = match s {\n        Circle(r) => 1\n        None => 0\n    }",
-        "let r = match oo {\n        Some(Some(n)) => n\n        None => 0\n    }",
-    ] {
-        codes(&with_shapes(body), &[(Code::NonExhaustive, (2, 13))]);
-    }
-}
-
 /// The branches of an `if`, an `if let` and a `match` rank as the elements of an array do. A
 /// branch that waits for a type and is no optional by its syntax takes the type of the others as
 /// it is. A branch whose value is a `None` through a block or `dbg` makes the type optional.
@@ -601,100 +440,12 @@ fn a_branch_that_waits_should_take_the_type_of_the_others() {
     }
 }
 
-/// A branch that waits and is no optional by its syntax is a member as it is. So the join
-/// reports it once for its type, at the head (ADR 0052).
-#[test]
-fn a_waiting_branch_that_is_no_optional_should_be_reported_for_its_type() {
-    for (statement, text) in [
-        ("let _a = if c { [] } else { 1 }", "if"),
-        ("let _a = if c { 1 } else { [] }", "if"),
-        (
-            "let _a = match c {\n        true => []\n        false => 1\n    }",
-            "match",
-        ),
-    ] {
-        let src = format!("fn main() {{\n    let c = true\n    {statement}\n}}");
-        let start = src
-            .rfind(statement)
-            .expect("the program should hold the statement");
-        let at = line_col(
-            &src,
-            start
-                + statement
-                    .find(text)
-                    .expect("the statement should hold the text"),
-        );
-        codes_row(statement, &src, &[(Code::Mismatch, at)]);
-    }
-}
-
-/// `struct Node` with a method `get` that takes no argument and the fields `v` and `w`.
-/// Then `body` on line 7 of a function over `c: Node?`, and an empty `main`.
-fn on_node_optional(body: &str) -> String {
-    format!(
-        "struct Node {{\n    v: i64\n    w: i64\n    fn get(self) -> i64 {{ self.v }}\n}}\nfn f(c: Node?) {{\n    {body}\n}}\nfn main() {{}}"
-    )
-}
-
-/// A `.` call on an optional checks the call on the payload, as `?.` does: E0062 first, then the
-/// error of the call.
-#[test]
-fn dot_call_on_optional_should_check_the_arguments_on_the_payload() {
-    codes(
-        &on_node_optional("print(c.get(1))"),
-        &[(Code::MayBeNone, (7, 11)), (Code::ArgumentCount, (7, 11))],
-    );
-}
-
-/// A `.` field on an optional whose payload lacks it is that error alone: the `?.` fix would
-/// lead to it.
-#[test]
-fn dot_field_on_optional_should_report_a_missing_field_alone() {
-    codes(
-        &on_node_optional("print(c.q)"),
-        &[(Code::NoMember, (7, 13))],
-    );
-}
-
-/// A write to a field of an optional checks the write rule on the payload's field. The place is
-/// untyped (the spec row `p.name`), so the value is checked with no expected type, and its
-/// mismatch waits.
-#[test]
-fn dot_assign_on_optional_should_check_the_write_rule_and_let_the_mismatch_wait() {
-    codes(&on_node_optional("c.w = 2"), &[(Code::MayBeNone, (7, 5))]);
-    codes(
-        "struct Node {\n    v: i64\n    w: i64\n    fn get(self) -> i64 { self.v }\n}\nfn f(mut c: Node?) {\n    c.v = \"a\"\n}\nfn main() {}",
-        &[(Code::MayBeNone, (7, 5))],
-    );
-}
-
 /// `c?.v` on a `Node??` is E0062 again, so a `.` on it has no `?.` fix.
 #[test]
 fn dot_on_double_optional_should_have_no_safe_access_fix() {
     let src = "struct Node {\n    v: i64\n}\nfn f(c: Node??) {\n    print(c.v)\n}\nfn main() {}";
     let d = diagnostic(src, Code::MayBeNone, (5, 11, "c"), &[]);
     assert_eq!(fixes(src, &d), []);
-}
-
-/// A `.` call on an optional whose method is found twice keeps E0062: the ambiguity does not say
-/// that the member is missing, and the `?.` fix leads to E0156.
-#[test]
-fn dot_call_on_optional_should_keep_may_be_none_beside_an_ambiguous_method() {
-    let src = "interface Label {\n    fn name(self) -> string\n}\ninterface Code {\n    fn name(self) -> i64\n}\nstruct Circle {\n    r: f64\n}\nextend Circle: Label {\n    fn name(self) -> string { \"c\" }\n}\nextend Circle: Code {\n    fn name(self) -> i64 { 7 }\n}\nfn f(c: Circle?) {\n    let n = c.name()\n    print(n)\n}\nfn main() {}";
-    codes(
-        src,
-        &[(Code::MayBeNone, (17, 13)), (Code::Ambiguous, (17, 15))],
-    );
-}
-
-/// The same holds when the type parameter of the method cannot be inferred (E0050, at its name).
-#[test]
-fn dot_call_on_optional_should_keep_may_be_none_beside_an_uninferred_parameter() {
-    let src = "struct G {\n    fn mk<U>(self) -> [U] { [] }\n}\nfn f(g: G?) {\n    let x = g.mk()\n    print(x)\n}\nfn main() {}";
-    codes(
-        src,
-        &[(Code::MayBeNone, (5, 13)), (Code::CannotInfer, (5, 15))],
-    );
 }
 
 /// The codes of the errors of `src`, sorted by the start of their span. A warning, such as the

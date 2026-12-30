@@ -1,0 +1,2714 @@
+=== case generic_deferred_bounds_and_symbolic_assoc_should_check_cleanly [4] ===
+=== source ===
+interface Source<X> {}
+interface Tag<X> {}
+struct Box<X, A> { x: X; a: A }
+extend<X, A: Source<X>> Box<X, A>: Tag<X> {}
+fn put<X, S: Tag<X>>(_x: X) -> S? { None }
+fn go<T: Source<i64>>(t: T) {
+    let x = 1
+    let _a = [put(x), Some(Box(x: 0, a: t))]
+}
+fn main() {}
+
+=== expect clean ===
+=== case generic_deferred_bounds_and_symbolic_assoc_should_check_cleanly [5] ===
+=== source ===
+interface Source<X> { type Item }
+interface Wrap { type Inner: Source<i64> }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<W: Wrap>(inner: W.Inner, v: W.Inner.Item) {
+    let x = 1
+    let _a = [put(x, v), Some(inner)]
+}
+fn main() {}
+
+=== expect clean ===
+=== case generic_deferred_bounds_and_symbolic_assoc_should_check_cleanly [6] ===
+=== source ===
+interface Source<X> { type Item }
+interface Wrap { type Inner: Source<i64> }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<W: Wrap>(inner: W.Inner, v: W.Inner.Item) {
+    let x = 1
+    let _a = [Some(inner), put(x, v)]
+}
+fn main() {}
+
+=== expect clean ===
+=== case generic_deferred_bounds_and_symbolic_assoc_should_check_cleanly [7] ===
+=== source ===
+interface Source<X> { type Item }
+interface Wrap { type Inner: Source<i64> }
+struct Pair<A, B> { a: A; b: B }
+fn put_arr<X, S: Source<X>>(_x: X, _v: [S.Item]) -> S? { None }
+fn put_opt<X, S: Source<X>>(_x: X, _v: S.Item?) -> S? { None }
+fn put_dag<X, S: Source<X>>(_x: X, _v: Pair<S.Item, S.Item>) -> S? { None }
+fn go<W: Wrap>(inner: W.Inner, v: W.Inner.Item) {
+    let x = 1
+    let y = 1
+    let z = 1
+    let _a = [put_arr(x, [v]), Some(inner)]
+    let _b = [put_opt(y, Some(v)), Some(inner)]
+    let _c = [put_dag(z, Pair(a: v, b: v)), Some(inner)]
+}
+fn main() {}
+
+=== expect clean ===
+=== case generic_deferred_bounds_and_symbolic_assoc_should_check_cleanly [8] ===
+=== source ===
+interface Source<X> { type Item }
+struct BoxC<A> { a: A }
+enum MaybeE<A> { Val(A); Empty }
+interface BoxI<A> {}
+struct WrapS<A> { a: A }
+extend<A> WrapS<A>: BoxI<A> {}
+fn put_c<X, S: Source<X>>(_x: X, _v: BoxC<S.Item>) -> S? { None }
+fn put_e<X, S: Source<X>>(_x: X, _v: MaybeE<S.Item>) -> S? { None }
+fn put_any<X, S: Source<X>>(_x: X, _v: any BoxI<S.Item>) -> S? { None }
+fn go<T: Source<i64>>(t: T, v: T.Item) {
+    let x = 1
+    let y = 1
+    let z = 1
+    let _a = [put_c(x, BoxC(a: v)), Some(t)]
+    let _b = [put_e(y, MaybeE.Val(v)), Some(t)]
+    let _c = [put_any(z, WrapS(a: v)), Some(t)]
+}
+fn main() {}
+
+=== expect clean ===
+=== case generic_deferred_bounds_and_symbolic_assoc_should_check_cleanly [9] ===
+=== source ===
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+struct Holder<T> { t: T }
+extend<T: Source<i64>> Holder<T> {
+    fn go(self, v: T.Item) {
+        let x = 1
+        let _a = [put(x, v), Some(self.t)]
+    }
+}
+fn main() {}
+
+=== expect clean ===
+=== case generic_deferred_bounds_and_symbolic_assoc_should_check_cleanly [10] ===
+=== source ===
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+struct Holder<A> { a: A }
+extend<A> Holder<A> {
+    fn go<U: Source<i64>>(self, u: U, v: U.Item) {
+        let x = 1
+        let _a = [put(x, v), Some(u)]
+    }
+}
+fn main() {}
+
+=== expect clean ===
+=== case generic_deferred_bounds_and_symbolic_assoc_should_check_cleanly [11] ===
+=== source ===
+interface Source<X> { type Item }
+interface Runner {
+    fn run(self)
+}
+fn need<X, S: Source<X>>(_x: X, _s: S) {}
+struct Holder<T> { t: T }
+extend<T: Source<i64>> Holder<T>: Runner {
+    fn run(self) {
+        let x = 1
+        need(x, self.t)
+    }
+}
+fn main() {}
+
+=== expect clean ===
+=== case generic_deferred_bounds_and_symbolic_assoc_should_check_cleanly [12] ===
+=== source ===
+interface Source<X> {}
+fn need<X, S: Source<X>>(_x: X, _s: S) {}
+fn go<T: Source<i64>>(t: T) {
+    let x = 1
+    need(x, t)
+}
+fn main() {}
+
+=== expect clean ===
+=== case generic_deferred_bounds_and_symbolic_assoc_should_check_cleanly [13] ===
+=== source ===
+interface Tag<A> { type Out }
+interface Source<X> { type Item }
+fn put<X, T: Source<X>, U: Tag<T.Item>>(_x: X, _t: T, _v: U.Out) -> U? { None }
+fn go<T: Source<i64>, U: Tag<T.Item>>(t: T, u: U, v: U.Out) {
+    let x = 1
+    let _a = [put(x, t, v), Some(u)]
+}
+fn main() {}
+
+=== expect clean ===
+=== case generic_deferred_bounds_and_symbolic_assoc_should_check_cleanly [14] ===
+=== source ===
+interface Source<X, Y> { type Item }
+fn put<X, Y, S: Source<X, Y>>(_x: X, _y: Y, _v: S.Item) -> S? { None }
+fn go<T: Source<i64, i64>>(t: T, v: T.Item) {
+    let x = 1
+    let y = 2
+    let _a = [put(x, y, v), Some(t)]
+}
+fn main() {}
+
+=== expect clean ===
+=== case generic_deferred_bounds_and_symbolic_assoc_should_check_cleanly [15] ===
+=== source ===
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<T: Source<i64>>(t: T, v: T.Item) {
+    let x = -1
+    let y = 300
+    let _a = [put(x, v), Some(t)]
+    let _b = [put(y, v), Some(t)]
+}
+fn main() {}
+
+=== expect clean ===
+=== case generic_bounded_one_wrap_args_should_report_bound_failure_before_join_conflict [0: one_optional_param_first] ===
+=== source ===
+struct NoEq { d: any Display }
+fn f_eq1<T: Eq>(_x: T?, _y: T) -> i64 { 1 }
+fn main() { let a = NoEq(d: 1); print(f_eq1(a, 1)) }
+=== expect diagnostic ===
+E0154 3:45 "a"
+secondary: 2:13
+=== case generic_bounded_one_wrap_args_should_report_bound_failure_before_join_conflict [1: one_optional_param_second] ===
+=== source ===
+struct NoEq { d: any Display }
+fn f_eq1_rev<T: Eq>(_y: T, _x: T?) -> i64 { 1 }
+fn main() { let a = NoEq(d: 1); print(f_eq1_rev(1, a)) }
+=== expect diagnostic ===
+E0154 3:52 "a"
+secondary: 2:17
+=== case generic_bounded_one_wrap_args_should_report_bound_failure_before_join_conflict [2: two_optional_param_first] ===
+=== source ===
+struct NoEq { d: any Display }
+fn f_eq2<T: Eq>(_x: T??, _y: T) -> i64 { 1 }
+fn main() { let oa: NoEq? = Some(NoEq(d: 1)); print(f_eq2(oa, 1)) }
+=== expect diagnostic ===
+E0154 3:59 "oa"
+secondary: 2:13
+=== case generic_bounded_one_wrap_args_should_report_bound_failure_before_join_conflict [3: two_optional_param_second] ===
+=== source ===
+struct NoEq { d: any Display }
+fn f_eq2_rev<T: Eq>(_y: T, _x: T??) -> i64 { 1 }
+fn main() { let oa: NoEq? = Some(NoEq(d: 1)); print(f_eq2_rev(1, oa)) }
+=== expect diagnostic ===
+E0154 3:66 "oa"
+secondary: 2:17
+=== case generic_all_unit_duplicate_param_conflicts_should_report_e0032_without_panicking [0: single_unit_pair_element] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+fn f<T>(_x: [Two<T, T>?]) -> i64 { 1 }
+fn main() { let o: Two<unit, string>? = None; print(f([o])) }
+=== expect diagnostic ===
+E0032 3:53 "f"
+secondary: 3:56
+=== case generic_all_unit_duplicate_param_conflicts_should_report_e0032_without_panicking [1: two_unit_pair_elements] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+fn f<T>(_x: [Two<T, T>?]) -> i64 { 1 }
+fn main() { let o1: Two<unit, string>? = None; let o2: Two<unit, bool>? = None; print(f([o1, o2])) }
+=== expect diagnostic ===
+E0032 3:87 "f"
+secondary: 3:90 3:94
+=== case generic_nested_optional_controls_should_keep_valid_return_and_bound_calls_unchanged [0: optional_any_return_from_concrete_arg, unchanged] ===
+=== source ===
+interface Seen { fn read(self) -> i64 }
+struct Eye: Seen { v: i64; fn read(self) -> i64 { self.v } }
+fn opt<T>(x: T) -> T? { x }
+fn main() { let _v: (any Seen)? = opt(Eye(v: 1)) }
+=== expect clean ===
+=== case generic_nested_optional_controls_should_keep_valid_return_and_bound_calls_unchanged [1: open_int_box_one_wrap_return_target, unchanged] ===
+=== source ===
+struct Box<T> { v: T }
+fn f_tag1<T>(x: T?) -> T? { x }
+fn main() { let _v: Box<u8>? = f_tag1(Box(v: 1)) }
+=== expect clean ===
+=== case generic_nested_optional_controls_should_keep_valid_return_and_bound_calls_unchanged [2: open_int_box_two_wrap_return_target, unchanged] ===
+=== source ===
+struct Box<T> { v: T }
+fn f_tag2<T>(x: T??) -> T?? { x }
+fn main() { let _v: Box<u8>?? = f_tag2(Some(Box(v: 1))) }
+=== expect clean ===
+=== case generic_nested_optional_controls_should_keep_valid_return_and_bound_calls_unchanged [3: bounded_open_int_box_meets_closed_u8_box, unchanged] ===
+=== source ===
+struct Box<T> { v: T }
+interface Tag {}
+extend Box<u8>: Tag {}
+fn f_eq1<T: Tag>(_x: T?, _y: T) -> i64 { 1 }
+fn main() { let b_u8: Box<u8> = Box(v: 1); print(f_eq1(Box(v: 1), b_u8)) }
+=== expect clean ===
+=== case generic_nested_optional_controls_should_keep_two_wrap_rejections_unchanged [0: plain_int_at_double_optional, unchanged] ===
+=== source ===
+fn f<T>(_x: T??) -> i64 { 1 }
+fn main() { print(f(1)) }
+=== expect diagnostic ===
+E0032 2:21 "1"
+=== case generic_nested_optional_controls_should_keep_two_wrap_rejections_unchanged [1: single_optional_at_triple_optional, unchanged] ===
+=== source ===
+fn f3<T>(_x: T???) -> i64 { 1 }
+fn main() { let o: i64? = None; print(f3(o)) }
+=== expect diagnostic ===
+E0032 2:42 "o"
+=== case generic_nested_optional_controls_should_keep_two_wrap_rejections_unchanged [2: some_int_at_triple_optional, unchanged] ===
+=== source ===
+fn f3<T>(_x: T???) -> i64 { 1 }
+fn main() { print(f3(Some(1))) }
+=== expect diagnostic ===
+E0032 2:22 "Some(1)"
+=== case generic_nested_optional_controls_should_keep_two_wrap_rejections_unchanged [3: plain_struct_at_double_optional_struct, unchanged] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+fn depth<A, B>(_t: Two<A, B>??, _u: B) -> i64 { 1 }
+fn main() { print(depth(Two(a: 1, b: true), true)) }
+=== expect diagnostic ===
+E0032 3:25 "Two(a: 1, b: true)"
+=== case generic_nested_optional_controls_should_keep_return_optional_mismatches_unchanged [0: double_optional_return_into_single_optional_target, unchange] ===
+=== source ===
+fn f_ret2<T>(_x: T) -> T?? { None }
+fn main() { let _v: i64? = f_ret2(1) }
+=== expect diagnostic ===
+E0032 2:28 "f_ret2(1)"
+secondary: 2:21
+=== case generic_nested_optional_controls_should_keep_return_optional_mismatches_unchanged [1: string_at_optional_i64_return_target, unchanged] ===
+=== source ===
+fn opt<T>(x: T) -> T? { x }
+fn main() { let _v: i64? = opt("bad") }
+=== expect diagnostic ===
+E0032 2:32 "\"bad\""
+=== case generic_nested_optional_controls_should_keep_mut_argument_invariance_unchanged [0: mut_single_optional_at_double_optional_param, unchanged] ===
+=== source ===
+fn f_mut<T>(mut x: T??) -> i64 { x = None; 1 }
+fn main() { let mut mo: i64? = None; print(f_mut(mut mo)) }
+=== expect diagnostic ===
+E0170 2:54 "mo"
+secondary: 1:17
+=== case generic_nested_optional_controls_should_keep_conflicting_generic_args_unchanged [0: single_and_double_optional_conflict_on_mixed_params, unchang] ===
+=== source ===
+fn f_mix<T>(_x: T??, _y: T?) -> i64 { 1 }
+fn main() { let o: i64? = Some(1); let o2: i64?? = Some(Some(1)); print(f_mix(o, o2)) }
+=== expect diagnostic ===
+E0032 2:73 "f_mix"
+secondary: 2:79 2:82
+=== case generic_nested_optional_controls_should_keep_conflicting_generic_args_unchanged [1: same_single_optional_at_double_and_plain_params, unchanged] ===
+=== source ===
+fn g<T>(_x: T??, _y: T) -> i64 { 1 }
+fn main() { let o: i64? = None; print(g(o, o)) }
+=== expect diagnostic ===
+E0032 2:39 "g"
+secondary: 2:41 2:44
+=== case generic_nested_optional_controls_should_keep_open_numeric_pair_bound_selection_unchanged [0: open_int_pair_meets_closed_i64_u8_pair_for_bound, unchanged] ===
+=== source ===
+struct NoEq { d: any Display }
+struct Pair<A, B> { a: A; b: B; n: NoEq }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() { let x: i64 = 1; let n = NoEq(d: 1); let p: Pair<i64, u8> = Pair(a: 1, b: 1, n: n); print(f_eq(Pair(a: x, b: 1, n: n), p)) }
+=== expect diagnostic ===
+E0154 4:131 "p"
+secondary: 3:12
+=== case generic_nested_optional_controls_should_keep_open_numeric_pair_bound_selection_unchanged [1: open_int_pair_meets_closed_f64_i64_pair_for_bound, unchanged] ===
+=== source ===
+struct NoEq { d: any Display }
+struct Pair<A, B> { a: A; b: B; n: NoEq }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() { let y = 1; let n = NoEq(d: 1); let p: Pair<f64, i64> = Pair(a: 1.0, b: 1, n: n); print(f_eq(Pair(a: 1, b: y, n: n), p)) }
+=== expect diagnostic ===
+E0154 4:129 "p"
+secondary: 3:12
+=== case generic_nested_optional_controls_should_keep_double_optional_unit_conflicts_unchanged [0: single_unit_pair_at_double_optional_element, unchanged] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+fn f<T>(_x: [Two<T, T>??]) -> i64 { 1 }
+fn main() { let o: Two<unit, string>? = None; print(f([o])) }
+=== expect diagnostic ===
+E0032 3:53 "f"
+secondary: 3:56
+=== case generic_nested_optional_controls_should_keep_double_optional_unit_conflicts_unchanged [1: two_unit_pairs_at_double_optional_element, unchanged] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+fn f<T>(_x: [Two<T, T>??]) -> i64 { 1 }
+fn main() { let o1: Two<unit, string>? = None; let o2: Two<unit, bool>? = None; print(f([o1, o2])) }
+=== expect diagnostic ===
+E0032 3:87 "f"
+secondary: 3:90 3:94
+=== case broken_member_controls_should_keep_non_optional_fallback_unchanged [0: non_optional_struct_param_skips_one_wrap_fallback, unchanged] ===
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct NoEq { d: any Display }
+fn f<T: Eq>(_x: P<T?, T>, _y: T) -> i64 { 1 }
+fn main() { let y = NoEq(d: 1); print(f(P(a: 1, b: 1), y)) }
+=== expect diagnostic ===
+E0154 4:56 "y"
+secondary: 3:9
+=== case broken_member_controls_should_keep_non_optional_fallback_unchanged [1: non_optional_array_param_open_call_skips_one_wrap_fallback,] ===
+=== source ===
+struct NoEq { d: any Display }
+fn id<U>(x: U) -> U { x }
+fn f_arr_opt<T: Eq>(_x: [T?], _y: T) -> i64 { 1 }
+fn main() { let a = NoEq(d: 1); print(f_arr_opt(id([1]), a)) }
+=== expect diagnostic ===
+E0154 4:58 "a"
+secondary: 3:17
+=== case broken_member_controls_should_keep_open_numeric_unification_unchanged [0: pure_integer_open_part_rejects_f64_closed_part, unchanged] ===
+=== source ===
+struct NoEq { d: any Display }
+struct Box<T> { v: T; n: NoEq }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() { let y = 1; let n = NoEq(d: 1); let p: Box<f64> = Box(v: 1.0, n: n); print(f_eq(Box(v: y, n: n), p)) }
+=== expect diagnostic ===
+E0154 4:92 "Box(v: y, n: n)"
+secondary: 3:12
+=== case broken_member_controls_should_keep_open_numeric_unification_unchanged [1: pure_integer_open_part_meets_u8_closed_part, unchanged] ===
+=== source ===
+struct NoEq { d: any Display }
+struct Box<T> { v: T; n: NoEq }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() { let y = 1; let n = NoEq(d: 1); let p: Box<u8> = Box(v: 1, n: n); print(f_eq(Box(v: y, n: n), p)) }
+=== expect diagnostic ===
+E0154 4:106 "p"
+secondary: 3:12
+=== case broken_member_controls_should_keep_open_numeric_unification_unchanged [2: mixed_integer_and_int_open_part_meets_u8_f64_closed_part, un] ===
+=== source ===
+struct NoEq { d: any Display }
+struct Pair<A, B> { a: A; b: B; n: NoEq }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() { let y = 1; let n = NoEq(d: 1); let p: Pair<u8, f64> = Pair(a: 1, b: 1.0, n: n); print(f_eq(Pair(a: y, b: 1, n: n), p)) }
+=== expect diagnostic ===
+E0154 4:128 "p"
+secondary: 3:12
+=== case broken_member_controls_should_keep_open_numeric_unification_unchanged [3: repeated_root_open_parts_meet_closed_pair_for_bound_check, u] ===
+=== source ===
+struct NoEq { d: any Display }
+struct Pair<A, B> { a: A; b: B; n: NoEq }
+fn f_eq3<T: Eq>(_a: T, _b: T, _c: T) -> i64 { 1 }
+fn main() { let y1 = 1; let y2 = 1; let n = NoEq(d: 1); let p: Pair<u8, u8> = Pair(a: 1, b: 1, n: n); print(f_eq3(Pair(a: y1, b: y1, n: n), Pair(a: y2, b: y2, n: n), p)) }
+=== expect diagnostic ===
+E0154 4:167 "p"
+secondary: 3:13
+=== case broken_member_controls_should_report_self_bound_before_cross_parameter_bound_unchanged [0: self_bound_reported_before_cross_parameter_bound, unchanged] ===
+=== source ===
+interface Tag {}
+interface Rel<U> {}
+struct A {}
+fn f<T: Rel<U> & Tag, U>(_x: T, _u: U) -> i64 { 1 }
+fn main() { print(f(A(), "s")) }
+=== expect diagnostic ===
+E0154 5:21 "A()"
+secondary: 4:18
+=== case broken_member_should_keep_assoc_one_wrap_and_no_closed_controls_unchanged [0: open_assoc_composite_one_wrap_first, unchanged] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq_opt<T: Eq>(_x: T??, _y: T??) -> i64 { 1 }
+fn main() {
+let b = Box(v: 1)
+let p: Pair<string, Box<u8>> = Pair(x: "hi", y: Box(v: 2))
+print(f_eq_opt(Some(Pair(x: get_item(b), y: b)), Some(p)))
+}
+
+=== expect clean ===
+=== case broken_member_should_keep_assoc_one_wrap_and_no_closed_controls_unchanged [1: open_assoc_composite_one_wrap_second, unchanged] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq_opt<T: Eq>(_x: T??, _y: T??) -> i64 { 1 }
+fn main() {
+let b = Box(v: 1)
+let p: Pair<string, Box<u8>> = Pair(x: "hi", y: Box(v: 2))
+print(f_eq_opt(Some(p), Some(Pair(x: get_item(b), y: b))))
+}
+
+=== expect clean ===
+=== case broken_member_should_keep_assoc_one_wrap_and_no_closed_controls_unchanged [2: open_assoc_composite_without_closed_sibling, unchanged] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() {
+let b = Box(v: 1)
+print(f_eq(Pair(x: get_item(b), y: b), Pair(x: get_item(b), y: b)))
+}
+
+=== expect diagnostic ===
+E0154 11:12 "Pair(x: get_item(b), y: b)"
+secondary: 8:12
+=== case broken_member_should_keep_any_join_and_closed_cap_controls_unchanged [0: any_join_three_closed_and_conforming_open_box, unchanged] ===
+=== source ===
+interface Tag {}
+struct Box<A> { v: A }
+extend Box<i64>: Tag {}
+extend Box<u8>: Tag {}
+extend Box<f64>: Tag {}
+extend Box<bool>: Tag {}
+fn f<T: Tag>(a: T, _b: T, _c: T, _d: T) -> T { a }
+fn main() {
+    let b1: Box<u8> = Box(v: 2)
+    let b2: Box<f64> = Box(v: 2.0)
+    let b3: Box<bool> = Box(v: true)
+    let _r: any Tag = f(b1, b2, b3, Box(v: 1))
+}
+
+=== expect clean ===
+=== case broken_member_should_keep_any_join_and_closed_cap_controls_unchanged [1: any_join_three_closed_and_non_conforming_open_box, unchanged] ===
+=== source ===
+interface Tag {}
+struct Box<A> { v: A }
+extend Box<u8>: Tag {}
+extend Box<f64>: Tag {}
+extend Box<bool>: Tag {}
+fn f<T: Tag>(a: T, _b: T, _c: T, _d: T) -> T { a }
+fn main() {
+let b1: Box<u8> = Box(v: 2)
+let b2: Box<f64> = Box(v: 2.0)
+let b3: Box<bool> = Box(v: true)
+let _r: any Tag = f(b1, b2, b3, Box(v: 1))
+}
+
+=== expect diagnostic ===
+E0154 11:33 "Box(v: 1)"
+secondary: 11:21
+=== case broken_member_should_keep_any_join_and_closed_cap_controls_unchanged [2: two_closed_non_meeting_open_composite, unchanged] ===
+=== source ===
+interface Tag {}
+struct S1 {}
+struct S2 {}
+struct Box<A> { v: A }
+extend S1: Tag {}
+extend S2: Tag {}
+fn f_tag<T: Tag>(_a: T, _b: T, _c: T) -> i64 { 1 }
+fn main() { print(f_tag(S1(), S2(), Box(v: 1))) }
+
+=== expect diagnostic ===
+E0154 8:37 "Box(v: 1)"
+secondary: 7:13
+=== case broken_member_should_keep_any_join_and_closed_cap_controls_unchanged [3: three_identical_closed_parts_with_non_conforming_open_compos] ===
+=== source ===
+interface Tag {}
+struct S1 {}
+struct Box<A> { v: A }
+extend S1: Tag {}
+fn f_tag<T: Tag>(_a: T, _b: T, _c: T, _d: T) -> i64 { 1 }
+fn main() { print(f_tag(S1(), S1(), S1(), Box(v: 1))) }
+
+=== expect diagnostic ===
+E0154 6:43 "Box(v: 1)"
+secondary: 5:13
+=== case broken_member_should_keep_any_join_and_closed_cap_controls_unchanged [4: two_distinct_closed_repeated_first_with_non_conforming_open_] ===
+=== source ===
+interface Tag {}
+struct S1 {}
+struct S2 {}
+struct Box<A> { v: A }
+extend S1: Tag {}
+extend S2: Tag {}
+fn f_tag<T: Tag>(_a: T, _b: T, _c: T, _d: T) -> i64 { 1 }
+fn main() { print(f_tag(S1(), S2(), S1(), Box(v: 1))) }
+
+=== expect diagnostic ===
+E0154 8:43 "Box(v: 1)"
+secondary: 7:13
+=== case broken_member_should_keep_any_join_and_closed_cap_controls_unchanged [5: two_distinct_closed_repeated_second_with_non_conforming_open] ===
+=== source ===
+interface Tag {}
+struct S1 {}
+struct S2 {}
+struct Box<A> { v: A }
+extend S1: Tag {}
+extend S2: Tag {}
+fn f_tag<T: Tag>(_a: T, _b: T, _c: T, _d: T) -> i64 { 1 }
+fn main() { print(f_tag(S1(), S2(), S2(), Box(v: 1))) }
+
+=== expect diagnostic ===
+E0154 8:43 "Box(v: 1)"
+secondary: 7:13
+=== case broken_member_should_keep_any_join_and_closed_cap_controls_unchanged [6: three_distinct_closed_parts_with_non_conforming_open_composi] ===
+=== source ===
+interface Tag {}
+struct S1 {}
+struct S2 {}
+struct S3 {}
+struct Box<A> { v: A }
+extend S1: Tag {}
+extend S2: Tag {}
+extend S3: Tag {}
+fn f_tag<T: Tag>(_a: T, _b: T, _c: T, _d: T) -> i64 { 1 }
+fn main() { print(f_tag(S1(), S2(), S3(), Box(v: 1))) }
+
+=== expect diagnostic ===
+E0032 10:19 "f_tag"
+secondary: 10:25 10:31 10:37 10:43
+=== case broken_member_should_keep_any_join_and_closed_cap_controls_unchanged [7: open_first_before_three_distinct_closed_parts] ===
+=== source ===
+interface Tag {}
+struct S1 {}
+struct S2 {}
+struct S3 {}
+struct Box<A> { v: A }
+extend S1: Tag {}
+extend S2: Tag {}
+extend S3: Tag {}
+fn f_tag<T: Tag>(_a: T, _b: T, _c: T, _d: T) -> i64 { 1 }
+fn main() { print(f_tag(Box(v: 1), S1(), S2(), S3())) }
+
+=== expect diagnostic ===
+E0032 10:19 "f_tag"
+secondary: 10:25 10:36 10:42 10:48
+=== case broken_member_should_allow_open_composite_with_assoc_type_meeting_closed_sibling [0: open_assoc_composite_first] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() {
+let b = Box(v: 1)
+let p: Pair<string, Box<u8>> = Pair(x: "hi", y: Box(v: 2))
+print(f_eq(Pair(x: get_item(b), y: b), p))
+}
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_with_assoc_type_meeting_closed_sibling [1: open_assoc_composite_second] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() {
+let b = Box(v: 1)
+let p: Pair<string, Box<u8>> = Pair(x: "hi", y: Box(v: 2))
+print(f_eq(p, Pair(x: get_item(b), y: b)))
+}
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_with_assoc_type_meeting_closed_sibling [2: open_assoc_composite_with_plain_then_optional_closed_sibling] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq3<T: Eq>(_x: T, _y: T, _z: T) -> i64 { 1 }
+fn main() {
+let b = Box(v: 1)
+let p: Pair<string, Box<u8>> = Pair(x: "hi", y: Box(v: 2))
+print(f_eq3(Pair(x: get_item(b), y: b), p, Some(p)))
+}
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_with_assoc_type_meeting_closed_sibling [3: open_assoc_composite_with_optional_then_plain_closed_sibling] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq3<T: Eq>(_x: T, _y: T, _z: T) -> i64 { 1 }
+fn main() {
+let b = Box(v: 1)
+let p: Pair<string, Box<u8>> = Pair(x: "hi", y: Box(v: 2))
+print(f_eq3(Pair(x: get_item(b), y: b), Some(p), p))
+}
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_with_assoc_type_meeting_closed_sibling [4: open_assoc_composite_exact_double_optional_call] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq_opt<T: Eq>(_x: T??, _y: T??) -> i64 { 1 }
+fn main() {
+let b = Box(v: 1)
+let p: Pair<string, Box<u8>> = Pair(x: "hi", y: Box(v: 2))
+print(f_eq_opt(Some(Some(Pair(x: get_item(b), y: b))), Some(Some(p))))
+}
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [0: open_composite_first_vs_optional_closed] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: "hi", y: Box(v: 2))); print(f_eq(Pair(x: get_item(b), y: b), p_opt)) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [1: optional_closed_first_vs_open_composite] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: "hi", y: Box(v: 2))); print(f_eq(p_opt, Pair(x: get_item(b), y: b))) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [2: optional_open_composite_first_vs_plain_closed] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let p_plain: Pair<string, Box<u8>> = Pair(x: "hi", y: Box(v: 2)); print(f_eq(Some(Pair(x: get_item(b), y: b)), p_plain)) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [3: plain_closed_first_vs_optional_open_composite] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let p_plain: Pair<string, Box<u8>> = Pair(x: "hi", y: Box(v: 2)); print(f_eq(p_plain, Some(Pair(x: get_item(b), y: b)))) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [4: optional_param_open_one_wrap_vs_closed_two_wrap] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq_opt<T: Eq>(_x: T?, _y: T?) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let p_plain: Pair<string, Box<u8>> = Pair(x: "hi", y: Box(v: 2)); print(f_eq_opt(Some(Pair(x: get_item(b), y: b)), Some(Some(p_plain)))) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [5: optional_param_open_two_wrap_vs_closed_one_wrap] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq_opt<T: Eq>(_x: T?, _y: T?) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let p_plain: Pair<string, Box<u8>> = Pair(x: "hi", y: Box(v: 2)); print(f_eq_opt(Some(Some(Pair(x: get_item(b), y: b))), Some(p_plain))) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [6: mixed_param_plain_open_vs_closed_two_wrap] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_mix<T: Eq>(_x: T, _y: T?) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let p_plain: Pair<string, Box<u8>> = Pair(x: "hi", y: Box(v: 2)); print(f_mix(Pair(x: get_item(b), y: b), Some(Some(p_plain)))) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [7: mixed_param_one_wrap_open_vs_closed_one_wrap] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_mix<T: Eq>(_x: T, _y: T?) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let p_plain: Pair<string, Box<u8>> = Pair(x: "hi", y: Box(v: 2)); print(f_mix(Some(Pair(x: get_item(b), y: b)), Some(p_plain))) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [8: one_wrap_open_vs_two_wrap_closed] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let p2: Pair<string, Box<u8>>?? = Some(Some(Pair(x: "hi", y: Box(v: 2)))); print(f_eq(Some(Pair(x: get_item(b), y: b)), p2)) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [9: two_wrap_open_vs_one_wrap_closed] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: "hi", y: Box(v: 2))); print(f_eq(Some(Some(Pair(x: get_item(b), y: b))), p_opt)) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [10: fresh_box_ctor_open_vs_optional_closed_box] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq_box<T: Eq>(_x: Box<T>, _y: Box<T>) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let q: Box<Pair<string, Box<u8>>?> = Box(v: Some(Pair(x: "hi", y: Box(v: 2)))); print(f_eq_box(Box(v: Pair(x: get_item(b), y: b)), q)) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [11: named_local_open_vs_optional_closed] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: "hi", y: Box(v: 2))); let e = Pair(x: get_item(b), y: b); print(f_eq(e, p_opt)) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [12: named_local_optional_open_vs_plain_closed] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let p_plain: Pair<string, Box<u8>> = Pair(x: "hi", y: Box(v: 2)); let e = Some(Pair(x: get_item(b), y: b)); print(f_eq(e, p_plain)) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [13: generic_call_open_arg_vs_optional_closed] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn id<U>(x: U) -> U { x }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: "hi", y: Box(v: 2))); print(f_eq(id(Pair(x: get_item(b), y: b)), p_opt)) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [14: coalesce_open_arg_vs_optional_closed] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: "hi", y: Box(v: 2))); print(f_eq(None ?? Pair(x: get_item(b), y: b), p_opt)) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [15: struct_constructor_open_vs_optional_closed] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+struct Two<T: Eq> { _a: T; _b: T }
+fn main() { let b = Box(v: 1); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: "hi", y: Box(v: 2))); let _t = Two(_a: Pair(x: get_item(b), y: b), _b: p_opt) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [16: generic_method_open_vs_optional_closed] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+struct Runner { fn f_eq<T: Eq>(self, _x: T, _y: T) -> i64 { 1 } }
+fn main() { let b = Box(v: 1); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: "hi", y: Box(v: 2))); print(Runner().f_eq(Pair(x: get_item(b), y: b), p_opt)) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [17: flipped_pair_fields_open_vs_optional_closed] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let p_opt: Pair<Box<u8>, string>? = Some(Pair(x: Box(v: 2), y: "hi")); print(f_eq(Pair(x: b, y: get_item(b)), p_opt)) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [18: type_aliases_optional_and_plain_pairs] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+type PlainPair = Pair<string, Box<u8>>
+type OptPair = Pair<string, Box<u8>>?
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() { let b1 = Box(v: 1); let p_opt: OptPair = Some(Pair(x: "hi", y: Box(v: 2))); print(f_eq(Pair(x: get_item(b1), y: b1), p_opt)); let b2 = Box(v: 1); let p_plain: PlainPair = Pair(x: "hi", y: Box(v: 2)); print(f_eq(Some(Pair(x: get_item(b2), y: b2)), p_plain)) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [19: enum_payload_open_composite_vs_optional_closed] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+enum Wrap<X> { One(X) }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let w_opt: Wrap<Pair<string, Box<u8>>>? = Some(Wrap.One(Pair(x: "hi", y: Box(v: 2)))); print(f_eq(Wrap.One(Pair(x: get_item(b), y: b)), w_opt)) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [20: three_way_plain_open_optional_closed_and_none] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq3<T: Eq>(_x: T, _y: T, _z: T) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: "hi", y: Box(v: 2))); print(f_eq3(Pair(x: get_item(b), y: b), p_opt, None)) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [21: three_way_two_open_args_and_optional_closed] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq3<T: Eq>(_x: T, _y: T, _z: T) -> i64 { 1 }
+fn main() { let b1 = Box(v: 1); let b2 = Box(v: 2); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: "hi", y: Box(v: 3))); print(f_eq3(Pair(x: get_item(b1), y: b1), Pair(x: get_item(b2), y: b2), p_opt)) }
+
+=== expect clean ===
+=== case broken_member_should_allow_open_composite_meeting_optional_closed_sibling [22: three_way_optional_open_plain_closed_and_none] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq3<T: Eq>(_x: T, _y: T, _z: T) -> i64 { 1 }
+fn main() { let b = Box(v: 1); let p_plain: Pair<string, Box<u8>> = Pair(x: "hi", y: Box(v: 2)); print(f_eq3(Some(Pair(x: get_item(b), y: b)), p_plain, None)) }
+
+=== expect clean ===
+=== case broken_member_should_report_closed_optional_or_mismatch_on_one_wrap_conflict [0: ord_bound_with_optional_closed_sibling_reports_closed_arg] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_ord<T: Ord>(_x: T, _y: T) -> i64 { 1 }
+fn main() {
+let b = Box(v: 1)
+let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: "hi", y: Box(v: 2)))
+print(f_ord(Pair(x: get_item(b), y: b), p_opt))
+}
+
+=== expect diagnostic ===
+E0154 12:41 "p_opt"
+secondary: 8:13
+=== case broken_member_should_report_closed_optional_or_mismatch_on_one_wrap_conflict [1: non_conforming_closed_optional_sibling_reports_closed_arg] ===
+=== source ===
+interface Tag {}
+struct Box<A> { v: A }
+extend Box<u8>: Tag {}
+fn f_tag<T: Tag>(_x: T, _y: T) -> i64 { 1 }
+fn main() {
+    let p: Box<u8>? = Some(Box(v: 2))
+    let b = Box(v: 1)
+    print(f_tag(b, p))
+    let v: i64 = b.v
+    print(v)
+}
+
+=== expect diagnostic ===
+E0154 8:20 "p"
+secondary: 4:13
+=== case broken_member_should_report_closed_optional_or_mismatch_on_one_wrap_conflict [2: open_int_literal_meeting_optional_f64_box_reports_closed_arg] ===
+=== source ===
+interface Tag {}
+struct Box<T> { v: T }
+fn f_tag<T: Tag>(_x: T, _y: T) -> i64 { 1 }
+fn main() {
+    let p: Box<f64>? = Some(Box(v: 1.0))
+    print(f_tag(Box(v: 1), p))
+}
+
+=== expect diagnostic ===
+E0154 6:28 "p"
+secondary: 3:13
+=== case broken_member_should_report_closed_optional_or_mismatch_on_one_wrap_conflict [3: reverse_wrap_open_int_literal_meeting_plain_f64_box_reports_] ===
+=== source ===
+interface Tag {}
+struct Box<T> { v: T }
+fn f_tag<T: Tag>(_x: T, _y: T) -> i64 { 1 }
+fn main() {
+    let p: Box<f64> = Box(v: 1.0)
+    print(f_tag(Some(Box(v: 1)), p))
+}
+
+=== expect diagnostic ===
+E0154 6:34 "p"
+secondary: 3:13
+=== case broken_member_should_report_closed_optional_or_mismatch_on_one_wrap_conflict [4: invariant_container_local_reports_mismatch] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq_box<T: Eq>(_x: Box<T>, _y: Box<T>) -> i64 { 1 }
+fn main() {
+let b = Box(v: 1)
+let q: Box<Pair<string, Box<u8>>?> = Box(v: Some(Pair(x: "hi", y: Box(v: 2))))
+let w = Box(v: Pair(x: get_item(b), y: b))
+print(f_eq_box(w, q))
+}
+
+=== expect diagnostic ===
+E0032 13:7 "f_eq_box"
+secondary: 13:16 13:19
+=== case broken_member_should_report_closed_optional_or_mismatch_on_one_wrap_conflict [5: mixed_optional_param_two_wrap_conflict_reports_mismatch] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_mix<T: Eq>(_x: T, _y: T?) -> i64 { 1 }
+fn main() {
+let b = Box(v: 1)
+let p_plain: Pair<string, Box<u8>> = Pair(x: "hi", y: Box(v: 2))
+print(f_mix(Some(Pair(x: get_item(b), y: b)), p_plain))
+}
+
+=== expect diagnostic ===
+E0032 12:7 "f_mix"
+secondary: 12:18 12:47
+=== case broken_member_should_report_closed_optional_or_mismatch_on_one_wrap_conflict [6: three_arg_open_optional_and_int_reports_mismatch] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq3<T: Eq>(_x: T, _y: T, _z: T) -> i64 { 1 }
+fn main() {
+let b = Box(v: 1)
+let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: "hi", y: Box(v: 2)))
+print(f_eq3(Pair(x: get_item(b), y: b), p_opt, 1))
+}
+
+=== expect diagnostic ===
+E0032 12:7 "f_eq3"
+secondary: 12:13 12:41 12:48
+=== case broken_member_controls_should_keep_two_wrap_gap_and_none_siblings_unchanged [0: two_wrap_gap_plain_open_vs_double_optional_closed, unchanged] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() {
+let b = Box(v: 1)
+let p2: Pair<string, Box<u8>>?? = Some(Some(Pair(x: "hi", y: Box(v: 2))))
+print(f_eq(Pair(x: get_item(b), y: b), p2))
+}
+
+=== expect diagnostic ===
+E0154 12:12 "Pair(x: get_item(b), y: b)"
+secondary: 8:12
+=== case broken_member_controls_should_keep_two_wrap_gap_and_none_siblings_unchanged [1: two_wrap_gap_double_optional_open_vs_plain_closed, unchanged] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() {
+let b = Box(v: 1)
+let p_plain: Pair<string, Box<u8>> = Pair(x: "hi", y: Box(v: 2))
+print(f_eq(Some(Some(Pair(x: get_item(b), y: b))), p_plain))
+}
+
+=== expect diagnostic ===
+E0154 12:12 "Some(Some(Pair(x: get_item(b), y: b)))"
+secondary: 8:12
+=== case broken_member_controls_should_keep_two_wrap_gap_and_none_siblings_unchanged [2: non_unifying_closed_optional_sibling, unchanged] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() {
+let b = Box(v: 1)
+let p_noeq_opt: Pair<NoEq, Box<u8>>? = Some(Pair(x: NoEq(d: 1), y: Box(v: 2)))
+print(f_eq(Pair(x: get_item(b), y: b), p_noeq_opt))
+}
+
+=== expect diagnostic ===
+E0154 12:12 "Pair(x: get_item(b), y: b)"
+secondary: 8:12
+=== case broken_member_controls_should_keep_two_wrap_gap_and_none_siblings_unchanged [3: plain_open_with_none_sibling_only, unchanged] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() {
+let b = Box(v: 1)
+print(f_eq(Pair(x: get_item(b), y: b), None))
+}
+
+=== expect diagnostic ===
+E0154 11:12 "Pair(x: get_item(b), y: b)"
+secondary: 8:12
+=== case broken_member_controls_should_keep_two_wrap_gap_and_none_siblings_unchanged [4: optional_open_with_none_sibling_only, unchanged] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() {
+let b = Box(v: 1)
+print(f_eq(Some(Pair(x: get_item(b), y: b)), None))
+}
+
+=== expect diagnostic ===
+E0154 11:12 "Some(Pair(x: get_item(b), y: b))"
+secondary: 8:12
+=== case broken_member_controls_should_keep_two_wrap_gap_and_none_siblings_unchanged [5: reversed_non_conforming_closed_optional_sibling, unchanged] ===
+=== source ===
+interface Tag {}
+struct Box<A> { v: A }
+extend Box<u8>: Tag {}
+fn f_tag<T: Tag>(_x: T, _y: T) -> i64 { 1 }
+fn main() {
+    let p: Box<u8>? = Some(Box(v: 2))
+    print(f_tag(p, Box(v: 1)))
+}
+
+=== expect diagnostic ===
+E0154 7:17 "p"
+secondary: 4:13
+=== case broken_member_controls_should_keep_two_wrap_gap_and_none_siblings_unchanged [6: integer_local_rejects_optional_f64_box, unchanged] ===
+=== source ===
+interface Tag {}
+struct Box<T> { v: T }
+fn f_tag<T: Tag>(_x: T, _y: T) -> i64 { 1 }
+fn main() {
+    let y = 1
+    let p: Box<f64>? = Some(Box(v: 1.0))
+    print(f_tag(Box(v: y), p))
+}
+
+=== expect diagnostic ===
+E0154 7:17 "Box(v: y)"
+secondary: 3:13
+=== case broken_member_controls_should_keep_two_wrap_gap_and_none_siblings_unchanged [7: partial_unification_failure_rolls_back_open_var, unchanged] ===
+=== source ===
+struct NoEq { d: any Display }
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq(d: 1) } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { "ok" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn main() {
+let b = Box(v: 1)
+let p_bad: Pair<Box<u8>, bool>? = Some(Pair(x: Box(v: 2), y: true))
+print(f_eq(Pair(x: b, y: get_item(b)), p_bad))
+}
+
+=== expect diagnostic ===
+E0154 12:12 "Pair(x: b, y: get_item(b))"
+secondary: 8:12
+=== case broken_member_controls_should_keep_two_wrap_gap_and_none_siblings_unchanged [8: rigid_caller_assoc_type_with_optional_sibling, unchanged] ===
+=== source ===
+interface EqSource { type Item: Eq; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<u8>: EqSource { type Item = string; fn get(self) -> string { "ok" } }
+fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }
+fn go<S: EqSource & Eq>(s: S, p: Pair<S.Item, S>?) {
+print(f_eq(Pair(x: s.get(), y: s), p))
+}
+fn main() {
+let b: Box<u8> = Box(v: 1)
+let p: Pair<string, Box<u8>>? = Some(Pair(x: "hi", y: Box(v: 2)))
+go(b, p)
+}
+
+=== expect clean ===
+=== case array_of_branch_or_method_at_two_param_place_should_join_beside_none [0: if_of_int_structs] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_nested<T, U>(x: [[Two<T, U>]], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_rev<T, U>(y: T, x: [Two<T, U>], _z: U) -> T { print(x.len()); y }
+fn main() {
+let c = [1].len() == 1
+let x = fk([if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }], None, 1)
+let _out: i64? = x
+}
+
+=== expect clean ===
+=== case array_of_branch_or_method_at_two_param_place_should_join_beside_none [1: if_of_string_structs] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_nested<T, U>(x: [[Two<T, U>]], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_rev<T, U>(y: T, x: [Two<T, U>], _z: U) -> T { print(x.len()); y }
+fn main() {
+let c = [1].len() == 1
+let x = fk([if c { Two(a: "a", b: "b") } else { Two(a: "c", b: "d") }], None, "e")
+let _out: string? = x
+}
+
+=== expect clean ===
+=== case array_of_branch_or_method_at_two_param_place_should_join_beside_none [2: if_of_generic_calls] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_nested<T, U>(x: [[Two<T, U>]], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_rev<T, U>(y: T, x: [Two<T, U>], _z: U) -> T { print(x.len()); y }
+fn main() {
+let c = [1].len() == 1
+let x = fk([if c { mk(1, 1) } else { mk(2, 2) }], None, 1)
+let _out: i64? = x
+}
+
+=== expect clean ===
+=== case array_of_branch_or_method_at_two_param_place_should_join_beside_none [3: match_of_structs] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_nested<T, U>(x: [[Two<T, U>]], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_rev<T, U>(y: T, x: [Two<T, U>], _z: U) -> T { print(x.len()); y }
+fn main() {
+let c = [1].len() == 1
+let x = fk([match c { true => Two(a: 1, b: 1); false => Two(a: 2, b: 2) }], None, 1)
+let _out: i64? = x
+}
+
+=== expect clean ===
+=== case array_of_branch_or_method_at_two_param_place_should_join_beside_none [4: if_let_of_structs] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_nested<T, U>(x: [[Two<T, U>]], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_rev<T, U>(y: T, x: [Two<T, U>], _z: U) -> T { print(x.len()); y }
+fn main() {
+let m: i64? = Some(1)
+let x = fk([if let Some(v) = m { Two(a: v, b: 1) } else { Two(a: 2, b: 2) }], None, 1)
+let _out: i64? = x
+}
+
+=== expect clean ===
+=== case array_of_branch_or_method_at_two_param_place_should_join_beside_none [5: loop_of_struct] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_nested<T, U>(x: [[Two<T, U>]], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_rev<T, U>(y: T, x: [Two<T, U>], _z: U) -> T { print(x.len()); y }
+fn main() {
+let x = fk([loop { break Two(a: 1, b: 1) }], None, 1)
+let _out: i64? = x
+}
+
+=== expect clean ===
+=== case array_of_branch_or_method_at_two_param_place_should_join_beside_none [6: array_fill_of_if] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_nested<T, U>(x: [[Two<T, U>]], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_rev<T, U>(y: T, x: [Two<T, U>], _z: U) -> T { print(x.len()); y }
+fn main() {
+let c = [1].len() == 1
+let x = fk([if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }; 2], None, 1)
+let _out: i64? = x
+}
+
+=== expect clean ===
+=== case array_of_branch_or_method_at_two_param_place_should_join_beside_none [7: nested_array_of_if] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_nested<T, U>(x: [[Two<T, U>]], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_rev<T, U>(y: T, x: [Two<T, U>], _z: U) -> T { print(x.len()); y }
+fn main() {
+let c = [1].len() == 1
+let x = fk_nested([[if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }]], None, 1)
+let _out: i64? = x
+}
+
+=== expect clean ===
+=== case array_of_branch_or_method_at_two_param_place_should_join_beside_none [8: labeled_outer_loop_break] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_nested<T, U>(x: [[Two<T, U>]], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_rev<T, U>(y: T, x: [Two<T, U>], _z: U) -> T { print(x.len()); y }
+fn main() {
+let x = fk([outer: loop { loop { break outer Two(a: 1, b: 1) } }], None, 1)
+let _out: i64? = x
+}
+
+=== expect clean ===
+=== case array_of_branch_or_method_at_two_param_place_should_join_beside_none [9: reversed_argument_order] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_nested<T, U>(x: [[Two<T, U>]], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_rev<T, U>(y: T, x: [Two<T, U>], _z: U) -> T { print(x.len()); y }
+fn main() {
+let c = [1].len() == 1
+let x = fk_rev(None, [if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }], 1)
+let _out: i64? = x
+}
+
+=== expect clean ===
+=== case array_of_branch_or_method_at_two_param_place_should_join_beside_none [10: mixed_none_then_int] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_nested<T, U>(x: [[Two<T, U>]], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_rev<T, U>(y: T, x: [Two<T, U>], _z: U) -> T { print(x.len()); y }
+fn main() {
+let c = [1].len() == 1
+let x = fk([if c { Two(a: None, b: 2) } else { Two(a: 1, b: 1) }], None, 1)
+let _out: i64? = x
+}
+
+=== expect clean ===
+=== case array_of_branch_or_method_at_two_param_place_should_join_beside_none [11: mixed_int_then_none] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_nested<T, U>(x: [[Two<T, U>]], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_rev<T, U>(y: T, x: [Two<T, U>], _z: U) -> T { print(x.len()); y }
+fn main() {
+let c = [1].len() == 1
+let x = fk([if c { Two(a: 1, b: 1) } else { Two(a: None, b: 2) }], None, 1)
+let _out: i64? = x
+}
+
+=== expect clean ===
+=== case array_of_branch_or_method_at_two_param_place_should_join_beside_none [12: sibling_u8_after_if] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_nested<T, U>(x: [[Two<T, U>]], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_rev<T, U>(y: T, x: [Two<T, U>], _z: U) -> T { print(x.len()); y }
+fn main() {
+let c = [1].len() == 1
+let u: u8 = 2
+let j = fk([if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }, Two(a: u, b: 3)], None, 1)
+let _out: u8? = j
+}
+
+=== expect clean ===
+=== case array_of_branch_or_method_at_two_param_place_should_join_beside_none [13: sibling_u8_before_if] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_nested<T, U>(x: [[Two<T, U>]], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_rev<T, U>(y: T, x: [Two<T, U>], _z: U) -> T { print(x.len()); y }
+fn main() {
+let c = [1].len() == 1
+let u: u8 = 2
+let j = fk([Two(a: u, b: 3), if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }], None, 1)
+let _out: u8? = j
+}
+
+=== expect clean ===
+=== case array_of_branch_or_method_at_two_param_place_should_join_beside_none [14: open_let_from_if_array] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_nested<T, U>(x: [[Two<T, U>]], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_rev<T, U>(y: T, x: [Two<T, U>], _z: U) -> T { print(x.len()); y }
+fn main() {
+let c = [1].len() == 1
+let j = fk([if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }], None, 1)
+let _out: u8? = j
+}
+
+=== expect clean ===
+=== case array_of_branch_or_method_at_two_param_place_should_join_beside_none [15: generic_method_in_array] ===
+=== source ===
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_nested<T, U>(x: [[Two<T, U>]], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_rev<T, U>(y: T, x: [Two<T, U>], _z: U) -> T { print(x.len()); y }
+fn main() {
+let x = fk([C().pair(1, 1)], None, 1)
+let _out: i64? = x
+}
+
+=== expect clean ===
+=== case method_or_branch_at_two_param_place_should_not_take_outer_optional_or_close_literals [0: method_returning_i64_under_optional] ===
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct C {
+    fn k(self, a: i64) -> P<i64, i64> { P(a: a, b: a) }
+    fn ku(self, a: u8) -> P<u8, i64> { P(a: a, b: 1) }
+    fn kf(self, a: f64) -> P<f64, i64> { P(a: a, b: 1) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8(self) -> P<u8, i64> { P(a: 1, b: 2) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hp<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+let _y: i64? = hs(true, [C().k(1)])
+}
+
+=== expect clean ===
+=== case method_or_branch_at_two_param_place_should_not_take_outer_optional_or_close_literals [1: method_returning_u8_under_optional] ===
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct C {
+    fn k(self, a: i64) -> P<i64, i64> { P(a: a, b: a) }
+    fn ku(self, a: u8) -> P<u8, i64> { P(a: a, b: 1) }
+    fn kf(self, a: f64) -> P<f64, i64> { P(a: a, b: 1) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8(self) -> P<u8, i64> { P(a: 1, b: 2) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hp<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+let u: u8 = 1
+let _y: u8? = hs(true, [C().ku(u)])
+}
+
+=== expect clean ===
+=== case method_or_branch_at_two_param_place_should_not_take_outer_optional_or_close_literals [2: method_returning_f64_under_optional] ===
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct C {
+    fn k(self, a: i64) -> P<i64, i64> { P(a: a, b: a) }
+    fn ku(self, a: u8) -> P<u8, i64> { P(a: a, b: 1) }
+    fn kf(self, a: f64) -> P<f64, i64> { P(a: a, b: 1) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8(self) -> P<u8, i64> { P(a: 1, b: 2) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hp<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+let _y: f64? = hs(true, [C().kf(1.0)])
+}
+
+=== expect clean ===
+=== case method_or_branch_at_two_param_place_should_not_take_outer_optional_or_close_literals [3: open_method_then_u8_method_no_context] ===
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct C {
+    fn k(self, a: i64) -> P<i64, i64> { P(a: a, b: a) }
+    fn ku(self, a: u8) -> P<u8, i64> { P(a: a, b: 1) }
+    fn kf(self, a: f64) -> P<f64, i64> { P(a: a, b: 1) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8(self) -> P<u8, i64> { P(a: 1, b: 2) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hp<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+let y = hs(true, [C().g(1, 2), C().k8()])
+let _out: u8 = y
+}
+
+=== expect clean ===
+=== case method_or_branch_at_two_param_place_should_not_take_outer_optional_or_close_literals [4: u8_method_then_open_method_no_context] ===
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct C {
+    fn k(self, a: i64) -> P<i64, i64> { P(a: a, b: a) }
+    fn ku(self, a: u8) -> P<u8, i64> { P(a: a, b: 1) }
+    fn kf(self, a: f64) -> P<f64, i64> { P(a: a, b: 1) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8(self) -> P<u8, i64> { P(a: 1, b: 2) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hp<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+let y = hs(true, [C().k8(), C().g(1, 2)])
+let _out: u8 = y
+}
+
+=== expect clean ===
+=== case method_or_branch_at_two_param_place_should_not_take_outer_optional_or_close_literals [5: open_method_then_u8_arg_method_plain] ===
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct C {
+    fn k(self, a: i64) -> P<i64, i64> { P(a: a, b: a) }
+    fn ku(self, a: u8) -> P<u8, i64> { P(a: a, b: 1) }
+    fn kf(self, a: f64) -> P<f64, i64> { P(a: a, b: 1) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8(self) -> P<u8, i64> { P(a: 1, b: 2) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hp<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+let y = hs(true, [C().g(1, 2), C().k8_arg(3)])
+let _out: u8 = y
+}
+
+=== expect clean ===
+=== case method_or_branch_at_two_param_place_should_not_take_outer_optional_or_close_literals [6: u8_arg_method_then_open_method_plain] ===
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct C {
+    fn k(self, a: i64) -> P<i64, i64> { P(a: a, b: a) }
+    fn ku(self, a: u8) -> P<u8, i64> { P(a: a, b: 1) }
+    fn kf(self, a: f64) -> P<f64, i64> { P(a: a, b: 1) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8(self) -> P<u8, i64> { P(a: 1, b: 2) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hp<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+let y = hs(true, [C().k8_arg(3), C().g(1, 2)])
+let _out: u8 = y
+}
+
+=== expect clean ===
+=== case method_or_branch_at_two_param_place_should_not_take_outer_optional_or_close_literals [7: open_method_then_u8_arg_method_optional] ===
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct C {
+    fn k(self, a: i64) -> P<i64, i64> { P(a: a, b: a) }
+    fn ku(self, a: u8) -> P<u8, i64> { P(a: a, b: 1) }
+    fn kf(self, a: f64) -> P<f64, i64> { P(a: a, b: 1) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8(self) -> P<u8, i64> { P(a: 1, b: 2) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hp<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+let _y: u8? = hs(true, [C().g(1, 2), C().k8_arg(3)])
+}
+
+=== expect clean ===
+=== case method_or_branch_at_two_param_place_should_not_take_outer_optional_or_close_literals [8: u8_arg_method_then_open_method_optional] ===
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct C {
+    fn k(self, a: i64) -> P<i64, i64> { P(a: a, b: a) }
+    fn ku(self, a: u8) -> P<u8, i64> { P(a: a, b: 1) }
+    fn kf(self, a: f64) -> P<f64, i64> { P(a: a, b: 1) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8(self) -> P<u8, i64> { P(a: 1, b: 2) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hp<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+let _y: u8? = hs(true, [C().k8_arg(3), C().g(1, 2)])
+}
+
+=== expect clean ===
+=== case method_or_branch_at_two_param_place_should_not_take_outer_optional_or_close_literals [9: pair_open_method_then_u8_arg_method] ===
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct C {
+    fn k(self, a: i64) -> P<i64, i64> { P(a: a, b: a) }
+    fn ku(self, a: u8) -> P<u8, i64> { P(a: a, b: 1) }
+    fn kf(self, a: f64) -> P<f64, i64> { P(a: a, b: 1) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8(self) -> P<u8, i64> { P(a: 1, b: 2) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hp<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+let y = pair(C().g(1, 2), C().k8_arg(3))
+let _out: u8 = y
+}
+
+=== expect clean ===
+=== case method_or_branch_at_two_param_place_should_not_take_outer_optional_or_close_literals [10: direct_generic_method_under_optional_u8] ===
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct C {
+    fn k(self, a: i64) -> P<i64, i64> { P(a: a, b: a) }
+    fn ku(self, a: u8) -> P<u8, i64> { P(a: a, b: 1) }
+    fn kf(self, a: f64) -> P<f64, i64> { P(a: a, b: 1) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8(self) -> P<u8, i64> { P(a: 1, b: 2) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hp<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+let _y: u8? = hp(true, C().k_gen(1, true))
+}
+
+=== expect clean ===
+=== case method_or_branch_at_two_param_place_should_not_take_outer_optional_or_close_literals [11: if_of_local_under_optional] ===
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct C {
+    fn k(self, a: i64) -> P<i64, i64> { P(a: a, b: a) }
+    fn ku(self, a: u8) -> P<u8, i64> { P(a: a, b: 1) }
+    fn kf(self, a: f64) -> P<f64, i64> { P(a: a, b: 1) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8(self) -> P<u8, i64> { P(a: 1, b: 2) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hp<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+let c = [1].len() == 1
+let x = C().k(1)
+let _y: i64? = hs(true, [if c { x } else { x }])
+}
+
+=== expect clean ===
+=== case method_or_branch_at_two_param_place_should_not_take_outer_optional_or_close_literals [12: if_of_method_under_optional] ===
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct C {
+    fn k(self, a: i64) -> P<i64, i64> { P(a: a, b: a) }
+    fn ku(self, a: u8) -> P<u8, i64> { P(a: a, b: 1) }
+    fn kf(self, a: f64) -> P<f64, i64> { P(a: a, b: 1) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8(self) -> P<u8, i64> { P(a: 1, b: 2) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hp<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+let c = [1].len() == 1
+let _y: i64? = hs(true, [if c { C().k(1) } else { C().k(2) }])
+}
+
+=== expect clean ===
+=== case method_or_branch_at_two_param_place_should_not_take_outer_optional_or_close_literals [13: match_of_method_under_optional] ===
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct C {
+    fn k(self, a: i64) -> P<i64, i64> { P(a: a, b: a) }
+    fn ku(self, a: u8) -> P<u8, i64> { P(a: a, b: 1) }
+    fn kf(self, a: f64) -> P<f64, i64> { P(a: a, b: 1) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8(self) -> P<u8, i64> { P(a: 1, b: 2) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hp<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+let c = [1].len() == 1
+let _y: i64? = hs(true, [match c { true => C().k(1); false => C().k(2) }])
+}
+
+=== expect clean ===
+=== case method_or_branch_at_two_param_place_should_not_take_outer_optional_or_close_literals [14: if_let_of_method_under_optional] ===
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct C {
+    fn k(self, a: i64) -> P<i64, i64> { P(a: a, b: a) }
+    fn ku(self, a: u8) -> P<u8, i64> { P(a: a, b: 1) }
+    fn kf(self, a: f64) -> P<f64, i64> { P(a: a, b: 1) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8(self) -> P<u8, i64> { P(a: 1, b: 2) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hp<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+let m: i64? = Some(1)
+let _y: i64? = hs(true, [if let Some(v) = m { C().k(v) } else { C().k(2) }])
+}
+
+=== expect clean ===
+=== case method_or_branch_at_two_param_place_should_not_take_outer_optional_or_close_literals [15: loop_of_method_under_optional] ===
+=== source ===
+struct P<A, B> { a: A; b: B }
+struct C {
+    fn k(self, a: i64) -> P<i64, i64> { P(a: a, b: a) }
+    fn ku(self, a: u8) -> P<u8, i64> { P(a: a, b: 1) }
+    fn kf(self, a: f64) -> P<f64, i64> { P(a: a, b: 1) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8(self) -> P<u8, i64> { P(a: 1, b: 2) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hp<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn main() {
+let _y: i64? = hs(true, [loop { break C().k(1) }])
+}
+
+=== expect clean ===
+=== case two_param_place_controls_should_stay_unchanged [0: plain_struct_array_beside_none, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+let _x: i64? = fk([Two(a: 1, b: 1)], None, 1)
+}
+
+=== expect clean ===
+=== case two_param_place_controls_should_stay_unchanged [1: one_param_array_of_if, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+let c = [1].len() == 1
+let _y: i64? = hs1(true, [if c { P(a: 1, b: 1) } else { P(a: 2, b: 2) }])
+}
+
+=== expect clean ===
+=== case two_param_place_controls_should_stay_unchanged [2: method_returning_optional_in_array, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+let _y: i64? = hs(true, [C().ko(1)])
+}
+
+=== expect clean ===
+=== case two_param_place_controls_should_stay_unchanged [3: generic_method_in_array_under_optional_u8, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+let _y: u8? = hs(true, [C().k_gen(1, true)])
+}
+
+=== expect clean ===
+=== case two_param_place_controls_should_stay_unchanged [4: pair_u8_arg_method_then_open_method, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+let y = pair(C().k8_arg(3), C().g(1, 2))
+let _out: u8 = y
+}
+
+=== expect clean ===
+=== case two_param_place_controls_should_stay_unchanged [5: array_lit_of_dup_opens, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+let m: i64? = None
+let _x = fk([dup(1)], m, 2)
+}
+
+=== expect clean ===
+=== case two_param_place_controls_should_stay_unchanged [6: array_fill_of_dup_opens, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+let m: i64? = None
+let _x = fk([dup(1); 2], m, 2)
+}
+
+=== expect clean ===
+=== case two_param_place_controls_should_stay_unchanged [7: picks_by_context_with_string_sibling, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+let p = Picker()
+let _r1 = outer(Two(a: p.pick(), b: 1), "hi")
+}
+
+=== expect clean ===
+=== case two_param_place_controls_should_stay_unchanged [8: picks_by_context_with_i64_sibling, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+let p = Picker()
+let n: i64 = 2
+let _r2 = outer(Two(a: p.pick(), b: 1), n)
+}
+
+=== expect clean ===
+=== case two_param_place_controls_should_stay_unchanged [9: picks_by_context_in_array_with_sibling, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+let p = Picker()
+let _r3 = outer_arr([Two(a: p.pick(), b: 1)], "hi")
+}
+
+=== expect clean ===
+=== case two_param_place_controls_should_stay_unchanged [10: picks_by_context_nested_in_id, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+let p = Picker()
+let _r4 = id(outer(Two(a: p.pick(), b: 1), "hi"))
+}
+
+=== expect clean ===
+=== case two_param_place_controls_should_stay_unchanged [11: bare_param_with_open_assoc_arg, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+let b = None
+let _x = id(get_raw_item(b))
+let _k: BStr? = b
+}
+
+=== expect clean ===
+=== case two_param_place_controls_should_stay_unchanged [12: two_param_if_with_open_assoc_first_valid, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+let b = None
+take(if true { Two(a: true, b: Two(a: 1, b: get_item(b))) } else { Two(a: false, b: Two(a: 2, b: None)) })
+let _k: BStr? = b
+}
+
+=== expect clean ===
+=== case two_param_place_controls_should_stay_unchanged [13: two_param_if_with_open_assoc_second_valid, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+let b = None
+take(if true { Two(a: false, b: Two(a: 2, b: None)) } else { Two(a: true, b: Two(a: 1, b: get_item(b))) })
+let _k: BStr? = b
+}
+
+=== expect clean ===
+=== case two_param_place_controls_should_stay_unchanged [14: direct_dup_stays_closed, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+    let m: i64? = None
+    let _x = fd(dup(1), m, 2)
+}
+
+=== expect codes ===
+E0032 36:14
+=== case two_param_place_controls_should_stay_unchanged [15: direct_block_dup_stays_closed, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+    let m: i64? = None
+    let _x = fd({ dup(1) }, m, 2)
+}
+
+=== expect codes ===
+E0032 36:14
+=== case two_param_place_controls_should_stay_unchanged [16: direct_dbg_dup_stays_closed, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+    let m: i64? = None
+    let _x = fd(dbg(dup(1)), m, 2)
+}
+
+=== expect codes ===
+E0032 36:14
+=== case two_param_place_controls_should_stay_unchanged [17: direct_two_beside_none_stays_closed, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+    let _x = fd(Two(a: 1, b: 1), None, 1)
+}
+
+=== expect codes ===
+E0032 35:14
+=== case two_param_place_controls_should_stay_unchanged [18: direct_some_dup_stays_closed, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+    let m: i64? = None
+    let _x = fd_opt(Some(dup(1)), m, 2)
+}
+
+=== expect codes ===
+E0032 36:14
+=== case two_param_place_controls_should_stay_unchanged [19: open_assoc_real_shape_misfit, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+    let b = None
+    take(Two(a: true, b: get_item(b)))
+    let _k: BStr? = b
+}
+
+=== expect codes ===
+E0032 36:10
+=== case two_param_place_controls_should_stay_unchanged [20: open_assoc_wrong_settled_type, unchanged] ===
+=== source ===
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { "ok" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic("x") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+fn main() {
+    let b = None
+    take(Two(a: true, b: Two(a: 1, b: get_item(b))))
+    let _k: BInt? = b
+}
+
+=== expect codes ===
+E0032 36:10

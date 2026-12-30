@@ -336,25 +336,6 @@ fn main() {
 }
 
 #[test]
-fn ignored_params_should_allow_repeated_underscore_in_named_fn() {
-    // GIVEN a named function with two `_` parameters
-    // WHEN checked
-    // THEN it checks clean with no duplicate-name error
-    let src = "\
-fn first(x: i64, _: i64, _: string) -> i64 {
-    x
-}
-
-fn main() {
-    let _ = first(1, 2, \"a\")
-}
-";
-    let (program, ds) = checked(src);
-    assert!(ds.is_empty(), "{ds:?}");
-    assert!(program.is_some());
-}
-
-#[test]
 fn const_with_declared_function_should_report_constant_not_known() {
     // GIVEN a non-generic user function and the generic prelude function `exchange`
     // WHEN used in a `const` initializer
@@ -1000,31 +981,6 @@ fn main() {
 }
 ";
     let (program, ds) = check_with_prelude(src);
-    assert!(ds.is_empty(), "{ds:?}");
-    assert!(program.is_some());
-}
-
-#[test]
-fn function_value_call_with_exiting_arg_should_check() {
-    // GIVEN a function value and a helper that returns early inside an argument position
-    // WHEN the function value is called with that exiting argument
-    // THEN the checker accepts the call
-    let src = "\
-fn take(a: string, b: i64) -> i64 {
-    b
-}
-
-fn run(flag: bool) -> i64 {
-    let f: (string, i64) -> i64 = take
-    let s = \"hello\"
-    f(s, if flag { return 0 } else { 1 })
-}
-
-fn main() {
-    let _ = run(true)
-}
-";
-    let (program, ds) = checked(src);
     assert!(ds.is_empty(), "{ds:?}");
     assert!(program.is_some());
 }
