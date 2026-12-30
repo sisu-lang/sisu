@@ -405,19 +405,25 @@ pub(crate) const NAME_LIMIT: usize = 256;
 
 /// Whether `ty` holds a prelude-only `$` struct at any depth.
 pub(crate) fn holds_hidden_name(ty: Type, is_hidden_struct: &impl Fn(StructId) -> bool) -> bool {
-    if let TypeKind::Struct(id, _) = ty.kind()
-        && is_hidden_struct(id)
-    {
-        return true;
-    }
-    let mut found = false;
-    let _ = ty.map_children(|child| {
-        if !found && holds_hidden_name(child, is_hidden_struct) {
-            found = true;
+    let mut seen = FxHashSet::default();
+    let mut stack = vec![ty];
+    while let Some(cur) = stack.pop() {
+        if !seen.insert(cur) {
+            continue;
         }
-        child
-    });
-    found
+        if let TypeKind::Struct(id, _) = cur.kind()
+            && is_hidden_struct(id)
+        {
+            return true;
+        }
+        let _ = cur.map_children(|child| {
+            if !seen.contains(&child) {
+                stack.push(child);
+            }
+            child
+        });
+    }
+    false
 }
 
 /// Formats `ty` for user-facing display, rendering prelude-only `$` iterators as
@@ -1785,6 +1791,25 @@ mod tests {
         READS.set(0);
         assert_eq!(plain.anys(), []);
         assert_eq!(READS.get(), 1);
+    }
+
+    #[test]
+    fn holds_hidden_name_should_read_each_shared_type_once() {
+        let hidden_id = StructId(9);
+        let is_hidden = |id: StructId| id == hidden_id;
+        let hidden = Type::intern(TypeKind::Struct(hidden_id, TypeArgs::NONE));
+        let reads = |leaf, depth, want| {
+            let ty = doubled(leaf, depth);
+            READS.set(0);
+            assert_eq!(holds_hidden_name(ty, &is_hidden), want, "depth {depth}");
+            READS.get()
+        };
+        crate::mir::tests::assert_near_linear(
+            reads(Type::I64, 20, false),
+            reads(Type::I64, 40, false),
+            reads(Type::I64, 60, false),
+        );
+        assert!(holds_hidden_name(doubled(hidden, 20), &is_hidden));
     }
 
     /// One interface in two `any` types of one type is found once.

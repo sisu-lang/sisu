@@ -3816,12 +3816,7 @@ impl Checker<'_> {
                 .get(id.0)
                 .is_some_and(|s| s.name.span.in_prelude() && s.name.name.as_str().starts_with('$'))
         };
-        if crate::types::holds_hidden_name(ty, &is_hidden) {
-            return crate::types::format_shown_type(ty, &|head| self.head(head), &is_hidden);
-        }
-        let mut name = String::new();
-        write_type(&mut name, ty, |head| self.head(head));
-        name
+        crate::types::format_shown_type(ty, &|head| self.head(head), &is_hidden)
     }
 
     fn holds_hidden_name(&self, ty: Type) -> bool {

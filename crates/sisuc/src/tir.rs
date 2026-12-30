@@ -3272,11 +3272,7 @@ impl Program {
     /// `<iterator of T>`.
     pub(crate) fn shown_type_name(&self, ty: Type) -> String {
         let is_hidden = |id: StructId| self.structs[id.0].name.starts_with('$');
-        if crate::types::holds_hidden_name(ty, &is_hidden) {
-            crate::types::format_shown_type(ty, &|head| self.head(head), &is_hidden)
-        } else {
-            self.type_name(ty)
-        }
+        crate::types::format_shown_type(ty, &|head| self.head(head), &is_hidden)
     }
 
     /// `<a, b>` for `args`, each named as `type_name` names it; nothing for none.
