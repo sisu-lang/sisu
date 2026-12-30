@@ -1442,6 +1442,23 @@ pub(crate) fn bind_budgeted(
     Ok(Some(TypeArgs::intern(&list)))
 }
 
+/// Binds an interface extension's type parameters (`Self` at slot 0, block parameters at
+/// `1..params`) from `receiver` and `(pattern, actual)` interface argument and binding pairs.
+pub(crate) fn bind_extension(
+    receiver: Type,
+    params: usize,
+    pairs: &[(Type, Type)],
+) -> Option<TypeArgs> {
+    let mut slots = vec![None; params];
+    slots[0] = Some(receiver);
+    for &(pattern, actual) in pairs {
+        matches_budgeted(pattern, actual, &mut slots, &mut None)
+            .expect("unbounded extension bind should not hit a budget")?;
+    }
+    let list = slots.into_iter().collect::<Option<Vec<Type>>>()?;
+    Some(TypeArgs::intern(&list))
+}
+
 /// Records in `slots` what each parameter of `pattern` stands for in `ty`.
 fn matches_budgeted(
     pattern: Type,

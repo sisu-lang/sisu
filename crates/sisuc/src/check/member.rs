@@ -70,6 +70,8 @@ pub(super) type FoundField = (FieldOwner, usize, Option<Type>);
 pub(super) enum Found {
     /// A method that the program writes.
     Func(tir::FuncId),
+    /// An interface extension method matched via `lookup_interface_extension`.
+    Extension(super::extend::ExtensionHit),
     /// A struct field holding a function value.
     FuncField {
         owner: FieldOwner,
@@ -568,9 +570,15 @@ impl Checker<'_> {
             Some(Declared::Known(_)) | None => {}
         }
         self.conforming_methods(ty, name);
-        !self.candidates.is_empty()
-            && (self.candidates.iter())
-                .all(|&(func, ..)| self.signatures[func.0].self_mode.is_mut())
+        if !self.candidates.is_empty() {
+            return (self.candidates.iter())
+                .all(|&(func, ..)| self.signatures[func.0].self_mode.is_mut());
+        }
+        matches!(
+            self.lookup_interface_extension(ty, name),
+            super::extend::ExtensionLookup::One(hit)
+                if self.signatures[hit.func.0].self_mode.is_mut()
+        )
     }
 
     /// Whether `method` on `ty` takes `mut self` or mutates an array (`push`). Also true for a
@@ -618,7 +626,7 @@ impl Checker<'_> {
         let body = match holder {
             Holder::Struct(s) => self.structs[s.0].methods.get(&name),
             Holder::Enum(e) => self.enums[e.0].methods.get(&name),
-            Holder::Array | Holder::Number(_) => None,
+            Holder::Array | Holder::Number(_) | Holder::Interface(_) => None,
         };
         if let Some(&body) = body {
             return Some(body);
@@ -710,6 +718,10 @@ impl Checker<'_> {
     /// that has one, or the one that the call's context picks (`pick_conforming`). `Err` with
     /// the proof when there is none, reported unless the type is `Error`. The type is no
     /// optional: `method_of_payload` takes the method from the payload.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "enforces own, conformance, interface extension, Display, and field lookup order in one place"
+    )]
     pub(super) fn find_method(
         &mut self,
         value: &Checked,
@@ -734,6 +746,61 @@ impl Checker<'_> {
         self.conforming_methods(ty, name.name);
         match self.candidates[..] {
             [] => {
+                // Static precedence: own method and conformance methods already beat interface
+                // extensions. Try interface extensions before generated Display and missing-method
+                // fallbacks.
+                if masked.is_none() && self.failed_block.is_none() {
+                    match self.lookup_interface_extension(ty, name.name) {
+                        super::extend::ExtensionLookup::None => {}
+                        super::extend::ExtensionLookup::One(hit) => {
+                            if !ty.holds_infer() && self.is_move_only(ty) {
+                                return Err((
+                                    self.error(DiagnosticKind::MoveOnlyNeedsCopy {
+                                        ty: self.type_name(ty),
+                                        at: span,
+                                        reason:
+                                            crate::diagnostic::MoveOnlyReason::ExtendNeedsCopy {
+                                                param: "Self".to_string(),
+                                            },
+                                    }),
+                                    None,
+                                ));
+                            }
+                            if !self.block_holds(hit.at, hit.stands) {
+                                return Err((
+                                    self.report_extension_bound(
+                                        hit.at,
+                                        hit.stands,
+                                        span,
+                                        name.name.as_str(),
+                                    ),
+                                    None,
+                                ));
+                            }
+                            self.deprecated_use(
+                                name.span,
+                                super::attribute::DeprecatedDecl::Func(hit.func),
+                            );
+                            return Ok(Found::Extension(hit));
+                        }
+                        super::extend::ExtensionLookup::Ambiguous(hits) => {
+                            let interfaces = hits
+                                .iter()
+                                .map(|hit| self.bound_text(hit.interface, hit.iargs))
+                                .collect();
+                            return Err((
+                                self.error(DiagnosticKind::Ambiguous {
+                                    method: name.name.to_string(),
+                                    receiver: self.type_name(ty),
+                                    interfaces,
+                                    at: name.span,
+                                    help: None,
+                                }),
+                                None,
+                            ));
+                        }
+                    }
+                }
                 // Every type has a `Display`: when no method `to_string` answers the call, because
                 // there is none or its bounds fail for the receiver, the generated one does. No
                 // other method has a fallback. A written method whose bounds fail keeps its report

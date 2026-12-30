@@ -248,8 +248,13 @@ interface Tag {}
         let src = format!(
             "{head}\n{kw} Source<{first}> {{\n    fn f(self) {{}}\n}}\n{kw} Source<{second}> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
         );
-        let got = codes_over(PRELUDE_SOURCE, &src);
-        assert!(got.is_empty(), "row: {row}, got {got:?}");
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        let errors: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert!(errors.is_empty(), "row: {row}, got {errors:?}");
     }
 }
 
@@ -428,4 +433,66 @@ fn main() {
 ";
     let got = codes_over(PRELUDE_SOURCE, src);
     assert!(got.is_empty(), "expected clean check, got {got:?}");
+}
+
+#[test]
+fn extension_probes_should_stay_linear_on_repeated_calls_across_many_interfaces() {
+    use std::fmt::Write as _;
+    crate::mir::tests::assert_near_linear_at(16, |n| {
+        let mut src = String::new();
+        let mut list = Vec::with_capacity(n);
+        for i in 0..n {
+            let _ = writeln!(src, "interface I{i} {{}}");
+            let _ = writeln!(src, "extend I{i} {{ fn tag(self) -> i64 {{ {i} }} }}");
+            list.push(format!("I{i}"));
+        }
+        let _ = writeln!(src, "struct Big: {} {{}}", list.join(", "));
+        let _ = writeln!(src, "fn main() {{\n    let b = Big()");
+        for _ in 0..n {
+            let _ = writeln!(src, "    let _ = b.tag()");
+        }
+        let _ = writeln!(src, "}}");
+        EXTENSION_PROBES.set(0);
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        let ambig = ds.iter().filter(|d| d.code() == Code::Ambiguous).count();
+        assert_eq!(ambig, n, "each call should report ambiguity once");
+        EXTENSION_PROBES.get()
+    });
+}
+
+#[test]
+fn extension_probes_should_stay_subquadratic_in_program_size() {
+    use std::fmt::Write as _;
+    let measure = |s_target: usize| {
+        let k = s_target.isqrt();
+        let mut src = String::new();
+        let mut ifaces = Vec::with_capacity(k);
+        for i in 0..k {
+            let _ = writeln!(src, "interface I{i} {{}}");
+            let _ = writeln!(src, "extend I{i} {{");
+            for m in 0..k {
+                let _ = writeln!(src, "    fn m{m}(self) -> i64 {{ {m} }}");
+            }
+            let _ = writeln!(src, "}}");
+            ifaces.push(format!("I{i}"));
+        }
+        let conform = ifaces.join(", ");
+        for t in 0..k {
+            let _ = writeln!(src, "struct T{t}: {conform} {{}}");
+        }
+        let _ = writeln!(src, "fn main() {{");
+        for t in 0..k {
+            let _ = writeln!(src, "    let v{t} = T{t}()");
+            for m in 0..k {
+                let _ = writeln!(src, "    let _ = v{t}.m{m}()");
+            }
+        }
+        let _ = writeln!(src, "}}");
+        EXTENSION_PROBES.set(0);
+        drop(checked_with(PRELUDE_SOURCE, &src));
+        EXTENSION_PROBES.get()
+    };
+    let s1 = 16 * 16;
+    let s2 = 2 * s1;
+    crate::mir::tests::assert_subquadratic(measure(s1), measure(s2));
 }

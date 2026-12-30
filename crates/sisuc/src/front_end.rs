@@ -3572,7 +3572,7 @@ fn main() {
             (
                 "extend of an interface",
                 "extend Eq {\n    fn m(self) {}\n}\nfn main() {}\n",
-                &[(IfaceType, (1, 8))],
+                &[(Code::CannotExtend, (1, 8))],
             ),
             (
                 "optional bound",
@@ -3582,7 +3582,11 @@ fn main() {
             (
                 "a language interface is not poisoned, extend",
                 "interface Eq\n{}\nextend Eq {\n    fn m(self) {}\n}\nfn main() {}\n",
-                &[(Built, (1, 11)), (Brace, (2, 1)), (IfaceType, (3, 8))],
+                &[
+                    (Built, (1, 11)),
+                    (Brace, (2, 1)),
+                    (Code::CannotExtend, (3, 8)),
+                ],
             ),
             (
                 "a language interface is not poisoned, optional bound",

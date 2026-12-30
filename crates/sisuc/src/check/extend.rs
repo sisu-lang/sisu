@@ -1,28 +1,81 @@
 //! `extend` blocks: their targets, their methods, and the methods of one name that a class or an
 //! enum holds in its body and in plain blocks.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::assoc::Choice;
 use super::attribute::Target;
 use super::generic::named_params;
-use super::interface::{Bound, Bounds};
+pub(super) use super::infer::BindingHead;
+use super::infer::{binding_head, same_args};
+use super::interface::{AssocBindingSite, Bound, Bounds};
 use super::reports::Reported;
 use super::{Checker, Choices, Declared, Definition, DiagnosticKind, Holder, SelfType, Symbol};
 use crate::ast;
-use crate::conformance::{bind, overlap};
+use crate::conformance::{BOUND_CLOSURE_LIMIT, bind, bind_extension, interface_closure, overlap};
 use crate::diagnostic::{
-    BlockBound, BlockNeed, BoundLabel, CannotExtendForm, Earlier, NoCopyReason,
+    BlockBound, BlockNeed, BoundLabel, CannotExtendForm, DefinedTwiceHelp, Earlier, NoCopyReason,
 };
 use crate::lexer::{TokenKind, lex};
 use crate::number::NumberType;
 use crate::source::Span;
-use crate::tir::{self, Type, TypeKind};
+use crate::tir::{self, InterfaceId, Type, TypeArgs, TypeKind, head_of};
+
+/// Interfaces defining an extension method of one name, in deterministic order with a lookup set.
+#[derive(Default)]
+pub(super) struct ExtensionNameEntry {
+    pub(super) order: Vec<InterfaceId>,
+    pub(super) set: FxHashSet<InterfaceId>,
+}
+
+impl ExtensionNameEntry {
+    fn insert(&mut self, iface: InterfaceId) {
+        if self.set.insert(iface) {
+            self.order.push(iface);
+        }
+    }
+}
+
+/// Dispatch shape for an `(interface, method)` pair across `extend I` blocks.
+#[derive(Clone, Copy)]
+pub(super) enum ExtensionKey {
+    /// One valid extension defines this `(interface, method)` pair.
+    Single { at: usize, func: tir::FuncId },
+    /// Multiple valid extensions share this name with matching interface args and one bound
+    /// associated type with distinct outer heads.
+    ByHead {
+        params: usize,
+        iargs: TypeArgs,
+        declarer: InterfaceId,
+        declarer_args: TypeArgs,
+        assoc: u32,
+    },
+}
+
+/// One matching interface extension hit for a call site.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ExtensionHit {
+    pub(super) at: usize,
+    pub(super) func: tir::FuncId,
+    pub(super) interface: InterfaceId,
+    pub(super) iargs: TypeArgs,
+    /// `[receiver, ...extension_type_param_bindings]`
+    pub(super) stands: TypeArgs,
+}
+
+/// Result of looking up interface extensions for `(receiver, method)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ExtensionLookup {
+    None,
+    One(ExtensionHit),
+    Ambiguous(Vec<ExtensionHit>),
+}
 
 /// A definition of a method name, among those of a class or an enum: where its name is, its
 /// kind, and the target and type parameters of the block that holds it; none for the body.
 type Def = (Span, Definition, Option<(Type, usize)>);
 
-/// An `extend` block whose target is a class or an enum.
+/// An `extend` block whose target is a class, an enum, a built-in type, or an interface.
 pub(super) struct Extension {
     pub(super) holder: Holder,
     /// The `extend` keyword through the target, as written: where W0012 reports an unused block.
@@ -30,12 +83,14 @@ pub(super) struct Extension {
     /// The target, as written.
     pub(super) written: Span,
     pub(super) target: Type,
-    /// The block's type parameters, which are the `Param`s of `target`, numbered from 0.
+    /// The block's type parameters. For `Holder::Interface`, `Self` is at index 0.
     pub(super) type_params: Vec<Symbol>,
     /// The bounds of each of `type_params`.
     pub(super) bounds: Vec<Bounds>,
     /// The interface of an `extend T: I` block, and where it is written.
     pub(super) interface: Option<(Bound, Span)>,
+    /// The target interface bound of an `extend I<...>` block (`Holder::Interface` only).
+    pub(super) iface_target: Option<Bound>,
     /// The associated types the block chooses.
     pub(super) assoc: std::rc::Rc<Choices>,
     /// The first method of each name.
@@ -63,6 +118,10 @@ impl<'a> Checker<'_> {
         extend: &'a ast::Extend,
         declared: &mut Vec<(&'a ast::Function, SelfType)>,
     ) {
+        if extend.interface.is_none() && self.is_interface_name(&extend.target) {
+            self.extend_interface_signatures(extend, declared);
+            return;
+        }
         let params = self.type_params(&[], &extend.type_params);
         self.body.types.set_type_params(&params);
         // `Self` is the target in the bounds of the block's parameters, in the interface the block
@@ -199,6 +258,7 @@ impl<'a> Checker<'_> {
                 type_params: params,
                 bounds,
                 interface: interface.flatten(),
+                iface_target: None,
                 assoc,
                 methods,
                 has_broken_method: !extend.broken_methods.is_empty(),
@@ -208,6 +268,250 @@ impl<'a> Checker<'_> {
         } else {
             self.record_failed_block(extend, target);
         }
+    }
+
+    /// Resolves an `extend I` or `extend<T> I<Item = ...>` block and records its methods under
+    /// `Holder::Interface(id)`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps interface target resolution, Self scoping, and method signatures in one pass"
+    )]
+    fn extend_interface_signatures(
+        &mut self,
+        extend: &'a ast::Extend,
+        declared: &mut Vec<(&'a ast::Function, SelfType)>,
+    ) {
+        let ty = &extend.target;
+        let iface_ident = match &ty.kind {
+            ast::TypeKind::Applied(applied) => applied.name,
+            ast::TypeKind::Name(name) => *name,
+            _ => unreachable!("an interface name should be a name or an applied name"),
+        };
+        let Some(super::names::Resolved::Item(super::names::ItemId::Interface(id))) =
+            Some(self.meaning(
+                iface_ident,
+                super::names::Site::new(super::names::Position::Type, false),
+            ))
+        else {
+            unreachable!("`is_interface_name` should hold for an interface extension target");
+        };
+        let self_sym = Symbol::intern("Self");
+        let self_param = Type::intern(TypeKind::Param(self_sym, 0));
+        let mut params = Vec::with_capacity(1 + extend.type_params.len());
+        params.push(self_sym);
+        params.extend(self.type_params(&[], &extend.type_params));
+        let mut owner_ast_params = Vec::with_capacity(1 + extend.type_params.len());
+        owner_ast_params.push(ast::TypeParam {
+            name: ast::Ident {
+                name: self_sym,
+                span: ty.bare,
+            },
+            bounds: Vec::new(),
+        });
+        owner_ast_params.extend(extend.type_params.iter().cloned());
+        self.body.types.set_type_params(&params);
+        self.body.types.self_type = SelfType::Known(self_param);
+        let mut bounds = self.declare_bounds(
+            1,
+            vec![Bounds::default()],
+            &extend.type_params,
+            super::interface::NoCopySite::Allowed,
+        );
+        let forbidden = if !ty.bare.in_prelude() && self.is_prelude_interface(id) {
+            self.error(DiagnosticKind::CannotExtend {
+                written: iface_ident.to_string(),
+                at: ty.bare,
+                form: CannotExtendForm::PreludeInterface {
+                    method: extend.methods.first().map(|m| m.name.name.to_string()),
+                },
+            });
+            true
+        } else if self.is_no_copy(id) {
+            self.error(DiagnosticKind::NoCopyNotAllowed {
+                at: ty.bare,
+                reason: NoCopyReason::InterfaceInherit,
+            });
+            true
+        } else {
+            false
+        };
+        let mut bound = if forbidden {
+            None
+        } else {
+            self.bound(ty, Some(self_param))
+        };
+        let mut failed = forbidden || bound.is_none();
+        if let Some(b) = &mut bound
+            && let ast::TypeKind::Applied(applied) = &ty.kind
+            && !applied.bindings.is_empty()
+        {
+            let (resolved, b_failed) = self.resolve_bound_bindings(
+                b,
+                self_param,
+                &applied.bindings,
+                AssocBindingSite::TypeParam,
+            );
+            if !resolved.is_empty() {
+                b.bindings = Some(resolved.into());
+            }
+            failed |= b_failed;
+        }
+        if let Some(b) = &bound {
+            bounds[0] = Bounds {
+                list: vec![b.clone()],
+                ..Bounds::default()
+            };
+            failed |= self.unused_interface_params(extend, b, params.len());
+        }
+        let usable_bound = bound.filter(|_| !failed);
+        let receiver = usable_bound
+            .as_ref()
+            .map_or(SelfType::Failed, |_| SelfType::Known(self_param));
+        let assoc = std::rc::Rc::new(if let Some(b) = &usable_bound {
+            self.interface_extension_assoc(self_param, b)
+        } else {
+            Choices::default()
+        });
+        self.body.types.self_type = receiver;
+        self.body.types.assoc = std::rc::Rc::clone(&assoc);
+        let name = self.interfaces[id.0].name.name.to_string();
+        let at = self.extensions.len();
+        let mut methods = FxHashMap::default();
+        let mut first = FxHashMap::default();
+        for method in &extend.methods {
+            let func = tir::FuncId(self.signatures.len());
+            if self.first_definition(&mut first, Definition::Method, Some(&name), &method.name)
+                && usable_bound.is_some()
+            {
+                methods.insert(method.name.name, func);
+                self.extension_methods
+                    .entry((Holder::Interface(id), method.name.name))
+                    .or_default()
+                    .push((at, func));
+            }
+            let signature = format!("{name}.{}", method.name.name);
+            self.signature(
+                method,
+                signature,
+                &owner_ast_params,
+                bounds.clone(),
+                Target::Method,
+            );
+            if usable_bound.is_some() {
+                self.signatures[func.0].extension = Some(at);
+            }
+            if let Some(ast::MutSelf {
+                annotation: Some(annotation),
+                ..
+            }) = &method.mut_self
+            {
+                self.error(DiagnosticKind::Expected {
+                    what: "`)`".to_string(),
+                    found: "`:`".to_string(),
+                    at: Span::new(annotation.start(), annotation.start() + 1),
+                });
+            }
+            declared.push((method, receiver));
+        }
+        self.body.types.clear_type_params();
+        self.body.types.self_type = SelfType::Absent;
+        self.body.types.assoc = std::rc::Rc::default();
+        if let Some(b) = usable_bound {
+            for method in &extend.broken_methods {
+                let reported = self.proof(method.span); // proof: parser mark
+                self.broken_extension_methods
+                    .insert((Holder::Interface(id), method.name), reported);
+            }
+            self.extensions.push(Extension {
+                holder: Holder::Interface(id),
+                header: extend.keyword.to(extend.target.bare),
+                written: extend.target.bare,
+                target: self_param,
+                type_params: params,
+                bounds,
+                interface: None,
+                iface_target: Some(b),
+                assoc,
+                methods,
+                has_broken_method: !extend.broken_methods.is_empty(),
+                duplicate: false,
+            });
+            self.record_block_bounds(at);
+        } else {
+            self.record_failed_block(extend, None);
+        }
+    }
+
+    /// Builds the associated type scope inside `extend I`: bound names resolve to their binding
+    /// type, and unbound names resolve to `Self.Assoc`.
+    fn interface_extension_assoc(&self, self_param: Type, bound: &Bound) -> Choices {
+        let names = self.names_of(bound.interface);
+        let mut with = Vec::with_capacity(1 + bound.args.get().len());
+        with.push(self_param);
+        with.extend_from_slice(bound.args.get());
+        let mut choices = Vec::new();
+        for (&sym, indices) in &names.by_name {
+            let &[at] = indices.as_slice() else {
+                continue;
+            };
+            let decl = names.list[at];
+            let declarer_args = decl.args.subst(&with);
+            let k = decl.k as usize;
+            let ty = bound
+                .bindings_iter()
+                .find(|eq| eq.declarer == decl.declarer && eq.iargs == declarer_args && eq.k == k)
+                .map_or_else(
+                    || {
+                        Type::intern(TypeKind::Assoc(
+                            self_param,
+                            decl.declarer,
+                            declarer_args,
+                            decl.k,
+                        ))
+                    },
+                    |eq| eq.ty,
+                );
+            let span = self.interfaces[decl.declarer.0].assoc[k].name.span;
+            choices.push(Choice {
+                name: ast::Ident { name: sym, span },
+                ty: Some(ty),
+                at: span,
+            });
+        }
+        Choices::new(choices)
+    }
+
+    /// Reports each type parameter of `extend<T> I<...>` that the interface args or bindings do
+    /// not name.
+    fn unused_interface_params(
+        &mut self,
+        extend: &ast::Extend,
+        bound: &Bound,
+        total_params: usize,
+    ) -> bool {
+        let named = named_params(bound.all_types().map(Some), total_params);
+        let written = extend.target.to_string();
+        let header = Span::new(extend.keyword.end(), extend.target.span.start());
+        let mut unused = false;
+        for (param, &is_named) in extend.type_params.iter().zip(&named[1..]) {
+            if is_named {
+                continue;
+            }
+            let remove = (extend.type_params.len() == 1
+                && !self.names_in_block(extend, param.name.name))
+            .then_some(header)
+            .filter(|header| !self.comment_in(&[header.range()]));
+            self.error(DiagnosticKind::CannotExtend {
+                written: param.name.name.to_string(),
+                at: param.name.span,
+                form: CannotExtendForm::Unused {
+                    target: written.clone(),
+                    remove,
+                },
+            });
+            unused = true;
+        }
+        unused
     }
 
     /// Records what a failed block may have given. When the target is a type that the checker
@@ -230,10 +534,10 @@ impl<'a> Checker<'_> {
 
     /// What the type parameters of the block `extension` stand for when its target covers `ty`.
     /// `None` when it does not cover `ty`. Its bounds are not checked.
-    pub(super) fn covers(&self, extension: usize, ty: Type) -> Option<tir::TypeArgs> {
+    pub(super) fn covers(&self, extension: usize, ty: Type) -> Option<TypeArgs> {
         let ext = &self.extensions[extension];
         if ext.type_params.is_empty() {
-            return (ext.target == ty).then_some(tir::TypeArgs::NONE);
+            return (ext.target == ty).then_some(TypeArgs::NONE);
         }
         bind(ext.target, ext.type_params.len(), ty)
     }
@@ -241,7 +545,7 @@ impl<'a> Checker<'_> {
     /// The type arguments of the owner of the method `func`, which a call on a receiver of type
     /// `ty` gives its first type parameters: its class's or enum's, or what the parameters of
     /// its `extend` block stand for.
-    pub(super) fn owner_args(&self, func: tir::FuncId, ty: Type) -> tir::TypeArgs {
+    pub(super) fn owner_args(&self, func: tir::FuncId, ty: Type) -> TypeArgs {
         if let Some(at) = self.signatures[func.0].extension {
             return (self.covers(at, ty))
                 .expect("the block of a method that a call found should cover the receiver");
@@ -254,7 +558,7 @@ impl<'a> Checker<'_> {
 
     /// Whether the bounds of the block `extension` hold for `stands`, what its type parameters
     /// stand for.
-    pub(super) fn block_holds(&mut self, extension: usize, stands: tir::TypeArgs) -> bool {
+    pub(super) fn block_holds(&mut self, extension: usize, stands: TypeArgs) -> bool {
         self.first_failed_bound(extension, stands).is_none()
     }
 
@@ -263,7 +567,7 @@ impl<'a> Checker<'_> {
     pub(super) fn first_failed_bound(
         &mut self,
         extension: usize,
-        stands: tir::TypeArgs,
+        stands: TypeArgs,
     ) -> Option<(usize, Result<Bound, Symbol>)> {
         let bounds = self.extensions[extension].bounds.clone();
         let params = self.extensions[extension].type_params.clone();
@@ -304,6 +608,17 @@ impl<'a> Checker<'_> {
         let stands = self
             .covers(extension, ty)
             .expect("a block that fails its bounds should cover the receiver");
+        self.report_extension_bound(extension, stands, span, method)
+    }
+
+    /// Reports the first bound of `extension` that fails for pre-matched `stands`.
+    pub(super) fn report_extension_bound(
+        &mut self,
+        extension: usize,
+        stands: TypeArgs,
+        span: Span,
+        method: &str,
+    ) -> Reported {
         let (i, bound) = (self.first_failed_bound(extension, stands))
             .expect("a block that fails its bounds should have a bound that fails");
         match bound {
@@ -348,7 +663,7 @@ impl<'a> Checker<'_> {
     pub(super) fn method_block_bound(
         &mut self,
         func: tir::FuncId,
-        stands: tir::TypeArgs,
+        stands: TypeArgs,
         method: &str,
         takes: bool,
     ) -> Option<BlockBound> {
@@ -498,11 +813,473 @@ impl<'a> Checker<'_> {
         match holder {
             Holder::Struct(s) => self.structs[s.0].name.name,
             Holder::Enum(e) => self.enums[e.0].name.name,
+            Holder::Interface(i) => self.interfaces[i.0].name.name,
             Holder::Array => Symbol::intern("[]"),
             Holder::Number(num) => Symbol::intern(num.name()),
         }
     }
 
+    /// Validates interface extension methods (requirement collisions and head-disjoint rules)
+    /// and populates `extension_names`, `extension_keys`, and `extension_map`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates requirement collisions, head-disjoint rules, and builds the index in one pass"
+    )]
+    pub(super) fn interface_extension_index(&mut self) {
+        type Entry = (InterfaceId, Symbol, Vec<(usize, tir::FuncId)>);
+        let mut entries: Vec<Entry> = self
+            .extension_methods
+            .iter()
+            .filter_map(|(&(holder, name), list)| match holder {
+                Holder::Interface(iface) => Some((iface, name, list.clone())),
+                Holder::Struct(_) | Holder::Enum(_) | Holder::Array | Holder::Number(_) => None,
+            })
+            .collect();
+        entries.sort_by_key(|(iface, name, list)| {
+            let first = list
+                .first()
+                .map_or(usize::MAX, |&(_, f)| self.signatures[f.0].span.start());
+            (first, iface.0, name.as_str())
+        });
+        let mut reports = Vec::new();
+        for (iface, name, list) in entries {
+            let info = &self.interfaces[iface.0];
+            if let Some(req) = info.requirements.iter().find(|r| r.name.name == name) {
+                let owner = info.name.name.to_string();
+                let req_span = req.name.span;
+                for &(_, func) in &list {
+                    let span = self.signatures[func.0].span;
+                    reports.push(super::defined_twice(
+                        Definition::Method,
+                        &ast::Ident { name, span },
+                        Earlier::At {
+                            span: req_span,
+                            kind: Definition::Method,
+                            owner: Some(owner.clone()),
+                        },
+                    ));
+                }
+                continue;
+            }
+            let Some(&(first_at, first_func)) = list.first() else {
+                continue;
+            };
+            let has_assoc = !self.names_of(iface).list.is_empty();
+            let help = has_assoc.then_some(DefinedTwiceHelp::ExtensionHeadClash);
+            if list.len() == 1 {
+                self.extension_keys.insert(
+                    (iface, name),
+                    ExtensionKey::Single {
+                        at: first_at,
+                        func: first_func,
+                    },
+                );
+                self.extension_names.entry(name).or_default().insert(iface);
+                continue;
+            }
+            let owner = info.name.name.to_string();
+            let first_span = self.signatures[first_func.0].span;
+            let first_bound = self.extensions[first_at]
+                .iface_target
+                .as_ref()
+                .expect("interface extension should hold its target bound");
+            let first_single = single_binding_head(first_bound);
+            let mut valid: Vec<(usize, tir::FuncId, Option<BindingHead>)> = vec![(
+                first_at,
+                first_func,
+                first_single.map(|(_, _, _, head)| head),
+            )];
+            let mut seen_heads: FxHashMap<BindingHead, Span> = FxHashMap::default();
+            if let Some((_, _, _, head)) = first_single {
+                seen_heads.insert(head, first_span);
+            }
+            for &(at, func) in &list[1..] {
+                let span = self.signatures[func.0].span;
+                let bound = self.extensions[at]
+                    .iface_target
+                    .as_ref()
+                    .expect("interface extension should hold its target bound");
+                let candidate = single_binding_head(bound);
+                let clash_span = match (first_single, candidate) {
+                    (Some((fd, fia, fk, _)), Some((cd, cia, ck, chead)))
+                        if same_args(first_bound.args, bound.args)
+                            && fd == cd
+                            && fk == ck
+                            && same_args(fia, cia) =>
+                    {
+                        if let Some(&prev) = seen_heads.get(&chead) {
+                            Some(prev)
+                        } else {
+                            seen_heads.insert(chead, span);
+                            valid.push((at, func, Some(chead)));
+                            None
+                        }
+                    }
+                    _ => Some(first_span),
+                };
+                if let Some(earlier) = clash_span {
+                    reports.push(super::defined_twice_help(
+                        Definition::Method,
+                        &ast::Ident { name, span },
+                        Earlier::At {
+                            span: earlier,
+                            kind: Definition::Method,
+                            owner: Some(owner.clone()),
+                        },
+                        help,
+                    ));
+                }
+            }
+            if valid.len() == 1 {
+                self.extension_keys.insert(
+                    (iface, name),
+                    ExtensionKey::Single {
+                        at: valid[0].0,
+                        func: valid[0].1,
+                    },
+                );
+            } else if let Some((declarer, declarer_args, assoc, _)) = first_single {
+                self.extension_keys.insert(
+                    (iface, name),
+                    ExtensionKey::ByHead {
+                        params: self.extensions[first_at].type_params.len(),
+                        iargs: first_bound.args,
+                        declarer,
+                        declarer_args,
+                        assoc: u32::try_from(assoc)
+                            .expect("an interface should have fewer than 2^32 associated types"),
+                    },
+                );
+                for (at, func, head) in valid {
+                    let head = head.expect("multi-extension entry should have a binding head");
+                    self.extension_map.insert((iface, name, head), (at, func));
+                }
+            }
+            self.extension_names.entry(name).or_default().insert(iface);
+        }
+        for report in reports {
+            self.error(report);
+        }
+    }
+
+    /// Finds matching `extend I` methods for a receiver of type `ty` and method name `name`.
+    /// Probes the smaller side between the receiver's interfaces and `extension_names[name]`,
+    /// then indexes `(InterfaceId, Symbol, BindingHead)` when multiple extensions share `name`.
+    ///
+    /// Memoizes results by `(receiver, name)` on `Checker` for concrete receivers and on
+    /// `Body.types` for receivers holding a type parameter. Never caches keys with
+    /// `holds_infer()`.
+    ///
+    /// The sixth recorded exception to "A pass is linear in the program" (user, 2026-11-04):
+    /// probing the smaller side between receiver interfaces and `extension_names` bounds each
+    /// uncached `(receiver, name)` lookup to `min(|receiver_ifaces|, |ext_ifaces|)` probes,
+    /// giving `O(S' * sqrt(S))` total probes across the program. The worst input is `sqrt(S)`
+    /// types conforming to `sqrt(S)` interfaces with `sqrt(S)` extension methods, guarded by
+    /// `EXTENSION_PROBES`.
+    pub(super) fn lookup_interface_extension(&mut self, ty: Type, name: Symbol) -> ExtensionLookup {
+        let open = ty.holds_infer();
+        let has_param = ty.has_param();
+        if !open {
+            let cached = if has_param {
+                self.body.types.extension_memo.get(&(ty, name))
+            } else {
+                self.extension_memo.get(&(ty, name))
+            };
+            if let Some(hit) = cached {
+                return hit.clone();
+            }
+        }
+        let Some(ext_order) = self.extension_names.get(&name).map(|e| e.order.clone()) else {
+            if !open {
+                let target = if has_param {
+                    &mut self.body.types.extension_memo
+                } else {
+                    &mut self.extension_memo
+                };
+                target.insert((ty, name), ExtensionLookup::None);
+            }
+            return ExtensionLookup::None;
+        };
+        let ext_set = self.extension_names[&name].set.clone();
+        let receiver_ifaces = self.receiver_interfaces_for_ext(ty, &ext_set);
+        let mut by_iface: FxHashMap<InterfaceId, Vec<TypeArgs>> = FxHashMap::default();
+        let probe_receiver = receiver_ifaces.len() <= ext_order.len();
+        let mut matched_ifaces: Vec<(InterfaceId, TypeArgs)> = Vec::new();
+        if probe_receiver {
+            for &(iface, iargs) in &receiver_ifaces {
+                #[cfg(test)]
+                super::EXTENSION_PROBES.set(super::EXTENSION_PROBES.get() + 1);
+                if ext_set.contains(&iface) {
+                    matched_ifaces.push((iface, iargs));
+                }
+            }
+        } else {
+            for &(iface, iargs) in &receiver_ifaces {
+                by_iface.entry(iface).or_default().push(iargs);
+            }
+            for &iface in &ext_order {
+                #[cfg(test)]
+                super::EXTENSION_PROBES.set(super::EXTENSION_PROBES.get() + 1);
+                if let Some(args_list) = by_iface.get(&iface) {
+                    for &iargs in args_list {
+                        matched_ifaces.push((iface, iargs));
+                    }
+                }
+            }
+        }
+        let mut hits: Vec<ExtensionHit> = Vec::new();
+        let mut seen: FxHashSet<(usize, tir::FuncId, InterfaceId, TypeArgs)> = FxHashSet::default();
+        for (iface, iargs) in matched_ifaces {
+            let Some(&key) = self.extension_keys.get(&(iface, name)) else {
+                continue;
+            };
+            let hit = self.match_extension_key(ty, iface, iargs, name, key);
+            if let Some(hit) = hit
+                && seen.insert((hit.at, hit.func, hit.interface, hit.iargs))
+            {
+                hits.push(hit);
+            }
+        }
+        let result = match hits.len() {
+            0 => ExtensionLookup::None,
+            1 => ExtensionLookup::One(hits[0]),
+            _ => ExtensionLookup::Ambiguous(hits),
+        };
+        if !open {
+            let target = if has_param {
+                &mut self.body.types.extension_memo
+            } else {
+                &mut self.extension_memo
+            };
+            target.insert((ty, name), result.clone());
+        }
+        result
+    }
+
+    /// Collects all `(InterfaceId, TypeArgs)` that `ty` conforms to (including inherited
+    /// interfaces) for extension lookup.
+    fn receiver_interfaces_for_ext(
+        &mut self,
+        ty: Type,
+        ext_set: &FxHashSet<InterfaceId>,
+    ) -> Vec<(InterfaceId, TypeArgs)> {
+        if matches!(
+            ty.kind(),
+            TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..)
+        ) {
+            return self.interfaces_for(ty);
+        }
+        let mut out = Vec::new();
+        let mut seen = FxHashSet::default();
+        if let Some(head) = head_of(ty) {
+            let ifaces: Vec<InterfaceId> = self.conformances.interfaces_of(head).to_vec();
+            let mut roots = Vec::new();
+            for iface in ifaces {
+                for &k in self.conformances.exact_of(iface, head) {
+                    let c = self.conformances.get(iface, k);
+                    if c.target == ty {
+                        roots.push((iface, c.args));
+                    }
+                }
+                let generic: Vec<usize> = self.conformances.generic(iface, head).to_vec();
+                for k in generic {
+                    let c = self.conformances.get(iface, k);
+                    if let Some(bound_args) = bind(c.target, c.type_params, ty) {
+                        let applied_args = c.args.subst(bound_args.get());
+                        let holds = self.conformance_holds(iface, k, bound_args);
+                        if holds {
+                            roots.push((iface, applied_args));
+                        }
+                    }
+                }
+            }
+            for root in roots {
+                let interfaces = &self.interfaces;
+                let closure = interface_closure(
+                    |inherited: InterfaceId| {
+                        interfaces[inherited.0]
+                            .inherits
+                            .iter()
+                            .map(|b| (b.interface, b.args))
+                    },
+                    root,
+                    ty,
+                    BOUND_CLOSURE_LIMIT,
+                    || {},
+                );
+                for entry in closure {
+                    if seen.insert(entry) {
+                        out.push(entry);
+                    }
+                }
+            }
+        }
+        for lang_id in [self.lang.display, self.lang.eq, self.lang.ord] {
+            if ext_set.contains(&lang_id)
+                && seen.insert((lang_id, TypeArgs::NONE))
+                && self.conforms(ty, lang_id, TypeArgs::NONE)
+            {
+                out.push((lang_id, TypeArgs::NONE));
+            }
+        }
+        out
+    }
+
+    /// Whether the conformance `(iface, index)` holds its own parameter bounds for `stands`.
+    fn conformance_holds(&mut self, iface: InterfaceId, index: usize, stands: TypeArgs) -> bool {
+        let c = self.conformances.get(iface, index).clone();
+        for (i, &on) in stands.get().iter().enumerate() {
+            let on = self.table.resolve(on);
+            let allows_no_copy = c.no_copy.get(i).copied().unwrap_or(false);
+            if !allows_no_copy && !on.holds_infer() && self.is_move_only(on) {
+                return false;
+            }
+            if let Some(bounds) = c.bounds.get(i) {
+                for b in bounds {
+                    let applied = tir::ParamBound {
+                        interface: b.interface,
+                        args: b.args.subst(stands.get()),
+                        bindings: b
+                            .bindings
+                            .iter()
+                            .map(|eq| tir::AssocEq {
+                                declarer: eq.declarer,
+                                iargs: eq.iargs.subst(stands.get()),
+                                k: eq.k,
+                                ty: eq.ty.subst(stands.get()),
+                            })
+                            .collect(),
+                    };
+                    if !on.holds_infer() && !self.conforms_param_bound(on, &applied) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// Checks whether a `tir::ParamBound` holds on `on`, including associated type bindings.
+    fn conforms_param_bound(&mut self, on: Type, bound: &tir::ParamBound) -> bool {
+        if !self.conforms(on, bound.interface, bound.args) {
+            return false;
+        }
+        for eq in &bound.bindings {
+            let assoc_ty = Type::intern(TypeKind::Assoc(on, eq.declarer, eq.iargs, eq.k));
+            let resolved = self.resolve_extension_assoc(on, assoc_ty);
+            if resolved != eq.ty {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Resolves `assoc_ty` on receiver `receiver` for extension matching.
+    fn resolve_extension_assoc(&self, receiver: Type, assoc_ty: Type) -> Type {
+        if receiver.has_param() {
+            super::assoc::AssocReducer::new(&self.interfaces, &self.body.types.bounds)
+                .reduce(assoc_ty)
+        } else {
+            self.normalize(assoc_ty).unwrap_or(assoc_ty)
+        }
+    }
+
+    /// Matches a single `ExtensionKey` against receiver `(ty, iface, iargs)`.
+    fn match_extension_key(
+        &self,
+        ty: Type,
+        iface: InterfaceId,
+        iargs: TypeArgs,
+        name: Symbol,
+        key: ExtensionKey,
+    ) -> Option<ExtensionHit> {
+        let (at, func) = match key {
+            ExtensionKey::Single { at, func } => (at, func),
+            ExtensionKey::ByHead {
+                params,
+                iargs: key_iargs,
+                declarer,
+                declarer_args,
+                assoc,
+            } => {
+                if iargs.get().len() != key_iargs.get().len() {
+                    return None;
+                }
+                let mut pairs: Vec<(Type, Type)> = key_iargs
+                    .get()
+                    .iter()
+                    .copied()
+                    .zip(iargs.get().iter().copied())
+                    .collect();
+                let mut slot_with = Vec::with_capacity(1 + key_iargs.get().len());
+                slot_with.push(ty);
+                let sub_declarer_args = if key_iargs.get().iter().any(|t| t.has_param()) {
+                    let bound = bind_extension(ty, params, &pairs)?;
+                    declarer_args.subst(bound.get())
+                } else {
+                    pairs.clear();
+                    if key_iargs != iargs {
+                        return None;
+                    }
+                    declarer_args
+                };
+                slot_with.extend_from_slice(sub_declarer_args.get());
+                let assoc_ty =
+                    Type::intern(TypeKind::Assoc(ty, declarer, sub_declarer_args, assoc));
+                let resolved = self.resolve_extension_assoc(ty, assoc_ty);
+                let head = binding_head(resolved)?;
+                *self.extension_map.get(&(iface, name, head))?
+            }
+        };
+        let bound = self.extensions[at].iface_target.as_ref()?.clone();
+        let total_params = self.extensions[at].type_params.len();
+        if bound.args.get().len() != iargs.get().len() {
+            return None;
+        }
+        let mut pairs: Vec<(Type, Type)> = bound
+            .args
+            .get()
+            .iter()
+            .copied()
+            .zip(iargs.get().iter().copied())
+            .collect();
+        let bindings = bound.bindings;
+        for eq in bindings.as_deref().into_iter().flatten() {
+            let assoc_ty = Type::intern(TypeKind::Assoc(
+                ty,
+                eq.declarer,
+                eq.iargs,
+                u32::try_from(eq.k)
+                    .expect("an interface should have fewer than 2^32 associated types"),
+            ));
+            // Substitute already-known `Self` and interface args into `eq.iargs` before resolving.
+            let sub_assoc = if eq.iargs.get().iter().any(|t| t.has_param()) {
+                let mut with = Vec::with_capacity(1 + iargs.get().len());
+                with.push(ty);
+                with.extend_from_slice(iargs.get());
+                let maybe = eq.iargs.subst(&with);
+                Type::intern(TypeKind::Assoc(
+                    ty,
+                    eq.declarer,
+                    maybe,
+                    u32::try_from(eq.k)
+                        .expect("an interface should have fewer than 2^32 associated types"),
+                ))
+            } else {
+                assoc_ty
+            };
+            let actual = self.resolve_extension_assoc(ty, sub_assoc);
+            pairs.push((eq.ty, actual));
+        }
+        let stands = bind_extension(ty, total_params, &pairs)?;
+        Some(ExtensionHit {
+            at,
+            func,
+            interface: iface,
+            iargs,
+            stands,
+        })
+    }
     /// Reports each method that a class or an enum holds in its body and in plain `extend`
     /// blocks, or in two plain blocks whose targets overlap, by one name, and each plain block's
     /// method named like a field or a variant. They share a namespace; the one that starts last
@@ -519,6 +1296,9 @@ impl<'a> Checker<'_> {
     pub(super) fn extension_clashes(&mut self) {
         let mut reports = Vec::new();
         for (&(holder, name), list) in &self.extension_methods {
+            if matches!(holder, Holder::Interface(_)) {
+                continue;
+            }
             let owner = self.holder_name(holder).to_string();
             let plain = list
                 .iter()
@@ -591,7 +1371,7 @@ impl<'a> Checker<'_> {
     /// The method, field or variant `name` of `holder`'s own declaration, and where its name is.
     fn body_definition(&self, holder: Holder, name: Symbol) -> Option<(Span, Definition)> {
         match holder {
-            Holder::Array | Holder::Number(_) => None,
+            Holder::Array | Holder::Number(_) | Holder::Interface(_) => None,
             Holder::Struct(s) => {
                 let info = &self.structs[s.0];
                 match info.methods.get(&name) {
@@ -637,4 +1417,15 @@ pub(super) fn method_holder(ty: Type) -> Option<Holder> {
         TypeKind::Int(i) => Some(Holder::Number(NumberType::Int(i))),
         _ => holder_of(ty),
     }
+}
+
+/// Extracts `(declarer, declarer_args, assoc_index, head)` when `bound` carries exactly one
+/// associated type binding whose value has a [`BindingHead`].
+fn single_binding_head(bound: &Bound) -> Option<(InterfaceId, TypeArgs, usize, BindingHead)> {
+    let bindings = bound.bindings.as_deref()?;
+    let [eq] = bindings else {
+        return None;
+    };
+    let head = binding_head(eq.ty)?;
+    Some((eq.declarer, eq.iargs, eq.k, head))
 }

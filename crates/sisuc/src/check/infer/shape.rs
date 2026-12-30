@@ -20,6 +20,91 @@ pub(in crate::check) enum Nominal {
     Any(tir::InterfaceId),
 }
 
+/// The outer type constructor (head) of an associated type binding in an interface extension.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::check) enum BindingHead {
+    Struct(tir::StructId),
+    Enum(tir::EnumId),
+    Array,
+    Optional,
+    Function,
+    Any(tir::InterfaceId),
+    Number(crate::number::NumberType),
+    Bool,
+    Char,
+    String,
+    Unit,
+}
+
+/// Returns the outer type constructor of `ty`, or `None` for open, projected, or unheaded types.
+pub(in crate::check) fn binding_head(ty: Type) -> Option<BindingHead> {
+    match ty.kind() {
+        TypeKind::Struct(id, _) => Some(BindingHead::Struct(id)),
+        TypeKind::Enum(id, _) => Some(BindingHead::Enum(id)),
+        TypeKind::Array(_) => Some(BindingHead::Array),
+        TypeKind::Optional(_) => Some(BindingHead::Optional),
+        TypeKind::Function(..) => Some(BindingHead::Function),
+        TypeKind::Any(id, _) => Some(BindingHead::Any(id)),
+        TypeKind::Int(i) => Some(BindingHead::Number(crate::number::NumberType::Int(i))),
+        TypeKind::Float(f) => Some(BindingHead::Number(crate::number::NumberType::Float(f))),
+        TypeKind::Bool => Some(BindingHead::Bool),
+        TypeKind::Char => Some(BindingHead::Char),
+        TypeKind::String => Some(BindingHead::String),
+        TypeKind::Unit => Some(BindingHead::Unit),
+        TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Never | TypeKind::Infer(_) => None,
+    }
+}
+
+/// Compares two type argument lists structurally, ignoring type parameter names (`Symbol`).
+pub(in crate::check) fn same_args(a: TypeArgs, b: TypeArgs) -> bool {
+    a.get().len() == b.get().len()
+        && a.get()
+            .iter()
+            .zip(b.get())
+            .all(|(&x, &y)| same_type_ignoring_param_names(x, y))
+}
+
+fn same_type_ignoring_param_names(a: Type, b: Type) -> bool {
+    if a == b {
+        return true;
+    }
+    match (a.kind(), b.kind()) {
+        (TypeKind::Param(_, i), TypeKind::Param(_, j)) => i == j,
+        (TypeKind::Array(x), TypeKind::Array(y))
+        | (TypeKind::Optional(x), TypeKind::Optional(y)) => same_type_ignoring_param_names(x, y),
+        (TypeKind::Struct(ia, x), TypeKind::Struct(ib, y)) if ia == ib => same_args(x, y),
+        (TypeKind::Enum(ia, x), TypeKind::Enum(ib, y)) if ia == ib => same_args(x, y),
+        (TypeKind::Any(ia, x), TypeKind::Any(ib, y)) if ia == ib => same_args(x, y),
+        (TypeKind::Assoc(base_a, ia, aa, ka), TypeKind::Assoc(base_b, ib, ab, kb))
+            if ia == ib && ka == kb =>
+        {
+            same_type_ignoring_param_names(base_a, base_b) && same_args(aa, ab)
+        }
+        (TypeKind::Function(pa, ra, ma), TypeKind::Function(pb, rb, mb)) if ma == mb => {
+            same_args(pa, pb) && same_type_ignoring_param_names(ra, rb)
+        }
+        (
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Struct(..)
+            | TypeKind::Enum(..)
+            | TypeKind::Param(..)
+            | TypeKind::Array(_)
+            | TypeKind::Optional(_)
+            | TypeKind::Assoc(..)
+            | TypeKind::Any(..)
+            | TypeKind::Function(..)
+            | TypeKind::Infer(_),
+            _,
+        ) => false,
+    }
+}
+
 /// Extracts the nominal head and type arguments of `ty` when `ty` is nominal.
 pub(in crate::check) fn nominal(ty: Type) -> Option<(Nominal, TypeArgs)> {
     match ty.kind() {

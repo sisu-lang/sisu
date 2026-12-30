@@ -39,7 +39,6 @@ interface LabelSource {
 }
 
 struct ConformsWins: Over {
-    x: i64
 }
 
 extend ConformsWins: LabelSource {
@@ -67,6 +66,12 @@ extend Base {
 
 interface Tally {
     fn clash(self) -> i64
+}
+
+struct BaseOnly: Base {
+    fn base_val(self) -> i64 {
+        1
+    }
 }
 
 struct Item: Sub, Tally {
@@ -169,8 +174,11 @@ fn main() {
     let ao: any Over = o
     print(ao.label())
 
-    let cw = ConformsWins(x: 0)
+    let cw = ConformsWins()
     print(cw.label())
+
+    let bo = BaseOnly()
+    print(bo.clash())
 
     let it = Item()
     print(it.from_base())

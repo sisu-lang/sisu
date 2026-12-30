@@ -88,6 +88,7 @@ impl Checker<'_> {
     /// each meets its requirements and, for an `extend` block, the conformances it needs.
     pub(super) fn conformances(&mut self, items: &[&ast::Item]) {
         self.extension_clashes();
+        self.interface_extension_index();
         let mut added = Added::default();
         let mut pending = Vec::new();
         let lists = self.listed_conformances(items);
@@ -310,7 +311,7 @@ impl Checker<'_> {
                         Type::intern(TypeKind::Enum(id, own_args(&info.type_params))),
                     )
                 }
-                Holder::Array | Holder::Number(_) => {
+                Holder::Array | Holder::Number(_) | Holder::Interface(_) => {
                     unreachable!("only the body of a class, a struct or an enum lists conformances")
                 }
             };
@@ -346,7 +347,7 @@ impl Checker<'_> {
                                     reason: NoCopyReason::Enum,
                                 });
                             }
-                            Holder::Array | Holder::Number(_) => {
+                            Holder::Array | Holder::Number(_) | Holder::Interface(_) => {
                                 unreachable!("only a struct or an enum lists conformances")
                             }
                         }
@@ -379,7 +380,7 @@ impl Checker<'_> {
                 let info = &self.enums[e.0];
                 (info.type_params.clone(), info.bounds.clone())
             }
-            Source::Body(Holder::Array | Holder::Number(_)) => {
+            Source::Body(Holder::Array | Holder::Number(_) | Holder::Interface(_)) => {
                 unreachable!("only the body of a class, a struct or an enum lists conformances")
             }
             Source::Block(b) => {
@@ -580,7 +581,7 @@ impl Checker<'_> {
                 let methods = match holder {
                     Holder::Struct(s) => &self.structs[s.0].methods,
                     Holder::Enum(e) => &self.enums[e.0].methods,
-                    Holder::Array | Holder::Number(_) => {
+                    Holder::Array | Holder::Number(_) | Holder::Interface(_) => {
                         unreachable!(
                             "only the body of a class, a struct or an enum lists conformances"
                         )
@@ -707,7 +708,7 @@ impl Checker<'_> {
         match source {
             Source::Body(Holder::Struct(s)) => self.structs[s.0].methods.get(&name).copied(),
             Source::Body(Holder::Enum(e)) => self.enums[e.0].methods.get(&name).copied(),
-            Source::Body(Holder::Array | Holder::Number(_)) => {
+            Source::Body(Holder::Array | Holder::Number(_) | Holder::Interface(_)) => {
                 unreachable!("only the body of a class, a struct or an enum lists conformances")
             }
             Source::Block(b) => {
@@ -897,7 +898,7 @@ impl Checker<'_> {
         match source {
             Source::Body(Holder::Struct(s)) => &self.structs[s.0].assoc,
             Source::Body(Holder::Enum(e)) => &self.enums[e.0].assoc,
-            Source::Body(Holder::Array | Holder::Number(_)) => {
+            Source::Body(Holder::Array | Holder::Number(_) | Holder::Interface(_)) => {
                 unreachable!("only the body of a class, a struct or an enum lists conformances")
             }
             Source::Block(b) => &self.extensions[b].assoc,

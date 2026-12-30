@@ -1165,8 +1165,11 @@ fn an_extend_target_that_is_no_class_or_enum_should_be_reported() {
             "extend i64 {\n    fn f(self) -> i64 {\n        let b: bool = 1\n        1\n    }\n}",
             vec![(Code::CannotExtend, (1, 8))],
         ),
-        // An interface, and a name that is nothing.
-        ("extend Shape {\n}", vec![(Code::InterfaceAsType, (1, 8))]),
+        // An interface in a conformance target, and a name that is nothing.
+        (
+            "extend Shape: Shape {\n}",
+            vec![(Code::InterfaceAsType, (1, 8))],
+        ),
         ("extend Missing {\n}", vec![(Code::UnknownType, (1, 8))]),
         // A block of a failed target holds methods that a call may have wanted.
         (
@@ -1178,9 +1181,9 @@ fn an_extend_target_that_is_no_class_or_enum_should_be_reported() {
             "struct Circle {\n    r: f64\n}\nextend Circle: Circle {\n}",
             vec![(Code::NotAnInterface, (4, 16))],
         ),
-        // An interface with arguments is an interface all the same.
+        // An interface with arguments in a conformance target is an interface all the same.
         (
-            "interface Convert<T> {\n    fn convert(self) -> T\n}\nextend Convert<i64> {\n}",
+            "interface Convert<T> {\n    fn convert(self) -> T\n}\nextend Convert<i64>: Convert<i64> {\n}",
             vec![(Code::InterfaceAsType, (4, 8))],
         ),
         // A choice of an associated type that the block's interface does not declare.

@@ -269,7 +269,9 @@ impl Checker<'_> {
             None => match owner.and_then(super::extend::holder_of) {
                 Some(Holder::Struct(id)) => Rc::clone(&self.structs[id.0].assoc),
                 Some(Holder::Enum(e)) => Rc::clone(&self.enums[e.0].assoc),
-                Some(Holder::Array | Holder::Number(_)) | None => Rc::default(),
+                Some(Holder::Array | Holder::Number(_) | Holder::Interface(_)) | None => {
+                    Rc::default()
+                }
             },
         }
     }

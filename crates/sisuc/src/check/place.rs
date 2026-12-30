@@ -394,7 +394,7 @@ impl Checker<'_> {
         matches!(e.kind, ast::ExprKind::SelfValue)
             && matches!(
                 self.body.types.self_type.known().map(Type::kind),
-                Some(TypeKind::Struct(..) | TypeKind::Enum(..))
+                Some(TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Param(..))
             )
     }
 

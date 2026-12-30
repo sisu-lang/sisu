@@ -2414,7 +2414,7 @@ impl Checker<'_> {
 
     /// What `build_names` finds for `interface`: built once for the program, as soon as every
     /// interface has its inheritance.
-    fn names_of(&self, interface: InterfaceId) -> Rc<Names> {
+    pub(super) fn names_of(&self, interface: InterfaceId) -> Rc<Names> {
         if let Some(names) = self.declared.borrow().get(&interface) {
             return Rc::clone(names);
         }
@@ -2884,7 +2884,7 @@ impl Checker<'_> {
         let name = match holder {
             Holder::Enum(id) => &self.enums[id.0].name,
             Holder::Struct(id) => &self.structs[id.0].name,
-            Holder::Array | Holder::Number(_) => {
+            Holder::Array | Holder::Number(_) | Holder::Interface(_) => {
                 unreachable!("a conforms query keys a struct or an enum")
             }
         };
@@ -3093,7 +3093,7 @@ impl Checker<'_> {
         let own = match holder {
             Holder::Enum(id) => self.marked[id.0],
             Holder::Struct(id) => self.marked[self.enums.len() + id.0],
-            Holder::Array | Holder::Number(_) => {
+            Holder::Array | Holder::Number(_) | Holder::Interface(_) => {
                 unreachable!("a conforms query keys a struct or an enum")
             }
         };
@@ -4083,7 +4083,7 @@ impl Checker<'_> {
 
     /// Resolves `written` bindings on `bound` for `this` at `site`, rejecting disallowed
     /// projections (`E0197`) before and after resolving their types.
-    fn resolve_bound_bindings(
+    pub(super) fn resolve_bound_bindings(
         &mut self,
         bound: &Bound,
         this: Type,
@@ -5070,9 +5070,9 @@ impl Checker<'_> {
 /// The associated types that a bound of an interface declares, in the order of the closure and
 /// by name, and whether the walk stopped at the closure limit.
 pub(super) struct Names {
-    list: Vec<Declaration>,
+    pub(super) list: Vec<Declaration>,
     /// The places in `list` of the declarations of each name.
-    by_name: FxHashMap<Symbol, Vec<usize>>,
+    pub(super) by_name: FxHashMap<Symbol, Vec<usize>>,
     wide: bool,
 }
 
@@ -5131,10 +5131,10 @@ pub(super) struct Declaration {
     name: Symbol,
     /// The interface that declares it, and its arguments over the parameters of the interface
     /// that a bound names.
-    declarer: InterfaceId,
-    args: TypeArgs,
+    pub(super) declarer: InterfaceId,
+    pub(super) args: TypeArgs,
     /// Its place among the types that the declarer declares.
-    k: u32,
+    pub(super) k: u32,
 }
 
 /// What the bounds that write associated types wait for, as `resolve_member_bounds` reads it.

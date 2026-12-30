@@ -1136,8 +1136,8 @@ impl Checker<'_> {
             if let Some(ty) = receiver_ty
                 && open
             {
-                // A class, struct or enum with an open type argument keeps it open when its own
-                // method or a single unambiguous generic conformance answers directly.
+                // Keep an open receiver open when its own method answers directly.
+                // Also keep it open for one unambiguous conformance or interface extension.
                 let has_open_method =
                     matches!(ty.kind(), TypeKind::Struct(..) | TypeKind::Enum(..))
                         && (self.own_method(ty, method.name).is_some()
@@ -1156,7 +1156,11 @@ impl Checker<'_> {
                                 } else {
                                     false
                                 }
-                            });
+                            }
+                            || matches!(
+                                self.lookup_interface_extension(ty, method.name),
+                                super::extend::ExtensionLookup::One(_)
+                            ));
                 if !has_open_method {
                     let closed = self.table.default_open(ty);
                     if closed.holds_infer() {
@@ -1184,11 +1188,16 @@ impl Checker<'_> {
                     self.table.poison(orig);
                 }
             }
-            if let Ok(Found::Func(func)) = found
+            let found_func = match found {
+                Ok(Found::Func(func)) => Some((func, None)),
+                Ok(Found::Extension(hit)) => Some((hit.func, Some(hit.stands))),
+                _ => None,
+            };
+            if let Some((func, owner_override)) = found_func
                 && self.signatures[func.0].self_mode.is_mut()
             {
                 let receiver = (receiver, receiver_expr, parked);
-                return self.mut_self_call(
+                return self.mut_self_call_with_owner(
                     span,
                     dot,
                     func,
@@ -1197,6 +1206,7 @@ impl Checker<'_> {
                     args,
                     raw_scrutinee,
                     safe_method,
+                    owner_override,
                 );
             }
             self.read_parked_for(parked, &receiver, receiver_expr, safe_method);
@@ -1204,6 +1214,15 @@ impl Checker<'_> {
                 Ok(Found::Func(func)) => {
                     self.invoke(span, func, Some(receiver), site, args, MutParts::default())
                 }
+                Ok(Found::Extension(hit)) => self.invoke_with_owner(
+                    span,
+                    hit.func,
+                    Some(receiver),
+                    site,
+                    args,
+                    MutParts::default(),
+                    Some(hit.stands),
+                ),
                 Ok(Found::FuncField {
                     owner,
                     index,
@@ -1292,9 +1311,9 @@ impl Checker<'_> {
     /// `receiver_expr`, whose place is `parked` when `method_expr` kept it (`mut_self_receiver`).
     #[expect(
         clippy::too_many_arguments,
-        reason = "threads the raw optional scrutinee and handled flag without adding fields to Body"
+        reason = "threads the raw optional scrutinee, handled flag, and extension owner args"
     )]
-    fn mut_self_call(
+    pub(super) fn mut_self_call_with_owner(
         &mut self,
         span: Span,
         dot: Dot,
@@ -1304,17 +1323,33 @@ impl Checker<'_> {
         args: &[ast::Arg],
         raw_scrutinee: Option<&tir::Expr>,
         safe_method: &mut SafeMethod,
+        owner_override: Option<TypeArgs>,
     ) -> Checked {
         let safe = dot == Dot::Safe;
         match self.mut_self_receiver(dot, receiver, site.name, Some(func), raw_scrutinee) {
             Ok((temp, parts, guard)) => {
-                let checked = self.invoke(span, func, Some(temp), site, args, parts);
+                let checked = self.invoke_with_owner(
+                    span,
+                    func,
+                    Some(temp),
+                    site,
+                    args,
+                    parts,
+                    owner_override,
+                );
                 Self::finish_safe_mut(span, safe, guard, checked, safe_method)
             }
             Err(err) => {
                 let (receiver, reported) = *err;
-                let checked =
-                    self.invoke(span, func, Some(receiver), site, args, MutParts::default());
+                let checked = self.invoke_with_owner(
+                    span,
+                    func,
+                    Some(receiver),
+                    site,
+                    args,
+                    MutParts::default(),
+                    owner_override,
+                );
                 match reported {
                     Some(reported) => Err(Poisoned::new(type_of(&checked), reported)),
                     None => checked,
@@ -1783,10 +1818,6 @@ impl Checker<'_> {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the steps share the call's signature, receiver and `mut` parts; a split passes each one"
-    )]
     fn invoke(
         &mut self,
         span: Span,
@@ -1795,6 +1826,24 @@ impl Checker<'_> {
         site: Site<'_>,
         args: &[ast::Arg],
         parts: MutParts,
+    ) -> Checked {
+        self.invoke_with_owner(span, func, receiver, site, args, parts, None)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "the steps share the call's signature, receiver, mut parts, and extension owner args"
+    )]
+    pub(super) fn invoke_with_owner(
+        &mut self,
+        span: Span,
+        func: tir::FuncId,
+        receiver: Option<Checked>,
+        site: Site<'_>,
+        args: &[ast::Arg],
+        parts: MutParts,
+        owner_override: Option<TypeArgs>,
     ) -> Checked {
         if let Some(test) = &self.signatures[func.0].facts.test {
             let name = self.signatures[func.0].name.clone();
@@ -1830,9 +1879,10 @@ impl Checker<'_> {
         let conforming = sig.conformance.is_some();
         Checker::stamp_mut_params(args, &sig.modes, &mut self.body.memos.mut_values);
         // A method's receiver binds its owner's parameters.
-        let owner = match receiver.as_ref().and_then(type_of) {
-            Some(ty) => self.owner_args(func, ty).get(),
-            None => &[],
+        let owner = match (owner_override, receiver.as_ref().and_then(type_of)) {
+            (Some(stands), _) => stands.get(),
+            (None, Some(ty)) => self.owner_args(func, ty).get(),
+            (None, None) => &[],
         };
         // An extension block whose receiver argument is still open defers its bounds as
         // obligations until the argument settles.

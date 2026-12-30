@@ -1,0 +1,8 @@
+error[E0187]: `File` is move-only, and this needs a copy
+  --> E0187-extension-move-only.sisu:23:13
+   |
+23 |     let _ = f.name_len()
+   |             ^^^^^^^^^^^^ this method needs a `Self` that can be copied
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0187

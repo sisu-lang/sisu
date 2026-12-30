@@ -41,8 +41,9 @@ pub(super) use defaulting::DefaultingCache;
 use defaulting::{DefaultMatchState, GenericPatTrie, MAX_PAT_TRIE_NODES};
 use sets::{Root, Sets};
 pub(super) use shape::{
-    LiveAnyDag, Nominal, PendingWatches, can_fill_clash, has_multiple_hole_places, intern_nominal,
-    leaf_fits, leaf_part, nominal, open_infer_mask, outside_roots, strip_optionals, subst_sparse,
+    BindingHead, LiveAnyDag, Nominal, PendingWatches, binding_head, can_fill_clash,
+    has_multiple_hole_places, intern_nominal, leaf_fits, leaf_part, nominal, open_infer_mask,
+    outside_roots, same_args, strip_optionals, subst_sparse,
 };
 #[cfg(test)]
 use shape::{leaf_fits_exact, subst_sparse_in};

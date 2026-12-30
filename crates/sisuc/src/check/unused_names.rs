@@ -404,7 +404,7 @@ impl Checker<'_> {
         let built = |holder: Holder| match holder {
             Holder::Enum(e) => reached.enum_built[e.0],
             Holder::Struct(s) => reached.struct_built[s.0],
-            Holder::Array | Holder::Number(_) => true,
+            Holder::Array | Holder::Number(_) | Holder::Interface(_) => true,
         };
         let named = |o: Owner| match o {
             Owner::Func(f) => (
@@ -1099,7 +1099,7 @@ impl Checker<'_> {
                 &self.structs[s.0].bounds,
                 Box::new((self.structs[s.0].fields.iter()).filter_map(|f| f.ty)),
             ),
-            Holder::Array | Holder::Number(_) => {
+            Holder::Array | Holder::Number(_) | Holder::Interface(_) => {
                 unreachable!("only a class, a struct or an enum is started by a use")
             }
         };

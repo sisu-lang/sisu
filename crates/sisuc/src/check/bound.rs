@@ -21,8 +21,9 @@ impl Checker<'_> {
     /// requirement that takes `mut self` writes the place, as `mut_self_call` does; any other
     /// reads it.
     #[expect(
+        clippy::too_many_lines,
         clippy::too_many_arguments,
-        reason = "threads the raw optional scrutinee and handled flag without adding fields to Body"
+        reason = "checks requirements, interface extensions, mut self dispatch, and raw scrutinee in one place"
     )]
     pub(super) fn bound_method(
         &mut self,
@@ -44,6 +45,83 @@ impl Checker<'_> {
                 args: TypeArgs::NONE,
                 method: 0,
             });
+        }
+        // Requirements beat interface extensions on a bound or `any I`.
+        if found.is_empty() {
+            match self.lookup_interface_extension(ty, site.name.name) {
+                super::extend::ExtensionLookup::None => {}
+                super::extend::ExtensionLookup::One(hit) => {
+                    if !ty.holds_infer() && self.is_move_only(ty) {
+                        self.read_parked(parked, &receiver, receiver_expr);
+                        self.labels(args);
+                        self.stray(args);
+                        let reported = self.error(DiagnosticKind::MoveOnlyNeedsCopy {
+                            ty: self.type_name(ty),
+                            at: span,
+                            reason: crate::diagnostic::MoveOnlyReason::ExtendNeedsCopy {
+                                param: "Self".to_string(),
+                            },
+                        });
+                        return Err(Poisoned::untyped(reported));
+                    }
+                    if !self.block_holds(hit.at, hit.stands) {
+                        self.read_parked(parked, &receiver, receiver_expr);
+                        self.labels(args);
+                        self.stray(args);
+                        let reported = self.report_extension_bound(
+                            hit.at,
+                            hit.stands,
+                            span,
+                            site.name.name.as_str(),
+                        );
+                        return Err(Poisoned::untyped(reported));
+                    }
+                    self.deprecated_use(
+                        site.name.span,
+                        super::attribute::DeprecatedDecl::Func(hit.func),
+                    );
+                    if self.signatures[hit.func.0].self_mode.is_mut() {
+                        return self.mut_self_call_with_owner(
+                            span,
+                            dot,
+                            hit.func,
+                            (receiver, receiver_expr, parked),
+                            site,
+                            args,
+                            raw_scrutinee,
+                            safe_method,
+                            Some(hit.stands),
+                        );
+                    }
+                    self.read_parked_for(parked, &receiver, receiver_expr, safe_method);
+                    return self.invoke_with_owner(
+                        span,
+                        hit.func,
+                        Some(receiver),
+                        site,
+                        args,
+                        MutParts::default(),
+                        Some(hit.stands),
+                    );
+                }
+                super::extend::ExtensionLookup::Ambiguous(hits) => {
+                    self.read_parked(parked, &receiver, receiver_expr);
+                    self.labels(args);
+                    self.stray(args);
+                    let interfaces = hits
+                        .iter()
+                        .map(|hit| self.bound_text(hit.interface, hit.iargs))
+                        .collect();
+                    let reported = self.error(DiagnosticKind::Ambiguous {
+                        method: site.name.name.to_string(),
+                        receiver: self.type_name(ty),
+                        interfaces,
+                        at: site.name.span,
+                        help: None,
+                    });
+                    return Err(Poisoned::untyped(reported));
+                }
+            }
         }
         // A rejected block may have given the type the method (see `Checker.rejected_methods`).
         if found.is_empty()

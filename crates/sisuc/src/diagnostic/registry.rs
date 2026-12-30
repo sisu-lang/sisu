@@ -987,6 +987,7 @@ pub(crate) enum DiagnosticKind {
         name: String,
         at: Span,
         first: Earlier,
+        help: Option<DefinedTwiceHelp>,
     },
     /// A `for` over the value at `at`, of type `found`, which is no array or range. `from_zero`
     /// when `0..` before the value makes a range: the value is an `i64`, and its text does not
@@ -3525,11 +3526,20 @@ pub(crate) enum AttributeArgumentKind {
     },
 }
 
+/// Additional help attached to `DefinedTwice` for specific collision rules.
+#[derive(Clone, Copy)]
+pub(crate) enum DefinedTwiceHelp {
+    /// Two extensions of an interface with associated types fail the head-disjoint rule.
+    ExtensionHeadClash,
+}
+
 /// Why an `extend` block cannot extend.
 #[derive(Clone)]
 pub(crate) enum CannotExtendForm {
     /// The target is a built-in type.
     BuiltIn,
+    /// The target is a prelude or language interface extended outside the prelude.
+    PreludeInterface { method: Option<String> },
     /// The target is a type parameter.
     TypeParam,
     /// A type parameter of the block that `target`, as written, does not name. `remove` is the
@@ -4559,26 +4569,39 @@ impl From<DiagnosticKind> for Diagnostic {
                 }
             }
             DiagnosticKind::CannotExtend { written, at, form } => {
-                let (message, remove) = match form {
+                let (message, remove, help) = match form {
                     CannotExtendForm::BuiltIn => (
                         format!("`{written}` is a built-in type; only the prelude extends it"),
                         None,
+                        None,
+                    ),
+                    CannotExtendForm::PreludeInterface { method } => (
+                        format!("only the prelude can extend `{written}`"),
+                        None,
+                        method.map(|method| {
+                            format!("write a function: `fn {method}<S: {written}>(s: S)`")
+                        }),
                     ),
                     CannotExtendForm::TypeParam => (
                         format!(
                             "`extend` takes a struct or enum, and `{written}` is a type parameter"
                         ),
                         None,
+                        None,
                     ),
-                    CannotExtendForm::Unused { target, remove } => {
-                        (format!("`{written}` does not appear in `{target}`"), remove)
-                    }
+                    CannotExtendForm::Unused { target, remove } => (
+                        format!("`{written}` does not appear in `{target}`"),
+                        remove,
+                        None,
+                    ),
                     CannotExtendForm::Associated => (
                         format!("an `extend` block cannot name an associated type in `{written}`"),
+                        None,
                         None,
                     ),
                     CannotExtendForm::ListedAssociated => (
                         format!("a conformance cannot name an associated type in `{written}`"),
+                        None,
                         None,
                     ),
                     CannotExtendForm::Any => (
@@ -4586,9 +4609,14 @@ impl From<DiagnosticKind> for Diagnostic {
                             "`extend` takes a struct or enum, and `{written}` is an interface value"
                         ),
                         None,
+                        None,
                     ),
                 };
                 let d = Diagnostic::coded(code, at, message);
+                let d = match help {
+                    Some(help) => d.with_help(help),
+                    None => d,
+                };
                 match remove {
                     Some(span) => d.with_fix(Fix {
                         message: "remove the type parameters".to_string(),
@@ -6411,6 +6439,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 name,
                 at,
                 first,
+                help,
             } => {
                 let (message, span) = match first {
                     Earlier::At {
@@ -6428,8 +6457,14 @@ impl From<DiagnosticKind> for Diagnostic {
                     Earlier::BuiltIn => (format!("`{name}` is a built-in function"), None),
                 };
                 let d = Diagnostic::coded(code, at, message);
-                match span {
+                let d = match span {
                     Some(span) => d.with_secondary(span, "first defined here"),
+                    None => d,
+                };
+                match help {
+                    Some(DefinedTwiceHelp::ExtensionHeadClash) => d.with_help(
+                        "shared extension names must match interface arguments and bind one associated type to distinct outer types",
+                    ),
                     None => d,
                 }
             }

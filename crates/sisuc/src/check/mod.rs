@@ -241,6 +241,7 @@ type CheckedBlock = Result<tir::Block, Poisoned>;
 enum Holder {
     Struct(tir::StructId),
     Enum(tir::EnumId),
+    Interface(tir::InterfaceId),
     Array,
     Number(crate::number::NumberType),
 }
@@ -769,6 +770,8 @@ thread_local! {
     /// How many methods of the prelude's blocks of built-in types a report of an unknown method
     /// has read on this thread.
     pub(super) static PRELUDE_NAME_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many interface candidates `lookup_interface_extension` has probed on this thread.
+    pub(super) static EXTENSION_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many times `conforms` has looked for the conformance of a class or an enum, not
     /// counting an answer it kept.
     pub(super) static CONFORMS_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -885,6 +888,15 @@ struct Checker<'src> {
     /// The methods that the prelude's blocks give an array or an `i64`, each with its holder and
     /// block. A report of an unknown method reads these, not the methods of every block.
     builtin_methods: Vec<(Holder, Symbol, usize)>,
+    /// Interfaces defining an extension method of each name, in source order plus a lookup set.
+    extension_names: FxHashMap<Symbol, extend::ExtensionNameEntry>,
+    /// Dispatch shape (`Single` or `ByHead`) for each `(interface, method)` extension entry.
+    extension_keys: FxHashMap<(tir::InterfaceId, Symbol), extend::ExtensionKey>,
+    /// Head-disjoint lookup map `(interface, method, head) -> (extension_idx, func_id)`.
+    extension_map: FxHashMap<(tir::InterfaceId, Symbol, extend::BindingHead), (usize, tir::FuncId)>,
+    /// Memoized `(receiver, method)` interface extension lookups for concrete receivers.
+    /// Never caches keys with `holds_infer()` or `has_param()`.
+    extension_memo: FxHashMap<(Type, Symbol), extend::ExtensionLookup>,
     /// The names of the types that a broken `extend` block, or a block of a conformance that
     /// failed, may have given methods to. Each name holds the proof of its report. A method no one
     /// finds on them is poisoned.
@@ -1346,6 +1358,9 @@ pub(super) struct TypeScope {
     /// The answers of `failing_leaf` for a type that holds a type parameter, as `conformed` keeps
     /// the answers of `conforms`: they change with the bounds, and are cleared with them.
     leaves: LeafAnswers,
+    /// Memoized `(receiver, method)` interface extension lookups for receivers holding a type
+    /// parameter. Never caches keys with `holds_infer()`.
+    extension_memo: FxHashMap<(Type, Symbol), extend::ExtensionLookup>,
     /// Where in `Checker.scopes` the type parameters now in scope are, once a check waits.
     scope: Option<usize>,
     /// What `self` is in the code being checked (see `SelfType`); when known, `self` is local 0.
@@ -1413,6 +1428,7 @@ impl TypeScope {
         self.named.clear();
         self.conformed.clear();
         self.leaves.clear();
+        self.extension_memo.clear();
         self.scope = None;
     }
 
@@ -1897,6 +1913,10 @@ impl<'src> Checker<'src> {
             extensions: Vec::new(),
             extension_methods: FxHashMap::default(),
             builtin_methods: Vec::new(),
+            extension_names: FxHashMap::default(),
+            extension_keys: FxHashMap::default(),
+            extension_map: FxHashMap::default(),
+            extension_memo: FxHashMap::default(),
             broken_extensions: FxHashMap::default(),
             broken_extension_methods: FxHashMap::default(),
             rejected_methods: FxHashMap::default(),
@@ -2836,7 +2856,7 @@ impl Checker<'_> {
         let owner = self.holder_info(holder).type_params.clone();
         let receiver = Type::intern(match holder {
             Holder::Struct(id) => TypeKind::Struct(id, own_args(&owner)),
-            Holder::Enum(_) | Holder::Array | Holder::Number(_) => {
+            Holder::Enum(_) | Holder::Interface(_) | Holder::Array | Holder::Number(_) => {
                 unreachable!("`collect_signatures` should pass only a struct")
             }
         });
@@ -2879,7 +2899,10 @@ impl Checker<'_> {
                         let at = self.holder_info(holder).fields.len();
                         let slot = match holder {
                             Holder::Struct(id) => Slot::StructField(id, at),
-                            Holder::Enum(_) | Holder::Array | Holder::Number(_) => {
+                            Holder::Enum(_)
+                            | Holder::Interface(_)
+                            | Holder::Array
+                            | Holder::Number(_) => {
                                 unreachable!("`collect_signatures` should pass only a struct")
                             }
                         };
@@ -2930,7 +2953,7 @@ impl Checker<'_> {
     pub(super) fn holder_info(&mut self, holder: Holder) -> &mut ClassInfo {
         match holder {
             Holder::Struct(id) => &mut self.structs[id.0],
-            Holder::Enum(_) | Holder::Array | Holder::Number(_) => {
+            Holder::Enum(_) | Holder::Interface(_) | Holder::Array | Holder::Number(_) => {
                 unreachable!("`collect_signatures` should pass only a struct")
             }
         }
@@ -4003,11 +4026,22 @@ fn type_params_have_no_copy(params: &[ast::TypeParam]) -> bool {
 
 /// `kind` is the second definition's; `first` is the earlier one.
 fn defined_twice(kind: Definition, name: &ast::Ident, first: Earlier) -> DiagnosticKind {
+    defined_twice_help(kind, name, first, None)
+}
+
+/// `defined_twice` with optional rule-specific help.
+fn defined_twice_help(
+    kind: Definition,
+    name: &ast::Ident,
+    first: Earlier,
+    help: Option<crate::diagnostic::DefinedTwiceHelp>,
+) -> DiagnosticKind {
     DiagnosticKind::DefinedTwice {
         kind,
         name: name.name.to_string(),
         at: name.span,
         first,
+        help,
     }
 }
 

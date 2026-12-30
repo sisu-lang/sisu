@@ -1,0 +1,15 @@
+error[E0034]: method `f` is defined twice
+  --> E0034-extension-head-clash.sisu:18:8
+   |
+18 |     fn f(self) {}
+   |        ^
+   |
+  ::: E0034-extension-head-clash.sisu:14:8
+   |
+14 |     fn f(self) {}
+   |        - first defined here
+   |
+   = help: shared extension names must match interface arguments and bind one associated type to distinct outer types
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0034

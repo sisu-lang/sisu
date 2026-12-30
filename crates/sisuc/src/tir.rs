@@ -347,6 +347,7 @@ pub(crate) struct Conformances {
     exact: FxHashMap<(InterfaceId, Type, TypeArgs), Vec<usize>>,
     exact_heads: FxHashMap<(InterfaceId, Head), Vec<usize>>,
     generic: FxHashMap<(InterfaceId, Head), Vec<usize>>,
+    heads: FxHashMap<Head, Vec<InterfaceId>>,
 }
 
 impl Conformances {
@@ -376,6 +377,10 @@ impl Conformances {
                 .push(index);
         }
         list.push(conformance);
+        let interfaces = self.heads.entry(head).or_default();
+        if !interfaces.contains(&interface) {
+            interfaces.push(interface);
+        }
         index
     }
 
@@ -409,6 +414,11 @@ impl Conformances {
     /// The conformances of `interface` whose target has parameters and names `head`.
     pub(crate) fn generic(&self, interface: InterfaceId, head: Head) -> &[usize] {
         (self.generic.get(&(interface, head))).map_or(&[], Vec::as_slice)
+    }
+
+    /// The interfaces that have at least one conformance targeting `head`.
+    pub(crate) fn interfaces_of(&self, head: Head) -> &[InterfaceId] {
+        self.heads.get(&head).map_or(&[], Vec::as_slice)
     }
 }
 

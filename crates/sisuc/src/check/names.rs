@@ -828,6 +828,12 @@ impl Checker<'_> {
             _ => None,
         }
     }
+    /// Whether `id` is a prelude or language interface, which only the prelude may extend.
+    pub(super) fn is_prelude_interface(&self, id: tir::InterfaceId) -> bool {
+        let info = &self.interfaces[id.0];
+        info.name.span.in_prelude() || is_language_interface(info.name.name.as_str())
+    }
+
     /// The function hidden by a local binding named `name`, when a call names that local.
     fn hidden_function(&self, name: Symbol) -> Option<crate::diagnostic::HiddenFunction> {
         use crate::diagnostic::HiddenFunction;
