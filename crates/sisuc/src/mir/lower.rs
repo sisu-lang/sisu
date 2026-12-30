@@ -4215,58 +4215,51 @@ impl<'a> Lowering<'a> {
         let Some(last_some) = steps.iter().rposition(|step| matches!(step, Step::Some(_))) else {
             return;
         };
-        if self.verify && !cover.is_empty() {
-            let mut place = copy_place(root);
-            let mut cover_idx = 0;
-            for step in &steps[..=last_some] {
-                if matches!(step, Step::Some(_)) {
-                    let entry = &cover[cover_idx];
-                    cover_idx += 1;
-                    let (some, none) = (self.new_block(), self.new_block());
-                    self.terminate(Terminator::TestPresent {
-                        place: place.clone(),
-                        some,
-                        none,
-                    });
-                    self.current = Some(none);
-                    self.cover(entry.else_id);
-                    absent(self);
-                    self.current = Some(some);
-                    self.cover(entry.then_id);
-                }
-                place.projections.push(Self::projection(step));
-                if let Step::Field(_, true) = step {
-                    place.projections.push(Projection::Box);
-                }
-            }
-            debug_assert_eq!(
-                cover_idx,
-                cover.len(),
-                "optional-chain coverage entries should match `Step::Some` count"
-            );
-            return;
-        }
         let mut place = copy_place(root);
         let mut nested = false;
+        let mut some_count = 1;
         for step in &steps[..last_some] {
             if matches!(step, Step::Some(_)) {
                 nested = true;
+                some_count += 1;
             }
             place.projections.push(Self::projection(step));
             if let Step::Field(_, true) = step {
                 place.projections.push(Projection::Box);
             }
         }
-        let (some, none) = (self.new_block(), self.new_block());
-        let term = if nested {
-            Terminator::TestPresentChain { place, some, none }
+        let mut cover: Vec<(u32, u32)> = if self.verify {
+            cover
+                .iter()
+                .filter_map(|c| Some((c.else_id?, c.then_id?)))
+                .collect()
         } else {
-            Terminator::TestPresent { place, some, none }
+            Vec::new()
+        };
+        debug_assert!(
+            cover.is_empty() || cover.len() == some_count,
+            "optional-chain coverage entries should match `Step::Some` count"
+        );
+        let (some, none) = (self.new_block(), self.new_block());
+        let (term, single) = if nested {
+            (
+                Terminator::TestPresentChain {
+                    place,
+                    some,
+                    none,
+                    cover,
+                },
+                None,
+            )
+        } else {
+            (Terminator::TestPresent { place, some, none }, cover.pop())
         };
         self.terminate(term);
         self.current = Some(none);
+        self.cover(single.map(|(absent_id, _)| absent_id));
         absent(self);
         self.current = Some(some);
+        self.cover(single.map(|(_, present_id)| present_id));
     }
 
     /// Releases the operand of a statement that does not run, when it owns a reference: a

@@ -2350,13 +2350,18 @@ fn f(mut a: A?) {
 }
 ";
     let f = function(&built(src), "f");
-    assert!(
-        f.contains("test_present_chain"),
-        "non-verify chained write should keep test_present_chain:\n{f}"
+    assert_eq!(
+        f.matches("test_present_chain ").count(),
+        2,
+        "non-verify chained write should keep test_present_chain in both passes:\n{f}"
     );
     assert!(
-        !f.contains("cover "),
-        "non-verify chained write should emit no cover statement:\n{f}"
+        !f.contains("test_present "),
+        "non-verify chained write should emit no single test_present:\n{f}"
+    );
+    assert!(
+        !f.contains("cover"),
+        "non-verify chained write should emit no cover marker:\n{f}"
     );
 }
 
@@ -2398,36 +2403,20 @@ fn check() {
     assert(h?.c?.n == 3 && h?.c?.s == \"ax\" && h?.c?.xs?.len() == 2)
 }
 ";
-    let prelude = crate::front_end::prelude_program(crate::front_end::PRELUDE_SOURCE);
-    let parsed = crate::parser::parse_ok(src);
-    let (checked, diags) =
-        crate::check::check_with_mode(&parsed, &prelude, src, &[], tir::CompileMode::Verify, false);
-    assert!(diags.is_empty(), "verify check diagnostics: {diags:?}");
-    let mut checked = checked.expect("source should check");
-    let map = crate::coverage::number_program(&mut checked);
-    let mono = crate::mono::instantiate_with_mode(checked, tir::CompileMode::Verify)
-        .expect("source should monomorphize");
-    let mir = build_for_mode(&mono, tir::CompileMode::Verify);
-    let text = print(&mir, &mono);
+    let (_, text, _, map) = verify_built(src);
 
     let set_boxed = function(&text, "set_boxed");
-    assert!(
-        set_boxed.contains("test_present (s#0.p as box).opt"),
-        "verify mode should project through Box for non-optional boxed fields:\n{set_boxed}"
-    );
-    let set_covers: Vec<&str> = set_boxed
-        .lines()
-        .map(str::trim)
-        .filter(|l| l.starts_with("cover "))
-        .collect();
     assert_eq!(
-        set_covers.len(),
-        3,
-        "fn entry plus one `?.` step should emit 3 cover points:\n{set_boxed}"
+        set_boxed.matches("test_present (s#0.p as box).opt").count(),
+        2,
+        "both step-1 verify test and step-3 rewalk should project through Box:\n{set_boxed}"
     );
+    let set_covers = stmt_cover_ids(&set_boxed);
+    assert_eq!(set_covers.len(), 3, "3 cover points:\n{set_boxed}");
     assert_eq!(
         set_covers
             .iter()
+            .copied()
             .collect::<std::collections::HashSet<_>>()
             .len(),
         3,
@@ -2435,30 +2424,69 @@ fn check() {
     );
 
     let touch_all = function(&text, "touch_all");
-    let touch_covers: Vec<&str> = touch_all
+    let chain_lines: Vec<&str> = touch_all
         .lines()
         .map(str::trim)
-        .filter(|l| l.starts_with("cover "))
+        .filter(|l| l.starts_with("test_present_chain "))
         .collect();
-    assert_eq!(
-        touch_covers.len(),
-        17,
-        "fn entry plus four 2-step chained statements should emit 17 cover points:\n{touch_all}"
+    assert_eq!(chain_lines.len(), 8, "8 chain terminators:\n{touch_all}");
+    assert!(
+        !touch_all.contains("test_present "),
+        "multi-step verify chains should emit no single test_present:\n{touch_all}"
     );
+    let mut touch_ids = std::collections::HashSet::new();
+    let (mut covered_chains, mut plain_chains) = (0, 0);
+    for line in &chain_lines {
+        if let Some(pairs) = chain_cover_pairs(line) {
+            covered_chains += 1;
+            assert_eq!(pairs.len(), 2, "2-step chain should carry 2 pairs:\n{line}");
+            for (absent_id, present_id) in pairs {
+                touch_ids.insert(absent_id);
+                touch_ids.insert(present_id);
+            }
+        } else {
+            plain_chains += 1;
+        }
+    }
+    assert_eq!(covered_chains, 4, "step-1 chains with cover:\n{touch_all}");
     assert_eq!(
-        touch_covers
-            .iter()
-            .collect::<std::collections::HashSet<_>>()
-            .len(),
-        17,
-        "all 17 cover IDs in touch_all should be distinct:\n{touch_all}"
+        plain_chains, 4,
+        "step-3 rewalks without cover:\n{touch_all}"
     );
-    assert_eq!(
-        map.points.len(),
-        21,
-        "coverage map should number all 21 points, got {}",
-        map.points.len()
-    );
+    let fn_covers = stmt_cover_ids(&touch_all);
+    assert_eq!(fn_covers.len(), 1, "only fn entry cover:\n{touch_all}");
+    touch_ids.extend(fn_covers);
+    assert_eq!(touch_ids.len(), 17, "17 distinct cover IDs:\n{touch_all}");
+    assert_eq!(map.points.len(), 21, "coverage map should number 21 points");
+}
+
+fn stmt_cover_ids(fn_text: &str) -> Vec<u32> {
+    fn_text
+        .lines()
+        .map(str::trim)
+        .filter_map(|l| l.strip_prefix("cover "))
+        .map(|id| id.parse::<u32>().expect("cover ID should be u32"))
+        .collect()
+}
+
+fn chain_cover_pairs(line: &str) -> Option<Vec<(u32, u32)>> {
+    let (_, rest) = line.split_once(" cover [")?;
+    let body = rest
+        .strip_suffix(']')
+        .expect("cover list should end with `]`");
+    Some(
+        body.split(", ")
+            .map(|pair| {
+                let (absent_id, present_id) = pair
+                    .split_once('/')
+                    .expect("cover pair should use `absent/present` format");
+                (
+                    absent_id.parse::<u32>().expect("absent ID should be u32"),
+                    present_id.parse::<u32>().expect("present ID should be u32"),
+                )
+            })
+            .collect(),
+    )
 }
 
 fn verify_built(src: &str) -> (Program, String, usize, crate::coverage::CoverageMap) {

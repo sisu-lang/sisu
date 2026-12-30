@@ -2287,6 +2287,54 @@ fn covers_all_none() {
             expected_required: 5,
             expected_misses: &[(7, 12)],
         },
+        Case {
+            name: "non_optional_boxed_field_push",
+            incomplete: "\
+struct S0 {
+    p: S1
+}
+struct S1 {
+    _p: S0?
+    opt: [i64]?
+}
+
+fn push_boxed(mut s: S0) -> S0 {
+    s.p.opt?.push(7)
+    s
+}
+
+@test
+fn skips_opt_none() {
+    let mut some_s = S0(p: S1(_p: None, opt: [1]))
+    assert(push_boxed(mut some_s).p.opt == [1, 7])
+}
+",
+            complete: "\
+struct S0 {
+    p: S1
+}
+struct S1 {
+    _p: S0?
+    opt: [i64]?
+}
+
+fn push_boxed(mut s: S0) -> S0 {
+    s.p.opt?.push(7)
+    s
+}
+
+@test
+fn covers_opt_none() {
+    let mut none_s = S0(p: S1(_p: None, opt: None))
+    assert(push_boxed(mut none_s).p.opt == None)
+    let mut some_s = S0(p: S1(_p: None, opt: [1]))
+    assert(push_boxed(mut some_s).p.opt == [1, 7])
+}
+",
+            expected_covered: 2,
+            expected_required: 3,
+            expected_misses: &[(10, 12)],
+        },
     ];
 
     for case in cases {

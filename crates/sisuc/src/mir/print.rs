@@ -414,12 +414,25 @@ impl Printer<'_> {
                 some.0,
                 none.0
             ),
-            Terminator::TestPresentChain { place, some, none } => format!(
-                "test_present_chain {} bb{} bb{}",
-                self.place(place),
-                some.0,
-                none.0
-            ),
+            Terminator::TestPresentChain {
+                place,
+                some,
+                none,
+                cover,
+            } => {
+                let base = format!(
+                    "test_present_chain {} bb{} bb{}",
+                    self.place(place),
+                    some.0,
+                    none.0
+                );
+                if cover.is_empty() {
+                    base
+                } else {
+                    let pairs: Vec<_> = cover.iter().map(|(a, p)| format!("{a}/{p}")).collect();
+                    format!("{base} cover [{}]", pairs.join(", "))
+                }
+            }
             Terminator::SwitchTag {
                 place,
                 arms,
