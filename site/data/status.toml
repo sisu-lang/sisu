@@ -223,7 +223,7 @@ notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-applicati
 text = "Colorless structured concurrency and high-scale M:N I/O"
 state = "planned"
 horizon = "horizon-2"
-notes = [["ADR 0010", "docs/adr/0010-tasks-share-no-objects.md"], ["Roadmap: concurrency", "docs/roadmap.md#concurrency"]]
+notes = [["ADR 0010", "docs/adr/0010-tasks-share-no-objects.md"], ["ADR 0063", "docs/adr/0063-colorless-structured-concurrency-and-task-unwinding.md"], ["Roadmap: concurrency", "docs/roadmap.md#concurrency"]]
 
 [[area.feature]]
 text = "<code>const fn</code> evaluation and static compile-time reflection"

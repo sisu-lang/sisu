@@ -6,7 +6,7 @@ The design decisions behind Sisu, each written down as a short record with its r
     <p class="lede">Every design choice in Sisu is written down with its reasons, as a short decision record. This page lists them all.</p>
     <p class="meta">{{adr-count}} records · at commit 6d7902c9</p>
   </div></section>
-  <!-- source: docs/adr/ (62 files, 0001 to 0062), README.md ("Read why a design choice was made") -->
+  <!-- source: docs/adr/ (63 files, 0001 to 0063), README.md ("Read why a design choice was made") -->
 
   <div class="w doc">
     <nav class="toc" aria-label="On this page"><details open><summary>On this page</summary><ol>
@@ -123,8 +123,9 @@ The design decisions behind Sisu, each written down as a short record with its r
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0016-word-functions-trust-the-utf-8-invariant.md"><span class="num">0016</span><b>The word functions trust the UTF-8 invariant</b><span>In a release build, the runtime functions behind <code>words()</code> skip the UTF-8 check that a debug build still makes.</span></a></li>
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0010-tasks-share-no-objects.md"><span class="num">0010</span><b>Tasks share no objects<small>proposed, amended by 0046</small></b><span>A value that crosses into another task is copied; only channel and task handles are shared.</span></a></li>
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md"><span class="num">0060</span><b>C FFI uses <code>import unsafe</code> and exact per-call <code>unsafe</code><small>proposed</small></b><span>Future C bindings require module-level <code>import unsafe</code>, exact per-call <code>unsafe</code> with no blocks, typed opaque <code>CPtr&lt;T&gt;</code>, <code>extern struct</code>, and a standalone binding generator.</span></a></li>
+        <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0063-colorless-structured-concurrency-and-task-unwinding.md"><span class="num">0063</span><b>Colorless structured concurrency and task panic unwinding<small>proposed</small></b><span>Structured <code>NoCopy</code> scopes, split auto-closing channels, in-place <code>*mut T</code> ABI with LLVM DWARF task unwinding, and Stage 1 reactor to Stage 2 M:N scheduling.</span></a></li>
       </ul>
-      <!-- source: docs/adr/0009-runtime-owns-io.md, docs/adr/0016-word-functions-trust-the-utf-8-invariant.md, docs/adr/0010-tasks-share-no-objects.md, docs/adr/0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md -->
+      <!-- source: docs/adr/0009-runtime-owns-io.md, docs/adr/0016-word-functions-trust-the-utf-8-invariant.md, docs/adr/0010-tasks-share-no-objects.md, docs/adr/0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md, docs/adr/0063-colorless-structured-concurrency-and-task-unwinding.md -->
 
       <h2 id="compiler">The compiler</h2>
       <ul class="rows">

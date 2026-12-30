@@ -1238,62 +1238,90 @@ records the design. Part 1 is modules and `pub`; part 2 is core primitives
 
 ## Concurrency
 
-Status: core model decided 2026-12-29 for Horizon 2; exact APIs wait for the
-concurrency spec. The memory model is ADR 0010 (proposed). Concurrency needs
-generics for `Channel<T>` (milestone 8) and closures for `spawn` (milestone 9).
-Move-only handles such as sockets cross into a task by a move
+Status: core model and architecture proposed in
+[ADR 0063](adr/0063-colorless-structured-concurrency-and-task-unwinding.md)
+(2026-12-30) for Horizon 2; exact module names and APIs wait for the Stage 1
+and Stage 2 concurrency specs. The memory isolation rule is
+[ADR 0010](adr/0010-tasks-share-no-objects.md) (proposed). Concurrency needs generics for channels (milestone 8), closures for `scope`
+and `spawn` (milestone 9), and tuples for `(Sender<T>, Receiver<T>)`
+(milestone 10). It also needs `T | E` for `Panic` and `ChannelClosed`
+(milestone 12), plus `drop` blocks for auto-closing handles
+([ADR 0062](adr/0062-nocopy-structs-use-implicit-drop-blocks.md)). Move-only
+handles such as sockets cross into a task by a move
 ([ADR 0046](adr/0046-structs-replace-classes.md),
 [ADR 0057](adr/0057-move-only-structs.md)).
 
-The model takes isolation from Elixir and typed channels from Go:
+The model takes isolation from Elixir and typed channels from Rust and Go:
 
-- **Tasks share no objects (ADR 0010).** Every copyable value that crosses
-  into another task is copied: a `spawn` capture, a `send`, a `join` result.
-  Move-only handles move across. Channel and task handles are shared.
-  Reference counts stay non-atomic, and data races cannot happen.
-- **Typed, bounded channels.** `Channel<T>(capacity: n)` with `send`, `recv`,
-  `close` and `for x in ch`. A full channel makes `send` wait, so a fast
-  producer cannot fill memory.
+- **Tasks share no objects ([ADR 0010](adr/0010-tasks-share-no-objects.md)).**
+  Every copyable value that crosses into another task deep-copies once per
+  crossing. Move-only handles move across via `spawn_with` or channels.
+  Channel, task, and scope handles are runtime-synchronized. Reference counts
+  stay non-atomic, and data races cannot happen in safe Sisu.
+- **Split `NoCopy` bounded channels ([ADR 0063](adr/0063-colorless-structured-concurrency-and-task-unwinding.md)).**
+  `channel<T>(capacity: n)` returns `(Sender<T>, Receiver<T>)` with explicit
+  `.clone()` for multiple producers or consumers. Dropping the last `Sender`
+  auto-closes the channel, including during panic unwind. `send` returns
+  `unit | ChannelClosed` and `recv` returns `T?`.
 - **Actors are a library pattern, not a language feature**: a task that loops
-  over a channel of enum messages with `match`. Its state lives in that one
-  task and needs no lock.
-- **Structured tasks.** `scope(s => { s.spawn(...) })` ends only after every
-  task it started has ended, as with Kotlin's `coroutineScope`, Swift's
-  `TaskGroup` and Rust's `thread::scope`. No task outlives its scope.
+  over a `Receiver<Msg>` of enum messages with `match`. Its state lives in that
+  one task and needs no lock.
+- **Compile-time structured tasks ([ADR 0063](adr/0063-colorless-structured-concurrency-and-task-unwinding.md)).**
+  `Scope` is a `NoCopy` plain parameter to `scope` and `try_scope`, so it
+  cannot escape its call without a borrow checker or lifetimes. `scope_with`
+  and `try_scope_with` move outer `NoCopy` handles in, and `spawn_isolated`
+  isolates per-connection panics in long-running servers.
 - **One colorless concurrency model across every scale (decided 2026-12-29).**
-  Sisu uses structured tasks (`scope`, `spawn`, `Channel`, `select`,
-  cancellation, and timeouts) with no `async`/`await` function coloring.
+  Sisu uses structured tasks (`scope`, `try_scope`, `spawn`, `spawn_with`,
+  split channels, `select`, cancellation, and timeouts) with no `async`/`await`
+  function coloring.
 - **Stage 1: 1:1 OS threads plus a non-blocking I/O reactor.** The runtime
   starts tasks on `std::thread` and drives sockets and pipes through
   `epoll`, `kqueue`, or `io_uring`. That gives clean timeouts and cooperative
   cancellation from the start.
 - **Stage 2: M:N work-stealing stackful scheduler and `Shared<T>`.** High-scale
-  I/O upgrades the runtime under the same syntax, multiplexing many stackful
-  tasks over OS threads. `Shared<T>` shares deeply immutable graphs across
-  tasks with zero copies.
-- **Task-isolated panic recovery with `drop` unwinding.** A panicking task
-  unwinds its frames, runs `NoCopy` `drop` blocks, and returns a failure from
-  `join()` (`T | Panic`). One failing request never crashes a service process.
+  I/O upgrades the runtime under the same syntax, multiplexing stackful tasks
+  over OS threads. It adds preemption polls, automatic OS-stack switching on
+  `extern fn`, `blocking` offloads, and global deadlock detection. Zero-copy
+  read-only `Shared<T>` gets its own Stage 2 ADR so no non-atomic count ever
+  touches a shared block.
+- **Task-isolated panic recovery with LLVM DWARF unwinding ([ADR 0063](adr/0063-colorless-structured-concurrency-and-task-unwinding.md)).**
+  A panicking task unwinds through generated LLVM `invoke`/`landingpad`
+  (never crossing Rust runtime frames), runs `NoCopy` `drop` blocks, and
+  returns `T | Panic` from `join(move self)`. Every `mut` parameter uses a
+  uniform in-place `*mut T` pointer ABI so panicking inside a `mut` call keeps
+  holder `drop` blocks sound.
 
 ```rust
+fn produce(move tx: Sender<string>) {
+    for line in read_lines("big.txt") {
+        tx.send(line) ?? return
+    }
+}
+
+fn count_words(move rx: Receiver<string>) -> i64 {
+    let mut words = 0
+    while let line = rx.recv() {
+        words += word_count(line)
+    }
+    words
+}
+
 fn main() -> unit | Panic {
-    let lines = Channel<string>(capacity: 100)
-    let total = scope(s => {
-        s.spawn(() => {
-            for line in read_lines("big.txt") { lines.send(line) }
-            lines.close()
-        })
+    let total = try_scope(s => {
+        let (tx, rx) = channel<string>(capacity: 100)
+        let producer = s.spawn_with(move tx, produce)
         let mut workers: [Task<i64>] = []
         for _ in 0..4 {
-            workers.push(s.spawn(() => {
-                let mut words = 0
-                for line in lines { words += word_count(line) }
-                words
-            }))
+            workers.push(s.spawn_with(rx.clone(), count_words))
         }
+        drop(move rx)
         let mut sum = 0
-        for w in workers { sum += w.join()? }
-        Ok(sum)
+        while let w = workers.pop() {
+            sum += w.join()?
+        }
+        producer.join()?
+        sum
     })?
     print("words: {total}")
 }
@@ -1311,40 +1339,22 @@ How Stage 1 uses the machine:
   waiting threads use about 11 KB of memory each. Stage 2's M:N scheduler
   lifts that limit.
 
-The copy follows ADR 0010. Codegen copies each counted part, using one visited
-map per crossing so shared blocks keep their shape. A move-only value crosses
-by a move ([ADR 0046](adr/0046-structs-replace-classes.md)).
+The copy follows [ADR 0010](adr/0010-tasks-share-no-objects.md) and
+[ADR 0063](adr/0063-colorless-structured-concurrency-and-task-unwinding.md).
+Codegen copies each counted part, using one visited map per crossing so shared
+blocks keep their shape. Slices copy only their visible range, while read-only
+string literals share in O(1). A move-only value crosses by a move
+([ADR 0046](adr/0046-structs-replace-classes.md)).
 
-The spec must settle these before work starts:
+The Stage 1 and Stage 2 specs settle the remaining details:
 
-- **Closing a channel.** Queued messages are still received after `close`.
-  Decide what `send` after `close` and a second `close` do, and who may close:
-  separate sender and receiver handles, as in Rust, prevent a receiver from
-  closing by mistake.
-- **Order.** Messages arrive in the order their `send` calls succeeded.
-- **Leaving a scope early** through `return` or `?`. Decide whether the scope
-  waits for its tasks or cancels them cooperatively.
-- **`join` failure type.** `join() -> T | Panic` returns the task result or a
-  panic value. The spec settles the `Panic` type and whether a convenience
-  re-panicking helper exists.
-- **A task that nobody joins.** Decide how `scope` reports a panic when its
-  task handle was dropped, and how a channel closes when a producer panics.
-- **What crossing means** for a closure that captures closures, for an
-  iterator, and for a value in a top-level `const`.
-- **Stage 2 M:N hazards.** Blocking C calls, thread-local state, stack limits,
-  and loops without yield points behave differently under M:N scheduling.
-  Unwinding across stackful frames must also be settled explicitly.
-- **Lazy iterators.** Milestone 9's `map` is lazy, so mapping `s.spawn` over
-  a range and then `join` over the result would start each task and join it
-  before starting the next. The example collects the handles first for that
-  reason.
+- Exact module placement (`std.task` or `std.sync`), `select` syntax, `Panic`
+  fields, and `spawn_isolated` / `spawn_isolated_with` signatures.
+- Exact reactor integration, stack-pool sizing, preemption poll placement,
+  and global deadlock-report format. `Shared<T>` gets its own Stage 2 ADR.
 
 Later, each with its own design:
 
-- A deadlock report when every live task waits on a channel, `join` or
-  `scope`. Nothing outside the program can wake such tasks, but the check
-  must run under the runtime's lock, and a task waiting for I/O or a timer
-  does not count.
 - `Mutex<T>` and atomics. Defer them: tasks share no mutable data.
 
 ## Horizon 2: Systems and application bring-up
@@ -1391,9 +1401,11 @@ concurrent TCP service with graceful shutdown and task-isolated panic recovery.
 
 ### Concurrency and high-scale I/O
 
-Colorless structured tasks, channels, `select`, timeouts, task-isolated panic
-recovery, and the Stage 1 reactor to Stage 2 M:N scheduler upgrade land here
-(see [Concurrency](#concurrency)).
+Colorless structured tasks, split `NoCopy` channels, `select`, timeouts, and
+task-isolated panic recovery land here. The Stage 1 reactor to Stage 2 M:N
+scheduler upgrade also lands here
+([ADR 0063](adr/0063-colorless-structured-concurrency-and-task-unwinding.md);
+see [Concurrency](#concurrency)).
 
 ### Standard library battery
 

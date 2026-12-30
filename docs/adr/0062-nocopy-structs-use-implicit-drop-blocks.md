@@ -70,9 +70,12 @@ when a handle lives inside another struct or array.
      parameters, each newest first.
    - Temporaries of a block or function tail expression drop before enclosing
      locals.
-   - On assignment, the right side evaluates first, then the old value drops,
-     then the new value stores.
-     Field and element stores in `mir/lower.rs` must align to this order.
+   - On assignment, the right side evaluates first.
+     Then the old value moves out, the new value stores into the place, and
+     the old value drops.
+     Storing the new value before dropping the old one avoids double drops if
+     a Horizon 2 `drop` raises a first panic
+     ([ADR 0063](0063-colorless-structured-concurrency-and-task-unwinding.md)).
    - Temporaries of an `if` or `while` condition drop before the body runs.
    - In `match`, `if let`, and `while let`, bound owned parts of the scrutinee
      move into pattern bindings, which drop as arm locals.
@@ -239,8 +242,7 @@ struct File: NoCopy {
 
 - Horizon 1 resource cleanup lands right after Milestone 12.
   It adds `needs_drop` tracking, stack drop flags, `mir/ownership.rs`
-  scope-end preservation, aligned field-store drop order, and ADR 0038 depth
-  counting.
+  scope-end preservation, and ADR 0038 depth counting.
 - When built, adding `drop<T: NoCopy>` to the prelude amends
   [ADR 0015](0015-the-prelude-holds-only-what-almost-every-program-uses.md),
   and `GLOSSARY.md` adds "Drop block".
