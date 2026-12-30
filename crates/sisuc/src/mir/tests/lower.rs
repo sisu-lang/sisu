@@ -2339,3 +2339,23 @@ fn f() -> i64 {
         &["_ = use arr#0", "arr#0 = move _", "_ = 0", "_ = _[_]"],
     );
 }
+
+#[test]
+fn chained_optional_write_should_keep_test_present_chain_when_not_verifying() {
+    let src = "\
+struct B { c: i64 }
+struct A { b: B? }
+fn f(mut a: A?) {
+    a?.b?.c = 1
+}
+";
+    let f = function(&built(src), "f");
+    assert!(
+        f.contains("test_present_chain"),
+        "non-verify chained write should keep test_present_chain:\n{f}"
+    );
+    assert!(
+        !f.contains("cover "),
+        "non-verify chained write should emit no cover statement:\n{f}"
+    );
+}
