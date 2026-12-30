@@ -1332,7 +1332,10 @@ impl Checker<'_> {
                         return Err(Poisoned::untyped(reported));
                     }
                     self.labels(args);
-                    receiver
+                    receiver.map(|expr| {
+                        let ty = expr.ty;
+                        block_expr(Vec::new(), Some(expr), ty, span)
+                    })
                 }
                 Err((reported, suggested)) => {
                     self.stamp_failed_call(ty, receiver_expr, method.name, suggested, args);

@@ -500,10 +500,11 @@ impl Checker<'_> {
     /// `common[1..]` twice: at the one of the two places that starts last, with the other as the
     /// first.
     fn conforms_twice(&mut self, bound: &Bound, common: &[Type], places: (Span, Span)) {
-        let (first, second) = if places.0.start() <= places.1.start() {
-            places
-        } else {
-            (places.1, places.0)
+        let (first, second) = match (places.0.in_prelude(), places.1.in_prelude()) {
+            (true, false) => places,
+            (false, true) => (places.1, places.0),
+            _ if places.0.start() <= places.1.start() => places,
+            _ => (places.1, places.0),
         };
         self.error(DiagnosticKind::ConformsTwice {
             ty: self.type_name(common[0]),
@@ -947,15 +948,16 @@ impl Checker<'_> {
 
     /// Rejects conforming to both `Iterator` and `Iterable` (copyable or move-only) and rejects
     /// a copyable `Iterator` that defines its own `iter` method.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps Iterator/Iterable clash and iter-method conflict checks in one pass"
+    )]
     fn check_iterator_iterable_conflicts(&mut self, pending: &[Pending], added: &Added) {
         if !self.is_iterator(self.lang.iterator) || !self.is_iterable(self.lang.iterable) {
             return;
         }
         let iter_sym = Symbol::intern("iter");
         for p in pending {
-            if p.at.in_prelude() {
-                continue;
-            }
             let interface = p.interface.interface;
             if interface != self.lang.iterator && interface != self.lang.iterable {
                 continue;
@@ -967,29 +969,37 @@ impl Checker<'_> {
             };
             let params = self.source_params(p.source).0.len();
             let mut clashed = false;
-            if let Some((k, _)) = conformance::clash(
-                &self.conformances,
-                other,
-                p.target,
-                params,
-                tir::TypeArgs::NONE,
-            ) {
+            if !p.at.in_prelude()
+                && let Some((k, _)) = conformance::clash(
+                    &self.conformances,
+                    other,
+                    p.target,
+                    params,
+                    tir::TypeArgs::NONE,
+                )
+            {
                 clashed = true;
                 let earlier = added.ats.get(&(other, k)).copied().unwrap_or(p.at);
-                let report_here = p.at.start() > earlier.start()
+                let report_here = earlier.in_prelude()
+                    || p.at.start() > earlier.start()
                     || (p.at.start() == earlier.start() && interface == self.lang.iterable);
                 if report_here {
                     let name = self.interfaces[interface.0].name.name.to_string();
-                    let owner = Some(self.type_name(p.target));
+                    let first = if earlier.in_prelude() {
+                        crate::diagnostic::Earlier::Prelude
+                    } else {
+                        let owner = Some(self.type_name(p.target));
+                        crate::diagnostic::Earlier::At {
+                            span: earlier,
+                            kind: crate::diagnostic::Definition::Interface,
+                            owner,
+                        }
+                    };
                     self.error(DiagnosticKind::DefinedTwice {
                         name,
                         kind: crate::diagnostic::Definition::Interface,
                         at: p.at,
-                        first: crate::diagnostic::Earlier::At {
-                            span: earlier,
-                            kind: crate::diagnostic::Definition::Interface,
-                            owner,
-                        },
+                        first,
                         help: None,
                     });
                 }
@@ -1028,15 +1038,20 @@ impl Checker<'_> {
                 let owner = Some(self.type_name(p.target));
                 for at in conflicts {
                     if !at.in_prelude() {
+                        let first = if p.at.in_prelude() {
+                            crate::diagnostic::Earlier::Prelude
+                        } else {
+                            crate::diagnostic::Earlier::At {
+                                span: p.at,
+                                kind: crate::diagnostic::Definition::Method,
+                                owner: owner.clone(),
+                            }
+                        };
                         self.error(DiagnosticKind::DefinedTwice {
                             name: "iter".to_string(),
                             kind: crate::diagnostic::Definition::Method,
                             at,
-                            first: crate::diagnostic::Earlier::At {
-                                span: p.at,
-                                kind: crate::diagnostic::Definition::Method,
-                                owner: owner.clone(),
-                            },
+                            first,
                             help: None,
                         });
                     }

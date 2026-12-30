@@ -2483,6 +2483,8 @@ pub(crate) enum Earlier {
     },
     /// In the language: a prelude function, such as `print`.
     BuiltIn,
+    /// In the prelude's source, which no diagnostic points into.
+    Prelude,
 }
 
 /// What a mismatch expected.
@@ -4468,8 +4470,13 @@ impl From<DiagnosticKind> for Diagnostic {
                 first,
                 generic,
             } => {
-                let d = Diagnostic::coded(code, at, format!("`{ty}` conforms to `{interface}` twice"))
-                    .with_secondary(first, "first conformance here");
+                let d =
+                    Diagnostic::coded(code, at, format!("`{ty}` conforms to `{interface}` twice"));
+                let d = if first.in_prelude() {
+                    d
+                } else {
+                    d.with_secondary(first, "first conformance here")
+                };
                 if generic {
                     d.with_help(
                         "a type conforms to an interface once for each list of the interface's type arguments",
@@ -6492,6 +6499,10 @@ impl From<DiagnosticKind> for Diagnostic {
                         (format!("{} `{name}` is defined twice", kind.word()), Some(span))
                     }
                     Earlier::BuiltIn => (format!("`{name}` is a built-in function"), None),
+                    Earlier::Prelude => (
+                        format!("{} `{name}` is already defined in the prelude", kind.word()),
+                        None,
+                    ),
                 };
                 let d = Diagnostic::coded(code, at, message);
                 let d = match span {

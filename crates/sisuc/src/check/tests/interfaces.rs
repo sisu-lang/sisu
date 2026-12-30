@@ -2482,7 +2482,13 @@ fn f<I: Iterator<Item = i64, Item = string>>(mut it: I) {
 }
 fn main() {}
 ";
-    codes(bound_src, &[(Code::DefinedTwice, (1, 30))]);
+    let (_, ds) = checked_with(PRELUDE_SOURCE, bound_src);
+    let errors: Vec<_> = ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(|d| (d.code(), at(bound_src, d.span())))
+        .collect();
+    assert_eq!(errors, [(Code::DefinedTwice, (1, 30))]);
 
     let extend_src = "\
 interface Has {
@@ -2494,5 +2500,11 @@ extend Has<Item = i64, Item = string> {
 }
 fn main() {}
 ";
-    codes(extend_src, &[(Code::DefinedTwice, (5, 24))]);
+    let (_, ds) = checked_with(PRELUDE_SOURCE, extend_src);
+    let errors: Vec<_> = ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(|d| (d.code(), at(extend_src, d.span())))
+        .collect();
+    assert_eq!(errors, [(Code::DefinedTwice, (5, 24))]);
 }

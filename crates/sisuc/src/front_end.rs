@@ -36,7 +36,7 @@ pub(crate) const LANG_SOURCE: &str = include_str!("lang.sisu");
 
 /// The hidden prelude declarations (`$ArrayIter<T>`, `extend<T> [T]: Iterable`, and `Range`
 /// conformances): loaded at `PRELUDE_BASE` right after `LANG_SOURCE`.
-pub(crate) const HIDDEN_SOURCE: &str = include_str!("hidden.sisu");
+const HIDDEN_SOURCE: &str = include_str!("hidden.sisu");
 
 /// `checked_timed`, with its program instantiated by `mono`. `mono` reports a choice of an
 /// associated type that the checker did not follow. It also reports a choice that an instance
@@ -186,6 +186,13 @@ pub(crate) struct PreludeProgram {
 fn default_prelude() -> &'static PreludeProgram {
     static CACHED: OnceLock<PreludeProgram> = OnceLock::new();
     CACHED.get_or_init(|| prelude_program(PRELUDE_SOURCE))
+}
+
+/// Whether `span` lies in `HIDDEN_SOURCE` inside `prelude_program`.
+pub(crate) fn in_hidden_prelude(span: Span) -> bool {
+    let start = PRELUDE_BASE as usize + LANG_SOURCE.len();
+    let end = start + 1 + HIDDEN_SOURCE.len();
+    span.start() > start && span.start() < end
 }
 
 /// The syntax tree of `LANG_SOURCE`, `HIDDEN_SOURCE` and `prelude`, whose spans start at

@@ -4172,6 +4172,10 @@ impl Checker<'_> {
 
     /// Resolves `written` bindings on `bound` for `this` at `site`, rejecting disallowed
     /// projections (`E0197`) before and after resolving their types.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps lookup, duplicate check, projection validation, and resolution in one loop"
+    )]
     pub(super) fn resolve_bound_bindings(
         &mut self,
         bound: &Bound,
@@ -4184,6 +4188,7 @@ impl Checker<'_> {
         with.push(this);
         with.extend_from_slice(bound.args.get());
         let mut out = Vec::with_capacity(written.len());
+        let mut seen: FxHashMap<(InterfaceId, TypeArgs, usize), Span> = FxHashMap::default();
         let mut failed = false;
         for binding in written {
             let found = names
@@ -4222,6 +4227,24 @@ impl Checker<'_> {
                     continue;
                 }
             };
+            let declarer = declaration.declarer;
+            let iargs = declaration.args.subst(&with);
+            let k = declaration.k as usize;
+            if let Some(&first) = seen.get(&(declarer, iargs, k)) {
+                let owner = Some(self.interfaces[declarer.0].name.name.to_string());
+                self.error(super::defined_twice(
+                    Definition::Type,
+                    &binding.name,
+                    crate::diagnostic::Earlier::At {
+                        span: first,
+                        kind: Definition::Type,
+                        owner,
+                    },
+                ));
+                failed = true;
+                continue;
+            }
+            seen.insert((declarer, iargs, k), binding.name.span);
             if let Some(proj) = self.first_disallowed_projection(&binding.ty, site) {
                 let form = match site {
                     AssocBindingSite::TypeParam => ProjectionInBindingForm::TypeParam,
@@ -4253,9 +4276,9 @@ impl Checker<'_> {
                 continue;
             }
             out.push(BoundBinding {
-                declarer: declaration.declarer,
-                iargs: declaration.args.subst(&with),
-                k: declaration.k as usize,
+                declarer,
+                iargs,
+                k,
                 ty,
                 at: binding.span,
             });

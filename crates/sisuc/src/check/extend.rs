@@ -43,11 +43,13 @@ impl ReceiverInterfaces {
     }
 }
 
-/// Direct conformances `(direct_iface, k, is_exact)` on a `Head` that reach each `InterfaceId`.
+/// Reachable interfaces on a `Head`: maps each target interface to the direct interfaces that
+/// reach it, and indexes exact conformances by `(direct_iface, target_type)`.
 #[derive(Default)]
 struct HeadInterfaces {
     order: Vec<InterfaceId>,
-    by_iface: FxHashMap<InterfaceId, Vec<(InterfaceId, usize, bool)>>,
+    by_target: FxHashMap<InterfaceId, Vec<InterfaceId>>,
+    exact: FxHashMap<(InterfaceId, Type), Vec<usize>>,
 }
 
 /// Interface-extension indexing and concrete receiver caches owned by `check::extend`.
@@ -456,6 +458,9 @@ impl<'a> Checker<'_> {
             if usable_bound.is_some() {
                 self.signatures[func.0].extension = Some(at);
             }
+            if let Some(b) = &usable_bound {
+                self.signatures[func.0].conformance = Some((b.interface, b.args));
+            }
             if let Some(ast::MutSelf {
                 annotation: Some(annotation),
                 ..
@@ -847,15 +852,7 @@ impl<'a> Checker<'_> {
                 return Some(resolved);
             }
             TypeKind::Array(_)
-                if extend.interface.is_some()
-                    && ty.bare.start()
-                        > crate::source::PRELUDE_BASE as usize
-                            + crate::front_end::LANG_SOURCE.len()
-                    && ty.bare.start()
-                        < crate::source::PRELUDE_BASE as usize
-                            + crate::front_end::LANG_SOURCE.len()
-                            + 1
-                            + crate::front_end::HIDDEN_SOURCE.len() =>
+                if extend.interface.is_some() && crate::front_end::in_hidden_prelude(ty.bare) =>
             {
                 return Some(resolved);
             }
@@ -1075,31 +1072,42 @@ impl<'a> Checker<'_> {
         if let Some(head) = head_of(ty) {
             let head_ifaces = self.cached_head_interfaces(head);
             let mut matched_direct: Vec<(InterfaceId, usize, bool)> = Vec::new();
-            let mut seen_direct: FxHashSet<(InterfaceId, usize, bool)> = FxHashSet::default();
+            let mut seen_direct_iface: FxHashSet<InterfaceId> = FxHashSet::default();
+            let mut collect = |directs: &[InterfaceId]| {
+                for &direct_iface in directs {
+                    if !seen_direct_iface.insert(direct_iface) {
+                        continue;
+                    }
+                    if let Some(exact) = head_ifaces.exact.get(&(direct_iface, ty)) {
+                        for &k in exact {
+                            #[cfg(test)]
+                            super::EXTENSION_PROBES.set(super::EXTENSION_PROBES.get() + 1);
+                            matched_direct.push((direct_iface, k, true));
+                        }
+                    }
+                    for &k in self.conformances.generic(direct_iface, head) {
+                        #[cfg(test)]
+                        super::EXTENSION_PROBES.set(super::EXTENSION_PROBES.get() + 1);
+                        matched_direct.push((direct_iface, k, false));
+                    }
+                }
+            };
             if head_ifaces.order.len() <= ext_entry.order.len() {
                 for &iface in &head_ifaces.order {
                     #[cfg(test)]
                     super::EXTENSION_PROBES.set(super::EXTENSION_PROBES.get() + 1);
                     if ext_entry.set.contains(&iface)
-                        && let Some(directs) = head_ifaces.by_iface.get(&iface)
+                        && let Some(directs) = head_ifaces.by_target.get(&iface)
                     {
-                        for &entry in directs {
-                            if seen_direct.insert(entry) {
-                                matched_direct.push(entry);
-                            }
-                        }
+                        collect(directs);
                     }
                 }
             } else {
                 for &iface in &ext_entry.order {
                     #[cfg(test)]
                     super::EXTENSION_PROBES.set(super::EXTENSION_PROBES.get() + 1);
-                    if let Some(directs) = head_ifaces.by_iface.get(&iface) {
-                        for &entry in directs {
-                            if seen_direct.insert(entry) {
-                                matched_direct.push(entry);
-                            }
-                        }
+                    if let Some(directs) = head_ifaces.by_target.get(&iface) {
+                        collect(directs);
                     }
                 }
             }
@@ -1233,19 +1241,25 @@ impl<'a> Checker<'_> {
                     stack.push(b.interface);
                 }
             }
-            let exact = self.conformances.exact_of(direct_iface, head);
-            let generic = self.conformances.generic(direct_iface, head);
             for target in reachable {
                 if seen_order.insert(target) {
                     built.order.push(target);
                 }
-                let slot = built.by_iface.entry(target).or_default();
-                for &k in exact {
-                    slot.push((direct_iface, k, true));
-                }
-                for &k in generic {
-                    slot.push((direct_iface, k, false));
-                }
+                built
+                    .by_target
+                    .entry(target)
+                    .or_default()
+                    .push(direct_iface);
+            }
+            for &k in self.conformances.exact_of(direct_iface, head) {
+                #[cfg(test)]
+                super::EXTENSION_PROBES.set(super::EXTENSION_PROBES.get() + 1);
+                let target_ty = self.conformances.get(direct_iface, k).target;
+                built
+                    .exact
+                    .entry((direct_iface, target_ty))
+                    .or_default()
+                    .push(k);
             }
         }
         let rc = Rc::new(built);
@@ -1271,14 +1285,14 @@ impl<'a> Checker<'_> {
         built
     }
 
-    /// Resolves `assoc_ty` on receiver `receiver` for extension matching.
-    fn resolve_extension_assoc(&self, receiver: Type, assoc_ty: Type) -> Type {
-        if receiver.has_param() {
-            super::assoc::AssocReducer::new(&self.interfaces, &self.body.types.bounds)
-                .reduce(assoc_ty)
+    /// Resolves `assoc_ty` for extension matching.
+    fn resolve_extension_assoc(&self, assoc_ty: Type) -> Type {
+        if assoc_ty.holds_infer() {
+            self.normalize_open(assoc_ty)
         } else {
-            self.normalize(assoc_ty).unwrap_or(assoc_ty)
+            self.normalize(assoc_ty)
         }
+        .unwrap_or(assoc_ty)
     }
 
     /// Matches a single `ExtensionKey` against receiver `(ty, iface, iargs)` using partial slots
@@ -1315,7 +1329,7 @@ impl<'a> Checker<'_> {
                 let sub_declarer_args = subst_partial_args(declarer_args, &slots);
                 let assoc_ty =
                     Type::intern(TypeKind::Assoc(ty, declarer, sub_declarer_args, assoc));
-                let resolved = self.resolve_extension_assoc(ty, assoc_ty);
+                let resolved = self.resolve_extension_assoc(assoc_ty);
                 let head = binding_head(resolved)?;
                 *self.extension_index.map.get(&(iface, name, head))?
             }
@@ -1344,7 +1358,7 @@ impl<'a> Checker<'_> {
                 u32::try_from(eq.k)
                     .expect("an interface should have fewer than 2^32 associated types"),
             ));
-            let actual = self.resolve_extension_assoc(ty, assoc_ty);
+            let actual = self.resolve_extension_assoc(assoc_ty);
             bind_extension_into(&mut slots, &[(eq.ty, actual)])?;
         }
         let list: Vec<Type> = slots.into_iter().collect::<Option<_>>()?;

@@ -824,10 +824,21 @@ impl Checker<'_> {
                 }
                 if name.name.as_str() == "iter"
                     && self.broken_block(ty).is_none()
-                    && !self.is_move_only(ty)
                     && self.is_iterator(self.lang.iterator)
                     && self.conforms(ty, self.lang.iterator, TypeArgs::NONE)
                 {
+                    if !ty.holds_infer() && self.is_move_only(ty) {
+                        return Err((
+                            self.error(DiagnosticKind::MoveOnlyNeedsCopy {
+                                ty: self.type_name(ty),
+                                at: span,
+                                reason: crate::diagnostic::MoveOnlyReason::ExtendNeedsCopy {
+                                    param: "Self".to_string(),
+                                },
+                            }),
+                            None,
+                        ));
+                    }
                     return Ok(Found::GeneratedIter);
                 }
                 // No conformance answers, and the bounds of the plain block fail for the receiver.
