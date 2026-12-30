@@ -1007,7 +1007,9 @@ remove it and add a generator rule.
 After a change to the generator or to `tests/run`, run `make fuzz-gaps`, and
 remove each stale key that it reports. On a pull request, CI runs the check only
 with a `fuzz-program` label. `review-sisu` runs it on the final diff of a branch.
-A nightly tells you otherwise.
+A nightly tells you otherwise. The `architecture` test also checks each key in
+`fuzz/known_gaps.txt` against `crates/sisuc/src/`. Moving or renaming a listed
+function fails fast in `prek` and CI.
 
 The check has three limits:
 
