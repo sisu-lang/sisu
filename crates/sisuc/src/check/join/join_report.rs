@@ -643,6 +643,7 @@ impl Checker<'_> {
             fix: fix.map(MismatchFix::Convert),
             conversion,
             layers: beyond_one_layer(want, got),
+            same_iterator_name: false,
         }
     }
 

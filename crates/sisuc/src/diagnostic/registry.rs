@@ -967,6 +967,8 @@ pub(crate) enum DiagnosticKind {
     /// points at it. `conversion` is whether the value is a conversion that can fail, whose
     /// optional stands where its payload is expected. `layers` is whether `got` is `want` with
     /// two or more `?` layers taken off: a value converts through one `?` only.
+    /// `same_iterator_name` is whether both top-level types are distinct prelude iterators with
+    /// equal shown names.
     Mismatch {
         want: Expected,
         got: String,
@@ -975,6 +977,7 @@ pub(crate) enum DiagnosticKind {
         fix: Option<MismatchFix>,
         conversion: bool,
         layers: bool,
+        same_iterator_name: bool,
     },
     /// The members of the join `form`, at `head`, have no one type that each converts to. Each of
     /// `groups` is a type, as written, with the values that have it. Each of `parts` is an
@@ -1456,11 +1459,14 @@ pub(crate) enum DiagnosticKind {
     /// `sites` are the values the fix drops, `at` among them, each with its own `arm`: those of
     /// the whole statement, since a branch with no value beside one with a value is an error.
     /// Empty when the statement has too many values for one fix to list; then there is no fix.
+    /// `lazy` is `Some((method, unit_item))` when the call resolves to a prelude lazy iterator
+    /// method; `unit_item` is whether its `Item` type is `unit`.
     UnusedValue {
         ty: String,
         at: Span,
         arm: bool,
         sites: Vec<(Span, bool)>,
+        lazy: Option<(&'static str, bool)>,
     },
     /// The built-in type or class `name`, at `at`, read as a value. A type alias `name` that
     /// names the type `alias` is read as one that has none: it has no constructor.
@@ -6461,6 +6467,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 fix,
                 conversion,
                 layers,
+                same_iterator_name,
             } => {
                 let want = want.text();
                 let mut d =
@@ -6488,6 +6495,11 @@ impl From<DiagnosticKind> for Diagnostic {
                 if layers {
                     d = d.with_help(
                         "a value converts through one `?` only: wrap it in `Some(...)` for each further layer",
+                    );
+                }
+                if same_iterator_name {
+                    d = d.with_help(
+                        "each iterator method returns its own type, so one variable cannot hold both",
                     );
                 }
                 match fix {
@@ -7957,8 +7969,28 @@ impl From<DiagnosticKind> for Diagnostic {
                     None => d,
                 }
             }
-            DiagnosticKind::UnusedValue { ty, at, arm, sites } => {
+            DiagnosticKind::UnusedValue {
+                ty,
+                at,
+                arm,
+                sites,
+                lazy,
+            } => {
                 let d = Diagnostic::coded(code, at, format!("unused value of type `{ty}`"));
+                if let Some((method, unit_item)) = lazy {
+                    let d = d
+                        .with_note(format!(
+                            "`{method}` is lazy: nothing runs until a `for` or an eager method runs the iterator"
+                        ))
+                        .with_help(
+                            "loop over it with `for`, or run it with an eager method such as `count` or `to_array`",
+                        );
+                    return if unit_item {
+                        d.with_note("to run code for each element, use `for`")
+                    } else {
+                        d
+                    };
+                }
                 let help = if arm {
                     "use it, or write `{ let _ = ... }` to drop it on purpose"
                 } else {

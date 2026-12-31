@@ -394,6 +394,7 @@ impl Checker<'_> {
             }),
             conversion: false,
             layers: false,
+            same_iterator_name: false,
         }
         .into()
     }
@@ -421,6 +422,7 @@ impl Checker<'_> {
                     fix: None,
                     conversion: false,
                     layers: false,
+                    same_iterator_name: false,
                 };
                 self.diagnostics.rewrite(index, d.into());
             }
@@ -705,6 +707,7 @@ impl Checker<'_> {
                     fix: None,
                     conversion: false,
                     layers: false,
+                    same_iterator_name: false,
                 }
                 .into(),
             },
@@ -813,6 +816,7 @@ impl Checker<'_> {
             }),
             conversion: false,
             layers: false,
+            same_iterator_name: false,
         }
         .into()
     }

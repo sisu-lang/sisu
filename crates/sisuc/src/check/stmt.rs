@@ -352,6 +352,7 @@ impl Checker<'_> {
                         at: label.as_ref().map_or(*keyword, |l| l.span).to(*keyword),
                         site: source.span,
                         arm,
+                        lazy: None,
                     });
                 }
             }
@@ -376,6 +377,7 @@ impl Checker<'_> {
                         at: source.span,
                         site: source.span,
                         arm,
+                        lazy: self.lazy_iterator_method(checked),
                     });
                 }
             }
@@ -446,23 +448,60 @@ impl Checker<'_> {
         self.emit_unused(&resolved, Self::type_name);
     }
 
+    fn lazy_iterator_method(&self, expr: &tir::Expr) -> Option<&'static str> {
+        let ExprKind::Call { func, .. } = &expr.kind else {
+            return None;
+        };
+        let sig = &self.signatures[func.0];
+        if !sig.span.in_prelude() || sig.extension.is_none() {
+            return None;
+        }
+        let ret = sig.ret?;
+        if !self.is_hidden_iterator(ret) {
+            return None;
+        }
+        match sig.name.rsplit('.').next()? {
+            "map" => Some("map"),
+            "filter" => Some("filter"),
+            "take" => Some("take"),
+            "take_while" => Some("take_while"),
+            "filter_some" => Some("filter_some"),
+            "iter" => Some("iter"),
+            _ => None,
+        }
+    }
+
+    fn hidden_iter_item_is_unit(&self, ty: Type) -> bool {
+        matches!(
+            ty.kind(),
+            TypeKind::Struct(id, args)
+                if self.is_hidden_struct(id) && args.get().first() == Some(&Type::UNIT)
+        )
+    }
+
     fn emit_unused(&mut self, unused: &[Unused], name: impl Fn(&Self, Type) -> String) {
         if unused.is_empty() {
             return;
         }
         #[cfg(test)]
         super::reached("Checker::emit_unused");
-        let sites: Vec<_> = if unused.len() <= SHARED_FIX_SITES {
+        let any_lazy = unused.iter().any(|u| u.lazy.is_some());
+        let sites: Vec<_> = if !any_lazy && unused.len() <= SHARED_FIX_SITES {
             unused.iter().map(|u| (u.site, u.arm)).collect()
         } else {
             Vec::new()
         };
-        for &Unused { ty, at, arm, .. } in unused {
+        for &Unused {
+            ty, at, arm, lazy, ..
+        } in unused
+        {
+            let lazy = lazy.map(|method| (method, self.hidden_iter_item_is_unit(ty)));
             self.warn(DiagnosticKind::UnusedValue {
                 ty: name(self, ty),
                 at,
                 arm,
                 sites: sites.clone(),
+                lazy,
             });
         }
     }
@@ -2791,11 +2830,12 @@ pub(super) fn is_move_only_place_read(checker: &Checker<'_>, e: &tir::Expr) -> b
     checker.is_move_only(e.ty) && is_place_read(checker, e)
 }
 
-/// A value that `discard` warns about: its type, the span the warning points at, the span its
-/// fix drops, and whether that is a `match` arm's whole body.
+/// A value that `discard` warns about: its type, warning span, fix span, and arm flag. `lazy`
+/// names the prelude lazy iterator method when the outermost call is one.
 pub(super) struct Unused {
     ty: Type,
     at: Span,
     site: Span,
     arm: bool,
+    lazy: Option<&'static str>,
 }

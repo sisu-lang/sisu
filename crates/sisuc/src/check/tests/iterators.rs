@@ -1334,12 +1334,12 @@ fn unused_lazy_iterator_and_unit_map_should_emit_lazy_w0004() {
         ),
         (
             "filter_some on unit optional",
-            "fn main() {\n    let xs: [unit?] = [Some(()), None]\n    xs.filter_some()\n}\n",
+            "fn main() {\n    let xs: [unit?] = [None]\n    xs.filter_some()\n}\n",
             vec![2],
         ),
         (
             "array iter on unit array",
-            "fn main() {\n    let xs: [unit] = [()]\n    xs.iter()\n}\n",
+            "fn main() {\n    let xs: [unit] = []\n    xs.iter()\n}\n",
             vec![2],
         ),
         (

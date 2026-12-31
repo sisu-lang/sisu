@@ -1176,6 +1176,7 @@ impl Checker<'_> {
                 fix: None,
                 conversion: false,
                 layers: false,
+                same_iterator_name: false,
             });
             self.table.close_held(close_mark);
             return (Err(Poisoned::untyped(reported)), true);
@@ -1425,6 +1426,7 @@ impl Checker<'_> {
                 fix: None,
                 conversion: false,
                 layers: false,
+                same_iterator_name: false,
             },
             Expectation::None => {
                 return Err(Poisoned::untyped(

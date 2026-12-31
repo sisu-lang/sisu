@@ -4403,6 +4403,7 @@ impl Checker<'_> {
                     fix: None,
                     conversion: false,
                     layers: false,
+                    same_iterator_name: false,
                 }
                 .into()
             } else {

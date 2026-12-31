@@ -371,6 +371,7 @@ impl Checker<'_> {
                 fix: None,
                 conversion: false,
                 layers: false,
+                same_iterator_name: false,
             },
             Expectation::None => {
                 let reported = self.report_uninferred(Literal::EmptyArray, span);

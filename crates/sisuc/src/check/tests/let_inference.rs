@@ -43,6 +43,7 @@ fn warning_should_read_the_settled_type() {
         at: ds[0].span(),
         arm: false,
         sites: vec![(ds[0].span(), false)],
+        lazy: None,
     }
     .into();
     assert_eq!(ds[0], expected);
@@ -108,6 +109,7 @@ fn conversion_should_not_cross_a_let() {
         fix: None,
         conversion: false,
         layers: false,
+        same_iterator_name: false,
     }
     .into();
     assert_eq!(d, expected);
@@ -181,6 +183,7 @@ fn closed_int_should_stay_rejected() {
         fix: None,
         conversion: false,
         layers: false,
+        same_iterator_name: false,
     }
     .into();
     assert_eq!(d, expected);
@@ -2885,6 +2888,7 @@ fn mismatch_against_open_int_local_should_show_i64_not_underscore() {
                 fix: None,
                 conversion: false,
                 layers: false,
+                same_iterator_name: false,
             },
         ),
         (
@@ -2903,6 +2907,7 @@ fn mismatch_against_open_int_local_should_show_i64_not_underscore() {
                 fix: None,
                 conversion: false,
                 layers: false,
+                same_iterator_name: false,
             },
         ),
         (
@@ -2930,6 +2935,7 @@ fn mismatch_against_open_int_local_should_show_i64_not_underscore() {
                 fix: None,
                 conversion: false,
                 layers: false,
+                same_iterator_name: false,
             },
         ),
     ];
