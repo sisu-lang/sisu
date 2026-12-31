@@ -55,7 +55,7 @@ literals without changing UTF-8 `string` invariants or array value semantics.
    `b"..."` will always default to `[u8]`, never to a future `Bytes` type.
    In Horizon 2, expected-type contexts will allow `FixedArray<u8, N>` per
    [ADR 0066](0066-fixed-arrays-and-portable-simd-are-inline-value-types.md).
-   In Horizon 3, `const let` will freeze read-only byte-string data into
+   In Horizon 3, `const` will freeze read-only byte-string data into
    `.rodata` via `STATIC_COUNT` per
    [ADR 0068](0068-compile-time-evaluation-uses-const-and-mir.md).
 
@@ -98,4 +98,4 @@ literals without changing UTF-8 `string` invariants or array value semantics.
   explicit line-ending rule.
 - Programs show a recurring need for multiline `{expr}` interpolations.
 - Profiling shows runtime `b"..."` heap allocation is a bottleneck before
-  Horizon 3's `STATIC_COUNT` `const let`.
+  Horizon 3's `STATIC_COUNT` `const`.

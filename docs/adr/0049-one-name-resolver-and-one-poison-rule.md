@@ -45,7 +45,7 @@ asserts it with `debug_assert!` before `finish`.
 ## Considered options
 
 - **A separate resolve stage, before the checker**: rejected. A name's meaning
-  will depend on a type. `docs/register.md` says a bare `V` means `E.V` when the
+  will depend on a type. `docs/register.md` says `.V` means `E.V` when the
   expected type is `E`. The modules spec (option B) puts one resolver in the
   checker.
 - **A poison type in `types.rs`, as rustc's `Ty::new_error`**: rejected.

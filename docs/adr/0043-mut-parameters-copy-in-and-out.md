@@ -196,5 +196,6 @@ here.
 - A `mut` parameter cannot have a default value, and an `extern fn` cannot have
   a `mut` parameter: copy-in/copy-out is a Sisu calling convention, and the C
   ABI has none.
-- A loop that changes each element in place (`for mut row in grid`) needs
-  iterators. It gets its own design after milestone 9.
+- A loop that changes each element in place (`for row in mut grid`, decided
+  2026-12-31) locks `grid` inside the loop body. It lands in Horizon 1 after
+  milestone 9 (`docs/register.md`).

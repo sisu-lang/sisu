@@ -1,6 +1,6 @@
 # A failure is written `T | E`
 
-Status: accepted, 2026-11-14; updated 2026-12-28.
+Status: accepted, 2026-11-14; updated 2026-12-28, 2026-12-31.
 
 The spec of milestone 12 (error handling) makes these choices. They are
 recorded here because later tasks and later specs cite them.
@@ -42,10 +42,10 @@ recorded here because later tasks and later specs cite them.
   and `cause: any Error`, and is boxed only on failure. Every conversion from
   `AnyError` to `any Error` reuses the box it already holds. `any Error` on the
   right of `|` is an error whose fix writes `AnyError`.
-- **One `context` method, lazy once closures land.** `Result` has a single
-  `context` method. Before milestone 9 closures exist, it takes `string`;
-  milestone 9 replaces that signature with `() -> string` so message
-  formatting and side effects run only on failure.
+- **One `context` method taking `string`.** `Result` has a single `context`
+  method that takes `string` permanently (decided 2026-12-31). Everyday I/O
+  calls stay concise without `() =>` closure syntax; a lazy `context_with`
+  method can join later if benchmarks need it.
 - **`Error` has `source`, with a default in `lang.sisu`.** `source` gives the
   error that caused this error, or `None`. A conformance that does not write
   it gets the default, which returns `None`. A default body is legal only in

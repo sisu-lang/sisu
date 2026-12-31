@@ -1,6 +1,6 @@
 # Compile-time evaluation uses `const` and a MIR interpreter
 
-Status: proposed, 2026-12-31. Amends
+Status: proposed, 2026-12-31; amended 2026-12-31. Amends
 [ADR 0023](0023-generics-are-monomorphized-and-checked-at-the-definition.md)
 (compile-time value failures in `mono`) and
 [ADR 0063](0063-colorless-structured-concurrency-and-task-unwinding.md)
@@ -35,66 +35,58 @@ Horizon 3 needs compile-time functions for lookup tables, generic
 and constant-argument struct `where` invariants (`docs/register.md`).
 Systems code also needs compile-time target selection without breaking
 [ADR 0055](0055-attributes.md)'s rule that attributes never remove declarations.
-This record defines one uniform `const` modifier (`const fn`, `const let`,
-`const if`, and `const for`), `const N: T` generic parameters, a deterministic
-MIR interpreter, and frozen read-only globals.
-Static compile-time reflection (`fields_of<T>()`, `variants_of<T>()`) stays a
-separate Horizon 3 ADR once static interface methods and Milestones 10 and 11
-settle.
+This record defines `const` declarations (`const NAME = expr`, top-level and
+local), `const fn`, top-level `const if`, `const N: T` generic parameters, a
+deterministic MIR interpreter, and frozen read-only globals.
+Body `const if`, homogeneous `const for`, and static reflection
+(`fields_of<T>()`, `variants_of<T>()`) stay in a companion Horizon 3 ADR.
+They wait until static interface methods and Milestones 10 and 11 settle
+(amended 2026-12-31).
 
 ## Decision
 
-1. **One `const` modifier prefixes four compile-time forms.**
-   Horizon 3 reuses `TokenKind::Const` (`const`) across `const fn`, `const let`,
-   `const if`, and `const for`, adding no new keyword.
-   - **`const let` unifies top-level and local constants.**
-     `const let NAME = expr` and `const let NAME: T = expr` declare a
-     compile-time constant at module top level (with optional `pub` before
-     `const`) or inside a block.
-     Top-level `const let` replaces bare `const NAME = expr` so one uniform
-     prefix governs every compile-time form.
-     Bare `const NAME = expr` (familiar from Rust, TypeScript, and C#) reports
-     a targeted diagnostic with a safe fix inserting `let`, like `E0013` for
-     `var` (`docs/roadmap.md`, `crates/sisuc/src/diagnostic/registry.rs`).
-     `const let mut` and `const let ... else` are syntax errors.
-     A `const let` holds only the pure value types allowed in `const fn`
+1. **One `const` keyword covers constants, `const fn`, and top-level `const if`.**
+   Horizon 3 reuses `TokenKind::Const` (`const`) across `const NAME = expr`,
+   `const fn`, and top-level `const if`, adding no new keyword (amended
+   2026-12-31).
+   - **Plain `const NAME = expr` stays for top-level and local constants.**
+     `const NAME = expr` and `const NAME: T = expr` declare a compile-time
+     constant at module top level (with optional `pub` before `const`) or
+     inside a block.
+     Keeping `const NAME = expr` avoids a `const let` form and matches Rust,
+     TypeScript, and C# habits.
+     `const mut` and `const ... else` are syntax errors.
+     A `const` binding holds only the pure value types allowed in `const fn`
      (decision 4), excluding `NoCopy`, `any I`, function values, closures, and
      `CPtr<T>`.
-     Top-level `const let` and type-level `const` arguments resolve in
+     Top-level `const` bindings and type-level `const` arguments resolve in
      dependency order with cycle detection across constants and types (such as
      `struct S { a: FixedArray<u8, { size() }> }` where `size()` constructs `S`).
    - **Concrete and dependent constant expressions.**
      A constant expression is **dependent** when it reaches an outer type
-     parameter, a `const` generic parameter, or a `const for` name.
-     That includes transitive references through a `const let`.
+     parameter or a `const` generic parameter.
+     That includes transitive references through a local `const`.
      Every other constant expression is **concrete**.
    - **Modifier and attribute order.**
      Attributes sit on lines above modifiers per [ADR 0055](0055-attributes.md),
-     followed by optional `pub`, then `const`, then `fn` or `let`.
+     followed by optional `pub`, then `const`, then `fn` or `NAME`.
      Top-level `const if` carries no `pub` and no attributes; declarations
      inside its blocks carry their own.
    - **Lexer layout and parser item recovery.**
      Because `Brackets::note` (`crates/sisuc/src/lexer/mod.rs`) and `put`
-     (`selfhost/lexer.sisu`) process one token at a time without lookahead,
-     both add a pending-`const` flag resolved on the next code token.
-     Top-level `const` followed by `fn` or `if` sets `self_ending = true`, and
-     `const` followed by `let` sets `self_ending = false`.
-     Because `const let` forbids function values, the `shortcut:` at
-     `crates/sisuc/src/lexer/mod.rs` (`self_ending`) stays valid.
-     `Statements::read` (`crates/sisuc/src/lexer/mod.rs`) also sets `s.header`
-     for `const fn` so multi-line generic headers match `closes_header` and
-     `continues_params`.
-     In `crates/sisuc/src/parser/item.rs`, `item_end` and `bytes` treat
-     `const let` as single-line and `const fn` as brace-ended.
-     Top-level `const if` runs through its whole `else` chain, with recovery
-     inside each block.
-     `header` reads the name at `start + 2` for `const fn` and `const let`
-     (adjusting for `pub` once Milestone 11 unreserves `pub`).
+     (`selfhost/lexer.sisu`) scan one token at a time, both add a pending-`const`
+     state for `const fn` and top-level `const if`.
+     `Statements::read` sets `s.header` and `s.params` for `const fn`,
+     `keep_list_open` accepts `const` for `<const N: T>`, and `Brackets::note`
+     sets `self_ending = true` when `if` follows `const`.
+     `crates/sisuc/src/parser/item.rs` treats `const NAME` as single-line,
+     `const fn` as brace-ended with `header` reading the name at `start + 2`,
+     and top-level `const if` through its whole `else` chain.
      `member_lines`, `member`, `enum_line`, and `extend_line` accept `const fn`
      methods on `struct`, `enum`, and `extend` blocks.
 
 ```sisu
-const let TABLE_LEN = pow2(8)
+const TABLE_LEN = pow2(8)
 
 const fn pow2(n: i64) -> i64 {
     let mut acc = 1
@@ -105,8 +97,8 @@ const fn pow2(n: i64) -> i64 {
 }
 ```
 
-2. **`const if` handles target selection at top level and compile-time branching
-   in bodies.**
+2. **Top-level `const if` handles target selection; body `const if` waits for
+   static reflection.**
    - **Target facts under `std.target`, with no optimization flags.**
      The compiler provides four target constants: `std.target.os` (`"linux"`,
      `"macos"`, `"windows"`, or `"wasi"`), `std.target.arch` (`"x86_64"`,
@@ -124,7 +116,7 @@ const fn pow2(n: i64) -> i64 {
      At module top level, `const if cond { items... }` accepts optional
      `else const if` chains and `else { items... }`.
      Allowed nested items are `import` (including `import unsafe`), `extern fn`,
-     `extern struct`, `fn`, `const fn`, `const let`, `struct`, `enum`,
+     `extern struct`, `fn`, `const fn`, `const`, `struct`, `enum`,
      `interface`, `extend`, `type`, and nested `const if`.
      Top-level conditions allow only `std.target.*`, literals, comparisons,
      `&&`, `||`, `!`, and parentheses.
@@ -140,86 +132,31 @@ const fn pow2(n: i64) -> i64 {
      [ADR 0067](0067-pattern-expressions-let-chains-and-array-patterns.md) and
      keeps [ADR 0055](0055-attributes.md)'s rule that attributes never remove
      declarations.
-   - **Body-level `const if` (statement or expression).**
-     Inside a function or block, `const if cond { ... }` keeps its own lexical
-     block scope like `if`, and supports `else const if` and `else`.
-     An `else if` after `const if` is a normal runtime `if` inside the `else`
-     branch.
-     - **Concrete condition:** Evaluated during `check`.
-       The checker type-checks only the taken branch; untaken branches are
-       parsed for syntax only and never resolved or type-checked.
-       As an expression, its type is the taken branch's type.
-     - **Dependent condition:** Both branches type-check once at the definition,
-       joining their types per
-       [ADR 0052](0052-a-join-takes-the-type-of-one-of-its-members.md) when used
-       as a value.
-       This keeps [ADR 0023](0023-generics-are-monomorphized-and-checked-at-the-definition.md)
-       intact for type checking.
-       Stage B (`mono.rs`) evaluates the condition for each instantiation and
-       `const for` iteration and keeps only the taken branch.
-     Untaken branches emit zero TIR, MIR, LLVM IR, and coverage probes
-     ([ADR 0058](0058-tests-run-in-isolated-processes-with-compiler-coverage.md)).
    - **Unused-code warning and safe-fix safety.**
      No unused-code warning or safe fix may ignore a use in a skipped branch.
-     A syntactic walk over skipped body and top-level `const if` branches marks
-     every occurring name as read, written, and used.
-     It also marks every loop label in a skipped branch as used.
-     That covers `W0002` (including `mut self` calls), `W0008`, `W0012`, and
-     `W0014`, ensuring safe fixes on one target never break another target.
+     A syntactic walk over skipped top-level `const if` branches marks every
+     occurring item, field, and variant name as used.
+     That covers `W0012` and `W0013`, keeping safe fixes on one target from
+     breaking another target.
 
 ```sisu
 const if std.target.os == "linux" {
     import unsafe
     extern "C" fn getrandom(buf: CPtr<u8>, len: u64, flags: u32) -> i64
-}
-
-fn entropy_word() -> u64 {
-    const if std.target.os == "linux" {
-        linux_entropy()
-    } else {
-        fallback_entropy()
-    }
+    fn entropy_word() -> u64 { linux_entropy() }
+} else {
+    fn entropy_word() -> u64 { fallback_entropy() }
 }
 ```
 
-3. **Homogeneous `const for` unrolls compile-time loops and reserves the static
-   reflection seam.**
-   `const for name in source { body }` (or `const for _ in source { body }`)
-   accepts a compile-time constant integer range (`a..b`, `a..=b`), copyable
-   `FixedArray<T, N>`, or copyable `[T]` as `source`.
-   `NoCopy` sources are rejected.
-   Every iteration binds `name` to a compile-time constant value of the same
-   static type `T`.
-   Because `T` is fixed across iterations, the checker checks `body` once at the
-   definition ([ADR 0023](0023-generics-are-monomorphized-and-checked-at-the-definition.md)).
-   Inside `body`, `name` works in compile-time value positions (`const if`,
-   `const let`, and `Simd` shuffle indices).
-   It is forbidden as a type-level length argument (directly or through a
-   `const let`).
-   Indexing a runtime `FixedArray` with `a[name]` keeps [ADR 0066](0066-fixed-arrays-and-portable-simd-are-inline-value-types.md)'s
-   runtime bounds panic when `name` is out of range.
-   `const for` has type `unit` and supports `break`, `continue`, and loop labels
-   (`outer: const for ...`): `break` jumps past the last unrolled iteration, and
-   `continue` jumps to the next unrolled iteration.
-   AST and TIR keep a dedicated `ConstFor` node that `mono.rs` unrolls after
-   generic instantiation.
-   Keeping `ConstFor` intact through TIR and `mono.rs` leaves the exact seam
-   where a future static-reflection ADR plugs in `fields_of<T>()` and
-   `variants_of<T>()`.
-   - **Bounds and named linear-IR exception.**
-     Unrolling checks range lengths and a per-loop iteration cap before
-     unrolling any iteration (so `i64::MIN..i64::MAX` fails immediately).
-     Every unrolled iteration charges expansion units against `mono.rs`'s
-     `500,000`-unit `E0163` budget across **all** code, including non-generic
-     functions (`ConstFor` disables `mono.rs`'s fast path, updating
-     `docs/diagnostics/E0163.md`).
-     Like `@inline` in [ADR 0055](0055-attributes.md), `const for` unrolling
-     is a named, user-approved exception to the linear-IR rule in
-     `CODING_STANDARDS.md`, bounded by those caps.
-     Implementation adds an `O2_SHAPES` entry in `scripts/scaling.py` for
-     repeated `const for` unrolling.
-     The program generator ([ADR 0033](0033-every-language-feature-has-a-generator-rule.md))
-     caps generated `const for` trip counts so fuzzing stays linear.
+3. **Body `const if` and `const for` wait for the static-reflection ADR.**
+   Inside a `const fn`, plain `if` and `for` loops already execute at compile
+   time in `mir::eval`.
+   Deferring body `const if` and `const for` until static reflection lands
+   avoids premature unrolling complexity and keeps `mono.rs`'s linear-IR rule
+   intact (amended 2026-12-31).
+   When static reflection (`fields_of<T>()`, `variants_of<T>()`) lands in its
+   companion Horizon 3 ADR, it adds body `const if` and `const for` together.
 
 4. **`const fn` purity rules and `const N: T` generic parameters.**
    - **`const fn` dual use.**
@@ -227,9 +164,8 @@ fn entropy_word() -> u64 {
      Calling it from runtime code compiles and runs it as an ordinary function.
      Inside a `const fn`, plain `if`, `while`, `for`, `loop`, and `let mut`
      already run at compile time during `mir::eval`.
-     A `const let`, `const if`, or `const for` inside a `const fn` still cannot
-     read that function's runtime parameters, because the same body compiles for
-     runtime calls.
+     A local `const` inside a `const fn` still cannot read that function's
+     runtime parameters, because the same body compiles for runtime calls.
    - **Allowed operations in `const fn` (checked at definition time).**
      Supported types are the ten number types (`i8` to `u64`, `f32`, `f64`),
      `bool`, `char`, `string`, `unit`, and tuples.
@@ -297,10 +233,10 @@ fn entropy_word() -> u64 {
      Following Rust's `min_const_generics` rule, a type-level `const` argument
      must be a bare `const` generic parameter (`N`) or a **concrete** constant
      expression (decision 1).
-     Dependent expressions (including `N + 1`, a `const for` name, or a
-     dependent `const let` such as `const let M = N - 1`) are rejected in type
-     positions to avoid a dependent-type solver.
-     They stay legal in body `const let`, `const if`, and `const for`.
+     Dependent expressions (including `N + 1` or a dependent local `const` such
+     as `const M = N - 1`) are rejected in type positions to avoid a
+     dependent-type solver.
+     They stay legal in body `const` bindings.
      To keep [ADR 0023](0023-generics-are-monomorphized-and-checked-at-the-definition.md)
      type checking sound, a signature **proves** every `FixedArray`, `Simd`,
      and `SimdMask` type contained in its parameter or return types.
@@ -325,7 +261,7 @@ fn entropy_word() -> u64 {
 ```sisu
 const fn dot<const N: i64>(a: FixedArray<f64, N>, b: FixedArray<f64, N>) -> f64 {
     let mut sum = 0.0
-    const for i in 0..N {
+    for i in 0..N {
         sum += a[i] * b[i]
     }
     sum
@@ -349,25 +285,21 @@ const fn dot<const N: i64>(a: FixedArray<f64, N>, b: FixedArray<f64, N>) -> f64 
      `front_end` injects a `const`-evaluator callback into `check` and `mono`
      so neither imports `mir` directly.
    - **Stage A (during `check`):** Demand-driven evaluation handles every
-     **concrete** `const let` (top-level and body), type-level concrete `const`
-     arguments, concrete body `const if`, concrete `const for` sources, and
-     struct `where` checks (`docs/register.md`).
+     **concrete** `const` binding (top-level and local), type-level concrete
+     `const` arguments, and struct `where` checks (`docs/register.md`).
      Today `mir::lower::lower` lowers a whole post-`mono` `tir::Program`.
      Stage A adds a per-function concrete lowering entry point in `mir::lower`
      and instantiates concrete generic `const fn` calls locally.
-     Before lowering any reached `const fn` copy (generic or non-generic),
-     Stage A runs the same Stage B transforms on that local copy: evaluate
-     dependent `const let`, prune dependent `const if`, and unroll `ConstFor`.
-     Those local unrolled iterations charge the same per-loop cap and `E0163`
-     expansion budget, and evaluated results are memoized.
+     Before lowering any reached `const fn` copy, Stage A evaluates any
+     dependent local `const` bindings on that copy and memoizes results.
    - **Stage B (in `mono.rs`):** After instantiating generics with concrete `T`
-     and `const` values, `mono.rs` runs `mir::eval` for dependent `const let`,
-     dependent `const if`, and `const for`.
+     and `const` values, `mono.rs` runs `mir::eval` for dependent local `const`
+     bindings.
    - **Cycle detection across Stage A and Stage B:** Any constant expression
      that needs a `const fn` copy whose own compile-time forms are still in
      evaluation reports a cycle error instead of looping.
-     That covers self-referential body `const let`, `const if`, and `const for`
-     alongside top-level `const let` and type-level cycles.
+     That covers self-referential local `const` bindings alongside top-level
+     `const` and type-level cycles.
    - **Dependency on `sisu check` building MIR:** Today `sisu check` stops
      before `mono` (`docs/architecture.md`).
      Reporting Stage B failures in `sisu check` needs the unbuilt
@@ -375,15 +307,12 @@ const fn dot<const N: i64>(a: FixedArray<f64, N>, b: FixedArray<f64, N>) -> f64 
      Once that ruling lands, `sisu check` runs `mono` and Stage B.
    - **Named amendment to [ADR 0023](0023-generics-are-monomorphized-and-checked-at-the-definition.md):**
      Type errors still never come from instantiating a generic body.
-     Compile-time value failures in dependent `const let`, dependent
-     `const if`, or `const for` can still fail in Stage B (`mono.rs`).
+     Compile-time value failures in dependent local `const` bindings can still
+     fail in Stage B (`mono.rs`).
      That includes overflow, division by zero (such as `100 / N` with `N == 0`),
      bounds errors, `assert`, `panic`, and cap violations.
      Inside a generic instantiation, they report at the instantiating call with
      the `const` call stack.
-     Outside a generic instantiation (such as a non-generic `const for`), they
-     report at the failing expression with a note giving each active
-     `const for` value.
    Hard deterministic caps bound every root evaluation: a MIR statement step
    budget (default `1_000_000`), a stack depth cap (`256` frames), a memory
    cap, and an output byte cap.
@@ -427,7 +356,7 @@ const fn dot<const N: i64>(a: FixedArray<f64, N>, b: FixedArray<f64, N>) -> f64 
    - **Multi-CGU deduplication ([ADR 0045](0045-codegen-units-split-by-default.md)).**
      The 256-byte threshold measures the backing serialized block or tree, not
      the 24-byte `{ block, data, len }` header.
-     Any frozen `const let` over 256 bytes is owned by the codegen unit of the
+     Any frozen `const` over 256 bytes is owned by the codegen unit of the
      first reading function (by function index).
      That owning unit emits the global and every nested sub-global it references
      with `Linkage::External`, `GlobalVisibility::Hidden`, and a stable symbol
@@ -441,7 +370,7 @@ const fn dot<const N: i64>(a: FixedArray<f64, N>, b: FixedArray<f64, N>) -> f64 
    `crates/sisuc/src/parser/item.rs`), Milestone 10 and 11 details, and future
    library attributes ([ADR 0055](0055-attributes.md)).
    Keeping it separate lets this ADR deliver compile-time evaluation cleanly
-   while `ConstFor` holds the unrolling seam for reflection later.
+   and leaves body `const if` and `const for` for the reflection ADR.
 
 ## Why
 
@@ -455,22 +384,20 @@ const fn dot<const N: i64>(a: FixedArray<f64, N>, b: FixedArray<f64, N>) -> f64 
   Excluding `debug` and `release` flags from `const if` guarantees `-O0` and
   `-O2` never diverge.
 - **Simplicity and one obvious way ([ADR 0004](0004-python-syntax-rust-semantics-swift-memory-model.md)).**
-  One `const` modifier covers `const fn`, `const let`, `const if`, and
-  `const for` with zero new keywords.
+  One `const` keyword covers `const NAME = expr`, `const fn`, and top-level
+  `const if` with zero new keywords and familiar spelling.
   Top-level `const if` eliminates `@cfg` and keeps [ADR 0055](0055-attributes.md)
   attributes purely declarative.
 - **Performance.**
   Frozen tables live in `.rodata` with zero startup cost, copy-on-write safety,
   and O(1) cross-task sharing.
-  Dead `const if` branches vanish before codegen even at `-O0`.
+  Dead top-level `const if` branches vanish before imports and codegen.
 - **Cost to values above performance.**
-  Skipping type checks on untaken concrete `const if` branches means a type
+  Skipping type checks on untaken top-level `const if` branches means a type
   error in a Linux-only branch is caught only when compiling for Linux.
   Widening `load_count`'s `!range` metadata and guarding `STATIC_COUNT` adds
   one cheap branch in generic RC and COW helpers (still outside hoisted write
   loops per [ADR 0021](0021-a-loop-makes-its-written-arrays-unique-before-it-starts.md)).
-  `const for` unrolling can expand IR up to the `E0163` cap as a named
-  exception to the linear-IR rule.
 
 ## Prior art
 
@@ -495,8 +422,9 @@ Checked against primary sources via GitHits on 2026-12-31.
   `doc/langref/test_inline_for.zig:3-16`).**
   Zig unrolls loops over compile-time-known inputs so each iteration binds a
   compile-time constant value.
-  Sisu adopts compile-time unrolling as `const for`, keeping generic bodies
-  definition-checked under [ADR 0023](0023-generics-are-monomorphized-and-checked-at-the-definition.md).
+  The companion static-reflection ADR can adopt this as `const for`, keeping
+  generic bodies definition-checked under
+  [ADR 0023](0023-generics-are-monomorphized-and-checked-at-the-definition.md).
 - **`inkwell` 0.11.0 (`github:thedan64/inkwell@4da592ef`, pinned in
   `Cargo.lock`, `src/context.rs:1060-1062`, `src/types/array_type.rs:157-159`,
   `src/types/struct_type.rs:434-436`).**
@@ -518,17 +446,21 @@ Checked against primary sources via GitHits on 2026-12-31.
   Rejected.
   Allows type errors inside generic bodies on valid calls, breaking
   [ADR 0023](0023-generics-are-monomorphized-and-checked-at-the-definition.md).
-  Concrete `const if` already skips dead branches for target selection without
-  changing generic type checking.
-- **Type-check both branches of concrete `const if` (and add `@cfg` later).**
+  Top-level `const if` already skips dead branches for target selection
+  without changing generic type checking.
+- **Type-check both branches of top-level `const if` (and add `@cfg` later).**
   Rejected.
   A macOS build would fail on Linux-only `extern fn` calls inside
   `const if std.target.os == "linux"`, forcing a second conditional-compilation
   mechanism that breaks [ADR 0055](0055-attributes.md).
-- **Keep bare top-level `const NAME = expr` alongside local `const let x = expr`.**
-  Rejected.
-  Creates two forms for one concept; unifying on `const let` makes `const` a
-  consistent prefix across `fn`, `let`, `if`, and `for`.
+- **Replace `const NAME = expr` with `const let NAME = expr`.**
+  Rejected (amended 2026-12-31).
+  Adding `let` adds a `const let` form that differs from Rust, TypeScript, and
+  C# habits without saving lexer changes needed by `const fn` and `const if`.
+- **Ship body `const if` and `const for` ahead of static reflection.**
+  Rejected (amended 2026-12-31).
+  Plain `if` and `for` inside `const fn` already run in `mir::eval`; unrolling
+  loops waits until `fields_of<T>()` and `variants_of<T>()` need it.
 - **Evaluate `const fn` by JIT-compiling and running host machine code.**
   Rejected.
   Breaks cross-compilation determinism, makes step and memory caps unsafe, and
@@ -540,16 +472,14 @@ Checked against primary sources via GitHits on 2026-12-31.
 
 ## Consequences
 
-- `crates/sisuc/src/lexer/mod.rs` (`Brackets::note`, `Statements::read`) and
-  `selfhost/lexer.sisu` (`put`) add a pending-`const` state distinguishing
-  `const fn` and `const if` from `const let`, growing `docs/register.md` debt
-  row 3 without adding a keyword.
-  `lexer/mod.rs`'s `self_ending` `shortcut:` remains valid because `const let`
-  forbids function values.
-- `crates/sisuc/src/parser/` updates `item.rs` (`const fn`, `const let`,
-  top-level `const if` through `else` chains, `header` offset, `member_lines`,
-  `member`, `enum_line`, `extend_line`) and `stmt.rs` (`const let`, `const if`,
-  `const for`).
+- `crates/sisuc/src/lexer/mod.rs` (`Statements::read`, `keep_list_open`,
+  `Brackets::note`) and `selfhost/lexer.sisu` add rules for `const fn`,
+  `const N: T`, and top-level `const if`.
+  This grows `docs/register.md` lexer debt row 3 without adding a keyword.
+- `crates/sisuc/src/parser/` updates `item.rs` (`const fn`, `header` at
+  `start + 2` for `const fn`, top-level `const if` through `else` chains,
+  `member_lines`, `member`, `enum_line`, `extend_line`) and `stmt.rs` (local
+  `const NAME = expr`).
   `crates/sisuc/src/parser/ty.rs` adds `const N: T` parameters and braced
   `{ expr }` const arguments in `type_args_follow` while preserving ADR 0066's
   expression-position literal rule.
@@ -563,18 +493,15 @@ Checked against primary sources via GitHits on 2026-12-31.
   demand-driven `mir::eval` via a `front_end` evaluator callback (adding zero
   `BACK_EDGES` in `crates/architecture/tests/architecture.rs`).
   It adds dependency-order resolution with const-and-type cycle checks,
-  `const fn` purity checks, `const` generic checks, and concrete `const if`
-  pruning.
-  It also records skipped-branch names and labels for `W0002`, `W0008`,
-  `W0012`, and `W0014`.
+  `const fn` purity checks, and `const` generic checks.
+  It also records skipped-branch item, field, and variant names for `W0012`
+  and `W0013`.
 - `crates/sisuc/src/mir/` adds `mir::eval` and a per-function concrete lowering
   entry point in `mir::lower`.
   Reporting Stage B failures in `sisu check` depends on the unbuilt
   `docs/register.md` ruling ("`sisu check` builds the mir").
-- `crates/sisuc/src/mono.rs` instantiates `const` generic parameters, prunes
-  dependent `const if`, and unrolls `ConstFor` across all code under `E0163`.
-  Implementation updates `docs/diagnostics/E0163.md` and adds an `O2_SHAPES`
-  row in `scripts/scaling.py`.
+- `crates/sisuc/src/mono.rs` instantiates `const` generic parameters and runs
+  Stage B for dependent local `const` bindings.
 - `crates/sisuc/src/codegen/` generalizes `STATIC_STRING_COUNT` to
   `STATIC_COUNT` and widens `load_count`'s `!range` metadata in `layout.rs`.
   It guards every array and box count write and check (`rc.rs`, `array.rs`,
@@ -586,15 +513,14 @@ Checked against primary sources via GitHits on 2026-12-31.
   [ADR 0063](0063-colorless-structured-concurrency-and-task-unwinding.md) is
   amended for O(1) cross-task sharing of all `STATIC_COUNT` blocks.
 - [ADR 0033](0033-every-language-feature-has-a-generator-rule.md) requires
-  generator rules for `const fn`, `const let`, `const if`, `const for`, and
-  `const N: T` with bounded generated trip counts.
+  generator rules for `const fn`, local `const`, top-level `const if`, and
+  `const N: T`.
 - [ADR 0066](0066-fixed-arrays-and-portable-simd-are-inline-value-types.md)'s
   Horizon 3 handoff for generic `FixedArray<T, N>` and `Simd<T, N>` is defined
   here, and [ADR 0067](0067-pattern-expressions-let-chains-and-array-patterns.md)'s
   deferred `@cfg` note is superseded by top-level `const if`.
-- Exact interpreter caps, unroll caps, diagnostic codes, and the `const NAME`
-  to `const let NAME` safe fix wording wait for the Horizon 3 implementation
-  spec.
+- Exact interpreter caps and diagnostic codes wait for the Horizon 3
+  implementation spec.
 
 ## Reconsider when
 
