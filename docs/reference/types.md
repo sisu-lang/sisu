@@ -198,14 +198,45 @@ Every integer type, `f32` and `f64` have methods. Each parameter has the type of
 | `x.clamp(lo, hi)` | every integer type, `f32`, `f64` | `x.max(lo).min(hi)`: `x` moved into the range from `lo` to `hi` |
 | `x.abs()` | `i8`, `i16`, `i32`, `i64`, `f32`, `f64` | The absolute value |
 | `x.count_ones()` | every integer type | `i64`: the number of set bits |
+| `x.count_zeros()` | every integer type | `i64`: the number of clear bits |
 | `x.leading_zeros()` | every integer type | `i64`: zeros above the highest set bit; the bit width for `0` |
+| `x.leading_ones()` | every integer type | `i64`: ones above the highest clear bit; the bit width for all-ones |
 | `x.trailing_zeros()` | every integer type | `i64`: zeros below the lowest set bit; the bit width for `0` |
+| `x.trailing_ones()` | every integer type | `i64`: ones below the lowest clear bit; the bit width for all-ones |
+| `x.swap_bytes()` | every integer type | type of `x`: bytes in reverse order; identity on `i8` and `u8` |
+| `x.reverse_bits()` | every integer type | type of `x`: all bits in reverse order |
 | `x.rotate_left(n)` | every integer type | type of `x`: bits moved up; top bits enter at the bottom |
 | `x.rotate_right(n)` | every integer type | type of `x`: bits moved down; bottom bits enter at the top |
+| `x.checked_add(other)` | every integer type | `T?`: `x + other`, or `None` on overflow |
+| `x.checked_sub(other)` | every integer type | `T?`: `x - other`, or `None` on overflow |
+| `x.checked_mul(other)` | every integer type | `T?`: `x * other`, or `None` on overflow |
+| `x.checked_div(other)` | every integer type | `T?`: `x / other`, or `None` on `0` or signed `T.min / -1` |
+| `x.checked_rem(other)` | every integer type | `T?`: `x % other`, or `None` on `0` or signed `T.min % -1` |
+| `x.checked_shl(n)` | every integer type | `T?`: `x << n`, or `None` when `n < 0` or `n >= width` |
+| `x.checked_shr(n)` | every integer type | `T?`: `x >> n`, or `None` when `n < 0` or `n >= width` |
+| `x.checked_neg()` | `i8`, `i16`, `i32`, `i64` | `T?`: `-x`, or `None` on `T.min` |
+| `x.checked_abs()` | `i8`, `i16`, `i32`, `i64` | `T?`: the absolute value, or `None` on `T.min` |
+| `x.saturating_add(other)` | every integer type | type of `x`: `x + other`, clamped to `T.min` or `T.max` |
+| `x.saturating_sub(other)` | every integer type | type of `x`: `x - other`, clamped to `T.min` or `T.max` |
+| `x.saturating_mul(other)` | every integer type | type of `x`: `x * other`, clamped to `T.min` or `T.max` |
+| `x.saturating_neg()` | `i8`, `i16`, `i32`, `i64` | type of `x`: `-x`, with `T.min` clamped to `T.max` |
+| `x.saturating_abs()` | `i8`, `i16`, `i32`, `i64` | type of `x`: the absolute value, with `T.min` clamped to `T.max` |
 | `x.wrapping_add(other)` | every integer type | type of `x`: `x + other`, kept to the low bits |
 | `x.wrapping_sub(other)` | every integer type | type of `x`: `x - other`, kept to the low bits |
 | `x.wrapping_mul(other)` | every integer type | type of `x`: `x * other`, kept to the low bits |
+| `x.wrapping_neg()` | every integer type | type of `x`: two's-complement `0 - x`, kept to the low bits |
+| `x.wrapping_abs()` | `i8`, `i16`, `i32`, `i64` | type of `x`: the absolute value, with `T.min` kept as `T.min` |
+| `x.wrapping_shl(n)` | every integer type | type of `x`: left shift by `n` modulo the bit width |
+| `x.wrapping_shr(n)` | every integer type | type of `x`: right shift by `n` modulo the bit width |
 | `x.shift_right_zero(n)` | `i8`, `i16`, `i32`, `i64` | type of `x`: `>>` with zeros filled in from the top |
+| `x.to_bits()` | `f32`, `f64` | `u32` or `u64`: IEEE 754 bit pattern of `x` |
+| `T.from_bits(bits)` | `f32`, `f64` (static) | `T`: float value with IEEE 754 bit pattern `bits` |
+| `x.to_le_bytes()` | every integer type, `f32`, `f64` | `[u8]`: bytes of `x` in little-endian order |
+| `x.to_be_bytes()` | every integer type, `f32`, `f64` | `[u8]`: bytes of `x` in big-endian order |
+| `x.to_ne_bytes()` | every integer type, `f32`, `f64` | `[u8]`: bytes of `x` in native byte order |
+| `T.from_le_bytes(bs)` | every integer type, `f32`, `f64` (static) | `T?`: `Some(x)` from little-endian bytes, or `None` on wrong length |
+| `T.from_be_bytes(bs)` | every integer type, `f32`, `f64` (static) | `T?`: `Some(x)` from big-endian bytes, or `None` on wrong length |
+| `T.from_ne_bytes(bs)` | every integer type, `f32`, `f64` (static) | `T?`: `Some(x)` from native-endian bytes, or `None` on wrong length |
 | `x.sqrt()` | `f32`, `f64` | The square root |
 | `x.pow(y)` | `f32`, `f64` | `x` to the power `y` |
 | `x.exp()` | `f32`, `f64` | e to the power `x` |
@@ -221,9 +252,9 @@ Every integer type, `f32` and `f64` have methods. Each parameter has the type of
 | `x.is_finite()` | `f32`, `f64` | `true` when `x` is not an infinity and not NaN |
 | `x.is_infinite()` | `f32`, `f64` | `true` when `x` is an infinity |
 
-The `f32` and `f64` methods return the receiver's type, except the three `is_` methods, which return a `bool`. `min`, `max`, `clamp`, `abs`, rotations, wrapping methods and `shift_right_zero` return the type of the receiver. `count_ones`, `leading_zeros` and `trailing_zeros` return `i64`.
+The `f32` and `f64` math methods return the receiver's type, except the three `is_` methods, which return a `bool`. `min`, `max`, `clamp`, `abs`, rotations, saturating methods, wrapping methods, `swap_bytes`, `reverse_bits` and `shift_right_zero` return the receiver's type. Checked methods return `T?`. `count_ones`, `count_zeros`, `leading_zeros`, `leading_ones`, `trailing_zeros` and `trailing_ones` return `i64`. `to_bits` returns `u32` on `f32` and `u64` on `f64`. `to_le_bytes`, `to_be_bytes` and `to_ne_bytes` return `[u8]`. `from_le_bytes`, `from_be_bytes` and `from_ne_bytes` return `T?`.
 
-The prelude writes `min`, `max`, `clamp` and signed `abs` in Sisu. Calling `abs()` or `shift_right_zero` on an unsigned integer is an error ([E0063](../diagnostics/E0063.md)). Unsigned types use `>>` for logical right shift. Calling `abs()` on a signed type's minimum value panics with `integer overflow` at the caller's line. The compiler writes the `f32` and `f64` methods and the integer bit and wrapping methods. A program cannot write an `extend` block for a built-in number type.
+The prelude writes `min`, `max`, `clamp` and signed `abs` in Sisu. Calling `abs()`, `checked_neg`, `checked_abs`, `saturating_neg`, `saturating_abs`, `wrapping_abs` or `shift_right_zero` on an unsigned integer is an error ([E0063](../diagnostics/E0063.md)). Unsigned types use `>>` for logical right shift. Calling `abs()` on a signed type's minimum value panics with `integer overflow` at the caller's line. The compiler provides all other numeric methods. A program cannot write an `extend` block for a built-in number type.
 
 ```sisu
 fn main() {
@@ -234,10 +265,39 @@ fn main() {
     print(1.0.atan2(0.0))          // 1.5707963267948966
     let b: u8 = 0b1010_1100
     print(b.count_ones())          // 4
+    print(b.count_zeros())         // 4
     print(u8(0).leading_zeros())   // 8
+    print(u16(0xFF00).leading_ones()) // 8
+    print(u8(0b0011_0111).trailing_ones()) // 3
+    print(u32(0x1234_5678).swap_bytes()) // 2018915346
+    print(u8(0b1011_0000).reverse_bits()) // 13
     print(u8(128).rotate_left(1))  // 1
     print(u8(0).wrapping_sub(1))   // 255
+    print(u8(1).wrapping_neg())    // 255
+    print(i8(-128).wrapping_abs()) // -128
+    print(u8(1).wrapping_shl(-1))  // 128
     print(i8(-16).shift_right_zero(2)) // 60
+    print(i8(100).checked_add(27).to_string()) // 127
+    print(i8(100).checked_add(28).to_string()) // None
+    print(i8(-128).checked_div(-1).to_string()) // None
+    print(u8(1).checked_shl(8).to_string()) // None
+    print(i8(100).saturating_add(50)) // 127
+    print(u8(10).saturating_sub(20)) // 0
+    print(i8(-128).saturating_neg()) // 127
+}
+```
+
+```sisu
+fn main() {
+    print(f32(1.0).to_bits())      // 1065353216
+    print(f32.from_bits(0x3f80_0000)) // 1.0
+    print(f64(-0.0).to_bits())     // 9223372036854775808
+    print(u16(0x0102).to_le_bytes()) // [2, 1]
+    print(u16(0x0102).to_be_bytes()) // [1, 2]
+    print(u32.from_be_bytes([0, 0, 0, 7]).to_string()) // 7
+    print(u32.from_le_bytes([1, 2, 3]).to_string()) // None
+    print(f32(1.0).to_be_bytes())  // [63, 128, 0, 0]
+    print(f32.from_be_bytes([63, 128, 0, 0]).to_string()) // 1.0
 }
 ```
 
@@ -246,11 +306,21 @@ fn main() {
 - When `lo` is larger than `hi`, `clamp` gives `hi`.
 - On `f32` and `f64`, `min`, `max` and `clamp` order `-0.0` below `0.0`.
 - On `f32` and `f64`, when one operand of `min` or `max` is NaN, they give the other operand.
+- Checked, saturating and wrapping methods never panic.
+- `checked_shl` and `checked_shr` return `None` when `n < 0` or `n >= width`. An out-of-range shift amount is not a compile-time error.
+- `wrapping_shl` and `wrapping_shr` match `rotate_left` and `rotate_right`: they take `n` modulo the bit width, rounded down.
+- `checked_shr` and `wrapping_shr` fill with the sign bit on signed integers and with zeros on unsigned integers.
 - `rotate_left` and `rotate_right` take `n` modulo the bit width, rounded down, and never panic.
 - `shift_right_zero` follows the [shift-amount rules](operators.md#shift-amounts) of `>>`.
-- Calling a bit or wrapping method on an open integer literal or untyped local settles it to `i64`.
-- Bit and wrapping methods are not allowed in [constants](statements.md#constants). [E0086](../diagnostics/E0086.md)
-- Math is methods and constants on number types, not `Math.sqrt(x)` or `f64.sqrt(x)`. [E0106](../diagnostics/E0106.md)
+- `from_bits`, `from_le_bytes`, `from_be_bytes` and `from_ne_bytes` are static methods. Call them on a type name or type alias, not on a value. [E0063](../diagnostics/E0063.md)
+- A program cannot use a static method as a bare value, such as `let f = u32.from_le_bytes`. [E0063](../diagnostics/E0063.md)
+- On a type alias with unbound type parameters, calling a static method is an error. [E0050](../diagnostics/E0050.md)
+- `from_le_bytes`, `from_be_bytes` and `from_ne_bytes` return `None` unless the array length equals the type's byte width.
+- `to_bits` and `from_bits` reinterpret raw IEEE 754 bits. `T.from_bits(b).to_bits() == b` holds for every bit pattern `b`, including `-0.0` and NaN payloads.
+- For `to_bits` and float `to_*_bytes`, the sign bit and payload of a computed NaN or `T.nan` are unspecified.
+- Calling an integer method on an open integer literal or untyped local settles it to `i64`. Calling `to_bits` or `to_*_bytes` on an open float literal settles it to `f64`.
+- Built-in numeric methods, including bit, checked, saturating, wrapping, float-bit and byte-conversion methods, are not allowed in [constants](statements.md#constants). [E0086](../diagnostics/E0086.md)
+- Call instance math methods on values, not as `Math.sqrt(x)` or `f64.sqrt(x)`. [E0106](../diagnostics/E0106.md)
 
 ```sisu
 fn main() {
