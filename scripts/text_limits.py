@@ -302,11 +302,14 @@ def prose(path: str, lines: list[str]) -> list[tuple[int, str]]:
 
 def prose_paragraphs(
     numbered: list[tuple[int, str]],
+    *,
+    allow_not_prose: bool = False,
 ) -> list[tuple[bool, list[tuple[int, str]]]]:
     """Group lines into `(is_prose, lines)` paragraphs.
 
     Blank lines, line-number gaps and `NOT_PROSE` lines end the current paragraph.
-    `NOT_PROSE` lines stay single-line non-prose blocks. `STARTS_BLOCK` starts a new prose block.
+    `NOT_PROSE` lines stay single-line non-prose blocks unless `allow_not_prose` is True.
+    `STARTS_BLOCK` starts a new prose block.
     """
     paragraphs: list[tuple[bool, list[tuple[int, str]]]] = []
     current: list[tuple[int, str]] = []
@@ -319,7 +322,7 @@ def prose_paragraphs(
 
     for n, text in numbered:
         stripped = text.lstrip()
-        if stripped.startswith(NOT_PROSE):
+        if not allow_not_prose and stripped.startswith(NOT_PROSE):
             flush()
             paragraphs.append((False, [(n, text)]))
         elif not text.strip():
@@ -461,14 +464,19 @@ def strip_links(
     return "".join(out), out_lines, out_touched
 
 
-def long_sentences(numbered: list[tuple[int, str]], changed: set[int]) -> list[tuple[int, int]]:
+def long_sentences(
+    numbered: list[tuple[int, str]],
+    changed: set[int],
+    *,
+    allow_not_prose: bool = False,
+) -> list[tuple[int, int]]:
     """Return each sentence over the limit with a changed line, as (first line, words).
 
     A gap in the line numbers, an empty line, a line of `NOT_PROSE` or a line that `STARTS_BLOCK`
-    matches ends the sentence.
+    matches ends the sentence. Set `allow_not_prose` to check lines starting with `NOT_PROSE`.
     """
     found = []
-    for is_prose, paragraph in prose_paragraphs(numbered):
+    for is_prose, paragraph in prose_paragraphs(numbered, allow_not_prose=allow_not_prose):
         if not is_prose:
             continue
         masked, line_nos, touched_flags = mask_code_spans(
@@ -669,18 +677,21 @@ def pr_body_findings(path: str, lines: list[str], repo: Path) -> list[str]:
 
 def pr_title_findings(title: str) -> list[str]:
     """Return text-limit and glossary findings for a pull request title."""
-    numbered = [(1, title)]
-    changed = {1}
+    lines = title.splitlines()
+    numbered = list(enumerate(lines, 1))
+    changed = set(range(1, len(numbered) + 1))
     out = [
         f"title:{n}: a sentence has {words} words; the limit is {SENTENCE}: split it"
-        for n, words in long_sentences(numbered, changed)
+        for n, words in long_sentences(numbered, changed, allow_not_prose=True)
     ]
     out.extend(banned_phrases("title", numbered, changed))
     out.extend(pr_glossary_findings("title", numbered, changed))
-    if has_escaped_backtick_in_code_span(title):
-        out.append(
-            "title:1: single-backtick code span escapes a backtick with \\`: use double backticks"
-        )
+    for n, line in numbered:
+        if has_escaped_backtick_in_code_span(line):
+            out.append(
+                f"title:{n}: single-backtick code span escapes a backtick with \\`: "
+                "use double backticks"
+            )
     return out
 
 

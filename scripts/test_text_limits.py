@@ -709,6 +709,7 @@ class MainTests(unittest.TestCase):
         text = (
             "## Summary\n\n"
             "Update reference count handling in mir and tir.\n"
+            "Check MIRROR, EMIR, ENTIRE, STIR, TIRE, my_refcount, and refcounting.\n"
             "Keep `MIR`, `TIR`, and `refcount` inside code spans.\n"
             'Do not write "MIR", "TIR", or "refcount".\n'
             "```\n"
@@ -759,6 +760,7 @@ class MainTests(unittest.TestCase):
         """GIVEN masked or preferred glossary terms in a title WHEN checked THEN it passes."""
         for title in (
             "Fix mir and tir reference count lowering",
+            "Check MIRROR, EMIR, ENTIRE, STIR, TIRE, my_refcount, and refcounting",
             "Keep `MIR`, `TIR`, and `refcount` in code spans",
             'Document "MIR" and "TIR" and "refcount"',
         ):
@@ -777,6 +779,9 @@ class MainTests(unittest.TestCase):
             (r"Fix `\`` span", "use double backticks"),
             ("--- Fix MIR lowering", "glossary term 'MIR'"),
             (f"--- {LONG}", "the limit is 25"),
+            ("#1031 " + " ".join(["word"] * 25) + ".", "the limit is 25"),
+            (f"| {LONG}", "the limit is 25"),
+            (f"<!-- {LONG}", "the limit is 25"),
         ]
         for title, needle in cases:
             with self.subTest(title=title):
@@ -784,6 +789,26 @@ class MainTests(unittest.TestCase):
                 self.assertEqual(len(got), 1, got)
                 self.assertIn("title:1:", got[0])
                 self.assertIn(needle, got[0])
+
+    def test_pr_title_findings_should_handle_newlines(self) -> None:
+        """GIVEN a title with trailing, embedded, or CRLF newlines WHEN checked THEN it works."""
+        cases: list[tuple[str, list[str]]] = [
+            ("Fix mir\n", []),
+            ("Fix MIR\nsecond line", ["title:1: glossary term 'MIR'; use lowercase \"mir\""]),
+            ("Fix TIR\r\nsecond", ["title:1: glossary term 'TIR'; use lowercase \"tir\""]),
+            (
+                "Fix mir\nsecond `\\``",
+                [
+                    (
+                        "title:2: single-backtick code span escapes a backtick with \\`: "
+                        "use double backticks"
+                    )
+                ],
+            ),
+        ]
+        for title, expected in cases:
+            with self.subTest(title=title):
+                self.assertEqual(text_limits.pr_title_findings(title), expected)
 
     def test_title_flag_with_paths_should_fail(self) -> None:
         """GIVEN --title with extra file paths WHEN parsed THEN argparse exits non-zero."""
