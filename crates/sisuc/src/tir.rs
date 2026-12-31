@@ -1817,14 +1817,13 @@ impl ExprKind {
                 apart,
                 safe,
             } => {
-                if let Some(safe) = safe {
-                    return safe.place.exits();
-                }
-                call.exits()
+                safe.as_ref()
+                    .is_some_and(|s| s.place.exits() || s.lets.exits())
+                    || call.exits()
                     || back.exits()
-                    || muts.iter().any(|m| {
-                        m.setup.iter().any(Stmt::exits) || m.read.exits()
-                    })
+                    || muts
+                        .iter()
+                        .any(|m| m.setup.iter().any(Stmt::exits) || m.read.exits())
                     || apart
                         .iter()
                         .flat_map(|test| &test.pairs)
