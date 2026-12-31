@@ -7,78 +7,78 @@ type Real = f32
 fn main() {
     // 1-byte unsigned and signed
     let a: u8 = 42
-    print(a.to_le_bytes())
-    print(u8.from_be_bytes([42]).to_string())
+    print(a.to_le_bytes()) // [42]
+    print(u8.from_be_bytes([42]).to_string()) // 42
     let b: i8 = -1
-    print(b.to_le_bytes())
-    print(i8.from_le_bytes([255]).to_string())
+    print(b.to_le_bytes()) // [255]
+    print(i8.from_le_bytes([255]).to_string()) // -1
 
     // 2-byte signed and unsigned
     let c: u16 = 0x0102
-    print(c.to_le_bytes())
-    print(c.to_be_bytes())
-    print(u16.from_le_bytes(c.to_le_bytes()).to_string())
-    print(u16.from_be_bytes(c.to_be_bytes()).to_string())
-    print(u16.from_ne_bytes(c.to_ne_bytes()).to_string())
+    print(c.to_le_bytes()) // [2, 1]
+    print(c.to_be_bytes()) // [1, 2]
+    print(u16.from_le_bytes(c.to_le_bytes()).to_string()) // 258
+    print(u16.from_be_bytes(c.to_be_bytes()).to_string()) // 258
+    print(u16.from_ne_bytes(c.to_ne_bytes()).to_string()) // 258
     let d: i16 = -2
-    print(i16.from_be_bytes(d.to_be_bytes()).to_string())
+    print(i16.from_be_bytes(d.to_be_bytes()).to_string()) // -2
 
     // 4-byte signed and unsigned
     let e: u32 = 0x1234_5678
-    print(u32.from_be_bytes(e.to_be_bytes()).to_string())
-    print(u32.from_le_bytes(e.to_le_bytes()).to_string())
-    print(u32.from_ne_bytes(e.to_ne_bytes()).to_string())
+    print(u32.from_be_bytes(e.to_be_bytes()).to_string()) // 305419896
+    print(u32.from_le_bytes(e.to_le_bytes()).to_string()) // 305419896
+    print(u32.from_ne_bytes(e.to_ne_bytes()).to_string()) // 305419896
     let f: i32 = -123456
-    print(i32.from_le_bytes(f.to_le_bytes()).to_string())
+    print(i32.from_le_bytes(f.to_le_bytes()).to_string()) // -123456
 
     // 8-byte signed and unsigned
     let g: i64 = 1
-    print(g.to_be_bytes())
-    print(i64.from_be_bytes([0, 0, 0, 0, 0, 0, 0, 1]).to_string())
+    print(g.to_be_bytes()) // [0, 0, 0, 0, 0, 0, 0, 1]
+    print(i64.from_be_bytes([0, 0, 0, 0, 0, 0, 0, 1]).to_string()) // 1
     let h: i64 = -1
-    print(i64.from_ne_bytes(h.to_ne_bytes()).to_string())
+    print(i64.from_ne_bytes(h.to_ne_bytes()).to_string()) // -1
     let u: u64 = 0x0102_0304_0506_0708
-    print(u64.from_be_bytes(u.to_be_bytes()).to_string())
-    print(u64.from_le_bytes(u.to_le_bytes()).to_string())
+    print(u64.from_be_bytes(u.to_be_bytes()).to_string()) // 72623859790382856
+    print(u64.from_le_bytes(u.to_le_bytes()).to_string()) // 72623859790382856
 
     // Floats including -0.0 and signaling NaN round-trips
     let f1: f32 = 1.0
-    print(f1.to_be_bytes())
-    print(f32.from_be_bytes([63, 128, 0, 0]).to_string())
+    print(f1.to_be_bytes()) // [63, 128, 0, 0]
+    print(f32.from_be_bytes([63, 128, 0, 0]).to_string()) // 1.0
     let f2: f64 = -0.0
-    print(f64.from_le_bytes(f2.to_le_bytes()).to_string())
+    print(f64.from_le_bytes(f2.to_le_bytes()).to_string()) // -0.0
     let snan32: [u8] = u32(0x7fa0_1e80).to_le_bytes()
     let snan32_val = f32.from_le_bytes(snan32) ?? 0.0
-    print(snan32_val.to_le_bytes() == snan32)
+    print(snan32_val.to_le_bytes() == snan32) // true
     let snan64: [u8] = u64(0x7ff0_0000_0000_0001).to_be_bytes()
     let snan64_val = f64.from_be_bytes(snan64) ?? 0.0
-    print(snan64_val.to_be_bytes() == snan64)
+    print(snan64_val.to_be_bytes() == snan64) // true
 
     // Wrong lengths and zero-copy slices (including unaligned 4-byte and 8-byte slices)
-    print(u32.from_le_bytes([]).to_string())
-    print(u32.from_le_bytes([1, 2, 3]).to_string())
-    print(u16.from_be_bytes([1, 2, 3]).to_string())
+    print(u32.from_le_bytes([]).to_string()) // None
+    print(u32.from_le_bytes([1, 2, 3]).to_string()) // None
+    print(u16.from_be_bytes([1, 2, 3]).to_string()) // None
     let buf2: [u8] = [0, 0x01, 0x02, 0]
-    print(u16.from_be_bytes(buf2[1..3]).to_string())
+    print(u16.from_be_bytes(buf2[1..3]).to_string()) // 258
     let buf4: [u8] = [0xff, 0x78, 0x56, 0x34, 0x12, 0xff]
-    print(u32.from_le_bytes(buf4[1..5]).to_string())
+    print(u32.from_le_bytes(buf4[1..5]).to_string()) // 305419896
     let buf8: [u8] = [0xff, 0, 0, 0, 0, 0, 0, 0x01, 0x02, 0xff]
-    print(u64.from_be_bytes(buf8[1..9]).to_string())
+    print(u64.from_be_bytes(buf8[1..9]).to_string()) // 258
 
     // Type aliases and optional chaining
-    print(Word.from_be_bytes([0, 0, 0, 7]).to_string())
-    print(Real.from_bits(0x3f80_0000))
+    print(Word.from_be_bytes([0, 0, 0, 7]).to_string()) // 7
+    print(Real.from_bits(0x3f80_0000)) // 1.0
     let o1: i64? = 10
-    print(o1?.checked_add(5).to_string())
+    print(o1?.checked_add(5).to_string()) // 15
     let o2: i64? = i64.max
-    print(o2?.checked_add(1).to_string())
-    print(o2?.saturating_add(1).to_string())
+    print(o2?.checked_add(1).to_string()) // None
+    print(o2?.saturating_add(1).to_string()) // 9223372036854775807
     let o3: u16? = 0x0102
-    print((o3?.to_be_bytes() ?? []).to_string())
+    print((o3?.to_be_bytes() ?? []).to_string()) // [1, 2]
 
     // Open literal settling
-    print(1.to_le_bytes().len())
-    print(1.0.to_be_bytes().len())
-    print(f32.from_bits(0x4000_0000))
-    print(u8(200).checked_add(55).to_string())
+    print(1.to_le_bytes().len()) // 8
+    print(1.0.to_be_bytes().len()) // 8
+    print(f32.from_bits(0x4000_0000)) // 2.0
+    print(u8(200).checked_add(55).to_string()) // 255
 }

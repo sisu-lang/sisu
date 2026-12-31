@@ -621,8 +621,16 @@ impl<'ctx> Codegen<'ctx, '_> {
         let (width, int_ty, float_ty) = match target {
             NumberType::Int(int) => (int.bytes(), self.int_llvm_type(int), None),
             NumberType::Float(float) => match float {
-                FloatType::F32 => (4, self.context.i32_type(), Some(self.context.f32_type())),
-                FloatType::F64 => (8, self.context.i64_type(), Some(self.context.f64_type())),
+                FloatType::F32 => (
+                    float.bytes(),
+                    self.context.i32_type(),
+                    Some(self.context.f32_type()),
+                ),
+                FloatType::F64 => (
+                    float.bytes(),
+                    self.context.i64_type(),
+                    Some(self.context.f64_type()),
+                ),
             },
         };
 

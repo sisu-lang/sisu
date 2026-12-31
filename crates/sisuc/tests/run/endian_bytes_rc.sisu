@@ -1,5 +1,5 @@
 // GIVEN a runtime-seeded `[u8]` built from `read_line() ?? "ok"`
-// WHEN `to_le_bytes()` results are aliased and mutated with `push`, and owned and sliced arrays are decoded
+// WHEN `to_le_bytes()` results are aliased and mutated with `push` and element writes, and owned and sliced arrays are decoded
 // THEN copy-on-write keeps aliases independent and exits 0 with balanced reference counts
 fn main() {
     let seed = read_line() ?? "ok"
@@ -7,13 +7,18 @@ fn main() {
     let mut owned = base.to_le_bytes()
     let alias = owned
     owned.push(99)
-    print(alias.len())
-    print(owned.len())
-    print(owned[4])
-    print(u32.from_le_bytes(alias).to_string())
-    print(u32.from_be_bytes(alias).to_string())
-    print(u32.from_le_bytes(owned).to_string())
-    print(u32.from_be_bytes(owned[1..5]).to_string())
+    print(alias.len()) // 4
+    print(owned.len()) // 5
+    print(owned[4]) // 99
+    print(u32.from_le_bytes(alias).to_string()) // 16909062
+    print(u32.from_be_bytes(alias).to_string()) // 100860417
+    print(u32.from_le_bytes(owned).to_string()) // None
+    print(u32.from_be_bytes(owned[1..5]).to_string()) // 50463075
+    let cow_orig = base.to_le_bytes()
+    let mut cow_copy = cow_orig
+    cow_copy[0] = 0
+    print(u32.from_le_bytes(cow_orig).to_string()) // 16909062
+    print(u32.from_le_bytes(cow_copy).to_string()) // 16909056
     let mut buf = seed.bytes()
     buf.push(1)
     buf.push(2)
@@ -21,12 +26,12 @@ fn main() {
     buf.push(4)
     let buf_alias = buf
     buf.push(5)
-    print(u32.from_le_bytes(buf_alias[2..6]).to_string())
-    print(u32.from_be_bytes(buf[2..6]).to_string())
+    print(u32.from_le_bytes(buf_alias[2..6]).to_string()) // 67305985
+    print(u32.from_be_bytes(buf[2..6]).to_string()) // 16909060
     let mut raw: [u8] = seed.bytes()
     while raw.len() < 10 {
         raw.push(u8(raw.len()) ?? 0)
     }
-    print(u64.from_le_bytes(raw[1..9]).to_string())
-    print(f64.from_be_bytes(raw[1..9]) == None)
+    print(u64.from_le_bytes(raw[1..9]).to_string()) // 578437695752307307
+    print(f64.from_be_bytes(raw[1..9]) == None) // false
 }

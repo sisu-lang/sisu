@@ -926,7 +926,7 @@ def from_le_bytes_chain(k: int) -> str:
     return (
         "@noinline\n"
         "fn next_buf(x: u32) -> [u8] {\n"
-        "    x.to_le_bytes()\n"
+        "    if (x & 15) == 0 { [] } else { x.to_le_bytes() }\n"
         "}\n\n"
         "@noinline\n"
         "fn or_val(o: u32?, d: u32) -> u32 {\n"

@@ -1042,6 +1042,10 @@ impl Checker<'_> {
 
     /// `receiver.method(args)` on an `f32` or `f64`, or on an integer type that the prelude gives
     /// no method of that name.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one dispatch path for shift_right_zero, to_*_bytes, and METHODS"
+    )]
     pub(super) fn number_method(
         &mut self,
         span: Span,
@@ -1089,11 +1093,12 @@ impl Checker<'_> {
                 };
                 return self.rejected(d.into(), args, Some(Type::array(Type::U8)));
             }
-            let labeled = self.labels(args);
-            let kind = unlabeled(receiver, labeled).map(|value| tir::ExprKind::ToBytes {
-                value: Box::new(value),
-                endian,
-            });
+            let kind = receiver
+                .map_err(|p| p.reported)
+                .map(|v| tir::ExprKind::ToBytes {
+                    value: Box::new(v),
+                    endian,
+                });
             return typed(span, Type::array(Type::U8), false, kind);
         }
         let Some(&(op, _, params, param_ty, result_ty)) = METHODS

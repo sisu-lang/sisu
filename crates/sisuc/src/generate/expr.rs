@@ -560,7 +560,7 @@ impl Gen<'_> {
                 // `bytes` is the one way to a `[u8]` but literals and fills, so it comes more.
                 if **element == Ty::Int(IntType::U8) {
                     rules.extend([Rule::Split, Rule::Split]);
-                    if !self.ctx.one_line && self.blocks < MAX_BLOCKS {
+                    if !self.ctx.one_line && self.blocks < MAX_BLOCKS && max >= 1 {
                         rules.extend([Rule::ToBytes, Rule::ToBytes]);
                     }
                 }
@@ -699,7 +699,7 @@ impl Gen<'_> {
             Rule::CheckedMath => self.checked_math(ty),
             Rule::ToBits => self.gen_to_bits(ty),
             Rule::FromBits => self.gen_from_bits(ty),
-            Rule::ToBytes => self.gen_to_bytes(),
+            Rule::ToBytes => self.gen_to_bytes(max),
             Rule::FromBytes => self.gen_from_bytes(ty),
             Rule::Classify => {
                 let float = self.pick_float();
@@ -2399,22 +2399,28 @@ impl Gen<'_> {
         Info::of(&[operand], 0, true)
     }
 
-    /// `value.to_{le,be,ne}_bytes()` across all 10 number widths, guarding floats to finite values.
-    fn gen_to_bytes(&mut self) -> Info {
+    /// `value.to_{le,be,ne}_bytes()` across number widths fitting `max`, guarding floats to finite.
+    fn gen_to_bytes(&mut self, max: u64) -> Info {
         const ENDIANS: &[&str] = &["le", "be", "ne"];
-        let endian = ENDIANS[self.pick(ENDIANS.len())];
-        let num = NumberType::ACTIVE[self.pick(NumberType::ACTIVE.len())];
-        let size = match num {
+        let width = |num: NumberType| match num {
             NumberType::Int(int) => int.bytes(),
             NumberType::Float(float) => float.bytes(),
         };
+        let endian = ENDIANS[self.pick(ENDIANS.len())];
+        let fitting: Vec<NumberType> = NumberType::ACTIVE
+            .iter()
+            .copied()
+            .filter(|&num| width(num) <= max)
+            .collect();
+        let num = fitting[self.pick(fitting.len())];
+        let size = width(num);
         match num {
             NumberType::Int(int) => {
                 self.w.text("(");
                 self.ctx.synth = true;
                 let operand = self.expr(&Ty::Int(int), 0);
                 self.w.text(&format!(").to_{endian}_bytes()"));
-                Info::of(&[operand], 0, true)
+                Info::of(&[operand], size, true)
             }
             NumberType::Float(float) => {
                 let zeros =
@@ -2427,7 +2433,7 @@ impl Gen<'_> {
                     "; if _fb.is_finite() {{ _fb.to_{endian}_bytes() }} else {{ [{zeros}] }} }})"
                 ));
                 self.blocks -= 1;
-                Info::of(&[operand], 0, true)
+                Info::of(&[operand], size, true)
             }
         }
     }
@@ -2445,7 +2451,7 @@ impl Gen<'_> {
         };
         let endian = ENDIANS[self.pick(ENDIANS.len())];
         self.w.text(&format!("{name}.from_{endian}_bytes("));
-        let operand = self.expr(&Ty::Array(Box::new(Ty::Int(IntType::U8))), 0);
+        let operand = self.expr(&Ty::Array(Box::new(Ty::Int(IntType::U8))), MAX_SIZE);
         self.w.text(")");
         Info::of(&[operand], 0, true)
     }
