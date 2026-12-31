@@ -1,0 +1,7 @@
+// GIVEN a multiline string whose closing delimiter has text before it
+// WHEN checked
+// THEN it reports E0200 at the closing delimiter
+fn main() {
+    let _ = """
+    hi"""
+}

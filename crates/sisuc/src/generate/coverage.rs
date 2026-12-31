@@ -753,6 +753,24 @@ fn marks_in(text: &str, names: &[&str]) -> bool {
         .any(|function| function.contains("\"@d"))
 }
 
+/// Whether `s` begins with a raw multiline string prefix (`r"""` or opening-line `r#"""`).
+fn is_raw_multiline_text(s: &str) -> bool {
+    lexer::raw_prefix(s, 0).is_some_and(|(_, multi)| multi)
+}
+
+/// Whether any `Str` or `StrHead` token in `text` has source text matching `pred`.
+fn has_string_prefix(text: &str, pred: fn(&str) -> bool) -> bool {
+    let Ok(lexed) = lexer::lex(text) else {
+        return false;
+    };
+    lexed.tokens.iter().any(|t| {
+        matches!(
+            t.kind,
+            lexer::TokenKind::Str(_) | lexer::TokenKind::StrHead(_)
+        ) && pred(lexed.source.text(t.span))
+    })
+}
+
 /// Whether a program's text holds a form.
 type Holds = fn(&str) -> bool;
 
@@ -793,6 +811,18 @@ const TEXT: &[(&str, Holds)] = &[
     ("text: `0b`", |text| text.contains("0b")),
     ("text: `0o`", |text| text.contains("0o")),
     ("text: `\\u{...}`", |text| text.contains("\\u{")),
+    ("text: r\"...\"", |text| {
+        has_string_prefix(text, |s| s.starts_with("r\""))
+    }),
+    ("text: r#\"...\"#", |text| {
+        has_string_prefix(text, |s| s.starts_with("r#") && !is_raw_multiline_text(s))
+    }),
+    ("text: \"\"\"...\"\"\"", |text| {
+        has_string_prefix(text, |s| s.starts_with("\"\"\""))
+    }),
+    ("text: r\"\"\"...\"\"\"", |text| {
+        has_string_prefix(text, is_raw_multiline_text)
+    }),
     (
         "text: a format spec with align, width and precision",
         |text| {

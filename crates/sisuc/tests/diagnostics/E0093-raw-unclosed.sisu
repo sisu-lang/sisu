@@ -1,0 +1,6 @@
+// GIVEN a raw string literal missing its closing quote
+// WHEN checked
+// THEN it reports E0093 without suggesting newline escape help
+fn main() {
+    let _ = r"unclosed
+}

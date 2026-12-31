@@ -200,6 +200,8 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0195](E0195.md) | error | bitwise operator needs parentheses |
 | [E0196](E0196.md) | error | shift amount out of range |
 | [E0197](E0197.md) | error | projection in associated type binding |
+| [E0200](E0200.md) | error | invalid multiline string delimiter |
+| [E0201](E0201.md) | error | multiline string indentation mismatch |
 | [W0001](W0001.md) | warning | unreachable code |
 | [W0002](W0002.md) | warning | variable that is never reassigned |
 | [W0003](W0003.md) | warning | `todo` left in the program |

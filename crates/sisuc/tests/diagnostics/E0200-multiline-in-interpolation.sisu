@@ -1,0 +1,8 @@
+// GIVEN a multiline string inside an interpolation expression
+// WHEN checked
+// THEN it reports one E0200 at the inner opening delimiter
+fn main() {
+    let _ = "{ """
+    x
+    """ }"
+}

@@ -1,0 +1,10 @@
+error[E0200]: a multiline string cannot appear inside an interpolation
+ --> E0200-multiline-in-interpolation.sisu:5:16
+  |
+5 |     let _ = "{ """
+  |                ^^^ multiline string inside an interpolation
+  |
+  = help: bind the multiline string to a variable first
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0200

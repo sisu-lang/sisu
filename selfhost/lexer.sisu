@@ -107,6 +107,8 @@ struct Token: Display {
     kind: Kind
     line: i64
     col: i64
+    end_line: i64
+    end_col: i64
     text: string
 
     fn to_string(self) -> string {
@@ -115,6 +117,11 @@ struct Token: Display {
             _ => "{self.line}:{self.col} {self.kind} {self.text}"
         }
     }
+}
+
+fn make_token(kind: Kind, line: i64, col: i64, text: string) -> Token {
+    Token(kind: kind, line: line, col: col, end_line: line,
+        end_col: col + text.chars().len(), text: text)
 }
 
 struct Cell<T> {
@@ -653,12 +660,74 @@ fn float_rest(mut text: Text) -> bool {
     float
 }
 
+// Active multiline string state carried across `read_line()` calls.
+struct MultiState {
+    active: bool
+    raw: bool
+    hashes: i64
+    start_line: i64
+    start_col: i64
+    resumed: bool
+    buf: string
+}
+
+fn idle_multi() -> MultiState {
+    MultiState(active: false, raw: false, hashes: 0, start_line: 1, start_col: 1,
+        resumed: false, buf: "")
+}
+
+fn count_hashes(text: Text, offset: i64) -> i64 {
+    let mut k = 0
+    while text.peek(offset + k) == '#' {
+        k += 1
+    }
+    k
+}
+
+fn has_hashes(text: Text, offset: i64, count: i64) -> bool {
+    let mut j = 0
+    while j < count {
+        if text.peek(offset + j) != '#' {
+            return false
+        }
+        j += 1
+    }
+    true
+}
+
+fn closes_multi(text: Text, hashes: i64) -> bool {
+    text.peek(0) == '"' && text.peek(1) == '"' && text.peek(2) == '"' && has_hashes(text, 3, hashes)
+}
+
+fn raw_is_multiline(text: Text, quote_at: i64, hashes: i64) -> bool {
+    if text.peek(quote_at) != '"' || text.peek(quote_at + 1) != '"' || text.peek(quote_at + 2) != '"' {
+        return false
+    }
+    if hashes == 0 {
+        return true
+    }
+    let mut j = quote_at + 3
+    while text.peek(j) == ' ' || text.peek(j) == '\t' {
+        j += 1
+    }
+    text.peek(j) == None
+}
+
+fn is_raw_start(text: Text) -> bool {
+    if text.peek(0) != 'r' {
+        return false
+    }
+    let hashes = count_hashes(text, 1)
+    text.peek(1 + hashes) == '"'
+}
+
 // The first pass. It reads the lines and keeps their tokens, with the `Newline`s that line breaks
 // leave.
 struct Lexer {
     tokens: [Token]
     semis: [Semi]
-    // The open brackets, innermost on top. An interpolation's `{` is the char `"`.
+    // The open brackets, innermost on top. A single-line interpolation's `{` is `"`; a multiline
+    // interpolation's `{` is `M`.
     open: Stack<char>
     interps: i64
     tracker: Tracker
@@ -673,6 +742,7 @@ struct Lexer {
     // The kind of the last token that is not a `;`.
     last_code: Kind
     pending: Pending?
+    multi: MultiState
 
     // Whether the innermost open bracket is a block's `{`, or there is none.
     fn in_block(self) -> bool {
@@ -684,12 +754,12 @@ struct Lexer {
 
     // Whether a `}` or `:` now ends the expression of the innermost interpolation.
     fn at_end(self) -> bool {
-        self.open.top() == '"'
+        let top = self.open.top()
+        top == '"' || top == 'M'
     }
 
-    // Adds a token that the source holds. A `Newline` that the last line break left goes in first,
-    // unless this token goes on with the line.
-    fn push(mut self, kind: Kind, text: Text, start: i64, spelled: string) {
+    // Emits a pending `Newline` before a token of `kind`, unless `kind` continues the line.
+    fn flush_pending(mut self, kind: Kind) {
         if let p = self.pending {
             self.pending = None
             let goes_on = kind == Kind.Dot || kind == Kind.QuestionDot ||
@@ -699,6 +769,12 @@ struct Lexer {
                 self.put(Kind.Newline, p.line, p.col, "")
             }
         }
+    }
+
+    // Adds a token that the source holds. A `Newline` that the last line break left goes in first,
+    // unless this token goes on with the line.
+    fn push(mut self, kind: Kind, text: Text, start: i64, spelled: string) {
+        self.flush_pending(kind)
         self.put(kind, text.line, start + 1, spelled)
     }
 
@@ -726,6 +802,11 @@ struct Lexer {
 
     // Adds a token to the tokens, and tells the tracker.
     fn put(mut self, kind: Kind, line: i64, col: i64, spelled: string) {
+        self.put_span(kind, line, col, line, col + spelled.chars().len(), spelled)
+    }
+
+    // Adds a token with explicit end coordinates to the tokens, and tells the tracker.
+    fn put_span(mut self, kind: Kind, line: i64, col: i64, end_line: i64, end_col: i64, spelled: string) {
         let separator = kind == Kind.Semicolon && self.in_block()
         if self.open.len() == 0 && self.attr != Attr.At && self.attr != Attr.Dot {
             if declares(kind) {
@@ -753,7 +834,8 @@ struct Lexer {
         if kind != Kind.Semicolon {
             self.last_code = kind
         }
-        self.tokens.push(Token(kind: kind, line: line, col: col, text: spelled))
+        self.tokens.push(Token(kind: kind, line: line, col: col, end_line: end_line,
+            end_col: end_col, text: spelled))
     }
 
     // Whether a line break here ends a statement. The token before the `;`s that end the tokens
@@ -770,6 +852,9 @@ struct Lexer {
 
     // The end of a line, whose text is `text`. The `Newline` goes at the column after the text.
     fn line_break(mut self, text: Text) {
+        if self.multi.active {
+            return
+        }
         if self.interps > 0 {
             panic(unexpected(text, text.cs.len()))
         }
@@ -789,22 +874,40 @@ struct Lexer {
     }
 
     fn lex_line(mut self, mut text: Text) {
+        if self.multi.active {
+            self.multi.buf = "{self.multi.buf}\n"
+            self.scan_multi_line(mut text, true)
+        }
         while let c = text.peek(0) {
             if c == ' ' || c == '\t' || c == '\r' {
                 let _ = text.next()
             } else if c == '/' && text.peek(1) == '/' {
                 text.at = text.cs.len()
+            } else if is_raw_start(text) {
+                self.raw_string(mut text)
             } else if is_alpha(c) || c == '_' {
                 self.name(mut text)
             } else if is_digit(c) {
                 self.number(mut text)
             } else if c == '\'' {
                 self.char_literal(mut text)
+            } else if c == '"' && text.peek(1) == '"' && text.peek(2) == '"' {
+                self.open_multi(mut text, false, 0)
             } else if c == '"' {
                 self.string_part(mut text, false)
             } else if (c == '}' || c == ':') && self.at_end() {
                 if c == '}' {
-                    self.string_part(mut text, true)
+                    if self.open.top() == 'M' {
+                        let start = text.at
+                        let _ = text.next()
+                        let _ = self.open.pop()
+                        self.interps -= 1
+                        self.multi = MultiState(active: true, raw: false, hashes: 0,
+                            start_line: text.line, start_col: start + 1, resumed: true, buf: "\}")
+                        self.scan_multi_line(mut text, false)
+                    } else {
+                        self.string_part(mut text, true)
+                    }
                 } else {
                     self.format_spec(mut text)
                 }
@@ -813,6 +916,92 @@ struct Lexer {
             }
         }
         self.line_break(text)
+    }
+
+    fn raw_string(mut self, mut text: Text) {
+        let hashes = count_hashes(text, 1)
+        if raw_is_multiline(text, 1 + hashes, hashes) {
+            self.open_multi(mut text, true, hashes)
+            return
+        }
+        let start = text.at
+        let mut i = 0
+        while i < 1 + hashes + 1 {
+            let _ = text.next()
+            i += 1
+        }
+        loop {
+            let c = text.next() ?? panic(unexpected(text, start))
+            if c == '"' && has_hashes(text, 0, hashes) {
+                let mut k = 0
+                while k < hashes {
+                    let _ = text.next()
+                    k += 1
+                }
+                break
+            }
+        }
+        self.push(Kind.Str, text, start, text.slice(start, text.at))
+    }
+
+    fn open_multi(mut self, mut text: Text, raw: bool, hashes: i64) {
+        self.flush_pending(Kind.Str)
+        let start = text.at
+        let open_len = (if raw { 1 + hashes } else { 0 }) + 3
+        let mut i = 0
+        while i < open_len {
+            let _ = text.next()
+            i += 1
+        }
+        while text.peek(0) == ' ' || text.peek(0) == '\t' {
+            let _ = text.next()
+        }
+        self.multi = MultiState(active: true, raw: raw, hashes: hashes,
+            start_line: text.line, start_col: start + 1, resumed: false,
+            buf: text.slice(start, text.at))
+    }
+
+    fn scan_multi_line(mut self, mut text: Text, at_line_start: bool) {
+        let from = text.at
+        if at_line_start {
+            while text.peek(0) == ' ' || text.peek(0) == '\t' {
+                let _ = text.next()
+            }
+            if closes_multi(text, self.multi.hashes) {
+                let mut k = 0
+                while k < 3 + self.multi.hashes {
+                    let _ = text.next()
+                    k += 1
+                }
+                self.multi.buf = "{self.multi.buf}{text.slice(from, text.at)}"
+                let kind = if self.multi.resumed { Kind.StrTail } else { Kind.Str }
+                self.put_span(kind, self.multi.start_line, self.multi.start_col,
+                    text.line, text.at + 1, self.multi.buf)
+                self.multi.active = false
+                return
+            }
+        }
+        while let c = text.peek(0) {
+            if !self.multi.raw && c == '{' {
+                let _ = text.next()
+                self.multi.buf = "{self.multi.buf}{text.slice(from, text.at)}"
+                let kind = if self.multi.resumed { Kind.StrMiddle } else { Kind.StrHead }
+                self.put_span(kind, self.multi.start_line, self.multi.start_col,
+                    text.line, text.at + 1, self.multi.buf)
+                self.multi.active = false
+                self.open.push('M')
+                self.interps += 1
+                return
+            } else if !self.multi.raw && c == '\\' {
+                let _ = text.next()
+                if text.peek(0) != None {
+                    skip_escape(mut text, from)
+                }
+            } else {
+                let _ = text.next()
+            }
+        }
+        self.multi.buf = "{self.multi.buf}{text.slice(from, text.at)}"
     }
 
     fn name(mut self, mut text: Text) {
@@ -939,7 +1128,7 @@ struct Lexer {
     // The end of the input: no bracket is open, and a `Newline` that the last line break left
     // stays.
     fn finish(mut self, text: Text) {
-        if self.open.len() > 0 {
+        if self.multi.active || self.open.len() > 0 {
             panic(unexpected(text, text.cs.len()))
         }
         if let p = self.pending {
@@ -964,7 +1153,7 @@ fn judge(tokens: [Token], i: i64, end: i64, semi: Semi) -> Judgement {
     let prev = if has_prev { tokens[i - 1].kind } else { Kind.Newline }
     let has_next = end < tokens.len()
     let next = if has_next { tokens[end].kind } else { Kind.Eof }
-    let break_before = !has_prev || prev == Kind.Newline || tokens[i - 1].line != first.line
+    let break_before = !has_prev || prev == Kind.Newline || tokens[i - 1].end_line != first.line
     let break_after = !has_next || next == Kind.Newline || tokens[end].line != first.line
     // A `>` or `??` that closes a type annotation ends a statement, as at a line's end.
     // The last token of a whole attribute ends a statement for `;` only.
@@ -1004,8 +1193,8 @@ struct Printer {
     fn show(mut self, t: Token) {
         print(t)
         if t.kind != Kind.Newline {
-            self.eof_line = t.line
-            self.eof_col = t.col + t.text.chars().len()
+            self.eof_line = t.end_line
+            self.eof_col = t.end_col
         }
     }
 }
@@ -1023,7 +1212,7 @@ fn separate(tokens: [Token], semis: [Semi]) {
             }
             let verdict = judge(tokens, i, end, semis[k])
             if verdict == Judgement.Separator {
-                printer.show(Token(kind: Kind.Newline, line: t.line, col: t.col, text: ""))
+                printer.show(make_token(Kind.Newline, t.line, t.col, ""))
             } else if verdict == Judgement.Kept {
                 printer.show(t)
             }
@@ -1034,7 +1223,7 @@ fn separate(tokens: [Token], semis: [Semi]) {
             i += 1
         }
     }
-    print(Token(kind: Kind.Eof, line: printer.eof_line, col: printer.eof_col, text: ""))
+    print(make_token(Kind.Eof, printer.eof_line, printer.eof_col, ""))
 }
 
 fn main() {
@@ -1042,7 +1231,7 @@ fn main() {
         prev: Kind.Newline)
     let mut lexer = Lexer(tokens: [], semis: [], open: Stack(head: None, size: 0), interps: 0,
         tracker: tracker, trailing: 0, self_ending: false, attr: Attr.Idle, attr_open: 0,
-        last_code: Kind.Newline, pending: None)
+        last_code: Kind.Newline, pending: None, multi: idle_multi())
     let mut last = Text(cs: [], line: 1, at: 0)
     let mut line = 0
     while let row = read_line() {

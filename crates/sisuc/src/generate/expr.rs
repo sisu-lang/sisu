@@ -1649,8 +1649,39 @@ impl Gen<'_> {
             Ty::String => {
                 let len = self.upto(max.min(8));
                 let text = self.string_text(len, STRING_CHARS.len());
-                self.w.text(&format!("\"{text}\""));
-                (Info::literal(len, None), true)
+                if !self.ctx.one_line
+                    && !self.ctx.bare
+                    && max >= 4
+                    && self.cu.choose_index(8).unwrap_or(0) >= 3
+                {
+                    let safe_len = len.min(max - 3);
+                    let safe: String = (0..safe_len)
+                        .map(|_| STRING_CHARS[self.cu.choose_index(ASCII_CHARS).unwrap_or(0)])
+                        .collect();
+                    let (written, actual_len) = match self.cu.choose_index(5).unwrap_or(0) {
+                        0 => (format!("r\"{safe}\""), safe_len),
+                        1 => (format!("r#\"{safe}\"\"#"), safe_len + 1),
+                        2 => {
+                            let half = safe_len / 2;
+                            let part =
+                                &safe[..usize::try_from(half).expect("half should fit in usize")];
+                            (
+                                format!("\"\"\"\n    {part}\\\n    {part}\n    \"\"\""),
+                                half * 2,
+                            )
+                        }
+                        3 => (format!("r\"\"\"\n    {safe}\\n\n    \"\"\""), safe_len + 2),
+                        _ => (
+                            format!("r#\"\"\"\n    {safe}\"\"\"\n    \"\"\"#"),
+                            safe_len + 3,
+                        ),
+                    };
+                    self.w.text(&written);
+                    (Info::literal(actual_len, None), true)
+                } else {
+                    self.w.text(&format!("\"{text}\""));
+                    (Info::literal(len, None), true)
+                }
             }
             Ty::Struct { .. } => (self.object(ty), false),
             Ty::Enum { .. } => (self.variant(ty, max, None), false),
@@ -2460,6 +2491,9 @@ impl Gen<'_> {
     /// `"text{part:spec}..."`, the parts' printed lengths summed within `max`.
     pub(crate) fn interpolate(&mut self, max: u64) -> Info {
         let one_line = std::mem::replace(&mut self.ctx.one_line, true);
+        let sites_before = self.w.out.sites.len();
+        let prog_at = self.w.out.program.len();
+        let rew_at = self.w.out.rewritten.len();
         self.w.text("\"");
         let mut size = 0;
         let mut parts = Vec::new();
@@ -2540,7 +2574,23 @@ impl Gen<'_> {
             }
             parts.push(info);
         }
-        self.w.text("\"");
+        if !one_line
+            && !self.ctx.bare
+            && self.w.out.sites.len() == sites_before
+            && self.cu.choose_index(4).unwrap_or(0) == 3
+        {
+            self.w
+                .out
+                .program
+                .replace_range(prog_at..=prog_at, "\"\"\"\n    ");
+            self.w
+                .out
+                .rewritten
+                .replace_range(rew_at..=rew_at, "\"\"\"\n    ");
+            self.w.text("\\\n    \"\"\"");
+        } else {
+            self.w.text("\"");
+        }
         self.ctx.one_line = one_line;
         Info::of(&parts, size, true)
     }

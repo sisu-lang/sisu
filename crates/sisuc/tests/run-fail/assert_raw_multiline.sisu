@@ -1,0 +1,11 @@
+// GIVEN a failing assert whose condition holds a raw multiline JSON string
+// WHEN the program runs
+// THEN stderr prints the exact multiline condition without joining lines
+fn main() {
+    let s = r"{}"
+    assert(s == r"""
+    {
+      "a": 1
+    }
+    """)
+}

@@ -1,0 +1,40 @@
+a\nb\{x}
+say "hi"
+a"#b
+
+"
+""
+""hello""
+"
+first
+  indented
+
+"q" and "" and """
+a
+b	c
+joinedline
+Sisu
+pi=3.14!
+end
+a\nb {x}\
+c
+keep """ and \t
+<>
+<>
+<
+>
+<a
+>
+<a>
+<a  b>
+<a  
+
+b>
+<a
+b>
+a\b
+ok
+ok
+1
+2
+3

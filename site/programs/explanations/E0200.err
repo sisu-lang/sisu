@@ -1,0 +1,10 @@
+error[E0200]: multiline string opening delimiter must be followed by a line break
+ --> E0200.sisu:2:16
+  |
+2 |     let s = """hello"""
+  |                ^ unexpected text on the opening line
+  |
+  = help: move this text onto the next line
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0200

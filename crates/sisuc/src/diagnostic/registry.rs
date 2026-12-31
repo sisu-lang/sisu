@@ -249,6 +249,8 @@ codes! {
     NeedsParentheses = "E0195",
     ShiftOutOfRange = "E0196",
     ProjectionInBinding = "E0197",
+    MultilineStringDelimiter = "E0200",
+    MultilineStringIndent = "E0201",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -1367,6 +1369,13 @@ pub(crate) enum DiagnosticKind {
         interpolation: bool,
         end_of_file: bool,
     },
+    /// A multiline string delimiter placed where it is not allowed (`E0200`).
+    MultilineStringDelimiter {
+        form: MultilineDelimiterForm,
+        at: Span,
+    },
+    /// A non-blank line inside a multiline string that lacks the closing indentation (`E0201`).
+    MultilineStringIndent { at: Span, closing: Span },
     /// Arithmetic on the `char` at `at`.
     ArithmeticOnChar { at: Span },
     /// The `}` at `at` in the text of a string literal, which no interpolation opened.
@@ -2092,6 +2101,17 @@ pub(crate) struct VariantLabels {
 pub(crate) enum LiteralKind {
     Char,
     String,
+    RawString,
+    MultilineString,
+    RawMultilineString,
+}
+
+/// Which multiline string delimiter rule failed (`E0200`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MultilineDelimiterForm {
+    Opening,
+    Closing,
+    Interpolation,
 }
 
 /// A run-time panic that folding a constant meets.
@@ -7475,12 +7495,16 @@ impl From<DiagnosticKind> for Diagnostic {
                     );
                 // In a `char` literal a second backslash would make two code points.
                 match literal {
-                    LiteralKind::String => diagnostic.with_fix(unsafe_fix(
-                        r"if you meant a backslash, write `\\`",
-                        Span::new(at.start(), at.start()),
-                        "\\",
-                    )),
-                    LiteralKind::Char => diagnostic,
+                    LiteralKind::String | LiteralKind::MultilineString => diagnostic.with_fix(
+                        unsafe_fix(
+                            r"if you meant a backslash, write `\\`",
+                            Span::new(at.start(), at.start()),
+                            "\\",
+                        ),
+                    ),
+                    LiteralKind::Char
+                    | LiteralKind::RawString
+                    | LiteralKind::RawMultilineString => diagnostic,
                 }
             }
             DiagnosticKind::MalformedUnicodeEscape { at } => {
@@ -7524,7 +7548,52 @@ impl From<DiagnosticKind> for Diagnostic {
                         d.with_help(r"write `\n` for a line break")
                     }
                 }
+                LiteralKind::RawString => {
+                    Diagnostic::coded(code, at, "raw string literal is not closed")
+                }
+                LiteralKind::MultilineString => {
+                    let d = Diagnostic::coded(code, at, "multiline string literal is not closed");
+                    if interpolation {
+                        d.with_help(r"a `{` starts an interpolation: end it with `}`, or write `\{` for a literal brace")
+                    } else {
+                        d
+                    }
+                }
+                LiteralKind::RawMultilineString => {
+                    Diagnostic::coded(code, at, "raw multiline string literal is not closed")
+                }
             },
+            DiagnosticKind::MultilineStringDelimiter { form, at } => match form {
+                MultilineDelimiterForm::Opening => Diagnostic::coded(
+                    code,
+                    at,
+                    "multiline string opening delimiter must be followed by a line break",
+                )
+                .with_label("unexpected text on the opening line")
+                .with_help("move this text onto the next line"),
+                MultilineDelimiterForm::Closing => Diagnostic::coded(
+                    code,
+                    at,
+                    "multiline string closing delimiter must start on its own line",
+                )
+                .with_label("text appears before this closing delimiter")
+                .with_help("move the closing `\"\"\"` onto a new line"),
+                MultilineDelimiterForm::Interpolation => Diagnostic::coded(
+                    code,
+                    at,
+                    "a multiline string cannot appear inside an interpolation",
+                )
+                .with_label("multiline string inside an interpolation")
+                .with_help("bind the multiline string to a variable first"),
+            },
+            DiagnosticKind::MultilineStringIndent { at, closing } => Diagnostic::coded(
+                code,
+                at,
+                "multiline string line does not match closing indentation",
+            )
+            .with_label("does not match closing delimiter indentation")
+            .with_secondary(closing, "closing delimiter indentation is here")
+            .with_help("match the spaces and tabs before the closing `\"\"\"`"),
             DiagnosticKind::ArithmeticOnChar { at } => {
                 Diagnostic::coded(code, at, "arithmetic does not apply to `char`").with_help(
                     "convert through `i64`, then give a default: `char(i64(c) + 1) ?? c`",

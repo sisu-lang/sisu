@@ -244,20 +244,25 @@ impl Checker<'_> {
                 text.push(' ');
             }
             let written = self.source.text(arg.value.span);
+            if written.contains('\n') {
+                return None;
+            }
             let literal = matches!(
                 arg.value.kind,
                 ast::ExprKind::Str(_) | ast::ExprKind::Interpolate(_)
             )
-            .then(|| written.strip_prefix('"')?.strip_suffix('"'))
+            .then(|| {
+                (written.starts_with('"') && !written.starts_with("\"\"\""))
+                    .then(|| written.strip_prefix('"')?.strip_suffix('"'))
+                    .flatten()
+            })
             .flatten();
-            match literal {
-                Some(inner) => text.push_str(inner),
-                None if written.contains('\n') => return None,
-                None => {
-                    text.push('{');
-                    text.push_str(written);
-                    text.push('}');
-                }
+            if let Some(inner) = literal {
+                text.push_str(inner);
+            } else {
+                text.push('{');
+                text.push_str(written);
+                text.push('}');
             }
         }
         text.push('"');
@@ -467,6 +472,7 @@ fn panics(span: Span, labeled: Option<Reported>, message: Checked) -> Checked {
 enum ScanMode {
     Code,
     String,
+    MultilineString,
     Char,
     FormatSpec,
 }
@@ -478,6 +484,7 @@ struct AssertTextScan {
     escaped: bool,
     open: Vec<u8>,
     interp_frames: Vec<usize>,
+    interp_multiline: Vec<bool>,
     spec_braces: usize,
 }
 
@@ -488,6 +495,7 @@ impl AssertTextScan {
             escaped: false,
             open: Vec::new(),
             interp_frames: Vec::new(),
+            interp_multiline: Vec::new(),
             spec_braces: 0,
         }
     }
@@ -502,17 +510,60 @@ impl AssertTextScan {
             .is_some_and(|&base| base + 1 == self.open.len())
     }
 
+    /// Attempts to start or skip a raw string or multiline string at `s[i..]`.
+    /// Returns the number of bytes consumed when handled.
+    fn start_special_string(&mut self, s: &str, i: usize) -> Option<usize> {
+        if !self.in_code() {
+            return None;
+        }
+        let bytes = s.as_bytes();
+        let b = bytes[i];
+        if b == b'r' {
+            let prev_is_ident =
+                i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            if !prev_is_ident && let Some((hashes, is_multiline)) = crate::lexer::raw_prefix(s, i) {
+                return Some(skip_raw_string(s, i, hashes, is_multiline) - i);
+            }
+        }
+        if b == b'"' && bytes.get(i..i + 3) == Some(b"\"\"\"") {
+            self.mode = ScanMode::MultilineString;
+            return Some(3);
+        }
+        None
+    }
+
+    /// Steps across `s[i..]` and returns the byte count consumed.
+    fn step_at(&mut self, s: &str, i: usize) -> usize {
+        if let Some(len) = self.start_special_string(s, i) {
+            return len;
+        }
+        let bytes = s.as_bytes();
+        let b = bytes[i];
+        if self.mode == ScanMode::MultilineString
+            && !self.escaped
+            && b == b'"'
+            && bytes.get(i..i + 3) == Some(b"\"\"\"")
+        {
+            self.mode = ScanMode::Code;
+            return 3;
+        }
+        self.step(b);
+        1
+    }
+
     fn step(&mut self, b: u8) {
         match self.mode {
-            ScanMode::String => {
+            ScanMode::String | ScanMode::MultilineString => {
                 if self.escaped {
                     self.escaped = false;
                 } else if b == b'\\' {
                     self.escaped = true;
-                } else if b == b'"' {
+                } else if b == b'"' && self.mode == ScanMode::String {
                     self.mode = ScanMode::Code;
                 } else if b == b'{' {
                     self.interp_frames.push(self.open.len());
+                    self.interp_multiline
+                        .push(self.mode == ScanMode::MultilineString);
                     self.open.push(b'{');
                     self.mode = ScanMode::Code;
                 }
@@ -535,7 +586,11 @@ impl AssertTextScan {
                     } else {
                         self.interp_frames.pop();
                         self.open.pop();
-                        self.mode = ScanMode::String;
+                        self.mode = if self.interp_multiline.pop().unwrap_or(false) {
+                            ScanMode::MultilineString
+                        } else {
+                            ScanMode::String
+                        };
                     }
                 }
             }
@@ -557,7 +612,11 @@ impl AssertTextScan {
                     if self.at_interp_end() {
                         self.interp_frames.pop();
                         self.open.pop();
-                        self.mode = ScanMode::String;
+                        self.mode = if self.interp_multiline.pop().unwrap_or(false) {
+                            ScanMode::MultilineString
+                        } else {
+                            ScanMode::String
+                        };
                     } else if self.open.last() == Some(&b'{') {
                         self.open.pop();
                     }
@@ -570,6 +629,25 @@ impl AssertTextScan {
             },
         }
     }
+}
+
+/// Returns the byte offset immediately after a raw string starting at `start` (or `s.len()`).
+fn skip_raw_string(s: &str, start: usize, hashes: usize, is_multiline: bool) -> usize {
+    let bytes = s.as_bytes();
+    let quote_len = if is_multiline { 3 } else { 1 };
+    let mut i = start + 1 + hashes + quote_len;
+    while i < bytes.len() {
+        if bytes[i] == b'"'
+            && bytes.get(i..i + quote_len + hashes).is_some_and(|tail| {
+                tail[..quote_len].iter().all(|&b| b == b'"')
+                    && tail[quote_len..].iter().all(|&b| b == b'#')
+            })
+        {
+            return i + quote_len + hashes;
+        }
+        i += 1;
+    }
+    bytes.len()
 }
 
 /// Strips `//` comments at exact offsets in `comments`, collapses line breaks outside string and
@@ -620,8 +698,7 @@ fn normalize_assert_text(raw: &str, base: usize, comments: &[usize]) -> Arc<str>
             seg_start = i;
             continue;
         }
-        scan.step(b);
-        i += 1;
+        i += scan.step_at(s, i);
     }
     out.push_str(&s[seg_start..]);
     let mut peeled = out.trim();
@@ -634,12 +711,16 @@ fn normalize_assert_text(raw: &str, base: usize, comments: &[usize]) -> Arc<str>
 /// Whether the opening `(` at byte 0 of `s` matches the closing `)` at the end of `s`.
 fn wrapped_in_parens(s: &str) -> bool {
     let mut scan = AssertTextScan::new();
-    for (i, &b) in s.as_bytes().iter().enumerate() {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
         let was_code = scan.in_code();
-        scan.step(b);
-        if was_code && b == b')' && scan.open.is_empty() {
-            return i + 1 == s.len();
+        let b = bytes[i];
+        let step = scan.step_at(s, i);
+        if was_code && step == 1 && b == b')' && scan.open.is_empty() {
+            return i + 1 == bytes.len();
         }
+        i += step;
     }
     false
 }
@@ -673,6 +754,30 @@ mod tests {
         assert_eq!(
             &*normalize_assert_text("a // c1\n // c2\n == 1", 0, &[2, 9]),
             "a == 1"
+        );
+        assert_eq!(
+            &*normalize_assert_text(
+                "s == r\"\"\"\n    {\n      \"a\": 1\n    }\n    \"\"\"",
+                0,
+                &[]
+            ),
+            "s == r\"\"\"\n    {\n      \"a\": 1\n    }\n    \"\"\""
+        );
+        assert_eq!(
+            &*normalize_assert_text("s == \"\"\"\n    say \"b\n    c\n    \"\"\"", 0, &[]),
+            "s == \"\"\"\n    say \"b\n    c\n    \"\"\""
+        );
+        assert_eq!(
+            &*normalize_assert_text("(s == r\"C:\\\")", 0, &[]),
+            "s == r\"C:\\\""
+        );
+        assert_eq!(
+            &*normalize_assert_text("s == r\"C:\\\"\n    && t", 0, &[]),
+            "s == r\"C:\\\" && t"
+        );
+        assert_eq!(
+            &*normalize_assert_text("s == r#\"\"\"# && t == 1\n    && u == 2", 0, &[]),
+            "s == r#\"\"\"# && t == 1 && u == 2"
         );
     }
 
