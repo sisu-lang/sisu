@@ -2344,6 +2344,8 @@ impl MoveWalker<'_, '_> {
             | ExprKind::Len(base)
             | ExprKind::Chars(base)
             | ExprKind::Bytes(base)
+            | ExprKind::ToBytes { value: base, .. }
+            | ExprKind::FromBytes { bytes: base, .. }
             | ExprKind::Words(base)
             | ExprKind::FromChars(base)
             | ExprKind::Unary { operand: base, .. } => {
@@ -3169,6 +3171,8 @@ impl MoveWalker<'_, '_> {
             | ExprKind::Len(base)
             | ExprKind::Chars(base)
             | ExprKind::Bytes(base)
+            | ExprKind::ToBytes { value: base, .. }
+            | ExprKind::FromBytes { bytes: base, .. }
             | ExprKind::Words(base)
             | ExprKind::FromChars(base)
             | ExprKind::Unary { operand: base, .. } => {
@@ -4815,6 +4819,8 @@ impl UseIndexBuilder<'_> {
                 | ExprKind::Len(operand)
                 | ExprKind::Chars(operand)
                 | ExprKind::Bytes(operand)
+                | ExprKind::ToBytes { value: operand, .. }
+                | ExprKind::FromBytes { bytes: operand, .. }
                 | ExprKind::Words(operand)
                 | ExprKind::FromChars(operand) => {
                     self.visit_expr(operand);

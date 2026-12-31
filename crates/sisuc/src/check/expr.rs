@@ -1827,6 +1827,8 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         | tir::ExprKind::Len(_)
         | tir::ExprKind::Chars(_)
         | tir::ExprKind::Bytes(_)
+        | tir::ExprKind::ToBytes { .. }
+        | tir::ExprKind::FromBytes { .. }
         | tir::ExprKind::Words(_)
         | tir::ExprKind::FromChars(_)
         | tir::ExprKind::Math { .. }
@@ -1995,6 +1997,8 @@ impl Checker<'_> {
                 | tir::ExprKind::Len(_)
                 | tir::ExprKind::Chars(_)
                 | tir::ExprKind::Bytes(_)
+                | tir::ExprKind::ToBytes { .. }
+                | tir::ExprKind::FromBytes { .. }
                 | tir::ExprKind::Words(_)
                 | tir::ExprKind::FromChars(_)
                 | tir::ExprKind::Math { .. }

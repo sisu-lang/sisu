@@ -1,0 +1,13 @@
+error[E0063]: `u32` has no method `from_le_byte`
+ --> E0063-static-method-typo.sisu:5:17
+  |
+5 |     let _ = u32.from_le_byte([1, 2, 3, 4])
+  |                 ^^^^^^^^^^^^
+  |
+help: a method with a similar name exists: `from_le_bytes`
+  |
+5 |     let _ = u32.from_le_bytes([1, 2, 3, 4])
+  |                             +
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0063

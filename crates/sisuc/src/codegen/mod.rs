@@ -1247,6 +1247,15 @@ impl<'ctx> Codegen<'ctx, '_> {
             }
             Rvalue::Chars(op) => self.chars(self.operand(op).0),
             Rvalue::Bytes(op) => self.bytes(self.operand(op).0),
+            Rvalue::ToBytes { value, endian } => {
+                let (val, val_ty) = self.operand(value);
+                self.to_bytes(val, val_ty, *endian)
+            }
+            Rvalue::FromBytes {
+                bytes,
+                target,
+                endian,
+            } => self.decode_bytes(self.operand(bytes).0, *target, *endian),
             Rvalue::Words(op) => self.words(self.operand(op).0),
             Rvalue::FromChars(op) => self.string_from_chars(self.operand(op).0),
             Rvalue::Len(op) => self.value_len(self.operand(op).0).into(),

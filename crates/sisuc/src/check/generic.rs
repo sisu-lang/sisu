@@ -5188,6 +5188,10 @@ impl Checker<'_> {
     }
 
     /// Whether any value position of `e` is an openable call or an optional `Wrap`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive match over every tir::ExprKind variant"
+    )]
     fn holds_open_or_wrap(&self, e: &mut tir::Expr) -> bool {
         if self.table.open_at_span(e.span).is_some() {
             return true;
@@ -5272,6 +5276,8 @@ impl Checker<'_> {
             | tir::ExprKind::Len(_)
             | tir::ExprKind::Chars(_)
             | tir::ExprKind::Bytes(_)
+            | tir::ExprKind::ToBytes { .. }
+            | tir::ExprKind::FromBytes { .. }
             | tir::ExprKind::Words(_)
             | tir::ExprKind::FromChars(_)
             | tir::ExprKind::Math { .. }
@@ -6402,6 +6408,8 @@ impl Checker<'_> {
             | tir::ExprKind::Len(_)
             | tir::ExprKind::Chars(_)
             | tir::ExprKind::Bytes(_)
+            | tir::ExprKind::ToBytes { .. }
+            | tir::ExprKind::FromBytes { .. }
             | tir::ExprKind::Words(_)
             | tir::ExprKind::FromChars(_)
             | tir::ExprKind::Math { .. }

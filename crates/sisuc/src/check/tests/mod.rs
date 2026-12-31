@@ -44,6 +44,7 @@ mod mut_self;
 mod names;
 mod no_copy;
 mod no_value;
+mod numeric_ops;
 mod optionals;
 mod origins;
 mod parity;

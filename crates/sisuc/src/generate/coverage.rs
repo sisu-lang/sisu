@@ -226,6 +226,12 @@ const RECEIVERS: &[(&str, &[&str])] = &[
     ("tir::ExprKind::Len", &["String", "Array"]),
     ("tir::ExprKind::Chars", &["String"]),
     ("tir::ExprKind::Bytes", &["String"]),
+    (
+        "tir::ExprKind::ToBytes",
+        &[
+            "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "F32", "F64",
+        ],
+    ),
     ("tir::ExprKind::Words", &["String"]),
     ("tir::ExprKind::FromChars", &["Array"]),
     // A range index, and a string's `get`, which is a `Slice` that cannot fail.
@@ -974,6 +980,12 @@ fn universe() -> FxHashSet<String> {
             }
             other => panic!("unexpected receiver class in STATIC_METHODS: {other:?}"),
         }
+    }
+    for num in NumberType::ACTIVE {
+        universe.insert(format!(
+            "tir::ExprKind::FromBytes on {}",
+            kind_name(num.ty())
+        ));
     }
     for num in NumberType::ACTIVE {
         if let NumberType::Int(int) = num
@@ -4441,6 +4453,32 @@ impl Walk {
             tir::ExprKind::Len(base) => self.receiver_call("tir::ExprKind::Len", base),
             tir::ExprKind::Chars(base) => self.receiver_call("tir::ExprKind::Chars", base),
             tir::ExprKind::Bytes(base) => self.receiver_call("tir::ExprKind::Bytes", base),
+            tir::ExprKind::ToBytes { value, endian } => {
+                self.mark("tir::ExprKind::ToBytes");
+                self.mark(&format!("tir::Endian::{endian:?}"));
+                self.receiver("tir::ExprKind::ToBytes", value);
+                if value.ty.is_float()
+                    && (inexact(value)
+                        || matches!(value.kind, tir::ExprKind::Float(x) if x.is_nan()))
+                {
+                    self.leaks
+                        .push(format!("ToBytes at byte {}", e.span.start()));
+                }
+                self.tir_expr(value, Parent::Other);
+            }
+            tir::ExprKind::FromBytes {
+                bytes,
+                target,
+                endian,
+            } => {
+                self.mark("tir::ExprKind::FromBytes");
+                self.mark(&format!("tir::Endian::{endian:?}"));
+                self.mark(&format!(
+                    "tir::ExprKind::FromBytes on {}",
+                    kind_name(target.ty())
+                ));
+                self.tir_expr(bytes, Parent::Other);
+            }
             tir::ExprKind::Words(base) => self.receiver_call("tir::ExprKind::Words", base),
             tir::ExprKind::FromChars(base) => {
                 self.receiver_call("tir::ExprKind::FromChars", base);
@@ -11198,6 +11236,8 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Len(x)
             | tir::ExprKind::Chars(x)
             | tir::ExprKind::Bytes(x)
+            | tir::ExprKind::ToBytes { value: x, .. }
+            | tir::ExprKind::FromBytes { bytes: x, .. }
             | tir::ExprKind::Words(x)
             | tir::ExprKind::FromChars(x)
             | tir::ExprKind::Unary { operand: x, .. }
@@ -11403,6 +11443,8 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Len(x)
             | tir::ExprKind::Chars(x)
             | tir::ExprKind::Bytes(x)
+            | tir::ExprKind::ToBytes { value: x, .. }
+            | tir::ExprKind::FromBytes { bytes: x, .. }
             | tir::ExprKind::Words(x)
             | tir::ExprKind::FromChars(x) => self.pure(x, reads),
             tir::ExprKind::Concat { lhs: a, rhs: b }

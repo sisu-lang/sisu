@@ -507,6 +507,26 @@ const CONSTANTS_F32: &[(&str, f32)] = &[
 ];
 
 const SHIFT_RIGHT_ZERO: &str = "shift_right_zero";
+const FROM_BYTES_NAMES: &[&str] = &["from_le_bytes", "from_be_bytes", "from_ne_bytes"];
+const TO_BYTES_NAMES: &[&str] = &["to_le_bytes", "to_be_bytes", "to_ne_bytes"];
+
+fn to_bytes_endian(name: &str) -> Option<tir::Endian> {
+    match name {
+        "to_le_bytes" => Some(tir::Endian::Little),
+        "to_be_bytes" => Some(tir::Endian::Big),
+        "to_ne_bytes" => Some(tir::Endian::Native),
+        _ => None,
+    }
+}
+
+fn from_bytes_endian(name: &str) -> Option<tir::Endian> {
+    match name {
+        "from_le_bytes" => Some(tir::Endian::Little),
+        "from_be_bytes" => Some(tir::Endian::Big),
+        "from_ne_bytes" => Some(tir::Endian::Native),
+        _ => None,
+    }
+}
 
 fn is_shift_right_zero(ty: Type, name: &str) -> bool {
     name == SHIFT_RIGHT_ZERO && ty.int_type().is_some_and(IntType::is_signed)
@@ -551,18 +571,25 @@ fn static_method(ty: Type, name: &str) -> Option<(MathOp, usize, ParamType, Resu
 
 /// Names of static methods supported by `ty`.
 fn static_method_names(ty: Type) -> Vec<&'static str> {
-    STATIC_METHODS
+    let mut names: Vec<&'static str> = STATIC_METHODS
         .iter()
         .filter(|(_, class, ..)| class.matches(ty))
         .map(|(op, ..)| op.name())
-        .collect()
+        .collect();
+    if ty.is_number() {
+        names.extend_from_slice(FROM_BYTES_NAMES);
+    }
+    names
 }
 
 /// The parameter count and parameter type of any compiler-provided method on `ty`, including
-/// `shift_right_zero` on signed integers.
+/// `shift_right_zero` on signed integers and `to_{le,be,ne}_bytes` on numbers.
 pub(super) fn has_method(ty: Type, name: &str) -> Option<(usize, ParamType)> {
     if is_shift_right_zero(ty, name) {
         return Some((1, ParamType::I64));
+    }
+    if ty.is_number() && to_bytes_endian(name).is_some() {
+        return Some((0, ParamType::Receiver));
     }
     METHODS
         .iter()
@@ -704,15 +731,35 @@ impl Checker<'_> {
         }
         let ty = self.built_in_of(name)?;
         if let Some((args, _)) = call {
-            if let Some((op, params, param_ty, result_ty)) = static_method(ty, member.name.as_str())
-            {
+            let static_call = static_method(ty, member.name.as_str())
+                .map(|(op, params, param_ty, result_ty)| {
+                    (
+                        params,
+                        param_ty.resolve(ty),
+                        result_ty.resolve(ty),
+                        Some(op),
+                        None,
+                    )
+                })
+                .or_else(|| {
+                    let target = ty.number_type()?;
+                    let endian = from_bytes_endian(member.name.as_str())?;
+                    Some((
+                        1,
+                        Type::array(Type::U8),
+                        Type::optional(ty),
+                        None,
+                        Some((target, endian)),
+                    ))
+                });
+            if let Some((params, want, result, math_op, from_bytes)) = static_call {
                 if let Some(id) = alias {
                     self.deprecated_use(ident.span, super::attribute::DeprecatedDecl::Alias(id));
                 }
-                let result = result_ty.resolve(ty);
+                let callee = self.method_name(ty, member.name.as_str());
                 if args.len() != params {
                     let d = DiagnosticKind::ArgumentCount {
-                        name: self.method_name(ty, member.name.as_str()),
+                        name: callee,
                         want: params,
                         want_max: None,
                         found: args.len(),
@@ -721,9 +768,7 @@ impl Checker<'_> {
                     return Some(self.rejected(d.into(), args, Some(result)));
                 }
                 let labeled = self.labels(args);
-                let callee = self.method_name(ty, member.name.as_str());
                 self.refuse_mut(args, super::mut_args::Callee::Unnamed(&callee));
-                let want = param_ty.resolve(ty);
                 let checked: Vec<_> = args
                     .iter()
                     .map(|arg| {
@@ -732,8 +777,19 @@ impl Checker<'_> {
                     })
                     .collect();
                 let operands: Result<Vec<_>, Poisoned> = checked.into_iter().collect();
-                let kind = unlabeled(operands, labeled)
-                    .map(|operands| tir::ExprKind::Math { op, operands });
+                let kind = unlabeled(operands, labeled).map(|mut operands| {
+                    if let Some(op) = math_op {
+                        tir::ExprKind::Math { op, operands }
+                    } else {
+                        let (target, endian) = from_bytes
+                            .expect("static numeric call without MathOp should be FromBytes");
+                        tir::ExprKind::FromBytes {
+                            bytes: Box::new(operands.remove(0)),
+                            target,
+                            endian,
+                        }
+                    }
+                });
                 let checked = super::expr::typed(span, result, false, kind);
                 if checked.is_ok()
                     && angles.is_none()
@@ -771,7 +827,9 @@ impl Checker<'_> {
         if let Some(id) = alias {
             self.deprecated_use(ident.span, super::attribute::DeprecatedDecl::Alias(id));
         }
-        if static_method(ty, member.name.as_str()).is_some() {
+        if static_method(ty, member.name.as_str()).is_some()
+            || (ty.is_number() && from_bytes_endian(member.name.as_str()).is_some())
+        {
             let d = no_member_static(
                 Definition::Constant,
                 ty.to_string(),
@@ -1020,11 +1078,31 @@ impl Checker<'_> {
                 });
             return typed(span, ty, mismatched, kind);
         }
+        if let Some(endian) = to_bytes_endian(method.name.as_str()) {
+            if !args.is_empty() {
+                let d = DiagnosticKind::ArgumentCount {
+                    name: self.method_name(ty, method.name.as_str()),
+                    want: 0,
+                    want_max: None,
+                    found: args.len(),
+                    at: span,
+                };
+                return self.rejected(d.into(), args, Some(Type::array(Type::U8)));
+            }
+            let labeled = self.labels(args);
+            let kind = unlabeled(receiver, labeled).map(|value| tir::ExprKind::ToBytes {
+                value: Box::new(value),
+                endian,
+            });
+            return typed(span, Type::array(Type::U8), false, kind);
+        }
         let Some(&(op, _, params, param_ty, result_ty)) = METHODS
             .iter()
             .find(|(op, class, ..)| class.matches(ty) && op.name() == method.name.as_str())
         else {
-            if static_method(ty, method.name.as_str()).is_some() {
+            if static_method(ty, method.name.as_str()).is_some()
+                || from_bytes_endian(method.name.as_str()).is_some()
+            {
                 let call_hint = self.static_call_hint(ty, method.name.as_str(), args);
                 let d = no_member_static(Definition::Method, self.type_name(ty), method, call_hint);
                 return self.rejected_lookup(d, method, args);
@@ -1038,6 +1116,7 @@ impl Checker<'_> {
                 .filter(|(_, class, ..)| class.matches(ty))
                 .map(|(op, ..)| op.name())
                 .collect();
+            names.extend_from_slice(TO_BYTES_NAMES);
             if ty.int_type().is_some_and(IntType::is_signed) {
                 names.push(SHIFT_RIGHT_ZERO);
             }

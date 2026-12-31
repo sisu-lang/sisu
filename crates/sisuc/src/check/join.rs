@@ -3831,6 +3831,8 @@ impl Checker<'_> {
             | ExprKind::Len(_)
             | ExprKind::Chars(_)
             | ExprKind::Bytes(_)
+            | ExprKind::ToBytes { .. }
+            | ExprKind::FromBytes { .. }
             | ExprKind::Words(_)
             | ExprKind::FromChars(_)
             | ExprKind::Math { .. }
@@ -4267,6 +4269,8 @@ pub(super) fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Ex
         | ExprKind::Len(_)
         | ExprKind::Chars(_)
         | ExprKind::Bytes(_)
+        | ExprKind::ToBytes { .. }
+        | ExprKind::FromBytes { .. }
         | ExprKind::Words(_)
         | ExprKind::FromChars(_)
         | ExprKind::Math { .. }

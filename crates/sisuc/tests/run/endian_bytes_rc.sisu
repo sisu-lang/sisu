@@ -1,0 +1,32 @@
+// GIVEN a runtime-seeded `[u8]` built from `read_line() ?? "ok"`
+// WHEN `to_le_bytes()` results are aliased and mutated with `push`, and owned and sliced arrays are decoded
+// THEN copy-on-write keeps aliases independent and exits 0 with balanced reference counts
+fn main() {
+    let seed = read_line() ?? "ok"
+    let base: u32 = (u32(seed.len()) ?? 0) + 0x0102_0304
+    let mut owned = base.to_le_bytes()
+    let alias = owned
+    owned.push(99)
+    print(alias.len())
+    print(owned.len())
+    print(owned[4])
+    print(u32.from_le_bytes(alias).to_string())
+    print(u32.from_be_bytes(alias).to_string())
+    print(u32.from_le_bytes(owned).to_string())
+    print(u32.from_be_bytes(owned[1..5]).to_string())
+    let mut buf = seed.bytes()
+    buf.push(1)
+    buf.push(2)
+    buf.push(3)
+    buf.push(4)
+    let buf_alias = buf
+    buf.push(5)
+    print(u32.from_le_bytes(buf_alias[2..6]).to_string())
+    print(u32.from_be_bytes(buf[2..6]).to_string())
+    let mut raw: [u8] = seed.bytes()
+    while raw.len() < 10 {
+        raw.push(u8(raw.len()) ?? 0)
+    }
+    print(u64.from_le_bytes(raw[1..9]).to_string())
+    print(f64.from_be_bytes(raw[1..9]) == None)
+}

@@ -147,6 +147,8 @@ impl Placer<'_> {
             | Rvalue::SetOut { value: op, .. }
             | Rvalue::Chars(op)
             | Rvalue::Bytes(op)
+            | Rvalue::ToBytes { value: op, .. }
+            | Rvalue::FromBytes { bytes: op, .. }
             | Rvalue::Words(op)
             | Rvalue::FromChars(op)
             | Rvalue::Len(op)

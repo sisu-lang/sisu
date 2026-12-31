@@ -1,0 +1,6 @@
+// GIVEN a static numeric method name without parentheses
+// WHEN `u32.from_le_bytes` is read as a value
+// THEN it reports E0063 with no unsafe fix and tells the caller to use `u32.from_le_bytes(...)`
+fn main() {
+    let _ = u32.from_le_bytes
+}

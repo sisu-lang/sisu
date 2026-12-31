@@ -310,6 +310,8 @@ impl Walk {
             | Rvalue::SetOut { value: operand, .. }
             | Rvalue::Chars(operand)
             | Rvalue::Bytes(operand)
+            | Rvalue::ToBytes { value: operand, .. }
+            | Rvalue::FromBytes { bytes: operand, .. }
             | Rvalue::Words(operand)
             | Rvalue::FromChars(operand)
             | Rvalue::Len(operand)

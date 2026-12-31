@@ -161,6 +161,8 @@ pub(super) fn borrowed_place(value: &Rvalue) -> Option<&Place> {
         | Rvalue::SetOut { .. }
         | Rvalue::Chars(_)
         | Rvalue::Bytes(_)
+        | Rvalue::ToBytes { .. }
+        | Rvalue::FromBytes { .. }
         | Rvalue::Words(_)
         | Rvalue::FromChars(_)
         | Rvalue::Len(_)
@@ -198,6 +200,8 @@ fn rvalue<'a>(
         }
         Rvalue::Chars(op)
         | Rvalue::Bytes(op)
+        | Rvalue::ToBytes { value: op, .. }
+        | Rvalue::FromBytes { bytes: op, .. }
         | Rvalue::Words(op)
         | Rvalue::FromChars(op)
         | Rvalue::Len(op)

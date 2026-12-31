@@ -1,0 +1,7 @@
+// GIVEN a `u32` local
+// WHEN `u32.to_le_bytes(a)` is called on the type name
+// THEN it reports E0106 with help showing `a.to_le_bytes()`
+fn main() {
+    let a: u32 = 1
+    let _ = u32.to_le_bytes(a)
+}

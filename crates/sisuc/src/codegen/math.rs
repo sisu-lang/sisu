@@ -1,13 +1,15 @@
 //! Float methods: an LLVM intrinsic each, except `hypot`, which is the one `libm` call.
 
 use inkwell::intrinsics::Intrinsic;
-use inkwell::types::FloatType as LlvmFloatType;
-use inkwell::values::{BasicValueEnum, FloatValue, FunctionValue, IntValue};
+use inkwell::module::Linkage;
+use inkwell::targets::ByteOrdering;
+use inkwell::types::{BasicType, FloatType as LlvmFloatType};
+use inkwell::values::{BasicValue, BasicValueEnum, FloatValue, FunctionValue, IntValue};
 use inkwell::{FloatPredicate, IntPredicate};
 
 use super::{Codegen, POSITIONED};
-use crate::number::IntType;
-use crate::tir::{MathOp, Type};
+use crate::number::{FloatType, IntType, NumberType};
+use crate::tir::{Endian, MathOp, Type};
 
 impl<'ctx> Codegen<'ctx, '_> {
     /// `operands[0].op(operands[1..])`, the operands evaluated left to right. `min`, `max` and
@@ -491,6 +493,188 @@ impl<'ctx> Codegen<'ctx, '_> {
             let fn_type = f32_type.fn_type(&[f32_type.into(), f32_type.into()], false);
             self.module.add_function("hypotf", fn_type, None)
         })
+    }
+
+    /// Resolves `Endian::Native` against the target's byte ordering.
+    fn resolve_endian(&self, endian: Endian) -> Endian {
+        match endian {
+            Endian::Little => Endian::Little,
+            Endian::Big => Endian::Big,
+            Endian::Native => match self.target_data.get_byte_ordering() {
+                ByteOrdering::LittleEndian => Endian::Little,
+                ByteOrdering::BigEndian => Endian::Big,
+            },
+        }
+    }
+
+    /// Returns whether converting `width`-byte values with `endian` needs `llvm.bswap`.
+    fn needs_swap(&self, endian: Endian, width: u64) -> bool {
+        if width <= 1 {
+            return false;
+        }
+        let target = self.target_data.get_byte_ordering();
+        match endian {
+            Endian::Little => target != ByteOrdering::LittleEndian,
+            Endian::Big => target != ByteOrdering::BigEndian,
+            Endian::Native => unreachable!("resolved endian should never be Native"),
+        }
+    }
+
+    /// Calls `llvm.bswap` on `val` when `needs_swap` is true.
+    fn maybe_bswap(&self, val: IntValue<'ctx>, endian: Endian, width: u64) -> IntValue<'ctx> {
+        if !self.needs_swap(endian, width) {
+            return val;
+        }
+        let int_ty = val.get_type();
+        let func = Intrinsic::find("llvm.bswap")
+            .expect("LLVM should provide llvm.bswap")
+            .get_declaration(&self.module, &[int_ty.into()])
+            .expect("llvm.bswap should overload on int type");
+        self.builder
+            .build_call(func, &[val.into()], "bswap")
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("llvm.bswap should return an int")
+            .into_int_value()
+    }
+
+    /// Lowers `value.to_{le,be,ne}_bytes()` inline so `-O2` can elide short-lived `[u8]`.
+    pub(super) fn to_bytes(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+        endian: Endian,
+    ) -> BasicValueEnum<'ctx> {
+        let num = ty
+            .number_type()
+            .expect("to_bytes should take a numeric type");
+        let resolved = self.resolve_endian(endian);
+        let (width, int_val) = match num {
+            NumberType::Int(int) => (int.bytes(), value.into_int_value()),
+            NumberType::Float(float) => {
+                let int_ty = match float {
+                    FloatType::F32 => self.context.i32_type(),
+                    FloatType::F64 => self.context.i64_type(),
+                };
+                let bits = self
+                    .builder
+                    .build_bit_cast(value, int_ty, "fbits")
+                    .expect(POSITIONED)
+                    .into_int_value();
+                (float.bytes(), bits)
+            }
+        };
+        let ordered = self.maybe_bswap(int_val, resolved, width);
+        let len = self.context.i64_type().const_int(width, false);
+        let array = self.alloc_array(Type::U8, len, None);
+        let first = self.array_data(Type::U8, array);
+        let store = self.builder.build_store(first, ordered).expect(POSITIONED);
+        store
+            .set_alignment(1)
+            .expect("byte-conversion store should accept alignment 1");
+        self.make_value(array, first, len)
+    }
+
+    /// Lowers `T.from_{le,be,ne}_bytes(bytes)` through an internal `noinline` helper.
+    pub(super) fn decode_bytes(
+        &self,
+        bytes: BasicValueEnum<'ctx>,
+        target: NumberType,
+        endian: Endian,
+    ) -> BasicValueEnum<'ctx> {
+        let resolved = self.resolve_endian(endian);
+        let helper = self.decode_bytes_helper(target, resolved);
+        let args = self.split(Type::array(Type::U8), bytes);
+        self.builder
+            .build_call(helper, &args, "from_bytes")
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("from_bytes helper should return an optional number")
+    }
+
+    /// Looks up or emits `@sisu.from_bytes.{le,be}.{name}` as an internal `noinline` helper.
+    fn decode_bytes_helper(&self, target: NumberType, endian: Endian) -> FunctionValue<'ctx> {
+        let symbol = format!("sisu.from_bytes.{}.{}", endian.suffix(), target.name());
+        if let Some(existing) = self.module.get_function(&symbol) {
+            return existing;
+        }
+        let bytes_ty = Type::array(Type::U8);
+        let opt_ty = Type::optional(target.ty());
+        let params = self.param_types(bytes_ty);
+        let ret_ty = self
+            .llvm_type(opt_ty)
+            .expect("optional number should have an LLVM type");
+        let func = self.module.add_function(
+            &symbol,
+            ret_ty.fn_type(&params, false),
+            Some(Linkage::Internal),
+        );
+        self.mark_noinline(func);
+
+        let saved = self.builder.get_insert_block();
+        let entry = self.context.append_basic_block(func, "entry");
+        let none_bb = self.context.append_basic_block(func, "none");
+        let ok_bb = self.context.append_basic_block(func, "ok");
+
+        let (width, int_ty, float_ty) = match target {
+            NumberType::Int(int) => (int.bytes(), self.int_llvm_type(int), None),
+            NumberType::Float(float) => match float {
+                FloatType::F32 => (4, self.context.i32_type(), Some(self.context.f32_type())),
+                FloatType::F64 => (8, self.context.i64_type(), Some(self.context.f64_type())),
+            },
+        };
+
+        self.builder.position_at_end(entry);
+        let bytes = self.joined_params(func, 0, &[bytes_ty])[0];
+        let len = self.value_len(bytes);
+        let want_len = self.context.i64_type().const_int(width, false);
+        let matches = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, len, want_len, "len_ok")
+            .expect(POSITIONED);
+        self.builder
+            .build_conditional_branch(matches, ok_bb, none_bb)
+            .expect(POSITIONED);
+
+        self.builder.position_at_end(none_bb);
+        let zero: BasicValueEnum<'ctx> = match float_ty {
+            Some(ft) => ft.const_zero().into(),
+            None => int_ty.const_zero().into(),
+        };
+        let none_val = self.optional(opt_ty, self.context.bool_type().const_zero(), zero);
+        self.builder
+            .build_return(Some(&none_val))
+            .expect(POSITIONED);
+
+        self.builder.position_at_end(ok_bb);
+        let ptr = self.value_data(bytes);
+        let load = self
+            .builder
+            .build_load(int_ty, ptr, "raw")
+            .expect(POSITIONED);
+        load.as_instruction_value()
+            .expect("build_load should produce a load instruction")
+            .set_alignment(1)
+            .expect("byte-conversion load should accept alignment 1");
+        let ordered = self.maybe_bswap(load.into_int_value(), endian, width);
+        let payload: BasicValueEnum<'ctx> = match float_ty {
+            Some(ft) => self
+                .builder
+                .build_bit_cast(ordered, ft, "fbits")
+                .expect(POSITIONED),
+            None => ordered.into(),
+        };
+        let some_val = self.optional(opt_ty, self.context.bool_type().const_all_ones(), payload);
+        self.builder
+            .build_return(Some(&some_val))
+            .expect(POSITIONED);
+
+        if let Some(bb) = saved {
+            self.builder.position_at_end(bb);
+        }
+        func
     }
 
     /// `double hypot(double, double)` from `libm`, declared on first use.

@@ -2227,6 +2227,8 @@ impl Mono {
             | K::Len(operand)
             | K::Chars(operand)
             | K::Bytes(operand)
+            | K::ToBytes { value: operand, .. }
+            | K::FromBytes { bytes: operand, .. }
             | K::Words(operand)
             | K::FromChars(operand)
             | K::Unary { operand, .. }

@@ -2407,7 +2407,7 @@ impl<'a> Lowering<'a> {
         e: &Expr,
         base: &Expr,
         dest: Option<LocalId>,
-        rvalue: fn(Operand) -> Rvalue,
+        rvalue: impl FnOnce(Operand) -> Rvalue,
     ) -> Lowered {
         let (place, temp) = self.base(base, true)?;
         let dest = self.assign(e.ty, dest, rvalue(Operand::Read(place)));
@@ -2741,6 +2741,22 @@ impl<'a> Lowering<'a> {
             }
             ExprKind::Chars(base) => return self.borrowing(e, base, dest, Rvalue::Chars),
             ExprKind::Bytes(base) => return self.borrowing(e, base, dest, Rvalue::Bytes),
+            ExprKind::ToBytes { value, endian } => Rvalue::ToBytes {
+                value: self.operand(value)?,
+                endian: *endian,
+            },
+            ExprKind::FromBytes {
+                bytes,
+                target,
+                endian,
+            } => {
+                let (target, endian) = (*target, *endian);
+                return self.borrowing(e, bytes, dest, |op| Rvalue::FromBytes {
+                    bytes: op,
+                    target,
+                    endian,
+                });
+            }
             ExprKind::Words(base) => return self.borrowing(e, base, dest, Rvalue::Words),
             ExprKind::FromChars(base) => return self.borrowing(e, base, dest, Rvalue::FromChars),
             ExprKind::Math { op, operands } => Rvalue::Math {
@@ -4537,6 +4553,8 @@ fn reset_expr_let_scopes(locals: &mut [Local], expr: &Expr, scope: BlockId) {
         | ExprKind::Len(_)
         | ExprKind::Chars(_)
         | ExprKind::Bytes(_)
+        | ExprKind::ToBytes { .. }
+        | ExprKind::FromBytes { .. }
         | ExprKind::Words(_)
         | ExprKind::FromChars(_)
         | ExprKind::Math { .. }
@@ -4596,6 +4614,8 @@ fn leaves_locals(expr: &Expr) -> bool {
         | ExprKind::Slice { .. }
         | ExprKind::Chars(_)
         | ExprKind::Bytes(_)
+        | ExprKind::ToBytes { .. }
+        | ExprKind::FromBytes { .. }
         | ExprKind::Words(_)
         | ExprKind::FromChars(_)
         | ExprKind::Math { .. }
@@ -4814,6 +4834,8 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
         | ExprKind::Len(operand)
         | ExprKind::Chars(operand)
         | ExprKind::Bytes(operand)
+        | ExprKind::ToBytes { value: operand, .. }
+        | ExprKind::FromBytes { bytes: operand, .. }
         | ExprKind::Words(operand)
         | ExprKind::FromChars(operand)
         | ExprKind::Wrap(operand)

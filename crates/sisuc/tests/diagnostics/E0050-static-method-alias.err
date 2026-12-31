@@ -1,0 +1,10 @@
+error[E0050]: cannot infer `A` for `Tag.from_le_bytes`
+ --> E0050-static-method-alias.sisu:7:13
+  |
+7 |     let _ = Tag.from_le_bytes([])
+  |             ^^^^^^^^^^^^^^^^^
+  |
+  = help: write the type: `Tag<...>.from_le_bytes(...)`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0050

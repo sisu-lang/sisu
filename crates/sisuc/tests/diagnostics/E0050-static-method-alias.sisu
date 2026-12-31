@@ -1,0 +1,8 @@
+// GIVEN a generic alias `type Tag<A> = u32`
+// WHEN a static byte-conversion method is called without type arguments
+// THEN it reports E0050 with help showing `Tag<...>.from_le_bytes(...)`
+type Tag<A> = u32
+
+fn main() {
+    let _ = Tag.from_le_bytes([])
+}

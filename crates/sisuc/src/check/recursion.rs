@@ -112,6 +112,8 @@ impl Walk {
             | ExprKind::Len(operand)
             | ExprKind::Chars(operand)
             | ExprKind::Bytes(operand)
+            | ExprKind::ToBytes { value: operand, .. }
+            | ExprKind::FromBytes { bytes: operand, .. }
             | ExprKind::Words(operand)
             | ExprKind::FromChars(operand)
             | ExprKind::Unary { operand, .. }
