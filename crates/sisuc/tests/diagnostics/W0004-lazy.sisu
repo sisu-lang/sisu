@@ -1,0 +1,7 @@
+// GIVEN an array and a call to `filter` whose result nothing uses
+// WHEN checking the program
+// THEN W0004 reports the lazy note and help with no `let _ =` fix
+fn main() {
+    let xs = [1, 2, 3]
+    xs.filter(x => x > 0)
+}

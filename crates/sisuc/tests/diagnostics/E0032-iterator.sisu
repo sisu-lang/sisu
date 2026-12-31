@@ -1,0 +1,9 @@
+// GIVEN two distinct prelude iterators both shown as `<iterator of i64>`
+// WHEN assigning one to a variable holding the other
+// THEN E0032 explains that each iterator method returns its own type
+fn main() {
+    let xs = [1, 2, 3]
+    let mut it = xs.filter(x => x > 0)
+    it = xs.map(x => x)
+    print(it.count())
+}

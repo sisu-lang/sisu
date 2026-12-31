@@ -1288,3 +1288,173 @@ fn bounded_iterable_and_iterator_should_report_e0069_and_e0187() {
         assert_eq!(errors, vec![want], "row: {name}; diags: {ds:?}");
     }
 }
+
+#[test]
+fn unused_lazy_iterator_and_unit_map_should_emit_lazy_w0004() {
+    let cases = [
+        (
+            "filter",
+            "fn main() {\n    let xs: [i64] = [1, 2]\n    xs.filter(x => x > 0)\n}\n",
+            vec![1],
+        ),
+        (
+            "map returning unit",
+            "fn main() {\n    let xs: [i64] = [1, 2]\n    xs.map(x => print(x))\n}\n",
+            vec![2],
+        ),
+        (
+            "array iter",
+            "fn main() {\n    let xs = [1]\n    xs.iter()\n}\n",
+            vec![1],
+        ),
+        (
+            "deferred open-type map",
+            "fn main() {\n    let xs = [1]\n    xs.map(x => x)\n}\n",
+            vec![1],
+        ),
+        (
+            "deferred open-type unit map",
+            "fn main() {\n    let xs = [1]\n    xs.map(x => print(x))\n}\n",
+            vec![2],
+        ),
+        (
+            "take",
+            "fn main() {\n    let xs: [i64] = [1, 2]\n    xs.take(1)\n}\n",
+            vec![1],
+        ),
+        (
+            "take_while",
+            "fn main() {\n    let xs: [i64] = [1, 2]\n    xs.take_while(x => x > 0)\n}\n",
+            vec![1],
+        ),
+        (
+            "filter_some",
+            "fn main() {\n    let xs: [i64?] = [Some(1), None]\n    xs.filter_some()\n}\n",
+            vec![1],
+        ),
+        (
+            "filter_some on unit optional",
+            "fn main() {\n    let xs: [unit?] = [Some(()), None]\n    xs.filter_some()\n}\n",
+            vec![2],
+        ),
+        (
+            "array iter on unit array",
+            "fn main() {\n    let xs: [unit] = [()]\n    xs.iter()\n}\n",
+            vec![2],
+        ),
+        (
+            "mixed branch if with one lazy branch",
+            "fn main() {\n    let c = true\n    let xs: [i64] = [1, 2]\n    let it = xs.filter(x => x > 0)\n    if c {\n        xs.filter(x => x < 0)\n    } else {\n        it\n    }\n}\n",
+            vec![1, 0],
+        ),
+    ];
+    for (name, src, want_notes) in cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let got_notes: Vec<_> = ds
+            .iter()
+            .filter(|d| d.code() == Code::UnusedValue)
+            .map(|d| d.notes().len())
+            .collect();
+        assert_eq!(ds.len(), want_notes.len(), "row: {name}; diags: {ds:?}");
+        assert_eq!(got_notes, want_notes, "row: {name}; diags: {ds:?}");
+        assert!(
+            ds.iter().all(|d| d.help().is_some()),
+            "row: {name}; expected help: {ds:?}"
+        );
+        assert!(
+            ds.iter().all(|d| d.fixes().is_empty()),
+            "row: {name}; lazy statement should omit fixes: {ds:?}"
+        );
+        assert!(
+            ds.iter().all(|d| !d.span().in_prelude()),
+            "row: {name}; diagnostic should not point into prelude: {ds:?}"
+        );
+    }
+}
+
+#[test]
+fn eager_method_returning_iterator_should_keep_plain_w0004() {
+    let cases = [
+        (
+            "find returning range",
+            "fn main() {\n    let rs = [0..2, 2..4]\n    rs.find(_ => true)\n}\n",
+        ),
+        (
+            "fold returning array iterator",
+            "fn main() {\n    let xs: [i64] = [1, 2]\n    xs.fold(xs.iter(), (a, _) => a)\n}\n",
+        ),
+        (
+            "exchange returning array iterator",
+            "fn main() {\n    let xs: [i64] = [1]\n    let ys: [i64] = [2]\n    let mut it = xs.iter()\n    exchange(mut it, ys.iter())\n    print(it.count())\n}\n",
+        ),
+        ("range literal", "fn main() {\n    0..3\n}\n"),
+        (
+            "user iterator constructor",
+            "struct Fib: Iterator {\n    type Item = i64\n    a: i64\n    b: i64\n    fn next(mut self) -> i64? {\n        let out = self.a\n        self.a = self.b\n        self.b = out + self.b\n        Some(out)\n    }\n}\nfn main() {\n    Fib(a: 0, b: 1)\n}\n",
+        ),
+        (
+            "generated iter on range",
+            "fn main() {\n    let r = 0..3\n    r.iter()\n}\n",
+        ),
+        (
+            "user iterable iter",
+            "struct Bag: Iterable {\n    type Item = i64\n    type Iter = Range<i64>\n    n: i64\n    fn iter(self) -> Range<i64> {\n        0..self.n\n    }\n}\nfn main() {\n    let b = Bag(n: 2)\n    b.iter()\n}\n",
+        ),
+    ];
+    for (name, src) in cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let [d] = ds.as_slice() else {
+            panic!("row: {name}; expected one diagnostic: {ds:?}");
+        };
+        assert_eq!(d.code(), Code::UnusedValue, "row: {name}; {ds:?}");
+        assert!(d.notes().is_empty(), "row: {name}; {ds:?}");
+        assert!(!d.fixes().is_empty(), "row: {name}; expected fix: {ds:?}");
+        assert!(
+            !d.span().in_prelude(),
+            "row: {name}; diagnostic should not point into prelude: {ds:?}"
+        );
+    }
+}
+
+#[test]
+fn mismatch_iterator_help_should_apply_only_to_top_level_distinct_iterators() {
+    let cases = [
+        (
+            "filter and map with equal shown name",
+            "fn main() {\n    let xs = [1, 2]\n    let mut it = xs.filter(x => x > 0)\n    it = xs.map(x => x)\n    print(it.count())\n}\n",
+            true,
+        ),
+        (
+            "two map iterators with different inner iterators",
+            "fn main() {\n    let xs = [1, 2]\n    let mut it = xs.map(x => x)\n    it = xs.filter(x => x > 0).map(x => x)\n    print(it.count())\n}\n",
+            true,
+        ),
+        (
+            "nested iterator arrays with equal shown name",
+            "fn main() {\n    let xs = [1, 2]\n    let mut a = [xs.filter(x => x > 0)]\n    a = [xs.map(x => x)]\n    print(a.len())\n}\n",
+            false,
+        ),
+        (
+            "distinct iterators with different shown element types",
+            "fn main() {\n    let xs = [1, 2]\n    let mut it = xs.filter(x => x > 0)\n    it = xs.map(x => \"{x}\")\n    print(it.count())\n}\n",
+            false,
+        ),
+        (
+            "non-iterator mismatch",
+            "fn main() {\n    let xs = [1, 2]\n    let mut n: i64 = 0\n    n = xs.filter(x => x > 0)\n    print(n)\n}\n",
+            false,
+        ),
+    ];
+    for (name, src, want_help) in cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let [d] = ds.as_slice() else {
+            panic!("row: {name}; expected one diagnostic: {ds:?}");
+        };
+        assert_eq!(d.code(), Code::Mismatch, "row: {name}; {ds:?}");
+        assert_eq!(d.help().is_some(), want_help, "row: {name}; {ds:?}");
+        assert!(
+            !d.span().in_prelude(),
+            "row: {name}; diagnostic should not point into prelude: {ds:?}"
+        );
+    }
+}
