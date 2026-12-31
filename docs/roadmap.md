@@ -1497,26 +1497,39 @@ stability freeze.
 
 ### Advanced `sisu verify` gates
 
-Building on [ADR 0058](adr/0058-tests-run-in-isolated-processes-with-compiler-coverage.md):
+Building on [ADR 0058](adr/0058-tests-run-in-isolated-processes-with-compiler-coverage.md),
+verification gates and compiler introspection are proposed in
+[ADR 0068](adr/0068-advanced-verify-gates-and-compiler-introspection.md)
+(2026-12-31).
+Struct `where` invariants and offline Z3 contract syntax stay in separate
+Horizon 3 ADRs:
 
-- **Determinism gate:** `--repeat` and `--seed` using Horizon 2's injectable
-  `time` and `rand` providers.
-- **Property testing and fuzzing:** `@property` tests with automatic shrinking
-  and built-in `@fuzz` targets inside the single test binary.
-- **User-code mutation testing:** `sisu verify --mutate` injects compiler-level
-  mutants into changed lines so tests prove detection, not just line coverage.
-- **Struct `where` invariants (decided 2026-12-28):** single-field newtypes and
-  structs declare invariants such as `self.start <= self.end`. Constant
-  arguments check at compile time, dynamic inputs return `T?` or `T | E`, and
-  raw field writes are rejected.
-- **Optional offline formal verifier:** `requires`/`ensures` contracts plus
-  `@checkfree` and `@noalloc` proofs checked offline over `--emit mir-json`
-  with Z3. Normal `sisu build` and `sisu check` never depend on Z3.
-- **Machine and performance introspection:** `--report-checks`,
-  `--report-copies`, and `--report-allocs` list surviving bounds checks,
-  copies, and allocations. `--emit api` outputs a compact, always-accurate
-  typed module and signature summary for humans and coding agents (replacing
-  prose doc generation).
+- **Determinism gate ([ADR 0068](adr/0068-advanced-verify-gates-and-compiler-introspection.md)):**
+  default `--repeat 2` and `--seed` using Horizon 2's injectable `time` and
+  `rand` providers (`--sisu-seed`), checking identical status, panic text,
+  assertions, `@__sisu_cov`, and output.
+- **Property testing and fuzzing ([ADR 0068](adr/0068-advanced-verify-gates-and-compiler-introspection.md)):**
+  `@property` using a shrinkable `std.testing.Gen` choice stream with
+  parent-driven shrinking, and `@fuzz` targets replaying
+  `testdata/fuzz/<target>/` by default and fuzzing via `@__sisu_cov` under
+  `--fuzz`.
+- **User-code mutation testing ([ADR 0068](adr/0068-advanced-verify-gates-and-compiler-introspection.md)):**
+  opt-in `sisu verify --mutate` compiles diff-scoped mutant switches into one
+  binary (`@__sisu_mutant_id`) and filters tests by baseline `@__sisu_cov`.
+- **Machine and performance introspection ([ADR 0068](adr/0068-advanced-verify-gates-and-compiler-introspection.md)):**
+  `--report-checks`, `--report-copies`, and `--report-allocs` report surviving
+  MIR checks, copies, and allocations. `--emit api` outputs a compact,
+  always-accurate typed public API summary (replacing prose doc generation),
+  and `--emit mir-json` outputs versioned concrete MIR.
+- **Struct `where` invariants (separate Horizon 3 ADR, decided 2026-12-28):**
+  single-field newtypes and structs declare invariants such as
+  `self.start <= self.end`. Constant arguments check at compile time via
+  [ADR 0067](adr/0067-compile-time-evaluation-uses-const-and-mir.md), dynamic
+  inputs return `T?` or `T | E`, and raw field writes are rejected.
+- **Optional offline formal verifier (separate Horizon 3 ADR):**
+  `requires`/`ensures` contracts plus `@checkfree` and `@noalloc` proofs
+  checked offline over `--emit mir-json` with Z3. Normal `sisu build` and
+  `sisu check` never depend on Z3.
 
 ### Compile-time evaluation and static reflection
 

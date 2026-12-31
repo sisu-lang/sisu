@@ -290,7 +290,7 @@ notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-applicati
 
 # source: docs/architecture.md; docs/roadmap.md ("Early tooling", "What panics", "Fuzzing", "mir",
 # "Horizon 2", "Horizon 3", "The growing proof program"); docs/development.md "Fuzz the front end",
-# "Fuzz generated programs"; docs/adr/0003, 0005, 0060
+# "Fuzz generated programs"; docs/adr/0003, 0005, 0060, 0068
 [[area]]
 id = "compiler"
 name = "Compiler"
@@ -382,11 +382,11 @@ notes = [["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprog
 text = "Reports for surviving checks, copies and allocations"
 state = "planned"
 horizon = "horizon-3"
-notes = [["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting"]]
+notes = [["ADR 0068", "docs/adr/0068-advanced-verify-gates-and-compiler-introspection.md"], ["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting"]]
 
 # source: docs/development.md ("Look inside the compiler", "Coverage and performance", "The nightly
 # build"); docs/benchmarks.md "Running them"; docs/roadmap.md ("Early tooling", "Horizon 2",
-# "Horizon 3", "Deliberately avoided"); docs/adr/0058, 0064
+# "Horizon 3", "Deliberately avoided"); docs/adr/0058, 0064, 0068
 [[area]]
 id = "toolchain"
 name = "Toolchain"
@@ -435,7 +435,7 @@ notes = [["ADR 0064", "docs/adr/0064-packages-use-sisu-toml-mvs-and-capability-g
 text = "Advanced <code>sisu verify</code>: determinism, <code>@property</code>, <code>@fuzz</code>, <code>--mutate</code> and offline verifier"
 state = "planned"
 horizon = "horizon-3"
-notes = [["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting"]]
+notes = [["ADR 0068", "docs/adr/0068-advanced-verify-gates-and-compiler-introspection.md"], ["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting"]]
 
 [[area.feature]]
 text = "Stability and editions policy, plus stable release promotion"
@@ -443,8 +443,8 @@ state = "planned"
 horizon = "horizon-4"
 notes = [["Roadmap: Horizon 4", "docs/roadmap.md#horizon-4-stability-and-maturity"]]
 
-# source: docs/adr/0013; docs/diagnostics/README.md (the codes; `sisu explain` accepts each, checked
-# with target/release/sisu); docs/roadmap.md ("Horizon 2", "Horizon 3", "Horizon 4")
+# source: docs/adr/0013, 0068; docs/diagnostics/README.md (the codes; `sisu explain` accepts each,
+# checked with target/release/sisu); docs/roadmap.md ("Horizon 2", "Horizon 3", "Horizon 4")
 [[area]]
 id = "dx"
 name = "Developer experience"
@@ -515,7 +515,7 @@ notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-applicati
 text = "Machine-readable API summary (<code>--emit api</code>)"
 state = "planned"
 horizon = "horizon-3"
-notes = [["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting"]]
+notes = [["ADR 0068", "docs/adr/0068-advanced-verify-gates-and-compiler-introspection.md"], ["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting"]]
 
 [[area.feature]]
 text = "A formal specification with 100% rule-ID coverage"
