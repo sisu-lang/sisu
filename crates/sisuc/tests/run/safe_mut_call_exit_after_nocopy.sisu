@@ -1,5 +1,6 @@
 // GIVEN a `NoCopy` temporary evaluated before a `?.` `mut self` call whose argument exits
-// WHEN the call exits from `safe.lets`, `safe.plain`, `call.args`, or `muts.setup`, or finishes normally
+// WHEN the call exits from `safe.lets` (with or without `safe.plain`), `call.args`,
+// or `muts.setup`, or finishes normally
 // THEN the program compiles, releases the temporary on exit, prints each result, and exits 0
 struct H: NoCopy {
     s: string
