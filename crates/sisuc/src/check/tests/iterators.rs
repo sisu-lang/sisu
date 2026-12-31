@@ -1431,8 +1431,18 @@ fn mismatch_iterator_help_should_apply_only_to_top_level_distinct_iterators() {
         ),
         (
             "nested iterator arrays with equal shown name",
-            "fn main() {\n    let xs = [1, 2]\n    let mut a = [xs.filter(x => x > 0)]\n    a = [xs.map(x => x)]\n    print(a.len())\n}\n",
+            "fn main() {\n    let xs = [1, 2]\n    let mut a = [xs.filter(x => x > 0)]\n    let b = [xs.map(x => x)]\n    a = b\n    print(a.len())\n}\n",
             false,
+        ),
+        (
+            "nested iterator optionals with equal shown name",
+            "fn main() {\n    let xs = [1, 2]\n    let mut o = Some(xs.filter(x => x > 0))\n    let o2 = Some(xs.map(x => x))\n    o = o2\n    print(o != None)\n}\n",
+            false,
+        ),
+        (
+            "directed if mismatch with equal shown iterator name",
+            "fn main() {\n    let xs: [i64] = [1, 2, 3]\n    let c = true\n    let mut it = xs.filter(x => x > 0)\n    it = if c {\n        xs.filter(x => x < 0)\n    } else {\n        xs.map(x => x)\n    }\n    print(it.count())\n}\n",
+            true,
         ),
         (
             "distinct iterators with different shown element types",
