@@ -1274,10 +1274,13 @@ pub(crate) enum ExprKind {
         cover_header: Option<Span>,
     },
     /// `loop { body }`. `crossed` says that a `break` inside a nested loop ends this one: only
-    /// then does a walk for its `break` values enter the nested loops. Only the checker reads it.
+    /// then does a walk for its `break` values enter the nested loops. `stashed` says that a
+    /// `break` of this loop stays in an outer stash, so outer joins convert at the loop top. Only
+    /// the checker reads these flags.
     Loop {
         body: Block,
         crossed: bool,
+        stashed: bool,
         cover: Option<Box<LoopCover>>,
     },
     /// Leaves the loop `depth` loops out from the innermost one around it, giving it `value`.
@@ -3571,6 +3574,7 @@ mod tests {
                 ExprKind::Loop {
                     body: inner,
                     crossed: false,
+                    stashed: false,
                     cover: None,
                 },
                 Type::NEVER,
@@ -3607,6 +3611,7 @@ mod tests {
                         ExprKind::Loop {
                             body: outer,
                             crossed: true,
+                            stashed: false,
                             cover: None,
                         },
                         Type::I64,
@@ -3671,6 +3676,7 @@ mod tests {
             ExprKind::Loop {
                 body: block(vec![Stmt::Expr(inner_if)]),
                 crossed: false,
+                stashed: false,
                 cover: None,
             },
             Type::UNIT,
@@ -5560,6 +5566,7 @@ mod tests {
                 ExprKind::Loop {
                     body: loop_body,
                     crossed: false,
+                    stashed: false,
                     cover: None,
                 },
                 15,

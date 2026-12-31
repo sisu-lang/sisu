@@ -3524,6 +3524,7 @@ mod tests {
                 ExprKind::Loop {
                     body: block(param),
                     crossed: false,
+                    stashed: false,
                     cover: None,
                 },
             ),

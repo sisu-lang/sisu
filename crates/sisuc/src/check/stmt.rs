@@ -12,9 +12,9 @@ use super::prelude::PRELUDE;
 use super::reports::Reported;
 use super::unused_names::{Owner, Pending};
 use super::{
-    Binding, BindingKind, BreakNode, BreakSlot, Checked, CheckedBlock, Checker, Declared,
-    Expectation, LoopContext, LoopFrame, LoopKind, Origin, Poisoned, SelfType, block_expr,
-    built_in_type, starts_in, tail, type_of,
+    Binding, BindingKind, BreakNode, BreakSlot, BreakStashKind, Checked, CheckedBlock, Checker,
+    Declared, Expectation, LoopContext, LoopFrame, LoopKind, Origin, Poisoned, SelfType,
+    block_expr, built_in_type, starts_in, tail, type_of,
 };
 use crate::ast::{self, StmtKind};
 use crate::diagnostic::{
@@ -649,6 +649,7 @@ impl Checker<'_> {
                         ExprKind::Loop {
                             body,
                             crossed: false,
+                            stashed: false,
                             cover: None,
                         },
                         ty,
@@ -1518,11 +1519,15 @@ impl Checker<'_> {
             }
             _ => None,
         });
-        if keyword == "break"
-            && self.frame(target).kind == LoopKind::Loop
-            && let Some(&node) = self.body.state.break_stashes.active.last()
-        {
-            self.frame(target).stashed.push(node);
+        if keyword == "break" && self.frame(target).kind == LoopKind::Loop {
+            if let Some(&node) = self.body.state.break_stashes.active.last() {
+                self.frame(target).stashed.push(node);
+            }
+            if self.body.state.break_stashes.ahead_depth > 0
+                && self.body.state.break_stashes.ahead_breaks.last() != Some(&target)
+            {
+                self.body.state.break_stashes.ahead_breaks.push(target);
+            }
         }
         let value = value
             .map(|v| {
@@ -1649,6 +1654,14 @@ impl Checker<'_> {
         if let Ok(checked) = &checked {
             self.discard_tail(body, checked);
         }
+        let target = self.body.state.loops.len();
+        let inner_depth = 1 + body_depth(&self.body.state.loops);
+        let has_stashed = self.has_live_stashed(&frame.stashed, target, inner_depth);
+        let join_expected = if has_stashed && frame.expected == Expectation::Member {
+            Expectation::None
+        } else {
+            frame.expected
+        };
         let (labels, mut values): (Vec<Span>, Vec<Checked>) = std::mem::take(&mut frame.values)
             .into_iter()
             .filter_map(|slot| match slot {
@@ -1693,7 +1706,7 @@ impl Checker<'_> {
                 joined => Some(joined.map(|_| Type::UNIT)),
             }
         } else {
-            if frame.expected == Expectation::Member && !self.ambiguous_methods.is_empty() {
+            if join_expected == Expectation::Member && !self.ambiguous_methods.is_empty() {
                 let mut members = whole_members(&mut values, &labels);
                 let raw = self.pick_type_from_members(&mut members).map(|(ty, _)| ty);
                 self.record_pick_join_ty(span, raw);
@@ -1711,12 +1724,12 @@ impl Checker<'_> {
                     (JoinForm::Loop, heading, binding),
                     &mut values,
                     (&labels, dropped, checked.is_err()),
-                    frame.expected,
+                    join_expected,
                 )
             });
             Some(joined)
         };
-        let settled = frame.expected != Expectation::Member || frame.bare.is_some();
+        let settled = join_expected != Expectation::Member || frame.bare.is_some();
         if !dropped
             && settled
             && ty.as_ref().is_some_and(Result::is_ok)
@@ -1767,6 +1780,7 @@ impl Checker<'_> {
                 ExprKind::Loop {
                     body,
                     crossed: frame.crossed,
+                    stashed: has_stashed,
                     cover: None,
                 },
                 ty,
@@ -1849,22 +1863,30 @@ impl Checker<'_> {
             &mut |_, _| {},
             &mut on_for_array,
         );
-        let mut visited = FxHashSet::default();
+        let mut visited: FxHashSet<BreakStashKind> = FxHashSet::default();
         for node_id in std::mem::take(&mut frame.stashed) {
             #[cfg(test)]
             super::join::VALUE_STEPS.set(super::join::VALUE_STEPS.get() + 1);
-            let Some(dest_id) = self.resolve_stashed(node_id, target) else {
+            let Some(dest_id) = self.resolve_stashed(node_id, target, inner_depth) else {
                 continue;
             };
             let dest = self.body.state.break_stashes.nodes[dest_id];
-            if !visited.insert((dest.owner, dest.slot)) {
+            if !visited.insert(dest.kind) {
                 continue;
             }
-            let BreakSlot::Value(_, Ok(expr)) = &mut self.frame(dest.owner).values[dest.slot]
-            else {
-                unreachable!(
-                    "`resolve_stashed` should return only a `BreakSlot::Value(_, Ok(_))` slot"
-                );
+            let expr = match dest.kind {
+                BreakStashKind::Slot { owner, slot } => {
+                    let BreakSlot::Value(_, Ok(expr)) = &mut self.frame(owner).values[slot] else {
+                        unreachable!(
+                            "`resolve_stashed` should return only a `BreakSlot::Value(_, Ok(_))` slot"
+                        );
+                    };
+                    expr
+                }
+                BreakStashKind::Held { id: held_id } => self
+                    .table
+                    .held_expr_mut(held_id)
+                    .expect("`resolve_stashed` should return only a live `Ok` held argument"),
             };
             super::parts::each_loop_break_expr_mut(
                 expr,
@@ -1875,12 +1897,32 @@ impl Checker<'_> {
                 &mut on_for_array,
             );
         }
-        debug_assert!(values.is_empty(), "each `break` value should be put back");
+        debug_assert!(
+            values.keys().all(|&span| self.is_dropped_held(span))
+                && (values.is_empty()
+                    || self.diagnostics.errors() > 0
+                    || !self.parse_errors.is_empty()),
+            "each live `break` value should be put back"
+        );
     }
 
-    /// Follows `parent` links from `start` past closed loops and `Inline` slots to an open
-    /// `BreakSlot::Value` above `target`.
-    fn resolve_stashed(&mut self, start: usize, target: usize) -> Option<usize> {
+    /// Whether any stashed node in `stashed` still resolves to a live outer stash above `target`.
+    fn has_live_stashed(&mut self, stashed: &[usize], target: usize, inner_depth: usize) -> bool {
+        stashed.iter().any(|&node_id| {
+            #[cfg(test)]
+            super::join::VALUE_STEPS.set(super::join::VALUE_STEPS.get() + 1);
+            self.resolve_stashed(node_id, target, inner_depth).is_some()
+        })
+    }
+
+    /// Follows `parent` links from `start` past closed loops, `Inline` slots, and settled held
+    /// arguments to a live outer stash above `target`.
+    fn resolve_stashed(
+        &mut self,
+        start: usize,
+        target: usize,
+        inner_depth: usize,
+    ) -> Option<usize> {
         let mut cur = Some(start);
         let mut skipped = Vec::new();
         let mut stop = None;
@@ -1891,26 +1933,49 @@ impl Checker<'_> {
             #[cfg(test)]
             super::join::VALUE_STEPS.set(super::join::VALUE_STEPS.get() + 1);
             let node = self.body.state.break_stashes.nodes[id];
-            if node.owner >= target {
-                skipped.push(id);
-                cur = node.parent;
-                continue;
-            }
-            match &self.frame(node.owner).values[node.slot] {
-                BreakSlot::Value(_, Ok(_)) => {
-                    stop = Some(id);
-                    break Some(id);
+            match node.kind {
+                BreakStashKind::Slot { owner, slot } => {
+                    if owner >= target {
+                        skipped.push(id);
+                        cur = node.parent;
+                        continue;
+                    }
+                    match &self.frame(owner).values[slot] {
+                        BreakSlot::Value(_, Ok(_)) => {
+                            stop = Some(id);
+                            break Some(id);
+                        }
+                        BreakSlot::Inline => {
+                            skipped.push(id);
+                            cur = node.parent;
+                        }
+                        BreakSlot::Empty => {
+                            // Still-open enclosing break: keep `parent` pointing at it for outer
+                            // loops.
+                            stop = Some(id);
+                            break None;
+                        }
+                        BreakSlot::Value(_, Err(_)) => break None,
+                    }
                 }
-                BreakSlot::Inline => {
-                    skipped.push(id);
-                    cur = node.parent;
+                BreakStashKind::Held { id: held_id } => {
+                    if node.depth < inner_depth {
+                        // Still-open enclosing held arg: keep `parent` intact for outer loops.
+                        stop = Some(id);
+                        break None;
+                    }
+                    match self.table.held_value(held_id) {
+                        Some(Ok(_)) => {
+                            stop = Some(id);
+                            break Some(id);
+                        }
+                        Some(Err(_)) => break None,
+                        None => {
+                            skipped.push(id);
+                            cur = node.parent;
+                        }
+                    }
                 }
-                BreakSlot::Empty => {
-                    // Still-open enclosing break: keep `parent` pointing at it for outer loops.
-                    stop = Some(id);
-                    break None;
-                }
-                BreakSlot::Value(_, Err(_)) => break None,
             }
         };
         if let Some(stop) = stop {
@@ -1976,8 +2041,10 @@ impl Checker<'_> {
                     let id = c.body.state.break_stashes.nodes.len();
                     let parent = c.body.state.break_stashes.active.last().copied();
                     c.body.state.break_stashes.nodes.push(BreakNode {
-                        owner: target,
-                        slot,
+                        kind: BreakStashKind::Slot {
+                            owner: target,
+                            slot,
+                        },
                         depth,
                         parent,
                     });
@@ -2602,7 +2669,7 @@ fn is_plain_exit(block: &ast::Block) -> bool {
 }
 
 /// How many open loop bodies lie in `loops`.
-fn body_depth(loops: &[LoopContext]) -> usize {
+pub(super) fn body_depth(loops: &[LoopContext]) -> usize {
     loops
         .iter()
         .filter(|entry| matches!(entry, LoopContext::Body(_)))
@@ -2668,6 +2735,7 @@ pub(super) fn lower_loop(
     let loop_kind = ExprKind::Loop {
         body: looped,
         crossed: false,
+        stashed: false,
         cover,
     };
     expr(loop_kind, Type::UNIT)

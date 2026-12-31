@@ -508,20 +508,36 @@ impl LoopKind {
     }
 }
 
-/// One open `break` slot in an outer loop, linked to the enclosing open `break` around it.
+/// Where a stashed expression with nested `break`s lives while it waits to move back into its
+/// tree.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum BreakStashKind {
+    Slot { owner: usize, slot: usize },
+    Held { id: u32 },
+}
+
+/// One open stashed expression (`break` value or held argument), linked to the enclosing open
+/// stash around it.
 #[derive(Clone, Copy)]
 struct BreakNode {
-    owner: usize,
-    slot: usize,
+    kind: BreakStashKind,
     depth: usize,
     parent: Option<usize>,
 }
 
-/// The open `break` values being checked, and every `BreakNode` created in this body.
+/// One entry in `SpanMemos::ahead`: key `(span, is_block)`, kept work, `invalid_jump`, and
+/// broken `loop` targets.
+type AheadEntry = ((Span, bool), Option<generic::Ahead>, bool, Vec<usize>);
+
+/// The open stashed expressions being checked, and every `BreakNode` created in this body.
 #[derive(Default)]
 struct BreakStashes {
     active: Vec<usize>,
     nodes: Vec<BreakNode>,
+    /// Nesting depth of active `check_ahead` calls recording pre-checked `break` targets.
+    ahead_depth: usize,
+    /// Loop targets broken while `ahead_depth > 0`, split off per `Ahead` entry.
+    ahead_breaks: Vec<usize>,
 }
 
 /// One `break` slot in a `LoopFrame` before its value moves back into the loop body.
@@ -1479,7 +1495,7 @@ pub(super) struct SpanMemos {
     /// Work ranking arguments did ahead of its turn, innermost last, by the span it was done
     /// for and whether that is a block's; `None` once used. Then whether the work made a `break`
     /// or `continue` outside a loop: using the work sets `invalid_jump` again.
-    ahead: Vec<((Span, bool), Option<generic::Ahead>, bool)>,
+    ahead: Vec<AheadEntry>,
     /// Where in `ahead` the last work kept for each span and kind is.
     ahead_at: FxHashMap<(Span, bool), usize>,
     /// What `rank_value` answered for each expression, by its span, and whether ranking it

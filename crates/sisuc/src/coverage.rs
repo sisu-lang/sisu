@@ -929,6 +929,7 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
         tir::ExprKind::Loop {
             body,
             crossed: _,
+            stashed: _,
             cover,
         } => {
             if let Some(cover) = cover {

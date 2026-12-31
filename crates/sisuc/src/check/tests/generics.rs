@@ -8556,11 +8556,15 @@ fn wrap<T: Boxed>(_v: T.Item) -> T? { None }
 fn take_opt(_x: IntBox?) -> i64 { 0 }
 fn nop() {}
 struct Acc {
-    total: i64
+    _total: i64
     fn add<T: Boxed>(mut self, _b: T?, v: T.Item) -> T.Item {
-        self.total += 1
+        self._total += 1
         v
     }
+}
+struct Val {
+    x: i64
+    fn get(self) -> i64 { self.x }
 }
 ";
     let with_boxed = |body: &str| format!("{boxed}fn main() {{\n{body}\n}}\n");
@@ -8811,7 +8815,7 @@ struct Acc {
             "safe mut self call with Some receiver",
             "    let _ = IntBox()
     let a = None
-    let mut acc: Acc? = Some(Acc(total: 0))
+    let mut acc: Acc? = Some(Acc(_total: 0))
     let r = loop {
         let _ = acc?.add(a, if true { break 5 } else { 2 })
         break 9
@@ -8888,6 +8892,46 @@ struct Acc {
         let _ = put(a, if true { break nop() } else { nop() })
     }
     let _: UnitBox? = a",
+        ),
+        (
+            "pre-checked block statement break in held arg",
+            "    let _ = IntBox()
+    let a = None
+    let c = true
+    let r = loop {
+        let _ = put(a, {
+            if c { break 1 }
+            2
+        })
+        break 0
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "pre-checked method receiver break in held arg",
+            "    let _ = IntBox()
+    let a = None
+    let c = true
+    let r = loop {
+        let _ = put(a, (if c { break 1 } else { Val(x: 2) }).get())
+        break 0
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "pre-checked if-let scrutinee break in held arg",
+            "    let _ = IntBox()
+    let a = None
+    let c = true
+    let opt: i64? = Some(2)
+    let r = loop {
+        let _ = put(a, if let Some(x) = (if c { break 1 } else { opt }) { x } else { 3 })
+        break 0
+    }
+    let _: IntBox? = a
+    print(r)",
         ),
     ] {
         clean_row(row, &with_boxed(body));

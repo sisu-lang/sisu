@@ -15,9 +15,9 @@ struct UnitBox: Boxed {
 }
 
 struct Acc {
-    total: i64
+    _total: i64
     fn add<T: Boxed>(mut self, _b: T?, v: T.Item) -> T.Item {
-        self.total += 1
+        self._total += 1
         v
     }
 }
@@ -280,7 +280,7 @@ fn main() {
 
     // 23. Safe ?. mut self call with Some receiver
     let a23 = None
-    let mut acc23: Acc? = if truth { Some(Acc(total: 0)) } else { None }
+    let mut acc23: Acc? = if truth { Some(Acc(_total: 0)) } else { None }
     let r23 = loop {
         let _ = acc23?.add(a23, if truth { break 5 } else { 2 })
         break 9
@@ -290,7 +290,7 @@ fn main() {
 
     // 24. Safe ?. mut self call with None receiver
     let a24 = None
-    let mut acc24: Acc? = if falsy { Some(Acc(total: 0)) } else { None }
+    let mut acc24: Acc? = if falsy { Some(Acc(_total: 0)) } else { None }
     let r24 = loop {
         let _ = acc24?.add(a24, if truth { break 5 } else { 2 })
         break 9
