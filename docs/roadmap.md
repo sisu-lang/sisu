@@ -360,7 +360,7 @@ These came out of the milestone 2 design and are now part of its spec:
 - Milestone 9's iterator methods are lazy: `.filter(...).map(...).sum()`
   builds no intermediate array. A `filter_some`-style method on `[T?]`, which
   keeps the present elements, comes with them. Comprehensions were ruled out
-  here and are now open ("Open decisions").
+  here and closed under "Deliberately avoided".
 
 ### Decided in milestone 4
 
@@ -803,7 +803,7 @@ Bug fixes run continuously alongside feature work.
 | Resource cleanup | Implicit `drop { ... }` blocks on move-only `NoCopy` structs ([ADR 0057](adr/0057-move-only-structs.md), [ADR 0062](adr/0062-nocopy-structs-use-implicit-drop-blocks.md)), with no `defer` keyword | A `NoCopy` wrapper closes its handle automatically on scope exit, overwrite, and early return |
 | 10 | Named arguments, default parameters, label shorthand (`name:`), named patterns (`Rect(h:, w:)`), tuples, newtypes with opt-in forwarding, update syntax, `p as name`, and generated `Ord` (with `Hash` once `Hash` lands in milestone 11) | Named arguments, defaults, label shorthand, tuples, newtypes, and update syntax run cleanly |
 | Core completeness | Default interface methods, and done: raw/multiline strings (`r"..."`, `"""..."""`), byte literals (`b'a'`, `b"..."`, `br"..."`), checked/saturating/wrapping integer ops, float bit conversions, and endian byte conversions (`to_le_bytes`, `from_be_bytes`) | Default interface methods and binary/text helpers compile cleanly |
-| 11 | Modules and `pub` ([ADR 0035](adr/0035-a-file-is-a-module-and-its-names-are-private-unless-pub.md)) shaped for incremental checking and LSP from day 1, `--emit api` ([ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)), plus early core primitives: everyday `string` methods (`split`, `trim`, `find`, `replace`, `starts_with`, `ends_with`, `from_utf8`), insertion-ordered `Map`, `Set`, `Deque`, `Heap`, sorting, and `Bytes`/`ByteBuf` | Two modules with same-named structs build cleanly, `--emit api` prints compact public signatures, and Advent of Code style word/graph tools read like Python |
+| 11 | Modules and `pub` ([ADR 0035](adr/0035-a-file-is-a-module-and-its-names-are-private-unless-pub.md)) shaped for incremental checking and LSP from day 1, `--emit api` ([ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)), plus early core primitives: everyday `string` methods (`split`, `trim`, `find`, `replace`, `starts_with`, `ends_with`, `from_utf8`), `Map` (insertion-ordered), `Set`, `Deque`, `Heap`, sorting, and `Bytes`/`ByteBuf` | Two modules with same-named structs build cleanly, `--emit api` prints compact public signatures, and Advent of Code style word/graph tools read like Python |
 
 Every milestone's "Done when" also includes generator rules for its features ([ADR 0033](adr/0033-every-language-feature-has-a-generator-rule.md)).
 
@@ -1289,8 +1289,9 @@ The model takes isolation from Elixir and typed channels from Rust and Go:
   `Scope` is a `NoCopy` plain parameter to `scope`, so it cannot escape its
   call without a borrow checker or lifetimes. When `scope` returns `T | E` and
   the body returns `Err`, `scope` cancels siblings automatically. `scope_with`
-  moves outer `NoCopy` handles in, and `s.spawn(isolated: true, ...)` isolates
-  per-connection panics in long-running servers.
+  moves outer `NoCopy` handles in. `s.spawn_with(move conn, handle,
+  isolated: true)` (or `s.spawn(isolated: true, ...)`) isolates per-connection
+  panics in long-running servers.
 - **One colorless concurrency model across every scale (decided 2026-12-29).**
   Sisu uses structured tasks (`scope`, `spawn`, `spawn_with`, split channels,
   `select`, cancellation, and timeouts) with no `async`/`await` function
@@ -1878,7 +1879,9 @@ on real systems software and self-hosting:
   type of the matched value decides which enum's variants are searched. A
   2026-12-31 ruling (`docs/register.md`, replacing bare `Circle`) adopts
   leading-dot `.Circle` in expressions when the expected type is the enum.
-  Contextual lookup stays visible and never collides with locals. Resolved for
+  Contextual lookup stays visible and never collides with locals. A line cannot
+  start with `.Circle` after a statement because ADR 0001 joins it to that
+  statement; write `Shape.Circle` there. Resolved for
   modules in milestone 11
   ([ADR 0035](adr/0035-a-file-is-a-module-and-its-names-are-private-unless-pub.md)):
   each module has one scope of its items and its imports, an import binds

@@ -99,25 +99,30 @@ Horizon 3 ADRs.
      Each draw records bounded choices into a shortlex-ordered choice buffer
      (the Hypothesis Conjecture model).
      Core methods cover `bool()`, `u8()`, `i64()`, `i64_in(lo..=hi)`, `f64()`,
-     `char()`, `string()`, `bytes()`, `choice(n)`, `assume(cond: bool)`, and
-     `Gen.from_bytes(data: [u8])`.
-     `assume(false)` uses normal control flow (returning `unit | Discarded` or
-     setting a discard flag checked on return) instead of ADR 0063 DWARF
-     unwinding (amended 2026-12-31).
-     That releases every live counted and `NoCopy` value cleanly before retry
-     and keeps `@property` portable to `wasm32-wasip1`.
+     `char()`, `string()`, `bytes()`, `choice(n)`, `assume(cond: bool) -> bool`,
+     and `Gen.from_bytes(data: [u8])`.
+     `g.assume(cond)` sets a discard flag on `Gen` when `cond` is `false` and
+     returns `cond`, with no ADR 0063 DWARF unwinding (amended 2026-12-31).
+     Authors guard preconditions with `if !g.assume(cond) { return }`, which
+     works in both `unit` and `unit | E` properties and drops every local
+     cleanly.
+     This keeps `@property` portable to `wasm32-wasip1`.
+     When a fixed stream (`--sisu-input-file`, `--replay`, `Gen.from_bytes`)
+     runs out of bytes in `@property` or `@fuzz`, `Gen` sets the discard flag.
+     It then returns the smallest valid value for that draw.
+     If a case returns or panics after the discard flag is set, the harness
+     records the case as discarded instead of failed.
      Retry `r` of case `k` derives deterministically from `(seed, k, r)`,
      clears recorded choices for that case, and resets `ASSERT_COUNT`,
      retrying up to a fixed discard cap.
      Exceeding the cap fails the property so vacuous assumptions never pass.
      Choices from `--sisu-input-file`, `--replay`, or `Gen.from_bytes` are
-     fixed and never retry; `assume(false)` or drawing past the end discards
-     the input.
+     fixed and never retry; a discarded input ends the trial at once.
      A discarded shrink trial does not count as a failure, a discarded `@fuzz`
      input passes, and a discarded `--replay` reports that the input violates
      assumptions.
-     In `@test` or `main`, both `assume(false)` and drawing past the end of
-     `Gen.from_bytes` panic.
+     In `@test` or `main`, `assume(false)` returns `false` and drawing past
+     the end of `Gen.from_bytes` panics.
    - **Write-ahead execution, leak attribution, and parent-driven shrinking.**
      On the passing fast path, one isolated child runs all `cases` in-process
      from `--sisu-seed <u64>` and `--sisu-cases <N>` with no per-case process

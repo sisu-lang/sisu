@@ -45,8 +45,15 @@ I/O, and task-isolated panic unwinding that runs `drop` blocks.
    remaining siblings automatically.
    This removes the need for a separate `try_scope` function (decided
    2026-12-31).
+   `scope` and `scope_with` are compiler-known runtime intrinsics, justified
+   under [ADR 0041](0041-special-cases-are-attributes-not-compiler-name-lists.md)
+   because `mono` emits the `Err`-cancelling exit path when concrete `R` is
+   `Result`.
+   Checking concrete `R` in `mono` keeps
+   [ADR 0023](0023-generics-are-monomorphized-and-checked-at-the-definition.md)
+   intact and also cancels when `scope` runs inside a generic wrapper.
    `scope_with` moves an outer `NoCopy` value (such as a `TcpListener`) into
-   the scope body.
+   the scope body and follows the same `Err`-cancellation and exit rules.
    Every task spawned inside a scope finishes before that scope returns.
    Finished tasks are reaped continuously so long-lived server scopes keep
    bounded memory.
@@ -75,6 +82,7 @@ I/O, and task-isolated panic unwinding that runs `drop` blocks.
      Remaining siblings and the scope body cancel in four cases: a panicked
      handle drops unjoined, a detached task panics, a `T | E` scope body
      returns `Err`, or the scope body panics.
+     A panic in an `isolated: true` task is never one of those four cases.
      Spawning into a cancelled scope returns an immediately cancelled task
      without starting new work.
      The scope waits for all siblings to unwind.
@@ -93,8 +101,8 @@ I/O, and task-isolated panic unwinding that runs `drop` blocks.
      Returning an unjoined `Task<T>` from `scope` does not suppress rule 4;
      join inside the scope to receive `T | Panic` as a value.
    - For long-running servers where one failing request must not fail the
-     accept loop, `s.spawn` takes `isolated: bool = false` and optional
-     `on_panic`.
+     accept loop, `s.spawn` and `s.spawn_with` both take
+     `isolated: bool = false` and optional `on_panic`.
      This isolates per-task panics and reaps finished tasks without separate
      `spawn_isolated` functions (decided 2026-12-31).
 
@@ -103,7 +111,7 @@ I/O, and task-isolated panic unwinding that runs `drop` blocks.
    Closures forbid `NoCopy` captures
    ([ADR 0061](0061-closures-capture-by-copy.md)).
    So `s.spawn_with` moves a `NoCopy` value directly into the new task:
-   `spawn_with<A: NoCopy, R: NoCopy>(self, move arg: A, f: (move A) -> R)`.
+   `spawn_with<A: NoCopy, R: NoCopy>(self, move arg: A, f: (move A) -> R, isolated: bool = false, ...)`.
    Named handlers pass directly (for example `s.spawn_with(move conn, handle)`),
    preserving Sisu's single function type with no `FnOnce` split.
    Before locking in `*_with` twins (`scope_with`, `spawn_with`,
@@ -425,7 +433,7 @@ fn main() -> unit | Panic {
   Coloring duplicates standard library APIs and leaks execution strategy into
   every caller signature.
 - **One-shot `move` closures or special `spawn` blocks.**
-  Rejected for now.
+  Open until the Stage 1 spec (decision 3).
   They split the uniform closure model of
   [ADR 0061](0061-closures-capture-by-copy.md) and add a second closure kind.
   `spawn_with` keeps one function type and makes cross-task moves visible.

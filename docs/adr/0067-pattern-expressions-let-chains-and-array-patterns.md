@@ -136,17 +136,17 @@ if !(handle_opt is None) {
      ([ADR 0019](0019-enums-are-values-named-through-their-enum.md)): on `T?`,
      a bare name `let x = opt` unwraps one `Some` layer, while `Some(p)`,
      `None`, variant, literal, range, and array patterns match directly.
-     Accepted scrutinee types expand from `Option` and `Enum` to include `[T]`
-     and `FixedArray<T, N>` (and Milestone 10 tuples and structs once they
-     land).
+     Accepted scrutinee types stay `Option` and `Enum` in Horizon 1, plus
+     Milestone 10 tuples and structs once they land.
+     Horizon 2 adds `[T]` and `FixedArray<T, N>`.
      A bare name `let x = expr` on a non-optional type still reports
      `UnwrapNeedsOptional`.
    - **Irrefutable clauses (`E0131`).**
      A single-clause `if let` or `while let` with an always-matching pattern
      remains `E0131`.
-     In a multi-clause chain, an irrefutable structural `let` (such as
-     `let [a, b] = fixed_pair`) is allowed alongside a boolean or refutable
-     clause.
+     In a multi-clause chain, an irrefutable structural `let` is allowed
+     alongside a boolean or refutable clause.
+     Examples include tuple or `FixedArray` bindings once those land.
      A chain whose every clause is an irrefutable `let` is `E0131`.
    - **Moves, read bindings, and lowering.**
      On a `NoCopy` place scrutinee, a `let` clause creates read bindings that
@@ -220,11 +220,12 @@ while let line = read_line() && !line.is_empty() {
      ([ADR 0019](0019-enums-are-values-named-through-their-enum.md)).
      Amending [ADR 0044](0044-let-else-and-jumps-are-expressions.md) decision
      1, plain `let` without `else` accepts any irrefutable array pattern.
-     That covers `FixedArray<T, N>` (`let [a, b] = fixed`,
-     `let [first, ..tail] = fixed`) and `[T]` (`let [..all] = xs` and
-     `let [..] = xs` on copyable `[T]`, and `let [..] = xs` on `NoCopy` `[T]`).
-     `let [..all] = xs` on `NoCopy` `[T]` stays rejected by the `NoCopy` `[T]`
-     non-binding rule.
+     That covers copyable `FixedArray<T, N>` (`let [a, b] = fixed`,
+     `let [first, ..tail] = fixed`) and copyable `[T]` (`let [..all] = xs`).
+     It also covers `let [..] = xs` on `NoCopy` `[T]` and `NoCopy`
+     `FixedArray<T, N>`.
+     Binding elements or `..all` from `NoCopy` `[T]` or `NoCopy`
+     `FixedArray<T, N>` stays rejected by the non-binding rule.
      Refutable array patterns without `else` remain `E0174`.
      `string` does not accept array patterns
      ([ADR 0014](0014-strings-are-utf-8-values.md)); match `s.bytes()` or
@@ -416,18 +417,21 @@ Checked against primary sources via GitHits on 2026-12-30.
 - [docs/roadmap.md](../roadmap.md) schedules `is` and `let`-chains in Horizon 1
   right after Milestone 9, and keeps array patterns in Horizon 2.
   ADR 0068 supersedes conditional compilation (`@cfg`).
-- Exact diagnostic codes and fix texts for `is`, `let`-chains, and `NoCopy`
-  `[T]` array bindings wait for the Horizon 2 implementation spec.
+- Exact diagnostic codes and fix texts for `is` and `let`-chains wait for the
+  Horizon 1 spec.
+  Codes for array patterns and `NoCopy` `[T]` or `FixedArray<T, N>` bindings
+  wait for the Horizon 2 spec.
 
 ## Reconsider when
 
 - Real programs show frequent need for `let`-chains inside `match` guards.
-- Real `NoCopy` `[T]` workloads justify adding explicit owned destructuring
-  or buffer-splitting helpers beyond `pop()` and `exchange`.
+- Real `NoCopy` `[T]` or `FixedArray<T, N>` workloads justify adding explicit
+  owned destructuring or buffer-splitting helpers beyond `pop()` and
+  `exchange`.
 - C FFI packages prove that conditional compilation (`@cfg`) or target-file
   selection is required, triggering a dedicated ADR amending
   [ADR 0055](0055-attributes.md).
 
 Note (2026-12-31, [ADR 0068](0068-compile-time-evaluation-uses-const-and-mir.md)):
-top-level and body `const if` over `std.target.*` supersedes the deferred
-`@cfg` note above, keeping [ADR 0055](0055-attributes.md) unchanged.
+top-level `const if` over `std.target.*` supersedes the deferred `@cfg` note
+above, keeping [ADR 0055](0055-attributes.md) unchanged.

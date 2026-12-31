@@ -200,7 +200,7 @@ horizon = "horizon-1"
 notes = [["ADR 0062", "docs/adr/0062-nocopy-structs-use-implicit-drop-blocks.md"], ["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]
 
 [[area.feature]]
-text = "Named arguments, default arguments, tuples and newtypes"
+text = "Named arguments, default arguments, label shorthand, named patterns, tuples and newtypes"
 state = "planned"
 horizon = "horizon-1"
 notes = [["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"], ["ADR 0020", "docs/adr/0020-labels-belong-to-the-declaration.md"]]

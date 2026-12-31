@@ -53,8 +53,8 @@ They wait until static interface methods and Milestones 10 and 11 settle
      `const NAME = expr` and `const NAME: T = expr` declare a compile-time
      constant at module top level (with optional `pub` before `const`) or
      inside a block.
-     Keeping shipped Milestone 4 `const NAME = expr` avoids breaking existing
-     Sisu code and matches Rust, TypeScript, and C# habits.
+     Keeping `const NAME = expr` avoids a `const let` form and matches Rust,
+     TypeScript, and C# habits.
      `const mut` and `const ... else` are syntax errors.
      A `const` binding holds only the pure value types allowed in `const fn`
      (decision 4), excluding `NoCopy`, `any I`, function values, closures, and
@@ -73,10 +73,15 @@ They wait until static interface methods and Milestones 10 and 11 settle
      Top-level `const if` carries no `pub` and no attributes; declarations
      inside its blocks carry their own.
    - **Lexer layout and parser item recovery.**
-     `crates/sisuc/src/parser/item.rs` treats `const NAME` as single-line and
-     `const fn` as brace-ended without adding a `const let` state.
-     Top-level `const if` runs through its whole `else` chain, with recovery
-     inside each block.
+     Because `Brackets::note` (`crates/sisuc/src/lexer/mod.rs`) and `put`
+     (`selfhost/lexer.sisu`) scan one token at a time, both add a pending-`const`
+     state for `const fn` and top-level `const if`.
+     `Statements::read` sets `s.header` and `s.params` for `const fn`,
+     `keep_list_open` accepts `const` for `<const N: T>`, and `Brackets::note`
+     sets `self_ending = true` when `if` follows `const`.
+     `crates/sisuc/src/parser/item.rs` treats `const NAME` as single-line,
+     `const fn` as brace-ended with `header` reading the name at `start + 2`,
+     and top-level `const if` through its whole `else` chain.
      `member_lines`, `member`, `enum_line`, and `extend_line` accept `const fn`
      methods on `struct`, `enum`, and `extend` blocks.
 
@@ -130,9 +135,9 @@ const fn pow2(n: i64) -> i64 {
    - **Unused-code warning and safe-fix safety.**
      No unused-code warning or safe fix may ignore a use in a skipped branch.
      A syntactic walk over skipped top-level `const if` branches marks every
-     occurring name as read, written, and used.
-     That covers `W0002`, `W0008`, `W0012`, and `W0014`, keeping safe fixes on
-     one target from breaking another target.
+     occurring item, field, and variant name as used.
+     That covers `W0012` and `W0013`, keeping safe fixes on one target from
+     breaking another target.
 
 ```sisu
 const if std.target.os == "linux" {
@@ -380,7 +385,7 @@ const fn dot<const N: i64>(a: FixedArray<f64, N>, b: FixedArray<f64, N>) -> f64 
   `-O2` never diverge.
 - **Simplicity and one obvious way ([ADR 0004](0004-python-syntax-rust-semantics-swift-memory-model.md)).**
   One `const` keyword covers `const NAME = expr`, `const fn`, and top-level
-  `const if` with zero new keywords and zero breaking Milestone 4 churn.
+  `const if` with zero new keywords and familiar spelling.
   Top-level `const if` eliminates `@cfg` and keeps [ADR 0055](0055-attributes.md)
   attributes purely declarative.
 - **Performance.**
@@ -417,8 +422,9 @@ Checked against primary sources via GitHits on 2026-12-31.
   `doc/langref/test_inline_for.zig:3-16`).**
   Zig unrolls loops over compile-time-known inputs so each iteration binds a
   compile-time constant value.
-  Sisu adopts compile-time unrolling as `const for`, keeping generic bodies
-  definition-checked under [ADR 0023](0023-generics-are-monomorphized-and-checked-at-the-definition.md).
+  The companion static-reflection ADR can adopt this as `const for`, keeping
+  generic bodies definition-checked under
+  [ADR 0023](0023-generics-are-monomorphized-and-checked-at-the-definition.md).
 - **`inkwell` 0.11.0 (`github:thedan64/inkwell@4da592ef`, pinned in
   `Cargo.lock`, `src/context.rs:1060-1062`, `src/types/array_type.rs:157-159`,
   `src/types/struct_type.rs:434-436`).**
@@ -440,17 +446,17 @@ Checked against primary sources via GitHits on 2026-12-31.
   Rejected.
   Allows type errors inside generic bodies on valid calls, breaking
   [ADR 0023](0023-generics-are-monomorphized-and-checked-at-the-definition.md).
-  Concrete `const if` already skips dead branches for target selection without
-  changing generic type checking.
-- **Type-check both branches of concrete `const if` (and add `@cfg` later).**
+  Top-level `const if` already skips dead branches for target selection
+  without changing generic type checking.
+- **Type-check both branches of top-level `const if` (and add `@cfg` later).**
   Rejected.
   A macOS build would fail on Linux-only `extern fn` calls inside
   `const if std.target.os == "linux"`, forcing a second conditional-compilation
   mechanism that breaks [ADR 0055](0055-attributes.md).
-- **Replace shipped `const NAME = expr` with `const let NAME = expr`.**
+- **Replace `const NAME = expr` with `const let NAME = expr`.**
   Rejected (amended 2026-12-31).
-  Renaming breaks shipped Milestone 4 syntax, grows `docs/register.md` lexer
-  debt row 3, and conflicts with Rust, TypeScript, and C# muscle memory.
+  Adding `let` adds a `const let` form that differs from Rust, TypeScript, and
+  C# habits without saving lexer changes needed by `const fn` and `const if`.
 - **Ship body `const if` and `const for` ahead of static reflection.**
   Rejected (amended 2026-12-31).
   Plain `if` and `for` inside `const fn` already run in `mir::eval`; unrolling
@@ -466,10 +472,14 @@ Checked against primary sources via GitHits on 2026-12-31.
 
 ## Consequences
 
-- `crates/sisuc/src/parser/` updates `item.rs` (`const fn`, top-level `const if`
-  through `else` chains, `member_lines`, `member`, `enum_line`, `extend_line`)
-  and `stmt.rs` (local `const NAME = expr`), without growing `docs/register.md`
-  lexer debt row 3.
+- `crates/sisuc/src/lexer/mod.rs` (`Statements::read`, `keep_list_open`,
+  `Brackets::note`) and `selfhost/lexer.sisu` add rules for `const fn`,
+  `const N: T`, and top-level `const if`.
+  This grows `docs/register.md` lexer debt row 3 without adding a keyword.
+- `crates/sisuc/src/parser/` updates `item.rs` (`const fn`, `header` at
+  `start + 2` for `const fn`, top-level `const if` through `else` chains,
+  `member_lines`, `member`, `enum_line`, `extend_line`) and `stmt.rs` (local
+  `const NAME = expr`).
   `crates/sisuc/src/parser/ty.rs` adds `const N: T` parameters and braced
   `{ expr }` const arguments in `type_args_follow` while preserving ADR 0066's
   expression-position literal rule.
@@ -484,8 +494,8 @@ Checked against primary sources via GitHits on 2026-12-31.
   `BACK_EDGES` in `crates/architecture/tests/architecture.rs`).
   It adds dependency-order resolution with const-and-type cycle checks,
   `const fn` purity checks, and `const` generic checks.
-  It also records skipped-branch names for `W0002`, `W0008`, `W0012`, and
-  `W0014`.
+  It also records skipped-branch item, field, and variant names for `W0012`
+  and `W0013`.
 - `crates/sisuc/src/mir/` adds `mir::eval` and a per-function concrete lowering
   entry point in `mir::lower`.
   Reporting Stage B failures in `sisu check` depends on the unbuilt
