@@ -436,3 +436,7 @@ Checked against primary sources via GitHits on 2026-12-30.
 - C FFI packages prove that conditional compilation (`@cfg`) or target-file
   selection is required, triggering a dedicated ADR amending
   [ADR 0055](0055-attributes.md).
+
+Note (2026-12-31, [ADR 0067](0067-compile-time-evaluation-uses-const-and-mir.md)):
+top-level and body `const if` over `std.target.*` supersedes the deferred
+`@cfg` note above, keeping [ADR 0055](0055-attributes.md) unchanged.

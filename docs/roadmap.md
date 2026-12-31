@@ -1379,9 +1379,10 @@ concurrent TCP service with graceful shutdown and task-isolated panic recovery.
   `[..init, last]`) match `[T]` and `FixedArray<T, N>`. Copyable `[T]` binds
   O(1) ADR 0042 slices, `NoCopy` `[T]` is test-only, and `FixedArray<T, N>`
   binds inline `..rest`.
-- **Conditional compilation (`@cfg`, deferred).** Kept on hold until Horizon 2
-  C FFI (`sisu-bindgen`) and cross-platform packages prove concrete need,
-  leaving [ADR 0055](adr/0055-attributes.md) unchanged.
+- **Conditional compilation (`@cfg`, superseded).** Replaced by top-level and
+  body `const if` over `std.target.*` in
+  [ADR 0067](adr/0067-compile-time-evaluation-uses-const-and-mir.md), keeping
+  [ADR 0055](adr/0055-attributes.md) attributes purely declarative.
 
 ### Systems data and performance
 
@@ -1519,20 +1520,26 @@ Building on [ADR 0058](adr/0058-tests-run-in-isolated-processes-with-compiler-co
 
 ### Compile-time evaluation and static reflection
 
-Decided 2026-12-29 in two bounded layers that preserve
+Split into two bounded Horizon 3 layers that preserve
 [ADR 0023](adr/0023-generics-are-monomorphized-and-checked-at-the-definition.md)
 and [ADR 0006](adr/0006-values-correctness-simplicity-readability-performance.md):
 
-- **Explicit `const fn` on a MIR interpreter:** pure functions marked
-  `const fn` run inside a deterministic, step-bounded MIR interpreter with no
-  I/O. Using MIR keeps cross-compilation independent of host architecture.
-  Results feed `const` tables, `FixedArray<T, N>` lengths, and struct `where`
-  invariants.
-- **Static compile-time reflection:** compiler-checked static introspection
-  over struct fields and enum variants (`fields_of<T>()`, `variants_of<T>()`)
-  that respects `pub` privacy and leaves zero runtime metadata in the binary.
-  JSON codecs, binary serializers, and CLI parsers stay ordinary Sisu code
-  without macros.
+- **Compile-time evaluation (`const fn`, `const let`, `const if`, `const for`,
+  and `const N: T`).** Proposed in
+  [ADR 0067](adr/0067-compile-time-evaluation-uses-const-and-mir.md)
+  (2026-12-31). One `const` modifier prefixes functions, unified top-level and
+  local constants, target and compile-time branches (replacing `@cfg`), and
+  homogeneous unrolled loops. Pure `const fn` runs in a deterministic,
+  step-bounded `mir::eval` interpreter independent of host architecture,
+  emitting frozen aggregates as read-only globals with `STATIC_COUNT`. Results
+  feed lookup tables, generic `FixedArray<T, N>` and `Simd<T, N>` lengths
+  ([ADR 0065](adr/0065-fixed-arrays-and-portable-simd-are-inline-value-types.md)),
+  and struct `where` invariants.
+- **Static compile-time reflection (separate Horizon 3 ADR).** Compiler-checked
+  introspection over struct fields and enum variants (`fields_of<T>()`,
+  `variants_of<T>()`) plugging into `const for`, respecting `pub` privacy and
+  leaving zero runtime metadata in the binary. Waits for static interface
+  methods and Milestones 10 and 11 before its dedicated ADR.
 
 ### Library builds, platforms, and self-hosting
 
@@ -1886,9 +1893,17 @@ on real systems software and self-hosting:
   every name mutable, answers part of it; until then let-else takes `let mut`
   only before a single name
   ([ADR 0044](adr/0044-let-else-and-jumps-are-expressions.md)).
-- **Compile-time evaluation and reflection.** Decided 2026-12-29 for Horizon 3.
-  Pure functions marked `const fn` run in a deterministic, step-bounded `mir`
-  interpreter with no I/O. Static reflection inspects fields and variants
-  (`fields_of`, `variants_of`) while respecting `pub` privacy. Generic bodies
-  stay definition-checked ([ADR 0023](adr/0023-generics-are-monomorphized-and-checked-at-the-definition.md)),
+- **Compile-time evaluation and reflection.** Compile-time evaluation is
+  proposed in
+  [ADR 0067](adr/0067-compile-time-evaluation-uses-const-and-mir.md)
+  (2026-12-31).
+  One `const` modifier covers `const fn`, `const let`, `const if` (replacing
+  `@cfg`), and homogeneous `const for` alongside `const N: T` generic
+  parameters.
+  A deterministic `mir::eval` interpreter runs pure `const fn` code and emits
+  frozen read-only globals.
+  Static reflection (`fields_of<T>()`, `variants_of<T>()`) stays a separate
+  Horizon 3 ADR once static interface methods and Milestones 10 and 11 settle.
+  Generic bodies stay definition-checked
+  ([ADR 0023](adr/0023-generics-are-monomorphized-and-checked-at-the-definition.md)),
   with zero runtime metadata in the binary.
