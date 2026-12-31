@@ -328,7 +328,7 @@ impl Checker<'_> {
             place: tir::Place::Local(iter_local),
             value: local(temp, iter_ty, span),
             span,
-            cover: None,
+            cover: Vec::new(),
         };
         let back = tir::Block {
             stmts: vec![store_back],
