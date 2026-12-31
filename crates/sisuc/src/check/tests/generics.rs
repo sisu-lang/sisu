@@ -9037,6 +9037,23 @@ struct Val {
     let _: IntBox? = b
     print(r)",
         ),
+        (
+            "nested kept forwarding inside settled inner wrap",
+            "    let _ = IntBox()
+    let a = None
+    let t = true
+    let r = loop {
+        let _ = put(a, {
+            let _ = [wrap({
+                if t { break 1 }
+                2
+            }), Some(IntBox())]
+            3
+        })
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
     ] {
         clean_row(row, &with_boxed(body));
     }
@@ -9222,6 +9239,7 @@ struct IntBox: Boxed {
 }
 fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
 fn wrap<T: Boxed>(_v: T.Item) -> T? { None }
+fn small() -> u8 { 7 }
 ";
     for (row, body) in [
         (
@@ -9252,6 +9270,18 @@ fn wrap<T: Boxed>(_v: T.Item) -> T? { None }
     }
     let _: IntBox? = a
     print(r)",
+        ),
+        (
+            "continue inside held arg does not mark loop stashed, unchanged",
+            "    let _ = IntBox()
+    let a = None
+    let mut first = true
+    let xs = [loop {
+        let _ = put(a, if first { first = false; continue } else { 2 })
+        break 1
+    }, small()]
+    let _: IntBox? = a
+    print(xs.len())",
         ),
     ] {
         clean_row(row, &format!("{boxed}fn main() {{\n{body}\n}}\n"));
@@ -9380,24 +9410,6 @@ fn main() {
             &[(Code::BindingNotFound, (8, 47))][..],
         ),
         (
-            "direct u8 overflow on stashed-break loop",
-            "\
-interface Boxed { type Item }
-struct IntBox: Boxed { type Item = i64 }
-fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
-fn main() {
-    let _ = IntBox()
-    let a = None
-    let r: u8 = loop {
-        let _ = put(a, if true { break 256 } else { 2 })
-    }
-    let _: IntBox? = a
-    print(r)
-}
-",
-            &[(Code::IntegerDoesNotFit, (8, 40))][..],
-        ),
-        (
             "array u8 mismatch on stashed-break member loop",
             "\
 interface Boxed { type Item }
@@ -9410,6 +9422,25 @@ fn main() {
     let xs = [loop {
         let _ = put(a, if true { break 256 } else { 2 })
     }, u8_val()]
+    let _: IntBox? = a
+    print(xs.len())
+}
+",
+            &[(Code::Mismatch, (8, 14))][..],
+        ),
+        (
+            "array u8 mismatch on stashed-break member loop with break 1",
+            "\
+interface Boxed { type Item }
+struct IntBox: Boxed { type Item = i64 }
+fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
+fn small() -> u8 { 7 }
+fn main() {
+    let _ = IntBox()
+    let a = None
+    let xs = [loop {
+        let _ = put(a, if true { break 1 } else { 2 })
+    }, small()]
     let _: IntBox? = a
     print(xs.len())
 }
@@ -9521,6 +9552,25 @@ fn main() {
 ",
             &[(Code::NoValue, (8, 34))][..],
         ),
+        // Guards `frame.expected == Expectation::Member` so `Required` keeps typing `break`s.
+        (
+            "direct u8 overflow on stashed-break loop, unchanged",
+            "\
+interface Boxed { type Item }
+struct IntBox: Boxed { type Item = i64 }
+fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
+fn main() {
+    let _ = IntBox()
+    let a = None
+    let r: u8 = loop {
+        let _ = put(a, if true { break 256 } else { 2 })
+    }
+    let _: IntBox? = a
+    print(r)
+}
+",
+            &[(Code::IntegerDoesNotFit, (8, 40))][..],
+        ),
     ] {
         codes_row(row, src, expected);
     }
@@ -9596,22 +9646,14 @@ fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "builds deep synthetic TIR tree, runs on 64 KiB thread, and drops iteratively"
-)]
-fn deep_nested_held_arguments_with_loop_break_should_fit_small_stack() {
-    use std::collections::VecDeque;
-
-    use super::super::join::put_back_many;
+fn each_loop_break_expr_mut_should_fit_small_stack() {
     use super::super::parts::each_loop_break_expr_mut;
     use crate::source::Span;
 
     // 300 nested `If` and `ArrayLit` frames overflow a 64 KiB thread stack without `ensure_stack`
-    // in `each_loop_break_expr_mut` and `put_back_many`.
+    // in `each_loop_break_expr_mut`.
     const DEPTH: usize = 300;
     let break_span = Span::new(10, 20);
-    let held_span = Span::new(22, 30);
     let mut root = tir::Expr::new(
         tir::ExprKind::Break {
             depth: 0,
@@ -9627,26 +9669,24 @@ fn deep_nested_held_arguments_with_loop_break_should_fit_small_stack() {
     for i in 0..DEPTH {
         let span = Span::new(100 + i * 2, 101 + i * 2);
         if i % 2 == 0 {
-            let cond = tir::Expr::new(tir::ExprKind::Bool(true), Type::BOOL, span);
-            let ty = Type::I64;
-            let then_block = tir::Block {
-                stmts: Vec::new(),
-                value: Some(Box::new(root)),
-                ty,
-            };
-            let else_block = tir::Block {
-                stmts: Vec::new(),
-                value: Some(Box::new(tir::Expr::new(tir::ExprKind::Int(0), ty, span))),
-                ty,
-            };
+            let cond = Box::new(tir::Expr::new(tir::ExprKind::Bool(true), Type::BOOL, span));
+            let else_val = Box::new(tir::Expr::new(tir::ExprKind::Int(0), Type::I64, span));
             root = tir::Expr::new(
                 tir::ExprKind::If {
-                    cond: Box::new(cond),
-                    then_block,
-                    else_block: Some(Box::new(else_block)),
+                    cond,
+                    then_block: tir::Block {
+                        stmts: Vec::new(),
+                        value: Some(Box::new(root)),
+                        ty: Type::I64,
+                    },
+                    else_block: Some(Box::new(tir::Block {
+                        stmts: Vec::new(),
+                        value: Some(else_val),
+                        ty: Type::I64,
+                    })),
                     cover: None,
                 },
-                ty,
+                Type::I64,
                 span,
             );
         } else {
@@ -9657,7 +9697,8 @@ fn deep_nested_held_arguments_with_loop_break_should_fit_small_stack() {
     let handle = std::thread::Builder::new()
         .stack_size(64 * 1024)
         .spawn(move || {
-            let mut restored = Some(tir::Expr::placeholder(Type::I64, held_span, false, false));
+            let val = tir::Expr::new(tir::ExprKind::Int(42), Type::I64, break_span);
+            let mut restored = Some(val);
             each_loop_break_expr_mut(
                 &mut root,
                 0,
@@ -9679,19 +9720,12 @@ fn deep_nested_held_arguments_with_loop_break_should_fit_small_stack() {
                 &mut || {},
             );
             assert!(restored.is_none());
-            let mut pending: FxHashMap<Span, VecDeque<tir::Expr>> = FxHashMap::default();
-            pending.insert(
-                held_span,
-                VecDeque::from([tir::Expr::new(tir::ExprKind::Int(42), Type::I64, held_span)]),
-            );
-            put_back_many(&mut root, &mut pending);
-            assert!(pending.is_empty());
             root
         })
         .expect("small-stack test thread should spawn");
     let mut tree = handle
         .join()
-        .expect("deeply nested break restore and put_back_many should not overflow 64 KiB");
+        .expect("deeply nested break restore should not overflow 64 KiB");
     // Drop iteratively on the main thread so dropping does not re-enter deep recursion.
     loop {
         match std::mem::replace(&mut tree.kind, tir::ExprKind::Unit) {

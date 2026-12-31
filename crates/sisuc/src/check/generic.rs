@@ -26,9 +26,8 @@ use super::reports::{Held, Reported};
 use super::stmt::BlockSoFar;
 use super::use_kind::Use;
 use super::{
-    Binding, BreakNode, BreakStashKind, Checked, Checker, Declared, Definition, DiagnosticKind,
-    Expectation, Origin, Poisoned, block_value, built_in_type, is_kept, own_args, payload, tail,
-    type_of,
+    Binding, BreakStashKind, Checked, Checker, Declared, Definition, DiagnosticKind, Expectation,
+    Origin, Poisoned, block_value, built_in_type, is_kept, own_args, payload, tail, type_of,
 };
 use crate::ast::{self, StmtKind};
 use crate::diagnostic::{ArgumentsForm, Diagnostic, Expected, MainForm, NoValueCause, Unwrap};
@@ -3677,16 +3676,9 @@ impl Checker<'_> {
                         let at = arg.value.span;
                         let range_start = self.table.held_len();
                         let held_id = self.table.fresh_held_id();
-                        let node_id = self.body.state.break_stashes.nodes.len();
-                        let parent = self.body.state.break_stashes.active.last().copied();
-                        self.body.state.break_stashes.nodes.push(BreakNode {
-                            kind: BreakStashKind::Held { id: held_id },
-                            depth: super::stmt::body_depth(&self.body.state.loops),
-                            parent,
-                        });
-                        self.body.state.break_stashes.active.push(node_id);
+                        self.push_break_node(BreakStashKind::Held { id: held_id });
                         let value = self.value(&arg.value, Expectation::Member);
-                        self.body.state.break_stashes.active.pop();
+                        self.pop_break_node();
                         if value.is_err() {
                             self.record_dropped_held(at);
                         }
@@ -8406,10 +8398,14 @@ impl Checker<'_> {
     /// work. `kept` links those targets to any active stash when it consumes the work.
     fn check_ahead<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> (R, bool, Vec<usize>) {
         let mark = self.body.state.break_stashes.ahead_breaks.len();
-        self.body.state.break_stashes.ahead_depth += 1;
+        self.body.state.break_stashes.ahead_marks.push(mark);
         let (result, jumped) = self.jumps(f);
-        self.body.state.break_stashes.ahead_depth -= 1;
-        let breaks = self.body.state.break_stashes.ahead_breaks.split_off(mark);
+        self.body.state.break_stashes.ahead_marks.pop();
+        let mut breaks = self.body.state.break_stashes.ahead_breaks.split_off(mark);
+        if breaks.len() > 1 {
+            let mut seen: FxHashSet<usize> = FxHashSet::default();
+            breaks.retain(|target| seen.insert(*target));
+        }
         (result, jumped, breaks)
     }
 
@@ -8428,19 +8424,13 @@ impl Checker<'_> {
         let breaks = std::mem::take(breaks);
         if !breaks.is_empty() {
             let active = self.body.state.break_stashes.active.last().copied();
-            let recording = self.body.state.break_stashes.ahead_depth > 0;
             for target in breaks {
                 if let Some(super::LoopContext::Body(frame)) = self.body.state.loops.get_mut(target)
-                    && frame.kind == super::LoopKind::Loop
                 {
                     if let Some(node) = active {
                         frame.stashed.push(node);
                     }
-                    if recording
-                        && self.body.state.break_stashes.ahead_breaks.last() != Some(&target)
-                    {
-                        self.body.state.break_stashes.ahead_breaks.push(target);
-                    }
+                    self.body.state.break_stashes.record_ahead_break(target);
                 }
             }
         }

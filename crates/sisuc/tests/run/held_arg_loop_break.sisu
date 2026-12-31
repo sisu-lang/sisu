@@ -14,6 +14,10 @@ struct UnitBox: Boxed {
     type Item = unit
 }
 
+struct StrBox: Boxed {
+    type Item = string
+}
+
 struct Acc {
     _total: i64
     fn add<T: Boxed>(mut self, _b: T?, v: T.Item) -> T.Item {
@@ -30,10 +34,12 @@ fn take_opt(_x: IntBox?) -> i64 { 0 }
 fn nop() {}
 
 fn main() {
-    let truth = (read_line() ?? "ok") == "ok"
+    let seed = read_line() ?? "ok"
+    let truth = seed == "ok"
     let falsy = !truth
     let _ = IntBox()
     let _ = UnitBox()
+    let _ = StrBox()
 
     // 1. Primary #1057
     let a1 = None
@@ -353,4 +359,50 @@ fn main() {
     let _: IntBox? = a29
     let _: IntBox? = b29
     print(r29) // 2
+
+    // 30. Nested kept forwarding inside settled inner wrap
+    let a30 = None
+    let r30 = loop {
+        let _ = put(a30, {
+            let _ = [wrap({
+                if truth { break 1 }
+                2
+            }), Some(IntBox())]
+            3
+        })
+    }
+    let _: IntBox? = a30
+    print(r30) // 1
+
+    // 31. Runtime-seeded heap string break wrapped via Wrap(Loop)
+    let a31 = None
+    let r31 = if truth {
+        loop {
+            let _ = put(a31, if truth { break seed + "!" } else { seed + "?" })
+        }
+    } else {
+        None
+    }
+    let _: StrBox? = a31
+    print(r31 ?? "none") // ok!
+
+    // 32. Runtime-seeded heap string break boxed via ToAny(Loop)
+    let a32 = None
+    let r32: any Display = if truth {
+        loop {
+            let _ = put(a32, if truth { break seed + "!" } else { seed + "?" })
+        }
+    } else {
+        0
+    }
+    let _: StrBox? = a32
+    print(r32) // ok!
+
+    // 33. Earlier heap-string argument in put2 released when later held arg breaks
+    let a33 = None
+    let r33 = loop {
+        let _ = put2(a33, seed + "-left", if truth { break seed + "-right" } else { seed + "-else" })
+    }
+    let _: StrBox? = a33
+    print(r33) // ok-right
 }

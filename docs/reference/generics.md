@@ -191,6 +191,7 @@ For example, `first([]) ?? 1` and `id(s.name()) == 7` infer from the other side.
 - An integer literal argument takes the type that the expected type gives. This is also true under `dbg`, a block, an `if`, a `match` or another generic call: `let d: u8 = id({ 250 })` is valid.
 - A concrete argument gives the literals of the same type parameter their type. In `pick(1, x)` and `pick(x, 1)` with an `x: u8`, `T` is `u8`.
 - A `loop` argument is a member of the join of its type parameter, and its `break` values are a join too ([Joins](expressions.md#joins)). With a `v: u8`, `pick(v, loop { break 1 })` and `pick(loop { break 1 }, v)` are each valid, and `T` is `u8`. With no other member, the `break` values give the type: `id(loop { break 1 })` is an `i64`. An expected type gives the type of the loop too: `let r: Result<u8, i64> = Ok(loop { break 1 })` and `let x: u8? = id(loop { break 1 })` are valid. With an `o: u8?`, so is `o ?? id(loop { break 1 })`.
+- A `loop` whose `break` sits inside an open associated-type argument or an outer `break` value fixes its type before an enclosing join. An explicit type on the loop, such as `let r: u8 = loop { ... }`, still types its `break`s.
 
 **Optionals**
 

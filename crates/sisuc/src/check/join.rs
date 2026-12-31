@@ -4078,7 +4078,8 @@ pub(super) fn waiting_call(table: &Table, e: &mut tir::Expr, ty: Type) -> bool {
 }
 
 /// Puts `value` in place of the `None` that a held argument at `at` left in `e` (see
-/// `Table::hold`). Returns whether it found that place, entering only nodes whose spans hold `at`.
+/// `Table::hold_with_id`). Returns whether it found that place, entering only nodes whose spans
+/// hold `at`.
 pub(super) fn put_back(e: &mut tir::Expr, at: Span, value: &mut Option<tir::Expr>) -> bool {
     #[cfg(test)]
     super::reached("put_back");
@@ -4187,11 +4188,11 @@ pub(super) fn put_back_many(e: &mut tir::Expr, pending: &mut FxHashMap<Span, Vec
 /// Calls `f` on each value position directly in `e`. These are each branch's value of an `if` or
 /// an `if let` with an `else` and of a `match`, and a block's value. They are also each element
 /// of an array literal, the fill value of `[v; n]`, the payload of a `Some` and the operand of
-/// `dbg`. In a loop, they are each `break` value that ends that loop. A block with no value gives
-/// `f` a `unit` at the span of `e`, which the block keeps only when `f` changes it. A `match`
-/// with the made arm of an `if let` without an `else` has no value, so it has no value position.
-/// Walks the same join and wrapper forms as `generic::member_walk` and
-/// `expr::{nested_join, without_value}`.
+/// `dbg`. In a loop without stashed `break`s, they are each `break` value that ends that loop; a
+/// `stashed` loop converts at its top. A block with no value gives `f` a `unit` at the span of
+/// `e`, which the block keeps only when `f` changes it. A `match` with the made arm of an `if let`
+/// without an `else` has no value, so it has no value position. Walks the same join and wrapper
+/// forms as `generic::member_walk` and `expr::{nested_join, without_value}`.
 #[expect(
     clippy::too_many_lines,
     reason = "matches every value-producing expression shape alongside loop-break walking"

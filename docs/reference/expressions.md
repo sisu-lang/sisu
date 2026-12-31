@@ -244,6 +244,7 @@ fn main() {
 
 - The values of the `break`s of a loop are the members of a [join](#joins). [E0032](../diagnostics/E0032.md)
 - The expected type is the type of the loop. With none, the join of the `break` values gives it. So with a `v: u8`, `loop { if c { break 1 }; break v }` is a `u8`, as is `loop { if c { break v }; break 1 }`. `v + loop { break 1 }` and `loop { break 1 } + v` are `u8`s too.
+- A loop whose `break` sits inside an open associated-type argument or an outer `break` value fixes its type before an enclosing join. An explicit type on the loop, such as `let r: u8 = loop { ... }`, still types its `break`s.
 - A `break` value of the type `never` takes the type of the other `break` values, as a branch of an `if` does.
 - The loop has the type `never` only when it has no `break`, or when each `break` has a value of the type `never` ([Types](types.md#never)).
 

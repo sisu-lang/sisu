@@ -534,10 +534,21 @@ type AheadEntry = ((Span, bool), Option<generic::Ahead>, bool, Vec<usize>);
 struct BreakStashes {
     active: Vec<usize>,
     nodes: Vec<BreakNode>,
-    /// Nesting depth of active `check_ahead` calls recording pre-checked `break` targets.
-    ahead_depth: usize,
-    /// Loop targets broken while `ahead_depth > 0`, split off per `Ahead` entry.
+    /// Start offsets in `ahead_breaks` for active `check_ahead` frames.
+    ahead_marks: Vec<usize>,
+    /// Loop targets broken inside active `check_ahead` frames, split off per `Ahead` entry.
     ahead_breaks: Vec<usize>,
+}
+
+impl BreakStashes {
+    /// Records `target` in the innermost active `check_ahead` frame if not already last there.
+    fn record_ahead_break(&mut self, target: usize) {
+        if let Some(&mark) = self.ahead_marks.last()
+            && self.ahead_breaks[mark..].last() != Some(&target)
+        {
+            self.ahead_breaks.push(target);
+        }
+    }
 }
 
 /// One `break` slot in a `LoopFrame` before its value moves back into the loop body.

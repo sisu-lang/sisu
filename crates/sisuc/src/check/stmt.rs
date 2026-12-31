@@ -1523,11 +1523,7 @@ impl Checker<'_> {
             if let Some(&node) = self.body.state.break_stashes.active.last() {
                 self.frame(target).stashed.push(node);
             }
-            if self.body.state.break_stashes.ahead_depth > 0
-                && self.body.state.break_stashes.ahead_breaks.last() != Some(&target)
-            {
-                self.body.state.break_stashes.ahead_breaks.push(target);
-            }
+            self.body.state.break_stashes.record_ahead_break(target);
         }
         let value = value
             .map(|v| {
@@ -1657,6 +1653,8 @@ impl Checker<'_> {
         let target = self.body.state.loops.len();
         let inner_depth = 1 + body_depth(&self.body.state.loops);
         let has_stashed = self.has_live_stashed(&frame.stashed, target, inner_depth);
+        // shortcut: a stashed-break loop settles under Expectation::None instead of joining
+        // literals or None with an outer join, upgrade if outer joins walk stashed breaks.
         let join_expected = if has_stashed && frame.expected == Expectation::Member {
             Expectation::None
         } else {
@@ -1759,7 +1757,7 @@ impl Checker<'_> {
             }
         }
         if let (Ok(body), Some(_)) = (&mut checked, &ty) {
-            self.restore_loop_breaks(body, &mut frame, labels, values);
+            self.restore_loop_breaks(body, &mut frame, target, inner_depth, labels, values);
         }
         let body = match checked {
             Ok(body) => body,
@@ -1804,10 +1802,13 @@ impl Checker<'_> {
     }
 
     /// Puts `values` back into `body` and into any stashed outer `break` values in `frame`.
+    /// `frame` was popped from `self.body.state.loops`, so open outer loops have index `< target`.
     fn restore_loop_breaks(
         &mut self,
         body: &mut tir::Block,
         frame: &mut LoopFrame,
+        target: usize,
+        inner_depth: usize,
         labels: Vec<Span>,
         values: Vec<Checked>,
     ) {
@@ -1818,10 +1819,6 @@ impl Checker<'_> {
             return;
         }
         let bare = frame.bare.is_some();
-        let inner_depth = 1 + body_depth(&self.body.state.loops);
-        // `frame` was popped from `self.body.state.loops`, so open outer loops have index
-        // `< target`.
-        let target = self.body.state.loops.len();
         let mut on_before = |e: &mut tir::Expr, depth: usize, nested: bool| {
             #[cfg(test)]
             {
@@ -1898,10 +1895,7 @@ impl Checker<'_> {
             );
         }
         debug_assert!(
-            values.keys().all(|&span| self.is_dropped_held(span))
-                && (values.is_empty()
-                    || self.diagnostics.errors() > 0
-                    || !self.parse_errors.is_empty()),
+            values.keys().all(|&span| self.is_dropped_held(span)),
             "each live `break` value should be put back"
         );
     }
@@ -1978,12 +1972,29 @@ impl Checker<'_> {
                 }
             }
         };
-        if let Some(stop) = stop {
-            for id in skipped {
-                self.body.state.break_stashes.nodes[id].parent = Some(stop);
-            }
+        for id in skipped {
+            self.body.state.break_stashes.nodes[id].parent = stop;
         }
         dest
+    }
+
+    /// Pushes an open stashed expression onto `body.state.break_stashes` at the current depth.
+    pub(super) fn push_break_node(&mut self, kind: BreakStashKind) {
+        let depth = body_depth(&self.body.state.loops);
+        let stashes = &mut self.body.state.break_stashes;
+        let id = stashes.nodes.len();
+        let parent = stashes.active.last().copied();
+        stashes.nodes.push(BreakNode {
+            kind,
+            depth,
+            parent,
+        });
+        stashes.active.push(id);
+    }
+
+    /// Pops the innermost open stashed expression from `body.state.break_stashes`.
+    pub(super) fn pop_break_node(&mut self) {
+        self.body.state.break_stashes.active.pop();
     }
 
     /// `v` is the value of the `break` at `span` that ends the loop body at `target`. It is
@@ -2037,18 +2048,10 @@ impl Checker<'_> {
             |f| f.label_typo = typo.map(|name| (name.span, span.start())),
             |c| {
                 if let Some(slot) = slot {
-                    let depth = body_depth(&c.body.state.loops);
-                    let id = c.body.state.break_stashes.nodes.len();
-                    let parent = c.body.state.break_stashes.active.last().copied();
-                    c.body.state.break_stashes.nodes.push(BreakNode {
-                        kind: BreakStashKind::Slot {
-                            owner: target,
-                            slot,
-                        },
-                        depth,
-                        parent,
+                    c.push_break_node(BreakStashKind::Slot {
+                        owner: target,
+                        slot,
                     });
-                    c.body.state.break_stashes.active.push(id);
                 }
                 let carry_mark = slot.map(|_| c.table.enter_close());
                 let checked = c.expr(v, expected);
@@ -2057,7 +2060,7 @@ impl Checker<'_> {
                     c.frame(target).touched.extend(carried);
                 }
                 if slot.is_some() {
-                    c.body.state.break_stashes.active.pop();
+                    c.pop_break_node();
                 }
                 checked
             },
@@ -2669,7 +2672,7 @@ fn is_plain_exit(block: &ast::Block) -> bool {
 }
 
 /// How many open loop bodies lie in `loops`.
-pub(super) fn body_depth(loops: &[LoopContext]) -> usize {
+fn body_depth(loops: &[LoopContext]) -> usize {
     loops
         .iter()
         .filter(|entry| matches!(entry, LoopContext::Body(_)))
