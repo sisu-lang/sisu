@@ -7584,7 +7584,7 @@ impl From<DiagnosticKind> for Diagnostic {
                     "a multiline string cannot appear inside an interpolation",
                 )
                 .with_label("multiline string inside an interpolation")
-                .with_help("bind the multiline string to a variable first"),
+                .with_help("bind the multiline string with `let` first"),
             },
             DiagnosticKind::MultilineStringIndent { at, closing } => Diagnostic::coded(
                 code,

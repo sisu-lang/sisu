@@ -471,47 +471,48 @@ fn lex_inner(source: &str, allow_hidden: bool) -> Result<Lexed<'_>, Diagnostic> 
                 }
                 continue;
             }
-            'r' if raw_prefix(source, start).is_some() => {
-                let (hashes, is_multiline) = raw_prefix(source, start)
-                    .expect("raw_prefix should return Some after guard check");
-                // Consume hashes and opening quote(s).
-                let open_len = 1 + hashes + if is_multiline { 3 } else { 1 };
-                for _ in 0..open_len - 1 {
-                    chars.next();
-                }
-                let open = Span::new(start, start + open_len);
-                if is_multiline {
-                    let (kind, cut) = brackets.multiline_string(
-                        source,
-                        start,
-                        open,
-                        true,
-                        hashes,
-                        false,
-                        &mut chars,
-                        &mut breaks,
-                        &mut tokens,
-                        &mut diagnostics,
-                    );
-                    skipped = cut.or(skipped);
-                    let Some(kind) = kind else { continue };
-                    kind
-                } else {
-                    let text = literal::raw_single_line(
-                        source,
-                        open,
-                        &mut chars,
-                        hashes,
-                        &mut diagnostics,
-                    );
-                    TokenKind::Str(text)
-                }
-            }
             c if c.is_ascii_alphabetic() || c == '_' || (allow_hidden && c == '$') => {
-                let end = take_while(&mut chars, source, |c| {
-                    c.is_ascii_alphanumeric() || c == '_'
-                });
-                keyword_or_ident(&source[start..end])
+                if c == 'r'
+                    && let Some((hashes, is_multiline)) = raw_prefix(source, start)
+                {
+                    // Consume hashes and opening quote(s).
+                    let open_len = 1 + hashes + if is_multiline { 3 } else { 1 };
+                    for _ in 0..open_len - 1 {
+                        chars.next();
+                    }
+                    let open = Span::new(start, start + open_len);
+                    if is_multiline {
+                        let (kind, cut) = brackets.multiline_string(
+                            source,
+                            start,
+                            open,
+                            true,
+                            hashes,
+                            false,
+                            &mut chars,
+                            &mut breaks,
+                            &mut tokens,
+                            &mut diagnostics,
+                        );
+                        skipped = cut.or(skipped);
+                        let Some(kind) = kind else { continue };
+                        kind
+                    } else {
+                        let text = literal::raw_single_line(
+                            source,
+                            open,
+                            &mut chars,
+                            hashes,
+                            &mut diagnostics,
+                        );
+                        TokenKind::Str(text)
+                    }
+                } else {
+                    let end = take_while(&mut chars, source, |c| {
+                        c.is_ascii_alphanumeric() || c == '_'
+                    });
+                    keyword_or_ident(&source[start..end])
+                }
             }
             c if c.is_ascii_digit() || c == '\'' => {
                 literal::token(source, start, &mut chars, &mut diagnostics, &tokens)
@@ -1394,7 +1395,7 @@ impl Brackets {
             (f.open, f.token, f.before, f.pieces)
         } else {
             let before = diagnostics.len();
-            if literal::check_multiline_opening(
+            if !literal::check_multiline_opening(
                 source,
                 chars,
                 breaks,
@@ -1402,9 +1403,7 @@ impl Brackets {
                 open,
                 kind,
                 diagnostics,
-            )
-            .is_err()
-            {
+            ) {
                 return (Some(TokenKind::Str(String::new())), Some(start));
             }
             (open, tokens.len(), before, Vec::new())
@@ -1445,22 +1444,20 @@ impl Brackets {
                 indent_span,
             } => {
                 let report_indent = diagnostics.len() == before;
-                let (texts, indent_err) =
+                let (mut texts, indent_err) =
                     literal::dedent_pieces(&pieces, &indent, indent_span, report_indent);
                 if let Some(d) = indent_err {
                     diagnostics.push(d);
                 }
-                for (p, text) in pieces.iter().zip(texts.iter()) {
-                    if p.token < tokens.len() {
-                        match &mut tokens[p.token].kind {
-                            TokenKind::StrHead(s) | TokenKind::StrMiddle(s) => {
-                                s.clone_from(text);
-                            }
-                            _ => {}
-                        }
+                let final_text = texts.pop().unwrap_or_default();
+                for (p, text) in pieces.iter().zip(texts) {
+                    if p.token < tokens.len()
+                        && let TokenKind::StrHead(s) | TokenKind::StrMiddle(s) =
+                            &mut tokens[p.token].kind
+                    {
+                        *s = text;
                     }
                 }
-                let final_text = texts.last().cloned().unwrap_or_default();
                 let tok_kind = if resumed {
                     TokenKind::StrTail(final_text)
                 } else {
@@ -1487,12 +1484,7 @@ impl Brackets {
                     tokens,
                     diagnostics,
                 );
-                let placeholder = if resumed {
-                    TokenKind::StrTail(String::new())
-                } else {
-                    TokenKind::Str(String::new())
-                };
-                ((!pushed).then_some(placeholder), cut)
+                ((!pushed).then(|| TokenKind::Str(String::new())), cut)
             }
         }
     }
@@ -6158,7 +6150,8 @@ mod tests {
             ),
         ];
         // WHEN each source is lexed
-        // THEN only the cut diagnostic is reported, with zero W0007 warnings and balanced tokens
+        // THEN only the cut diagnostic is reported, with zero W0007 warnings, balanced tokens,
+        // and the tokens immediately after the closing `"""` preserved
         for (src, code) in cases {
             let lexed = lex(src).unwrap_or_else(|e| panic!("expected recovery for {src:?}: {e:?}"));
             assert_eq!(
@@ -6175,6 +6168,33 @@ mod tests {
             );
             let expected_breaks: Vec<usize> = src.match_indices('\n').map(|(i, _)| i).collect();
             assert_eq!(lexed.breaks, expected_breaks, "breaks mismatch for {src:?}");
+            if src.contains("print(") {
+                let rparens = lexed
+                    .tokens
+                    .iter()
+                    .filter(|t| t.kind == TokenKind::RParen)
+                    .count();
+                assert_eq!(rparens, 2, "{src:?}: {:?}", lexed.tokens);
+            } else {
+                let has_y = lexed
+                    .tokens
+                    .iter()
+                    .any(|t| t.kind == TokenKind::Ident(Symbol::intern("y")));
+                assert!(
+                    has_y,
+                    "missing `y` after `;` for {src:?}: {:?}",
+                    lexed.tokens
+                );
+                let has_sep_newline = lexed
+                    .tokens
+                    .iter()
+                    .any(|t| t.kind == TokenKind::Newline && lexed.source.text(t.span) == ";");
+                assert!(
+                    has_sep_newline,
+                    "missing separator `;` newline for {src:?}: {:?}",
+                    lexed.tokens
+                );
+            }
         }
     }
 }

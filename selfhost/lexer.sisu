@@ -875,7 +875,7 @@ struct Lexer {
 
     fn lex_line(mut self, mut text: Text) {
         if self.multi.active {
-            self.multi.buf = "{self.multi.buf}\n"
+            self.multi.buf += "\n"
             self.scan_multi_line(mut text, true)
         }
         while let c = text.peek(0) {
@@ -973,7 +973,7 @@ struct Lexer {
                     let _ = text.next()
                     k += 1
                 }
-                self.multi.buf = "{self.multi.buf}{text.slice(from, text.at)}"
+                self.multi.buf += text.slice(from, text.at)
                 let kind = if self.multi.resumed { Kind.StrTail } else { Kind.Str }
                 self.put_span(kind, self.multi.start_line, self.multi.start_col,
                     text.line, text.at + 1, self.multi.buf)
@@ -984,7 +984,7 @@ struct Lexer {
         while let c = text.peek(0) {
             if !self.multi.raw && c == '{' {
                 let _ = text.next()
-                self.multi.buf = "{self.multi.buf}{text.slice(from, text.at)}"
+                self.multi.buf += text.slice(from, text.at)
                 let kind = if self.multi.resumed { Kind.StrMiddle } else { Kind.StrHead }
                 self.put_span(kind, self.multi.start_line, self.multi.start_col,
                     text.line, text.at + 1, self.multi.buf)
@@ -1001,7 +1001,7 @@ struct Lexer {
                 let _ = text.next()
             }
         }
-        self.multi.buf = "{self.multi.buf}{text.slice(from, text.at)}"
+        self.multi.buf += text.slice(from, text.at)
     }
 
     fn name(mut self, mut text: Text) {

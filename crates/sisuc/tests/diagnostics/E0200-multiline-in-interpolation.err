@@ -4,7 +4,7 @@ error[E0200]: a multiline string cannot appear inside an interpolation
 5 |     let _ = "{ """
   |                ^^^ multiline string inside an interpolation
   |
-  = help: bind the multiline string to a variable first
+  = help: bind the multiline string with `let` first
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0200

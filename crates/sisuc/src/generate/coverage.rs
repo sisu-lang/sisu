@@ -812,7 +812,7 @@ const TEXT: &[(&str, Holds)] = &[
     ("text: `0o`", |text| text.contains("0o")),
     ("text: `\\u{...}`", |text| text.contains("\\u{")),
     ("text: r\"...\"", |text| {
-        has_string_prefix(text, |s| s.starts_with("r\""))
+        has_string_prefix(text, |s| s.starts_with("r\"") && !is_raw_multiline_text(s))
     }),
     ("text: r#\"...\"#", |text| {
         has_string_prefix(text, |s| s.starts_with("r#") && !is_raw_multiline_text(s))

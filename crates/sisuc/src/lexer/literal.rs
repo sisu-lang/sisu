@@ -461,8 +461,8 @@ pub(super) fn raw_single_line(
 }
 
 /// Validates and consumes the opening line of a multiline string (after the opening `"""`).
-/// Returns `Ok(())` when the opening line ends at `\n`, `\r\n`, or recovers with the scan end
-/// offset on error.
+/// Returns `true` when the opening line ends at `\n` or `\r\n`, and `false` after recording an
+/// error and recovering to the closing delimiter.
 pub(super) fn check_multiline_opening(
     source: &str,
     chars: &mut Chars<'_>,
@@ -471,23 +471,23 @@ pub(super) fn check_multiline_opening(
     open: Span,
     kind: LiteralKind,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Result<(), usize> {
+) -> bool {
     while chars.next_if(|&(_, c)| matches!(c, ' ' | '\t')).is_some() {}
     match chars.peek().copied() {
         Some((i, '\n')) => {
             chars.next();
             breaks.push(i);
-            Ok(())
+            true
         }
         Some((i, '\r')) if source[i..].starts_with("\r\n") => {
             chars.next();
             chars.next();
             breaks.push(i + 1);
-            Ok(())
+            true
         }
         None => {
             diagnostics.push(not_closed(open, kind, false, true));
-            Err(source.len())
+            false
         }
         Some((i, c)) => {
             diagnostics.push(
@@ -497,7 +497,8 @@ pub(super) fn check_multiline_opening(
                 }
                 .into(),
             );
-            Err(scan_to_multiline_close(source, chars, breaks, hashes))
+            let _ = scan_to_multiline_close(source, chars, breaks, hashes);
+            false
         }
     }
 }

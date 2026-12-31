@@ -252,7 +252,7 @@ impl Checker<'_> {
                 ast::ExprKind::Str(_) | ast::ExprKind::Interpolate(_)
             )
             .then(|| {
-                (written.starts_with('"') && !written.starts_with("\"\"\""))
+                (!written.starts_with("\"\"\""))
                     .then(|| written.strip_prefix('"')?.strip_suffix('"'))
                     .flatten()
             })
@@ -778,6 +778,22 @@ mod tests {
         assert_eq!(
             &*normalize_assert_text("s == r#\"\"\"# && t == 1\n    && u == 2", 0, &[]),
             "s == r#\"\"\"# && t == 1 && u == 2"
+        );
+        assert_eq!(
+            &*normalize_assert_text(
+                "s == \"\"\"\n    {x}\n    say \"b\n    c\n    \"\"\"\n    && t",
+                0,
+                &[]
+            ),
+            "s == \"\"\"\n    {x}\n    say \"b\n    c\n    \"\"\" && t"
+        );
+        assert_eq!(
+            &*normalize_assert_text(
+                "s == \"\"\"\n    {x:.2}\n    say \"b\n    c\n    \"\"\"\n    && t",
+                0,
+                &[]
+            ),
+            "s == \"\"\"\n    {x:.2}\n    say \"b\n    c\n    \"\"\" && t"
         );
     }
 
