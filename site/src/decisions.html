@@ -4,7 +4,7 @@ The design decisions behind Sisu, each written down as a short record with its r
   <section class="ph"><div class="w">
     <h1>Design decisions</h1>
     <p class="lede">Every design choice in Sisu is written down with its reasons, as a short decision record. This page lists them all.</p>
-    <p class="meta">{{adr-count}} records · at commit 3955a54b</p>
+    <p class="meta">{{adr-count}} records · at commit 80c4d60d</p>
   </div></section>
   <!-- source: docs/adr/ (69 files, 0001 to 0069), README.md ("Read why a design choice was made") -->
 
@@ -166,7 +166,7 @@ The design decisions behind Sisu, each written down as a short record with its r
         <li><strong>Integers without a size limit, or division by zero that gives 0.</strong> Sisu's fixed-size integers panic on overflow and on a zero divisor.</li>
         <li><strong>Mutable memory shared between tasks.</strong> Tasks share no objects, so counts stay non-atomic and Sisu code cannot have a data race (ADR 0010, proposed).</li>
         <li><strong>Full refinement types and loop <code>invariant</code> clauses.</strong> They need an SMT solver and proof annotations in the code. Both add complexity, and they make errors hard to read.</li>
-        <li><strong>Run-time contracts that a build mode turns on or off.</strong> C++26 contracts can be ignored, observed or enforced. A check that changes with the build breaks the rule that an optimization never changes what a program means.</li>
+        <li><strong>Toggleable run-time contracts.</strong> C++26 contracts can be ignored, observed or enforced by build flags. In Horizon 3, <code>input {}</code> preconditions will always run. Pure <code>output {}</code> postconditions will run in <code>sisu test</code> and <code>sisu verify</code> and check offline in Z3. Executables omit only the check.</li>
         <li><strong><code>defer</code> statements.</strong> Deterministic cleanup uses implicit <code>drop</code> blocks on move-only <code>NoCopy</code> structs, keeping one cleanup model (ADR 0062, proposed).</li>
         <li><strong><code>async</code>/<code>await</code> function coloring.</strong> Concurrency uses one colorless structured task model across both 1:1 threads and M:N high-scale I/O (ADR 0063, proposed).</li>
         <li><strong>A prose doc-site generator (<code>sisu doc</code>).</strong> Hand-written prose comments drift fast; compiler-generated <code>--emit api</code> stays accurate (ADR 0069, proposed).</li>

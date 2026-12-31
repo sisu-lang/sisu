@@ -253,11 +253,25 @@ struct File: NoCopy {
   with `drop` blocks.
 - Horizon 2 concurrency must design `mir` unwind edges, `abort_skips` scoping,
   and taken `mut` field recovery before enabling unwinding into `drop` blocks.
+- A `drop` block cannot return errors from fallible cleanup such as
+  `File.close()`.
+  A later `MustConsume` marker interface in `lang.sisu` (`docs/register.md`,
+  decided 2026-12-31) implies `NoCopy` on a `drop` struct without inheriting
+  from `NoCopy`.
+  It makes every implicit normal-path `drop` a compile error, while `?`, `fail`,
+  and panic or cancellation unwinding still run `drop`.
 - Exact diagnostic codes and wording for the `let _ = <new NoCopy>` warning
   wait for the Horizon 1 implementation spec.
 
 ## Reconsider when
 
+- The `MustConsume` marker interface lands (decided 2026-12-31,
+  `docs/register.md`), which adds `discard self` inside `move self` methods.
+  `discard self` ends `self` at that statement on every later path, suppressing
+  `Self`'s `drop` block while dropping remaining fields (any `MustConsume` field
+  must be consumed first).
+  The Horizon 2 ADR will also review decisions 5 and 6 for field moves before
+  `discard self` and `let mut s = move self`.
 - Wrappers exposing `into_inner(move self) -> T` over non-sentinel `NoCopy`
   fields, or `std` and C FFI handles, hit measurable cost or `Option`
   unwrapping friction that justifies adding `discard self`.

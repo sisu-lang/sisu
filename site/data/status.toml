@@ -237,7 +237,7 @@ horizon = "horizon-3"
 notes = [["ADR 0068", "docs/adr/0068-compile-time-evaluation-uses-const-and-mir.md"], ["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting"]]
 
 [[area.feature]]
-text = "Struct <code>where</code> invariants"
+text = "Struct <code>where</code> invariants and <code>input {}</code> / <code>output {}</code> contracts"
 state = "planned"
 horizon = "horizon-3"
 notes = [["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting"]]
