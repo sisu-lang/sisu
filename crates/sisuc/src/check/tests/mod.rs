@@ -62,10 +62,15 @@ mod unit_values;
 mod unused;
 mod unused_names;
 
-/// The `PARAM_STEPS` that checking the six language interfaces takes, which every test's count
-/// holds. Each has only `Self`, which each of the two loops of pass 1b indexes in one step.
-/// `NoCopy` takes 2 steps because it has no method body or `Self` lookup. `Iterator` adds 4 steps
-/// and `Iterable` adds 5 (including resolving `Item` inside `type Iter: Iterator<Item = Item>`).
+/// The `PARAM_STEPS` that checking `LANG_SOURCE` and `HIDDEN_SOURCE` takes.
+/// `LANG_SOURCE` takes 27 steps: `Display` (3), `Eq` (3), `Ord` (4), `NoCopy` (2),
+/// `Iterator` (3), `Iterable` (6), and `Range<T>` (6).
+/// Each interface uses 2 base steps for `Self`, and `Range<T>` uses 1 base step for `T`.
+/// `HIDDEN_SOURCE` takes 60 steps: `$ArrayIter<T>` (4), `$ArrayIter<T>: Iterator` (12),
+/// and `$ArrayIter<T>: Display` (13).
+/// The other blocks add `[T]: Iterable` (12), `Range<i64>: Iterator` (6), and
+/// `Range<T>: Display` (13).
+/// Total: 27 + 60 = 87.
 const LANG_PARAM_STEPS: usize = 87;
 
 thread_local! {

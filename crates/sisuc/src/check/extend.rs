@@ -107,6 +107,7 @@ pub(super) struct ExtensionIndex {
 impl ExtensionIndex {
     pub(super) fn has_open_key(&self) -> bool {
         self.memo.keys().any(|(ty, _)| ty.holds_infer())
+            || self.exact_receivers.keys().any(|ty| ty.holds_infer())
     }
 }
 
@@ -1598,4 +1599,29 @@ fn single_binding_head(bound: &Bound) -> Option<(InterfaceId, TypeArgs, usize, B
     };
     let head = binding_head(eq.ty)?;
     Some((eq.declarer, eq.iargs, eq.k, head))
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::*;
+    use crate::check::test_infer_type;
+
+    /// GIVEN an `ExtensionIndex` with empty `memo` and an entry in `exact_receivers`
+    /// WHEN `has_open_key` runs for an open type and a concrete type
+    /// THEN it returns `true` for the open type and `false` for the concrete type
+    #[test]
+    fn has_open_key_should_detect_open_type_in_exact_receivers() {
+        let mut open = ExtensionIndex::default();
+        open.exact_receivers
+            .insert(test_infer_type(0), Rc::new(ReceiverInterfaces::default()));
+        assert!(open.has_open_key());
+
+        let mut closed = ExtensionIndex::default();
+        closed.exact_receivers.insert(
+            Type::intern(TypeKind::Bool),
+            Rc::new(ReceiverInterfaces::default()),
+        );
+        assert!(!closed.has_open_key());
+    }
 }
