@@ -1,0 +1,338 @@
+// GIVEN loops whose `break` values sit inside held generic arguments or outer `break` stashes
+// WHEN `main` executes each valid control-flow, settlement, and loop-as-member conversion path
+// THEN each case prints its expected value without panicking or corrupting stack memory
+
+interface Boxed {
+    type Item
+}
+
+struct IntBox: Boxed {
+    type Item = i64
+}
+
+struct UnitBox: Boxed {
+    type Item = unit
+}
+
+struct Acc {
+    total: i64
+    fn add<T: Boxed>(mut self, _b: T?, v: T.Item) -> T.Item {
+        self.total += 1
+        v
+    }
+}
+
+fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
+fn put2<T: Boxed>(_b: T?, u: T.Item, _v: T.Item) -> T.Item { u }
+fn get<T: Boxed>(_b: T?) -> T.Item { panic("unreachable") }
+fn wrap<T: Boxed>(_v: T.Item) -> T? { None }
+fn take_opt(_x: IntBox?) -> i64 { 0 }
+fn nop() {}
+
+fn main() {
+    let truth = (read_line() ?? "ok") == "ok"
+    let falsy = !truth
+    let _ = IntBox()
+    let _ = UnitBox()
+
+    // 1. Primary #1057
+    let a1 = None
+    let r1 = loop {
+        let _ = put(a1, if truth { break 1 } else { 2 })
+    }
+    let _: IntBox? = a1
+    print(r1) // 1
+
+    // 2. rehold preservation across settle_held
+    let a2 = None
+    let r2 = loop {
+        let _ = if { let _ = put(a2, if truth { break 1 } else { 2 }); truth } {
+            Some(IntBox())
+        } else {
+            a2
+        }
+    }
+    print(r2) // 1
+
+    // 3. Loop-as-member i64? wrap
+    let a3 = None
+    let r3 = if truth {
+        loop {
+            let _ = put(a3, if truth { break 1 } else { 2 })
+        }
+    } else {
+        None
+    }
+    let _: IntBox? = a3
+    print(r3 ?? 0) // 1
+
+    // 4. Loop-as-member array i64? wrap
+    let a4 = None
+    let xs4 = [loop {
+        let _ = put(a4, if truth { break 1 } else { 2 })
+    }, None]
+    let _: IntBox? = a4
+    print(xs4[0] ?? 0) // 1
+
+    // 5. Loop-as-member any Display boxing
+    let a5 = None
+    let r5: any Display = if truth {
+        loop {
+            let _ = put(a5, if truth { break 1 } else { 2 })
+        }
+    } else {
+        "x"
+    }
+    let _: IntBox? = a5
+    print(r5) // 1
+
+    // 6. Loop-as-member bare-only unit? wrap
+    let a6 = None
+    let r6 = if truth {
+        loop {
+            let _ = put(a6, if truth { break } else { nop() })
+        }
+    } else {
+        None
+    }
+    let _: UnitBox? = a6
+    if let Some(_) = r6 {
+        print("some") // some
+    } else {
+        print("none")
+    }
+
+    // 7. Pre-existing BreakSlot::Value sibling
+    let r7 = outer: loop {
+        let v = if truth {
+            loop {
+                break outer (if truth { break 1 } else { 2 })
+            }
+        } else {
+            None
+        }
+        break v ?? 9
+    }
+    print(r7) // 1
+
+    // 8. Cross-loop through inner loop
+    let a8 = None
+    let r8 = outer: loop {
+        loop {
+            let _ = put(a8, if truth { break outer 1 } else { 2 })
+            break
+        }
+    }
+    let _: IntBox? = a8
+    print(r8) // 1
+
+    // 9. Cross-loop through inner while
+    let a9 = None
+    let r9 = outer: loop {
+        while truth {
+            let _ = put(a9, if truth { break outer 1 } else { 2 })
+        }
+        break 0
+    }
+    let _: IntBox? = a9
+    print(r9) // 1
+
+    // 10. Cross-loop through inner for
+    let a10 = None
+    let r10 = outer: loop {
+        for _ in [1, 2] {
+            let _ = put(a10, if truth { break outer 1 } else { 2 })
+        }
+        break 0
+    }
+    let _: IntBox? = a10
+    print(r10) // 1
+
+    // 11. Cross-loop through while let
+    let a11 = None
+    let mut opt11: i64? = Some(0)
+    let r11 = outer: loop {
+        while let Some(_) = opt11 {
+            opt11 = None
+            let _ = put(a11, if truth { break outer 1 } else { 2 })
+        }
+        break 0
+    }
+    let _: IntBox? = a11
+    print(r11) // 1
+
+    // 12. Held arg inside let else
+    let a12 = None
+    let opt12: i64? = if falsy { Some(0) } else { None }
+    let r12 = loop {
+        let Some(_) = opt12 else {
+            let _ = put(a12, if truth { break 1 } else { 2 })
+            break 0
+        }
+        break 2
+    }
+    let _: IntBox? = a12
+    print(r12) // 1
+
+    // 13. Held arg inside match arm
+    let a13 = None
+    let k13 = if truth { 0 } else { 1 }
+    let r13 = loop {
+        let _ = match k13 {
+            0 => put(a13, if truth { break 1 } else { 2 })
+            _ => 0
+        }
+        break 9
+    }
+    let _: IntBox? = a13
+    print(r13) // 1
+
+    // 14. Nested held args
+    let a14 = None
+    let b14 = None
+    let r14 = loop {
+        let _ = put(a14, put(b14, if truth { break 1 } else { 2 }))
+    }
+    let _: IntBox? = a14
+    let _: IntBox? = b14
+    print(r14) // 1
+
+    // 15. Inner held arg settled into outer held arg
+    let a15 = None
+    let r15 = loop {
+        let _ = put(a15, take_opt([wrap(if truth { break 1 } else { 2 }), Some(IntBox())][0]))
+    }
+    let _: IntBox? = a15
+    print(r15) // 1
+
+    // 16. Cross-loop BreakSlot::Value inner targeting outer
+    let a16 = None
+    let r16 = outer: loop {
+        let x = loop {
+            break put(a16, if truth { break outer 1 } else { 2 })
+        }
+        break x
+    }
+    let _: IntBox? = a16
+    print(r16) // 1
+
+    // 17. Cross-loop BreakSlot::Value outer targeting inner
+    let a17 = None
+    let r17 = outer: loop {
+        let x = loop {
+            break outer put(a17, if truth { break 1 } else { 2 })
+        }
+        break x + 10
+    }
+    let _: IntBox? = a17
+    print(r17) // 11
+
+    // 18. Held arg inside DeferredJoin member
+    let a18 = None
+    let b18 = None
+    let r18 = loop {
+        let _ = if falsy { get(a18) } else { put(b18, if truth { break 1 } else { 2 }) }
+        break 2
+    }
+    let _: IntBox? = a18
+    let _: IntBox? = b18
+    print(r18) // 1
+
+    // 19. Inner loop inside held arg inside outer loop
+    let a19 = None
+    let r19 = grand: loop {
+        let _ = put(a19, loop {
+            if falsy { break 2 }
+            break grand 1
+        })
+    }
+    let _: IntBox? = a19
+    print(r19) // 1
+
+    // 20. Two breaks targeting different loops in one held arg
+    let a20 = None
+    let r20 = outer: loop {
+        let _ = loop {
+            let _ = put(a20, if falsy { break 1 } else if truth { break outer 2 } else { 3 })
+        }
+        break 9
+    }
+    let _: IntBox? = a20
+    print(r20) // 2
+
+    // 21. Two held args in one call each holding a break
+    let a21 = None
+    let r21 = loop {
+        let _ = put2(a21, if falsy { break 1 } else { 2 }, if truth { break 3 } else { 4 })
+    }
+    let _: IntBox? = a21
+    print(r21) // 3
+
+    // 22. Break value is itself a held arg inside outer held arg
+    let a22 = None
+    let b22 = None
+    let r22 = loop {
+        let _ = put(a22, if truth { break put(b22, 7) } else { 2 })
+    }
+    let _: IntBox? = a22
+    let _: IntBox? = b22
+    print(r22) // 7
+
+    // 23. Safe ?. mut self call with Some receiver
+    let a23 = None
+    let mut acc23: Acc? = if truth { Some(Acc(total: 0)) } else { None }
+    let r23 = loop {
+        let _ = acc23?.add(a23, if truth { break 5 } else { 2 })
+        break 9
+    }
+    let _: IntBox? = a23
+    print(r23) // 5
+
+    // 24. Safe ?. mut self call with None receiver
+    let a24 = None
+    let mut acc24: Acc? = if falsy { Some(Acc(total: 0)) } else { None }
+    let r24 = loop {
+        let _ = acc24?.add(a24, if truth { break 5 } else { 2 })
+        break 9
+    }
+    let _: IntBox? = a24
+    print(r24) // 9
+
+    // 25. Direct u8 required annotation
+    let a25 = None
+    let r25: u8 = loop {
+        let _ = put(a25, if truth { break 1 } else { 2 })
+    }
+    let _: IntBox? = a25
+    print(r25) // 1
+
+    // 26. Bare break in held arg + valued unit break in body
+    let a26 = None
+    loop {
+        let _ = put(a26, if truth { break } else { nop() })
+        if falsy { break nop() }
+    }
+    let _: UnitBox? = a26
+    print("ok") // ok
+
+    // 27. Bare break in body + valued unit break in held arg
+    let a27 = None
+    loop {
+        if falsy { break }
+        let _ = put(a27, if truth { break nop() } else { nop() })
+    }
+    let _: UnitBox? = a27
+    print("ok") // ok
+
+    // 28. Cross-loop bare break outer in held arg + valued unit break in outer
+    let a28 = None
+    outer: loop {
+        loop {
+            let _ = put(a28, if truth { break outer } else { nop() })
+            break
+        }
+        if falsy { break nop() }
+    }
+    let _: UnitBox? = a28
+    print("ok") // ok
+}
