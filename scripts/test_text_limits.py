@@ -674,6 +674,125 @@ class MainTests(unittest.TestCase):
             status = text_limits.main(["--pr-body", "--repo", str(repo), str(body)])
         self.assertEqual((status, out.getvalue()), (0, ""))
 
+    def test_pr_body_should_reject_glossary_terms_in_prose(self) -> None:
+        """GIVEN a body with banned glossary terms in prose WHEN checked THEN it fails."""
+        repo = Path.cwd()
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside)
+        body = outside / "body.md"
+        for term, replacement in (
+            ("refcount", 'use "reference count"'),
+            ("refcounts", 'use "reference count"'),
+            ("RefCount", 'use "reference count"'),
+            ("MIR", 'use lowercase "mir"'),
+            ("TIR", 'use lowercase "tir"'),
+        ):
+            with self.subTest(term=term):
+                text = f"## Summary\n\nUpdate {term} handling.\n"
+                body.write_text(text, encoding="utf-8")
+                direct = text_limits.pr_body_findings(
+                    str(body), text.splitlines(keepends=True), repo
+                )
+                self.assertEqual(len(direct), 1, direct)
+                self.assertIn(f"{body}:3: glossary term {term!r}; {replacement}", direct[0])
+                out = io.StringIO()
+                with contextlib.chdir(outside), contextlib.redirect_stdout(out):
+                    status = text_limits.main(["--pr-body", "--repo", str(repo), str(body)])
+                self.assertEqual((status, out.getvalue()), (1, direct[0] + "\n"))
+
+    def test_pr_body_should_accept_valid_and_masked_glossary_terms(self) -> None:
+        """GIVEN masked or preferred glossary terms in a body WHEN checked THEN it passes."""
+        repo = Path.cwd()
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside)
+        body = outside / "body.md"
+        text = (
+            "## Summary\n\n"
+            "Update reference count handling in mir and tir.\n"
+            "Keep `MIR`, `TIR`, and `refcount` inside code spans.\n"
+            'Do not write "MIR", "TIR", or "refcount".\n'
+            "```\n"
+            "MIR TIR refcount RefCount refcounts\n"
+            "```\n"
+        )
+        body.write_text(text, encoding="utf-8")
+        lines: list[str] = list(text.splitlines(keepends=True))
+        self.assertEqual(text_limits.pr_body_findings(str(body), lines, repo), [])
+
+    def test_pr_body_should_rewrite_glossary_path_for_non_md_file(self) -> None:
+        """GIVEN a .txt PR body with MIR WHEN checked with --pr-body THEN it reports .txt."""
+        repo = Path.cwd()
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside)
+        body = outside / "body.txt"
+        text = "Fix MIR lowering.\n"
+        body.write_text(text, encoding="utf-8")
+        lines: list[str] = list(text.splitlines(keepends=True))
+        direct = text_limits.pr_body_findings(str(body), lines, repo)
+        self.assertEqual(
+            direct,
+            [f"{body}:1: glossary term 'MIR'; use lowercase \"mir\""],
+        )
+
+    def test_pr_title_findings_should_reject_glossary_terms(self) -> None:
+        """GIVEN a title with bare glossary terms WHEN checked THEN it fails."""
+        for term, replacement in (
+            ("refcount", 'use "reference count"'),
+            ("refcounts", 'use "reference count"'),
+            ("RefCount", 'use "reference count"'),
+            ("MIR", 'use lowercase "mir"'),
+            ("TIR", 'use lowercase "tir"'),
+        ):
+            with self.subTest(term=term):
+                title = f"Fix {term} lowering"
+                direct = text_limits.pr_title_findings(title)
+                self.assertEqual(
+                    direct,
+                    [f"title:1: glossary term {term!r}; {replacement}"],
+                )
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    status = text_limits.main(["--title", title])
+                self.assertEqual((status, out.getvalue()), (1, direct[0] + "\n"))
+
+    def test_pr_title_findings_should_accept_valid_and_masked_glossary_terms(self) -> None:
+        """GIVEN masked or preferred glossary terms in a title WHEN checked THEN it passes."""
+        for title in (
+            "Fix mir and tir reference count lowering",
+            "Keep `MIR`, `TIR`, and `refcount` in code spans",
+            'Document "MIR" and "TIR" and "refcount"',
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(text_limits.pr_title_findings(title), [])
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    status = text_limits.main(["--title", title])
+                self.assertEqual((status, out.getvalue()), (0, ""))
+
+    def test_pr_title_findings_should_check_limits_phrases_spans_and_dashes(self) -> None:
+        """GIVEN a title breaking sentence, phrase, or span rules WHEN checked THEN it fails."""
+        cases = [
+            (LONG, "the limit is 25"),
+            ("Leverage cache in parser", "non-STE phrase 'Leverage'"),
+            (r"Fix `\`` span", "use double backticks"),
+            ("--- Fix MIR lowering", "glossary term 'MIR'"),
+            (f"--- {LONG}", "the limit is 25"),
+        ]
+        for title, needle in cases:
+            with self.subTest(title=title):
+                got = text_limits.pr_title_findings(title)
+                self.assertEqual(len(got), 1, got)
+                self.assertIn("title:1:", got[0])
+                self.assertIn(needle, got[0])
+
+    def test_title_flag_with_paths_should_fail(self) -> None:
+        """GIVEN --title with extra file paths WHEN parsed THEN argparse exits non-zero."""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+            text_limits.main(["--title", "Fix mir", "a.md"])
+        self.assertNotEqual(cm.exception.code, 0)
+        self.assertIn("--title takes no file paths", err.getvalue())
+
     def test_pr_body_should_check_non_md_file_and_report_its_real_path(self) -> None:
         """GIVEN a .txt PR body WHEN checked with --pr-body THEN it reports the .txt path."""
         repo = Path.cwd()

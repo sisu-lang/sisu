@@ -3,8 +3,9 @@ r"""Opens a pull request of sisu-lang/sisu from a title and a body file.
 Usage: python3 scripts/open_pr.py --title TITLE --body-file FILE [--head BRANCH] [--base B] [ROOT]
 
 The body goes from the file into the JSON of the request, and never through a shell. So
-backticks and `$` in the body stay as they are. The script checks the body with `text_limits.py`
-before it calls `gh`, and stops when a line breaks a limit. The title is an argument: put it in
+backticks and `$` in the body stay as they are. The script checks the title and body with
+`text_limits.py` before it calls `gh`, and stops when a line breaks a limit. The title is an
+argument: put it in
 single quotes, and write an apostrophe in it as '\''. HEAD is the branch checked out in ROOT, the
 current directory by default. Push it first.
 The script prints the URL of the new pull request.
@@ -47,6 +48,12 @@ def main(argv: list[str]) -> int:
         return 1
     except (OSError, UnicodeDecodeError) as e:
         print(f"open_pr: FAIL: {e}")
+        return 1
+    title_problems = text_limits.pr_title_findings(args.title)
+    if title_problems:
+        for line in title_problems:
+            print(line)
+        print("open_pr: FAIL: correct the pull request title")
         return 1
     body_lines = body.splitlines(keepends=True)
     problems = text_limits.pr_body_findings(str(args.body_file), body_lines, Path(args.root))
