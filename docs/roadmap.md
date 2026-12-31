@@ -777,14 +777,14 @@ The compiler is fuzzed in two stages:
 
 Status: agreed 2026-12-29 ([ADR 0027](adr/0027-what-sisu-is-for.md)). Sisu
 grows through four capability horizons instead of rushing a premature 1.0
-release. High-scale I/O, `Arena`, advanced `sisu verify` gates, `const fn`,
+release. High-scale I/O, advanced `sisu verify` gates, `const fn`,
 static reflection, and self-hosting all land before any stability freeze.
 
 | Horizon | Focus | Key deliverables |
 | --- | --- | --- |
 | Immediate standalone | Fast script iteration | Done: `sisu run` build caching (`SISU_CACHE_DIR`, `SISU_CACHE_MAX_SIZE` default 1 GiB, atomic writes, LRU eviction, skip on warnings, `--no-cache`, `-v`/`--verbose`) |
 | Horizon 1 | Core language and correctness | `M9` -> `M12` -> `NoCopy` implicit `drop` -> `M10` -> core language completeness -> `M11` incremental-ready modules and core primitives (`string` methods, `Map`, `Set`, `Deque`, `Heap`, `Bytes`) |
-| Horizon 2 | Systems and application bring-up | `@cfg`, `is` patterns, `let`-chains, `Arena<T>`, `FixedArray<T, N>`, `Simd<T, N>`, full `std` (`io`, `fs`/`path`, `process`, `env`, `signal`, injectable `time` and `rand`, `net`, `json`), colorless high-scale I/O (reactor -> M:N + `Shared<T>`), C FFI ([ADR 0060](adr/0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md)), `sisu.toml` packages with capability guards, `sisu fmt`/`fix`/`lsp`/`bench`, DWARF/stack traces, Tree-sitter, musl/`--target`, `selfhost/parser.sisu` |
+| Horizon 2 | Systems and application bring-up | `is` patterns, `let`-chains, array patterns, `FixedArray<T, N>`, `Simd<T, N>`, full `std` (`io`, `fs`/`path`, `process`, `env`, `signal`, injectable `time` and `rand`, `net`, `json`), colorless high-scale I/O (reactor -> M:N + `Shared<T>`), C FFI ([ADR 0060](adr/0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md)), `sisu.toml` packages with capability guards, `sisu fmt`/`fix`/`lsp`/`bench`, DWARF/stack traces, Tree-sitter, musl/`--target`, `selfhost/parser.sisu` |
 | Horizon 3 | Verification, metaprogramming, and self-hosting | Advanced `sisu verify` (determinism, `@property`, `@fuzz`, `--mutate`, struct `where` invariants, offline Z3 verifier, `--report-*`, `--emit api`), `const fn` on MIR interpreter + static reflection, `--lib` exports, `wasm32-wasip1` (+ browser playground), Windows, full self-hosted `sisuc` via LLVM C FFI |
 | Horizon 4 | Stability and maturity | Formal specification (100% [ADR 0050](adr/0050-reference-rules-have-ids-that-tests-name.md) rule IDs + grammar), stability and editions policy, stable release promotion |
 
@@ -1386,29 +1386,32 @@ concurrent TCP service with graceful shutdown and task-isolated panic recovery.
 
 ### Language additions
 
-- **Conditional compilation (`@cfg`).** Compile platform-specific code for OS
-  and architecture differences in `std` and C FFI modules (such as
-  `@cfg(os: "linux")`). Its design needs an ADR that amends
-  [ADR 0055](adr/0055-attributes.md) and decides whether every branch is
-  type-checked.
-- **Pattern expressions and `let`-chains.** Allow `x is Some(v)` pattern tests
-  and chained conditions such as `if let a = f() && let b = g()`.
-- **Array patterns.** Support slice patterns such as `[first, ..rest]` in
-  `match`.
+- **Pattern expressions (`is`), `let`-chains, and array patterns.** Proposed in
+  [ADR 0067](adr/0067-pattern-expressions-let-chains-and-array-patterns.md)
+  (2026-12-30). `expr is pattern` tests any pattern as a `bool` with no
+  bindings (`ch is 'a'..='z' | 'A'..='Z'`). `if` and `while` headers chain
+  boolean expressions and `let pattern = expr` clauses with `&&` and lower into
+  one shared `else` block. Array patterns (`[]`, `[a, b]`, `[first, ..rest]`,
+  `[..init, last]`) match `[T]` and `FixedArray<T, N>`. Copyable `[T]` binds
+  O(1) ADR 0042 slices, `NoCopy` `[T]` is test-only, and `FixedArray<T, N>`
+  binds inline `..rest`.
+- **Conditional compilation (`@cfg`, superseded).** Replaced by top-level and
+  body `const if` over `std.target.*` in
+  [ADR 0068](adr/0068-compile-time-evaluation-uses-const-and-mir.md), keeping
+  [ADR 0055](adr/0055-attributes.md) attributes purely declarative.
 
 ### Systems data and performance
 
-- **`Arena<T>` with generational IDs.** Value semantics removed classes and
-  `weak` ([ADR 0046](adr/0046-structs-replace-classes.md)). A standard library
-  `Arena<T>` gives memory-safe handle-based graphs, ASTs, caches, and game
-  entities without raw pointers or cycles. Per ADR 0046, a copied arena cannot
-  catch a stale ID from its sibling copy.
-- **`FixedArray<T, N>`.** Inline fixed-size arrays on the stack or inside
-  structs with no header, count, or heap allocation
-  ([docs/register.md](register.md)). Generic code over `N` joins once
-  Horizon 3 adds `const fn` evaluation.
-- **Portable SIMD (`Simd<T, N>`).** Fixed-width vector values (such as
-  `Simd<f32, 4>` or `Simd<u8, 16>`) lowered directly to LLVM vector IR.
+- **`FixedArray<T, N>` and portable `Simd<T, N>`.** Proposed in
+  [ADR 0066](adr/0066-fixed-arrays-and-portable-simd-are-inline-value-types.md)
+  (2026-12-30). `FixedArray<T, N>` stores inline fixed-size arrays with no
+  header, count, or heap allocation. It supports `NoCopy` elements, C
+  `extern struct` fields, and expected-type `[...]` and `[v; N]` literals.
+  `Simd<T, N>` and `SimdMask<N>` lower portable vectors (up to 64 bytes)
+  directly to LLVM vector IR, with IEEE 754 float lanes and wrapping integer
+  lanes. Generic code over `N` joins once Horizon 3 adds `const fn` evaluation.
+  `Arena<T>` stays on hold until real programs require it
+  ([ADR 0046](adr/0046-structs-replace-classes.md)).
 - **Runtime and LLVM performance.** Make `lld` the default linker when
   installed (`--linker lld` already ships) and evaluate hot-runtime IR inlining
   or LTO. Keep `mir` optimizations measured by benchmarks: ADR 0029 borrowed
@@ -1510,43 +1513,62 @@ stability freeze.
 
 ### Advanced `sisu verify` gates
 
-Building on [ADR 0058](adr/0058-tests-run-in-isolated-processes-with-compiler-coverage.md):
+Building on [ADR 0058](adr/0058-tests-run-in-isolated-processes-with-compiler-coverage.md),
+verification gates and compiler introspection are proposed in
+[ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)
+(2026-12-31).
+Struct `where` invariants and offline Z3 contract syntax stay in separate
+Horizon 3 ADRs:
 
-- **Determinism gate:** `--repeat` and `--seed` using Horizon 2's injectable
-  `time` and `rand` providers.
-- **Property testing and fuzzing:** `@property` tests with automatic shrinking
-  and built-in `@fuzz` targets inside the single test binary.
-- **User-code mutation testing:** `sisu verify --mutate` injects compiler-level
-  mutants into changed lines so tests prove detection, not just line coverage.
-- **Struct `where` invariants (decided 2026-12-28):** single-field newtypes and
-  structs declare invariants such as `self.start <= self.end`. Constant
-  arguments check at compile time, dynamic inputs return `T?` or `T | E`, and
-  raw field writes are rejected.
-- **Optional offline formal verifier:** `requires`/`ensures` contracts plus
-  `@checkfree` and `@noalloc` proofs checked offline over `--emit mir-json`
-  with Z3. Normal `sisu build` and `sisu check` never depend on Z3.
-- **Machine and performance introspection:** `--report-checks`,
-  `--report-copies`, and `--report-allocs` list surviving bounds checks,
-  copies, and allocations. `--emit api` outputs a compact, always-accurate
-  typed module and signature summary for humans and coding agents (replacing
-  prose doc generation).
+- **Determinism gate ([ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)):**
+  default `--repeat 2` and `--seed` using Horizon 2's injectable `time` and
+  `rand` providers (`--sisu-seed`), checking identical status, panic text,
+  assertions, `@__sisu_cov`, and output.
+- **Property testing and fuzzing ([ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)):**
+  `@property` using a shrinkable `std.testing.Gen` choice stream with
+  parent-driven shrinking, and `@fuzz` targets replaying
+  `testdata/fuzz/<target>/` by default and fuzzing via `@__sisu_cov` under
+  `--fuzz`.
+- **User-code mutation testing ([ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)):**
+  opt-in `sisu verify --mutate` compiles diff-scoped mutant switches into one
+  binary (`@__sisu_mutant_id`) and filters tests by baseline `@__sisu_cov`.
+- **Machine and performance introspection ([ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)):**
+  `--report-checks`, `--report-copies`, and `--report-allocs` report surviving
+  MIR checks, copies, and allocations. `--emit api` outputs a compact,
+  always-accurate typed public API summary (replacing prose doc generation),
+  and `--emit mir-json` outputs versioned concrete MIR.
+- **Struct `where` invariants (separate Horizon 3 ADR, decided 2026-12-28):**
+  single-field newtypes and structs declare invariants such as
+  `self.start <= self.end`. Constant arguments check at compile time via
+  [ADR 0068](adr/0068-compile-time-evaluation-uses-const-and-mir.md), dynamic
+  inputs return `T?` or `T | E`, and raw field writes are rejected.
+- **Optional offline formal verifier (separate Horizon 3 ADR):**
+  `requires`/`ensures` contracts plus `@checkfree` and `@noalloc` proofs
+  checked offline over `--emit mir-json` with Z3. Normal `sisu build` and
+  `sisu check` never depend on Z3.
 
 ### Compile-time evaluation and static reflection
 
-Decided 2026-12-29 in two bounded layers that preserve
+Split into two bounded Horizon 3 layers that preserve
 [ADR 0023](adr/0023-generics-are-monomorphized-and-checked-at-the-definition.md)
 and [ADR 0006](adr/0006-values-correctness-simplicity-readability-performance.md):
 
-- **Explicit `const fn` on a MIR interpreter:** pure functions marked
-  `const fn` run inside a deterministic, step-bounded MIR interpreter with no
-  I/O. Using MIR keeps cross-compilation independent of host architecture.
-  Results feed `const` tables, `FixedArray<T, N>` lengths, and struct `where`
-  invariants.
-- **Static compile-time reflection:** compiler-checked static introspection
-  over struct fields and enum variants (`fields_of<T>()`, `variants_of<T>()`)
-  that respects `pub` privacy and leaves zero runtime metadata in the binary.
-  JSON codecs, binary serializers, and CLI parsers stay ordinary Sisu code
-  without macros.
+- **Compile-time evaluation (`const fn`, `const let`, `const if`, `const for`,
+  and `const N: T`).** Proposed in
+  [ADR 0068](adr/0068-compile-time-evaluation-uses-const-and-mir.md)
+  (2026-12-31). One `const` modifier prefixes functions, unified top-level and
+  local constants, target and compile-time branches (replacing `@cfg`), and
+  homogeneous unrolled loops. Pure `const fn` runs in a deterministic,
+  step-bounded `mir::eval` interpreter independent of host architecture,
+  emitting frozen aggregates as read-only globals with `STATIC_COUNT`. Results
+  feed lookup tables, generic `FixedArray<T, N>` and `Simd<T, N>` lengths
+  ([ADR 0066](adr/0066-fixed-arrays-and-portable-simd-are-inline-value-types.md)),
+  and struct `where` invariants.
+- **Static compile-time reflection (separate Horizon 3 ADR).** Compiler-checked
+  introspection over struct fields and enum variants (`fields_of<T>()`,
+  `variants_of<T>()`) plugging into `const for`, respecting `pub` privacy and
+  leaving zero runtime metadata in the binary. Waits for static interface
+  methods and Milestones 10 and 11 before its dedicated ADR.
 
 ### Library builds, platforms, and self-hosting
 
@@ -1649,8 +1671,11 @@ on real systems software and self-hosting:
   and Horizon 2 adds task-isolated panic unwinding before full file handles.
 - **`Map` iteration order.** Open before milestone 11 part 2: decide whether
   `Map` keeps insertion order or leaves iteration order unspecified.
-- **`FixedArray<T, N>` literal syntax.** Open before Horizon 2: Rust's
-  `[i64; 3]` clashes with today's `[x; n]` growable array fill syntax.
+- **`FixedArray<T, N>` literal syntax.** Proposed in
+  [ADR 0066](adr/0066-fixed-arrays-and-portable-simd-are-inline-value-types.md)
+  (2026-12-30): expected-type `[...]` and `[v; N]` build `FixedArray<T, N>`
+  inline, while untyped literals remain `[T]` and explicit `FixedArray(...)`
+  infers `N`.
 - **Same-scope shadowing.** Resolved in milestone 4: allowed. `let n = n.trim()`
   in the same scope declares a new binding, and the old one stays visible to
   its own right-hand side.
@@ -1897,9 +1922,17 @@ on real systems software and self-hosting:
   every name mutable, answers part of it; until then let-else takes `let mut`
   only before a single name
   ([ADR 0044](adr/0044-let-else-and-jumps-are-expressions.md)).
-- **Compile-time evaluation and reflection.** Decided 2026-12-29 for Horizon 3.
-  Pure functions marked `const fn` run in a deterministic, step-bounded `mir`
-  interpreter with no I/O. Static reflection inspects fields and variants
-  (`fields_of`, `variants_of`) while respecting `pub` privacy. Generic bodies
-  stay definition-checked ([ADR 0023](adr/0023-generics-are-monomorphized-and-checked-at-the-definition.md)),
+- **Compile-time evaluation and reflection.** Compile-time evaluation is
+  proposed in
+  [ADR 0068](adr/0068-compile-time-evaluation-uses-const-and-mir.md)
+  (2026-12-31).
+  One `const` modifier covers `const fn`, `const let`, `const if` (replacing
+  `@cfg`), and homogeneous `const for` alongside `const N: T` generic
+  parameters.
+  A deterministic `mir::eval` interpreter runs pure `const fn` code and emits
+  frozen read-only globals.
+  Static reflection (`fields_of<T>()`, `variants_of<T>()`) stays a separate
+  Horizon 3 ADR once static interface methods and Milestones 10 and 11 settle.
+  Generic bodies stay definition-checked
+  ([ADR 0023](adr/0023-generics-are-monomorphized-and-checked-at-the-definition.md)),
   with zero runtime metadata in the binary.
