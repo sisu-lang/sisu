@@ -330,7 +330,7 @@ callee that keeps its calls recurses to a depth that the call sites do not
 fix. See `handover.sisu`. An `o2-calls` marker cannot name an `@inline`
 function. `keep_functions` skips it, and it is inlined away.
 
-A call through an `any` table has no symbol to name, so `o2-calls` cannot
+A call through an `any` table or a function value (`CallValue`) has no symbol to name, so `o2-calls` cannot
 count it. A second marker, `// o2-indirect-calls: <function> <count>`, counts
 the calls through a pointer in the `-O2` body of `<function>`, the release
 of an owned `any` too. The check runs `sisu build -O2 --emit ir` once, and
@@ -339,7 +339,8 @@ body is the real one, and it has no rule on parameters. `<function>` must
 still be a function of its own after `-O2`. The check fails with "inlined or
 specialized" if `-O2` inlined it, or made a clone of it, and the body is then
 not its own. Make `<function>` recurse, and not to a depth that its call
-sites fix. A count of 0 is rejected, as for `o2-calls`. See
+sites fix. A count of 0 is rejected, as for `o2-calls`. Pass the callee or
+receiver as a runtime-selected parameter so `-O2` does not devirtualize it. See
 `mut_any_o2.sisu`.
 
 `crates/sisuc/tests/programs` holds the few programs that the small-stack
@@ -1102,10 +1103,9 @@ in this order:
 5. Run `generated_programs_should_reach_each_gap_rule` and
    `generated_programs_should_reach_each_lowering_rule`. They read only the
    seeds that the nightly reads. Remove the form for a moment: the test must fail.
-6. When the form prints a line, update the two pins in
-   `crates/sisuc/src/fuzz_program.rs`: the count of lines in
-   `a_budget_program_should_finish_within_the_limit`, and the stdout in
-   `a_failure_should_print_the_program`. Update the counts in their comments too.
+6. When the form prints a line, update the line-count pin in
+   `a_budget_program_should_finish_within_the_limit` (`crates/sisuc/src/fuzz_program.rs`).
+   Update the counts in its comment too.
 7. Remove the key from `fuzz/known_gaps.txt`. `make fuzz-gaps` must exit 0.
 
 A mark must prove that the function ran. A counter does. A needle in the IR

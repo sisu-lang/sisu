@@ -76,3 +76,11 @@ Compare the outputs against your branch to catch accept-to-reject regressions.
 
 When a shared settlement walk (`settle_at_span_in`) adds a node-kind guard (such as `is_loop && ...`), add a scaling row.
 Use a non-matching nested node kind, such as `if-else` inside a dropped no-`else` `if`.
+
+## Deferred or held `tir` expressions
+
+- Probe `break` inside an open `loop`. Cover valued, bare, and labeled `break`, plus `JoinForm::Loop` and safe `MutCall`.
+- Probe `Some(...)` around a deferred `unit` join under expected open `T?`. Include `Some({ ...; e })` and `Some(dbg(e))`.
+- Re-join a deferred binding with a second open associated type in both settle orders.
+- Probe concrete-twin parity for post-use constraints: `a = Some(4)`, `show(a); a = Lid()`, `if let Some(v) = a`, `[a] -> [i64?]`.
+- Probe shared `Pair` type DAG scaling across `m` deferred members (`d = m`).

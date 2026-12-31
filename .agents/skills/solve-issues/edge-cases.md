@@ -49,7 +49,7 @@ Choose files by risk every time, not only above 300 mutants:
 
 Read pass 1 misses and timeouts from the log (`grep -aE '^(MISSED|TIMEOUT)' <log>`). Add a test only when a survivor changes output, acceptance, or complexity class (`CODING_STANDARDS.md`, Tests). Otherwise record a one-line note (equivalent, redundant code, or extra linear work) and move on. Keep `review-sisu/edge-cases.md` rule 6: a survivor alone never justifies deleting code. Record one tally line in the ledger: `mutants: <gaps> gaps, <redundant> redundant, <equiv> equiv, <bugs> bugs`.
 
-Before you commit a mutant-killing test, verify that it fails against its target mutant. Apply the mutant edit locally, run the targeted `cargo nextest` test, and restore the source byte for byte. `scripts/mutants.sh` refuses uncommitted `.rs` changes.
+Before you commit a mutant-killing test, verify that it fails against its target mutant. Apply the mutant edit locally, run the targeted `cargo nextest` test, and restore the source byte for byte. `scripts/mutants.sh` refuses uncommitted `.rs` changes. When a fix removes a conjunct on an accepted equivalent-mutant line, re-verify equivalence locally or add a test.
 
 ## Pull request body checks
 
@@ -77,6 +77,7 @@ Closes #<N>
 
 - Write `Summary` in the present tense, put pre-fix symptoms in `Evidence`, and use plain headings such as `Impact`.
 - Check each `Impact` claim of unchanged behavior against every changed pass.
+- When a fix branches on a predicate (`is_move_only`, `is_counted`), check each "unchanged" subtype in `Impact` against both arms.
 - When an `Impact` claim keeps a form accepted, name its exact outer wrapper (such as `if a { loop { ... } }`).
 - Check each commit hash and file count against `git log --stat origin/main..HEAD`. Keep per-commit counts separate from the branch total. Follow the `origin/main` citation rule in [edge-cases.md](../review-sisu/edge-cases.md) (Brief flags and guards).
 - Use `GLOSSARY.md` spelling such as lower-case `tir` and `mir`.

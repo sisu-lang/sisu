@@ -33,7 +33,9 @@ short name (such as `neon`) in `agy`.
   calls that run cargo or nextest. End the turn to wait for wakeup instead of
   polling manage_task(status).` Use `brief-<round>.md` and
   `<stem>-<round>.md` in a later round. Stop background work with `manage_task`
-  in place of `TaskStop`.
+  in place of `TaskStop`. If a subagent stays `idle` with no `RUN/<stem>.md`
+  after a background task ends, read its transcript and task log. Then nudge it
+  with `send_message` instead of starting a duplicate review.
 
 ## agy
 

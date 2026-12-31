@@ -92,6 +92,7 @@ gitignored, and the docs do not link to it.
 - Write the executables you compile to `$TMPDIR`, not the repository root.
   Keep source paths as the docs show them, because panic messages quote them.
 - Probe each example, edge clause, and rule sentence you add or edit in `docs/reference/` or `docs/diagnostics/` as `CODING_STANDARDS.md` (Reviewing) says. Scan the whole page for sibling forms, such as `[None; length]` beside `[]`.
+- When a change alters CLI pre-checks or execution order, grep `docs/` and `site/src/` for that command (`sisu run`, `sisu build`). Check every section that describes its order.
 - Confirm each path, flag and function name in the code. Use CodeGraph when
   `.codegraph/` exists, otherwise grep.
 - When you grep `docs/`, pass `--glob '!docs/superpowers/**'` to skip gitignored specs and plans.
