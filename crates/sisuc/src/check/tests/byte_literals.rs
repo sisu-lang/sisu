@@ -1,5 +1,7 @@
 //! Byte literals (`b'a'`) and byte string literals (`b"..."`, `br"..."`).
 
+use std::sync::Arc;
+
 use super::*;
 
 #[test]
@@ -54,4 +56,90 @@ fn byte_literals_should_report_type_const_and_pattern_errors() {
         let found = front_end_found(src);
         assert_eq!(found, expected, "{src}");
     }
+}
+
+#[test]
+fn byte_and_multiline_edge_cases_should_report_expected_codes() {
+    // GIVEN edge cases in byte literals, raw multiline strings, and resumed interpolations
+    // WHEN checked through the front end
+    // THEN each row reports the expected code and position
+    type Row<'a> = (&'a str, &'a [Wanted]);
+    let rows: &[Row<'_>] = &[
+        (
+            "fn main() {\n    let _ = \"\"\"",
+            &[(Code::LiteralNotClosed, (2, 13))],
+        ),
+        (
+            "fn main() {\n    let _ = r#\"\"\"\n    open",
+            &[(Code::LiteralNotClosed, (2, 13))],
+        ),
+        (
+            "fn main() {\n    let _ = b'a",
+            &[(Code::LiteralNotClosed, (2, 13))],
+        ),
+        (
+            "fn main() {\n    let _ = b\"a",
+            &[(Code::LiteralNotClosed, (2, 13))],
+        ),
+        (
+            "fn main() {\n    let x = 1\n    let _ = \"\"\"\n    {x}\"\"\"\n}",
+            &[(Code::MultilineStringDelimiter, (4, 8))],
+        ),
+        (
+            "fn main() {\n    let x = 1\n    let _ = \"\"\"\n    {x}{}\n    \"\"\"\n}",
+            &[(Code::EmptyInterpolation, (4, 8))],
+        ),
+        (
+            "fn main() {\n    let x = 1\n    let _ = \"\"\"\n    {x}}\n    \"\"\"\n}",
+            &[(Code::BraceInString, (4, 8))],
+        ),
+        (
+            "fn main() {\n    let x = 1\n    let _ = \"\"\"\n    {x}\\q\n    \"\"\"\n}",
+            &[(Code::UnknownEscape, (4, 8))],
+        ),
+        (
+            "fn main() {\n    let x = 1\n    let _ = \"\"\"\r\n    {x}\r\n    \"\"\"\n}",
+            &[],
+        ),
+        (
+            "fn main() {\n    let x = 1\n    let _ = \"\"\"\n    {x}",
+            &[(Code::LiteralNotClosed, (3, 13))],
+        ),
+        (
+            "fn main() {\n    let _ = \"\"\"\n    {}\n    \"\"\"\n}",
+            &[(Code::EmptyInterpolation, (3, 5))],
+        ),
+        (
+            "fn main() {\n    let _ = \"\"\"\n    }\n    \"\"\"\n}",
+            &[(Code::BraceInString, (3, 5))],
+        ),
+        (
+            "fn main() {\n    let _ = \"\"\"\n    open",
+            &[(Code::LiteralNotClosed, (2, 13))],
+        ),
+        (
+            "fn main() {\n    let _ = b'\\\"'\n    assert(b\"a\\\"b\".len() == 3)\n}",
+            &[],
+        ),
+        (
+            "fn main() {\n    let b'a' = 1\n}",
+            &[(Code::Expected, (2, 9))],
+        ),
+    ];
+    for &(src, expected) in rows {
+        let found = front_end_found(src);
+        assert_eq!(found, expected, "{src}");
+    }
+    let b = ast::Literal::Byte(b'A');
+    assert_eq!(b.to_string(), "b'\\x41'");
+    let e_b = ast::Expr {
+        kind: ast::ExprKind::Byte(b'A'),
+        span: Span::new(0, 0),
+    };
+    assert_eq!(e_b.to_string(), "b'\\x41'");
+    let e_bs = ast::Expr {
+        kind: ast::ExprKind::ByteStr(Arc::from(b"hi".as_slice())),
+        span: Span::new(0, 0),
+    };
+    assert_eq!(e_bs.to_string(), "b\"hi\"");
 }
