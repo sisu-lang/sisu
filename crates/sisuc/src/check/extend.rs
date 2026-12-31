@@ -93,6 +93,8 @@ pub(super) struct ExtensionIndex {
     map: FxHashMap<(InterfaceId, Symbol, BindingHead), (usize, tir::FuncId)>,
     /// Insertion-ordered `(interface, method)` entries for linear-time indexing.
     order: Vec<(InterfaceId, Symbol)>,
+    /// Prelude `extend Iterable` entries indexed for O(|prelude Iterable|) array suggestions.
+    prelude_iterable_methods: Vec<(Symbol, ExtensionKey)>,
     /// Memoized `(receiver, method)` lookups for concrete receivers (never `holds_infer()` or
     /// `has_param()`).
     memo: FxHashMap<(Type, Symbol), ExtensionLookup>,
@@ -928,6 +930,10 @@ impl<'a> Checker<'_> {
     )]
     pub(super) fn interface_extension_index(&mut self) {
         let order = std::mem::take(&mut self.extension_index.order);
+        self.extension_index.prelude_iterable_methods.clear();
+        let iterable = self
+            .is_iterable(self.lang.iterable)
+            .then_some(self.lang.iterable);
         let mut reports = Vec::new();
         for &(iface, name) in &order {
             let list = &self.extension_methods[&(Holder::Interface(iface), name)];
@@ -953,13 +959,16 @@ impl<'a> Checker<'_> {
             let has_assoc = !self.names_of(iface).list.is_empty();
             let help = has_assoc.then_some(DefinedTwiceHelp::ExtensionHeadClash);
             if list.len() == 1 {
-                self.extension_index.keys.insert(
-                    (iface, name),
-                    ExtensionKey::Single {
-                        at: first_at,
-                        func: first_func,
-                    },
-                );
+                let key = ExtensionKey::Single {
+                    at: first_at,
+                    func: first_func,
+                };
+                self.extension_index.keys.insert((iface, name), key);
+                if Some(iface) == iterable && self.signatures[first_func.0].span.in_prelude() {
+                    self.extension_index
+                        .prelude_iterable_methods
+                        .push((name, key));
+                }
                 let entry = self.extension_index.names.entry(name).or_default();
                 Rc::make_mut(entry).insert(iface);
                 continue;
@@ -1042,29 +1051,37 @@ impl<'a> Checker<'_> {
                 }
             }
             if valid.len() == 1 {
-                self.extension_index.keys.insert(
-                    (iface, name),
-                    ExtensionKey::Single {
-                        at: valid[0].0,
-                        func: valid[0].1,
-                    },
-                );
+                let key = ExtensionKey::Single {
+                    at: valid[0].0,
+                    func: valid[0].1,
+                };
+                self.extension_index.keys.insert((iface, name), key);
+                if Some(iface) == iterable && self.signatures[valid[0].1.0].span.in_prelude() {
+                    self.extension_index
+                        .prelude_iterable_methods
+                        .push((name, key));
+                }
             } else {
-                self.extension_index.keys.insert(
-                    (iface, name),
-                    ExtensionKey::ByHead {
-                        params: self.extensions[first_at].type_params.len(),
-                        iargs: first_bound.args,
-                        declarer: fd,
-                        declarer_args: fia,
-                        assoc: u32::try_from(fk)
-                            .expect("an interface should have fewer than 2^32 associated types"),
-                    },
-                );
+                let key = ExtensionKey::ByHead {
+                    params: self.extensions[first_at].type_params.len(),
+                    iargs: first_bound.args,
+                    declarer: fd,
+                    declarer_args: fia,
+                    assoc: u32::try_from(fk)
+                        .expect("an interface should have fewer than 2^32 associated types"),
+                };
+                self.extension_index.keys.insert((iface, name), key);
+                let mut any_prelude = false;
                 for (at, func, head) in valid {
+                    any_prelude |= self.signatures[func.0].span.in_prelude();
                     self.extension_index
                         .map
                         .insert((iface, name, head), (at, func));
+                }
+                if Some(iface) == iterable && any_prelude {
+                    self.extension_index
+                        .prelude_iterable_methods
+                        .push((name, key));
                 }
             }
             let entry = self.extension_index.names.entry(name).or_default();
@@ -1683,16 +1700,15 @@ impl Checker<'_> {
         }
         let elem_head = binding_head(elem);
         let mut out = Vec::new();
-        for (&(iface, name), key) in &self.extension_index.keys {
-            if iface != iterable {
-                continue;
-            }
+        for &(name, key) in &self.extension_index.prelude_iterable_methods {
+            #[cfg(test)]
+            super::PRELUDE_NAME_STEPS.set(super::PRELUDE_NAME_STEPS.get() + 1);
             match key {
                 ExtensionKey::Single { at, func } => {
                     if !self.signatures[func.0].span.in_prelude() {
                         continue;
                     }
-                    let bound = self.extensions[*at].iface_target.as_ref();
+                    let bound = self.extensions[at].iface_target.as_ref();
                     let matches = match bound.and_then(|b| b.bindings.as_deref()) {
                         None | Some([]) => true,
                         Some([eq]) if eq.declarer == iterable && eq.k == 0 => {
@@ -1707,13 +1723,13 @@ impl Checker<'_> {
                 ExtensionKey::ByHead {
                     declarer, assoc, ..
                 } => {
-                    if *declarer != iterable || *assoc != 0 {
+                    if declarer != iterable || assoc != 0 {
                         continue;
                     }
                     let Some(head) = elem_head else {
                         continue;
                     };
-                    if let Some(&(_, func)) = self.extension_index.map.get(&(iface, name, head))
+                    if let Some(&(_, func)) = self.extension_index.map.get(&(iterable, name, head))
                         && self.signatures[func.0].span.in_prelude()
                     {
                         out.push(name.as_str());

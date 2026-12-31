@@ -2398,7 +2398,7 @@ fn text_part(ty: Type) -> bool {
 }
 
 /// The cleanup pipeline that runs after `scalarize_struct_phis` splits aggregate phis.
-const SCALARIZE_CLEANUP_PASSES: &str = "instcombine<no-verify-fixpoint>,simplifycfg,sccp,jump-threading,correlated-propagation,simplifycfg,instcombine<no-verify-fixpoint>,gvn,loop-mssa(licm,loop-rotate,loop-deletion),indvars,loop-unroll<O2>,instcombine<no-verify-fixpoint>,simplifycfg,adce";
+const SCALARIZE_CLEANUP_PASSES: &str = "instcombine<no-verify-fixpoint>,simplifycfg,sccp,jump-threading,correlated-propagation,simplifycfg,instcombine<no-verify-fixpoint>,gvn,loop-mssa(licm,loop-rotate,loop-deletion),indvars,loop-unroll<O2>,gvn,sccp,instcombine<no-verify-fixpoint>,simplifycfg,dse,adce";
 
 /// The maximum number of fields in a struct `phi` that `scalarize_struct_phis` splits.
 const MAX_SCALARIZE_FIELDS: u32 = 4;
@@ -2606,6 +2606,9 @@ pub(crate) fn optimize(
                     )
                     .map_err(|e| e.to_string())?;
             }
+            module
+                .run_passes("globaldce", machine, PassBuilderOptions::create())
+                .map_err(|e| e.to_string())?;
         }
     }
     if level != OptLevel::O0 && sanitize.is_some() {

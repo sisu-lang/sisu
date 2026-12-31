@@ -49,7 +49,16 @@ impl Checker<'_> {
         // Requirements beat interface extensions on a bound or `any I`.
         if found.is_empty() {
             match self.lookup_interface_extension(ty, site.name.name) {
-                super::extend::ExtensionLookup::None => {}
+                super::extend::ExtensionLookup::None => {
+                    if let Some(reported) =
+                        self.missing_extension_fallback(ty, receiver_expr, dot, site.name, span)
+                    {
+                        self.read_parked(parked, &receiver, receiver_expr);
+                        self.labels(args);
+                        self.stray(args);
+                        return Err(Poisoned::untyped(reported));
+                    }
+                }
                 super::extend::ExtensionLookup::One(hit) => {
                     if !ty.holds_infer() && self.is_move_only(ty) {
                         self.read_parked(parked, &receiver, receiver_expr);

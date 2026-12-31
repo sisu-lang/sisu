@@ -1259,7 +1259,8 @@ impl Checker<'_> {
                 }
             }
             let ty = type_of(&receiver);
-            let found = self.find_method(&receiver, receiver_expr, site, (span, args.is_empty()));
+            let found =
+                self.find_method(&receiver, receiver_expr, dot, site, (span, args.is_empty()));
             if let Some((orig, closed)) = defaulted {
                 if found.is_ok() {
                     let _ = self.unify_use(orig, closed, span);

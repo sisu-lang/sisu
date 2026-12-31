@@ -743,9 +743,11 @@ fn written_less_should_borrow_both_operands() {
 }
 
 /// `sum` of the prelude calls `self.iter()`, which stores `self` in `$ArrayIter`.
-/// The conservative borrowing pass keeps `self` owned; `-O2` still removes the overhead.
+/// The conservative borrowing pass keeps `self` owned; `-O2` elides the retain and release.
+/// Prelude array borrowing stays covered by
+/// `the_prelude_contains_should_borrow_its_array_and_decide_its_value_for_each_instance`.
 #[test]
-fn the_prelude_sum_should_borrow_its_array() {
+fn the_prelude_iterable_sum_should_take_self_owned() {
     let printed = built(
         "fn main() {\n    let xs = [1, 2]\n    print(xs.sum() + xs.sum())\n    print([1.5].sum())\n}",
     );

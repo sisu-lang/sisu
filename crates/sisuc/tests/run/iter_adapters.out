@@ -67,3 +67,6 @@ None
 <iterator of i64>
 [<iterator of i64>]
 0..3
+ok:alpha
+ok:beta
+ok:beta
