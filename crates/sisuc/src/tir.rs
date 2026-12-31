@@ -5136,7 +5136,7 @@ mod tests {
         reason = "exhaustive table covering every ExprKind variant"
     )]
     fn exits_should_be_true_when_any_direct_child_exits() {
-        const VARIANT_COUNT: usize = 52;
+        const VARIANT_COUNT: usize = 54;
         fn classify(kind: &ExprKind) -> (usize, bool) {
             match kind {
                 ExprKind::Int(_) => (0, false),
@@ -5171,26 +5171,28 @@ mod tests {
                 ExprKind::Len(_) => (29, false),
                 ExprKind::Chars(_) => (30, false),
                 ExprKind::Bytes(_) => (31, false),
-                ExprKind::Words(_) => (32, false),
-                ExprKind::FromChars(_) => (33, false),
-                ExprKind::Math { .. } => (34, false),
-                ExprKind::Unary { .. } => (35, false),
-                ExprKind::Move { .. } => (36, false),
-                ExprKind::Binary { .. } => (37, false),
-                ExprKind::Interpolate { .. } => (38, false),
-                ExprKind::Concat { .. } => (39, false),
-                ExprKind::Compare { .. } => (40, false),
-                ExprKind::Equal { .. } => (41, false),
-                ExprKind::If { .. } => (42, false),
-                ExprKind::IfSome { .. } => (43, false),
-                ExprKind::Match { .. } => (44, false),
-                ExprKind::Loop { .. } => (45, false),
-                ExprKind::Break { .. } => (46, true),
-                ExprKind::Continue { .. } => (47, true),
-                ExprKind::Return(_) => (48, true),
-                ExprKind::Block(_) => (49, false),
-                ExprKind::Pop { .. } => (50, false),
-                ExprKind::MutCall { .. } => (51, false),
+                ExprKind::ToBytes { .. } => (32, false),
+                ExprKind::FromBytes { .. } => (33, false),
+                ExprKind::Words(_) => (34, false),
+                ExprKind::FromChars(_) => (35, false),
+                ExprKind::Math { .. } => (36, false),
+                ExprKind::Unary { .. } => (37, false),
+                ExprKind::Move { .. } => (38, false),
+                ExprKind::Binary { .. } => (39, false),
+                ExprKind::Interpolate { .. } => (40, false),
+                ExprKind::Concat { .. } => (41, false),
+                ExprKind::Compare { .. } => (42, false),
+                ExprKind::Equal { .. } => (43, false),
+                ExprKind::If { .. } => (44, false),
+                ExprKind::IfSome { .. } => (45, false),
+                ExprKind::Match { .. } => (46, false),
+                ExprKind::Loop { .. } => (47, false),
+                ExprKind::Break { .. } => (48, true),
+                ExprKind::Continue { .. } => (49, true),
+                ExprKind::Return(_) => (50, true),
+                ExprKind::Block(_) => (51, false),
+                ExprKind::Pop { .. } => (52, false),
+                ExprKind::MutCall { .. } => (53, false),
             }
         }
 
@@ -5421,6 +5423,21 @@ mod tests {
             ("Len", ExprKind::Len(n(1))),
             ("Chars", ExprKind::Chars(n(1))),
             ("Bytes", ExprKind::Bytes(n(1))),
+            (
+                "ToBytes",
+                ExprKind::ToBytes {
+                    value: n(1),
+                    endian: Endian::Little,
+                },
+            ),
+            (
+                "FromBytes",
+                ExprKind::FromBytes {
+                    bytes: n(1),
+                    target: crate::number::NumberType::Int(IntType::U32),
+                    endian: Endian::Big,
+                },
+            ),
             ("Words", ExprKind::Words(n(1))),
             ("FromChars", ExprKind::FromChars(n(1))),
             (
