@@ -1544,16 +1544,22 @@ ADRs:
   such as `self.start <= self.end`. The plain constructor checks constant
   arguments at compile time via
   [ADR 0068](adr/0068-compile-time-evaluation-uses-const-and-mir.md) and
-  returns `T`. `T.checked(...)` checks dynamic inputs and returns `T?` or
-  `T | E`. Raw field writes are rejected.
+  returns `T`. A dynamic argument (including a `const fn` parameter) is a
+  compile error naming `T.checked(...)`, so expression types stay predictable.
+  `T.checked(...)` checks dynamic inputs and returns `T?` or `T | E`. No code
+  gets unchecked field writes: assignment, `mut` arguments, `exchange`, mutating
+  field methods, element writes, and `mut self` field writes fail. An
+  `extern struct` cannot declare `where`, update syntax checks the invariant,
+  and whole-value replacement stays legal.
 - **Function contracts and offline formal verifier (separate Horizon 3 ADR,
-  decided 2026-12-31):** functions can declare `input {}` preconditions and
-  `output {}` postconditions. `input {}` rejects constant violations at
-  compile time and always panics on dynamic programmer bugs (no build-mode
-  toggle). `output {}` runs only in `sisu test`, `sisu verify`, and the
-  offline Z3 verifier, and `sisu build` omits it. Alongside `@checkfree` and
-  `@noalloc`, Z3 checks `--emit mir-json` offline up to a loop bound. Normal
-  `sisu build` and `sisu check` never depend on Z3.
+  decided 2026-12-31):** functions can declare pure, side-effect-free `input {}`
+  preconditions and `output {}` postconditions. `input {}` rejects constant
+  violations at compile time and always panics on dynamic programmer bugs (no
+  build-mode toggle). `sisu test` and `sisu verify` run `output {}`, while
+  executables from `sisu build` omit it. Alongside `@checkfree` and `@noalloc`,
+  the offline Z3 verifier checks `input {}` and `output {}` over
+  `--emit mir-json` up to a loop bound. Normal `sisu build` and `sisu check`
+  never depend on Z3.
 
 ### Compile-time evaluation and static reflection
 
@@ -1631,15 +1637,17 @@ on real systems software and self-hosting:
   program meaning
   ([ADR 0006](adr/0006-values-correctness-simplicity-readability-performance.md)).
   Always-on `input {}` checks cover cross-parameter programmer bugs, while
-  recoverable failures still return `T?` or `T | E`
+  recoverable outside-data failures still return `T?` or `T | E`
   ([ADR 0040](adr/0040-a-failure-the-caller-can-handle-is-a-value-not-a-panic.md)).
-  `output {}` runs only in `sisu test`, `sisu verify`, and Z3, like `@test`.
+  An `output {}` condition has no side effects, so omitting it from `sisu build`
+  executables removes only the test-time check. This is a deliberate narrow
+  exception to the rule above, with no user toggle.
 - Strict Mojo-style linear types with no implicit `drop` (decided 2026-12-31).
   Rejecting `?` while a handle is live hurts Milestone 12 error handling and
   conflicts with task unwinding
   ([ADR 0063](adr/0063-colorless-structured-concurrency-and-task-unwinding.md)).
-  The `MustConsume` marker interface pairs compile-time normal-exit checks
-  with `drop` cleanup on `?` and unwind (`docs/register.md`).
+  The `MustConsume` marker pairs compile-time normal-path drop errors with
+  `drop` cleanup on `?`, `fail`, and unwinding (`docs/register.md`).
 - Header files.
 - Unrestricted operator overloading.
 - Function overloading. A closure variant gets its own name, such as `sum_of`
@@ -1907,9 +1915,9 @@ on real systems software and self-hosting:
   ([ADR 0057](adr/0057-move-only-structs.md)) can declare one `drop { ... }`
   block. Callers and composite structs get automatic cleanup in `mir` on scope
   exit, overwrite, and early return, with no `defer` keyword. A later
-  `MustConsume` marker interface (`docs/register.md`, decided 2026-12-31)
-  extends `NoCopy` for `drop` structs, rejecting forgotten normal exits and
-  adding `discard self`.
+  `MustConsume` marker (`docs/register.md`, decided 2026-12-31) implies
+  `NoCopy` on a `drop` struct without inheriting from `NoCopy`. It rejects
+  every implicit normal-path `drop` and adds imperative `discard self`.
 - **Nested optionals.** Resolved in milestone 8
   ([ADR 0024](adr/0024-optionals-nest.md)): optionals nest, `??` and `if let`
   peel one layer, and `?.` flattens one.
