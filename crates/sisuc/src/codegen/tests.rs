@@ -6456,15 +6456,15 @@ fn a_length_from_the_runtime_should_carry_the_facts_of_a_length() {
     );
 }
 
-/// The out slot of a call is an `alloca` in the entry block, as every `alloca` is: one in a loop
-/// body would grow the stack on every iteration. The test follows the pointer that the call
-/// passes as its out argument to its `alloca`, so it does not depend on the name of the slot.
+/// The in-out slot of a call is an `alloca` in the entry block, as every `alloca` is: one in a
+/// loop body would grow the stack on every iteration. The test follows the pointer that the call
+/// passes for the `mut` argument to its `alloca`, so it does not depend on the slot's name.
 ///
 /// ```text
-/// GIVEN `set(mut xs)` of S1 called in a `while` loop of `main`
+/// GIVEN `set(mut xs)` called in a `while` loop of `main`
 /// WHEN the module is compiled, before optimization
 /// THEN the call is not in the entry block of `main`
-/// AND the pointer that it passes last is an `alloca` in the entry block
+/// AND the pointer that it passes is an `alloca` in the entry block
 /// ```
 #[test]
 fn out_slot_should_be_in_the_entry_block() {
@@ -6517,8 +6517,23 @@ fn header_params(ir: &str, header: &str) -> Vec<String> {
         .split_once(header)
         .unwrap_or_else(|| panic!("no {header} in\n{ir}"));
     let rest = rest.replace(" range(i64 0, -9223372036854775808)", "");
-    let (params, _) = rest.split_once(')').expect("the header should close");
-    params.split(", ").map(str::to_string).collect()
+    let mut depth = 0usize;
+    let end = rest
+        .char_indices()
+        .find_map(|(idx, ch)| match ch {
+            '(' => {
+                depth += 1;
+                None
+            }
+            ')' if depth == 0 => Some(idx),
+            ')' => {
+                depth -= 1;
+                None
+            }
+            _ => None,
+        })
+        .expect("the header should close");
+    rest[..end].split(", ").map(str::to_string).collect()
 }
 
 /// A prelude function with a `mut` parameter takes its in-out pointer in the parameter's own
@@ -6606,17 +6621,17 @@ fn prelude_mut_function_should_report_the_location_that_follows_its_out_pointer(
     assert!(!body.contains(&format!("ptr {slot}, i64")), "{body}");
 }
 
-/// The table entry of a requirement with a `mut` parameter takes the out pointer after its value
-/// parameters and passes it on, last, to the method. The call through the table passes an out
-/// slot that is an `alloca`, last, and the indirect function type has the `ptr` for it.
+/// The table entry of a requirement with a `mut` parameter takes an in-out pointer in that
+/// parameter's position and forwards it to the method. The call through the table passes the
+/// caller's `alloca`, and the indirect function type has `ptr` in that position.
 ///
 /// ```text
-/// GIVEN `interface Filler { fn fill(self, mut xs: [i64]) }`, a class `Nines` whose `fill` has the
-///   `mut` parameter, and a `main` that calls `fill` on an `any Filler` with `mut xs`
+/// GIVEN `interface Filler { fn fill(self, mut xs: [i64]) }`, a struct `Nines` whose `fill` has
+///   the `mut` parameter, and a `main` that calls `fill` on an `any Filler` with `mut xs`
 /// WHEN the module is compiled, before optimization
-/// THEN the entry glue of `Nines.fill` has a `ptr` parameter after its value parameters
-/// AND it passes that parameter as the last argument of the call to the method
-/// AND the call through the table in `main` passes an `alloca` of `main` as its last argument
+/// THEN the entry glue of `Nines.fill` has an in-out `ptr` parameter for `mut xs`
+/// AND it forwards that parameter to the method
+/// AND the call through the table in `main` passes an `alloca` of `main` in that position
 /// ```
 #[test]
 fn entry_glue_should_pass_the_out_pointer() {
@@ -6644,7 +6659,7 @@ fn entry_glue_should_pass_the_out_pointer() {
     let (kind, out) = last.split_once(' ').unwrap_or((last, ""));
     assert_eq!(
         kind, "ptr",
-        "the last parameter should be the out pointer: {header}"
+        "the `mut` parameter should be an in-out pointer: {header}"
     );
     let out = out.rsplit(' ').next().unwrap_or(out);
     let glue = function_body(&ir, header);
@@ -6654,7 +6669,7 @@ fn entry_glue_should_pass_the_out_pointer() {
         .unwrap_or_else(|| panic!("no call of the method in\n{glue}"));
     assert!(
         call.trim_end().ends_with(&format!("ptr {out})")),
-        "the glue should pass {out} last: {call}\n{glue}"
+        "the glue should forward {out}: {call}\n{glue}"
     );
     let main = function_body(&ir, "define internal void @sisu.main()");
     let dyn_call = main
@@ -9729,7 +9744,7 @@ fn call_sig_should_place_all_four_parameter_zones_and_attributes_in_order() {
         let decl = ir.trim();
         assert_eq!(
             decl,
-            "declare void @test.all_zones(ptr, ptr, ptr, i64 noundef range(i64 0, -9223372036854775808), ptr noalias noundef nonnull, ptr, i64, ptr)"
+            "declare void @test.all_zones(ptr, ptr, ptr, i64 noundef range(i64 0, -9223372036854775808), ptr noalias noundef nonnull writable dereferenceable(264), ptr, i64, ptr)"
         );
     });
 }
@@ -10595,4 +10610,62 @@ fn main() {
         1,
         "second write should reuse uniqueness proof:\n{body}"
     );
+}
+
+#[test]
+fn mut_scalar_param_in_loop_should_mark_writable_dereferenceable_and_sink_store() {
+    // GIVEN a `@noinline` loop on `mut pos: i64` and a `@noinline` function taking `mut u: unit`
+    let src = "\
+@noinline
+fn advance(mut pos: i64, src: [u8]) {
+    while pos >= 0 && pos < src.len() && src[pos] == 32 {
+        pos += 1
+    }
+}
+@noinline
+fn touch_unit(mut u: unit) {
+    u = {}
+}
+fn main() {
+    let bytes = (read_line() ?? \"   a\").bytes()
+    let mut pos = 0
+    advance(mut pos, bytes)
+    let mut u = {}
+    touch_unit(mut u)
+    print(pos)
+}
+";
+    let context = Context::create();
+    // WHEN compiled before optimization and at `-O2`
+    let raw = compiled(&context, src).print_to_string().to_string();
+    let unit_header = raw
+        .lines()
+        .find(|line| line.starts_with("define ") && line.contains("@sisu.touch_unit("))
+        .unwrap_or_else(|| panic!("no @sisu.touch_unit definition in\n{raw}"));
+    let ir = optimized_at(&context, src, OptLevel::O2)
+        .print_to_string()
+        .to_string();
+    let adv_header = ir
+        .lines()
+        .find(|line| line.starts_with("define ") && line.contains("@sisu.advance("))
+        .unwrap_or_else(|| panic!("no @sisu.advance definition in\n{ir}"));
+    // THEN `pos` carries `writable` and `dereferenceable(8)`, and zero-sized `u` carries neither
+    assert!(adv_header.contains("writable"), "{adv_header}");
+    assert!(adv_header.contains("dereferenceable(8)"), "{adv_header}");
+    assert!(!unit_header.contains("writable"), "{unit_header}");
+    assert!(!unit_header.contains("dereferenceable"), "{unit_header}");
+    // AND `-O2` promotes `%pos` in the loop and sinks the single `store i64` to the return block
+    let body = function_body(&ir, adv_header);
+    let mut stores_in_body = 0;
+    let mut stores_in_exit = 0;
+    for block in body.split("\n\n") {
+        let stores = block.matches("store i64 ").count();
+        if block.contains("ret void") {
+            stores_in_exit += stores;
+        } else {
+            stores_in_body += stores;
+        }
+    }
+    assert_eq!(stores_in_body, 0, "store stayed in loop body:\n{body}");
+    assert_eq!(stores_in_exit, 1, "expected one sunk exit store:\n{body}");
 }
