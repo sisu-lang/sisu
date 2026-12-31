@@ -3941,6 +3941,19 @@ impl Checker<'_> {
         )
     }
 
+    pub(super) fn same_iterator_name(
+        &self,
+        want: Type,
+        got: Type,
+        want_name: &str,
+        got_name: &str,
+    ) -> bool {
+        want != got
+            && self.is_hidden_iterator(want)
+            && self.is_hidden_iterator(got)
+            && want_name == got_name
+    }
+
     fn type_name(&self, ty: Type) -> String {
         let is_hidden = |id: tir::StructId| self.is_hidden_struct(id);
         crate::types::format_shown_type(ty, &|head| self.head(head), &is_hidden)
@@ -4007,10 +4020,7 @@ impl Checker<'_> {
             && source.is_some_and(|e| self.can_fail(e));
         let want_name = self.want_name(span, want);
         let got_name = self.type_name(got);
-        let same_iterator_name = want != got
-            && self.is_hidden_iterator(want)
-            && self.is_hidden_iterator(got)
-            && want_name == got_name;
+        let same_iterator_name = self.same_iterator_name(want, got, &want_name, &got_name);
         DiagnosticKind::Mismatch {
             want: Expected::Types(vec![want_name]),
             got: got_name,

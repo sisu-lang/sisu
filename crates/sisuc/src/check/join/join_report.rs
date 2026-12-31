@@ -635,15 +635,17 @@ impl Checker<'_> {
         } else {
             self.want_name(at, want)
         };
+        let got_text = self.open_name(got);
+        let same_iterator_name = self.same_iterator_name(want, got, &want_text, &got_text);
         DiagnosticKind::Mismatch {
             want: Expected::Types(vec![want_text]),
-            got: self.open_name(got),
+            got: got_text,
             at,
             origin: self.origin_fact(origin),
             fix: fix.map(MismatchFix::Convert),
             conversion,
             layers: beyond_one_layer(want, got),
-            same_iterator_name: false,
+            same_iterator_name,
         }
     }
 
