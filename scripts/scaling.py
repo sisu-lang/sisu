@@ -90,6 +90,7 @@ O2_SHAPES = (
     "boxed optional reuse",
     "shift chain",
     "shift bitset",
+    "from_le_bytes chain",
 )
 # The shapes whose programs are errors, so that nothing after `check` runs for them. The value
 # is the error code that each of their programs above size 0 must give.
@@ -912,6 +913,33 @@ def boxed_optional_reuse(k: int) -> str:
     )
 
 
+def from_le_bytes_chain(k: int) -> str:
+    """Return a program chaining `k + 1` `u32.from_le_bytes` decodes in one function."""
+    # `@noinline` helpers isolate `u32.from_le_bytes` from `??` blocks and `buf[0]` COW writes.
+    # Distinct xor masks prevent LLVM from folding or CSE-ing calls.
+    # Size 0 keeps one call so locals stay used.
+    steps = "".join(
+        "    acc = acc.wrapping_add(or_val(u32.from_le_bytes("
+        f"next_buf(acc ^ {tag(i + 1)})), {tag(i + 1)}))\n"
+        for i in range(k + 1)
+    )
+    return (
+        "@noinline\n"
+        "fn next_buf(x: u32) -> [u8] {\n"
+        "    if (x & 15) == 0 { [] } else { x.to_le_bytes() }\n"
+        "}\n\n"
+        "@noinline\n"
+        "fn or_val(o: u32?, d: u32) -> u32 {\n"
+        "    o ?? d\n"
+        "}\n\n"
+        "fn main(args: [string]) {\n"
+        "    let mut acc: u32 = u32(args.len() & 255) ?? 0\n"
+        f"{steps}"
+        '    print("{acc}")\n'
+        "}\n"
+    )
+
+
 def shift_chain(k: int) -> str:
     """Return a program with a chain of `k + 1` dynamic left shifts `x = x << n_i`."""
     # Distinct `args.len() ^ tag(i + 1)` amounts avoid folding, mask elision, and LLVM CSE.
@@ -1374,6 +1402,7 @@ SHAPES = {
     "inline chain": (300, inline_chain),
     "shift chain": (100, shift_chain),
     "shift bitset": (100, shift_bitset),
+    "from_le_bytes chain": (100, from_le_bytes_chain),
     "asserts": (250, asserts),
 }
 

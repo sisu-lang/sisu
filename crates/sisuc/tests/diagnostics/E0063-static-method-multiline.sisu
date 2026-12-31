@@ -1,0 +1,10 @@
+// GIVEN a `u32` value receiver and a multiline block argument list
+// WHEN `from_le_bytes` is called on the value instead of the type
+// THEN it reports E0063 with no unsafe fix and falls back to `u32.from_le_bytes(...)`
+fn main() {
+    let x: u32 = 1
+    let _ = x.from_le_bytes({
+        let b: [u8] = [1, 2, 3, 4]
+        b
+    })
+}

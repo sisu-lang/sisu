@@ -241,8 +241,8 @@ fn wrong_bitwise_operand_types_should_report_expected_codes() {
         ("let _ = u.shift_right_zero(1)", Code::NoMember, (11, 15)),
         (
             "let _ = u8.shift_right_zero(b, 1)",
-            Code::TypeAsValue,
-            (11, 13),
+            Code::NoMember,
+            (11, 16),
         ),
         ("let _ = i64.count_ones(n)", Code::MathIdiom, (11, 13)),
         (
@@ -762,7 +762,7 @@ fn shift_right_zero_wrong_arity_and_type_call_should_report_expected_codes() {
         ),
         (
             "fn main() {\n    let n = 1\n    let _ = i64.missing_method(n)\n}\n",
-            Code::TypeAsValue,
+            Code::NoMember,
         ),
     ];
     // WHEN checked

@@ -1,0 +1,6 @@
+// GIVEN a misspelled static byte-conversion method call on `u32`
+// WHEN `u32.from_le_byte([1, 2, 3, 4])` is checked
+// THEN it reports E0063 with an unsafe fix suggesting `from_le_bytes`
+fn main() {
+    let _ = u32.from_le_byte([1, 2, 3, 4])
+}

@@ -1827,6 +1827,8 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         | tir::ExprKind::Len(_)
         | tir::ExprKind::Chars(_)
         | tir::ExprKind::Bytes(_)
+        | tir::ExprKind::ToBytes { .. }
+        | tir::ExprKind::FromBytes { .. }
         | tir::ExprKind::Words(_)
         | tir::ExprKind::FromChars(_)
         | tir::ExprKind::Math { .. }
@@ -1995,6 +1997,8 @@ impl Checker<'_> {
                 | tir::ExprKind::Len(_)
                 | tir::ExprKind::Chars(_)
                 | tir::ExprKind::Bytes(_)
+                | tir::ExprKind::ToBytes { .. }
+                | tir::ExprKind::FromBytes { .. }
                 | tir::ExprKind::Words(_)
                 | tir::ExprKind::FromChars(_)
                 | tir::ExprKind::Math { .. }
@@ -2068,9 +2072,29 @@ pub(super) fn no_member_suggested<'a>(
         at: name.span,
         suggestion: found,
         add: None,
+        static_call: None,
     }
     .into();
     (d, suggested)
+}
+
+/// "`x` has no method `from_bits`", directing the caller to the static form on the type.
+pub(super) fn no_member_static(
+    kind: Definition,
+    owner: String,
+    name: &ast::Ident,
+    call_hint: String,
+) -> Diagnostic {
+    DiagnosticKind::NoMember {
+        owner,
+        kind,
+        name: name.name.to_string(),
+        at: name.span,
+        suggestion: None,
+        add: None,
+        static_call: Some(call_hint),
+    }
+    .into()
 }
 
 /// "`P` has no field `z`": `owner` is the type's name, and `members` are its members of `kind`.

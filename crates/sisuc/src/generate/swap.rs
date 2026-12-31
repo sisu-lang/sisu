@@ -67,6 +67,7 @@ pub(crate) fn swap_with(
     }
     let mut finder = Finder {
         source: program,
+        newlines: program.match_indices('\n').map(|(i, _)| i).collect(),
         generics: FxHashMap::default(),
         untyped_lets: FxHashMap::default(),
         untyped_nones: FxHashSet::default(),
@@ -75,6 +76,7 @@ pub(crate) fn swap_with(
         time: 0,
         read_times: FxHashMap::default(),
         loop_stack: Vec::new(),
+        in_interpolate: 0,
         pairs: Vec::new(),
     };
     finder.program(&parsed.program);
@@ -397,6 +399,7 @@ struct ScopeUndo {
 struct BreakInfo {
     span: Span,
     reads_range: (usize, usize),
+    in_interpolate: bool,
 }
 
 #[derive(Default)]
@@ -411,6 +414,8 @@ struct LoopInfo {
 /// Finds the pairs of one program in a single bottom-up pass.
 struct Finder<'a> {
     source: &'a str,
+    /// Sorted byte offsets of `\n` in the program for O(log n) multiline span checks.
+    newlines: Vec<usize>,
     /// The generic functions that the program declares, by name.
     generics: FxHashMap<Symbol, &'a Function>,
     /// Visible untyped `let` locals in enclosing scopes, mapped to unique binding IDs.
@@ -426,6 +431,8 @@ struct Finder<'a> {
     read_times: FxHashMap<Symbol, Vec<usize>>,
     /// Enclosing loops: `Some` for a value `loop`, `None` for `while`, `while let` and `for`.
     loop_stack: Vec<Option<LoopInfo>>,
+    /// Nesting depth inside `ExprKind::Interpolate`, where swapped expressions must stay one line.
+    in_interpolate: usize,
     pairs: Vec<Pair>,
 }
 
@@ -668,7 +675,12 @@ impl<'a> Finder<'a> {
                 self.read_times.entry(*name).or_default().push(self.time);
                 eff
             }
-            ExprKind::Interpolate(parts) => self.visit_exprs(parts.iter().map(|p| &p.value)),
+            ExprKind::Interpolate(parts) => {
+                self.in_interpolate += 1;
+                let eff = self.visit_exprs(parts.iter().map(|p| &p.value));
+                self.in_interpolate -= 1;
+                eff
+            }
             ExprKind::Todo { args, .. } => self.visit_exprs(args.iter().map(|a| &a.value)),
             ExprKind::Call { callee, args, .. } => self.visit_call(callee.name, args),
             ExprKind::MethodCall {
@@ -750,6 +762,7 @@ impl<'a> Finder<'a> {
                 let break_info = BreakInfo {
                     span: v.span,
                     reads_range: (start, end),
+                    in_interpolate: self.in_interpolate > 0,
                 };
                 if info.first.is_none() {
                     info.first = Some(break_info);
@@ -991,8 +1004,14 @@ impl<'a> Finder<'a> {
             .pop()
             .flatten()
             .expect("pushed loop frame should stay on `loop_stack`");
+        let breaks_line = |b: &BreakInfo| {
+            let i = self.newlines.partition_point(|&pos| pos < b.span.start());
+            self.newlines.get(i).is_some_and(|&pos| pos < b.span.end())
+        };
         if !info.has_bare_break
             && let (Some(first), Some(last)) = (&info.first, &info.last)
+            && !(first.in_interpolate && breaks_line(last))
+            && !(last.in_interpolate && breaks_line(first))
             && !self.reads_any_bound(&info.bound_names, first.reads_range)
             && !self.reads_any_bound(&info.bound_names, last.reads_range)
             && body_eff.conflicts.is_empty()
@@ -1322,6 +1341,17 @@ mod tests {
     fn swap_joins_should_leave_a_break_value_that_reads_a_binding_of_the_loop_as_written() {
         let program = "let x = loop {\n    if let Some(v) = o { break v }\n    break 1\n}\n";
         assert_eq!(swap(program), None);
+    }
+
+    #[test]
+    fn swap_joins_should_not_move_a_multiline_break_into_an_interpolation() {
+        // GIVEN a loop with a multiline break and a break inside a string interpolation
+        let last_in_interp = "let x = loop {\n    if c { break ({\n        let y = 1\n        y\n    }) }\n    print(\"{break 1}\")\n}\n";
+        let first_in_interp = "let x = loop {\n    if c { print(\"{break 1}\") }\n    break ({\n        let y = 1\n        y\n    })\n}\n";
+        // WHEN swap_joins runs
+        // THEN neither direction moves a multiline break into the interpolation
+        assert_eq!(swap(last_in_interp), None);
+        assert_eq!(swap(first_in_interp), None);
     }
 
     #[test]

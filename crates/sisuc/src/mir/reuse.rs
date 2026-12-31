@@ -67,6 +67,8 @@ pub(super) fn reuse(function: &mut Function, program: &tir::Program) {
                     | Rvalue::SetOut { .. }
                     | Rvalue::Chars(_)
                     | Rvalue::Bytes(_)
+                    | Rvalue::ToBytes { .. }
+                    | Rvalue::FromBytes { .. }
                     | Rvalue::Words(_)
                     | Rvalue::FromChars(_)
                     | Rvalue::Len(_)
@@ -172,6 +174,8 @@ fn step(set: &mut Vec<LocalId>, stmt: &Statement, locals: &[Local], program: &ti
             | Rvalue::SetOut { .. }
             | Rvalue::Chars(_)
             | Rvalue::Bytes(_)
+            | Rvalue::ToBytes { .. }
+            | Rvalue::FromBytes { .. }
             | Rvalue::Words(_)
             | Rvalue::FromChars(_)
             | Rvalue::Len(_)

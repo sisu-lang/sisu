@@ -1,0 +1,134 @@
+// GIVEN signed and unsigned integer values, float bit patterns, and side-effecting helpers
+// WHEN checked, saturating, wrapping, bit, and float-bit methods run
+// THEN each prints its exact expected result and evaluates receiver before arguments
+
+fn r() -> i64 {
+    print("r") // r
+    10
+}
+
+fn a() -> i64 {
+    print("a") // a
+    2
+}
+
+fn main() {
+    let i8_100: i8 = 100
+    let i8_27: i8 = 27
+    let i8_28: i8 = 28
+    print(i8_100.checked_add(i8_27).to_string()) // 127
+    print(i8_100.checked_add(i8_28).to_string()) // None
+    let u8_255: u8 = 255
+    let u8_1: u8 = 1
+    print(u8_255.checked_add(u8_1).to_string()) // None
+    let i8_n100: i8 = -100
+    print(i8_n100.checked_sub(i8_100).to_string()) // None
+    let u8_0: u8 = 0
+    print(u8_0.checked_sub(u8_1).to_string()) // None
+    let i8_20: i8 = 20
+    let i8_10: i8 = 10
+    print(i8_20.checked_mul(i8_10).to_string()) // None
+    let u8_100: u8 = 100
+    let u8_2: u8 = 2
+    print(u8_100.checked_mul(u8_2).to_string()) // 200
+    let u16_300: u16 = 300
+    print(u16_300.checked_mul(u16_300).to_string()) // None
+    let i32_min: i32 = -2147483648
+    let i32_n1: i32 = -1
+    print(i32_min.checked_div(i32_n1).to_string()) // None
+    let i32_10: i32 = 10
+    let i32_0: i32 = 0
+    print(i32_10.checked_div(i32_0).to_string()) // None
+    let u64_max: u64 = 18446744073709551615
+    let u64_5: u64 = 5
+    print(u64_max.checked_div(u64_5).to_string()) // 3689348814741910323
+    let i8_min: i8 = -128
+    let i8_n1: i8 = -1
+    print(i8_min.checked_rem(i8_n1).to_string()) // None
+    let u8_7: u8 = 7
+    print(u8_7.checked_rem(u8_0).to_string()) // None
+    let u8_200: u8 = 200
+    print(u8_200.checked_rem(u8_7).to_string()) // 4
+    let i64_n7: i64 = -7
+    let i64_3: i64 = 3
+    print(i64_n7.checked_rem(i64_3).to_string()) // -1
+
+    print(i8_min.checked_neg().to_string()) // None
+    let i8_n127: i8 = -127
+    print(i8_n127.checked_neg().to_string()) // 127
+    let i64_min: i64 = -9223372036854775808
+    print(i64_min.checked_abs().to_string()) // None
+    let i16_n32767: i16 = -32767
+    print(i16_n32767.checked_abs().to_string()) // 32767
+
+    print(u8_1.checked_shl(7).to_string()) // 128
+    print(u8_1.checked_shl(8).to_string()) // None
+    print(u8_1.checked_shl(-1).to_string()) // None
+    let i8_n16: i8 = -16
+    print(i8_n16.checked_shr(2).to_string()) // -4
+    let u8_160: u8 = 160
+    print(u8_160.checked_shr(4).to_string()) // 10
+    print(i8_n16.checked_shr(64).to_string()) // None
+
+    let i8_50: i8 = 50
+    let i8_n50: i8 = -50
+    print(i8_100.saturating_add(i8_50)) // 127
+    print(i8_n100.saturating_add(i8_n50)) // -128
+    print(u8_200.saturating_add(u8_100)) // 255
+    print(i8_n100.saturating_sub(i8_50)) // -128
+    let u16_10: u16 = 10
+    let u16_20: u16 = 20
+    print(u16_10.saturating_sub(u16_20)) // 0
+    print(i8_20.saturating_mul(i8_10)) // 127
+    let i8_n20: i8 = -20
+    print(i8_n20.saturating_mul(i8_10)) // -128
+    print(i8_min.saturating_mul(i8_n1)) // 127
+    let u64_2: u64 = 2
+    print(u64_max.saturating_mul(u64_2)) // 18446744073709551615
+
+    print(i8_min.saturating_neg()) // 127
+    print(i8_min.saturating_abs()) // 127
+    print(i8_min.wrapping_neg()) // -128
+    print(u8_0.wrapping_neg()) // 0
+    print(u8_1.wrapping_neg()) // 255
+    print(i8_min.wrapping_abs()) // -128
+
+    print(u8_1.wrapping_shl(8)) // 1
+    print(u8_1.wrapping_shl(-1)) // 128
+    print(i8_n16.wrapping_shr(10)) // -4
+    print(u8_160.wrapping_shr(4)) // 10
+    let u16_128: u16 = 128
+    print(u16_128.wrapping_shr(18)) // 32
+
+    let u8_bits: u8 = 0b1010_1100
+    print(u8_bits.count_zeros()) // 4
+    let u16_ff00: u16 = 0xFF00
+    print(u16_ff00.leading_ones()) // 8
+    print(i8_n1.leading_ones()) // 8
+    let u8_trail: u8 = 0b0011_0111
+    print(u8_trail.trailing_ones()) // 3
+    let u8_ab: u8 = 0xAB
+    print(u8_ab.swap_bytes()) // 171
+    let u32_1234: u32 = 0x1234_5678
+    print(u32_1234.swap_bytes()) // 2018915346
+    let u64_seq: u64 = 0x0102_0304_0506_0708
+    print(u64_seq.swap_bytes()) // 578437695752307201
+    let u8_rev: u8 = 0b1011_0000
+    print(u8_rev.reverse_bits()) // 13
+
+    let f32_one: f32 = 1.0
+    print(f32_one.to_bits()) // 1065353216
+    print(f32.from_bits(0x3f80_0000)) // 1.0
+    let f64_nzero: f64 = -0.0
+    print(f64_nzero.to_bits()) // 9223372036854775808
+    print(f64.from_bits(f64_nzero.to_bits())) // -0.0
+    let qnan = f32.from_bits(0x7fc0_1234)
+    print(qnan.to_bits()) // 2143294004
+    let snan32 = f32.from_bits(0x7fa0_1e80)
+    print(snan32.to_bits()) // 2141200000
+    let snan64 = f64.from_bits(0x7ff0_0000_0000_0001)
+    print(snan64.to_bits()) // 9218868437227405313
+
+    let _ = r().checked_add(a())
+    let _ = r().checked_div(a())
+}

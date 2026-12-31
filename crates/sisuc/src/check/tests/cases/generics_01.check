@@ -2489,4 +2489,4 @@ struct Point {
 }
 fn main() {}
 === expect codes ===
-E0105 1:10
+E0063 1:14

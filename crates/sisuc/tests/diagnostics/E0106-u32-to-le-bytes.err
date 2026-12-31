@@ -1,0 +1,10 @@
+error[E0106]: math in Sisu is methods and constants on the number types
+ --> E0106-u32-to-le-bytes.sisu:6:13
+  |
+6 |     let _ = u32.to_le_bytes(a)
+  |             ^^^^^^^^^^^^^^^
+  |
+  = help: write `a.to_le_bytes()`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0106

@@ -270,6 +270,19 @@ impl Printer<'_> {
             Rvalue::SetOut { index, value } => format!("set_out {index} {}", self.operand(value)),
             Rvalue::Chars(operand) => format!("chars {}", self.operand(operand)),
             Rvalue::Bytes(operand) => format!("bytes {}", self.operand(operand)),
+            Rvalue::ToBytes { value, endian } => {
+                format!("to_{}_bytes {}", endian.suffix(), self.operand(value))
+            }
+            Rvalue::FromBytes {
+                bytes,
+                target,
+                endian,
+            } => format!(
+                "{}.from_{}_bytes {}",
+                target.name(),
+                endian.suffix(),
+                self.operand(bytes)
+            ),
             Rvalue::Words(operand) => format!("words {}", self.operand(operand)),
             Rvalue::FromChars(operand) => format!("string {}", self.operand(operand)),
             Rvalue::Len(operand) => format!("len {}", self.operand(operand)),

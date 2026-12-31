@@ -372,6 +372,8 @@ fn borrowed(stmt: Statement) -> Statement {
                 | Rvalue::SetOut { .. }
                 | Rvalue::Chars(_)
                 | Rvalue::Bytes(_)
+                | Rvalue::ToBytes { .. }
+                | Rvalue::FromBytes { .. }
                 | Rvalue::Words(_)
                 | Rvalue::FromChars(_)
                 | Rvalue::Len(_)

@@ -1,0 +1,10 @@
+error[E0106]: math in Sisu is methods and constants on the number types
+ --> E0106-f64-to-bits.sisu:6:13
+  |
+6 |     let _ = f64.to_bits(x)
+  |             ^^^^^^^^^^^
+  |
+  = help: write `x.to_bits()`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0106

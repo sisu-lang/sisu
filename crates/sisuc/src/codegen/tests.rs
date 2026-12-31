@@ -10318,3 +10318,167 @@ fn main() {{\n    let b = f1(Big({args}))\n    print(b.a0 + f2(1))\n}}\n"
         "f2 should not keep f1's memory_values table capacity"
     );
 }
+
+#[test]
+fn checked_div_with_constant_divisor_should_fold_inline_at_o2() {
+    // GIVEN a `@noinline` function calling `checked_div(10)` on a signed parameter
+    let src = "@noinline\nfn d(x: i64) -> i64? { x.checked_div(10) }\n\
+fn main() { print(d((read_line() ?? \"\").len() - 50).to_string()) }\n";
+    let context = Context::create();
+    // WHEN compiled unoptimized and at `-O2`
+    let unopt_ir = compiled(&context, src).print_to_string().to_string();
+    let unopt_body = function_body(&unopt_ir, "@sisu.d(");
+    assert!(
+        unopt_body.contains("select "),
+        "expected unoptimized `select` guard before -O2:\n{unopt_body}"
+    );
+    let module = optimized_at(&context, src, OptLevel::O2);
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.d(");
+    // THEN `-O2` folds away the `select` guard and keeps inline `sdiv` with zero helper calls
+    assert!(
+        !body.contains("select "),
+        "expected -O2 to fold away `select`:\n{body}"
+    );
+    assert!(
+        body.contains("sdiv "),
+        "expected inline `sdiv` at -O2:\n{body}"
+    );
+    assert!(
+        !body.contains("call "),
+        "expected zero helper calls at -O2:\n{body}"
+    );
+}
+
+#[test]
+fn checked_div_and_checked_rem_should_lower_branchlessly() {
+    // GIVEN functions calling `checked_div` and `checked_rem`
+    let src = "fn d(x: i64, y: i64) -> i64? { x.checked_div(y) }\n\
+fn r(x: i64, y: i64) -> i64? { x.checked_rem(y) }\n\
+fn main() { print(d(10, 2).to_string()); print(r(10, 3).to_string()) }\n";
+    let context = Context::create();
+    // WHEN compiled without optimization
+    let module = compiled(&context, src);
+    let ir = module.print_to_string().to_string();
+    // THEN both lower with `select` and zero `br` instructions inside the function body
+    for name in ["@sisu.d(", "@sisu.r("] {
+        let body = function_body(&ir, name);
+        assert!(
+            body.contains("select "),
+            "expected `select` in {name}:\n{body}"
+        );
+        assert!(
+            !body
+                .lines()
+                .any(|line| line.trim_start().starts_with("br ")),
+            "expected zero `br` instructions in {name}:\n{body}"
+        );
+    }
+}
+
+#[test]
+fn to_le_bytes_short_lived_read_should_elide_allocation_at_o2() {
+    // GIVEN a function that reads one byte from a short-lived `to_le_bytes()` array
+    let src = "\
+fn first_byte(x: u32) -> u8 {
+    x.to_le_bytes()[0]
+}
+fn sum(n: i64) -> i64 {
+    let mut s = 0
+    for k in 0..n {
+        s += i64(first_byte(u32(k) ?? 0))
+    }
+    s
+}
+fn main() {
+    print(sum((read_line() ?? \"\").len() + 4))
+}
+";
+    let context = Context::create();
+    // WHEN compiled unoptimized and at `-O2`
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "sum");
+        let ir = module.print_to_string().to_string();
+        let body = function_body(&ir, "@sisu.first_byte(");
+        assert!(
+            body.matches("@sisu_alloc_small(").count() >= 1,
+            "expected unoptimized allocation in first_byte:\n{body}"
+        );
+    });
+    // THEN `-O2` elides every `sisu_alloc_small` call in `sum`
+    let ir = module.print_to_string().to_string();
+    let sum = function_body(&ir, "@sisu.sum(");
+    assert_eq!(sum.matches("@sisu_alloc_small(").count(), 0, "{sum}");
+}
+
+#[test]
+fn from_bytes_should_call_noinline_helper() {
+    // GIVEN a function calling `u32.from_le_bytes`
+    let src = "\
+fn decode(bs: [u8]) -> u32? {
+    u32.from_le_bytes(bs)
+}
+fn main() {
+    print(decode([1, 2, 3, 4]).to_string())
+}
+";
+    let context = Context::create();
+    // WHEN compiled without optimization
+    let module = compiled(&context, src);
+    let ir = module.print_to_string().to_string();
+    let decode = function_body(&ir, "@sisu.decode(");
+    // THEN `decode` calls `@sisu.from_bytes.` and the helper definition carries `noinline`
+    assert!(
+        decode.contains("call ") && decode.contains("@sisu.from_bytes."),
+        "expected call to @sisu.from_bytes.*:\n{decode}"
+    );
+    let noinline = Attribute::get_named_enum_kind_id("noinline");
+    let helper = module
+        .get_function("sisu.from_bytes.le.u32")
+        .or_else(|| module.get_function("sisu.from_bytes.be.u32"))
+        .unwrap_or_else(|| panic!("no @sisu.from_bytes.* definition in\n{ir}"));
+    assert!(
+        helper
+            .get_enum_attribute(AttributeLoc::Function, noinline)
+            .is_some(),
+        "expected `noinline` on @sisu.from_bytes.*.u32:\n{ir}"
+    );
+}
+
+#[test]
+fn endian_byte_conversions_should_use_alignment_one() {
+    // GIVEN functions calling `to_le_bytes` and `from_le_bytes` on `u32`
+    let src = "\
+fn encode(x: u32) -> [u8] {
+    x.to_le_bytes()
+}
+fn decode(bs: [u8]) -> u32? {
+    u32.from_le_bytes(bs)
+}
+fn main() {
+    print(decode(encode(0x1234_5678)).to_string())
+}
+";
+    let context = Context::create();
+    // WHEN compiled without optimization
+    let ir = compiled(&context, src).print_to_string().to_string();
+    let encode = function_body(&ir, "@sisu.encode(");
+    let helper_header = ir
+        .lines()
+        .find(|line| line.starts_with("define ") && line.contains("@sisu.from_bytes."))
+        .unwrap_or_else(|| panic!("no @sisu.from_bytes.* definition in\n{ir}"));
+    let helper = function_body(&ir, helper_header);
+    // THEN both store and load use `align 1`
+    assert!(
+        encode
+            .lines()
+            .any(|l| l.contains("store i32") && l.contains("align 1")),
+        "expected `store i32 ..., align 1` in encode:\n{encode}"
+    );
+    assert!(
+        helper
+            .lines()
+            .any(|l| l.contains("load i32") && l.contains("align 1")),
+        "expected `load i32 ..., align 1` in helper:\n{helper}"
+    );
+}

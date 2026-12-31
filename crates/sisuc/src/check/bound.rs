@@ -387,6 +387,7 @@ impl Checker<'_> {
             at: name.span,
             suggestion: None,
             add,
+            static_call: None,
         };
         self.report_lookup_failure(d.into(), name)
     }

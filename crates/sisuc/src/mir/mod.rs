@@ -68,7 +68,9 @@ use rustc_hash::FxHashMap;
 use crate::conformance::Written;
 use crate::source::Span;
 use crate::tir::TypeKind;
-use crate::tir::{self, BinaryOp, CompareOp, EnumId, Format, FuncId, MathOp, Stream, StructId};
+use crate::tir::{
+    self, BinaryOp, CompareOp, Endian, EnumId, Format, FuncId, MathOp, Stream, StructId,
+};
 pub(crate) use crate::tir::{LocalId, Type, UnaryOp};
 
 mod adapt;
@@ -486,6 +488,15 @@ pub(crate) enum Rvalue {
     },
     Chars(Operand),
     Bytes(Operand),
+    ToBytes {
+        value: Operand,
+        endian: Endian,
+    },
+    FromBytes {
+        bytes: Operand,
+        target: crate::number::NumberType,
+        endian: Endian,
+    },
     Words(Operand),
     FromChars(Operand),
     Len(Operand),
@@ -583,6 +594,8 @@ impl Rvalue {
             | Rvalue::SetOut { .. }
             | Rvalue::Chars(_)
             | Rvalue::Bytes(_)
+            | Rvalue::ToBytes { .. }
+            | Rvalue::FromBytes { .. }
             | Rvalue::Words(_)
             | Rvalue::FromChars(_)
             | Rvalue::Len(_)

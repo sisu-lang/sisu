@@ -137,6 +137,24 @@ pub(crate) enum BinaryOp {
     ShrZeroUnchecked,
 }
 
+/// Byte order for numeric endian conversions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Endian {
+    Little,
+    Big,
+    Native,
+}
+
+impl Endian {
+    pub(crate) const fn suffix(self) -> &'static str {
+        match self {
+            Endian::Little => "le",
+            Endian::Big => "be",
+            Endian::Native => "ne",
+        }
+    }
+}
+
 /// A built-in method of float or integer types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MathOp {
@@ -173,6 +191,31 @@ pub(crate) enum MathOp {
     WrappingAdd,
     WrappingSub,
     WrappingMul,
+    CheckedAdd,
+    CheckedSub,
+    CheckedMul,
+    CheckedDiv,
+    CheckedRem,
+    CheckedShl,
+    CheckedShr,
+    CheckedNeg,
+    CheckedAbs,
+    SaturatingAdd,
+    SaturatingSub,
+    SaturatingMul,
+    SaturatingNeg,
+    SaturatingAbs,
+    WrappingNeg,
+    WrappingAbs,
+    WrappingShl,
+    WrappingShr,
+    CountZeros,
+    LeadingOnes,
+    TrailingOnes,
+    SwapBytes,
+    ReverseBits,
+    ToBits,
+    FromBits,
 }
 
 impl MathOp {
@@ -212,6 +255,31 @@ impl MathOp {
             MathOp::WrappingAdd => "wrapping_add",
             MathOp::WrappingSub => "wrapping_sub",
             MathOp::WrappingMul => "wrapping_mul",
+            MathOp::CheckedAdd => "checked_add",
+            MathOp::CheckedSub => "checked_sub",
+            MathOp::CheckedMul => "checked_mul",
+            MathOp::CheckedDiv => "checked_div",
+            MathOp::CheckedRem => "checked_rem",
+            MathOp::CheckedShl => "checked_shl",
+            MathOp::CheckedShr => "checked_shr",
+            MathOp::CheckedNeg => "checked_neg",
+            MathOp::CheckedAbs => "checked_abs",
+            MathOp::SaturatingAdd => "saturating_add",
+            MathOp::SaturatingSub => "saturating_sub",
+            MathOp::SaturatingMul => "saturating_mul",
+            MathOp::SaturatingNeg => "saturating_neg",
+            MathOp::SaturatingAbs => "saturating_abs",
+            MathOp::WrappingNeg => "wrapping_neg",
+            MathOp::WrappingAbs => "wrapping_abs",
+            MathOp::WrappingShl => "wrapping_shl",
+            MathOp::WrappingShr => "wrapping_shr",
+            MathOp::CountZeros => "count_zeros",
+            MathOp::LeadingOnes => "leading_ones",
+            MathOp::TrailingOnes => "trailing_ones",
+            MathOp::SwapBytes => "swap_bytes",
+            MathOp::ReverseBits => "reverse_bits",
+            MathOp::ToBits => "to_bits",
+            MathOp::FromBits => "from_bits",
         }
     }
 }
@@ -1125,6 +1193,17 @@ pub(crate) enum ExprKind {
     Chars(Box<Expr>),
     /// `base.bytes()`: the UTF-8 bytes of the string `base`, as a new `[u8]`.
     Bytes(Box<Expr>),
+    /// `value.to_{le,be,ne}_bytes()`: the byte representation of a number as a new `[u8]`.
+    ToBytes {
+        value: Box<Expr>,
+        endian: Endian,
+    },
+    /// `T.from_{le,be,ne}_bytes(bytes)`: decodes `bytes` as `Option<T>`.
+    FromBytes {
+        bytes: Box<Expr>,
+        target: crate::number::NumberType,
+        endian: Endian,
+    },
     /// `base.words()`: the runs of non-white-space characters of the string `base`, as a new
     /// `[string]`.
     Words(Box<Expr>),
@@ -1667,6 +1746,8 @@ impl ExprKind {
             | ExprKind::Len(operand)
             | ExprKind::Chars(operand)
             | ExprKind::Bytes(operand)
+            | ExprKind::ToBytes { value: operand, .. }
+            | ExprKind::FromBytes { bytes: operand, .. }
             | ExprKind::Words(operand)
             | ExprKind::FromChars(operand)
             | ExprKind::Wrap(operand)
@@ -1794,6 +1875,8 @@ impl ExprKind {
             | ExprKind::Len(operand)
             | ExprKind::Chars(operand)
             | ExprKind::Bytes(operand)
+            | ExprKind::ToBytes { value: operand, .. }
+            | ExprKind::FromBytes { bytes: operand, .. }
             | ExprKind::Words(operand)
             | ExprKind::FromChars(operand)
             | ExprKind::Wrap(operand)
@@ -1962,6 +2045,8 @@ impl Expr {
             | ExprKind::Len(operand)
             | ExprKind::Chars(operand)
             | ExprKind::Bytes(operand)
+            | ExprKind::ToBytes { value: operand, .. }
+            | ExprKind::FromBytes { bytes: operand, .. }
             | ExprKind::Words(operand)
             | ExprKind::FromChars(operand)
             | ExprKind::Wrap(operand)
@@ -2287,6 +2372,8 @@ impl Expr {
             | ExprKind::Len(_)
             | ExprKind::Chars(_)
             | ExprKind::Bytes(_)
+            | ExprKind::ToBytes { .. }
+            | ExprKind::FromBytes { .. }
             | ExprKind::Words(_)
             | ExprKind::FromChars(_)
             | ExprKind::Math { .. }
@@ -2460,6 +2547,8 @@ impl Expr {
             | K::Len(e)
             | K::Chars(e)
             | K::Bytes(e)
+            | K::ToBytes { value: e, .. }
+            | K::FromBytes { bytes: e, .. }
             | K::Words(e)
             | K::FromChars(e)
             | K::Unary { operand: e, .. }
@@ -2956,6 +3045,18 @@ impl Printer<'_> {
             ExprKind::Len(base) => self.unary(f, "len", base),
             ExprKind::Chars(base) => self.unary(f, "chars", base),
             ExprKind::Bytes(base) => self.unary(f, "bytes", base),
+            ExprKind::ToBytes { value, endian } => {
+                self.unary(f, &format!("to_{}_bytes", endian.suffix()), value)
+            }
+            ExprKind::FromBytes {
+                bytes,
+                target,
+                endian,
+            } => self.unary(
+                f,
+                &format!("{}.from_{}_bytes", target.name(), endian.suffix()),
+                bytes,
+            ),
             ExprKind::Words(base) => self.unary(f, "words", base),
             ExprKind::FromChars(base) => self.unary(f, "string", base),
             ExprKind::Math { op, operands } => {
@@ -5046,6 +5147,21 @@ mod tests {
             (ExprKind::Len(n(1)), 1),
             (ExprKind::Chars(n(1)), 1),
             (ExprKind::Bytes(n(1)), 1),
+            (
+                ExprKind::ToBytes {
+                    value: n(1),
+                    endian: Endian::Little,
+                },
+                1,
+            ),
+            (
+                ExprKind::FromBytes {
+                    bytes: n(1),
+                    target: crate::number::NumberType::Int(IntType::U32),
+                    endian: Endian::Big,
+                },
+                1,
+            ),
             (ExprKind::Words(n(1)), 1),
             (ExprKind::FromChars(n(1)), 1),
             (ExprKind::Wrap(n(1)), 1),

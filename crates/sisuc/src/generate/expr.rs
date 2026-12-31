@@ -152,6 +152,16 @@ enum Rule {
     Fallible,
     /// A method of `check/number.rs` with an exact result.
     Math,
+    /// A checked integer method returning `T?`.
+    CheckedMath,
+    /// Finite-guarded `f32.to_bits()` or `f64.to_bits()`.
+    ToBits,
+    /// Static `f32.from_bits(u32)` or `f64.from_bits(u64)`.
+    FromBits,
+    /// `num.to_{le,be,ne}_bytes()` returning `[u8]`.
+    ToBytes,
+    /// Static `T.from_{le,be,ne}_bytes([u8])` returning `T?`.
+    FromBytes,
     /// `is_nan`, `is_finite` or `is_infinite` of an exact `f64`.
     Classify,
     Concat,
@@ -200,11 +210,46 @@ const ROUNDING: &[&str] = &["abs", "sqrt", "floor", "ceil", "trunc", "round"];
 /// The methods of `i64` and `f64` that take arguments of the receiver's type.
 const BOUNDS: &[(&str, usize)] = &[("min", 1), ("max", 1), ("clamp", 2)];
 /// Bit-count methods on any integer width that return `i64`.
-const BIT_COUNT_METHODS: &[&str] = &["count_ones", "leading_zeros", "trailing_zeros"];
-/// Rotate methods on any integer width that take an `i64` amount.
-const INT_I64_METHODS: &[&str] = &["rotate_left", "rotate_right"];
-/// Wrapping arithmetic methods on any integer width.
-const INT_WRAPPING_METHODS: &[&str] = &["wrapping_add", "wrapping_sub", "wrapping_mul"];
+const BIT_COUNT_METHODS: &[&str] = &[
+    "count_ones",
+    "leading_zeros",
+    "trailing_zeros",
+    "count_zeros",
+    "leading_ones",
+    "trailing_ones",
+];
+/// Shift/rotate methods on any integer width that take an `i64` amount.
+const INT_I64_METHODS: &[&str] = &[
+    "rotate_left",
+    "rotate_right",
+    "wrapping_shl",
+    "wrapping_shr",
+];
+/// Wrapping and saturating binary arithmetic methods on any integer width.
+const INT_WRAPPING_METHODS: &[&str] = &[
+    "wrapping_add",
+    "wrapping_sub",
+    "wrapping_mul",
+    "saturating_add",
+    "saturating_sub",
+    "saturating_mul",
+];
+/// Unary wrapping and bit-order methods on any integer width.
+const INT_UNARY_METHODS: &[&str] = &["wrapping_neg", "swap_bytes", "reverse_bits"];
+/// Unary saturating and wrapping methods on signed integer widths.
+const SIGNED_UNARY_METHODS: &[&str] = &["saturating_neg", "saturating_abs", "wrapping_abs"];
+/// Checked binary arithmetic methods on any integer width.
+const INT_CHECKED_BINARY: &[&str] = &[
+    "checked_add",
+    "checked_sub",
+    "checked_mul",
+    "checked_div",
+    "checked_rem",
+];
+/// Checked shift methods on any integer width taking an `i64` amount.
+const INT_CHECKED_SHIFT: &[&str] = &["checked_shl", "checked_shr"];
+/// Checked unary methods on signed integer widths.
+const SIGNED_CHECKED_UNARY: &[&str] = &["checked_neg", "checked_abs"];
 /// The libm methods, whose results are inexact (decision 11), and their argument counts.
 const LIBM: &[(&str, usize)] = &[
     ("sin", 0),
@@ -462,7 +507,21 @@ impl Gen<'_> {
                 if has_conversion_source(ty, true) {
                     rules.extend([Rule::Fallible, Rule::Fallible]);
                 }
-                rules.extend([Rule::Math, Rule::Math, Rule::Math, Rule::Math, Rule::Sum]);
+                rules.extend([
+                    Rule::Math,
+                    Rule::Math,
+                    Rule::Math,
+                    Rule::Math,
+                    Rule::Math,
+                    Rule::Math,
+                    Rule::Sum,
+                ]);
+                if matches!(int, IntType::U32 | IntType::U64)
+                    && !self.ctx.one_line
+                    && self.blocks < MAX_BLOCKS
+                {
+                    rules.push(Rule::ToBits);
+                }
                 if *int == IntType::I64 {
                     rules.push(Rule::Len);
                     rules.extend([Rule::BitCount, Rule::BitCount, Rule::BitCount]);
@@ -475,6 +534,7 @@ impl Gen<'_> {
                 Rule::Convert,
                 Rule::Convert,
                 Rule::Math,
+                Rule::FromBits,
                 Rule::Sum,
             ],
             Ty::Bool => &[
@@ -500,6 +560,9 @@ impl Gen<'_> {
                 // `bytes` is the one way to a `[u8]` but literals and fills, so it comes more.
                 if **element == Ty::Int(IntType::U8) {
                     rules.extend([Rule::Split, Rule::Split]);
+                    if !self.ctx.one_line && self.blocks < MAX_BLOCKS && max >= 1 {
+                        rules.extend([Rule::ToBytes, Rule::ToBytes]);
+                    }
                 }
                 &[]
             }
@@ -527,6 +590,12 @@ impl Gen<'_> {
                     || **payload == Ty::String && max >= LINE
                 {
                     rules.push(Rule::Raw);
+                }
+                if matches!(**payload, Ty::Int(_)) {
+                    rules.extend([Rule::CheckedMath, Rule::CheckedMath]);
+                }
+                if matches!(**payload, Ty::Int(_) | Ty::Float(_)) {
+                    rules.extend([Rule::FromBytes, Rule::FromBytes]);
                 }
                 &[]
             }
@@ -627,6 +696,11 @@ impl Gen<'_> {
             Rule::Wrapping => self.wrapping_convert(ty),
             Rule::Fallible => self.fallible(ty),
             Rule::Math => self.math(ty),
+            Rule::CheckedMath => self.checked_math(ty),
+            Rule::ToBits => self.gen_to_bits(ty),
+            Rule::FromBits => self.gen_from_bits(ty),
+            Rule::ToBytes => self.gen_to_bytes(max),
+            Rule::FromBytes => self.gen_from_bytes(ty),
             Rule::Classify => {
                 let float = self.pick_float();
                 self.w.text("(");
@@ -2184,8 +2258,24 @@ impl Gen<'_> {
         } else {
             &[]
         };
+        let int_unary: &[&str] = if int_ty.is_some() {
+            INT_UNARY_METHODS
+        } else {
+            &[]
+        };
+        let signed_unary: &[&str] = if int_ty.is_some_and(IntType::is_signed) {
+            SIGNED_UNARY_METHODS
+        } else {
+            &[]
+        };
         let has_shr_zero = usize::from(int_ty.is_some_and(IntType::is_signed));
-        let total = unary.len() + BOUNDS.len() + i64_methods.len() + wrapping.len() + has_shr_zero;
+        let total = unary.len()
+            + BOUNDS.len()
+            + i64_methods.len()
+            + wrapping.len()
+            + int_unary.len()
+            + signed_unary.len()
+            + has_shr_zero;
         let choice = self.pick(total);
         self.w.text("(");
         if ty.inferred() {
@@ -2197,6 +2287,8 @@ impl Gen<'_> {
         let bounds_end = unary.len() + BOUNDS.len();
         let i64_end = bounds_end + i64_methods.len();
         let wrap_end = i64_end + wrapping.len();
+        let int_unary_end = wrap_end + int_unary.len();
+        let signed_unary_end = int_unary_end + signed_unary.len();
         if choice < unary.len() {
             self.w.text(&format!(").{}()", unary[choice]));
             // Signed `abs` can panic on `T.min`.
@@ -2221,6 +2313,12 @@ impl Gen<'_> {
             self.w.text(&format!(").{method}("));
             parts.push(self.expr(ty, 0));
             self.w.text(")");
+        } else if choice < int_unary_end {
+            let method = int_unary[choice - wrap_end];
+            self.w.text(&format!(").{method}()"));
+        } else if choice < signed_unary_end {
+            let method = signed_unary[choice - int_unary_end];
+            self.w.text(&format!(").{method}()"));
         } else {
             let int = int_ty.expect("shift_right_zero should only target signed integers");
             self.w.text(").shift_right_zero(");
@@ -2230,6 +2328,132 @@ impl Gen<'_> {
             self.w.text(")");
         }
         Info::of(&parts, 0, pure)
+    }
+
+    /// A checked integer method returning `T?`.
+    fn checked_math(&mut self, ty: &Ty) -> Info {
+        let Ty::Optional(payload) = ty else {
+            unreachable!("checked_math only targets optional integer types")
+        };
+        let Ty::Int(int) = **payload else {
+            unreachable!("checked_math only targets optional integer types")
+        };
+        let signed_unary: &[&str] = if int.is_signed() {
+            SIGNED_CHECKED_UNARY
+        } else {
+            &[]
+        };
+        let bin_end = INT_CHECKED_BINARY.len();
+        let shift_end = bin_end + INT_CHECKED_SHIFT.len();
+        let choice = self.pick(shift_end + signed_unary.len());
+        self.w.text("(");
+        if payload.inferred() {
+            self.ctx.synth = true;
+        }
+        let mut parts = vec![self.expr(payload, 0)];
+        if choice < bin_end {
+            let method = INT_CHECKED_BINARY[choice];
+            self.w.text(&format!(").{method}("));
+            parts.push(self.expr(payload, 0));
+            self.w.text(")");
+        } else if choice < shift_end {
+            let method = INT_CHECKED_SHIFT[choice - bin_end];
+            self.w.text(&format!(").{method}("));
+            parts.push(self.expr(&Ty::Int(IntType::I64), 0));
+            self.w.text(")");
+        } else {
+            let method = signed_unary[choice - shift_end];
+            self.w.text(&format!(").{method}()"));
+        }
+        Info::of(&parts, 0, true)
+    }
+
+    /// Finite-guarded `f32.to_bits()` (`u32`) or `f64.to_bits()` (`u64`).
+    fn gen_to_bits(&mut self, ty: &Ty) -> Info {
+        let (float, zero) = match *ty {
+            Ty::Int(IntType::U32) => (FloatType::F32, "u32(0)"),
+            Ty::Int(IntType::U64) => (FloatType::F64, "u64(0)"),
+            _ => unreachable!("to_bits only targets u32 and u64"),
+        };
+        self.w.text("({ let _fb = ");
+        self.blocks += 1;
+        self.ctx.synth = true;
+        let operand = self.expr(&Ty::Float(float), 0);
+        self.w.text(&format!(
+            "; if _fb.is_finite() {{ _fb.to_bits() }} else {{ {zero} }} }})"
+        ));
+        self.blocks -= 1;
+        Info::of(&[operand], 0, true)
+    }
+
+    /// Static `f32.from_bits(u32)` or `f64.from_bits(u64)`.
+    fn gen_from_bits(&mut self, ty: &Ty) -> Info {
+        let (float, bits) = match *ty {
+            Ty::Float(FloatType::F32) => (FloatType::F32, IntType::U32),
+            Ty::Float(FloatType::F64) => (FloatType::F64, IntType::U64),
+            _ => unreachable!("from_bits only targets f32 and f64"),
+        };
+        self.w.text(&format!("{}.from_bits(", float.name()));
+        let operand = self.expr(&Ty::Int(bits), 0);
+        self.w.text(")");
+        Info::of(&[operand], 0, true)
+    }
+
+    /// `value.to_{le,be,ne}_bytes()` across number widths fitting `max`, guarding floats to finite.
+    fn gen_to_bytes(&mut self, max: u64) -> Info {
+        const ENDIANS: &[&str] = &["le", "be", "ne"];
+        let width = |num: NumberType| match num {
+            NumberType::Int(int) => int.bytes(),
+            NumberType::Float(float) => float.bytes(),
+        };
+        let endian = ENDIANS[self.pick(ENDIANS.len())];
+        let fitting: Vec<NumberType> = NumberType::ACTIVE
+            .iter()
+            .copied()
+            .filter(|&num| width(num) <= max)
+            .collect();
+        let num = fitting[self.pick(fitting.len())];
+        let size = width(num);
+        match num {
+            NumberType::Int(int) => {
+                self.w.text("(");
+                self.ctx.synth = true;
+                let operand = self.expr(&Ty::Int(int), 0);
+                self.w.text(&format!(").to_{endian}_bytes()"));
+                Info::of(&[operand], size, true)
+            }
+            NumberType::Float(float) => {
+                let zeros =
+                    vec!["0"; usize::try_from(size).expect("width should fit in usize")].join(", ");
+                self.w.text("({ let _fb = ");
+                self.blocks += 1;
+                self.ctx.synth = true;
+                let operand = self.expr(&Ty::Float(float), 0);
+                self.w.text(&format!(
+                    "; if _fb.is_finite() {{ _fb.to_{endian}_bytes() }} else {{ [{zeros}] }} }})"
+                ));
+                self.blocks -= 1;
+                Info::of(&[operand], size, true)
+            }
+        }
+    }
+
+    /// Static `T.from_{le,be,ne}_bytes([u8])` across all 10 number widths.
+    fn gen_from_bytes(&mut self, ty: &Ty) -> Info {
+        const ENDIANS: &[&str] = &["le", "be", "ne"];
+        let Ty::Optional(payload) = ty else {
+            unreachable!("from_bytes only targets optional numeric types")
+        };
+        let name = match **payload {
+            Ty::Int(int) => int.name(),
+            Ty::Float(float) => float.name(),
+            _ => unreachable!("from_bytes only targets optional numeric types"),
+        };
+        let endian = ENDIANS[self.pick(ENDIANS.len())];
+        self.w.text(&format!("{name}.from_{endian}_bytes("));
+        let operand = self.expr(&Ty::Array(Box::new(Ty::Int(IntType::U8))), MAX_SIZE);
+        self.w.text(")");
+        Info::of(&[operand], 0, true)
     }
 
     /// An inexact float (decision 11): a libm method of an exact float or of another inexact

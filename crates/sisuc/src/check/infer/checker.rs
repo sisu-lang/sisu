@@ -163,6 +163,8 @@ impl Checker<'_> {
             | ExprKind::Len(_)
             | ExprKind::Chars(_)
             | ExprKind::Bytes(_)
+            | ExprKind::ToBytes { .. }
+            | ExprKind::FromBytes { .. }
             | ExprKind::Words(_)
             | ExprKind::FromChars(_)
             | ExprKind::Math { .. }

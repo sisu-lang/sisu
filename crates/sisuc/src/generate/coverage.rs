@@ -226,6 +226,12 @@ const RECEIVERS: &[(&str, &[&str])] = &[
     ("tir::ExprKind::Len", &["String", "Array"]),
     ("tir::ExprKind::Chars", &["String"]),
     ("tir::ExprKind::Bytes", &["String"]),
+    (
+        "tir::ExprKind::ToBytes",
+        &[
+            "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "F32", "F64",
+        ],
+    ),
     ("tir::ExprKind::Words", &["String"]),
     ("tir::ExprKind::FromChars", &["Array"]),
     // A range index, and a string's `get`, which is a `Slice` that cannot fail.
@@ -950,8 +956,36 @@ fn universe() -> FxHashSet<String> {
                     }
                 }
             }
+            Some("SignedInt") => {
+                for num in NumberType::ACTIVE {
+                    if let NumberType::Int(int) = num
+                        && int.is_signed()
+                    {
+                        universe.insert(format!(
+                            "tir::MathOp::{} on {}",
+                            row[0],
+                            kind_name(int.ty())
+                        ));
+                    }
+                }
+            }
             other => panic!("unexpected receiver class in METHODS: {other:?}"),
         }
+    }
+    for row in const_rows(&number, "STATIC_METHODS") {
+        match row.get(1).map(String::as_str) {
+            Some("Float") => {
+                universe.insert(format!("tir::MathOp::{} on F32", row[0]));
+                universe.insert(format!("tir::MathOp::{} on F64", row[0]));
+            }
+            other => panic!("unexpected receiver class in STATIC_METHODS: {other:?}"),
+        }
+    }
+    for num in NumberType::ACTIVE {
+        universe.insert(format!(
+            "tir::ExprKind::FromBytes on {}",
+            kind_name(num.ty())
+        ));
     }
     for num in NumberType::ACTIVE {
         if let NumberType::Int(int) = num
@@ -4419,6 +4453,32 @@ impl Walk {
             tir::ExprKind::Len(base) => self.receiver_call("tir::ExprKind::Len", base),
             tir::ExprKind::Chars(base) => self.receiver_call("tir::ExprKind::Chars", base),
             tir::ExprKind::Bytes(base) => self.receiver_call("tir::ExprKind::Bytes", base),
+            tir::ExprKind::ToBytes { value, endian } => {
+                self.mark("tir::ExprKind::ToBytes");
+                self.mark(&format!("tir::Endian::{endian:?}"));
+                self.receiver("tir::ExprKind::ToBytes", value);
+                if value.ty.is_float()
+                    && (inexact(value)
+                        || matches!(value.kind, tir::ExprKind::Float(x) if x.is_nan()))
+                {
+                    self.leaks
+                        .push(format!("ToBytes at byte {}", e.span.start()));
+                }
+                self.tir_expr(value, Parent::Other);
+            }
+            tir::ExprKind::FromBytes {
+                bytes,
+                target,
+                endian,
+            } => {
+                self.mark("tir::ExprKind::FromBytes");
+                self.mark(&format!("tir::Endian::{endian:?}"));
+                self.mark(&format!(
+                    "tir::ExprKind::FromBytes on {}",
+                    kind_name(target.ty())
+                ));
+                self.tir_expr(bytes, Parent::Other);
+            }
             tir::ExprKind::Words(base) => self.receiver_call("tir::ExprKind::Words", base),
             tir::ExprKind::FromChars(base) => {
                 self.receiver_call("tir::ExprKind::FromChars", base);
@@ -4812,12 +4872,20 @@ impl Walk {
         self.mark("tir::ExprKind::Math");
         let name = format!("tir::MathOp::{op:?}");
         self.mark(&name);
-        self.receiver(&name, &operands[0]);
+        if op == tir::MathOp::FromBits {
+            self.receiver(&name, e);
+        } else {
+            self.receiver(&name, &operands[0]);
+        }
         let own = kind(op);
         let leaks = match own {
             Parent::Libm => !matches!(parent, Parent::Libm | Parent::Classify | Parent::Discard),
             Parent::Classify => inexact(&operands[0]) && parent != Parent::Discard,
-            Parent::Discard | Parent::Other => false,
+            Parent::Discard | Parent::Other => {
+                op == tir::MathOp::ToBits
+                    && (inexact(&operands[0])
+                        || matches!(operands[0].kind, tir::ExprKind::Float(x) if x.is_nan()))
+            }
         };
         if leaks {
             self.leaks
@@ -5191,7 +5259,32 @@ fn kind(op: tir::MathOp) -> Parent {
         | tir::MathOp::RotateRight
         | tir::MathOp::WrappingAdd
         | tir::MathOp::WrappingSub
-        | tir::MathOp::WrappingMul => Parent::Other,
+        | tir::MathOp::WrappingMul
+        | tir::MathOp::CheckedAdd
+        | tir::MathOp::CheckedSub
+        | tir::MathOp::CheckedMul
+        | tir::MathOp::CheckedDiv
+        | tir::MathOp::CheckedRem
+        | tir::MathOp::CheckedShl
+        | tir::MathOp::CheckedShr
+        | tir::MathOp::CheckedNeg
+        | tir::MathOp::CheckedAbs
+        | tir::MathOp::SaturatingAdd
+        | tir::MathOp::SaturatingSub
+        | tir::MathOp::SaturatingMul
+        | tir::MathOp::SaturatingNeg
+        | tir::MathOp::SaturatingAbs
+        | tir::MathOp::WrappingNeg
+        | tir::MathOp::WrappingAbs
+        | tir::MathOp::WrappingShl
+        | tir::MathOp::WrappingShr
+        | tir::MathOp::CountZeros
+        | tir::MathOp::LeadingOnes
+        | tir::MathOp::TrailingOnes
+        | tir::MathOp::SwapBytes
+        | tir::MathOp::ReverseBits
+        | tir::MathOp::ToBits
+        | tir::MathOp::FromBits => Parent::Other,
     }
 }
 
@@ -11143,6 +11236,8 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Len(x)
             | tir::ExprKind::Chars(x)
             | tir::ExprKind::Bytes(x)
+            | tir::ExprKind::ToBytes { value: x, .. }
+            | tir::ExprKind::FromBytes { bytes: x, .. }
             | tir::ExprKind::Words(x)
             | tir::ExprKind::FromChars(x)
             | tir::ExprKind::Unary { operand: x, .. }
@@ -11348,6 +11443,8 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Len(x)
             | tir::ExprKind::Chars(x)
             | tir::ExprKind::Bytes(x)
+            | tir::ExprKind::ToBytes { value: x, .. }
+            | tir::ExprKind::FromBytes { bytes: x, .. }
             | tir::ExprKind::Words(x)
             | tir::ExprKind::FromChars(x) => self.pure(x, reads),
             tir::ExprKind::Concat { lhs: a, rhs: b }

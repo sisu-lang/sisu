@@ -1,0 +1,7 @@
+// GIVEN an `f64` local
+// WHEN `f64.to_bits(x)` is called on the type name
+// THEN it reports E0106 with help showing `x.to_bits()`
+fn main() {
+    let x: f64 = 1.0
+    let _ = f64.to_bits(x)
+}

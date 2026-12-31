@@ -68,9 +68,9 @@ before milestone 9.
   comparisons and require parentheses beside arithmetic, `??`, different
   bitwise operators, another shift, or two comparisons (`E0195`). Out-of-range
   known shifts are `E0196`, and dynamic shifts check at run time. All eight
-  widths have `count_ones`, `leading_zeros`, `trailing_zeros`, `rotate_left`,
-  `rotate_right`, `wrapping_add`, `wrapping_sub` and `wrapping_mul`; signed
-  types also have `shift_right_zero`
+  widths have bit, checked, saturating, wrapping, rotation and endian byte
+  methods. Signed types also have `shift_right_zero`, `checked_neg`,
+  `checked_abs`, `saturating_neg`, `saturating_abs` and `wrapping_abs`
   ([ADR 0059](adr/0059-bitwise-operators-precedence-and-shifts.md))
 - optionals such as `i64?` and `Node?`, with `None`, `?.`, `??`, `if let` and
   `while let`; `T?` is short for the prelude enum `Option<T>`, with the bare
@@ -230,8 +230,10 @@ before milestone 9.
 - all eight integer widths (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`,
   `u64`) and both float types (`f32`, `f64`). Integer arithmetic panics on
   overflow like `i64`'s. Integers have `min`/`max` constants,
-  `min`/`max`/`clamp` methods and signed `abs`. `f32` and `f64` have all 25
-  methods and 8 constants, IEEE 754 arithmetic, and `[f32].sum()`/`[f64].sum()`.
+  `min`/`max`/`clamp`, signed `abs`, bit-order, checked, saturating, wrapping
+  and endian byte methods. `f32` and `f64` have all 33 methods (25 math,
+  `to_bits`, `from_bits` and endian byte methods) and 8 constants. They also
+  have IEEE 754 arithmetic and `[f32].sum()`/`[f64].sum()`.
   Number types have direct conversions, wrapping conversions (`T(wrapping: x)`),
   and typed literal arguments (`u32(5)`, `f32(0.1)`)
   ([ADR 0056](adr/0056-number-types-convert-only-when-written.md))
@@ -557,10 +559,10 @@ how to avoid it. Each milestone keeps the table current.
 
 | Operation | Panics when | Without the panic |
 | --- | --- | --- |
-| `+ - *`, unary `-` on any integer type | the result overflows | check the range first; checked arithmetic is a gap |
-| `/` and `%` on any integer type | the divisor is zero, or a signed minimum divided by `-1` | check the divisor first |
-| `x.abs()` on a signed integer type | `x` is the type's minimum | check `x != T.min` first |
-| `x << n`, `x >> n`, `x <<= n`, `x >>= n`, `x.shift_right_zero(n)` | `n` is negative, or at or above the bit width | mask (`n & 63` for 64-bit) or test `0 <= n < width` first |
+| `+ - *`, unary `-` on any integer type | the result overflows | call checked, saturating or wrapping methods |
+| `/` and `%` on any integer type | the divisor is zero, or a signed minimum divided by `-1` | check the divisor first, or call `checked_div` / `checked_rem` |
+| `x.abs()` on a signed integer type | `x` is the type's minimum | call `checked_abs`, `saturating_abs` or `wrapping_abs` |
+| `x << n`, `x >> n`, `x <<= n`, `x >>= n`, `x.shift_right_zero(n)` | `n` is negative, or at or above the bit width | call `checked_shl`, `checked_shr`, `wrapping_shl` or `wrapping_shr`, or test `0 <= n < bit width` |
 | `xs[i]`, `xs[i] = v` | `i` is outside the array | check `0 <= i < xs.len()`, or call `xs.get(i)`, which gives `None` |
 | `[v; n]` | `n` is negative, or the array would be too large to allocate (`[0; 9223372036854775807]`) | check `n` first, and keep it to a size the program can use |
 | `xs.sum()` on an integer array | the sum overflows | gap |
@@ -570,7 +572,7 @@ how to avoid it. Each milestone keeps the table current.
 | Conversions | never | they return an optional |
 | `f32` and `f64` arithmetic, methods, comparisons | never | IEEE 754 ([ADR 0017](adr/0017-floats-follow-ieee-754.md)) |
 | `x.clamp`, `x.min`, `x.max` | never | |
-| `rotate_left`, `rotate_right`, `wrapping_add`, `wrapping_sub`, `wrapping_mul` | never | |
+| Bit, checked, saturating, wrapping, rotation, float-bit and endian byte methods | never | |
 
 Out-of-memory aborts and stack overflow are not panics.
 
@@ -799,7 +801,7 @@ Bug fixes run continuously alongside feature work.
 | 12 | Error handling: `T \| E` (`Result<T, E>`), `?`, `fail`, `AnyError`, `@from`, and basic file functions ([ADR 0051](adr/0051-a-failure-is-written-t-or-e.md)) | File I/O code has no nested error checks |
 | Resource cleanup | Implicit `drop { ... }` blocks on move-only `NoCopy` structs ([ADR 0057](adr/0057-move-only-structs.md), [ADR 0062](adr/0062-nocopy-structs-use-implicit-drop-blocks.md)), with no `defer` keyword | A `NoCopy` wrapper closes its handle automatically on scope exit, overwrite, and early return |
 | 10 | Named arguments, default parameters, tuples, newtypes with opt-in forwarding, update syntax, `p as name`, and generated `Ord` (with `Hash` once `Hash` lands in milestone 11) | Named arguments, defaults, tuples, newtypes, and update syntax run cleanly |
-| Core completeness | `where` associated-type constraints, default interface methods, raw/multiline strings (`"""..."""`), byte literals (`b"..."`), checked/saturating integer ops, and endian byte conversions (`to_le_bytes`, `from_be_bytes`) | `Iterator.sum()` writes cleanly in Sisu with `where Item == i64`, and binary/text helpers compile |
+| Core completeness | `where` associated-type constraints, default interface methods, raw/multiline strings (`"""..."""`), byte literals (`b"..."`), and done: checked/saturating/wrapping integer ops, float bit conversions, and endian byte conversions (`to_le_bytes`, `from_be_bytes`) | `Iterator.sum()` writes cleanly in Sisu with `where Item == i64`, and binary/text helpers compile |
 | 11 | Modules and `pub` ([ADR 0035](adr/0035-a-file-is-a-module-and-its-names-are-private-unless-pub.md)) shaped for incremental checking and LSP from day 1, plus early core primitives: everyday `string` methods (`split`, `trim`, `find`, `replace`, `starts_with`, `ends_with`, `from_utf8`), `Map`, `Set`, `Deque`, `Heap`, sorting, and `Bytes`/`ByteBuf` | Two modules with same-named structs build cleanly, and Advent of Code style word/graph tools read like Python |
 
 Every milestone's "Done when" also includes generator rules for its features ([ADR 0033](adr/0033-every-language-feature-has-a-generator-rule.md)).

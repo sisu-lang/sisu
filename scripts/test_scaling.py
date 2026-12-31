@@ -834,6 +834,7 @@ class ScalingTest(unittest.TestCase):
             ("inline chain", 300),
             ("shift chain", 100),
             ("shift bitset", 100),
+            ("from_le_bytes chain", 100),
             ("asserts", 250),
         ]
         self.assertEqual([(name, n) for name, (n, _) in sc.SHAPES.items()], sizes)
@@ -949,6 +950,7 @@ class ScalingTest(unittest.TestCase):
             "inline chain": (lambda t: t.count("while i < 1"), 0),
             "shift chain": (lambda t: t.count("x = x <<"), 1),
             "shift bitset": (lambda t: t.count("x = x | (1 <<"), 1),
+            "from_le_bytes chain": (lambda t: t.count("u32.from_le_bytes("), 1),
             "asserts": (lambda t: t.count("assert(val(n) != 1"), 0),
         }
         self.assertEqual(list(parts), list(sc.SHAPES))

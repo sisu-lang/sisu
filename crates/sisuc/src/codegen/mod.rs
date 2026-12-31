@@ -1247,6 +1247,15 @@ impl<'ctx> Codegen<'ctx, '_> {
             }
             Rvalue::Chars(op) => self.chars(self.operand(op).0),
             Rvalue::Bytes(op) => self.bytes(self.operand(op).0),
+            Rvalue::ToBytes { value, endian } => {
+                let (val, val_ty) = self.operand(value);
+                self.to_bytes(val, val_ty, *endian)
+            }
+            Rvalue::FromBytes {
+                bytes,
+                target,
+                endian,
+            } => self.decode_bytes(self.operand(bytes).0, *target, *endian),
             Rvalue::Words(op) => self.words(self.operand(op).0),
             Rvalue::FromChars(op) => self.string_from_chars(self.operand(op).0),
             Rvalue::Len(op) => self.value_len(self.operand(op).0).into(),
@@ -1260,8 +1269,13 @@ impl<'ctx> Codegen<'ctx, '_> {
                 }
             }
             Rvalue::Math { op, operands } => {
-                let values: Vec<_> = operands.iter().map(|o| self.operand(o).0).collect();
-                self.math(*op, &values)
+                let (first_val, operand_ty) = self.operand(&operands[0]);
+                let mut values = Vec::with_capacity(operands.len());
+                values.push(first_val);
+                for o in &operands[1..] {
+                    values.push(self.operand(o).0);
+                }
+                self.math(*op, operand_ty, ty(), &values)
             }
             Rvalue::Unary { op, operand, span } => {
                 let (value, ty) = self.operand(operand);
