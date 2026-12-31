@@ -186,3 +186,5 @@ codegen/enums.rs	<sisuc::codegen::Codegen>::take_boxed_token
 codegen/enums.rs	<sisuc::codegen::Codegen>::take_layers_token
 codegen/layout.rs	<sisuc::codegen::Codegen>::copy_memory
 codegen/layout.rs	<sisuc::codegen::Codegen>::in_memory
+## Only a `loop` that empties a `NoCopy` value before a `break` reaches `EmptyState::is_empty` via `JumpTarget::apply_to`. The generator's `MvFile` loop breaks before moving `mv_slot`. `safe_mut_call_exit_after_nocopy.sisu` reaches it.
+check/moves.rs	<sisuc::check::moves::EmptyState>::is_empty
