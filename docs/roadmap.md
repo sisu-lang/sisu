@@ -768,7 +768,7 @@ static reflection, and self-hosting all land before any stability freeze.
 | --- | --- | --- |
 | Immediate standalone | Fast script iteration | `sisu run` build caching (`XDG` cache, atomic writes, size cap, skip on warnings, `--no-cache`) |
 | Horizon 1 | Core language and correctness | `M9` -> `M12` -> `NoCopy` implicit `drop` -> `M10` -> core language completeness -> `M11` incremental-ready modules and core primitives (`string` methods, `Map`, `Set`, `Deque`, `Heap`, `Bytes`) |
-| Horizon 2 | Systems and application bring-up | `@cfg`, `is` patterns, `let`-chains, `FixedArray<T, N>`, `Simd<T, N>`, full `std` (`io`, `fs`/`path`, `process`, `env`, `signal`, injectable `time` and `rand`, `net`, `json`), colorless high-scale I/O (reactor -> M:N + `Shared<T>`), C FFI ([ADR 0060](adr/0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md)), `sisu.toml` packages with capability guards, `sisu fmt`/`fix`/`lsp`/`bench`, DWARF/stack traces, Tree-sitter, musl/`--target`, `selfhost/parser.sisu` |
+| Horizon 2 | Systems and application bring-up | `is` patterns, `let`-chains, array patterns, `FixedArray<T, N>`, `Simd<T, N>`, full `std` (`io`, `fs`/`path`, `process`, `env`, `signal`, injectable `time` and `rand`, `net`, `json`), colorless high-scale I/O (reactor -> M:N + `Shared<T>`), C FFI ([ADR 0060](adr/0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md)), `sisu.toml` packages with capability guards, `sisu fmt`/`fix`/`lsp`/`bench`, DWARF/stack traces, Tree-sitter, musl/`--target`, `selfhost/parser.sisu` |
 | Horizon 3 | Verification, metaprogramming, and self-hosting | Advanced `sisu verify` (determinism, `@property`, `@fuzz`, `--mutate`, struct `where` invariants, offline Z3 verifier, `--report-*`, `--emit api`), `const fn` on MIR interpreter + static reflection, `--lib` exports, `wasm32-wasip1` (+ browser playground), Windows, full self-hosted `sisuc` via LLVM C FFI |
 | Horizon 4 | Stability and maturity | Formal specification (100% [ADR 0050](adr/0050-reference-rules-have-ids-that-tests-name.md) rule IDs + grammar), stability and editions policy, stable release promotion |
 
@@ -1370,15 +1370,18 @@ concurrent TCP service with graceful shutdown and task-isolated panic recovery.
 
 ### Language additions
 
-- **Conditional compilation (`@cfg`).** Compile platform-specific code for OS
-  and architecture differences in `std` and C FFI modules (such as
-  `@cfg(os: "linux")`). Its design needs an ADR that amends
-  [ADR 0055](adr/0055-attributes.md) and decides whether every branch is
-  type-checked.
-- **Pattern expressions and `let`-chains.** Allow `x is Some(v)` pattern tests
-  and chained conditions such as `if let a = f() && let b = g()`.
-- **Array patterns.** Support slice patterns such as `[first, ..rest]` in
-  `match`.
+- **Pattern expressions (`is`), `let`-chains, and array patterns.** Proposed in
+  [ADR 0066](adr/0066-pattern-expressions-let-chains-and-array-patterns.md)
+  (2026-12-30). `expr is pattern` tests any pattern as a `bool` with no
+  bindings (`ch is 'a'..='z' | 'A'..='Z'`). `if` and `while` headers chain
+  boolean expressions and `let pattern = expr` clauses with `&&` and lower into
+  one shared `else` block. Array patterns (`[]`, `[a, b]`, `[first, ..rest]`,
+  `[..init, last]`) match `[T]` and `FixedArray<T, N>`. Copyable `[T]` binds
+  O(1) ADR 0042 slices, `NoCopy` `[T]` is test-only, and `FixedArray<T, N>`
+  binds inline `..rest`.
+- **Conditional compilation (`@cfg`, deferred).** Kept on hold until Horizon 2
+  C FFI (`sisu-bindgen`) and cross-platform packages prove concrete need,
+  leaving [ADR 0055](adr/0055-attributes.md) unchanged.
 
 ### Systems data and performance
 
