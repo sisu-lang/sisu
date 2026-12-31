@@ -1817,14 +1817,13 @@ impl ExprKind {
                 apart,
                 safe,
             } => {
-                if let Some(safe) = safe {
-                    return safe.place.exits();
-                }
-                call.exits()
+                safe.as_ref()
+                    .is_some_and(|s| s.place.exits() || s.lets.exits())
+                    || call.exits()
                     || back.exits()
-                    || muts.iter().any(|m| {
-                        m.setup.iter().any(Stmt::exits) || m.read.exits()
-                    })
+                    || muts
+                        .iter()
+                        .any(|m| m.setup.iter().any(Stmt::exits) || m.read.exits())
                     || apart
                         .iter()
                         .flat_map(|test| &test.pairs)
@@ -4983,18 +4982,45 @@ mod tests {
         assert!(!block_expr(vec![Stmt::Expr(if_stmt)], Some(int(1))).exits());
     }
 
-    /// A jump in the call, in the store-backs, or in the read of a place makes the `MutCall`
-    /// exit, and no jump makes it stay.
+    /// A jump in any part of a `MutCall`, safe or plain, makes it exit.
+    /// With no jump, the `MutCall` does not exit.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "table covering each MutCall part with and without safe"
+    )]
     fn mut_call_should_exit_when_a_part_of_it_exits() {
         let jump = || expr(ExprKind::Return(None), Type::NEVER);
-        // The call, the store-backs and the read.
-        let mut_call = |call: Expr, back: Block, read: Expr, apart_lhs: Expr| {
+        let empty = || block(vec![]);
+        let setup_jump = || {
+            vec![Stmt::Let {
+                local: LocalId(2),
+                init: jump(),
+            }]
+        };
+        let block_jump = || block(vec![Stmt::Expr(jump())]);
+        let mut_call = |safe: Option<(Expr, Block)>,
+                        call: Expr,
+                        setup: Vec<Stmt>,
+                        back: Block,
+                        read: Expr,
+                        apart_lhs: Expr| {
+            let safe = safe.map(|(index, lets)| {
+                Box::new(SafeReceiver {
+                    place: Place::Some(Box::new(Place::Index {
+                        base: Box::new(Place::Local(LocalId(0))),
+                        index,
+                    })),
+                    lets,
+                    plain: None,
+                    cover: Vec::new(),
+                })
+            });
             expr(
                 ExprKind::MutCall {
                     call: Box::new(call),
                     muts: vec![MutArg {
-                        setup: Vec::new(),
+                        setup,
                         temp: LocalId(1),
                         read,
                         take: false,
@@ -5006,36 +5032,170 @@ mod tests {
                         second: 0,
                         pairs: vec![(apart_lhs, int(4))],
                     }],
-                    safe: None,
+                    safe,
                 },
                 Type::UNIT,
             )
         };
-        assert!(!mut_call(int(1), block(vec![]), int(2), int(5)).exits());
-        assert!(
-            mut_call(jump(), block(vec![]), int(2), int(5)).exits(),
-            "call"
-        );
-        let back = block(vec![Stmt::Expr(jump())]);
-        assert!(mut_call(int(1), back, int(2), int(5)).exits(), "store-back");
-        assert!(
-            mut_call(int(1), block(vec![]), jump(), int(5)).exits(),
-            "read"
-        );
-        assert!(
-            mut_call(int(1), block(vec![]), int(2), jump()).exits(),
-            "apart operand"
-        );
+        let safe_ok = || Some((int(0), empty()));
+        let rows = [
+            (
+                "plain none",
+                false,
+                mut_call(None, int(1), vec![], empty(), int(2), int(5)),
+            ),
+            (
+                "plain call",
+                true,
+                mut_call(None, jump(), vec![], empty(), int(2), int(5)),
+            ),
+            (
+                "plain muts[0].setup",
+                true,
+                mut_call(None, int(1), setup_jump(), empty(), int(2), int(5)),
+            ),
+            (
+                "plain back",
+                true,
+                mut_call(None, int(1), vec![], block_jump(), int(2), int(5)),
+            ),
+            (
+                "plain read",
+                true,
+                mut_call(None, int(1), vec![], empty(), jump(), int(5)),
+            ),
+            (
+                "plain apart",
+                true,
+                mut_call(None, int(1), vec![], empty(), int(2), jump()),
+            ),
+            (
+                "safe none",
+                false,
+                mut_call(safe_ok(), int(1), vec![], empty(), int(2), int(5)),
+            ),
+            (
+                "safe.place index",
+                true,
+                mut_call(
+                    Some((jump(), empty())),
+                    int(1),
+                    vec![],
+                    empty(),
+                    int(2),
+                    int(5),
+                ),
+            ),
+            (
+                "safe.lets",
+                true,
+                mut_call(
+                    Some((int(0), block_jump())),
+                    int(1),
+                    vec![],
+                    empty(),
+                    int(2),
+                    int(5),
+                ),
+            ),
+            (
+                "safe call",
+                true,
+                mut_call(safe_ok(), jump(), vec![], empty(), int(2), int(5)),
+            ),
+            (
+                "safe muts[0].setup",
+                true,
+                mut_call(safe_ok(), int(1), setup_jump(), empty(), int(2), int(5)),
+            ),
+            (
+                "safe back",
+                true,
+                mut_call(safe_ok(), int(1), vec![], block_jump(), int(2), int(5)),
+            ),
+            (
+                "safe read",
+                true,
+                mut_call(safe_ok(), int(1), vec![], empty(), jump(), int(5)),
+            ),
+            (
+                "safe apart",
+                true,
+                mut_call(safe_ok(), int(1), vec![], empty(), int(2), jump()),
+            ),
+        ];
+        for (name, wanted, node) in rows {
+            assert_eq!(node.exits(), wanted, "{name}");
+        }
     }
 
-    /// `each_child_mut` reaches each expression directly inside every kind, in order: through
-    /// its blocks, statements and places, and no further.
-    #[test]
+    /// One sample per `ExprKind` variant, with every direct child tagged `1..=children` in
+    /// `each_child_mut` visit order.
     #[expect(
         clippy::too_many_lines,
-        reason = "one row per node kind, so the table reads in one place"
+        reason = "exhaustive table covering every ExprKind variant"
     )]
-    fn each_child_mut_should_reach_every_direct_child() {
+    fn all_expr_kind_samples() -> Vec<(&'static str, ExprKind, usize)> {
+        const VARIANT_COUNT: usize = 54;
+        fn classify(kind: &ExprKind) -> usize {
+            match kind {
+                ExprKind::Int(_) => 0,
+                ExprKind::Float(_) => 1,
+                ExprKind::Bool(_) => 2,
+                ExprKind::Char(_) => 3,
+                ExprKind::Str(_) => 4,
+                ExprKind::None => 5,
+                ExprKind::Unit => 6,
+                ExprKind::Local(_) => 7,
+                ExprKind::Call { .. } => 8,
+                ExprKind::InterfaceCall { .. } => 9,
+                ExprKind::Variant { .. } => 10,
+                ExprKind::Struct { .. } => 11,
+                ExprKind::StructField { .. } => 12,
+                ExprKind::Wrap(_) => 13,
+                ExprKind::ToAny(_) => 14,
+                ExprKind::FuncRef { .. } => 15,
+                ExprKind::CallValue { .. } => 16,
+                ExprKind::DynCall { .. } => 17,
+                ExprKind::Convert { .. } => 18,
+                ExprKind::Print { .. } => 19,
+                ExprKind::Dbg { .. } => 20,
+                ExprKind::Panic(_) => 21,
+                ExprKind::Assert { .. } => 22,
+                ExprKind::ReadLine => 23,
+                ExprKind::TypeName(_) => 24,
+                ExprKind::ArrayLit(_) => 25,
+                ExprKind::ArrayFill { .. } => 26,
+                ExprKind::Index { .. } => 27,
+                ExprKind::Slice { .. } => 28,
+                ExprKind::Len(_) => 29,
+                ExprKind::Chars(_) => 30,
+                ExprKind::Bytes(_) => 31,
+                ExprKind::ToBytes { .. } => 32,
+                ExprKind::FromBytes { .. } => 33,
+                ExprKind::Words(_) => 34,
+                ExprKind::FromChars(_) => 35,
+                ExprKind::Math { .. } => 36,
+                ExprKind::Unary { .. } => 37,
+                ExprKind::Move { .. } => 38,
+                ExprKind::Binary { .. } => 39,
+                ExprKind::Interpolate { .. } => 40,
+                ExprKind::Concat { .. } => 41,
+                ExprKind::Compare { .. } => 42,
+                ExprKind::Equal { .. } => 43,
+                ExprKind::If { .. } => 44,
+                ExprKind::IfSome { .. } => 45,
+                ExprKind::Match { .. } => 46,
+                ExprKind::Loop { .. } => 47,
+                ExprKind::Break { .. } => 48,
+                ExprKind::Continue { .. } => 49,
+                ExprKind::Return(_) => 50,
+                ExprKind::Block(_) => 51,
+                ExprKind::Pop { .. } => 52,
+                ExprKind::MutCall { .. } => 53,
+            }
+        }
+
         let n = |k| Box::new(int(k));
         let ints = |ks: [i64; 2]| ks.map(int).into();
         let valued = |k| Block {
@@ -5058,14 +5218,11 @@ mod tests {
             cover_span: None,
             cover_guard_if: None,
         };
-        let place = Place::Index {
-            base: Box::new(Place::StructField {
-                base: Box::new(Place::Local(LocalId(0))),
-                index: 0,
-            }),
-            index: int(3),
+        let indexed_place = |k| Place::Index {
+            base: Box::new(Place::Local(LocalId(0))),
+            index: int(k),
         };
-        let body = Block {
+        let loop_body = Block {
             stmts: vec![
                 Stmt::Let {
                     local: LocalId(0),
@@ -5073,29 +5230,60 @@ mod tests {
                 },
                 Stmt::Expr(int(2)),
                 Stmt::Assign {
-                    place,
+                    place: Place::StructField {
+                        base: Box::new(indexed_place(3)),
+                        index: 0,
+                    },
                     value: int(4),
                     span: Span::new(0, 0),
                     cover: Vec::new(),
                 },
                 Stmt::Append {
-                    place: Place::Local(LocalId(0)),
-                    value: int(5),
+                    place: indexed_place(5),
+                    value: int(6),
+                    cover: Vec::new(),
+                },
+                Stmt::Push {
+                    place: indexed_place(7),
+                    value: int(8),
+                    span: Span::new(0, 0),
+                    cover: Vec::new(),
+                },
+                Stmt::Compound {
+                    place: Place::Some(Box::new(indexed_place(9))),
+                    op: BinaryOp::Add,
+                    value: int(10),
+                    span: Span::new(0, 0),
                     cover: Vec::new(),
                 },
                 Stmt::LetElse {
-                    scrutinee: int(6),
+                    scrutinee: int(11),
                     test: LetElseTest::Some { bind: LocalId(0) },
-                    else_block: valued(7),
+                    else_block: valued(12),
+                    cover: None,
+                },
+                Stmt::ForArray {
+                    item: LocalId(0),
+                    iterable: int(13),
+                    body: valued(14),
+                    span: Span::new(0, 0),
                     cover: None,
                 },
             ],
-            value: Some(n(8)),
+            value: Some(n(15)),
             ty: Type::I64,
         };
-        let cases = [
-            (ExprKind::Return(None), 0),
+        let cases = vec![
+            ("Int", ExprKind::Int(1), 0),
+            ("Float", ExprKind::Float(1.0), 0),
+            ("Bool", ExprKind::Bool(true), 0),
+            ("Char", ExprKind::Char('a'), 0),
+            ("Str", ExprKind::Str("a".into()), 0),
+            ("None", ExprKind::None, 0),
+            ("Unit", ExprKind::Unit, 0),
+            ("Local", ExprKind::Local(LocalId(0)), 0),
             (
+                "Call",
                 ExprKind::Call {
                     func: FuncId(0),
                     types: TypeArgs::NONE,
@@ -5104,6 +5292,7 @@ mod tests {
                 2,
             ),
             (
+                "InterfaceCall",
                 ExprKind::InterfaceCall {
                     interface: InterfaceId(0),
                     iargs: TypeArgs::NONE,
@@ -5114,6 +5303,7 @@ mod tests {
                 2,
             ),
             (
+                "Variant",
                 ExprKind::Variant {
                     id: EnumId(0),
                     variant: 0,
@@ -5122,51 +5312,42 @@ mod tests {
                 2,
             ),
             (
-                ExprKind::Compare {
-                    operands: ints([1, 2]),
-                    ops: vec![CompareOp::Lt],
-                    cover: Vec::new(),
+                "Struct",
+                ExprKind::Struct {
+                    id: StructId(0),
+                    args: ints([1, 2]),
                 },
                 2,
             ),
             (
-                ExprKind::Math {
-                    op: MathOp::Abs,
-                    operands: ints([1, 2]),
-                },
-                2,
-            ),
-            (ExprKind::ArrayLit(ints([1, 2])), 2),
-            (
-                ExprKind::Interpolate {
-                    parts: ints([1, 2]),
-                    formats: Vec::new(),
-                },
-                2,
-            ),
-            (ExprKind::Len(n(1)), 1),
-            (ExprKind::Chars(n(1)), 1),
-            (ExprKind::Bytes(n(1)), 1),
-            (
-                ExprKind::ToBytes {
-                    value: n(1),
-                    endian: Endian::Little,
+                "StructField",
+                ExprKind::StructField {
+                    base: n(1),
+                    index: 0,
                 },
                 1,
             ),
+            ("Wrap", ExprKind::Wrap(n(1)), 1),
+            ("ToAny", ExprKind::ToAny(n(1)), 1),
             (
-                ExprKind::FromBytes {
-                    bytes: n(1),
-                    target: crate::number::NumberType::Int(IntType::U32),
-                    endian: Endian::Big,
+                "FuncRef",
+                ExprKind::FuncRef {
+                    func: FuncId(0),
+                    types: TypeArgs::NONE,
                 },
-                1,
+                0,
             ),
-            (ExprKind::Words(n(1)), 1),
-            (ExprKind::FromChars(n(1)), 1),
-            (ExprKind::Wrap(n(1)), 1),
-            (ExprKind::ToAny(n(1)), 1),
             (
+                "CallValue",
+                ExprKind::CallValue {
+                    callee: n(1),
+                    args: ints([2, 3]),
+                    modes: vec![DynArgMode::Owned; 2],
+                },
+                3,
+            ),
+            (
+                "DynCall",
                 ExprKind::DynCall {
                     interface: InterfaceId(0),
                     iargs: TypeArgs::NONE,
@@ -5177,21 +5358,7 @@ mod tests {
                 2,
             ),
             (
-                ExprKind::FuncRef {
-                    func: FuncId(0),
-                    types: TypeArgs::NONE,
-                },
-                0,
-            ),
-            (
-                ExprKind::CallValue {
-                    callee: n(1),
-                    args: ints([2, 3]),
-                    modes: vec![DynArgMode::Owned; 2],
-                },
-                3,
-            ),
-            (
+                "Convert",
                 ExprKind::Convert {
                     operand: n(1),
                     wrapping: false,
@@ -5199,6 +5366,7 @@ mod tests {
                 1,
             ),
             (
+                "Print",
                 ExprKind::Print {
                     stream: Stream::Stdout,
                     operand: n(1),
@@ -5206,6 +5374,7 @@ mod tests {
                 1,
             ),
             (
+                "Dbg",
                 ExprKind::Dbg {
                     at: Span::new(0, 0),
                     text: "x".into(),
@@ -5213,17 +5382,19 @@ mod tests {
                 },
                 1,
             ),
-            (ExprKind::Panic(n(1)), 1),
+            ("Panic", ExprKind::Panic(n(1)), 1),
             (
+                "Assert(Bool)",
                 ExprKind::Assert {
                     at: Span::new(0, 0),
                     text: "x".into(),
                     kind: AssertKind::Bool(n(1)),
-                    message: None,
+                    message: Some(n(2)),
                 },
-                1,
+                2,
             ),
             (
+                "Assert(Compare)",
                 ExprKind::Assert {
                     at: Span::new(0, 0),
                     text: "x".into(),
@@ -5237,22 +5408,27 @@ mod tests {
                 },
                 3,
             ),
+            ("ReadLine", ExprKind::ReadLine, 0),
+            ("TypeName", ExprKind::TypeName(Type::I64), 0),
+            ("ArrayLit", ExprKind::ArrayLit(ints([1, 2])), 2),
             (
-                ExprKind::Unary {
-                    op: UnaryOp::Neg,
-                    operand: n(1),
+                "ArrayFill",
+                ExprKind::ArrayFill {
+                    value: n(1),
+                    len: n(2),
                 },
-                1,
+                2,
             ),
             (
-                ExprKind::Break {
-                    depth: 0,
-                    value: Some(n(1)),
+                "Index",
+                ExprKind::Index {
+                    base: n(1),
+                    index: n(2),
                 },
-                1,
+                2,
             ),
-            (ExprKind::Return(Some(n(1))), 1),
             (
+                "Slice",
                 ExprKind::Slice {
                     base: n(1),
                     start: Some(n(2)),
@@ -5263,8 +5439,268 @@ mod tests {
                 },
                 3,
             ),
+            ("Len", ExprKind::Len(n(1)), 1),
+            ("Chars", ExprKind::Chars(n(1)), 1),
+            ("Bytes", ExprKind::Bytes(n(1)), 1),
+            (
+                "ToBytes",
+                ExprKind::ToBytes {
+                    value: n(1),
+                    endian: Endian::Little,
+                },
+                1,
+            ),
+            (
+                "FromBytes",
+                ExprKind::FromBytes {
+                    bytes: n(1),
+                    target: crate::number::NumberType::Int(IntType::U32),
+                    endian: Endian::Big,
+                },
+                1,
+            ),
+            ("Words", ExprKind::Words(n(1)), 1),
+            ("FromChars", ExprKind::FromChars(n(1)), 1),
+            (
+                "Math",
+                ExprKind::Math {
+                    op: MathOp::Abs,
+                    operands: ints([1, 2]),
+                },
+                2,
+            ),
+            (
+                "Unary",
+                ExprKind::Unary {
+                    op: UnaryOp::Neg,
+                    operand: n(1),
+                },
+                1,
+            ),
+            ("Move", ExprKind::Move { operand: n(1) }, 1),
+            (
+                "Binary",
+                ExprKind::Binary {
+                    op: BinaryOp::Add,
+                    lhs: n(1),
+                    rhs: n(2),
+                    cover: None,
+                },
+                2,
+            ),
+            (
+                "Interpolate",
+                ExprKind::Interpolate {
+                    parts: ints([1, 2]),
+                    formats: Vec::new(),
+                },
+                2,
+            ),
+            (
+                "Concat",
+                ExprKind::Concat {
+                    lhs: n(1),
+                    rhs: n(2),
+                },
+                2,
+            ),
+            (
+                "Compare",
+                ExprKind::Compare {
+                    operands: ints([1, 2]),
+                    ops: vec![CompareOp::Lt],
+                    cover: Vec::new(),
+                },
+                2,
+            ),
+            (
+                "Equal",
+                ExprKind::Equal {
+                    negated: false,
+                    lhs: n(1),
+                    rhs: n(2),
+                },
+                2,
+            ),
+            (
+                "If",
+                ExprKind::If {
+                    cond: n(1),
+                    then_block: valued(2),
+                    else_block: Some(Box::new(valued(3))),
+                    cover: None,
+                },
+                3,
+            ),
+            (
+                "IfSome",
+                ExprKind::IfSome {
+                    origin: Box::new(IfSomeOrigin::IfLet),
+                    bind: LocalId(0),
+                    scrutinee: n(1),
+                    then_block: valued(2),
+                    else_block: Some(Box::new(valued(3))),
+                    cover: None,
+                },
+                3,
+            ),
+            (
+                "Match",
+                ExprKind::Match {
+                    scrutinee: n(1),
+                    temp: LocalId(0),
+                    arms: vec![arm(Some(int(2)), 3), arm(None, 4)],
+                    cover: None,
+                    cover_header: None,
+                },
+                4,
+            ),
+            (
+                "Loop",
+                ExprKind::Loop {
+                    body: loop_body,
+                    crossed: false,
+                    cover: None,
+                },
+                15,
+            ),
+            (
+                "Break(None)",
+                ExprKind::Break {
+                    depth: 0,
+                    value: None,
+                },
+                0,
+            ),
+            (
+                "Break(Some)",
+                ExprKind::Break {
+                    depth: 0,
+                    value: Some(n(1)),
+                },
+                1,
+            ),
+            ("Continue", ExprKind::Continue { depth: 0 }, 0),
+            ("Return(None)", ExprKind::Return(None), 0),
+            ("Return(Some)", ExprKind::Return(Some(n(1))), 1),
+            ("Block", ExprKind::Block(valued(1)), 1),
+            (
+                "Pop",
+                ExprKind::Pop {
+                    place: Box::new(indexed_place(1)),
+                    span: Span::new(0, 0),
+                },
+                1,
+            ),
+            (
+                "MutCall(plain)",
+                ExprKind::MutCall {
+                    call: n(5),
+                    muts: vec![MutArg {
+                        setup: vec![Stmt::Let {
+                            local: LocalId(2),
+                            init: int(1),
+                        }],
+                        temp: LocalId(1),
+                        read: int(2),
+                        take: false,
+                        span: Span::new(0, 0),
+                    }],
+                    back: Box::new(valued(6)),
+                    apart: vec![ApartTest {
+                        first: 0,
+                        second: 0,
+                        pairs: vec![(int(3), int(4))],
+                    }],
+                    safe: None,
+                },
+                6,
+            ),
+            (
+                "MutCall(safe)",
+                ExprKind::MutCall {
+                    call: n(7),
+                    muts: vec![MutArg {
+                        setup: vec![Stmt::Let {
+                            local: LocalId(3),
+                            init: int(3),
+                        }],
+                        temp: LocalId(1),
+                        read: int(4),
+                        take: false,
+                        span: Span::new(0, 0),
+                    }],
+                    back: Box::new(valued(8)),
+                    apart: vec![ApartTest {
+                        first: 0,
+                        second: 0,
+                        pairs: vec![(int(5), int(6))],
+                    }],
+                    safe: Some(Box::new(SafeReceiver {
+                        place: Place::Some(Box::new(indexed_place(1))),
+                        lets: Block {
+                            stmts: vec![Stmt::Let {
+                                local: LocalId(2),
+                                init: int(2),
+                            }],
+                            value: None,
+                            ty: Type::UNIT,
+                        },
+                        plain: None,
+                        cover: Vec::new(),
+                    })),
+                },
+                8,
+            ),
+        ];
+
+        let mut seen = [false; VARIANT_COUNT];
+        for (_, kind, _) in &cases {
+            seen[classify(kind)] = true;
+        }
+        assert!(
+            seen.iter().all(|&covered| covered),
+            "every ExprKind variant should be covered"
+        );
+        cases
+    }
+
+    /// Replacing any direct child of any `ExprKind` with a `Return` sets `exits()` to true.
+    #[test]
+    fn exits_should_be_true_when_any_direct_child_exits() {
+        for (name, kind, children) in all_expr_kind_samples() {
+            let is_jump = matches!(
+                kind,
+                ExprKind::Break { .. } | ExprKind::Continue { .. } | ExprKind::Return(_)
+            );
+            let base = expr(kind, Type::I64);
+            assert_eq!(base.exits(), is_jump, "{name} baseline");
+            for target in 0..children {
+                let mut mutated = base.clone();
+                let mut idx = 0usize;
+                mutated.each_child_mut(&mut |child| {
+                    if idx == target {
+                        *child = expr(ExprKind::Return(None), Type::NEVER);
+                    }
+                    idx += 1;
+                });
+                assert_eq!(idx, children, "{name} child count");
+                mutated.refresh_exits();
+                assert!(mutated.exits(), "{name} child {target}");
+            }
+        }
+    }
+
+    /// `each_child_mut` reaches each expression directly inside every kind, in order: through
+    /// its blocks, statements and places, and no further.
+    #[test]
+    fn each_child_mut_should_reach_every_direct_child() {
+        let n = |k| Box::new(int(k));
+        let mut cases = all_expr_kind_samples();
+        cases.extend([
             // A missing bound leaves one child less.
             (
+                "Slice(start=None)",
                 ExprKind::Slice {
                     base: n(1),
                     start: None,
@@ -5275,17 +5711,9 @@ mod tests {
                 },
                 2,
             ),
-            (
-                ExprKind::Binary {
-                    op: BinaryOp::Add,
-                    lhs: n(1),
-                    rhs: n(2),
-                    cover: None,
-                },
-                2,
-            ),
             // `2` is a grandchild, under the `-`, which `f` would have to reach itself.
             (
+                "Binary(grandchild)",
                 ExprKind::Binary {
                     op: BinaryOp::Add,
                     lhs: n(1),
@@ -5300,104 +5728,16 @@ mod tests {
                 },
                 1,
             ),
-            (
-                ExprKind::Concat {
-                    lhs: n(1),
-                    rhs: n(2),
-                },
-                2,
-            ),
-            (
-                ExprKind::Equal {
-                    negated: false,
-                    lhs: n(1),
-                    rhs: n(2),
-                },
-                2,
-            ),
-            (
-                ExprKind::ArrayFill {
-                    value: n(1),
-                    len: n(2),
-                },
-                2,
-            ),
-            (
-                ExprKind::Index {
-                    base: n(1),
-                    index: n(2),
-                },
-                2,
-            ),
-            (
-                ExprKind::If {
-                    cond: n(1),
-                    then_block: valued(2),
-                    else_block: Some(Box::new(valued(3))),
-                    cover: None,
-                },
-                3,
-            ),
-            (
-                ExprKind::IfSome {
-                    origin: Box::new(IfSomeOrigin::IfLet),
-                    bind: LocalId(0),
-                    scrutinee: n(1),
-                    then_block: valued(2),
-                    else_block: Some(Box::new(valued(3))),
-                    cover: None,
-                },
-                3,
-            ),
-            (
-                ExprKind::Match {
-                    scrutinee: n(1),
-                    temp: LocalId(0),
-                    arms: vec![arm(Some(int(2)), 3), arm(None, 4)],
-                    cover: None,
-                    cover_header: None,
-                },
-                4,
-            ),
-            (
-                ExprKind::Loop {
-                    body,
-                    crossed: false,
-                    cover: None,
-                },
-                8,
-            ),
-            (ExprKind::Block(valued(1)), 1),
-            (
-                ExprKind::MutCall {
-                    call: n(4),
-                    muts: vec![MutArg {
-                        setup: Vec::new(),
-                        temp: LocalId(1),
-                        read: int(1),
-                        take: false,
-                        span: Span::new(0, 0),
-                    }],
-                    back: Box::new(valued(5)),
-                    apart: vec![ApartTest {
-                        first: 0,
-                        second: 0,
-                        pairs: vec![(int(2), int(3))],
-                    }],
-                    safe: None,
-                },
-                5,
-            ),
-        ];
-        for (kind, children) in cases {
+        ]);
+        for (name, kind, children) in cases {
             let mut e = expr(kind, Type::I64);
             let mut seen = Vec::new();
             e.each_child_mut(&mut |child| {
                 if let ExprKind::Int(k) = child.kind {
-                    seen.push(k);
+                    seen.push(usize::try_from(k).expect("sample child tag is non-negative"));
                 }
             });
-            assert_eq!(seen, (1..=children).collect::<Vec<_>>(), "{:?}", e.kind);
+            assert_eq!(seen, (1..=children).collect::<Vec<_>>(), "{name}");
         }
     }
 

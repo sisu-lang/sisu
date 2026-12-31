@@ -869,3 +869,63 @@ fn a_default_of_a_value_that_is_not_optional_should_offer_its_removal() {
         ),
     ]);
 }
+
+/// An exiting argument inside a `?.` `mut self` default blocks the E0048 removal fix.
+/// A non-exiting `?.` `mut self` default keeps the removal fix.
+#[test]
+fn safe_mut_call_with_exit_in_coalesce_default_should_offer_no_e0048_fix() {
+    let header = "\
+struct H: NoCopy { s: string }
+struct Box { x: i64 }
+extend Box {
+    fn bump(mut self, v: i64) -> i64 {
+        self.x += v
+        self.x
+    }
+    fn bump_with(mut self, h: H, v: i64) -> i64 {
+        self.x += h.s.len() + v
+        self.x
+    }
+    fn bump_mut(mut self, h: H, mut n: i64) -> i64 {
+        n += 1
+        self.x += h.s.len() + n
+        self.x
+    }
+}
+";
+    let with_fn = |body: &str| format!("{header}{body}\nfn main() {{}}");
+
+    fix_rows(&[
+        FixRow {
+            id: "exit in safe.lets blocks E0048 removal fix",
+            src: with_fn(
+                "fn f(mut b: Box?) -> i64 {\n    let r = loop {\n        let _ = 1 ?? b?.bump(if true { break 9 } else { 1 })\n        break 0\n    }\n    r\n}",
+            ),
+            reports: vec![Report::new(Code::CoalesceNotOptional, ("let _ = ", "1"))],
+        },
+        FixRow {
+            id: "exit in call.args after NoCopy arg blocks E0048 removal fix",
+            src: with_fn(
+                "fn f(mut b: Box?) -> i64 {\n    let h = H(s: \"a\")\n    let r = loop {\n        let _ = 1 ?? b?.bump_with(h, if true { break 9 } else { 1 })\n        break 0\n    }\n    r\n}",
+            ),
+            reports: vec![Report::new(Code::CoalesceNotOptional, ("let _ = ", "1"))],
+        },
+        FixRow {
+            id: "exit in muts.setup sibling mut index after NoCopy arg blocks E0048 removal fix",
+            src: with_fn(
+                "fn f(mut b: Box?, mut xs: [i64]) -> i64 {\n    let h = H(s: \"a\")\n    let r = loop {\n        let _ = 1 ?? b?.bump_mut(h, mut xs[if true { break 9 } else { 0 }])\n        break 0\n    }\n    r\n}",
+            ),
+            reports: vec![Report::new(Code::CoalesceNotOptional, ("let _ = ", "1"))],
+        },
+    ]);
+
+    fix_rows(&[FixRow {
+        id: "safe mut call without exit offers removal fix, unchanged",
+        src: with_fn("fn f(mut b: Box?) -> i64 {\n    let _ = 1 ?? b?.bump(2)\n    0\n}"),
+        reports: vec![
+            Report::new(Code::CoalesceNotOptional, ("let _ = ", "1"))
+                .fix(true, 1, ("1 ?? b?.bump(2)", "1"))
+                .after(After::Clean),
+        ],
+    }]);
+}
