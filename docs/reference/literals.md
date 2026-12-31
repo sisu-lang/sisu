@@ -1,6 +1,6 @@
 # Literals
 
-A *literal* is a value that the source writes directly: a number, a character, a string or a boolean.
+A *literal* is a value that the source writes directly: a number, a character, a string, a byte, a byte string or a boolean.
 
 ```sisu
 fn main() {
@@ -8,6 +8,8 @@ fn main() {
     print(2.5)         // 2.5
     print('ä')         // ä
     print("sauna")     // sauna
+    print(b'a')        // 97
+    print(b"hi")       // [104, 105]
     print(true)        // true
 }
 ```
@@ -17,7 +19,9 @@ fn main() {
 | Integer | `42`, `1_000_000`, `0xff`, `0b1010`, `0o17` | `i64`, or another integer type, `f32` or `f64` when the context expects one |
 | Float | `2.5`, `1e-3`, `6.674e-11` | `f64`, or `f32` when the context expects one |
 | Character | `'a'`, `'ä'`, `'\n'`, `'\u{1F600}'` | `char` |
-| String | `"sauna"`, `"n = {n}"` | `string` |
+| String | `"sauna"`, `"n = {n}"`, `r"C:\tmp"`, `r#"a"b"#`, `"""..."""`, `r"""..."""` | `string` |
+| Byte | `b'a'`, `b'\n'`, `b'\xFF'` | `u8` |
+| Byte string | `b"GET\r\n"`, `br"a\nb"`, `br#"a"b"#` | `[u8]` |
 | Boolean | `true`, `false` | `bool` |
 
 ## Integer literals
@@ -384,9 +388,117 @@ fn main() {
 }
 ```
 
+### Raw strings
+
+A raw string starts with `r"` or `r` followed by one or more `#` characters and `"`.
+It ends with `"` followed by the same number of `#` characters.
+Backslashes and braces stay literal, with no escapes and no interpolation.
+
+```sisu
+fn main() {
+    print(r"a\nb\{x}")     // a\nb\{x}
+    print(r#"say "hi""#)   // say "hi"
+    print(r##"a"#b"##)     // a"#b
+    print(r#"""#)          // "
+}
+```
+
+A single-line raw string must close on its line ([E0093](../diagnostics/E0093.md)).
+The prefix must touch the `#` and `"` with no spaces or comments.
+For `r#"""` with one or more `#`, it is multiline only when spaces, tabs, and a line break or EOF follow `"""`.
+So `r#"""#` is a single-line raw string holding `"`, and `r#"""hello` reports E0093.
+
+### Multiline strings
+
+A multiline string starts with `"""`, `r"""`, or `r#"""` (any number of `#` characters) followed only by spaces, tabs, and a line break.
+It ends with `"""` plus the same number of `#` characters on a line preceded only by spaces and tabs.
+Any other text on the opening line or before the closing delimiter is an error ([E0200](../diagnostics/E0200.md)).
+An unclosed multiline string at end of file is an error ([E0093](../diagnostics/E0093.md)).
+
+The opening line break and the line break before the closing delimiter are stripped.
+Every `\r\n` inside the string becomes `\n`.
+The spaces and tabs before the closing delimiter form the baseline indentation prefix.
+Every non-blank line must start with that exact prefix, which the compiler strips ([E0201](../diagnostics/E0201.md)).
+Blank or whitespace-only lines become empty strings.
+Extra indentation after the prefix stays.
+
+```sisu
+fn main() {
+    let s = """
+        first
+          indented
+
+        joined\
+        line
+        """
+    print(s)
+}
+```
+
+```output
+first
+  indented
+
+joinedline
+```
+
+Non-raw `"""..."""` supports the escapes below, single-line `{expr}` interpolation, and line-joining `\` directly before a line break.
+A space or tab between `\` and a line break is an unknown escape ([E0089](../diagnostics/E0089.md)).
+Raw multiline strings (`r"""..."""`, `r#"""..."""#`) keep backslashes and braces literal.
+A multiline string cannot appear inside an interpolation ([E0200](../diagnostics/E0200.md)).
+
+```sisu
+fn main() {
+    let r = r#"""
+        keep """ and \t
+        """#
+    print(r)   // keep """ and \t
+}
+```
+
+## Byte literals
+
+A byte literal writes one ASCII byte between `b'` and `'`.
+Its concrete type is [`u8`](types.md#integers).
+It works in expressions, `const` declarations, and `match` literal or range patterns (`b'0'..=b'9'`).
+
+```sisu
+fn main() {
+    let b = b'a'
+    print(b)             // 97
+    print(b'\xFF')       // 255
+    print(match b { b'a'..=b'z' => 1; _ => 0 })   // 1
+}
+```
+
+A byte literal accepts only ASCII characters directly ([E0199](../diagnostics/E0199.md)).
+It must contain exactly one byte ([E0092](../diagnostics/E0092.md)) and close on its line ([E0093](../diagnostics/E0093.md)).
+It does not accept `\u{...}`, `\{`, or `\}` ([E0089](../diagnostics/E0089.md)).
+
+## Byte string literals
+
+A byte string literal writes a single-line sequence of bytes as `b"..."`, `br"..."`, or `br#"..."#`.
+Its type is `[u8]`.
+Braces stay literal bytes, with no interpolation.
+
+```sisu
+fn main() {
+    let msg = b"GET\r\n\xFF"
+    let raw = br#"a\nb "q""#
+    print(msg)       // [71, 69, 84, 13, 10, 255]
+    print(raw.len()) // 8
+    print(br#"""#)   // [34]
+}
+```
+
+Byte string literals accept only ASCII characters directly ([E0199](../diagnostics/E0199.md)) and must close on their line ([E0093](../diagnostics/E0093.md)).
+Multiline byte strings (`b"""..."""`, `br"""..."""`, and opening-line `br#"""..."""#`) are errors ([E0200](../diagnostics/E0200.md)).
+With `#` after `br`, `br#"""` is a single-line raw byte string unless only spaces, tabs, and a line break or EOF follow `"""`.
+So `br#"""#` holds `[34]`.
+
 ## Escapes
 
-Character and string literals take the same escapes.
+Character and non-raw string literals (single-line and multiline) take the same escapes.
 
 | Escape | Value |
 | --- | --- |
@@ -401,6 +513,9 @@ Character and string literals take the same escapes.
 | `\}` | `}` |
 | `\u{...}` | the Unicode scalar value with that hexadecimal code, such as `\u{E4}` for `ä` |
 
+Non-raw byte literals (`b'...'`) and byte string literals (`b"..."`) take `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'`, and `\xHH`.
+`\xHH` takes exactly two ASCII hex digits (`0`–`9`, `a`–`f`, `A`–`F`) for a byte from `0x00` to `0xFF` ([E0198](../diagnostics/E0198.md)).
+
 ```sisu
 fn main() {
     print("a\tb")              // a	b
@@ -411,7 +526,9 @@ fn main() {
 
 **Rules**
 
-- Any other character after a `\` is an error. There is no `\x` byte escape. [E0089](../diagnostics/E0089.md)
+- Any other character after a `\` is an error. [E0089](../diagnostics/E0089.md)
+- `\xHH` is valid only in byte literals and byte string literals, never in `char` or `string`. [E0089](../diagnostics/E0089.md)
+- `\u{...}`, `\{`, and `\}` are not valid in byte literals or byte string literals. [E0089](../diagnostics/E0089.md)
 - A `\u` escape has 1 to 6 hexadecimal digits between `{` and `}`. [E0090](../diagnostics/E0090.md)
 - The value of a `\u` escape must be a Unicode scalar value: 0 to 10FFFF, but not D800 to DFFF. [E0091](../diagnostics/E0091.md)
 

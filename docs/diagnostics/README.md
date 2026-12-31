@@ -96,7 +96,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0089](E0089.md) | error | unknown escape |
 | [E0090](E0090.md) | error | malformed `\u` escape |
 | [E0091](E0091.md) | error | escape that is not a Unicode scalar value |
-| [E0092](E0092.md) | error | `char` literal that is not one code point |
+| [E0092](E0092.md) | error | `char` or byte literal with wrong length |
 | [E0093](E0093.md) | error | literal that is not closed |
 | [E0094](E0094.md) | error | arithmetic on `char` |
 | [E0095](E0095.md) | error | `}` in a string |

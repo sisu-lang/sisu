@@ -11,7 +11,7 @@ fn main() {
 }
 ```
 
-This page tells how a string works, the methods of a string, how a value becomes text, and the format specs of an interpolation. [Literals](literals.md#string-literals) tells how to write a string literal and its escapes.
+This page tells how a string works, the methods of a string, how a value becomes text, and the format specs of an interpolation. [Literals](literals.md#string-literals) tells how to write single-line, raw, and multiline string literals and their escapes.
 
 ## Text and bytes
 
@@ -231,7 +231,7 @@ fn main() {
 
 ## Interpolation
 
-`{expression}` in a string literal writes the value of the expression as text ([Literals](literals.md#interpolation)). A `:` after the expression adds a format spec.
+`{expression}` in a non-raw string literal (single-line or multiline) writes the value of the expression as text ([Literals](literals.md#interpolation)). Raw strings (`r"..."`, `r#"..."#`, `r"""..."""`, `r#"""..."""#`) do not interpolate. A `:` after the expression adds a format spec.
 
 ```sisu
 fn main() {

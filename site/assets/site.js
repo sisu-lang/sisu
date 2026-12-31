@@ -105,17 +105,128 @@
   // Highlighting. Write code as plain escaped text in <pre data-lang="sisu|sh|out|json">.
   const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const KW = 'fn|let|mut|var|const|if|else|while|for|loop|in|return|break|continue|struct|enum|interface|extend|type|any|pub|import|match|self|true|false|None|todo|fail|move';
-  const sisuRe = new RegExp(`(\\/\\/.*$)|("(?:[^"\\\\]|\\\\.)*")|('(?:[^'\\\\]|\\\\.)')|(@[a-z_]\\w*)|\\b(${KW})\\b|\\b([A-Z]\\w*|string|[iu](?:8|16|32|64)|f32|f64|bool|char|unit|never)\\b|\\b(0x[\\da-fA-F_]+|0b[01_]+|0o[0-7_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?)\\b`, 'g');
+  const sisuTokRe = new RegExp(`(@[a-z_]\\w*)|\\b(${KW})\\b|\\b([A-Z]\\w*|string|[iu](?:8|16|32|64)|f32|f64|bool|char|unit|never)\\b|\\b(0x[\\da-fA-F_]+|0b[01_]+|0o[0-7_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?)\\b`, 'g');
   // `{{` and `}}` are escaped braces: they are two characters, and an inserted value is longer.
-  const hlStr = s => `<span class="st">${s.replace(/\{\{|\}\}|\{[^{}]+\}/g, m => m.length > 2 ? `<span class="in">${m}</span>` : m)}</span>`;
-  const hlSisu = line => esc(line).replace(sisuRe, (m, c, s, ch, at, k, t, n) =>
-    c ? `<span class="cm">${c}</span>`
-    : s ? hlStr(s)
-    : ch ? `<span class="st">${ch}</span>`
-    : at ? `<span class="at">${at}</span>`
+  const hlStr = s => `<span class="st">${esc(s).replace(/\{\{|\}\}|\{[^{}]+\}/g, m => m.length > 2 ? `<span class="in">${m}</span>` : m)}</span>`;
+  const hlPlain = s => esc(s).replace(sisuTokRe, (m, at, k, t, n) =>
+    at ? `<span class="at">${at}</span>`
     : k ? `<span class="kw">${k}</span>`
     : t ? `<span class="ty">${t}</span>`
     : `<span class="nu">${n}</span>`);
+  const hlSisuLines = raw => {
+    let ml = null;
+    const isWord = c => c && /\w/.test(c);
+    const scanQuoted = (line, start, quote, allowEsc) => {
+      let i = start;
+      while (i < line.length) {
+        if (allowEsc && line[i] === '\\') { i += 2; continue; }
+        if (line[i] === quote) return i + 1;
+        i++;
+      }
+      return line.length;
+    };
+    const scanRawClose = (line, start, close) => {
+      const idx = line.indexOf(close, start);
+      return idx === -1 ? line.length : idx + close.length;
+    };
+    return raw.split('\n').map(line => {
+      let out = '';
+      let i = 0;
+      const emitMl = start => {
+        const close = '"""' + '#'.repeat(ml.hashes);
+        const onlyWsBefore = /^[ \t]*$/.test(line.slice(0, start));
+        if (onlyWsBefore) {
+          let j = start;
+          while (j < line.length) {
+            if (!ml.raw && line[j] === '\\') { j += 2; continue; }
+            if (line.startsWith(close, j)) {
+              const seg = line.slice(start, j + close.length);
+              out += ml.raw ? `<span class="st">${esc(seg)}</span>` : hlStr(seg);
+              ml = null;
+              return j + close.length;
+            }
+            if (!ml.raw && !/^[ \t]*$/.test(line.slice(0, j))) break;
+            j++;
+          }
+        }
+        const seg = line.slice(start);
+        out += ml.raw ? `<span class="st">${esc(seg)}</span>` : hlStr(seg);
+        return line.length;
+      };
+      if (ml) i = emitMl(0);
+      while (i < line.length) {
+        const ch = line[i];
+        if (ch === '/' && line[i + 1] === '/') {
+          out += `<span class="cm">${esc(line.slice(i))}</span>`;
+          break;
+        }
+        if (line.startsWith('"""', i)) {
+          ml = { raw: false, hashes: 0 };
+          out += `<span class="st">${esc('"""')}</span>`;
+          i += 3;
+          const rest = line.slice(i);
+          if (/^[ \t]*$/.test(rest)) {
+            if (rest) out += `<span class="st">${esc(rest)}</span>`;
+            break;
+          }
+          i = emitMl(i);
+          continue;
+        }
+        if (!isWord(line[i - 1]) && (ch === 'r' || (ch === 'b' && line[i + 1] === 'r'))) {
+          const isByte = ch === 'b';
+          let j = i + (isByte ? 2 : 1);
+          let hashes = 0;
+          while (line[j] === '#') { hashes++; j++; }
+          if (line[j] === '"') {
+            if (!isByte && line.startsWith('"""', j) && (hashes === 0 || /^[ \t]*$/.test(line.slice(j + 3)))) {
+              ml = { raw: true, hashes };
+              out += `<span class="st">${esc(line.slice(i))}</span>`;
+              break;
+            }
+            const end = scanRawClose(line, j + 1, '"' + '#'.repeat(hashes));
+            out += `<span class="st">${esc(line.slice(i, end))}</span>`;
+            i = end;
+            continue;
+          }
+        }
+        if (!isWord(line[i - 1]) && ch === 'b' && (line[i + 1] === '"' || line[i + 1] === '\'')) {
+          const end = scanQuoted(line, i + 2, line[i + 1], true);
+          out += `<span class="st">${esc(line.slice(i, end))}</span>`;
+          i = end;
+          continue;
+        }
+        if (ch === '"') {
+          const end = scanQuoted(line, i + 1, '"', true);
+          out += hlStr(line.slice(i, end));
+          i = end;
+          continue;
+        }
+        if (ch === '\'') {
+          const end = scanQuoted(line, i + 1, '\'', true);
+          out += `<span class="st">${esc(line.slice(i, end))}</span>`;
+          i = end;
+          continue;
+        }
+        let j = i + 1;
+        while (j < line.length) {
+          const c = line[j];
+          if (c === '"' || c === '\'' || (c === '/' && line[j + 1] === '/')) break;
+          if (!isWord(line[j - 1]) && (c === 'r' || c === 'b')) {
+            let k = j + (c === 'b' && line[j + 1] === 'r' ? 2 : 1);
+            if (c === 'b' && (line[k] === '"' || line[k] === '\'')) break;
+            if (c === 'r' || (c === 'b' && line[j + 1] === 'r')) {
+              while (line[k] === '#') k++;
+              if (line[k] === '"') break;
+            }
+          }
+          j++;
+        }
+        out += hlPlain(line.slice(i, j));
+        i = j;
+      }
+      return out;
+    });
+  };
   const hlSh = line => line.startsWith('$')
     ? `<span class="p">$</span>${esc(line.slice(1)).replace(/(#.*)$/, '<span class="cm">$1</span>')}`
     : esc(line);
@@ -128,9 +239,11 @@
   document.querySelectorAll('pre[data-lang]').forEach(pre => {
     const raw = pre.textContent.replace(/^\n|\n$/g, '');
     pre.dataset.raw = raw;
-    const f = { sisu: hlSisu, sh: hlSh, json: hlJson, out: esc }[pre.dataset.lang] || esc;
     const mark = Number(pre.dataset.mark);
-    pre.innerHTML = raw.split('\n').map((l, i) => `<span class="ln${i + 1 === mark ? ' hl' : ''}">${f(l)}</span>`).join('');
+    const lines = pre.dataset.lang === 'sisu'
+      ? hlSisuLines(raw)
+      : raw.split('\n').map({ sh: hlSh, json: hlJson, out: esc }[pre.dataset.lang] || esc);
+    pre.innerHTML = lines.map((l, i) => `<span class="ln${i + 1 === mark ? ' hl' : ''}">${l}</span>`).join('');
   });
 
   // Copy buttons on code panels, plus keyboard-scrollable <pre> accessibility.
