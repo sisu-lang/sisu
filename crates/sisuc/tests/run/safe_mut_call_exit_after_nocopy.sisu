@@ -1,0 +1,87 @@
+// GIVEN a `NoCopy` temporary evaluated before a `?.` `mut self` call whose argument exits
+// WHEN the call exits from `safe.lets`, `safe.plain`, `call.args`, or `muts.setup`, or finishes normally
+// THEN the program compiles, releases the temporary on exit, prints each result, and exits 0
+struct H: NoCopy {
+    s: string
+}
+
+struct Box {
+    x: i64
+}
+
+interface PlainBump {
+    fn bump_plain(mut self, v: i64) -> i64
+}
+
+extend Box: PlainBump {
+    fn bump_plain(self, v: i64) -> i64 {
+        self.x + v
+    }
+}
+
+extend Box {
+    fn bump(mut self, v: i64) -> i64 {
+        self.x += v
+        self.x
+    }
+
+    fn bump_with(mut self, h: H, v: i64) -> i64 {
+        self.x += h.s.len() + v
+        self.x
+    }
+
+    fn bump_mut(mut self, h: H, mut n: i64) -> i64 {
+        n += 1
+        self.x += h.s.len() + n
+        self.x
+    }
+}
+
+fn take(move h: H, n: i64?) -> i64 {
+    h.s.len() + (n ?? 0)
+}
+
+fn exit_in_safe_lets(mut b: Box?, seed: string, go: bool) -> i64 {
+    loop {
+        let r = take(H(s: "hi" + seed), b?.bump(if go { break 42 } else { 1 }))
+        break r
+    }
+}
+
+fn exit_in_safe_plain<T: PlainBump>(mut b: T?, seed: string, go: bool) -> i64 {
+    loop {
+        let r = take(H(s: "hi" + seed), b?.bump_plain(if go { break 43 } else { 1 }))
+        break r
+    }
+}
+
+fn exit_in_call_args(mut b: Box?, seed: string, go: bool) -> i64 {
+    let h = H(s: "a" + seed)
+    loop {
+        let r = take(H(s: "hi" + seed), b?.bump_with(h, if go { break 44 } else { 1 }))
+        break r
+    }
+}
+
+fn exit_in_muts_setup(mut b: Box?, mut xs: [i64], seed: string, go: bool) -> i64 {
+    let h = H(s: "a" + seed)
+    loop {
+        let r = take(H(s: "hi" + seed), b?.bump_mut(h, mut xs[if go { break 45 } else { 0 }]))
+        break r
+    }
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let go = seed != "stay"
+    let mut b: Box? = Box(x: 1)
+    let mut xs = [10]
+    print(exit_in_safe_lets(mut b, seed, go)) // 42
+    print(exit_in_safe_plain(mut b, seed, go)) // 43
+    print(exit_in_call_args(mut b, seed, go)) // 44
+    print(exit_in_muts_setup(mut b, mut xs, seed, go)) // 45
+    print(exit_in_safe_lets(mut b, seed, !go)) // 6
+    print(exit_in_safe_plain(mut b, seed, !go)) // 7
+    print(exit_in_call_args(mut b, seed, !go)) // 10
+    print(exit_in_muts_setup(mut b, mut xs, seed, !go)) // 24
+}
