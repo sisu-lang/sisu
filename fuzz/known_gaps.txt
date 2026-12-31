@@ -168,7 +168,6 @@ check/generic.rs	<sisuc::check::Checker>::is_pick_neutral
 check/generic.rs	<sisuc::check::Checker>::is_pure_pick_wait
 check/generic.rs	<sisuc::check::Checker>::meets_late
 check/generic.rs	<sisuc::check::Checker>::meets_whole
-check/generic.rs	sisuc::check::generic::combine_branches
 ## Only printing an open-local field path reaches `ast::dot` on valid programs. The generator prints plain names. `open_assoc_arithmetic_settles.sisu` reaches it.
 ast.rs	sisuc::ast::dot
 ## Only a bounded generic call with an open composite argument beside a closed sibling reaches these speculative-unification helpers. The generator does not emit that shape. `bounded_open_optional_join.sisu` reaches them.
@@ -180,3 +179,10 @@ check/prelude.rs	<sisuc::check::prelude::AssertTextScan>::at_interp_end
 check/mut_args.rs	<sisuc::check::mut_args::Step as core::cmp::PartialEq>::eq
 ## Only an open generic type alias constructing a struct, enum variant, or `Option` reaches `use_checks_in_call`. Random generic aliases cover `[T]`, `T?`, and `[[T]]` in type positions, and `GapLists<i64>.Some([4])` is closed. No seed emits an open generic alias in a value position. `aliases.sisu` reaches it.
 check/alias.rs	<sisuc::check::Checker>::use_checks_in_call
+## No fixed seed reaches these pre-existing functions after numeric-op and byte-conversion generator rules shifted the seeds. Zero new functions from those rules are gaps.
+check/generic.rs	<sisuc::check::Checker>::first_binder
+codegen/enums.rs	<sisuc::codegen::Codegen>::take_boxed
+codegen/enums.rs	<sisuc::codegen::Codegen>::take_boxed_token
+codegen/enums.rs	<sisuc::codegen::Codegen>::take_layers_token
+codegen/layout.rs	<sisuc::codegen::Codegen>::copy_memory
+codegen/layout.rs	<sisuc::codegen::Codegen>::in_memory
