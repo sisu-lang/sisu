@@ -161,12 +161,12 @@ pub(crate) fn certify_in(function: &Function, functions: &[Function]) -> Result<
     )
 }
 
-/// Each `out` takes the final value of an argument of the call just before it. The nearest call in
-/// its block must pass the `out`'s destination at the index that the `out` names. Only `release`s,
-/// `end`s and other `out`s may come between them. Codegen reads the out slots of that call, so no
-/// other call may come between. The call must also flag that index, a `DynCall` in its `muts`
-/// and a direct call in its callee's among `functions`: codegen gives an out slot to a flagged
-/// argument only.
+/// Each `out` marks the returned ownership of a `mut` argument of the call just before it. The
+/// nearest call in its block must pass the `out`'s destination at the index that the `out` names.
+/// Only `release`s, `end`s and other `out`s may come between them. Codegen tracks the in-out
+/// slots of that call, so no other call may come between. The call must also flag that index, a
+/// `DynCall` or `CallValue` in its `modes` and a direct call in its callee's `muts`: codegen
+/// records an in-out slot for a flagged argument only.
 fn outs(function: &Function, functions: &[Function]) -> Result<(), Violation> {
     for (b, block) in function.blocks.iter().enumerate() {
         // The arguments of the nearest call, and its `mut` flags when they are known.

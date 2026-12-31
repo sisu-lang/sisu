@@ -14,8 +14,7 @@ struct B {
     xs: [i64]
     name: string
 
-    // Each method recurses, to a depth that `main` reads at run time, so that `-O2` keeps the
-    // calls. Only the last level changes `self`.
+    // `@noinline` keeps the call boundaries at `-O2`. Only the last level changes `self`.
     @noinline
     fn grow(mut self, x: i64, depth: i64) {
         if depth > 0 {

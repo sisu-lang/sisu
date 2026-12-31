@@ -479,8 +479,8 @@ struct Codegen<'ctx, 'src> {
     structs: Vec<StructLayout<'ctx>>,
     /// Indexed by `FuncId`.
     functions: Vec<FunctionValue<'ctx>>,
-    /// The current function's locals, indexed by `LocalId`: each one's `alloca` and its LLVM
-    /// type, `None` for `unit`.
+    /// The current function's locals, indexed by `LocalId`: each one's storage pointer (`alloca`
+    /// or incoming in-out `mut` parameter) and its LLVM type, `None` for `unit`.
     slots: Vec<Option<(PointerValue<'ctx>, BasicTypeEnum<'ctx>)>>,
     /// The current function's `mut` parameter flags, indexed by parameter.
     mut_params: Vec<bool>,
@@ -523,7 +523,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             .expect(POSITIONED);
     }
 
-    /// The `alloca` of `local` and its LLVM type.
+    /// The storage pointer (`alloca` or in-out `mut` parameter) of `local` and its LLVM type.
     fn slot(&self, local: LocalId) -> (PointerValue<'ctx>, BasicTypeEnum<'ctx>) {
         self.slots[local.0].expect("mir should read and write only locals that have a value type")
     }
@@ -536,7 +536,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         {
             return self.load_words(ptr, None);
         }
-        // Name the load after the local (the alloca carries its name).
+        // Name the load after the local (the slot pointer carries its name).
         let name = ptr.get_name().to_string_lossy();
         // A statement uses its operands before it writes any local.
         self.value_at(ty, ptr, &name)
@@ -587,19 +587,14 @@ impl<'ctx> Codegen<'ctx, '_> {
                     )
                 }
             };
-            #[cfg(debug_assertions)]
-            {
-                let alias = extra_read.is_some_and(|op| operand_mentions_local(op, local))
+            debug_assert!(
+                !(extra_read.is_some_and(|op| operand_mentions_local(op, local))
                     || args
                         .iter()
                         .enumerate()
-                        .any(|(j, other)| j != i && operand_mentions_local(other, local));
-                debug_assert!(
-                    !alias,
-                    "a `mut` argument local should not alias another argument of the same call"
-                );
-            }
-            let _ = (i, extra_read);
+                        .any(|(j, other)| j != i && operand_mentions_local(other, local))),
+                "a `mut` argument local should not alias another argument of the same call"
+            );
             self.check_not_moved(local);
             let ptr = self.slot(local).0;
             call_args.push(CallArg::MutSlot(ptr));
@@ -2584,7 +2579,6 @@ fn mark_sanitize_address(module: &Module<'_>) {
 }
 
 /// Whether `op` reads or moves `target`, including inside index projections.
-#[cfg(debug_assertions)]
 fn operand_mentions_local(op: &Operand, target: LocalId) -> bool {
     match op {
         Operand::Const(_) => false,

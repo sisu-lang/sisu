@@ -3568,7 +3568,7 @@ impl Checker<'_> {
             }
             c.body.state.scopes.push(FxHashMap::default());
             // `self` is a keyword, so it needs no binding: `ExprKind::SelfValue` reads local 0.
-            // A `mut self` is a `mut` parameter in slot 0, so the mir gives it an out pointer.
+            // A `mut self` is a `mut` parameter in slot 0, passed by in-out pointer.
             let receiver = owner.map(|ty| {
                 c.body.state.locals.push(tir::Local {
                     name: Some("self".into()),

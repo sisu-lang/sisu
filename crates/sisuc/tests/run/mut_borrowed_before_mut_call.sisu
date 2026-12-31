@@ -7,7 +7,6 @@
 // o2-calls: main g 1
 @noinline
 fn g(mut xs: [i64]) -> i64 {
-    // Recurse while `xs[0]` is below zero so `-O2` keeps the call boundary.
     if xs[0] < 0 {
         return g(mut xs)
     }

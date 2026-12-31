@@ -18,7 +18,7 @@ struct S: K {
     fn n(self) -> i64 { self.c }
 }
 
-// Recursive to a depth that `main` reads at run time, so that `-O2` keeps the call.
+// `@noinline` keeps the call boundary at `-O2`; recursion exercises chained `mut` forwarding.
 @noinline
 fn bump<T: K>(mut t: T, depth: i64) {
     if depth > 0 {

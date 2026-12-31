@@ -807,7 +807,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.function_type(sig.ret, params)
     }
 
-    /// Declares `name` with `sig` and `linkage`, and marks length parameter attributes.
+    /// Declares `name` with `sig` and `linkage`, and marks `mut` pointer and length attributes.
     pub(super) fn declare_fn(
         &self,
         name: &str,
@@ -1102,19 +1102,12 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// has: `noundef`, and `range(i64 0, 2^63)`, as `mark_len` gives a length that is loaded. The
     /// parameters of `tys` start at parameter `first` of `function`, as `joined_params` reads them.
     pub(super) fn mark_len_params(&self, function: FunctionValue<'ctx>, first: u32, tys: &[Type]) {
-        let mut at = first;
-        for &ty in tys {
-            let count = u32::try_from(self.param_types(ty).len())
-                .expect("a value should take few parameters");
-            if three_words(ty) {
-                self.add_len_attrs(function, at + count - 1);
-            }
-            at += count;
-        }
+        self.mark_sig_len_params(function, first, tys, &[]);
     }
 
     /// Marks parameter attributes for a `CallSig`: `noalias`, `nonnull`, and `noundef` on each
-    /// in-out `mut` pointer, and length facts on non-`mut` array and string parameters.
+    /// in-out `mut` pointer, plus `writable` and `dereferenceable(size)` when `size > 0`, and
+    /// length facts on non-`mut` array and string parameters.
     fn mark_sig_len_params(
         &self,
         function: FunctionValue<'ctx>,
@@ -1123,8 +1116,8 @@ impl<'ctx> Codegen<'ctx, '_> {
         muts: &[bool],
     ) {
         let mut at = first;
-        for (&ty, &is_mut) in tys.iter().zip(muts) {
-            if is_mut {
+        for (i, &ty) in tys.iter().enumerate() {
+            if muts.get(i).copied().unwrap_or(false) {
                 let param = AttributeLoc::Param(at);
                 for name in ["noalias", "nonnull", "noundef"] {
                     function.add_attribute(
@@ -1133,26 +1126,41 @@ impl<'ctx> Codegen<'ctx, '_> {
                             .create_enum_attribute(Attribute::get_named_enum_kind_id(name), 0),
                     );
                 }
+                let size = self
+                    .llvm_type(ty)
+                    .map_or(0, |llvm_ty| self.target_data.get_abi_size(&llvm_ty));
+                if size > 0 {
+                    function.add_attribute(
+                        param,
+                        self.context.create_enum_attribute(
+                            Attribute::get_named_enum_kind_id("writable"),
+                            0,
+                        ),
+                    );
+                    function.add_attribute(
+                        param,
+                        self.context.create_enum_attribute(
+                            Attribute::get_named_enum_kind_id("dereferenceable"),
+                            size,
+                        ),
+                    );
+                }
                 at += 1;
                 continue;
             }
             let count = u32::try_from(self.param_types(ty).len())
                 .expect("a value should take few parameters");
             if three_words(ty) {
-                self.add_len_attrs(function, at + count - 1);
+                let len = AttributeLoc::Param(at + count - 1);
+                function.add_attribute(
+                    len,
+                    self.context
+                        .create_enum_attribute(Attribute::get_named_enum_kind_id("noundef"), 0),
+                );
+                function.add_attribute(len, non_negative(&self.context));
             }
             at += count;
         }
-    }
-
-    fn add_len_attrs(&self, function: FunctionValue<'ctx>, index: u32) {
-        let len = AttributeLoc::Param(index);
-        function.add_attribute(
-            len,
-            self.context
-                .create_enum_attribute(Attribute::get_named_enum_kind_id("noundef"), 0),
-        );
-        function.add_attribute(len, non_negative(&self.context));
     }
 }
 
