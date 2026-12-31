@@ -1,0 +1,12 @@
+error[E0032]: expected `(i64) -> i64?`, found `(i64) -> i64`
+ --> E0032-wrap-closure.sisu:9:28
+  |
+9 |     let g: (i64) -> i64? = f
+  |            -------------   ^
+  |            |
+  |            declared as `(i64) -> i64?` here
+  |
+  = help: wrap it in a closure: x => f(x)
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

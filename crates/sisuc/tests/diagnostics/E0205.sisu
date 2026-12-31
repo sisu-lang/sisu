@@ -1,0 +1,7 @@
+// GIVEN a closure omitting `mut` where `(mut i64) -> unit` is expected
+// WHEN checked
+// THEN it reports E0205 at the parameter
+fn main() {
+    let f: (mut i64) -> unit = x => {}
+    let _ = f
+}

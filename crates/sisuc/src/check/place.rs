@@ -461,7 +461,7 @@ impl Checker<'_> {
             ast::ExprKind::Index { base, .. } | ast::ExprKind::Field { base, .. } => {
                 self.rooted(base)
             }
-            &ast::ExprKind::Name(name) => self.lookup(name).is_some(),
+            &ast::ExprKind::Name(name) => self.binding(name).is_some(),
             _ => true,
         }
     }
@@ -737,10 +737,9 @@ impl Checker<'_> {
                 }
             }
             (&ast::ExprKind::Name(name), ExprKind::Local(_)) => {
-                let binding = self.lookup(name);
-                binding
-                    .expect("the root of a checked place should be a binding")
-                    .read = true;
+                if let Some(binding) = self.lookup(name) {
+                    binding.read = true;
+                }
             }
             (ast::ExprKind::Field { base: inner, .. }, ExprKind::StructField { base, index }) => {
                 let id = crate::types::expect_struct(base.ty);
@@ -1439,6 +1438,10 @@ impl Checker<'_> {
 
     /// The place of the local, constant or unknown name `name`, the target `target` that `span`
     /// changes as `change` says.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles capture rejection, constants, poisoned names, and bindings in one place"
+    )]
     fn name_place(
         &mut self,
         span: Span,
@@ -1454,6 +1457,44 @@ impl Checker<'_> {
         // A `push` stamps by the rule of `push_receiver`.
         let stamp = (!change.holds()).then(|| self.write_stamp());
         let Some(b) = self.lookup(name) else {
+            if self.in_closure()
+                && let Some((local, raw_ty, _, _)) = self.resolve_capture(name, target.span, true)
+            {
+                let closure_at = self
+                    .active_closure_at()
+                    .expect("in_closure should imply an active closure header");
+                let method = change.method().map(|m| m.to_string());
+                let d = DiagnosticKind::AssignToCapture {
+                    name: name.to_string(),
+                    at: if matches!(change, Change::Assign) {
+                        target.span
+                    } else {
+                        span
+                    },
+                    closure_at,
+                    method,
+                };
+                let (held, reported) = if change.holds() || change == Change::Element {
+                    (Some(d), None)
+                } else {
+                    (None, Some(self.error(d)))
+                };
+                let ty = raw_ty.map(|ty| self.resolve_local(ty));
+                return CheckedPlace {
+                    path: Some(Path::local(local)),
+                    ty,
+                    raw_ty: raw_ty.filter(|ty| ty.holds_infer()),
+                    shown: None,
+                    writable: true,
+                    held,
+                    held_ty: None,
+                    guard: None,
+                    refused: None,
+                    chain: None,
+                    reported,
+                    temporary: None,
+                };
+            }
             if let Some(place) = self.constant_place(span, name, change) {
                 return place;
             }
@@ -1523,6 +1564,42 @@ impl Checker<'_> {
     /// and for a `mut` argument, which `mut_place` sends only for a `mut self`. A `push` and a
     /// call stamp it at the call.
     fn self_place(&mut self, span: Span, target: &ast::Expr, change: Change) -> CheckedPlace {
+        if self.in_closure()
+            && let Some((local, ty)) = self.resolve_capture_self(target.span)
+        {
+            let closure_at = self
+                .active_closure_at()
+                .expect("in_closure should imply an active closure header");
+            let d = DiagnosticKind::AssignToCapture {
+                name: "self".to_string(),
+                at: if matches!(change, Change::Assign) {
+                    target.span
+                } else {
+                    span
+                },
+                closure_at,
+                method: change.method().map(|m| m.to_string()),
+            };
+            let (held, reported) = if change.holds() || change == Change::Element {
+                (Some(d), None)
+            } else {
+                (None, Some(self.error(d)))
+            };
+            return CheckedPlace {
+                path: Some(Path::local(local)),
+                ty: Some(ty),
+                raw_ty: None,
+                shown: None,
+                writable: true,
+                held,
+                held_ty: None,
+                guard: None,
+                refused: None,
+                chain: None,
+                reported,
+                temporary: None,
+            };
+        }
         let Some(ty) = self.body.types.self_type.known() else {
             // Outside a method, or in a block that failed: the value reports it.
             let failed = self.expr(target, Expectation::None).err();
@@ -2037,6 +2114,10 @@ impl Checker<'_> {
                 let named = self.name_place(span, root, root_name, written);
                 (named.writable, named.held, named.refused, named.reported)
             }
+            _ if self.in_closure() && matches!(root.kind, ast::ExprKind::SelfValue) => {
+                let named = self.self_place(span, root, written);
+                (named.writable, named.held, named.refused, named.reported)
+            }
             // The `self` of a `mut self` method can change.
             _ if self.body.state.self_mode.is_mut() => (true, None, None, None),
             _ => {
@@ -2240,6 +2321,10 @@ impl Checker<'_> {
                 let named = self.name_place(span, root, root_name, written);
                 (named.writable, named.held, named.refused, named.reported)
             }
+            _ if self.in_closure() && matches!(root.kind, ast::ExprKind::SelfValue) => {
+                let named = self.self_place(span, root, written);
+                (named.writable, named.held, named.refused, named.reported)
+            }
             _ if self.body.state.self_mode.is_mut() => (true, None, None, None),
             _ => {
                 let cause = self.struct_self();
@@ -2350,7 +2435,13 @@ impl Checker<'_> {
     /// declared, because the place may name an outer local of the same name.
     pub(super) fn copy_of(&self, init: &ast::Expr, name: Symbol) -> Option<Copied> {
         let (root, cause) = match self.struct_root(init) {
-            StructRoot::Binding(root) => (root, binding_cause(self.binding(root)?)),
+            StructRoot::Binding(root) => {
+                let binding = self.binding(root)?;
+                if matches!(binding.kind, BindingKind::Capture { .. }) {
+                    return None;
+                }
+                (root, binding_cause(binding))
+            }
             StructRoot::SelfValue => (
                 Symbol::intern("self"),
                 (!self.body.state.self_mode.is_mut()).then(|| self.struct_self()),
@@ -3017,7 +3108,7 @@ enum WalkStop {
 fn binding_cause(b: &Binding) -> Option<Immutable> {
     let declared = b.span;
     match b.kind {
-        BindingKind::Var => None,
+        BindingKind::Var | BindingKind::Capture { .. } => None,
         BindingKind::Let => Some(Immutable::Let {
             declared,
             redeclared: b.shadows_mut,

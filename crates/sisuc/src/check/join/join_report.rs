@@ -1044,6 +1044,7 @@ impl Checker<'_> {
             JoinForm::Match => JoinFormName::Match,
             JoinForm::Array => JoinFormName::Array,
             JoinForm::Loop => JoinFormName::Loop,
+            JoinForm::Closure => JoinFormName::Closure,
             JoinForm::Coalesce => JoinFormName::Coalesce,
             JoinForm::Operator => JoinFormName::Operator(self.source.text(head).to_string()),
             JoinForm::Compare => JoinFormName::Compare,

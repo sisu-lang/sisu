@@ -300,12 +300,41 @@ impl Checker<'_> {
         let (blocks, ty) = {
             let binding = self.let_name(span);
             let outer_guide = self.pick_guide(span);
+            let guide_closures =
+                self.should_guide_closure_members(member_exp, arms.iter().map(|arm| &arm.body));
             let mut blocks: Vec<CheckedBlock> = if self.ambiguous_methods.is_empty()
                 || matches!(member_exp, Expectation::Required(ty, _) if !self.table.resolve(ty).holds_infer())
             {
-                (0..arms.len())
-                    .map(|i| check_arm(self, i, member_exp))
-                    .collect()
+                if guide_closures {
+                    let mut slots: Vec<Option<CheckedBlock>> =
+                        (0..arms.len()).map(|_| None).collect();
+                    let mut closure_indices = Vec::new();
+                    for (i, arm) in arms.iter().enumerate() {
+                        if self.expr_is_closure_member(&arm.body) {
+                            closure_indices.push(i);
+                        } else {
+                            slots[i] = Some(check_arm(self, i, member_exp));
+                        }
+                    }
+                    let closure_exp = slots
+                        .iter_mut()
+                        .find_map(|slot| {
+                            slot.as_mut()
+                                .and_then(|block| self.peek_closure_block_fn(block))
+                        })
+                        .map_or(member_exp, |ty| Expectation::Required(ty, Origin::None));
+                    for i in closure_indices {
+                        slots[i] = Some(check_arm(self, i, closure_exp));
+                    }
+                    slots
+                        .into_iter()
+                        .map(|slot| slot.expect("each match arm should be checked"))
+                        .collect()
+                } else {
+                    (0..arms.len())
+                        .map(|i| check_arm(self, i, member_exp))
+                        .collect()
+                }
             } else {
                 let wait_exp = if matches!(member_exp, Expectation::Required(..)) {
                     member_exp
@@ -318,7 +347,12 @@ impl Checker<'_> {
                     let mut early_indices: Vec<usize> = Vec::new();
                     let mut self_settling: Vec<usize> = Vec::new();
                     let mut pure_waiting: Vec<usize> = Vec::new();
+                    let mut closure_indices: Vec<usize> = Vec::new();
                     for i in 0..arms.len() {
+                        if guide_closures && c.expr_is_closure_member(&arms[i].body) {
+                            closure_indices.push(i);
+                            continue;
+                        }
                         match c.arm_pick_wait(&form, &arms[i]) {
                             PickWait::Ready => {
                                 slots[i] = Some(check_arm(c, i, member_exp));
@@ -328,13 +362,13 @@ impl Checker<'_> {
                             PickWait::PureWaiting => pure_waiting.push(i),
                         }
                     }
-                    for group in [self_settling, pure_waiting] {
-                        if group.is_empty() {
-                            continue;
-                        }
-                        let early = if early_indices.is_empty() {
-                            None
-                        } else {
+                    let pick_early =
+                        |c: &mut Self,
+                         slots: &mut [Option<CheckedBlock>],
+                         early_indices: &[usize]| {
+                            if early_indices.is_empty() {
+                                return None;
+                            }
                             let mut exprs: Vec<Checked> = early_indices
                                 .iter()
                                 .map(|&i| {
@@ -356,6 +390,11 @@ impl Checker<'_> {
                             }
                             picked
                         };
+                    for group in [self_settling, pure_waiting] {
+                        if group.is_empty() {
+                            continue;
+                        }
+                        let early = pick_early(c, &mut slots, &early_indices);
                         let effective = super::branch::effective_pick_guide(early, outer_guide);
                         for &i in &group {
                             let guide = effective.map(|(ty, allow)| (arm_key(&arms[i]), ty, allow));
@@ -363,6 +402,22 @@ impl Checker<'_> {
                                 Some(c.with_pick_guide(guide, |c| check_arm(c, i, wait_exp)));
                         }
                         early_indices.extend(group);
+                    }
+                    if !closure_indices.is_empty() {
+                        let early = pick_early(c, &mut slots, &early_indices);
+                        let effective = super::branch::effective_pick_guide(early, outer_guide);
+                        let closure_exp = c.closure_member_expectation(
+                            early_indices
+                                .iter()
+                                .filter_map(|&i| slots[i].as_ref().map(super::block_type))
+                                .chain(iter::once(early.map(|(raw, _)| raw))),
+                            wait_exp,
+                        );
+                        for i in closure_indices {
+                            let guide = effective.map(|(ty, allow)| (arm_key(&arms[i]), ty, allow));
+                            slots[i] =
+                                Some(c.with_pick_guide(guide, |c| check_arm(c, i, closure_exp)));
+                        }
                     }
                     slots
                         .into_iter()

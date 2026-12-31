@@ -1,0 +1,10 @@
+error[E0205]: parameter 1 of this closure is `move`, but `(File) -> i64` expects a plain parameter
+ --> E0205-extra-move.sisu:9:34
+  |
+9 |     let f: (File) -> i64 = (move x) => x.fd
+  |                                  ^ mode does not match expected function type
+  |
+  = help: remove `move` from this parameter
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0205

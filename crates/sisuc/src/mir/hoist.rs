@@ -332,6 +332,9 @@ impl Walk {
                 }
             }
             Rvalue::Call { args: operands, .. }
+            | Rvalue::Closure {
+                captures: operands, ..
+            }
             | Rvalue::DynCall { args: operands, .. }
             | Rvalue::Struct { args: operands, .. }
             | Rvalue::Variant { args: operands, .. }

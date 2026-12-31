@@ -531,6 +531,7 @@ fn unreachable_blocks_should_find_a_disconnected_cycle() {
         quiet: false,
         fixed: false,
         raw_receiver: false,
+        env: Vec::new(),
         locals: Vec::new(),
         blocks: vec![
             block(Terminator::Return(None)),
@@ -2593,6 +2594,117 @@ fn unnumbered() {
     assert!(
         !unnumbered.contains("cover ["),
         "unnumbered @test should print no cover pairs:\n{unnumbered}"
+    );
+}
+
+/// GIVEN a closure capturing a slice and a loop capturing a mutated array
+/// WHEN MIR is built
+/// THEN the slice capture emits `trim`, `make_unique` stays in the loop, and `references()`
+/// records both closures
+#[test]
+fn closure_captures_should_trim_block_hoist_and_record_reference() {
+    let src = "\
+fn main() {
+    let big = [0; 400]
+    let s = big[0..2]
+    let read_s = () => s[0]
+    print(read_s())
+
+    let mut xs = [1, 2, 3]
+    let mut fs: [() -> i64] = []
+    for i in 0..3 {
+        let f = () => xs[i]
+        xs[i] = xs[i] + 1
+        fs.push(f)
+    }
+    let f0 = fs[0]
+    print(f0())
+}
+";
+    let (program, ds) = crate::front_end::front_end(src);
+    assert!(ds.is_empty(), "check diagnostics: {ds:?}");
+    let program = program.expect("program should check");
+    let mir = build(&program);
+    let printed = print(&mir, &program);
+    let main_mir = function(&printed, "main");
+    assert!(
+        main_mir.contains("trim move "),
+        "slice capture should emit trim:\n{main_mir}"
+    );
+    let loop_body = main_mir
+        .split_once("  bb2:\n")
+        .and_then(|(_, rest)| rest.split_once("  bb3:\n"))
+        .map_or("", |(body, _)| body);
+    assert!(
+        loop_body.contains("make_unique xs"),
+        "loop capture should bar hoisting make_unique:\n{main_mir}"
+    );
+    let main_id = mir.main.expect("main should exist");
+    let closure_ids: Vec<usize> = mir
+        .functions
+        .iter()
+        .enumerate()
+        .filter_map(|(id, f)| f.raw_receiver.then_some(id))
+        .collect();
+    assert_eq!(closure_ids.len(), 2);
+    let refs = mir.functions[main_id].references();
+    for id in closure_ids {
+        assert!(
+            refs.contains(&id),
+            "main.references() should include closure {id}: {refs:?}"
+        );
+    }
+
+    let mode_src = "\
+struct File: NoCopy { fd: i64; tag: string }
+fn main() {
+    let f = File(fd: 1, tag: \"a\")
+    let c: (File) -> i64 = file => file.fd + file.tag.len()
+    print(c(f))
+}
+";
+    let (mode_prog, mode_ds) = crate::front_end::front_end(mode_src);
+    assert!(mode_ds.is_empty(), "check diagnostics: {mode_ds:?}");
+    let mode_prog = mode_prog.expect("program should check");
+    let mode_mir = build(&mode_prog);
+    let mode_printed = print(&mode_mir, &mode_prog);
+    let closure_mir = function(&mode_printed, "main.closure.0");
+    assert!(
+        closure_mir.contains("borrow File"),
+        "plain move-only closure param should be borrowed:\n{closure_mir}"
+    );
+    assert!(
+        !closure_mir.contains("release "),
+        "plain move-only closure param should not be released:\n{closure_mir}"
+    );
+}
+
+/// GIVEN a closure with a plain copyable counted `string` parameter
+/// WHEN MIR is built
+/// THEN the parameter is owned (not `borrow`) and released inside the closure
+#[test]
+fn plain_counted_closure_param_should_be_owned_and_released() {
+    let src = "\
+fn main() {
+    let s = (read_line() ?? \"ok\") + \"!\"
+    let c: (string) -> i64 = x => x.len()
+    print(c(s))
+    print(s.len())
+}
+";
+    let (program, ds) = crate::front_end::front_end(src);
+    assert!(ds.is_empty(), "check diagnostics: {ds:?}");
+    let program = program.expect("program should check");
+    let mir = build(&program);
+    let printed = print(&mir, &program);
+    let closure_mir = function(&printed, "main.closure.0");
+    assert!(
+        !closure_mir.contains("borrow string"),
+        "plain copyable counted closure param should be owned:\n{closure_mir}"
+    );
+    assert!(
+        closure_mir.contains("release "),
+        "plain copyable counted closure param should be released:\n{closure_mir}"
     );
 }
 

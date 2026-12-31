@@ -4589,6 +4589,10 @@ impl Checker<'_> {
     /// parameter that they left open takes the argument's own type, except under a method call,
     /// which meets the open type. In a call that `expected` makes a member, the method call is a
     /// member too.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches late closure arguments, array literals, and member calls in one place"
+    )]
     fn late_argument(
         &mut self,
         call: &Inference<'_>,
@@ -4613,6 +4617,12 @@ impl Checker<'_> {
                 let _ = self.unify(filled, target);
             }
             return self.known_argument(call, i, e, param);
+        }
+        if matches!(e.kind, ast::ExprKind::Closure(_))
+            && matches!(payload(filled).kind(), TypeKind::Function(..))
+        {
+            let origin = call.declarer.origin(i);
+            return mark(self.operand(e, Expectation::Required(filled, origin)));
         }
         // A method call is no join: the parts that are still open stay open in its context. An
         // associated type of an open parameter is no context: the argument decides the parameter.
@@ -5279,6 +5289,7 @@ impl Checker<'_> {
             | tir::ExprKind::Unit
             | tir::ExprKind::Local(_)
             | tir::ExprKind::FuncRef { .. }
+            | tir::ExprKind::Closure { .. }
             | tir::ExprKind::Call { .. }
             | tir::ExprKind::CallValue { .. }
             | tir::ExprKind::InterfaceCall { .. }
@@ -5593,7 +5604,8 @@ impl Checker<'_> {
             | K::Continue { .. }
             | K::Todo { .. }
             | K::Byte(_)
-            | K::ByteStr(_) => false,
+            | K::ByteStr(_)
+            | K::Closure(_) => false,
         });
         self.table_state.mentions_ambiguous.insert(e.span, found);
         found
@@ -5842,7 +5854,8 @@ impl Checker<'_> {
                     else_block: None, ..
                 }
                 | K::Byte(_)
-                | K::ByteStr(_) => false,
+                | K::ByteStr(_)
+                | K::Closure(_) => false,
             }
         });
         self.table_state.pick_neutral.insert(e.span, neutral);
@@ -6008,7 +6021,8 @@ impl Checker<'_> {
             | K::Continue { .. }
             | K::Todo { .. }
             | K::Byte(_)
-            | K::ByteStr(_) => false,
+            | K::ByteStr(_)
+            | K::Closure(_) => false,
         });
         self.table_state.pure_pick_wait.insert(e.span, pure);
         pure
@@ -6359,6 +6373,7 @@ impl Checker<'_> {
             | K::Todo { .. }
             | K::Byte(_)
             | K::ByteStr(_) => Some(Expectation::Member),
+            K::Closure(_) => None,
         })
     }
 
@@ -6424,6 +6439,7 @@ impl Checker<'_> {
             | tir::ExprKind::Unit
             | tir::ExprKind::Local(_)
             | tir::ExprKind::FuncRef { .. }
+            | tir::ExprKind::Closure { .. }
             | tir::ExprKind::Call { .. }
             | tir::ExprKind::CallValue { .. }
             | tir::ExprKind::InterfaceCall { .. }
@@ -8127,6 +8143,7 @@ impl Checker<'_> {
             | K::Continue { .. }
             | K::Byte(_)
             | K::ByteStr(_) => Ranked::CONCRETE,
+            K::Closure(_) => Ranked::WAITS,
         }
     }
 

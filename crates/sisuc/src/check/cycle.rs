@@ -1205,7 +1205,7 @@ impl Checker<'_> {
         }
         let holder = graph.headline(&cycle, label);
         self.error(DiagnosticKind::InstantiationCycle {
-            name: self.node_owner_name(graph, holder),
+            name: self.node_owner_name(functions, graph, holder),
             at: edge.mark,
             instance: label_spelled,
             through,
@@ -1230,7 +1230,13 @@ impl Checker<'_> {
             }
             Instance::Type(ty, Some(_)) => Some(ty),
             Instance::Call(func, args, Some(_)) => {
-                let first = self.signatures[func.0].params.first().copied().flatten()?;
+                let first = self
+                    .signatures
+                    .get(func.0)?
+                    .params
+                    .first()
+                    .copied()
+                    .flatten()?;
                 self.subst(first, args.get())
             }
             _ => None,
@@ -1313,13 +1319,12 @@ impl Checker<'_> {
             // The program writes a call of a function of the prelude by its own name, as in
             // `xs.contains(x)`: the type arguments are the compiler's.
             if let Instance::Call(func, ..) = instance
-                && self.signatures[func.0].span.in_prelude()
+                && let Some(sig) = self.signatures.get(func.0)
+                && sig.span.in_prelude()
             {
                 let function = functions[func.0].as_ref();
                 let name = function.and_then(|f| f.method.clone());
-                return Spelled::Prelude(
-                    name.unwrap_or_else(|| self.signatures[func.0].name.clone()),
-                );
+                return Spelled::Prelude(name.unwrap_or_else(|| sig.name.clone()));
             }
             return Spelled::Instance(self.instance_name(functions, instance));
         };
@@ -1332,7 +1337,7 @@ impl Checker<'_> {
             Written::Conversion(any) => Spelled::Conversion(self.type_name(any)),
             Written::Generated(operand) => Spelled::Generated {
                 display: interface == self.lang.display,
-                enum_name: self.node_owner_name(graph, holder),
+                enum_name: self.node_owner_name(functions, graph, holder),
                 operand: self.type_name(operand),
             },
         }
@@ -1341,12 +1346,26 @@ impl Checker<'_> {
     /// The name of the declaration `holder` of the graph, which a diagnostic gives. A generated
     /// node stands for its enum or struct. A choice is never a holder here: `headline` and the
     /// spellings of a generated call name the declaration that holds it.
-    fn node_owner_name(&self, graph: &Graph, holder: usize) -> String {
+    fn node_owner_name(
+        &self,
+        functions: &[Option<tir::Function>],
+        graph: &Graph,
+        holder: usize,
+    ) -> String {
         match holder.checked_sub(graph.functions) {
             _ if holder >= graph.dbg_first => self.inline_decl(holder - graph.dbg_first).0,
             _ if holder >= graph.display_first => self.inline_decl(holder - graph.display_first).0,
             _ if holder >= graph.eq_first => self.inline_decl(holder - graph.eq_first).0,
-            None => return self.signatures[holder].name.clone(),
+            None => {
+                if let Some(sig) = self.signatures.get(holder) {
+                    return sig.name.clone();
+                }
+                return functions[holder]
+                    .as_ref()
+                    .expect("a lifted closure holder on a cycle should have a body")
+                    .name
+                    .clone();
+            }
             Some(c) => self.inline_decl(c).0,
         }
         .name
@@ -1357,7 +1376,10 @@ impl Checker<'_> {
     /// class and enum, of each hub, and the associated types' growths. Also the hubs: of each own
     /// type parameter of a requirement, by interface, requirement and parameter, and where those
     /// of the interfaces start.
-    fn graph_frame(&self) -> (Graph, FxHashMap<(usize, usize, usize), usize>, usize) {
+    fn graph_frame(
+        &self,
+        functions: &[Option<tir::Function>],
+    ) -> (Graph, FxHashMap<(usize, usize, usize), usize>, usize) {
         // Each own type parameter of a requirement is a hub, a node of a declaration of its own:
         // every call of the requirement passes its argument to the hub, and the hub passes it to
         // the same parameter of each method that meets the requirement. So is each interface, for
@@ -1365,7 +1387,8 @@ impl Checker<'_> {
         let assocs = self.assocs(self.holds_assoc);
         let mut hubs = FxHashMap::default();
         let inline = self.inline_count();
-        let mut declarations = self.signatures.len() + inline;
+        let declared = functions.len();
+        let mut declarations = declared + inline;
         for (i, info) in self.interfaces.iter().enumerate() {
             for (m, requirement) in info.requirements.iter().enumerate() {
                 for j in 0..requirement.own.len() {
@@ -1382,7 +1405,12 @@ impl Checker<'_> {
         let display_first = eq_first + inline;
         let dbg_first = display_first + inline;
         let inline_params = || (0..inline).map(|v| self.inline_decl(v).1.len());
-        let counts = self.signatures.iter().map(|s| s.type_params.len());
+        let counts = (0..declared).map(|i| {
+            self.signatures.get(i).map_or_else(
+                || functions[i].as_ref().map_or(0, |f| f.type_params.len()),
+                |s| s.type_params.len(),
+            )
+        });
         let counts = counts.chain(inline_params());
         let counts = counts.chain(std::iter::repeat_n(1, hubs.len() + self.interfaces.len()));
         let counts = counts.chain(inline_params());
@@ -1395,7 +1423,6 @@ impl Checker<'_> {
         for n in counts {
             first.push(first[first.len() - 1] + n);
         }
-        let declared = self.signatures.len();
         let graph = Graph {
             first,
             functions: declared,
@@ -1460,7 +1487,7 @@ impl Checker<'_> {
         reason = "one arm per expression kind that adds edges, so the graph reads in one place"
     )]
     fn instantiation_graph(&self, functions: &[Option<tir::Function>], unbuilt: &[bool]) -> Graph {
-        let (mut graph, hubs, interface_hubs) = self.graph_frame();
+        let (mut graph, hubs, interface_hubs) = self.graph_frame(functions);
         graph.records = self.written_records();
         let mut exprs = Vec::new();
         // By enum and parameter, whether `dbg` shows the argument; found at the first `dbg`.
@@ -1474,7 +1501,8 @@ impl Checker<'_> {
             for e in &exprs {
                 match e.kind {
                     tir::ExprKind::Call { func, types, .. }
-                    | tir::ExprKind::FuncRef { func, types } => {
+                    | tir::ExprKind::FuncRef { func, types }
+                    | tir::ExprKind::Closure { func, types, .. } => {
                         // An operator that the checker lowered to a call is labeled as written.
                         let spelling = match self.spellings.get(&e.span) {
                             Some(&Lowered::Operator(interface, op)) => {
@@ -2325,7 +2353,11 @@ impl Checker<'_> {
             write_method(&mut out, owner.subst(types.get()), None, method, head);
             &types.get()[function.owner_params..]
         } else {
-            out.push_str(&self.signatures[func.0].name);
+            let name = self
+                .signatures
+                .get(func.0)
+                .map_or(function.name.as_str(), |s| s.name.as_str());
+            out.push_str(name);
             types.get()
         };
         write_args(&mut out, own, |head| self.head(head));

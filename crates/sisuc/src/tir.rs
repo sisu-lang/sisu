@@ -716,6 +716,24 @@ pub(crate) struct Function {
     pub(crate) needs_move_check: bool,
     /// Per parameter in `params`, whether it is a `move` parameter (or `move self` at slot 0).
     pub(crate) move_params: Vec<bool>,
+    /// Captured outer values stored in a closure's environment; empty for non-closure functions.
+    pub(crate) env: Vec<EnvSlot>,
+    /// Whether this function is a lifted closure called through the indirect ABI (`env` first).
+    pub(crate) is_closure: bool,
+}
+
+/// A captured outer local recorded on a closure expression in the enclosing function.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Capture {
+    pub(crate) local: LocalId,
+    pub(crate) span: Span,
+}
+
+/// One environment slot of a lifted closure function.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EnvSlot {
+    pub(crate) ty: Type,
+    pub(crate) local: LocalId,
 }
 
 impl Function {
@@ -1113,6 +1131,12 @@ pub(crate) enum ExprKind {
     FuncRef {
         func: FuncId,
         types: TypeArgs,
+    },
+    /// A closure lifted to `func` with captured outer locals.
+    Closure {
+        func: FuncId,
+        types: TypeArgs,
+        captures: Vec<Capture>,
     },
     /// An indirect call of the function value `callee` with `args`. `modes` says, for each of
     /// `args`, how the call passes it.
@@ -1730,7 +1754,8 @@ impl ExprKind {
             | ExprKind::ReadLine
             | ExprKind::TypeName(_)
             | ExprKind::Local(_)
-            | ExprKind::FuncRef { .. } => false,
+            | ExprKind::FuncRef { .. }
+            | ExprKind::Closure { .. } => false,
             ExprKind::Break { .. } | ExprKind::Continue { .. } | ExprKind::Return(_) => true,
             ExprKind::CallValue { callee, args, .. } => {
                 callee.exits() || args.iter().any(Expr::exits)
@@ -1856,6 +1881,7 @@ impl ExprKind {
             | ExprKind::TypeName(_)
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. }
+            | ExprKind::Closure { .. }
             | ExprKind::Continue { .. } => false,
             ExprKind::Move { .. } => true,
             ExprKind::Break { value, .. } | ExprKind::Return(value) => {
@@ -2024,6 +2050,7 @@ impl Expr {
             | ExprKind::TypeName(_)
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. }
+            | ExprKind::Closure { .. }
             | ExprKind::Continue { .. }
             | ExprKind::Break { value: None, .. }
             | ExprKind::Return(None) => {}
@@ -2305,7 +2332,9 @@ impl Expr {
     pub(crate) fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type)) {
         f(&mut self.ty);
         match &mut self.kind {
-            ExprKind::Call { types, .. } | ExprKind::FuncRef { types, .. } => {
+            ExprKind::Call { types, .. }
+            | ExprKind::FuncRef { types, .. }
+            | ExprKind::Closure { types, .. } => {
                 each_args_type_mut(types, f);
             }
             ExprKind::InterfaceCall { iargs, types, .. } => {
@@ -2524,6 +2553,7 @@ impl Expr {
             | K::Unit
             | K::Local(_)
             | K::FuncRef { .. }
+            | K::Closure { .. }
             | K::ReadLine
             | K::TypeName(_)
             | K::Break { value: None, .. }
@@ -2965,6 +2995,19 @@ impl Printer<'_> {
                 let name = &self.program.functions[func.0].name;
                 let types = self.program.args_name(types.get());
                 write!(f, "(func-ref {name}{types})")
+            }
+            ExprKind::Closure {
+                func,
+                types,
+                captures,
+            } => {
+                let name = &self.program.functions[func.0].name;
+                let types = self.program.args_name(types.get());
+                write!(f, "(closure {name}{types}")?;
+                for cap in captures {
+                    write!(f, " #{}", cap.local.0)?;
+                }
+                f.write_str(")")
             }
             ExprKind::CallValue { callee, args, .. } => {
                 f.write_str("(call-value ")?;
@@ -3600,6 +3643,8 @@ mod tests {
                 locals: vec![],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: Block {
                     stmts: vec![],
                     value: Some(Box::new(expr(
@@ -3743,6 +3788,8 @@ mod tests {
                 locals,
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: Block {
                     stmts: vec![
                         Stmt::Let {
@@ -3885,6 +3932,8 @@ mod tests {
                 ],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: Block {
                     stmts: vec![],
                     value: Some(Box::new(matched)),
@@ -3985,6 +4034,8 @@ mod tests {
                 ],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: Block {
                     stmts: vec![],
                     value: Some(Box::new(matched)),
@@ -4040,6 +4091,8 @@ mod tests {
             locals: vec![param("self", owner)],
             needs_move_check: false,
             move_params: Vec::new(),
+            env: Vec::new(),
+            is_closure: false,
             body: Block {
                 stmts: vec![],
                 value: Some(Box::new(int(1))),
@@ -4077,6 +4130,8 @@ mod tests {
             locals: vec![param("c", owner)],
             needs_move_check: false,
             move_params: Vec::new(),
+            env: Vec::new(),
+            is_closure: false,
             body: Block {
                 stmts: vec![],
                 value: Some(Box::new(expr(
@@ -4174,6 +4229,8 @@ mod tests {
             locals: vec![],
             needs_move_check: false,
             move_params: Vec::new(),
+            env: Vec::new(),
+            is_closure: false,
             body: block(vec![Stmt::Expr(expr(ExprKind::Return(None), Type::NEVER))]),
         };
         let call = expr(
@@ -4221,6 +4278,8 @@ mod tests {
             locals: vec![param("a", Type::I64), param("ok", Type::BOOL)],
             needs_move_check: false,
             move_params: Vec::new(),
+            env: Vec::new(),
+            is_closure: false,
             body: Block {
                 stmts: vec![Stmt::Expr(call)],
                 value: Some(Box::new(value)),
@@ -4289,6 +4348,8 @@ mod tests {
                 locals: vec![],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(
                     [1.0, 1e16, f64::NAN]
                         .into_iter()
@@ -4344,6 +4405,8 @@ mod tests {
                 locals: vec![param("c", Type::CHAR)],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![print(char_lit), print(to_i64), print(to_char)]),
             }],
             ..Program::default()
@@ -4385,6 +4448,8 @@ mod tests {
                 locals: vec![],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![Stmt::Expr(eprint)]),
             }],
             ..Program::default()
@@ -4417,6 +4482,8 @@ mod tests {
                 locals: vec![],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![Stmt::Expr(read_line)]),
             }],
             ..Program::default()
@@ -4450,6 +4517,8 @@ mod tests {
                 locals: vec![param("s", Type::STRING)],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![Stmt::Expr(words)]),
             }],
             ..Program::default()
@@ -4491,6 +4560,8 @@ mod tests {
                 locals: vec![param("s", Type::STRING)],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![Stmt::Expr(print)]),
             }],
             ..Program::default()
@@ -4538,6 +4609,8 @@ mod tests {
                 locals: vec![param("s", Type::STRING), param("n", Type::I64)],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![Stmt::Expr(print)]),
             }],
             ..Program::default()
@@ -4609,6 +4682,8 @@ mod tests {
                 locals: vec![param("n", Type::I64), param("x", Type::F64)],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![Stmt::Expr(print)]),
             }],
             ..Program::default()
@@ -4650,6 +4725,8 @@ mod tests {
                 ],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![
                     Stmt::Let {
                         local: LocalId(1),
@@ -4708,6 +4785,8 @@ mod tests {
                 }],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![
                     Stmt::Let {
                         local: LocalId(0),
@@ -4759,6 +4838,8 @@ mod tests {
                 }],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![
                     Stmt::Let {
                         local: LocalId(0),
@@ -4801,6 +4882,8 @@ mod tests {
                 locals: vec![],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![Stmt::Expr(panic)]),
             }],
             ..Program::default()
@@ -5135,7 +5218,7 @@ mod tests {
         reason = "exhaustive table covering every ExprKind variant"
     )]
     fn all_expr_kind_samples() -> Vec<(&'static str, ExprKind, usize)> {
-        const VARIANT_COUNT: usize = 55;
+        const VARIANT_COUNT: usize = 56;
         fn classify(kind: &ExprKind) -> usize {
             match kind {
                 ExprKind::Int(_) => 0,
@@ -5193,6 +5276,7 @@ mod tests {
                 ExprKind::Pop { .. } => 52,
                 ExprKind::MutCall { .. } => 53,
                 ExprKind::ByteStr(_) => 54,
+                ExprKind::Closure { .. } => 55,
             }
         }
 
@@ -5357,6 +5441,15 @@ mod tests {
                     modes: vec![DynArgMode::Owned; 2],
                 },
                 2,
+            ),
+            (
+                "Closure",
+                ExprKind::Closure {
+                    func: FuncId(0),
+                    types: TypeArgs::NONE,
+                    captures: Vec::new(),
+                },
+                0,
             ),
             (
                 "Convert",
@@ -5857,6 +5950,8 @@ mod tests {
             cover_body: None,
             params: Vec::new(),
             move_params: Vec::new(),
+            env: Vec::new(),
+            is_closure: false,
             needs_move_check: false,
             ret: Type::UNIT,
             locals: Vec::new(),
@@ -5919,6 +6014,8 @@ mod tests {
             cover_body: None,
             params: Vec::new(),
             move_params: Vec::new(),
+            env: Vec::new(),
+            is_closure: false,
             needs_move_check: false,
             ret: Type::UNIT,
             locals: vec![Local {

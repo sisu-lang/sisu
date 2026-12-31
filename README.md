@@ -64,7 +64,7 @@ fn main() -> unit | string {
 }
 ```
 
-*Preview: closures, iterators, and `T | E` with `?` are on the
+*Preview: lazy iterator methods and `T | E` with `?` are on the
 [roadmap](docs/roadmap.md). Every example in [A Quick Tour](#a-quick-tour)
 compiles and runs today.*
 
@@ -415,8 +415,8 @@ builds target x86-64 Linux, ARM64 Linux, and ARM64 macOS.
   (0.075 s) and `quicksort` (0.548 s), and trailed Rust on `fib` (0.313 s vs
   0.173 s). Small programs built in 25 to 51 ms.
 
-**Coming next:** closures, modules and a standard library, `Result` with `?`,
-and `sisu fmt`. See the [Roadmap](docs/roadmap.md).
+**Coming next:** lazy iterator methods, modules and a standard library,
+`Result` with `?`, and `sisu fmt`. See the [Roadmap](docs/roadmap.md).
 
 ## Start here
 

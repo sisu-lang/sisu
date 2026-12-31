@@ -143,6 +143,7 @@ impl Checker<'_> {
             | ExprKind::Unit
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. }
+            | ExprKind::Closure { .. }
             | ExprKind::Call { .. }
             | ExprKind::CallValue { .. }
             | ExprKind::InterfaceCall { .. }
@@ -1097,8 +1098,15 @@ impl Checker<'_> {
         self.drain_waiting(ready);
     }
 
-    /// Reports E0050 at the origin of an `Any` variable that no type reached.
+    /// Reports E0050 at the origin of an `Any` variable that no type reached, or E0199 for an
+    /// unconstrained closure parameter.
     pub(in crate::check) fn report_unsettled(&mut self, unsettled: Unsettled) -> Reported {
+        if let Some(&name) = self.table_state.closure_params.get(&unsettled.origin) {
+            return self.error(DiagnosticKind::ClosureParamType {
+                name: name.to_string(),
+                at: unsettled.origin,
+            });
+        }
         match unsettled.literal {
             Some(literal) => self.report_uninferred(literal, unsettled.origin),
             None => self.error(DiagnosticKind::CannotInferAtUse {

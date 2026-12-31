@@ -1,0 +1,7 @@
+// GIVEN a closure comparing two unannotated parameters with `<`
+// WHEN checked
+// THEN it reports E0203 with no fix
+fn main() {
+    let f = (a, b) => a < b
+    let _ = f
+}

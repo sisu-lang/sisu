@@ -1,10 +1,10 @@
 # Closures and iterators
 
-Function types and named functions as values work today. Closures and iterators are planned, so their examples do not build yet.
+Function types, function values, and closures work today. Lazy iterator methods are planned, so their examples do not build yet.
 
 A *closure* is a function without a name. A program writes it where it needs it, and the closure can use the names around it.
 
-```sisu pending
+```sisu
 fn apply_twice(f: (i64) -> i64, x: i64) -> i64 {
     f(f(x))
 }
@@ -21,7 +21,7 @@ A function becomes a value that a program can pass, store and return. An *iterat
 
 A *function type* is written `(T1, T2) -> R`. It lists the types of the parameters and the type of the result. `() -> R` takes nothing. A function with no written return type has the result type `unit`.
 
-```sisu pending
+```sisu
 fn add(a: i64, b: i64) -> i64 {
     a + b
 }
@@ -89,7 +89,7 @@ fn main() {
 
 `f(x)` calls the function value that `f` holds. `f` can be a local, a parameter or a captured name. `b.on_click()` calls a field of a function type.
 
-```sisu pending
+```sisu
 fn twice(f: () -> unit) {
     f()
     f()
@@ -101,10 +101,16 @@ struct Button {
 
 fn main() {
     let say = () => print("hi")
-    twice(say)                         // hi, then hi
+    twice(say)
     let b = Button(on_click: say)
-    b.on_click()                       // hi
+    b.on_click()
 }
+```
+
+```output
+hi
+hi
+hi
 ```
 
 ## Closures
@@ -120,7 +126,7 @@ A closure is `parameters => body`. A closure is a value of a function type, so i
 | `_ => 0` | A parameter that the closure does not use |
 | `x => { ... }` | A block as the body. Its last expression is the value |
 
-```sisu pending
+```sisu
 fn apply(f: (i64) -> i64, x: i64) -> i64 {
     f(x)
 }
@@ -161,7 +167,7 @@ fn main() {
 
 A closure uses the names around it: each local, parameter and `self` that its body names. It captures them by value. The closure gets a copy when the program creates the closure.
 
-```sisu pending
+```sisu
 fn main() {
     let mut n = 1
     let show = () => n
@@ -177,11 +183,11 @@ fn main() {
 - A captured array, string or struct is copied as any binding of it is ([Values and memory](values.md#copied-and-shared)).
 - An assignment to a captured name is an error, also when the name is a `let mut`. The closure cannot change it.
 
-```sisu pending
+```sisu
 fn main() {
-    let mut total = 0
+    let mut total = 0  // warning[W0002]
     // The closure cannot change `total`.
-    let add = (x: i64) => total += x
+    let add = (x: i64) => total += x  // error[E0202]
     add(2)
 }
 ```

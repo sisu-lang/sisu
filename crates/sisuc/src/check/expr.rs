@@ -502,16 +502,22 @@ impl Checker<'_> {
                 checked
             }
             ExprKind::Todo { keyword, args } => self.todo(e.span, *keyword, args),
-            ExprKind::SelfValue => match self.body.types.self_type {
-                SelfType::Known(ty) => node(tir::ExprKind::Local(tir::LocalId(0)), ty),
-                SelfType::Failed => {
-                    Err(Poisoned::untyped(self.proof(e.span))) // proof: declaration
+            ExprKind::SelfValue => {
+                if let Some((local, ty)) = self.resolve_capture_self(e.span) {
+                    node(tir::ExprKind::Local(local), ty)
+                } else {
+                    match self.body.types.self_type {
+                        SelfType::Known(ty) => node(tir::ExprKind::Local(tir::LocalId(0)), ty),
+                        SelfType::Failed => {
+                            Err(Poisoned::untyped(self.proof(e.span))) // proof: declaration
+                        }
+                        SelfType::Absent => {
+                            let d = DiagnosticKind::SelfOutsideMethod { at: e.span };
+                            Err(Poisoned::untyped(self.diagnostics.error(d)))
+                        }
+                    }
                 }
-                SelfType::Absent => {
-                    let d = DiagnosticKind::SelfOutsideMethod { at: e.span };
-                    Err(Poisoned::untyped(self.diagnostics.error(d)))
-                }
-            },
+            }
             ExprKind::Field { base, name, safe } => {
                 if !safe
                     && let Some(checked) =
@@ -614,6 +620,30 @@ impl Checker<'_> {
                 )
             }
             ExprKind::Move { operand, .. } => {
+                if self.in_closure() {
+                    let root = super::place::place_root(operand);
+                    let cap_name = match root.kind {
+                        ExprKind::Name(name)
+                            if self.lookup(name).is_none()
+                                && (self.current_capture_binding(name).is_some()
+                                    || self.peek_enclosing_binding(name).is_some()) =>
+                        {
+                            Some(name.to_string())
+                        }
+                        ExprKind::SelfValue if self.body.types.self_type.known().is_some() => {
+                            Some("self".to_string())
+                        }
+                        _ => None,
+                    };
+                    if let Some(name) = cap_name {
+                        let reported = self.error(DiagnosticKind::CannotMove {
+                            name,
+                            at: e.span,
+                            cause: crate::diagnostic::CannotMoveCause::Capture,
+                        });
+                        return Err(Poisoned::untyped(reported));
+                    }
+                }
                 let operand = self.expr(operand, expected)?;
                 let ty = operand.ty;
                 Ok(tir::Expr::new(
@@ -694,6 +724,7 @@ impl Checker<'_> {
                     tir::Expr::new(tir::ExprKind::Block(block), ty, e.span)
                 })
             }
+            ExprKind::Closure(closure) => self.closure(closure, e.span, expected),
         }
     }
 
@@ -808,6 +839,19 @@ impl Checker<'_> {
     /// A read of `name`: a local, a constant, or an unknown name, which is reported.
     fn name(&mut self, span: Span, name: Symbol, written: &[ast::TypeExpr], use_: Use) -> Checked {
         let quiet = self.body.hints.flags.quiet == Some(span);
+        if self.in_closure()
+            && self.lookup(name).is_none()
+            && let Some((local, ty, _, _)) = self.resolve_capture(name, span, !quiet)
+        {
+            if let Some(ty) = ty {
+                return Ok(tir::Expr::new(
+                    tir::ExprKind::Local(local),
+                    self.resolve_local(ty),
+                    span,
+                ));
+            }
+            return Err(Poisoned::untyped(self.untyped_binding(span)));
+        }
         match self.resolve_name(name, names::Site::value(quiet), use_.converted()) {
             Resolved::Local { local, ty, .. } => {
                 if let Some(ty) = ty {
@@ -1798,6 +1842,7 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         | tir::ExprKind::Unit
         | tir::ExprKind::Local(_)
         | tir::ExprKind::FuncRef { .. }
+        | tir::ExprKind::Closure { .. }
         | tir::ExprKind::Call { .. }
         | tir::ExprKind::CallValue { .. }
         | tir::ExprKind::InterfaceCall { .. }
@@ -1973,6 +2018,7 @@ impl Checker<'_> {
                 | tir::ExprKind::Unit
                 | tir::ExprKind::Local(_)
                 | tir::ExprKind::FuncRef { .. }
+                | tir::ExprKind::Closure { .. }
                 | tir::ExprKind::Call { .. }
                 | tir::ExprKind::CallValue { .. }
                 | tir::ExprKind::InterfaceCall { .. }

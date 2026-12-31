@@ -1,0 +1,121 @@
+// GIVEN a large struct with 33 integers and a heap string, captured by a closure.
+// The program calls both `() -> Big` and `(Big) -> Big` through `@noinline` helpers.
+// WHEN main runs with `-O2`, ASan, and Valgrind and prints the field sums.
+// THEN `-O2` keeps both indirect calls and prints the sums with zero memory errors.
+// o2-calls: main call_get 1
+// o2-calls: main call_big 1
+// o2-indirect-calls: call_get 1
+// o2-indirect-calls: call_big 1
+
+struct Big {
+    a0: i64
+    a1: i64
+    a2: i64
+    a3: i64
+    a4: i64
+    a5: i64
+    a6: i64
+    a7: i64
+    a8: i64
+    a9: i64
+    a10: i64
+    a11: i64
+    a12: i64
+    a13: i64
+    a14: i64
+    a15: i64
+    a16: i64
+    a17: i64
+    a18: i64
+    a19: i64
+    a20: i64
+    a21: i64
+    a22: i64
+    a23: i64
+    a24: i64
+    a25: i64
+    a26: i64
+    a27: i64
+    a28: i64
+    a29: i64
+    a30: i64
+    a31: i64
+    a32: i64
+    tag: string
+}
+
+fn make_big(base: i64, tag: string) -> Big {
+    Big(
+        a0: base + 0, a1: base + 1, a2: base + 2, a3: base + 3,
+        a4: base + 4, a5: base + 5, a6: base + 6, a7: base + 7,
+        a8: base + 8, a9: base + 9, a10: base + 10, a11: base + 11,
+        a12: base + 12, a13: base + 13, a14: base + 14, a15: base + 15,
+        a16: base + 16, a17: base + 17, a18: base + 18, a19: base + 19,
+        a20: base + 20, a21: base + 21, a22: base + 22, a23: base + 23,
+        a24: base + 24, a25: base + 25, a26: base + 26, a27: base + 27,
+        a28: base + 28, a29: base + 29, a30: base + 30, a31: base + 31,
+        a32: base + 32, tag: tag
+    )
+}
+
+fn sum_big(b: Big) -> i64 {
+    b.a0 + b.a1 + b.a2 + b.a3 + b.a4 + b.a5 + b.a6 + b.a7 + b.a8 + b.a9 + b.a10 + b.a11 + b.a12 + b.a13 + b.a14 + b.a15 + b.a16 + b.a17 + b.a18 + b.a19 + b.a20 + b.a21 + b.a22 + b.a23 + b.a24 + b.a25 + b.a26 + b.a27 + b.a28 + b.a29 + b.a30 + b.a31 + b.a32 + b.tag.len()
+}
+
+@noinline
+fn make_capturer(b: Big) -> () -> Big {
+    () => b
+}
+
+@noinline
+fn make_alt_capturer(b: Big) -> () -> Big {
+    () => Big(
+        a0: b.a0 + 1, a1: b.a1, a2: b.a2, a3: b.a3,
+        a4: b.a4, a5: b.a5, a6: b.a6, a7: b.a7,
+        a8: b.a8, a9: b.a9, a10: b.a10, a11: b.a11,
+        a12: b.a12, a13: b.a13, a14: b.a14, a15: b.a15,
+        a16: b.a16, a17: b.a17, a18: b.a18, a19: b.a19,
+        a20: b.a20, a21: b.a21, a22: b.a22, a23: b.a23,
+        a24: b.a24, a25: b.a25, a26: b.a26, a27: b.a27,
+        a28: b.a28, a29: b.a29, a30: b.a30, a31: b.a31,
+        a32: b.a32, tag: b.tag
+    )
+}
+
+@noinline
+fn call_get(cb: () -> Big) -> Big {
+    cb()
+}
+
+@noinline
+fn call_big(cb: (Big) -> Big, b: Big) -> Big {
+    cb(b)
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let real = seed.len() > 0
+    let tag = seed + "!"
+    let b = make_big(1, tag)
+    let alt = make_big(0, seed)
+    let get_cb: () -> Big = if real { make_capturer(b) } else { make_alt_capturer(alt) }
+    let captured = call_get(get_cb)
+    print(sum_big(captured)) // 564
+
+    let bump_cb: (Big) -> Big = if real {
+        x => Big(
+            a0: x.a0 + captured.a0, a1: x.a1, a2: x.a2, a3: x.a3,
+            a4: x.a4, a5: x.a5, a6: x.a6, a7: x.a7,
+            a8: x.a8, a9: x.a9, a10: x.a10, a11: x.a11,
+            a12: x.a12, a13: x.a13, a14: x.a14, a15: x.a15,
+            a16: x.a16, a17: x.a17, a18: x.a18, a19: x.a19,
+            a20: x.a20, a21: x.a21, a22: x.a22, a23: x.a23,
+            a24: x.a24, a25: x.a25, a26: x.a26, a27: x.a27,
+            a28: x.a28, a29: x.a29, a30: x.a30, a31: x.a31,
+            a32: x.a32 + captured.a32, tag: x.tag + captured.tag
+        )
+    } else {
+        x => x
+    }
+    print(sum_big(call_big(bump_cb, b))) // 601
+}

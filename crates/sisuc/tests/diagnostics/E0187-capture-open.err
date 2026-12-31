@@ -1,0 +1,10 @@
+error[E0187]: `[File]` is move-only, and this needs a copy
+  --> E0187-capture-open.sisu:10:19
+   |
+10 |     let h = () => v.len()
+   |                   ^ a closure cannot capture a move-only value
+   |
+   = help: pass it as a mut parameter
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0187

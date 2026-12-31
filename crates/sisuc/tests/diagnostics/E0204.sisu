@@ -1,0 +1,7 @@
+// GIVEN a closure with one parameter where two are expected
+// WHEN checked
+// THEN it reports E0204 at the parameter list
+fn main() {
+    let f: (i64, i64) -> i64 = x => x
+    let _ = f
+}

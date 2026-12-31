@@ -791,10 +791,20 @@ impl<'ctx> Codegen<'ctx, '_> {
         } else {
             mir::flagged(f)
         };
+        let env_mask = f.env_mask();
         self.slots = f
             .locals
             .iter()
-            .map(|local| {
+            .enumerate()
+            .map(|(i, local)| {
+                if env_mask
+                    .as_deref()
+                    .and_then(|mask| mask.get(i))
+                    .copied()
+                    .unwrap_or(false)
+                {
+                    return None;
+                }
                 let ty = if local.token {
                     self.context.ptr_type(AddressSpace::default()).into()
                 } else {
@@ -810,6 +820,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         for (local, param) in (0..f.params).map(LocalId).zip(entry.values) {
             self.store(self.slot(local).0, param);
         }
+        self.bind_env_slots(&f.env, entry.raw_receiver);
         self.outs = entry.out_ptrs;
         self.caller.set(entry.prelude_site);
         let ends = empty_goto_ends(f);
@@ -1110,6 +1121,10 @@ impl<'ctx> Codegen<'ctx, '_> {
             Rvalue::CopyStr(text) => self.string_const(text),
             Rvalue::ByteStr(bytes) => self.bytes_lit(bytes),
             Rvalue::FuncRef { func, .. } => self.func_ref(*func),
+            Rvalue::Closure { func, captures } => {
+                let eval_caps: Vec<_> = captures.iter().map(|op| self.operand(op)).collect();
+                self.emit_closure(*func, &eval_caps)
+            }
             Rvalue::CallValue {
                 callee,
                 args,

@@ -3415,6 +3415,10 @@ impl Walk {
                 }
                 self.ast_block(block);
             }
+            ast::ExprKind::Closure(closure) => {
+                self.mark("ast::ExprKind::Closure");
+                self.ast_expr(&closure.body);
+            }
         }
     }
 
@@ -4378,6 +4382,13 @@ impl Walk {
             tir::ExprKind::DynCall { args, .. } => self.tir_exprs(args),
             tir::ExprKind::FuncRef { func: _, types: _ } => {
                 self.mark("tir::ExprKind::FuncRef");
+            }
+            tir::ExprKind::Closure {
+                func: _,
+                types: _,
+                captures: _,
+            } => {
+                self.mark("tir::ExprKind::Closure");
             }
             tir::ExprKind::CallValue {
                 callee,
@@ -11274,6 +11285,13 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Break { value: None, .. }
             | tir::ExprKind::Continue { .. }
             | tir::ExprKind::FuncRef { .. } => {}
+            tir::ExprKind::Closure { captures, .. } => {
+                for cap in captures {
+                    if self.sought == Some(cap.local) && self.found.is_none() {
+                        self.found = Some((self.conditional > 0, self.effect));
+                    }
+                }
+            }
             tir::ExprKind::Local(local) => {
                 if self.sought == Some(*local) && self.found.is_none() {
                     self.found = Some((self.conditional > 0, self.effect));
@@ -11458,6 +11476,7 @@ impl<'f> Lets<'f> {
             tir::ExprKind::InterfaceCall { .. }
             | tir::ExprKind::DynCall { .. }
             | tir::ExprKind::FuncRef { .. }
+            | tir::ExprKind::Closure { .. }
             | tir::ExprKind::CallValue { .. }
             | tir::ExprKind::Print { .. }
             | tir::ExprKind::Dbg { .. }

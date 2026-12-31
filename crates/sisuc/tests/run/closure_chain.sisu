@@ -1,0 +1,12 @@
+// GIVEN a loop building a nested chain of closures past the drop depth limit.
+// WHEN the chain drops at the end of main.
+// THEN it prints done and exits with zero leaks.
+
+fn main() {
+    let mut f: () -> i64 = () => 0
+    for _ in 0..1000 {
+        let prev = f
+        f = () => prev() + 1
+    }
+    print("done")
+}

@@ -293,6 +293,7 @@ mod tests {
             quiet: false,
             fixed: false,
             raw_receiver: false,
+            env: Vec::new(),
             inlining: tir::Inlining::Default,
             locals,
             blocks: vec![Block {

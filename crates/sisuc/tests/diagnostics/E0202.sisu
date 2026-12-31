@@ -1,0 +1,9 @@
+// GIVEN a mutable outer local `total` captured by a closure
+// WHEN the closure assigns to `total`
+// THEN it reports E0202 at `total`
+fn main() {
+    let mut total = 0
+    let bump = () => total = 1
+    let _ = bump
+    print(total)
+}

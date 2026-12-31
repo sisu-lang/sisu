@@ -138,6 +138,18 @@ impl Codegen<'_, '_> {
         self.recursing(value).then(|| 1 + self.part_frames(value))
     }
 
+    /// The drop weight of a closure environment drop helper holding `slots`, or `None` when no
+    /// slot is a recursing part.
+    pub(super) fn env_drop_weight(&self, slots: &[Type]) -> Option<u32> {
+        slots.iter().any(|&ty| self.recursing(ty)).then(|| {
+            1 + slots
+                .iter()
+                .map(|&ty| self.part_frames(ty))
+                .max()
+                .unwrap_or(0)
+        })
+    }
+
     /// The number of frames that the release of a value of type `ty` opens before the next
     /// counting drop function starts, or the whole drop when that function does not count.
     /// A `?` adds none: the caller tests the flag in its own frame. A frame we are not sure of
@@ -245,6 +257,16 @@ impl<'ctx> Codegen<'ctx, '_> {
         value: Type,
     ) -> Option<BasicBlock<'ctx>> {
         self.box_drop_weight(value)
+            .map(|weight| self.begin_counting_drop(drop, weight))
+    }
+
+    /// `begin_drop` for `drop`, a closure environment drop helper holding `slots`.
+    pub(super) fn begin_env_drop(
+        &self,
+        drop: FunctionValue<'ctx>,
+        slots: &[Type],
+    ) -> Option<BasicBlock<'ctx>> {
+        self.env_drop_weight(slots)
             .map(|weight| self.begin_counting_drop(drop, weight))
     }
 

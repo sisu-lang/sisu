@@ -3807,6 +3807,7 @@ impl Checker<'_> {
             | tir::ExprKind::Unit
             | tir::ExprKind::Local(_)
             | tir::ExprKind::FuncRef { .. }
+            | tir::ExprKind::Closure { .. }
             | tir::ExprKind::Call { .. }
             | tir::ExprKind::CallValue { .. }
             | tir::ExprKind::InterfaceCall { .. }

@@ -2515,6 +2515,99 @@ fn verify_should_handle_deep_optional_write_chain_without_stack_overflow() {
     assert_eq!(summary["passed"], true, "{summary}");
 }
 
+/// GIVEN a user function containing a closure with an `if` branch and a nested closure with an `if`
+///   branch, plus a closure inside `@test`
+/// WHEN `sisu verify --all-coverage` runs with only one branch tested
+/// THEN coverage fails and reports the missed closure branches while ignoring the `@test` closure
+/// AND when tests cover every branch in both closures, `sisu verify` passes at 100%
+#[test]
+fn verify_should_track_branch_and_nested_coverage_in_closures() {
+    let body = "\
+fn classify(x: i64) -> i64 {
+    let outer = (n: i64) => {
+        let inner = (m: i64) => {
+            if m > 10 {
+                m
+            } else {
+                0
+            }
+        }
+        if n > 0 {
+            inner(n)
+        } else {
+            -1
+        }
+    }
+    outer(x)
+}
+
+@test
+fn partial_only() {
+    let in_test = (v: i64) => if v > 0 { v } else { 0 }
+    assert(in_test(1) == 1)
+    assert(classify(20) == 20)
+}
+";
+    let full = format!(
+        "{body}\n@test\nfn cover_else_branches() {{\n    assert(classify(5) == 0)\n    assert(classify(-3) == -1)\n}}\n"
+    );
+    let dir = TempDir::new(
+        "closure_verify_coverage",
+        &[("partial.sisu", body), ("full.sisu", &full)],
+    );
+
+    let p_out = run_sisu(
+        dir.path(),
+        &[
+            "verify",
+            "--no-asan",
+            "--all-coverage",
+            "--format",
+            "json",
+            "partial.sisu",
+        ],
+    );
+    assert_eq!(p_out.status.code(), Some(1), "{p_out:?}");
+    let p_lines = parse_json_lines(&p_out.stdout);
+    let p_misses = misses(&p_lines);
+    assert!(
+        p_misses
+            .iter()
+            .any(|(kind, line, _)| kind == "if_else" && *line == 6),
+        "expected missed nested closure else branch at line 6: {p_misses:?}"
+    );
+    assert!(
+        p_misses
+            .iter()
+            .any(|(kind, line, _)| kind == "if_else" && *line == 12),
+        "expected missed outer closure else branch at line 12: {p_misses:?}"
+    );
+    assert!(
+        !p_misses.iter().any(|(_, line, _)| *line >= 20),
+        "closure inside @test must stay excluded from coverage: {p_misses:?}"
+    );
+    let p_summary = p_lines.last().expect("terminal verify_summary");
+    assert_eq!(p_summary["gates"]["coverage"], "fail", "{p_summary}");
+
+    let f_out = run_sisu(
+        dir.path(),
+        &[
+            "verify",
+            "--no-asan",
+            "--all-coverage",
+            "--format",
+            "json",
+            "full.sisu",
+        ],
+    );
+    assert_eq!(f_out.status.code(), Some(0), "{f_out:?}");
+    let f_lines = parse_json_lines(&f_out.stdout);
+    let f_summary = f_lines.last().expect("terminal verify_summary");
+    assert_eq!(f_summary["gates"]["coverage"], "pass", "{f_summary}");
+    assert_eq!(f_summary["counts"]["coverage_pct"], 100.0, "{f_summary}");
+    assert_eq!(f_summary["passed"], true, "{f_summary}");
+}
+
 /// GIVEN a valid test program verified when temp dir creation or linking fails
 /// WHEN `sisu verify` runs with an invalid `TMPDIR` or a failing `cc` on `PATH`
 /// THEN verification exits non-zero and marks the `tests` gate as failed

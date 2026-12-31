@@ -790,7 +790,7 @@ impl Checker<'_> {
     /// prints is offered `"{arg}"` instead, unless a comment sits in `deleted`, the text the
     /// rewrite replaces, or the argument spans a line break, which a string literal cannot hold.
     fn string_call_mismatch(
-        &self,
+        &mut self,
         call: Span,
         arg: &ast::Expr,
         got: Type,
@@ -897,6 +897,7 @@ pub(super) fn single_term(e: &ast::Expr) -> bool {
             else_block,
             ..
         } => e.span.end() != else_block.as_ref().unwrap_or(then_block).span.end(),
+        ExprKind::Closure(closure) => e.span != closure.params_span.to(closure.body.span),
     }
 }
 

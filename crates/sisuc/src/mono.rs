@@ -1691,6 +1691,12 @@ impl Mono {
                 return;
             }
         }
+        for slot in &mut f.env {
+            slot.ty = self.ty(slot.ty, args);
+            if self.over_limit() {
+                return;
+            }
+        }
         f.ret = self.ty(f.ret, args);
         // The output's ids replace the checker's in the types a method names as its own.
         f.owner = f.owner.map(|ty| self.ty(ty, args));
@@ -1972,7 +1978,7 @@ impl Mono {
                 }
                 self.exprs(operands, args);
             }
-            K::FuncRef { func, types } => {
+            K::FuncRef { func, types } | K::Closure { func, types, .. } => {
                 let call_args = self.subst_args(*types, args);
                 if self.failed() {
                     return;

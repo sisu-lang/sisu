@@ -1,0 +1,28 @@
+// GIVEN a capturing closure reassigned inside its own argument expression,
+// and a struct field holding a capturing closure reassigned through its mut parameter.
+// WHEN main calls both closures and then calls the replacement closures.
+// THEN each original closure stays alive until it returns and prints the expected value.
+
+struct H {
+    cb: (mut H) -> i64
+}
+
+fn main() {
+    let base_s = (read_line() ?? "ab") + "cd"
+    let mut f: (i64) -> i64 = x => x + base_s.len()
+    let r1 = f({
+        f = _ => 0
+        38
+    })
+    print(r1) // 42
+    print(f(99)) // 0
+
+    let tag = (read_line() ?? "hello") + "!!"
+    let mut h = H(cb: (mut self_h) => {
+        self_h.cb = (mut _) => 0
+        tag.len()
+    })
+    let r2 = h.cb(mut h)
+    print(r2) // 7
+    print(h.cb(mut h)) // 0
+}

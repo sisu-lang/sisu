@@ -1,0 +1,10 @@
+error[E0205]: parameter 1 of this closure is plain, but `(mut i64) -> unit` expects a `mut` parameter
+ --> E0205.sisu:5:32
+  |
+5 |     let f: (mut i64) -> unit = x => {}
+  |                                ^ mode does not match expected function type
+  |
+  = help: add `mut` before this parameter
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0205

@@ -668,6 +668,19 @@ impl<'a> Finder<'a> {
             | ExprKind::SelfValue
             | ExprKind::NoneLit
             | ExprKind::Continue { .. } => Effects::default(),
+            ExprKind::Closure(closure) => {
+                // Closure bodies cannot jump to an enclosing loop and shadow outer names with
+                // params.
+                let saved_loops = std::mem::take(&mut self.loop_stack);
+                let mark = self.undo.len();
+                for param in &closure.params {
+                    self.shadow_name(param.name.name);
+                }
+                let mut eff = self.visit_expr(&closure.body);
+                self.restore_scope(mark, &mut eff);
+                self.loop_stack = saved_loops;
+                eff
+            }
             ExprKind::Name(name) => {
                 let mut eff = Effects::default();
                 if let Some(&id) = self.untyped_lets.get(name) {

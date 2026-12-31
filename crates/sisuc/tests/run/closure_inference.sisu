@@ -1,0 +1,29 @@
+// GIVEN unannotated closure parameters inferred from later uses and joined return and tail branches.
+// Also a return-only block body and a closure array guided by an expected optional return type.
+// WHEN main calls each closure and prints the results.
+// THEN every closure infers and runs with the expected value.
+
+fn main() {
+    let inc = x => x + 1
+    print(inc(2)) // 3
+
+    let maybe = (c: bool) => {
+        if c {
+            return None
+        }
+        1
+    }
+    print(maybe(true).to_string()) // None
+    print(maybe(false).to_string()) // 1
+
+    let early = (x: i64) => {
+        return x + 1
+    }
+    print(early(2)) // 3
+
+    let fs: [() -> i64?] = [() => None, () => 1]
+    let f0 = fs[0]
+    let f1 = fs[1]
+    print(f0().to_string()) // None
+    print(f1().to_string()) // 1
+}

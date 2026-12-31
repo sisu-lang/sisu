@@ -131,6 +131,70 @@ impl Checker<'_> {
         checked
     }
 
+    /// Computes a pick guide from already-checked array elements at `early_indices`.
+    fn array_early_pick(
+        &mut self,
+        elements: &[ast::Expr],
+        slots: &mut [Option<Checked>],
+        early_indices: &[usize],
+    ) -> Option<(Type, Option<Type>)> {
+        if early_indices.is_empty() {
+            return None;
+        }
+        let mut early_vals: Vec<Checked> = early_indices
+            .iter()
+            .map(|&i| slots[i].take().expect("an early element should be checked"))
+            .collect();
+        let early_spans: Vec<Span> = early_indices.iter().map(|&i| elements[i].span).collect();
+        let mut members: Vec<JoinMember<'_>> = early_vals
+            .iter_mut()
+            .zip(&early_spans)
+            .map(|(value, &label)| JoinMember {
+                value,
+                at: Place::Whole,
+                label,
+            })
+            .collect();
+        let picked = self.pick_type_from_members(&mut members);
+        for (&i, val) in early_indices.iter().zip(early_vals) {
+            slots[i] = Some(val);
+        }
+        picked
+    }
+
+    /// Checks array elements with non-closure elements first so closure elements get one
+    /// candidate function type without re-checking.
+    fn check_array_elements_guided(
+        &mut self,
+        elements: &[ast::Expr],
+        member: Expectation,
+        outer_target: Option<(Type, Span)>,
+    ) -> Vec<Checked> {
+        let mut slots: Vec<Option<Checked>> = (0..elements.len()).map(|_| None).collect();
+        let mut closure_indices = Vec::new();
+        for (i, e) in elements.iter().enumerate() {
+            if self.expr_is_closure_member(e) {
+                closure_indices.push(i);
+            } else {
+                slots[i] = Some(self.check_one_element(e, member, outer_target));
+            }
+        }
+        let closure_exp = slots
+            .iter_mut()
+            .find_map(|slot| {
+                slot.as_mut()
+                    .and_then(|val| self.peek_closure_member_fn(val))
+            })
+            .map_or(member, |ty| Expectation::Required(ty, Origin::None));
+        for i in closure_indices {
+            slots[i] = Some(self.check_one_element(&elements[i], closure_exp, outer_target));
+        }
+        slots
+            .into_iter()
+            .map(|slot| slot.expect("each array element should be checked"))
+            .collect()
+    }
+
     /// Checks the elements of `array_lit`, deferring elements that wait for a context pick and
     /// recording the pre-`default_open` array type for `Expectation::Member` joins.
     fn check_array_elements(
@@ -144,20 +208,30 @@ impl Checker<'_> {
         let outer_guide = self.pick_guide(span).and_then(|(ty, mode)| {
             expected_element(Some(ty)).map(|el| (el, mode.inside_container()))
         });
+        let guide_closures = self.should_guide_closure_members(member, elements);
         let mut values: Vec<Checked> = if self.ambiguous_methods.is_empty()
             || matches!(member, Expectation::Required(ty, _) if !ty.holds_infer())
         {
-            elements
-                .iter()
-                .map(|e| self.check_one_element(e, member, outer_target))
-                .collect()
+            if guide_closures {
+                self.check_array_elements_guided(elements, member, outer_target)
+            } else {
+                elements
+                    .iter()
+                    .map(|e| self.check_one_element(e, member, outer_target))
+                    .collect()
+            }
         } else {
             self.ranked(|c| {
                 let mut slots: Vec<Option<Checked>> = (0..elements.len()).map(|_| None).collect();
                 let mut early_indices: Vec<usize> = Vec::new();
                 let mut self_settling: Vec<usize> = Vec::new();
                 let mut pure_waiting: Vec<usize> = Vec::new();
+                let mut closure_indices: Vec<usize> = Vec::new();
                 for (i, e) in elements.iter().enumerate() {
+                    if guide_closures && c.expr_is_closure_member(e) {
+                        closure_indices.push(i);
+                        continue;
+                    }
                     match c.pick_wait(e) {
                         PickWait::Ready => {
                             slots[i] = Some(c.check_one_element(e, member, outer_target));
@@ -176,30 +250,7 @@ impl Checker<'_> {
                     if group.is_empty() {
                         continue;
                     }
-                    let early = if early_indices.is_empty() {
-                        None
-                    } else {
-                        let mut early_vals: Vec<Checked> = early_indices
-                            .iter()
-                            .map(|&i| slots[i].take().expect("an early element should be checked"))
-                            .collect();
-                        let early_spans: Vec<Span> =
-                            early_indices.iter().map(|&i| elements[i].span).collect();
-                        let mut members: Vec<JoinMember<'_>> = early_vals
-                            .iter_mut()
-                            .zip(&early_spans)
-                            .map(|(value, &label)| JoinMember {
-                                value,
-                                at: Place::Whole,
-                                label,
-                            })
-                            .collect();
-                        let picked = c.pick_type_from_members(&mut members);
-                        for (&i, val) in early_indices.iter().zip(early_vals) {
-                            slots[i] = Some(val);
-                        }
-                        picked
-                    };
+                    let early = c.array_early_pick(elements, &mut slots, &early_indices);
                     let effective = super::branch::effective_pick_guide(early, outer_guide);
                     for &i in &group {
                         let guide = effective.map(|(ty, allow)| (elements[i].span, ty, allow));
@@ -208,6 +259,23 @@ impl Checker<'_> {
                         }));
                     }
                     early_indices.extend(group);
+                }
+                if !closure_indices.is_empty() {
+                    let early = c.array_early_pick(elements, &mut slots, &early_indices);
+                    let effective = super::branch::effective_pick_guide(early, outer_guide);
+                    let closure_exp = c.closure_member_expectation(
+                        early_indices
+                            .iter()
+                            .filter_map(|&i| slots[i].as_ref().map(type_of))
+                            .chain(std::iter::once(early.map(|(raw, _)| raw))),
+                        wait_exp,
+                    );
+                    for i in closure_indices {
+                        let guide = effective.map(|(ty, allow)| (elements[i].span, ty, allow));
+                        slots[i] = Some(c.with_pick_guide(guide, |c| {
+                            c.check_one_element(&elements[i], closure_exp, outer_target)
+                        }));
+                    }
                 }
                 slots
                     .into_iter()
