@@ -8549,6 +8549,7 @@ struct IntBox: Boxed {
 struct UnitBox: Boxed {
     type Item = unit
 }
+fn id<T>(x: T) -> T { x }
 fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
 fn put2<T: Boxed>(_b: T?, u: T.Item, _v: T.Item) -> T.Item { u }
 fn get<T: Boxed>(_b: T?) -> T.Item { panic(\"x\") }
@@ -8933,6 +8934,109 @@ struct Val {
     let _: IntBox? = a
     print(r)",
         ),
+        (
+            "nested pre-checked block breaks to same loop",
+            "    let _ = IntBox()
+    let a = None
+    let b = None
+    let c = true
+    let r = loop {
+        let _ = put(a, {
+            if c { break 1 }
+            let _ = put(b, {
+                if c { break 2 }
+                3
+            })
+            4
+        })
+        break 0
+    }
+    let _: IntBox? = a
+    let _: IntBox? = b
+    print(r)",
+        ),
+        (
+            "nested pre-checked kept forwarding to same loop",
+            "    let _ = IntBox()
+    let a = None
+    let b = None
+    let c = true
+    let r = loop {
+        let _ = put(a, {
+            if c { break 1 }
+            let _ = put(b, id({
+                if c { break 2 }
+                3
+            }))
+            4
+        })
+        break 0
+    }
+    let _: IntBox? = a
+    let _: IntBox? = b
+    print(r)",
+        ),
+        (
+            "nested pre-checked if-let scrutinee breaks to same loop",
+            "    let _ = IntBox()
+    let a = None
+    let b = None
+    let c = true
+    let opt: i64? = Some(2)
+    let r = loop {
+        let _ = put(a, {
+            if c { break 1 }
+            let _ = put(b, if let Some(x) = (if c { break 2 } else { opt }) { x } else { 3 })
+            4
+        })
+        break 0
+    }
+    let _: IntBox? = a
+    let _: IntBox? = b
+    print(r)",
+        ),
+        (
+            "nested pre-checked receiver breaks to same loop",
+            "    let _ = IntBox()
+    let a = None
+    let b = None
+    let c = true
+    let r = loop {
+        let _ = put(a, {
+            if c { break 1 }
+            let _ = put(b, (if c { break 2 } else { Val(x: 3) }).get())
+            4
+        })
+        break 0
+    }
+    let _: IntBox? = a
+    let _: IntBox? = b
+    print(r)",
+        ),
+        (
+            "nested pre-checked cross-loop breaks to same outer loop",
+            "    let _ = IntBox()
+    let a = None
+    let b = None
+    let c = true
+    let r = outer: loop {
+        loop {
+            let _ = put(a, {
+                if c { break outer 1 }
+                let _ = put(b, {
+                    if c { break outer 2 }
+                    3
+                })
+                4
+            })
+            break
+        }
+        break 0
+    }
+    let _: IntBox? = a
+    let _: IntBox? = b
+    print(r)",
+        ),
     ] {
         clean_row(row, &with_boxed(body));
     }
@@ -9311,6 +9415,66 @@ fn main() {
 }
 ",
             &[(Code::Mismatch, (8, 14))][..],
+        ),
+        (
+            "deferred E0030 cycle drops held arg with break",
+            "\
+interface I {
+    type A: I
+}
+struct Leaf: I {
+    type A = W<Leaf>
+}
+struct W<T> {
+    v: T
+}
+extend<T: I> W<T>: I {
+    type A = T.A.A
+}
+fn put_i<T: I>(_v: T.A) -> T? { None }
+fn f(t: bool, x: W<Leaf>?) {
+    let r = loop {
+        let _ = [put_i(if t { break 1 } else { 2 }), x]
+        break 3
+    }
+    print(r)
+}
+fn main() {}
+",
+            &[(Code::UnknownType, (11, 14))][..],
+        ),
+        (
+            "deferred E0030 step limit drops held arg with break",
+            "\
+interface Base {
+    type B: Base
+}
+struct Outer<T> {
+    v: T
+}
+struct W<T> {
+    v: T
+}
+extend<T: Base> Outer<T>: Base {
+    type B = W<Outer<Outer<T>>>
+}
+extend<T: Base> W<T>: Base {
+    type B = T.B.B
+}
+struct Seed: Base {
+    type B = Seed
+}
+fn put_b<T: Base>(_v: T.B) -> T? { None }
+fn f(t: bool, x: W<Outer<Seed>>?) {
+    let r = loop {
+        let _ = [put_b(if t { break 1 } else { 2 }), x]
+        break 3
+    }
+    print(r)
+}
+fn main() {}
+",
+            &[(Code::UnknownType, (14, 14))][..],
         ),
     ] {
         codes_row(row, src, expected);

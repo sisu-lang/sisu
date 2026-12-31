@@ -335,4 +335,22 @@ fn main() {
     }
     let _: UnitBox? = a28
     print("ok") // ok
+
+    // 29. Direct nested pre-checked blocks breaking to same loop
+    let a29 = None
+    let b29 = None
+    let r29 = loop {
+        let _ = put(a29, {
+            if falsy { break 1 }
+            let _ = put(b29, {
+                if truth { break 2 }
+                3
+            })
+            4
+        })
+        break 0
+    }
+    let _: IntBox? = a29
+    let _: IntBox? = b29
+    print(r29) // 2
 }
