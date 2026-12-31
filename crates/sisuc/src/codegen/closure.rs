@@ -9,7 +9,7 @@ use inkwell::module::Linkage;
 use inkwell::types::{BasicTypeEnum, StructType};
 use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, PointerValue};
 
-use super::abi::{CallSig, CallTarget, OutArgs};
+use super::abi::{CallSig, CallTarget};
 use super::{Codegen, POSITIONED};
 use crate::tir::{DynArgMode, EnvSlot, FuncId, Type};
 
@@ -235,8 +235,8 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// Calls `{ code, env }` indirectly with `args` and `modes`, reusing `CallSig::emit_call`.
     pub(super) fn call_value(
         &self,
-        callee: BasicValueEnum<'ctx>,
-        args: &[(BasicValueEnum<'ctx>, Type)],
+        callee_op: &crate::mir::Operand,
+        args: &[crate::mir::Operand],
         modes: &[DynArgMode],
         ret: Option<Type>,
     ) -> Option<BasicValueEnum<'ctx>> {
@@ -245,9 +245,10 @@ impl<'ctx> Codegen<'ctx, '_> {
             modes.len(),
             "an indirect function call should carry one mode per argument"
         );
+        let (callee, _) = self.operand(callee_op);
         let (code, env) = self.fn_parts(callee);
         let muts: Vec<bool> = modes.iter().map(|&mode| mode == DynArgMode::Mut).collect();
-        let arg_tys: Vec<Type> = args.iter().map(|&(_, ty)| ty).collect();
+        let (call_args, out_slots, arg_tys) = self.prepare_call_args(&muts, args, Some(callee_op));
         let sig = CallSig {
             raw_receiver: true,
             params: &arg_tys,
@@ -255,18 +256,17 @@ impl<'ctx> Codegen<'ctx, '_> {
             prelude_site: false,
             ret,
         };
-        let res = self.emit_call(
+        let value = self.emit_call(
             CallTarget::Indirect(code),
             &sig,
             Some(env),
-            args,
-            OutArgs::AllocSlots,
+            &call_args,
             None,
         );
-        if !res.out_slots.is_empty() {
-            *self.last_outs.borrow_mut() = res.out_slots;
+        if muts.contains(&true) {
+            *self.last_outs.borrow_mut() = out_slots;
         }
-        res.value
+        value
     }
 
     /// Retains a function value's environment pointer when non-null.

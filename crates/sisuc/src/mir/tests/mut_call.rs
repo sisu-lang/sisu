@@ -30,25 +30,64 @@ fn mut_parameter_should_set_its_out_at_every_return() {
     }
 }
 
-/// GIVEN S1, whose `xs` is a local that the call changes
+/// GIVEN a `let mut` local `xs` passed to `set(mut xs)`
 /// WHEN the mir of `main` is built
-/// THEN `xs` moves into a temporary, the call moves the temporary in, `out 0` puts the final
-/// value back into it, and the store-back moves it into `xs`
+/// THEN the call moves `xs` in directly and `out 0` writes back into `xs` with no temporary copy
 #[test]
 fn mut_local_should_move_into_the_call() {
     let printed = built(SET);
+    has(&printed, "main", &["call set(move xs#0)", "xs#0 = out 0"]);
+    let main = function(&printed, "main");
+    assert!(!main.contains("copy "), "{main}");
+}
+
+/// GIVEN a `NoCopy` first argument that keeps later arguments inline beside `mut x` and `x`
+/// WHEN the mir of `main` is built
+/// THEN `mut x` falls back to a temporary instead of passing `x` directly, and `x` stays distinct
+#[test]
+fn mut_local_mentioned_in_call_should_use_temporary_slot() {
+    let printed = built(
+        "struct Handle: NoCopy { fd: i64 }\n\
+         fn mix(h: Handle, mut x: i64, y: i64) -> i64 {\n\
+             x += 10\n\
+             h.fd + x + y\n\
+         }\n\
+         fn main() {\n\
+             let h = Handle(fd: 1)\n\
+             let mut x = 5\n\
+             print(mix(h, mut x, x))\n\
+             print(x)\n\
+         }",
+    );
     has(
         &printed,
         "main",
-        &["= move xs#", "call set(move _)", "_ = out 0"],
+        &["call mix(h#0, _, _)", "_ = out 1", "x#1 = _"],
     );
-    let main = function(&printed, "main");
-    let after = &main[main.find("= out 0").expect("an `out` follows the call")..];
-    assert!(
-        after
-            .lines()
-            .any(|line| line.trim_start().starts_with("xs#") && line.ends_with("= move _")),
-        "{main}"
+}
+
+/// GIVEN one plain-local `mut` argument and one non-taken array element `mut` argument
+/// WHEN the mir of `main` is built
+/// THEN the local passes directly and the element uses its temporary copy and store-back
+#[test]
+fn mut_local_beside_non_taken_element_should_pass_local_directly() {
+    let printed = built(
+        "fn pair(mut a: i64, mut b: i64) {\n\
+             a += 1\n\
+             b += 2\n\
+         }\n\
+         fn main() {\n\
+             let mut n = 1\n\
+             let mut xs = [10, 20]\n\
+             pair(mut n, mut xs[0])\n\
+             print(n)\n\
+             print(xs[0])\n\
+         }",
+    );
+    has(
+        &printed,
+        "main",
+        &["call pair(n#0, _)", "n#0 = out 0", "_ = out 1"],
     );
 }
 

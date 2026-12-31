@@ -6456,15 +6456,15 @@ fn a_length_from_the_runtime_should_carry_the_facts_of_a_length() {
     );
 }
 
-/// The out slot of a call is an `alloca` in the entry block, as every `alloca` is: one in a loop
-/// body would grow the stack on every iteration. The test follows the pointer that the call
-/// passes as its out argument to its `alloca`, so it does not depend on the name of the slot.
+/// The in-out slot of a call is an `alloca` in the entry block, as every `alloca` is: one in a
+/// loop body would grow the stack on every iteration. The test follows the pointer that the call
+/// passes for the `mut` argument to its `alloca`, so it does not depend on the slot's name.
 ///
 /// ```text
-/// GIVEN `set(mut xs)` of S1 called in a `while` loop of `main`
+/// GIVEN `set(mut xs)` called in a `while` loop of `main`
 /// WHEN the module is compiled, before optimization
 /// THEN the call is not in the entry block of `main`
-/// AND the pointer that it passes last is an `alloca` in the entry block
+/// AND the pointer that it passes is an `alloca` in the entry block
 /// ```
 #[test]
 fn out_slot_should_be_in_the_entry_block() {
@@ -6517,13 +6517,28 @@ fn header_params(ir: &str, header: &str) -> Vec<String> {
         .split_once(header)
         .unwrap_or_else(|| panic!("no {header} in\n{ir}"));
     let rest = rest.replace(" range(i64 0, -9223372036854775808)", "");
-    let (params, _) = rest.split_once(')').expect("the header should close");
-    params.split(", ").map(str::to_string).collect()
+    let mut depth = 0usize;
+    let end = rest
+        .char_indices()
+        .find_map(|(idx, ch)| match ch {
+            '(' => {
+                depth += 1;
+                None
+            }
+            ')' if depth == 0 => Some(idx),
+            ')' => {
+                depth -= 1;
+                None
+            }
+            _ => None,
+        })
+        .expect("the header should close");
+    rest[..end].split(", ").map(str::to_string).collect()
 }
 
-/// A prelude function with a `mut` parameter takes its out pointers after its value parameters
-/// and before the two parameters of its caller's location. The call passes them in that order,
-/// and the function reads the location at the moved indexes.
+/// A prelude function with a `mut` parameter takes its in-out pointer in the parameter's own
+/// position and its caller's location last. The call passes them in that order, and the function
+/// mutates through the in-out pointer.
 #[test]
 fn prelude_mut_call_should_pass_the_out_pointer_before_the_report_site() {
     let context = Context::create();
@@ -6533,7 +6548,7 @@ fn prelude_mut_call_should_pass_the_out_pointer_before_the_report_site() {
     )
     .print_to_string()
     .to_string();
-    // The value arguments, then the out pointer, then the location of the call.
+    // The in-out pointer, the new value, then the location of the call.
     let main = function_body(&ir, "define internal void @sisu.main()");
     let call = main
         .lines()
@@ -6545,27 +6560,27 @@ fn prelude_mut_call_should_pass_the_out_pointer_before_the_report_site() {
         .iter()
         .map(|arg| arg.split_whitespace().next().unwrap_or_default())
         .collect();
-    assert_eq!(kinds, ["i64", "i64", "ptr", "ptr", "i64"], "{call}");
-    let out = args[2].trim_start_matches("ptr ");
+    assert_eq!(kinds, ["ptr", "i64", "ptr", "i64"], "{call}");
+    let slot = args[0].trim_start_matches("ptr ");
     assert!(
         main.lines()
-            .any(|line| line.trim_start().starts_with(&format!("{out} = alloca "))),
-        "the out pointer {out} should be an `alloca` of `main`:\n{main}"
+            .any(|line| line.trim_start().starts_with(&format!("{slot} = alloca "))),
+        "the in-out pointer {slot} should be an `alloca` of `main`:\n{main}"
     );
-    assert!(args[3].starts_with("ptr @report.text"), "{call}");
+    assert!(args[2].starts_with("ptr @report.text"), "{call}");
     // The call starts at `exchange`, on line 3, column 15 of the source.
     let location = "test.sisu:3:15";
     assert!(ir.contains(&format!("c\"{location}\\00\"")), "{ir}");
-    assert_eq!(args[4], format!("i64 {}", location.len()), "{call}");
-    // The function declares the same order, and stores the new value through its out pointer.
+    assert_eq!(args[3], format!("i64 {}", location.len()), "{call}");
+    // The function declares the same order, and stores the new value through its in-out pointer.
     let header = "define internal i64 @\"sisu.exchange<i64>\"(";
     let params = header_params(&ir, header);
     let kinds: Vec<&str> = params
         .iter()
         .map(|param| param.split_whitespace().next().unwrap_or_default())
         .collect();
-    assert_eq!(kinds, ["i64", "i64", "ptr", "ptr", "i64"], "{params:?}");
-    let out = params[2]
+    assert_eq!(kinds, ["ptr", "i64", "ptr", "i64"], "{params:?}");
+    let slot = params[0]
         .rsplit(' ')
         .next()
         .expect("a parameter has a name");
@@ -6573,13 +6588,13 @@ fn prelude_mut_call_should_pass_the_out_pointer_before_the_report_site() {
     assert!(
         body.lines().any(|line| line
             .trim_start()
-            .ends_with(&format!(", ptr {out}, align 8"))),
-        "`exchange` should store through its out pointer {out}:\n{body}"
+            .ends_with(&format!(", ptr {slot}, align 8"))),
+        "`exchange` should store through its in-out pointer {slot}:\n{body}"
     );
 }
 
 /// The body of a prelude function with a `mut` parameter reads its caller's location from the
-/// last two parameters, which come after the out pointer, and not from the out pointer.
+/// last two parameters. Those parameters follow the in-out pointer.
 #[test]
 fn prelude_mut_function_should_report_the_location_that_follows_its_out_pointer() {
     let context = Context::create();
@@ -6594,30 +6609,29 @@ fn prelude_mut_function_should_report_the_location_that_follows_its_out_pointer(
     .to_string();
     let header = "define internal void @sisu.zero(";
     let params = header_params(&ir, header);
-    // The array is three parameters, then the out pointer, then the location.
-    let [.., out, at, at_len] = &params[..] else {
-        panic!("`zero` should take its array, an out pointer and the location: {params:?}");
+    // The `mut` array is one in-out pointer, followed by the caller's location.
+    let [slot, at, at_len] = &params[..] else {
+        panic!("`zero` should take one in-out pointer and the location: {params:?}");
     };
-    assert_eq!(params.len(), 6, "{params:?}");
     let name = |param: &String| param.rsplit(' ').next().unwrap_or_default().to_string();
-    let (out, at, at_len) = (name(out), name(at), name(at_len));
+    let (slot, at, at_len) = (name(slot), name(at), name(at_len));
     let body = function_body(&ir, header);
     let bounds = format!("call void @sisu_panic_bounds(ptr {at}, i64 {at_len}, i64 ");
     assert!(body.contains(&bounds), "{bounds} in\n{body}");
-    assert!(!body.contains(&format!("ptr {out}, i64")), "{body}");
+    assert!(!body.contains(&format!("ptr {slot}, i64")), "{body}");
 }
 
-/// The table entry of a requirement with a `mut` parameter takes the out pointer after its value
-/// parameters and passes it on, last, to the method. The call through the table passes an out
-/// slot that is an `alloca`, last, and the indirect function type has the `ptr` for it.
+/// The table entry of a requirement with a `mut` parameter takes an in-out pointer in that
+/// parameter's position and forwards it to the method. The call through the table passes the
+/// caller's `alloca`, and the indirect function type has `ptr` in that position.
 ///
 /// ```text
-/// GIVEN `interface Filler { fn fill(self, mut xs: [i64]) }`, a class `Nines` whose `fill` has the
-///   `mut` parameter, and a `main` that calls `fill` on an `any Filler` with `mut xs`
+/// GIVEN `interface Filler { fn fill(self, mut xs: [i64]) }`, a struct `Nines` whose `fill` has
+///   the `mut` parameter, and a `main` that calls `fill` on an `any Filler` with `mut xs`
 /// WHEN the module is compiled, before optimization
-/// THEN the entry glue of `Nines.fill` has a `ptr` parameter after its value parameters
-/// AND it passes that parameter as the last argument of the call to the method
-/// AND the call through the table in `main` passes an `alloca` of `main` as its last argument
+/// THEN the entry glue of `Nines.fill` has an in-out `ptr` parameter for `mut xs`
+/// AND it forwards that parameter to the method
+/// AND the call through the table in `main` passes an `alloca` of `main` in that position
 /// ```
 #[test]
 fn entry_glue_should_pass_the_out_pointer() {
@@ -6645,7 +6659,7 @@ fn entry_glue_should_pass_the_out_pointer() {
     let (kind, out) = last.split_once(' ').unwrap_or((last, ""));
     assert_eq!(
         kind, "ptr",
-        "the last parameter should be the out pointer: {header}"
+        "the `mut` parameter should be an in-out pointer: {header}"
     );
     let out = out.rsplit(' ').next().unwrap_or(out);
     let glue = function_body(&ir, header);
@@ -6655,7 +6669,7 @@ fn entry_glue_should_pass_the_out_pointer() {
         .unwrap_or_else(|| panic!("no call of the method in\n{glue}"));
     assert!(
         call.trim_end().ends_with(&format!("ptr {out})")),
-        "the glue should pass {out} last: {call}\n{glue}"
+        "the glue should forward {out}: {call}\n{glue}"
     );
     let main = function_body(&ir, "define internal void @sisu.main()");
     let dyn_call = main
@@ -6777,7 +6791,7 @@ fn assert_mixed_entry_retain(context: &Context) {
     .to_string();
     let header = "define internal i64 @sisu_any.entry.W.mix(";
     let params = header_params(&ir, header);
-    assert_eq!(params.len(), 12, "{params:?}");
+    assert_eq!(params.len(), 11, "{params:?}");
     let glue = function_body(&ir, header);
     let retains = ptr_calls(glue, "sisu_rc.retain.Token");
     assert_eq!(retains.len(), 1, "expected one Token retain in:\n{glue}");
@@ -9689,7 +9703,7 @@ fn main(args: [string]) {
     );
 }
 
-/// Builds a `Big` struct larger than 256 bytes and a `CallSig` covering all five parameter zones.
+/// Builds a `Big` struct larger than 256 bytes and a `CallSig` covering all four parameter zones.
 fn with_all_zones_sig(check: impl FnOnce(&Codegen<'_, '_>, Type, &CallSig<'_>)) {
     let fields = (0..33)
         .map(|i| format!("    f{i}: i64"))
@@ -9718,27 +9732,27 @@ fn with_all_zones_sig(check: impl FnOnce(&Codegen<'_, '_>, Type, &CallSig<'_>)) 
 }
 
 #[test]
-fn call_sig_should_place_all_five_parameter_zones_and_attributes_in_order() {
-    // GIVEN a `CallSig` covering all five parameter zones
+fn call_sig_should_place_all_four_parameter_zones_and_attributes_in_order() {
+    // GIVEN a `CallSig` covering all four parameter zones with one `mut` parameter
     with_all_zones_sig(|codegen, _, sig| {
         // WHEN the function is declared through `declare_fn`
         let function = codegen.declare_fn("test.all_zones", sig, Linkage::External);
 
-        // THEN all nine LLVM parameters are placed in order and only param 3 has length facts
-        assert_eq!(function.count_params(), 9);
+        // THEN all eight LLVM parameters are placed in order and attributes mark lengths and `mut`
+        assert_eq!(function.count_params(), 8);
         let ir = function.print_to_string().to_string();
         let decl = ir.trim();
         assert_eq!(
             decl,
-            "declare void @test.all_zones(ptr, ptr, ptr, i64 noundef range(i64 0, -9223372036854775808), ptr, ptr, ptr, i64, ptr)"
+            "declare void @test.all_zones(ptr, ptr, ptr, i64 noundef range(i64 0, -9223372036854775808), ptr noalias noundef nonnull writable dereferenceable(264), ptr, i64, ptr)"
         );
     });
 }
 
 #[test]
 fn call_sig_should_unpack_entry_params_and_prelude_site_with_sret() {
-    // GIVEN a declared function with all five parameter zones including trailing `sret`
-    with_all_zones_sig(|codegen, big_ty, sig| {
+    // GIVEN a declared function with all four parameter zones including trailing `sret`
+    with_all_zones_sig(|codegen, _, sig| {
         let function = codegen.declare_fn("test.unpack", sig, Linkage::External);
         let entry = codegen.context.append_basic_block(function, "entry");
         codegen.builder.position_at_end(entry);
@@ -9746,7 +9760,7 @@ fn call_sig_should_unpack_entry_params_and_prelude_site_with_sret() {
         // WHEN `unpack_entry` decodes the entry parameters
         let unpacked = codegen.unpack_entry(function, sig);
 
-        // THEN receiver, value, out, and prelude zones align without shifting for trailing `sret`
+        // THEN receiver, value, in-out `mut`, and prelude zones align without shifting for `sret`
         assert_eq!(
             unpacked.raw_receiver,
             Some(
@@ -9761,34 +9775,18 @@ fn call_sig_should_unpack_entry_params_and_prelude_site_with_sret() {
             unpacked.values[1],
             function
                 .get_nth_param(4)
-                .expect("param 4 should be the `Big` pointer")
-        );
-        assert_eq!(
-            codegen.memory_type(unpacked.values[1]),
-            codegen.llvm_type(big_ty)
-        );
-        assert_eq!(
-            unpacked.out_ptrs,
-            vec![
-                None,
-                Some(
-                    function
-                        .get_nth_param(5)
-                        .expect("param 5 should be the out pointer")
-                        .into_pointer_value()
-                ),
-            ]
+                .expect("param 4 should be the in-out `Big` pointer")
         );
         assert_eq!(
             unpacked.prelude_site,
             Some((
                 function
-                    .get_nth_param(6)
-                    .expect("param 6 should be the prelude location pointer")
+                    .get_nth_param(5)
+                    .expect("param 5 should be the prelude location pointer")
                     .into_pointer_value(),
                 function
-                    .get_nth_param(7)
-                    .expect("param 7 should be the prelude location length")
+                    .get_nth_param(6)
+                    .expect("param 6 should be the prelude location length")
                     .into_int_value(),
             ))
         );
@@ -9796,19 +9794,18 @@ fn call_sig_should_unpack_entry_params_and_prelude_site_with_sret() {
 }
 
 #[test]
-fn call_sig_emit_call_should_preserve_assume_len_and_forward_out_ptrs() {
+fn call_sig_emit_call_should_preserve_assume_len_and_pass_mut_slot() {
     // GIVEN an indirect `CallSig` with a raw receiver, a `mut` parameter, and a `string` return
     with_codegen_opt("fn main() {}", true, |codegen| {
         let ptr = codegen.context.ptr_type(AddressSpace::default());
-        let i64_ty = codegen.context.i64_type();
         let holder_ty = codegen
             .context
             .void_type()
-            .fn_type(&[ptr.into(), ptr.into(), i64_ty.into(), ptr.into()], false);
+            .fn_type(&[ptr.into(), ptr.into(), ptr.into()], false);
         let holder =
             codegen
                 .module
-                .add_function("test.forward", holder_ty, Some(Linkage::External));
+                .add_function("test.mut_slot", holder_ty, Some(Linkage::External));
         let entry = codegen.context.append_basic_block(holder, "entry");
         codegen.builder.position_at_end(entry);
         let callee = holder
@@ -9821,15 +9818,11 @@ fn call_sig_emit_call_should_preserve_assume_len_and_forward_out_ptrs() {
             .expect("param 1 should be the raw receiver")
             .into_pointer_value();
         data.set_name("data");
-        let arg = holder
+        let mut_slot = holder
             .get_nth_param(2)
-            .expect("param 2 should be the value argument");
-        arg.set_name("arg");
-        let out_ptr = holder
-            .get_nth_param(3)
-            .expect("param 3 should be the forwarded out pointer")
+            .expect("param 2 should be the in-out `mut` slot")
             .into_pointer_value();
-        out_ptr.set_name("fwd");
+        mut_slot.set_name("slot");
         let sig = CallSig {
             raw_receiver: true,
             params: &[Type::I64],
@@ -9838,20 +9831,18 @@ fn call_sig_emit_call_should_preserve_assume_len_and_forward_out_ptrs() {
             ret: Some(Type::STRING),
         };
 
-        // WHEN `emit_call` emits the indirect call with `OutArgs::Forward`
+        // WHEN `emit_call` emits the indirect call with `CallArg::MutSlot`
         let res = codegen.emit_call(
             CallTarget::Indirect(callee),
             &sig,
             Some(data),
-            &[(arg, Type::I64)],
-            OutArgs::Forward(&[out_ptr]),
+            &[CallArg::MutSlot(mut_slot)],
             None,
         );
         codegen.builder.build_return(None).expect(POSITIONED);
 
-        // THEN the IR calls indirectly with `%fwd`, emits `llvm.assume`, and allocates no slot
-        assert!(res.value.is_some());
-        assert_eq!(res.out_slots, []);
+        // THEN the IR calls indirectly with `%slot`, emits `llvm.assume`, and allocates no slot
+        assert!(res.is_some());
         assert!(holder.verify(true));
         let ir = holder.print_to_string().to_string();
         let call_line = ir
@@ -9859,8 +9850,8 @@ fn call_sig_emit_call_should_preserve_assume_len_and_forward_out_ptrs() {
             .find(|line| line.contains("call { ptr, ptr, i64 } "))
             .unwrap_or_else(|| panic!("expected indirect call returning string in:\n{ir}"));
         assert!(
-            call_line.contains("%callee(ptr %data, i64 %arg, ptr %fwd)"),
-            "expected forwarded out pointer in indirect call `{call_line}`\n{ir}"
+            call_line.contains("%callee(ptr %data, ptr %slot)"),
+            "expected in-out `mut` pointer in indirect call `{call_line}`\n{ir}"
         );
         assert!(
             ir.contains("@llvm.assume("),
@@ -9868,7 +9859,7 @@ fn call_sig_emit_call_should_preserve_assume_len_and_forward_out_ptrs() {
         );
         assert!(
             !ir.contains("alloca"),
-            "expected no `out` alloca with `OutArgs::Forward` in:\n{ir}"
+            "expected no extra `alloca` when passing `CallArg::MutSlot` in:\n{ir}"
         );
     });
 }
@@ -10512,4 +10503,169 @@ fn main() {
     assert_eq!(byte_store_count, 0, "nonempty:\n{nonempty}");
     // AND empty emits zero `@llvm.memcpy` calls
     assert_eq!(empty.matches("@llvm.memcpy.").count(), 0, "empty:\n{empty}");
+}
+
+#[test]
+fn mut_self_large_struct_should_mutate_in_place_without_memcpy() {
+    // GIVEN a struct over 256 bytes with two `@noinline` `mut self` methods and a caller
+    let fields = (0..33)
+        .map(|i| format!("    f{i}: i64"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let init = (0..33)
+        .map(|i| format!("f{i}: {i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let src = format!(
+        "\
+struct Big {{
+    xs: [i64]
+{fields}
+    @noinline
+    fn bump(mut self, delta: i64) {{
+        self.f0 += delta
+        self.xs[0] += delta
+    }}
+    @noinline
+    fn step(mut self, delta: i64) -> i64 {{
+        self.f1 += 1
+        self.bump(delta)
+        self.f0 + self.f1 + self.xs[0]
+    }}
+}}
+@noinline
+fn run(delta: i64) -> i64 {{
+    let mut b = Big(xs: [1, 2], {init})
+    b.step(delta)
+}}
+fn main() {{
+    print(run(3))
+}}
+"
+    );
+    let context = Context::create();
+    // WHEN compiled at `-O2`
+    let ir = optimized_at(&context, &src, OptLevel::O2)
+        .print_to_string()
+        .to_string();
+    let step_header = ir
+        .lines()
+        .find(|line| line.starts_with("define ") && line.contains("@sisu.Big.step("))
+        .unwrap_or_else(|| panic!("no @sisu.Big.step definition in\n{ir}"));
+    let bump_header = ir
+        .lines()
+        .find(|line| line.starts_with("define ") && line.contains("@sisu.Big.bump("))
+        .unwrap_or_else(|| panic!("no @sisu.Big.bump definition in\n{ir}"));
+    // THEN both methods take one `noalias` in-out `self` pointer (no separate out pointer)
+    assert_eq!(step_header.matches("ptr ").count(), 1, "{step_header}");
+    assert_eq!(bump_header.matches("ptr ").count(), 1, "{bump_header}");
+    assert!(step_header.contains("ptr noalias "), "{step_header}");
+    assert!(bump_header.contains("ptr noalias "), "{bump_header}");
+    // AND neither `step`, `bump`, nor `run` emits any 288-byte struct `memcpy`
+    let step_body = function_body(&ir, step_header);
+    let bump_body = function_body(&ir, bump_header);
+    let run_header = ir
+        .lines()
+        .find(|line| line.starts_with("define ") && line.contains("@sisu.run("))
+        .unwrap_or_else(|| panic!("no @sisu.run definition in\n{ir}"));
+    let run_body = function_body(&ir, run_header);
+    for (name, body) in [("step", step_body), ("bump", bump_body), ("run", run_body)] {
+        assert!(
+            !body.contains("i64 288"),
+            "{name} should not copy the 288-byte struct:\n{body}"
+        );
+    }
+}
+
+#[test]
+fn mut_array_param_should_check_uniqueness_once_across_writes_at_o2() {
+    // GIVEN a `@noinline` function that writes two elements of a `mut` `[u8]` parameter
+    let src = "\
+@noinline
+fn write_two(mut buf: [u8], off: i64, a: u8, b: u8) {
+    buf[off] = a
+    buf[off + 1] = b
+}
+fn main() {
+    let mut buf: [u8] = [0, 0, 0, 0]
+    write_two(mut buf, 1, 7, 9)
+    print(buf[1])
+    print(buf[2])
+}
+";
+    let context = Context::create();
+    // WHEN compiled at `-O2`
+    let ir = optimized_at(&context, src, OptLevel::O2)
+        .print_to_string()
+        .to_string();
+    let header = ir
+        .lines()
+        .find(|line| line.starts_with("define ") && line.contains("@sisu.write_two("))
+        .unwrap_or_else(|| panic!("no @sisu.write_two definition in\n{ir}"));
+    let body = function_body(&ir, header);
+    // THEN `buf` is `noalias` and uniqueness allocates on at most one slow path
+    assert!(header.contains("noalias"), "{header}");
+    assert_eq!(
+        body.matches("@sisu_alloc_fast(").count(),
+        1,
+        "second write should reuse uniqueness proof:\n{body}"
+    );
+}
+
+#[test]
+fn mut_scalar_param_in_loop_should_mark_writable_dereferenceable_and_sink_store() {
+    // GIVEN a `@noinline` loop on `mut pos: i64` and a `@noinline` function taking `mut u: unit`
+    let src = "\
+@noinline
+fn advance(mut pos: i64, src: [u8]) {
+    while pos >= 0 && pos < src.len() && src[pos] == 32 {
+        pos += 1
+    }
+}
+@noinline
+fn touch_unit(mut u: unit) {
+    u = {}
+}
+fn main() {
+    let bytes = (read_line() ?? \"   a\").bytes()
+    let mut pos = 0
+    advance(mut pos, bytes)
+    let mut u = {}
+    touch_unit(mut u)
+    print(pos)
+}
+";
+    let context = Context::create();
+    // WHEN compiled before optimization and at `-O2`
+    let raw = compiled(&context, src).print_to_string().to_string();
+    let unit_header = raw
+        .lines()
+        .find(|line| line.starts_with("define ") && line.contains("@sisu.touch_unit("))
+        .unwrap_or_else(|| panic!("no @sisu.touch_unit definition in\n{raw}"));
+    let ir = optimized_at(&context, src, OptLevel::O2)
+        .print_to_string()
+        .to_string();
+    let adv_header = ir
+        .lines()
+        .find(|line| line.starts_with("define ") && line.contains("@sisu.advance("))
+        .unwrap_or_else(|| panic!("no @sisu.advance definition in\n{ir}"));
+    // THEN `pos` carries `writable` and `dereferenceable(8)`, and zero-sized `u` carries neither
+    assert!(adv_header.contains("writable"), "{adv_header}");
+    assert!(adv_header.contains("dereferenceable(8)"), "{adv_header}");
+    assert!(!unit_header.contains("writable"), "{unit_header}");
+    assert!(!unit_header.contains("dereferenceable"), "{unit_header}");
+    // AND `-O2` promotes `%pos` in the loop and sinks the single `store i64` to the return block
+    let body = function_body(&ir, adv_header);
+    let mut stores_in_body = 0;
+    let mut stores_in_exit = 0;
+    for block in body.split("\n\n") {
+        let stores = block.matches("store i64 ").count();
+        if block.contains("ret void") {
+            stores_in_exit += stores;
+        } else {
+            stores_in_body += stores;
+        }
+    }
+    assert_eq!(stores_in_body, 0, "store stayed in loop body:\n{body}");
+    assert_eq!(stores_in_exit, 1, "expected one sunk exit store:\n{body}");
 }

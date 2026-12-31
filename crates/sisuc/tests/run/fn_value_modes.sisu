@@ -3,7 +3,7 @@
 // WHEN `main` calls each function through a `@noinline` helper and a function value.
 // THEN every call prints the expected value with no double-free or leak, and `-O2` keeps each indirect call.
 // o2-calls: main call_read 4
-// o2-calls: main call_bump 2
+// o2-calls: main call_bump 3
 // o2-calls: main call_close 4
 // o2-calls: main call_take_i 4
 // o2-calls: main call_str 1

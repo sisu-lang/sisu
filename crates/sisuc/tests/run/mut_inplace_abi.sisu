@@ -1,0 +1,213 @@
+// GIVEN a struct over 256 bytes with counted fields, an empty struct, an interface, and a closure
+// WHEN `main` mutates them through `mut self`, chained calls, `any`, closures, arrays, and aliasing
+// THEN every call prints the expected value with no leak or memory error
+// AND `-O2` keeps the marked non-inlined `mut` call boundaries
+// o2-calls: main Big.step 1
+// o2-calls: main Big.replace 1
+// o2-calls: main swap_big 1
+// o2-calls: main write_arr 1
+// o2-indirect-calls: step_boxed 2
+
+interface Stepper {
+    fn step_any(mut self, delta: i64) -> i64
+    fn read_head(self) -> i64
+}
+
+struct Empty {
+    @noinline
+    fn touch(mut self) -> i64 {
+        self = Empty()
+        7
+    }
+}
+
+struct Big: Stepper {
+    xs: [i64]
+    label: string
+    f0: i64
+    f1: i64
+    f2: i64
+    f3: i64
+    f4: i64
+    f5: i64
+    f6: i64
+    f7: i64
+    f8: i64
+    f9: i64
+    f10: i64
+    f11: i64
+    f12: i64
+    f13: i64
+    f14: i64
+    f15: i64
+    f16: i64
+    f17: i64
+    f18: i64
+    f19: i64
+    f20: i64
+    f21: i64
+    f22: i64
+    f23: i64
+    f24: i64
+    f25: i64
+    f26: i64
+    f27: i64
+    f28: i64
+    f29: i64
+
+    @noinline
+    fn bump(mut self, delta: i64) {
+        self.f0 += delta
+        self.xs[0] += delta
+        self.label += "!"
+    }
+
+    @noinline
+    fn step(mut self, delta: i64) -> i64 {
+        self.f1 += 10
+        self.bump(delta)
+        self.f0 + self.f1 + self.xs[0]
+    }
+
+    @noinline
+    fn replace(mut self, tag: string) {
+        self = make_big(100, tag)
+    }
+
+    fn step_any(mut self, delta: i64) -> i64 {
+        self.step(delta)
+    }
+
+    fn read_head(self) -> i64 {
+        self.f0 + self.xs[0]
+    }
+}
+
+struct Small: Stepper {
+    n: i64
+
+    fn step_any(mut self, delta: i64) -> i64 {
+        self.n += delta
+        self.n
+    }
+
+    fn read_head(self) -> i64 {
+        self.n
+    }
+}
+
+fn pick_stepper(use_big: bool, tag: string) -> any Stepper {
+    if use_big {
+        make_big(5, tag)
+    } else {
+        Small(n: 5)
+    }
+}
+
+@noinline
+fn step_boxed(mut s: any Stepper, delta: i64) -> i64 {
+    let out = s.step_any(delta)
+    print(s.read_head()) // 18
+    out
+}
+
+fn make_big(n: i64, tag: string) -> Big {
+    Big(
+        xs: [n, n + 1], label: tag,
+        f0: n, f1: 1, f2: 2, f3: 3, f4: 4, f5: 5, f6: 6, f7: 7,
+        f8: 8, f9: 9, f10: 10, f11: 11, f12: 12, f13: 13, f14: 14, f15: 15,
+        f16: 16, f17: 17, f18: 18, f19: 19, f20: 20, f21: 21, f22: 22, f23: 23,
+        f24: 24, f25: 25, f26: 26, f27: 27, f28: 28, f29: 29
+    )
+}
+
+@noinline
+fn alias_left(mut a: Big, b: Big) -> i64 {
+    a.f0 = 500
+    a.xs[0] = 501
+    b.f0 + b.xs[0]
+}
+
+@noinline
+fn alias_right(b: Big, mut a: Big) -> i64 {
+    a.f0 = 600
+    a.xs[0] = 601
+    b.f0 + b.xs[0]
+}
+
+@noinline
+fn swap_big(mut a: Big, mut b: Big) {
+    let tmp = a
+    a = b
+    b = tmp
+}
+
+@noinline
+fn touch_two(mut a: Big, mut b: Big) {
+    a.f0 += 1
+    b.f0 += 2
+}
+
+@noinline
+fn write_arr(mut xs: [i64], mut s: string, n: i64) {
+    xs[0] += n
+    xs[1] += n * 2
+    s += ":done"
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let base = seed.len()
+
+    let mut b = make_big(base, seed)
+    let saved = b
+    print(b.step(3)) // 21
+    print(b.label) // ok!
+    print(saved.f0) // 2
+    print(saved.xs[0]) // 2
+
+    print(alias_left(mut b, b)) // 10
+    print(b.f0) // 500
+    print(alias_right(b, mut b)) // 1001
+    print(b.f0) // 600
+
+    b.replace(seed + ":new")
+    print(b.f0) // 100
+    print(b.label) // ok:new
+
+    let mut other = make_big(20, seed + ":b")
+    swap_big(mut b, mut other)
+    print(b.f0) // 20
+    print(other.f0) // 100
+
+    let mut boxed: any Stepper = pick_stepper(base > 0, seed + ":a")
+    let shared_box = boxed
+    print(step_boxed(mut boxed, 4)) // 29
+    print(shared_box.read_head()) // 10
+
+    let add_n = 7
+    let cb: (mut Big) -> i64 = (mut x) => {
+        x.f0 += add_n
+        x.f0
+    }
+    print(cb(mut b)) // 27
+    print(b.f0) // 27
+
+    let mut arr = [make_big(10, seed), make_big(30, seed)]
+    let i = if base > 0 { 0 } else { 1 }
+    let j = if base == 2 { 0 } else { 1 }
+    touch_two(mut arr[i], mut arr[j])
+    print(arr[0].f0) // 12
+    touch_two(mut b, mut arr[1])
+    print(b.f0) // 28
+    print(arr[1].f0) // 32
+
+    let mut e = Empty()
+    print(e.touch()) // 7
+
+    let mut nums = [1, 2]
+    let mut text = seed + ""
+    write_arr(mut nums, mut text, 5)
+    print(nums) // [6, 12]
+    print(text) // ok:done
+}
