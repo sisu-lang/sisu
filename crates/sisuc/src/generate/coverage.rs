@@ -950,7 +950,29 @@ fn universe() -> FxHashSet<String> {
                     }
                 }
             }
+            Some("SignedInt") => {
+                for num in NumberType::ACTIVE {
+                    if let NumberType::Int(int) = num
+                        && int.is_signed()
+                    {
+                        universe.insert(format!(
+                            "tir::MathOp::{} on {}",
+                            row[0],
+                            kind_name(int.ty())
+                        ));
+                    }
+                }
+            }
             other => panic!("unexpected receiver class in METHODS: {other:?}"),
+        }
+    }
+    for row in const_rows(&number, "STATIC_METHODS") {
+        match row.get(1).map(String::as_str) {
+            Some("Float") => {
+                universe.insert(format!("tir::MathOp::{} on F32", row[0]));
+                universe.insert(format!("tir::MathOp::{} on F64", row[0]));
+            }
+            other => panic!("unexpected receiver class in STATIC_METHODS: {other:?}"),
         }
     }
     for num in NumberType::ACTIVE {
@@ -4812,12 +4834,20 @@ impl Walk {
         self.mark("tir::ExprKind::Math");
         let name = format!("tir::MathOp::{op:?}");
         self.mark(&name);
-        self.receiver(&name, &operands[0]);
+        if op == tir::MathOp::FromBits {
+            self.receiver(&name, e);
+        } else {
+            self.receiver(&name, &operands[0]);
+        }
         let own = kind(op);
         let leaks = match own {
             Parent::Libm => !matches!(parent, Parent::Libm | Parent::Classify | Parent::Discard),
             Parent::Classify => inexact(&operands[0]) && parent != Parent::Discard,
-            Parent::Discard | Parent::Other => false,
+            Parent::Discard | Parent::Other => {
+                op == tir::MathOp::ToBits
+                    && (inexact(&operands[0])
+                        || matches!(operands[0].kind, tir::ExprKind::Float(x) if x.is_nan()))
+            }
         };
         if leaks {
             self.leaks
@@ -5191,7 +5221,32 @@ fn kind(op: tir::MathOp) -> Parent {
         | tir::MathOp::RotateRight
         | tir::MathOp::WrappingAdd
         | tir::MathOp::WrappingSub
-        | tir::MathOp::WrappingMul => Parent::Other,
+        | tir::MathOp::WrappingMul
+        | tir::MathOp::CheckedAdd
+        | tir::MathOp::CheckedSub
+        | tir::MathOp::CheckedMul
+        | tir::MathOp::CheckedDiv
+        | tir::MathOp::CheckedRem
+        | tir::MathOp::CheckedShl
+        | tir::MathOp::CheckedShr
+        | tir::MathOp::CheckedNeg
+        | tir::MathOp::CheckedAbs
+        | tir::MathOp::SaturatingAdd
+        | tir::MathOp::SaturatingSub
+        | tir::MathOp::SaturatingMul
+        | tir::MathOp::SaturatingNeg
+        | tir::MathOp::SaturatingAbs
+        | tir::MathOp::WrappingNeg
+        | tir::MathOp::WrappingAbs
+        | tir::MathOp::WrappingShl
+        | tir::MathOp::WrappingShr
+        | tir::MathOp::CountZeros
+        | tir::MathOp::LeadingOnes
+        | tir::MathOp::TrailingOnes
+        | tir::MathOp::SwapBytes
+        | tir::MathOp::ReverseBits
+        | tir::MathOp::ToBits
+        | tir::MathOp::FromBits => Parent::Other,
     }
 }
 

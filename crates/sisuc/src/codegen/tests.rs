@@ -10318,3 +10318,50 @@ fn main() {{\n    let b = f1(Big({args}))\n    print(b.a0 + f2(1))\n}}\n"
         "f2 should not keep f1's memory_values table capacity"
     );
 }
+
+#[test]
+fn checked_div_with_constant_divisor_should_fold_inline_at_o2() {
+    // GIVEN a `@noinline` function calling `checked_div(10)` on a signed parameter
+    let src = "@noinline\nfn d(x: i64) -> i64? { x.checked_div(10) }\n\
+fn main() { print(d((read_line() ?? \"\").len() - 50).to_string()) }\n";
+    let context = Context::create();
+    // WHEN compiled at `-O2`
+    let module = optimized_at(&context, src, OptLevel::O2);
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.d(");
+    // THEN the division lowers inline with `sdiv` and zero helper calls
+    assert!(
+        body.contains("sdiv "),
+        "expected inline `sdiv` at -O2:\n{body}"
+    );
+    assert!(
+        !body.contains("call "),
+        "expected zero helper calls at -O2:\n{body}"
+    );
+}
+
+#[test]
+fn checked_div_and_checked_rem_should_lower_branchlessly() {
+    // GIVEN functions calling `checked_div` and `checked_rem`
+    let src = "fn d(x: i64, y: i64) -> i64? { x.checked_div(y) }\n\
+fn r(x: i64, y: i64) -> i64? { x.checked_rem(y) }\n\
+fn main() { print(d(10, 2).to_string()); print(r(10, 3).to_string()) }\n";
+    let context = Context::create();
+    // WHEN compiled without optimization
+    let module = compiled(&context, src);
+    let ir = module.print_to_string().to_string();
+    // THEN both lower with `select` and zero `br` instructions inside the function body
+    for name in ["@sisu.d(", "@sisu.r("] {
+        let body = function_body(&ir, name);
+        assert!(
+            body.contains("select "),
+            "expected `select` in {name}:\n{body}"
+        );
+        assert!(
+            !body
+                .lines()
+                .any(|line| line.trim_start().starts_with("br ")),
+            "expected zero `br` instructions in {name}:\n{body}"
+        );
+    }
+}

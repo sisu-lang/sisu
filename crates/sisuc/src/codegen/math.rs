@@ -1,12 +1,13 @@
 //! Float methods: an LLVM intrinsic each, except `hypot`, which is the one `libm` call.
 
-use inkwell::FloatPredicate;
 use inkwell::intrinsics::Intrinsic;
 use inkwell::types::FloatType as LlvmFloatType;
 use inkwell::values::{BasicValueEnum, FloatValue, FunctionValue, IntValue};
+use inkwell::{FloatPredicate, IntPredicate};
 
 use super::{Codegen, POSITIONED};
-use crate::tir::MathOp;
+use crate::number::IntType;
+use crate::tir::{MathOp, Type};
 
 impl<'ctx> Codegen<'ctx, '_> {
     /// `operands[0].op(operands[1..])`, the operands evaluated left to right. `min`, `max` and
@@ -14,13 +15,40 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// leave the sign of a zero result unspecified, and LLVM picks it differently at `-O0` and
     /// `-O2`. With `lo` above `hi`, `clamp` gives `hi`, as `min(max(x, lo), hi)` does. The
     /// operands are floats: integer `min`, `max` and `clamp` are the prelude's.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive match over every MathOp variant keeps dispatch in one place"
+    )]
     pub(super) fn math(
         &self,
         op: MathOp,
+        operand_ty: Type,
+        result_ty: Type,
         operands: &[BasicValueEnum<'ctx>],
     ) -> BasicValueEnum<'ctx> {
-        if operands[0].is_int_value() {
-            return self.int_math(op, operands).into();
+        match op {
+            MathOp::FromBits => {
+                let float_ty = self
+                    .llvm_type(result_ty)
+                    .expect("from_bits should return a float type");
+                return self
+                    .builder
+                    .build_bit_cast(operands[0], float_ty, "from_bits")
+                    .expect(POSITIONED);
+            }
+            MathOp::ToBits => {
+                let int_ty = self
+                    .llvm_type(result_ty)
+                    .expect("to_bits should return an integer type");
+                return self
+                    .builder
+                    .build_bit_cast(operands[0], int_ty, "to_bits")
+                    .expect(POSITIONED);
+            }
+            _ => {}
+        }
+        if let Some(int) = operand_ty.int_type() {
+            return self.int_math(op, int, result_ty, operands);
         }
         let x = operands[0].into_float_value();
         let float_type = x.get_type();
@@ -50,6 +78,26 @@ impl<'ctx> Codegen<'ctx, '_> {
                 self.float_compare(FloatPredicate::OEQ, magnitude, infinity)
                     .into()
             }
+            MathOp::Abs => self.intrinsic("fabs", float_type, operands).into(),
+            MathOp::Ln => self.intrinsic("log", float_type, operands).into(),
+            MathOp::Min => self.intrinsic("minimumnum", float_type, operands).into(),
+            MathOp::Max => self.intrinsic("maximumnum", float_type, operands).into(),
+            MathOp::Sqrt
+            | MathOp::Floor
+            | MathOp::Ceil
+            | MathOp::Trunc
+            | MathOp::Round
+            | MathOp::Sin
+            | MathOp::Cos
+            | MathOp::Tan
+            | MathOp::Asin
+            | MathOp::Acos
+            | MathOp::Atan
+            | MathOp::Atan2
+            | MathOp::Exp
+            | MathOp::Log10
+            | MathOp::Log2
+            | MathOp::Pow => self.intrinsic(op.name(), float_type, operands).into(),
             MathOp::CountOnes
             | MathOp::LeadingZeros
             | MathOp::TrailingZeros
@@ -57,29 +105,63 @@ impl<'ctx> Codegen<'ctx, '_> {
             | MathOp::RotateRight
             | MathOp::WrappingAdd
             | MathOp::WrappingSub
-            | MathOp::WrappingMul => {
-                unreachable!("integer math ops should take `int_math` above")
-            }
-            _ => {
-                let name = match op {
-                    MathOp::Abs => "fabs",
-                    MathOp::Ln => "log",
-                    MathOp::Min => "minimumnum",
-                    MathOp::Max => "maximumnum",
-                    op => op.name(),
-                };
-                self.intrinsic(name, float_type, operands).into()
+            | MathOp::WrappingMul
+            | MathOp::CheckedAdd
+            | MathOp::CheckedSub
+            | MathOp::CheckedMul
+            | MathOp::CheckedDiv
+            | MathOp::CheckedRem
+            | MathOp::CheckedShl
+            | MathOp::CheckedShr
+            | MathOp::CheckedNeg
+            | MathOp::CheckedAbs
+            | MathOp::SaturatingAdd
+            | MathOp::SaturatingSub
+            | MathOp::SaturatingMul
+            | MathOp::SaturatingNeg
+            | MathOp::SaturatingAbs
+            | MathOp::WrappingNeg
+            | MathOp::WrappingAbs
+            | MathOp::WrappingShl
+            | MathOp::WrappingShr
+            | MathOp::CountZeros
+            | MathOp::LeadingOnes
+            | MathOp::TrailingOnes
+            | MathOp::SwapBytes
+            | MathOp::ReverseBits
+            | MathOp::ToBits
+            | MathOp::FromBits => {
+                unreachable!("non-float math ops should be handled above")
             }
         }
     }
 
-    /// Lowers integer bit-count, rotation, and wrapping arithmetic methods.
-    fn int_math(&self, op: MathOp, operands: &[BasicValueEnum<'ctx>]) -> IntValue<'ctx> {
+    /// Lowers integer checked, saturating, wrapping, rotation, and bit methods branchlessly.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match arm per integer math op keeps the branchless lowerings together"
+    )]
+    fn int_math(
+        &self,
+        op: MathOp,
+        int: IntType,
+        result_ty: Type,
+        operands: &[BasicValueEnum<'ctx>],
+    ) -> BasicValueEnum<'ctx> {
         let x = operands[0].into_int_value();
         let int_ty = x.get_type();
+        let bit_width = int_ty.get_bit_width();
+        let width_u64 = u64::from(bit_width);
+        let signed = int.is_signed();
         let i64_ty = self.context.i64_type();
+        let false_i1 = self.context.bool_type().const_zero();
+        let zero = int_ty.const_zero();
+        let one = int_ty.const_int(1, false);
+        let all_ones = int_ty.const_all_ones();
+        let smin = int_ty.const_int(1_u64 << (bit_width - 1), false);
+        let smax = int_ty.const_int((1_u64 << (bit_width - 1)) - 1, false);
         let zext_i64 = |v: IntValue<'ctx>| {
-            if int_ty.get_bit_width() < 64 {
+            if bit_width < 64 {
                 self.builder
                     .build_int_z_extend(v, i64_ty, "zext")
                     .expect(POSITIONED)
@@ -88,13 +170,18 @@ impl<'ctx> Codegen<'ctx, '_> {
             }
         };
         let trunc_amt = |n: IntValue<'ctx>| {
-            if int_ty.get_bit_width() < 64 {
+            if bit_width < 64 {
                 self.builder
-                    .build_int_truncate(n, int_ty, "rotamt")
+                    .build_int_truncate(n, int_ty, "shamt")
                     .expect(POSITIONED)
             } else {
                 n
             }
+        };
+        let shift_mask = |n: IntValue<'ctx>| {
+            let mask = i64_ty.const_int(width_u64 - 1, false);
+            let masked = self.builder.build_and(n, mask, "shmask").expect(POSITIONED);
+            trunc_amt(masked)
         };
         let call_intrinsic = |name: &str, args: &[BasicValueEnum<'ctx>]| {
             let func = Intrinsic::find(name)
@@ -113,42 +200,241 @@ impl<'ctx> Codegen<'ctx, '_> {
                 .expect("integer bit intrinsic should return an int")
                 .into_int_value()
         };
+        let checked_ovf = |intrinsic: &str, lhs: IntValue<'ctx>, rhs: IntValue<'ctx>| {
+            let (val, ovf) = self.overflowing(intrinsic, lhs, rhs);
+            let ok = self.builder.build_not(ovf, "ok").expect(POSITIONED);
+            self.optional(result_ty, ok, val.into())
+        };
         match op {
-            MathOp::CountOnes => zext_i64(call_intrinsic("llvm.ctpop", &[x.into()])),
+            MathOp::CountOnes => zext_i64(call_intrinsic("llvm.ctpop", &[x.into()])).into(),
+            MathOp::CountZeros => {
+                let inv = self.builder.build_not(x, "inv").expect(POSITIONED);
+                zext_i64(call_intrinsic("llvm.ctpop", &[inv.into()])).into()
+            }
             MathOp::LeadingZeros => {
-                let is_zero_poison = self.context.bool_type().const_zero();
-                zext_i64(call_intrinsic(
-                    "llvm.ctlz",
-                    &[x.into(), is_zero_poison.into()],
-                ))
+                zext_i64(call_intrinsic("llvm.ctlz", &[x.into(), false_i1.into()])).into()
+            }
+            MathOp::LeadingOnes => {
+                let inv = self.builder.build_not(x, "inv").expect(POSITIONED);
+                zext_i64(call_intrinsic("llvm.ctlz", &[inv.into(), false_i1.into()])).into()
             }
             MathOp::TrailingZeros => {
-                let is_zero_poison = self.context.bool_type().const_zero();
-                zext_i64(call_intrinsic(
-                    "llvm.cttz",
-                    &[x.into(), is_zero_poison.into()],
-                ))
+                zext_i64(call_intrinsic("llvm.cttz", &[x.into(), false_i1.into()])).into()
             }
+            MathOp::TrailingOnes => {
+                let inv = self.builder.build_not(x, "inv").expect(POSITIONED);
+                zext_i64(call_intrinsic("llvm.cttz", &[inv.into(), false_i1.into()])).into()
+            }
+            MathOp::SwapBytes => {
+                if bit_width == 8 {
+                    x.into()
+                } else {
+                    call_intrinsic("llvm.bswap", &[x.into()]).into()
+                }
+            }
+            MathOp::ReverseBits => call_intrinsic("llvm.bitreverse", &[x.into()]).into(),
             MathOp::RotateLeft => {
                 let amt = trunc_amt(operands[1].into_int_value());
-                call_intrinsic("llvm.fshl", &[x.into(), x.into(), amt.into()])
+                call_intrinsic("llvm.fshl", &[x.into(), x.into(), amt.into()]).into()
             }
             MathOp::RotateRight => {
                 let amt = trunc_amt(operands[1].into_int_value());
-                call_intrinsic("llvm.fshr", &[x.into(), x.into(), amt.into()])
+                call_intrinsic("llvm.fshr", &[x.into(), x.into(), amt.into()]).into()
             }
             MathOp::WrappingAdd => self
                 .builder
                 .build_int_add(x, operands[1].into_int_value(), "wadd")
-                .expect(POSITIONED),
+                .expect(POSITIONED)
+                .into(),
             MathOp::WrappingSub => self
                 .builder
                 .build_int_sub(x, operands[1].into_int_value(), "wsub")
-                .expect(POSITIONED),
+                .expect(POSITIONED)
+                .into(),
             MathOp::WrappingMul => self
                 .builder
                 .build_int_mul(x, operands[1].into_int_value(), "wmul")
-                .expect(POSITIONED),
+                .expect(POSITIONED)
+                .into(),
+            MathOp::WrappingNeg => self
+                .builder
+                .build_int_sub(zero, x, "wneg")
+                .expect(POSITIONED)
+                .into(),
+            MathOp::WrappingAbs => call_intrinsic("llvm.abs", &[x.into(), false_i1.into()]).into(),
+            MathOp::WrappingShl => {
+                let amt = shift_mask(operands[1].into_int_value());
+                self.builder
+                    .build_left_shift(x, amt, "wshl")
+                    .expect(POSITIONED)
+                    .into()
+            }
+            MathOp::WrappingShr => {
+                let amt = shift_mask(operands[1].into_int_value());
+                self.builder
+                    .build_right_shift(x, amt, signed, "wshr")
+                    .expect(POSITIONED)
+                    .into()
+            }
+            MathOp::SaturatingAdd => {
+                let name = if signed {
+                    "llvm.sadd.sat"
+                } else {
+                    "llvm.uadd.sat"
+                };
+                call_intrinsic(name, &[x.into(), operands[1]]).into()
+            }
+            MathOp::SaturatingSub => {
+                let name = if signed {
+                    "llvm.ssub.sat"
+                } else {
+                    "llvm.usub.sat"
+                };
+                call_intrinsic(name, &[x.into(), operands[1]]).into()
+            }
+            MathOp::SaturatingMul => {
+                let rhs = operands[1].into_int_value();
+                let name = if signed {
+                    "llvm.smul.with.overflow"
+                } else {
+                    "llvm.umul.with.overflow"
+                };
+                let (val, ovf) = self.overflowing(name, x, rhs);
+                let limit = if signed {
+                    let xor = self.builder.build_xor(x, rhs, "sign").expect(POSITIONED);
+                    let neg = self
+                        .builder
+                        .build_int_compare(IntPredicate::SLT, xor, zero, "neg")
+                        .expect(POSITIONED);
+                    self.builder
+                        .build_select(neg, smin, smax, "limit")
+                        .expect(POSITIONED)
+                        .into_int_value()
+                } else {
+                    all_ones
+                };
+                self.builder
+                    .build_select(ovf, limit, val, "smul_sat")
+                    .expect(POSITIONED)
+            }
+            MathOp::SaturatingNeg => {
+                call_intrinsic("llvm.ssub.sat", &[zero.into(), x.into()]).into()
+            }
+            MathOp::SaturatingAbs => {
+                let neg = self
+                    .builder
+                    .build_int_compare(IntPredicate::SLT, x, zero, "neg")
+                    .expect(POSITIONED);
+                let sat_neg = call_intrinsic("llvm.ssub.sat", &[zero.into(), x.into()]);
+                self.builder
+                    .build_select(neg, sat_neg, x, "sabs_sat")
+                    .expect(POSITIONED)
+            }
+            MathOp::CheckedAdd => checked_ovf(
+                if signed {
+                    "llvm.sadd.with.overflow"
+                } else {
+                    "llvm.uadd.with.overflow"
+                },
+                x,
+                operands[1].into_int_value(),
+            ),
+            MathOp::CheckedSub => checked_ovf(
+                if signed {
+                    "llvm.ssub.with.overflow"
+                } else {
+                    "llvm.usub.with.overflow"
+                },
+                x,
+                operands[1].into_int_value(),
+            ),
+            MathOp::CheckedMul => checked_ovf(
+                if signed {
+                    "llvm.smul.with.overflow"
+                } else {
+                    "llvm.umul.with.overflow"
+                },
+                x,
+                operands[1].into_int_value(),
+            ),
+            MathOp::CheckedDiv | MathOp::CheckedRem => {
+                let rhs = operands[1].into_int_value();
+                let is_zero = self
+                    .builder
+                    .build_int_compare(IntPredicate::EQ, rhs, zero, "divzero")
+                    .expect(POSITIONED);
+                let bad = if signed {
+                    let is_min = self
+                        .builder
+                        .build_int_compare(IntPredicate::EQ, x, smin, "ismin")
+                        .expect(POSITIONED);
+                    let is_neg_one = self
+                        .builder
+                        .build_int_compare(IntPredicate::EQ, rhs, all_ones, "isneg1")
+                        .expect(POSITIONED);
+                    let ovf = self
+                        .builder
+                        .build_and(is_min, is_neg_one, "divovf")
+                        .expect(POSITIONED);
+                    self.builder
+                        .build_or(is_zero, ovf, "bad")
+                        .expect(POSITIONED)
+                } else {
+                    is_zero
+                };
+                let safe_rhs = self
+                    .builder
+                    .build_select(bad, one, rhs, "saferhs")
+                    .expect(POSITIONED)
+                    .into_int_value();
+                let res = match (op, signed) {
+                    (MathOp::CheckedDiv, true) => {
+                        self.builder.build_int_signed_div(x, safe_rhs, "cdiv")
+                    }
+                    (MathOp::CheckedDiv, false) => {
+                        self.builder.build_int_unsigned_div(x, safe_rhs, "cdiv")
+                    }
+                    (MathOp::CheckedRem, true) => {
+                        self.builder.build_int_signed_rem(x, safe_rhs, "crem")
+                    }
+                    (MathOp::CheckedRem, false) => {
+                        self.builder.build_int_unsigned_rem(x, safe_rhs, "crem")
+                    }
+                    _ => unreachable!("outer arm matches CheckedDiv | CheckedRem"),
+                }
+                .expect(POSITIONED);
+                let ok = self.builder.build_not(bad, "ok").expect(POSITIONED);
+                self.optional(result_ty, ok, res.into())
+            }
+            MathOp::CheckedNeg => checked_ovf("llvm.ssub.with.overflow", zero, x),
+            MathOp::CheckedAbs => {
+                let ovf = self
+                    .builder
+                    .build_int_compare(IntPredicate::EQ, x, smin, "ismin")
+                    .expect(POSITIONED);
+                let val = call_intrinsic("llvm.abs", &[x.into(), false_i1.into()]);
+                let ok = self.builder.build_not(ovf, "ok").expect(POSITIONED);
+                self.optional(result_ty, ok, val.into())
+            }
+            MathOp::CheckedShl | MathOp::CheckedShr => {
+                let n = operands[1].into_int_value();
+                let width_val = i64_ty.const_int(width_u64, false);
+                let ok = self
+                    .builder
+                    .build_int_compare(IntPredicate::ULT, n, width_val, "shok")
+                    .expect(POSITIONED);
+                let safe_n = shift_mask(n);
+                let val = if op == MathOp::CheckedShl {
+                    self.builder
+                        .build_left_shift(x, safe_n, "cshl")
+                        .expect(POSITIONED)
+                } else {
+                    self.builder
+                        .build_right_shift(x, safe_n, signed, "cshr")
+                        .expect(POSITIONED)
+                };
+                self.optional(result_ty, ok, val.into())
+            }
             MathOp::Abs
             | MathOp::Sqrt
             | MathOp::Floor
@@ -173,7 +459,9 @@ impl<'ctx> Codegen<'ctx, '_> {
             | MathOp::Clamp
             | MathOp::IsNan
             | MathOp::IsFinite
-            | MathOp::IsInfinite => unreachable!("only integer math ops should reach `int_math`"),
+            | MathOp::IsInfinite
+            | MathOp::ToBits
+            | MathOp::FromBits => unreachable!("only integer math ops should reach `int_math`"),
         }
     }
 

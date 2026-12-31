@@ -1260,8 +1260,13 @@ impl<'ctx> Codegen<'ctx, '_> {
                 }
             }
             Rvalue::Math { op, operands } => {
-                let values: Vec<_> = operands.iter().map(|o| self.operand(o).0).collect();
-                self.math(*op, &values)
+                let (first_val, operand_ty) = self.operand(&operands[0]);
+                let mut values = Vec::with_capacity(operands.len());
+                values.push(first_val);
+                for o in &operands[1..] {
+                    values.push(self.operand(o).0);
+                }
+                self.math(*op, operand_ty, ty(), &values)
             }
             Rvalue::Unary { op, operand, span } => {
                 let (value, ty) = self.operand(operand);

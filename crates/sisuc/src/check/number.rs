@@ -4,7 +4,7 @@
 use std::f64::consts;
 
 use super::alias::Via;
-use super::expr::{no_member, postfix, typed, unlabeled};
+use super::expr::{no_member, no_member_static, postfix, typed, unlabeled};
 use super::generic::Site;
 use super::names::{self, ItemId, Position, Resolved};
 use super::reports::Reported;
@@ -20,6 +20,7 @@ use crate::tir::{self, MathOp, Type, TypeKind};
 enum ReceiverClass {
     Float,
     AnyInt,
+    SignedInt,
 }
 
 impl ReceiverClass {
@@ -27,6 +28,7 @@ impl ReceiverClass {
         match self {
             ReceiverClass::Float => ty.is_float(),
             ReceiverClass::AnyInt => ty.is_int(),
+            ReceiverClass::SignedInt => ty.int_type().is_some_and(IntType::is_signed),
         }
     }
 }
@@ -36,6 +38,7 @@ impl ReceiverClass {
 pub(super) enum ParamType {
     Receiver,
     I64,
+    FloatBits,
 }
 
 impl ParamType {
@@ -43,6 +46,7 @@ impl ParamType {
         match self {
             ParamType::Receiver => receiver,
             ParamType::I64 => Type::I64,
+            ParamType::FloatBits => float_bits_type(receiver),
         }
     }
 }
@@ -51,17 +55,29 @@ impl ParamType {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ResultType {
     Receiver,
+    OptionalReceiver,
     I64,
     Bool,
+    FloatBits,
 }
 
 impl ResultType {
     fn resolve(self, receiver: Type) -> Type {
         match self {
             ResultType::Receiver => receiver,
+            ResultType::OptionalReceiver => Type::optional(receiver),
             ResultType::I64 => Type::I64,
             ResultType::Bool => Type::BOOL,
+            ResultType::FloatBits => float_bits_type(receiver),
         }
+    }
+}
+
+fn float_bits_type(ty: Type) -> Type {
+    match ty.float_type() {
+        Some(FloatType::F32) => Type::U32,
+        Some(FloatType::F64) => Type::U64,
+        None => unreachable!("float bit conversions only apply to float types"),
     }
 }
 
@@ -299,7 +315,184 @@ const METHODS: &[(MathOp, ReceiverClass, usize, ParamType, ResultType)] = &[
         ParamType::Receiver,
         ResultType::Receiver,
     ),
+    (
+        MathOp::CheckedAdd,
+        ReceiverClass::AnyInt,
+        1,
+        ParamType::Receiver,
+        ResultType::OptionalReceiver,
+    ),
+    (
+        MathOp::CheckedSub,
+        ReceiverClass::AnyInt,
+        1,
+        ParamType::Receiver,
+        ResultType::OptionalReceiver,
+    ),
+    (
+        MathOp::CheckedMul,
+        ReceiverClass::AnyInt,
+        1,
+        ParamType::Receiver,
+        ResultType::OptionalReceiver,
+    ),
+    (
+        MathOp::CheckedDiv,
+        ReceiverClass::AnyInt,
+        1,
+        ParamType::Receiver,
+        ResultType::OptionalReceiver,
+    ),
+    (
+        MathOp::CheckedRem,
+        ReceiverClass::AnyInt,
+        1,
+        ParamType::Receiver,
+        ResultType::OptionalReceiver,
+    ),
+    (
+        MathOp::CheckedShl,
+        ReceiverClass::AnyInt,
+        1,
+        ParamType::I64,
+        ResultType::OptionalReceiver,
+    ),
+    (
+        MathOp::CheckedShr,
+        ReceiverClass::AnyInt,
+        1,
+        ParamType::I64,
+        ResultType::OptionalReceiver,
+    ),
+    (
+        MathOp::CheckedNeg,
+        ReceiverClass::SignedInt,
+        0,
+        ParamType::Receiver,
+        ResultType::OptionalReceiver,
+    ),
+    (
+        MathOp::CheckedAbs,
+        ReceiverClass::SignedInt,
+        0,
+        ParamType::Receiver,
+        ResultType::OptionalReceiver,
+    ),
+    (
+        MathOp::SaturatingAdd,
+        ReceiverClass::AnyInt,
+        1,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::SaturatingSub,
+        ReceiverClass::AnyInt,
+        1,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::SaturatingMul,
+        ReceiverClass::AnyInt,
+        1,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::SaturatingNeg,
+        ReceiverClass::SignedInt,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::SaturatingAbs,
+        ReceiverClass::SignedInt,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::WrappingNeg,
+        ReceiverClass::AnyInt,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::WrappingAbs,
+        ReceiverClass::SignedInt,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::WrappingShl,
+        ReceiverClass::AnyInt,
+        1,
+        ParamType::I64,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::WrappingShr,
+        ReceiverClass::AnyInt,
+        1,
+        ParamType::I64,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::CountZeros,
+        ReceiverClass::AnyInt,
+        0,
+        ParamType::Receiver,
+        ResultType::I64,
+    ),
+    (
+        MathOp::LeadingOnes,
+        ReceiverClass::AnyInt,
+        0,
+        ParamType::Receiver,
+        ResultType::I64,
+    ),
+    (
+        MathOp::TrailingOnes,
+        ReceiverClass::AnyInt,
+        0,
+        ParamType::Receiver,
+        ResultType::I64,
+    ),
+    (
+        MathOp::SwapBytes,
+        ReceiverClass::AnyInt,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::ReverseBits,
+        ReceiverClass::AnyInt,
+        0,
+        ParamType::Receiver,
+        ResultType::Receiver,
+    ),
+    (
+        MathOp::ToBits,
+        ReceiverClass::Float,
+        0,
+        ParamType::Receiver,
+        ResultType::FloatBits,
+    ),
 ];
+
+/// Compiler-provided static `MathOp` methods called on the type name itself.
+const STATIC_METHODS: &[(MathOp, ReceiverClass, usize, ParamType, ResultType)] = &[(
+    MathOp::FromBits,
+    ReceiverClass::Float,
+    1,
+    ParamType::FloatBits,
+    ResultType::Receiver,
+)];
 
 /// The constants on `f32`: `f32.pi` is `f32::consts::PI`.
 const CONSTANTS_F32: &[(&str, f32)] = &[
@@ -346,6 +539,23 @@ pub(super) fn method(ty: Type, name: &str) -> Option<(MathOp, usize)> {
         .iter()
         .find(|(op, class, ..)| class.matches(ty) && op.name() == name)
         .map(|&(op, _, params, ..)| (op, params))
+}
+
+/// The static `MathOp` method `name` on type `ty`, if any.
+fn static_method(ty: Type, name: &str) -> Option<(MathOp, usize, ParamType, ResultType)> {
+    STATIC_METHODS
+        .iter()
+        .find(|(op, class, ..)| class.matches(ty) && op.name() == name)
+        .map(|&(op, _, params, param_ty, result_ty)| (op, params, param_ty, result_ty))
+}
+
+/// Names of static methods supported by `ty`.
+fn static_method_names(ty: Type) -> Vec<&'static str> {
+    STATIC_METHODS
+        .iter()
+        .filter(|(_, class, ..)| class.matches(ty))
+        .map(|(op, ..)| op.name())
+        .collect()
 }
 
 /// The parameter count and parameter type of any compiler-provided method on `ty`, including
@@ -494,17 +704,79 @@ impl Checker<'_> {
         }
         let ty = self.built_in_of(name)?;
         if let Some((args, _)) = call {
-            if !ty.is_number() || self.built_in_arity(ty, member.name.as_str()).is_none() {
+            if let Some((op, params, param_ty, result_ty)) = static_method(ty, member.name.as_str())
+            {
+                if let Some(id) = alias {
+                    self.deprecated_use(ident.span, super::attribute::DeprecatedDecl::Alias(id));
+                }
+                let result = result_ty.resolve(ty);
+                if args.len() != params {
+                    let d = DiagnosticKind::ArgumentCount {
+                        name: self.method_name(ty, member.name.as_str()),
+                        want: params,
+                        want_max: None,
+                        found: args.len(),
+                        at: span,
+                    };
+                    return Some(self.rejected(d.into(), args, Some(result)));
+                }
+                let labeled = self.labels(args);
+                let want = param_ty.resolve(ty);
+                let checked: Vec<_> = args
+                    .iter()
+                    .map(|arg| {
+                        self.operand(&arg.value, Expectation::Required(want, Origin::None))
+                            .0
+                    })
+                    .collect();
+                let operands: Result<Vec<_>, Poisoned> = checked.into_iter().collect();
+                let kind = unlabeled(operands, labeled)
+                    .map(|operands| tir::ExprKind::Math { op, operands });
+                let checked = super::expr::typed(span, result, false, kind);
+                if checked.is_ok()
+                    && angles.is_none()
+                    && let Via::To(through) = self.through(name)
+                    && !through.params.is_empty()
+                {
+                    let reported = self.report_unbound_alias(site, &through, Some((member, true)));
+                    return Some(Err(Poisoned::untyped(reported)));
+                }
+                return Some(checked);
+            }
+            if ty.is_number() && self.built_in_arity(ty, member.name.as_str()).is_some() {
+                let checked = self.math_call(written, member, args, Some(ty))?;
+                if let Some(id) = alias {
+                    self.deprecated_use(ident.span, super::attribute::DeprecatedDecl::Alias(id));
+                }
+                return Some(checked);
+            }
+            // Language-interface methods keep E0105 on a type name so numbers never look missing
+            // them.
+            if matches!(member.name.as_str(), "to_string" | "eq" | "less") || !ty.is_number() {
                 return None;
             }
-            let checked = self.math_call(written, member, args, Some(ty))?;
             if let Some(id) = alias {
                 self.deprecated_use(ident.span, super::attribute::DeprecatedDecl::Alias(id));
             }
-            return Some(checked);
+            let d = no_member(
+                Definition::Method,
+                ty.to_string(),
+                member,
+                static_method_names(ty),
+            );
+            return Some(self.rejected_lookup(d, member, args));
         }
         if let Some(id) = alias {
             self.deprecated_use(ident.span, super::attribute::DeprecatedDecl::Alias(id));
+        }
+        if static_method(ty, member.name.as_str()).is_some() {
+            let d = no_member_static(
+                Definition::Constant,
+                ty.to_string(),
+                member,
+                format!("{ty}.{}(...)", member.name),
+            );
+            return Some(Err(Poisoned::untyped(self.diagnostics.error(d))));
         }
         let expr = match ty.number_type() {
             Some(NumberType::Int(int)) => {
@@ -750,6 +1022,11 @@ impl Checker<'_> {
             .iter()
             .find(|(op, class, ..)| class.matches(ty) && op.name() == method.name.as_str())
         else {
+            if static_method(ty, method.name.as_str()).is_some() {
+                let call_hint = self.static_call_hint(ty, method.name.as_str(), args);
+                let d = no_member_static(Definition::Method, self.type_name(ty), method, call_hint);
+                return self.rejected_lookup(d, method, args);
+            }
             if let Some(&reported) = self.rejected_methods.get(&method.name) {
                 return self.call_of_rejected_method(method, args, reported);
             }
@@ -794,5 +1071,22 @@ impl Checker<'_> {
         let kind =
             unlabeled(operands, labeled).map(|operands| tir::ExprKind::Math { op, operands });
         typed(span, result, false, kind)
+    }
+
+    /// Formats `<ty>.<name>(<args>)` for help text when a static method is called on a value.
+    fn static_call_hint(&self, ty: Type, name: &str, args: &[ast::Arg]) -> String {
+        let inner = match (args.first(), args.last()) {
+            (Some(first), Some(last)) => {
+                let start = first
+                    .label
+                    .as_ref()
+                    .map_or(first.value.span, |l| l.span)
+                    .start();
+                let span = Span::new(start, last.value.span.end());
+                self.source.quote(span).unwrap_or_else(|| "...".to_string())
+            }
+            _ => String::new(),
+        };
+        format!("{ty}.{name}({inner})")
     }
 }

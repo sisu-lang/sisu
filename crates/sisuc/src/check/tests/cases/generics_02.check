@@ -13,7 +13,7 @@ struct Point {
 }
 fn main() {}
 === expect codes ===
-E0105 1:10
+E0063 1:14
 === case arguments_should_bind_type_parameters [0] ===
 === source ===
 fn g() -> i64? { first([3, 9, 2]) }

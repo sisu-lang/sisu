@@ -1,0 +1,102 @@
+// GIVEN all eight integer widths and extreme shift amounts
+// WHEN checked and wrapping shifts run at boundary and out-of-range amounts
+// THEN checked shifts return None out of range and wrapping shifts reduce modulo bit width
+
+fn main() {
+    let si8: i8 = -16
+    let si16: i16 = -16
+    let si32: i32 = -16
+    let si64: i64 = -16
+    let ui8: u8 = 1
+    let ui16: u16 = 1
+    let ui32: u32 = 1
+    let ui64: u64 = 1
+
+    print(si8.checked_shl(1).to_string())
+    print(si8.checked_shl(i64.min).to_string())
+    print(si8.checked_shl(i64.max).to_string())
+    print(si8.checked_shr(2).to_string())
+    print(si8.checked_shr(i64.min).to_string())
+    print(si8.checked_shr(i64.max).to_string())
+    print(si8.wrapping_shl(i64.min))
+    print(si8.wrapping_shl(i64.max))
+    print(si8.wrapping_shr(i64.min))
+    print(si8.wrapping_shr(i64.max))
+
+    print(si16.checked_shl(1).to_string())
+    print(si16.checked_shl(i64.min).to_string())
+    print(si16.checked_shl(i64.max).to_string())
+    print(si16.checked_shr(2).to_string())
+    print(si16.checked_shr(i64.min).to_string())
+    print(si16.checked_shr(i64.max).to_string())
+    print(si16.wrapping_shl(i64.min))
+    print(si16.wrapping_shl(i64.max))
+    print(si16.wrapping_shr(i64.min))
+    print(si16.wrapping_shr(i64.max))
+
+    print(si32.checked_shl(1).to_string())
+    print(si32.checked_shl(i64.min).to_string())
+    print(si32.checked_shl(i64.max).to_string())
+    print(si32.checked_shr(2).to_string())
+    print(si32.checked_shr(i64.min).to_string())
+    print(si32.checked_shr(i64.max).to_string())
+    print(si32.wrapping_shl(i64.min))
+    print(si32.wrapping_shl(i64.max))
+    print(si32.wrapping_shr(i64.min))
+    print(si32.wrapping_shr(i64.max))
+
+    print(si64.checked_shl(1).to_string())
+    print(si64.checked_shl(i64.min).to_string())
+    print(si64.checked_shl(i64.max).to_string())
+    print(si64.checked_shr(2).to_string())
+    print(si64.checked_shr(i64.min).to_string())
+    print(si64.checked_shr(i64.max).to_string())
+    print(si64.wrapping_shl(i64.min))
+    print(si64.wrapping_shl(i64.max))
+    print(si64.wrapping_shr(i64.min))
+    print(si64.wrapping_shr(i64.max))
+
+    print(ui8.checked_shl(7).to_string())
+    print(ui8.checked_shl(i64.min).to_string())
+    print(ui8.checked_shl(i64.max).to_string())
+    print(ui8.checked_shr(0).to_string())
+    print(ui8.checked_shr(i64.min).to_string())
+    print(ui8.checked_shr(i64.max).to_string())
+    print(ui8.wrapping_shl(i64.min))
+    print(ui8.wrapping_shl(i64.max))
+    print(ui8.wrapping_shr(i64.min))
+    print(ui8.wrapping_shr(i64.max))
+
+    print(ui16.checked_shl(15).to_string())
+    print(ui16.checked_shl(i64.min).to_string())
+    print(ui16.checked_shl(i64.max).to_string())
+    print(ui16.checked_shr(0).to_string())
+    print(ui16.checked_shr(i64.min).to_string())
+    print(ui16.checked_shr(i64.max).to_string())
+    print(ui16.wrapping_shl(i64.min))
+    print(ui16.wrapping_shl(i64.max))
+    print(ui16.wrapping_shr(i64.min))
+    print(ui16.wrapping_shr(i64.max))
+
+    print(ui32.checked_shl(31).to_string())
+    print(ui32.checked_shl(i64.min).to_string())
+    print(ui32.checked_shl(i64.max).to_string())
+    print(ui32.checked_shr(0).to_string())
+    print(ui32.checked_shr(i64.min).to_string())
+    print(ui32.checked_shr(i64.max).to_string())
+    print(ui32.wrapping_shl(i64.min))
+    print(ui32.wrapping_shl(i64.max))
+    print(ui32.wrapping_shr(i64.min))
+    print(ui32.wrapping_shr(i64.max))
+
+    print(ui64.checked_shl(63).to_string())
+    print(ui64.checked_shl(i64.min).to_string())
+    print(ui64.checked_shl(i64.max).to_string())
+    print(ui64.checked_shr(0).to_string())
+    print(ui64.checked_shr(i64.min).to_string())
+    print(ui64.checked_shr(i64.max).to_string())
+    print(ui64.wrapping_shl(i64.min))
+    print(ui64.wrapping_shl(i64.max))
+    print(ui64.wrapping_shr(i64.min))
+    print(ui64.wrapping_shr(i64.max))
+}

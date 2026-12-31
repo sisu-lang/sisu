@@ -1232,6 +1232,8 @@ pub(crate) enum DiagnosticKind {
         suggestion: Option<Suggestion>,
         /// For a type parameter: the bound that gives the method.
         add: Option<AddBound>,
+        /// For a static built-in method called on a value or without `()`.
+        static_call: Option<String>,
     },
     /// The constructor argument at `at`, after the last of the `fields` fields of `class`.
     TooManyArguments {
@@ -7129,6 +7131,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 at,
                 suggestion,
                 add,
+                static_call,
             } => {
                 let d = similar(
                     Diagnostic::coded(
@@ -7137,11 +7140,19 @@ impl From<DiagnosticKind> for Diagnostic {
                         format!("`{owner}` has no {} `{name}`", kind.word()),
                     ),
                     at,
-                    suggestion,
+                    if static_call.is_some() {
+                        None
+                    } else {
+                        suggestion
+                    },
                 );
-                match add {
-                    Some(add) => d.with_help(add.help()),
-                    None => d,
+                if let Some(call) = static_call {
+                    d.with_help(format!("call it on the type: `{call}`"))
+                } else {
+                    match add {
+                        Some(add) => d.with_help(add.help()),
+                        None => d,
+                    }
                 }
             }
             DiagnosticKind::TooManyArguments { class, fields, at } => {

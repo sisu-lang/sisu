@@ -989,7 +989,7 @@ fn main() {
 
 === expect errors ===
 E0170 9:34
-E0105 10:17
+E0063 10:23
 === case operators_and_any_conversions_should_handle_misfits_chains_and_nested_optionals [0] ===
 === source ===
 interface I {
