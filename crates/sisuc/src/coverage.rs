@@ -493,8 +493,8 @@ fn walk_stmt(map: &mut CoverageMap, stmt: &mut tir::Stmt) {
             cover,
         } => {
             walk_place(map, place);
-            if let Some(cover) = cover {
-                number_branch(map, cover);
+            for entry in cover {
+                number_branch(map, entry);
             }
             walk_expr(map, value);
         }
@@ -940,8 +940,8 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
                     cover,
                 } = &mut **safe;
                 walk_place(map, place);
-                if let Some(cover) = cover {
-                    number_branch(map, cover);
+                for entry in cover {
+                    number_branch(map, entry);
                 }
                 walk_block(map, lets);
             }
@@ -1747,8 +1747,8 @@ fn t() {
             .iter()
             .filter(|p| p.kind == CoverageKind::OptionalChainNone)
             .collect();
-        assert_eq!(chain_present.len(), 2);
-        assert_eq!(chain_absent.len(), 2);
+        assert_eq!(chain_present.len(), 3);
+        assert_eq!(chain_absent.len(), 3);
         for pt in chain_present.into_iter().chain(chain_absent) {
             assert_eq!(
                 cov_bytes[pt.id as usize],
@@ -1801,13 +1801,13 @@ fn t() {
             .collect();
         assert_eq!(
             present_pts.len(),
-            1,
-            "c?.xs?.push should emit one optional_chain_some point"
+            2,
+            "c?.xs?.push should emit two optional_chain_some points"
         );
         assert_eq!(
             absent_pts.len(),
-            1,
-            "c?.xs?.push should emit one optional_chain_none point"
+            2,
+            "c?.xs?.push should emit two optional_chain_none points"
         );
         let outer_some = present_pts
             .iter()
@@ -1816,6 +1816,14 @@ fn t() {
         assert_eq!(
             slice(src, outer_some.body_span.unwrap()),
             "xs?.push(\n    1\n  )"
+        );
+        let inner_some = present_pts
+            .iter()
+            .find(|p| pos(src, p.span) == "3:8")
+            .expect("inner ?. should be at 3:8");
+        assert_eq!(
+            slice(src, inner_some.body_span.unwrap()),
+            "push(\n    1\n  )"
         );
     }
 
@@ -2514,5 +2522,152 @@ fn set_str(mut a: [Box?]) {
         walk_expr(&mut map, &mut call);
         // THEN branches in both callee and argument are instrumented
         assert!(map.points.len() >= 4, "{:?}", map.points);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checks chained optional assign, compound, push, mut self, boxed node, and literal spans"
+    )]
+    fn coverage_numbering_should_record_every_qdot_in_chained_writes_and_mut_calls() {
+        let cases: &[(&str, &str, &[&str])] = &[
+            (
+                "chained_assign",
+                "\
+struct B { c: i64 }
+struct A { b: B? }
+fn f(mut a: A?) {
+    a?.b?.c = 1
+}
+",
+                &["4:6", "4:9"],
+            ),
+            (
+                "chained_compound_int",
+                "\
+struct B { c: i64 }
+struct A { b: B? }
+fn f(mut a: A?) {
+    a?.b?.c += 2
+}
+",
+                &["4:6", "4:9"],
+            ),
+            (
+                "chained_compound_string",
+                "\
+struct B { s: string }
+struct A { b: B? }
+fn f(mut a: A?) {
+    a?.b?.s += \"!\"
+}
+",
+                &["4:6", "4:9"],
+            ),
+            (
+                "chained_push_two_steps",
+                "\
+struct A { xs: [i64]? }
+fn f(mut a: A?) {
+    a?.xs?.push(7)
+}
+",
+                &["3:6", "3:10"],
+            ),
+            (
+                "chained_push_three_steps",
+                "\
+struct B { xs: [i64]? }
+struct A { b: B? }
+fn f(mut a: A?) {
+    a?.b?.xs?.push(7)
+}
+",
+                &["4:6", "4:9", "4:13"],
+            ),
+            (
+                "chained_push_non_optional_array",
+                "\
+struct B { xs: [i64] }
+struct A { b: B? }
+fn f(mut a: A?) {
+    a?.b?.xs?.push(7)
+}
+",
+                &["4:6", "4:9"],
+            ),
+            (
+                "chained_mut_self_struct",
+                "\
+struct B {
+    c: i64
+    fn bump(mut self) { self.c += 1 }
+}
+struct A { b: B? }
+fn f(mut a: A?) {
+    a?.b?.bump()
+}
+",
+                &["7:6", "7:9"],
+            ),
+            (
+                "chained_mut_self_any",
+                "\
+interface Inc { fn inc(mut self) }
+struct Boxed { c: (any Inc)? }
+fn f(mut b: Boxed?) {
+    b?.c?.inc()
+}
+",
+                &["4:6", "4:9"],
+            ),
+            (
+                "chained_recursive_boxed_assign",
+                "\
+struct Node {
+    val: i64
+    next: Node?
+}
+fn f(mut n: Node?) {
+    n?.next?.val = 9
+}
+",
+                &["6:6", "6:12"],
+            ),
+            (
+                // Contains a `?.` string literal before the real `?.` operators.
+                "chained_assign_with_qdot_literal",
+                "\
+struct B { c: i64 }
+struct A { b: B? }
+fn idx(s: string) -> i64 { s.len() - 2 }
+fn f(mut xs: [A?]) {
+    xs[idx(\"?.\")]?.b?.c = 1
+}
+",
+                &["5:18", "5:21"],
+            ),
+        ];
+
+        for &(name, src, expected) in cases {
+            let (_, map) = numbered(src);
+            let some_points: Vec<_> = map
+                .points
+                .iter()
+                .filter(|p| p.kind == CoverageKind::OptionalChainSome)
+                .collect();
+            let none_points: Vec<_> = map
+                .points
+                .iter()
+                .filter(|p| p.kind == CoverageKind::OptionalChainNone)
+                .collect();
+            let some_pos: Vec<_> = some_points.iter().map(|p| pos(src, p.span)).collect();
+            let none_pos: Vec<_> = none_points.iter().map(|p| pos(src, p.span)).collect();
+            assert_eq!(some_pos, expected, "{name}: OptionalChainSome spans");
+            assert_eq!(none_pos, expected, "{name}: OptionalChainNone spans");
+            for p in some_points.iter().chain(none_points.iter()) {
+                assert_eq!(slice(src, p.span), "?.", "{name}: span token slice");
+            }
+        }
     }
 }

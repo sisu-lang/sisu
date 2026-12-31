@@ -1055,7 +1055,7 @@ impl Checker<'_> {
             place: tir::Place::Local(counter),
             value: expr(next, Type::I64),
             span,
-            cover: None,
+            cover: Vec::new(),
         };
         let block = |stmts| tir::Block {
             stmts,
@@ -1076,7 +1076,7 @@ impl Checker<'_> {
                     place: tir::Place::Local(go),
                     value: expr(last, Type::BOOL),
                     span,
-                    cover: None,
+                    cover: Vec::new(),
                 },
                 tir::Stmt::Expr(expr(
                     ExprKind::If {

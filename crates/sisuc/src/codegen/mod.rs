@@ -1005,29 +1005,12 @@ impl<'ctx> Codegen<'ctx, '_> {
                 let present = self.present_at(address, ty, boxed);
                 self.branch_on(present, self.block(*some), self.block(*none));
             }
-            Terminator::TestPresentChain { place, some, none } => {
-                self.check_not_moved(place.local);
-                let (address, _) = self.slot(place.local);
-                let mut cursor = PlaceCursor {
-                    address,
-                    ty: self.types[place.local.0],
-                    tag: None,
-                    boxed: false,
-                };
-                let function = self.current_function();
-                let none = self.block(*none);
-                for projection in &place.projections {
-                    if *projection == Projection::Some {
-                        let next = self.context.append_basic_block(function, "present");
-                        let present = self.present_at(cursor.address, cursor.ty, cursor.boxed);
-                        self.branch_on(present, next, none);
-                        self.builder.position_at_end(next);
-                    }
-                    cursor = self.step_located(cursor, projection, true);
-                }
-                let present = self.present_at(cursor.address, cursor.ty, cursor.boxed);
-                self.branch_on(present, self.block(*some), none);
-            }
+            Terminator::TestPresentChain {
+                place,
+                some,
+                none,
+                cover,
+            } => self.test_present_chain(place, *some, *none, cover),
             Terminator::SwitchValue {
                 operand,
                 arms,
@@ -1053,6 +1036,63 @@ impl<'ctx> Codegen<'ctx, '_> {
             }
             Terminator::Unreachable => self.trap(),
         }
+    }
+
+    fn test_present_chain(
+        &self,
+        place: &Place,
+        some: BlockId,
+        none: BlockId,
+        cover: &[(u32, u32)],
+    ) {
+        self.check_not_moved(place.local);
+        let (address, _) = self.slot(place.local);
+        let mut cursor = PlaceCursor {
+            address,
+            ty: self.types[place.local.0],
+            tag: None,
+            boxed: false,
+        };
+        let function = self.current_function();
+        let none = self.block(none);
+        let mut cover = cover.iter();
+        for projection in &place.projections {
+            if *projection == Projection::Some {
+                let next = self.context.append_basic_block(function, "present");
+                let present = self.present_at(cursor.address, cursor.ty, cursor.boxed);
+                if let Some(&(absent_id, present_id)) = cover.next() {
+                    let absent = self.context.append_basic_block(function, "absent");
+                    self.branch_on(present, next, absent);
+                    self.builder.position_at_end(absent);
+                    self.emit_cover(absent_id);
+                    self.branch_to(none);
+                    self.builder.position_at_end(next);
+                    self.emit_cover(present_id);
+                } else {
+                    self.branch_on(present, next, none);
+                    self.builder.position_at_end(next);
+                }
+            }
+            cursor = self.step_located(cursor, projection, true);
+        }
+        let present = self.present_at(cursor.address, cursor.ty, cursor.boxed);
+        if let Some(&(absent_id, present_id)) = cover.next() {
+            let last = self.context.append_basic_block(function, "present");
+            let absent = self.context.append_basic_block(function, "absent");
+            self.branch_on(present, last, absent);
+            self.builder.position_at_end(absent);
+            self.emit_cover(absent_id);
+            self.branch_to(none);
+            self.builder.position_at_end(last);
+            self.emit_cover(present_id);
+            self.branch_to(self.block(some));
+        } else {
+            self.branch_on(present, self.block(some), none);
+        }
+        debug_assert!(
+            cover.next().is_none(),
+            "every `TestPresentChain` cover entry should be consumed"
+        );
     }
 
     /// The value of `rvalue`, `None` for `unit`; `ty` is the type of its destination, when it

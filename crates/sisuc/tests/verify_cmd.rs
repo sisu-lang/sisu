@@ -1977,3 +1977,540 @@ fn all_paths() {{
         String::from_utf8_lossy(&f_out.stdout)
     );
 }
+
+/// GIVEN programs with chained `?.` writes and `mut self` calls whose tests skip the inner `None`
+/// WHEN `sisu verify --format json --all-coverage --min-coverage 100` runs on each program
+/// THEN `coverage` fails and reports each missed inner `optional_chain_none` point
+/// AND adding the inner `None` test case makes `sisu verify` pass at 100% under `ASan` and
+/// `--rc-checks`
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "checks chained optional assign, compound, push, mut self, and boxed node cases end to end"
+)]
+fn verify_should_require_inner_none_coverage_on_chained_optional_writes_and_mut_calls() {
+    struct Case {
+        name: &'static str,
+        incomplete: &'static str,
+        complete: &'static str,
+        expected_covered: u64,
+        expected_required: u64,
+        expected_misses: &'static [(usize, usize)],
+    }
+
+    let cases = [
+        Case {
+            name: "chained_assign",
+            incomplete: "\
+struct B { c: i64 }
+struct A { b: B? }
+
+fn set_nested(mut a: A?) -> A? {
+    a?.b?.c = 1
+    a
+}
+
+@test
+fn skips_inner_none() {
+    let mut none_a: A? = None
+    assert(set_nested(mut none_a) == None)
+    let mut some_both: A? = A(b: B(c: 0))
+    assert(set_nested(mut some_both)?.b?.c == 1)
+}
+",
+            complete: "\
+struct B { c: i64 }
+struct A { b: B? }
+
+fn set_nested(mut a: A?) -> A? {
+    a?.b?.c = 1
+    a
+}
+
+@test
+fn covers_all_none() {
+    let mut none_a: A? = None
+    assert(set_nested(mut none_a) == None)
+    let mut inner_none: A? = A(b: None)
+    assert(set_nested(mut inner_none)?.b == None)
+    let mut some_both: A? = A(b: B(c: 0))
+    assert(set_nested(mut some_both)?.b?.c == 1)
+}
+",
+            expected_covered: 4,
+            expected_required: 5,
+            expected_misses: &[(5, 9)],
+        },
+        Case {
+            name: "chained_assign_skips_outer_and_inner_none",
+            incomplete: "\
+struct B { c: i64 }
+struct A { b: B? }
+
+fn set_nested(mut a: A?) -> A? {
+    a?.b?.c = 1
+    a
+}
+
+@test
+fn skips_outer_and_inner_none() {
+    let mut some_both: A? = A(b: B(c: 0))
+    assert(set_nested(mut some_both)?.b?.c == 1)
+}
+",
+            complete: "\
+struct B { c: i64 }
+struct A { b: B? }
+
+fn set_nested(mut a: A?) -> A? {
+    a?.b?.c = 1
+    a
+}
+
+@test
+fn covers_all_none() {
+    let mut none_a: A? = None
+    assert(set_nested(mut none_a) == None)
+    let mut inner_none: A? = A(b: None)
+    assert(set_nested(mut inner_none)?.b == None)
+    let mut some_both: A? = A(b: B(c: 0))
+    assert(set_nested(mut some_both)?.b?.c == 1)
+}
+",
+            expected_covered: 3,
+            expected_required: 5,
+            expected_misses: &[(5, 6), (5, 9)],
+        },
+        Case {
+            name: "chained_compound_and_append",
+            incomplete: "\
+struct B {
+    c: i64
+    s: string
+}
+struct A { b: B? }
+
+fn update_nested(mut a: A?) -> A? {
+    a?.b?.c += 2
+    a?.b?.s += \"!\"
+    a
+}
+
+@test
+fn skips_inner_none() {
+    let mut none_a: A? = None
+    assert(update_nested(mut none_a) == None)
+    let mut some_both: A? = A(b: B(c: 3, s: \"hi\"))
+    let out = update_nested(mut some_both)
+    assert(out?.b?.c == 5)
+    assert(out?.b?.s == \"hi!\")
+}
+",
+            complete: "\
+struct B {
+    c: i64
+    s: string
+}
+struct A { b: B? }
+
+fn update_nested(mut a: A?) -> A? {
+    a?.b?.c += 2
+    a?.b?.s += \"!\"
+    a
+}
+
+@test
+fn covers_all_none() {
+    let mut none_a: A? = None
+    assert(update_nested(mut none_a) == None)
+    let mut inner_none: A? = A(b: None)
+    assert(update_nested(mut inner_none)?.b == None)
+    let mut some_both: A? = A(b: B(c: 3, s: \"hi\"))
+    let out = update_nested(mut some_both)
+    assert(out?.b?.c == 5)
+    assert(out?.b?.s == \"hi!\")
+}
+",
+            expected_covered: 7,
+            expected_required: 9,
+            expected_misses: &[(8, 9), (9, 9)],
+        },
+        Case {
+            name: "chained_push",
+            incomplete: "\
+struct A { xs: [i64]? }
+
+fn push_nested(mut a: A?) -> A? {
+    a?.xs?.push(7)
+    a
+}
+
+@test
+fn skips_inner_none() {
+    let mut none_a: A? = None
+    assert(push_nested(mut none_a) == None)
+    let mut some_both: A? = A(xs: [1])
+    assert(push_nested(mut some_both)?.xs == [1, 7])
+}
+",
+            complete: "\
+struct A { xs: [i64]? }
+
+fn push_nested(mut a: A?) -> A? {
+    a?.xs?.push(7)
+    a
+}
+
+@test
+fn covers_all_none() {
+    let mut none_a: A? = None
+    assert(push_nested(mut none_a) == None)
+    let mut inner_none: A? = A(xs: None)
+    assert(push_nested(mut inner_none)?.xs == None)
+    let mut some_both: A? = A(xs: [1])
+    assert(push_nested(mut some_both)?.xs == [1, 7])
+}
+",
+            expected_covered: 4,
+            expected_required: 5,
+            expected_misses: &[(4, 10)],
+        },
+        Case {
+            name: "chained_mut_self_struct",
+            incomplete: "\
+struct B {
+    c: i64
+    fn bump(mut self) { self.c += 1 }
+}
+struct A { b: B? }
+
+fn bump_struct(mut a: A?) -> A? {
+    a?.b?.bump()
+    a
+}
+
+@test
+fn skips_inner_none() {
+    let mut none_a: A? = None
+    assert(bump_struct(mut none_a) == None)
+    let mut some_both: A? = A(b: B(c: 1))
+    assert(bump_struct(mut some_both)?.b?.c == 2)
+}
+",
+            complete: "\
+struct B {
+    c: i64
+    fn bump(mut self) { self.c += 1 }
+}
+struct A { b: B? }
+
+fn bump_struct(mut a: A?) -> A? {
+    a?.b?.bump()
+    a
+}
+
+@test
+fn covers_all_none() {
+    let mut none_a: A? = None
+    assert(bump_struct(mut none_a) == None)
+    let mut inner_none: A? = A(b: None)
+    assert(bump_struct(mut inner_none)?.b == None)
+    let mut some_both: A? = A(b: B(c: 1))
+    assert(bump_struct(mut some_both)?.b?.c == 2)
+}
+",
+            expected_covered: 5,
+            expected_required: 6,
+            expected_misses: &[(8, 9)],
+        },
+        Case {
+            name: "chained_mut_self_any",
+            incomplete: "\
+interface Inc {
+    fn inc(mut self)
+    fn get(self) -> i64
+}
+struct Counter: Inc {
+    n: i64
+    fn inc(mut self) { self.n += 1 }
+    fn get(self) -> i64 { self.n }
+}
+struct Boxed { c: (any Inc)? }
+
+fn bump_any(mut bx: Boxed?) -> Boxed? {
+    bx?.c?.inc()
+    bx
+}
+
+@test
+fn skips_inner_none() {
+    let mut none_bx: Boxed? = None
+    assert(bump_any(mut none_bx)?.c == None)
+    let mut some_both: Boxed? = Boxed(c: Counter(n: 2))
+    assert(bump_any(mut some_both)?.c?.get() == 3)
+}
+",
+            complete: "\
+interface Inc {
+    fn inc(mut self)
+    fn get(self) -> i64
+}
+struct Counter: Inc {
+    n: i64
+    fn inc(mut self) { self.n += 1 }
+    fn get(self) -> i64 { self.n }
+}
+struct Boxed { c: (any Inc)? }
+
+fn bump_any(mut bx: Boxed?) -> Boxed? {
+    bx?.c?.inc()
+    bx
+}
+
+@test
+fn covers_all_none() {
+    let mut none_bx: Boxed? = None
+    assert(bump_any(mut none_bx)?.c == None)
+    let mut inner_none: Boxed? = Boxed(c: None)
+    assert(bump_any(mut inner_none)?.c == None)
+    let mut some_both: Boxed? = Boxed(c: Counter(n: 2))
+    assert(bump_any(mut some_both)?.c?.get() == 3)
+}
+",
+            expected_covered: 6,
+            expected_required: 7,
+            expected_misses: &[(13, 10)],
+        },
+        Case {
+            name: "chained_boxed_node",
+            incomplete: "\
+struct Node {
+    val: i64
+    next: Node?
+}
+
+fn set_next_val(mut n: Node?) -> Node? {
+    n?.next?.val = 9
+    n
+}
+
+@test
+fn skips_inner_none() {
+    let mut none_n: Node? = None
+    assert(set_next_val(mut none_n) == None)
+    let mut some_both: Node? = Node(val: 1, next: Node(val: 2, next: None))
+    assert(set_next_val(mut some_both)?.next?.val == 9)
+}
+",
+            complete: "\
+struct Node {
+    val: i64
+    next: Node?
+}
+
+fn set_next_val(mut n: Node?) -> Node? {
+    n?.next?.val = 9
+    n
+}
+
+@test
+fn covers_all_none() {
+    let mut none_n: Node? = None
+    assert(set_next_val(mut none_n) == None)
+    let mut inner_none: Node? = Node(val: 1, next: None)
+    assert(set_next_val(mut inner_none)?.next == None)
+    let mut some_both: Node? = Node(val: 1, next: Node(val: 2, next: None))
+    assert(set_next_val(mut some_both)?.next?.val == 9)
+}
+",
+            expected_covered: 4,
+            expected_required: 5,
+            expected_misses: &[(7, 12)],
+        },
+        Case {
+            name: "non_optional_boxed_field_push",
+            incomplete: "\
+struct S0 {
+    p: S1
+}
+struct S1 {
+    _p: S0?
+    opt: [i64]?
+}
+
+fn push_boxed(mut s: S0) -> S0 {
+    s.p.opt?.push(7)
+    s
+}
+
+@test
+fn skips_opt_none() {
+    let mut some_s = S0(p: S1(_p: None, opt: [1]))
+    assert(push_boxed(mut some_s).p.opt == [1, 7])
+}
+",
+            complete: "\
+struct S0 {
+    p: S1
+}
+struct S1 {
+    _p: S0?
+    opt: [i64]?
+}
+
+fn push_boxed(mut s: S0) -> S0 {
+    s.p.opt?.push(7)
+    s
+}
+
+@test
+fn covers_opt_none() {
+    let mut none_s = S0(p: S1(_p: None, opt: None))
+    assert(push_boxed(mut none_s).p.opt == None)
+    let mut some_s = S0(p: S1(_p: None, opt: [1]))
+    assert(push_boxed(mut some_s).p.opt == [1, 7])
+}
+",
+            expected_covered: 2,
+            expected_required: 3,
+            expected_misses: &[(10, 12)],
+        },
+    ];
+
+    for case in cases {
+        let dir = TempDir::new(
+            case.name,
+            &[
+                ("incomplete.sisu", case.incomplete),
+                ("complete.sisu", case.complete),
+            ],
+        );
+
+        let inc_out = run_sisu(
+            dir.path(),
+            &[
+                "verify",
+                "--format",
+                "json",
+                "--all-coverage",
+                "--min-coverage",
+                "100",
+                "incomplete.sisu",
+            ],
+        );
+        assert_eq!(
+            inc_out.status.code(),
+            Some(1),
+            "{} incomplete should fail coverage: {}",
+            case.name,
+            String::from_utf8_lossy(&inc_out.stdout)
+        );
+        let inc_lines = parse_json_lines(&inc_out.stdout);
+        let inc_summary = inc_lines.last().expect("terminal verify_summary");
+        assert_eq!(
+            inc_summary["gates"]["coverage"], "fail",
+            "{}: {inc_summary}",
+            case.name
+        );
+        assert_eq!(
+            inc_summary["counts"]["covered_points"], case.expected_covered,
+            "{}: {inc_summary}",
+            case.name
+        );
+        assert_eq!(
+            inc_summary["counts"]["required_points"], case.expected_required,
+            "{}: {inc_summary}",
+            case.name
+        );
+        let got_misses = misses(&inc_lines);
+        let want_misses: Vec<_> = case
+            .expected_misses
+            .iter()
+            .map(|&(line, col)| ("optional_chain_none".to_owned(), line, col))
+            .collect();
+        assert_eq!(got_misses, want_misses, "{}: misses", case.name);
+
+        let full_out = run_sisu(
+            dir.path(),
+            &[
+                "verify",
+                "--format",
+                "json",
+                "--all-coverage",
+                "--min-coverage",
+                "100",
+                "complete.sisu",
+            ],
+        );
+        assert_eq!(
+            full_out.status.code(),
+            Some(0),
+            "{} complete should pass verify:\n{}",
+            case.name,
+            String::from_utf8_lossy(&full_out.stdout)
+        );
+        let full_lines = parse_json_lines(&full_out.stdout);
+        let full_summary = full_lines.last().expect("terminal verify_summary");
+        assert_eq!(
+            full_summary["passed"], true,
+            "{}: {full_summary}",
+            case.name
+        );
+        assert_eq!(
+            full_summary["gates"]["coverage"], "pass",
+            "{}: {full_summary}",
+            case.name
+        );
+        assert_eq!(
+            full_summary["counts"]["coverage_pct"], 100.0,
+            "{}: {full_summary}",
+            case.name
+        );
+    }
+}
+
+/// GIVEN a valid program with 36 statements of a 240-step optional write chain
+/// WHEN `sisu verify` compiles and runs it under `ASan` and `--rc-checks`
+/// THEN verification exits 0 and passes without overflowing the stack
+#[test]
+fn verify_should_handle_deep_optional_write_chain_without_stack_overflow() {
+    use std::fmt::Write as _;
+
+    let path = ".next?".repeat(240);
+    let mut stmts = String::new();
+    for i in 1..=36 {
+        let _ = writeln!(stmts, "    n?{path}.val = {i}");
+    }
+    let src = format!(
+        "struct Node {{\n    val: i64\n    next: Node?\n}}\n\n\
+         fn f(mut n: Node?) -> Node? {{\n{stmts}    n\n}}\n\n\
+         @test\nfn deep_chain() {{\n    let mut none_n: Node? = None\n    assert(f(mut none_n) == None)\n    let mut one: Node? = Node(val: 0, next: None)\n    assert(f(mut one)?.val == 0)\n}}\n"
+    );
+    let dir = TempDir::new("deep_optional_chain", &[]);
+    init_git_repo(dir.path());
+    commit_file(dir.path(), "deep_chain.sisu", &src, "init");
+    fs::write(dir.path().join("deep_chain.sisu"), format!("{src}// run\n"))
+        .expect("updates deep_chain.sisu");
+
+    let out = run_sisu(
+        dir.path(),
+        &["verify", "--format", "json", "deep_chain.sisu"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "deep optional write chain should pass verify without stack overflow:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines = parse_json_lines(&out.stdout);
+    let summary = lines.last().expect("terminal verify_summary");
+    let want_asan = if cfg!(target_os = "linux") {
+        "enabled"
+    } else {
+        "unsupported"
+    };
+    assert_eq!(summary["config"]["asan"], want_asan, "{summary}");
+    assert_eq!(summary["gates"]["tests"], "pass", "{summary}");
+    assert_eq!(summary["passed"], true, "{summary}");
+}

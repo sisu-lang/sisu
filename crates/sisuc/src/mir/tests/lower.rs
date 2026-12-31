@@ -2339,3 +2339,259 @@ fn f() -> i64 {
         &["_ = use arr#0", "arr#0 = move _", "_ = 0", "_ = _[_]"],
     );
 }
+
+#[test]
+fn chained_optional_write_should_keep_test_present_chain_when_not_verifying() {
+    let src = "\
+struct B { c: i64 }
+struct A { b: B? }
+fn f(mut a: A?) {
+    a?.b?.c = 1
+}
+";
+    let f = function(&built(src), "f");
+    assert_eq!(
+        f.matches("test_present_chain ").count(),
+        2,
+        "non-verify chained write should keep test_present_chain in both passes:\n{f}"
+    );
+    assert!(
+        !f.contains("test_present "),
+        "non-verify chained write should emit no single test_present:\n{f}"
+    );
+    assert!(
+        !f.contains("cover"),
+        "non-verify chained write should emit no cover marker:\n{f}"
+    );
+}
+
+#[test]
+fn chained_optional_write_should_emit_per_step_cover_and_box_projection_in_verify_mode() {
+    let src = "\
+struct S0 {
+    p: S1
+}
+struct S1 {
+    _p: S0?
+    opt: [i64]?
+}
+struct Counter {
+    n: i64
+    s: string
+    xs: [i64]
+    fn bump(mut self) { self.n += 1 }
+}
+struct Holder {
+    c: Counter?
+}
+fn set_boxed(mut s: S0) {
+    s.p.opt?.push(7)
+}
+fn touch_all(mut h: Holder?) {
+    h?.c?.n += 1
+    h?.c?.s += \"x\"
+    h?.c?.xs?.push(7)
+    h?.c?.bump()
+}
+@test
+fn check() {
+    let mut s = S0(p: S1(_p: None, opt: Some([1])))
+    set_boxed(mut s)
+    assert(s.p.opt?.len() == 2)
+    let mut h: Holder? = Holder(c: Counter(n: 1, s: \"a\", xs: [1]))
+    touch_all(mut h)
+    assert(h?.c?.n == 3 && h?.c?.s == \"ax\" && h?.c?.xs?.len() == 2)
+}
+";
+    let (_, text, _, map) = verify_built(src);
+
+    let set_boxed = function(&text, "set_boxed");
+    assert_eq!(
+        set_boxed.matches("test_present (s#0.p as box).opt").count(),
+        2,
+        "both step-1 verify test and step-3 rewalk should project through Box:\n{set_boxed}"
+    );
+    let set_covers = stmt_cover_ids(&set_boxed);
+    assert_eq!(set_covers.len(), 3, "3 cover points:\n{set_boxed}");
+    assert_eq!(
+        set_covers
+            .iter()
+            .copied()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        3,
+        "all 3 cover IDs should be distinct:\n{set_boxed}"
+    );
+
+    let touch_all = function(&text, "touch_all");
+    let chain_lines: Vec<&str> = touch_all
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("test_present_chain "))
+        .collect();
+    assert_eq!(chain_lines.len(), 8, "8 chain terminators:\n{touch_all}");
+    assert!(
+        !touch_all.contains("test_present "),
+        "multi-step verify chains should emit no single test_present:\n{touch_all}"
+    );
+    let mut touch_ids = std::collections::HashSet::new();
+    let (mut covered_chains, mut plain_chains) = (0, 0);
+    for line in &chain_lines {
+        if let Some(pairs) = chain_cover_pairs(line) {
+            covered_chains += 1;
+            assert_eq!(pairs.len(), 2, "2-step chain should carry 2 pairs:\n{line}");
+            for (absent_id, present_id) in pairs {
+                touch_ids.insert(absent_id);
+                touch_ids.insert(present_id);
+            }
+        } else {
+            plain_chains += 1;
+        }
+    }
+    assert_eq!(covered_chains, 4, "step-1 chains with cover:\n{touch_all}");
+    assert_eq!(
+        plain_chains, 4,
+        "step-3 rewalks without cover:\n{touch_all}"
+    );
+    let fn_covers = stmt_cover_ids(&touch_all);
+    assert_eq!(fn_covers.len(), 1, "only fn entry cover:\n{touch_all}");
+    touch_ids.extend(fn_covers);
+    assert_eq!(touch_ids.len(), 17, "17 distinct cover IDs:\n{touch_all}");
+    assert_eq!(map.points.len(), 21, "coverage map should number 21 points");
+}
+
+fn stmt_cover_ids(fn_text: &str) -> Vec<u32> {
+    fn_text
+        .lines()
+        .map(str::trim)
+        .filter_map(|l| l.strip_prefix("cover "))
+        .map(|id| id.parse::<u32>().expect("cover ID should be u32"))
+        .collect()
+}
+
+fn chain_cover_pairs(line: &str) -> Option<Vec<(u32, u32)>> {
+    let (_, rest) = line.split_once(" cover [")?;
+    let body = rest
+        .strip_suffix(']')
+        .expect("cover list should end with `]`");
+    Some(
+        body.split(", ")
+            .map(|pair| {
+                let (absent_id, present_id) = pair
+                    .split_once('/')
+                    .expect("cover pair should use `absent/present` format");
+                (
+                    absent_id.parse::<u32>().expect("absent ID should be u32"),
+                    present_id.parse::<u32>().expect("present ID should be u32"),
+                )
+            })
+            .collect(),
+    )
+}
+
+fn verify_built(src: &str) -> (Program, String, usize, crate::coverage::CoverageMap) {
+    let prelude = crate::front_end::prelude_program(crate::front_end::PRELUDE_SOURCE);
+    let parsed = crate::parser::parse_ok(src);
+    let (checked, diags) =
+        crate::check::check_with_mode(&parsed, &prelude, src, &[], tir::CompileMode::Verify, false);
+    assert!(diags.is_empty(), "verify check diagnostics: {diags:?}");
+    let mut checked = checked.expect("source should check");
+    let map = crate::coverage::number_program(&mut checked);
+    let mono = crate::mono::instantiate_with_mode(checked, tir::CompileMode::Verify)
+        .expect("source should monomorphize");
+    PATH_COPIES.set(0);
+    let mir = build_for_mode(&mono, tir::CompileMode::Verify);
+    let copies = PATH_COPIES.get();
+    let printed = print(&mir, &mono);
+    (mir, printed, copies, map)
+}
+
+#[test]
+fn optional_boxed_chain_write_should_stay_linear_in_verify_mode() {
+    let mut block_counts = Vec::new();
+    for k in [16, 32, 64] {
+        let path = ".next?".repeat(k);
+        let src = format!(
+            "struct N {{\n    v: i64\n    next: N?\n}}\n\
+             fn touch(mut n: N) {{\n    n{path}.v = 1\n}}\n\
+             @test\nfn check() {{\n    let mut n = N(v: 0, next: None)\n    touch(mut n)\n    assert(n.v == 0)\n}}"
+        );
+        let (copies, uniques, chains, singles, blocks, touch) = crate::on_compiler_stack(|| {
+            let (mir, printed, copies, _) = verify_built(&src);
+            let touch = function(&printed, "touch");
+            let uniques = touch.matches("make_unique ").count();
+            let chains = touch.matches("test_present_chain ").count();
+            let singles = touch.matches("test_present ").count();
+            let blocks = mir
+                .functions
+                .iter()
+                .find(|f| f.name == "touch")
+                .expect("touch should exist")
+                .blocks
+                .len();
+            (copies, uniques, chains, singles, blocks, touch)
+        });
+        assert_eq!(copies, 2 * k, "depth {k}");
+        assert_eq!(uniques, 1, "depth {k}");
+        assert_eq!(chains, 2, "depth {k}:\n{touch}");
+        assert_eq!(singles, 0, "depth {k}:\n{touch}");
+        let chain_lines: Vec<&str> = touch
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("test_present_chain "))
+            .collect();
+        let cover_list = chain_lines[0]
+            .split_once(" cover [")
+            .and_then(|(_, rest)| rest.strip_suffix(']'))
+            .unwrap_or_else(|| {
+                panic!("depth {k}: first test_present_chain should print cover pairs:\n{touch}")
+            });
+        assert_eq!(
+            cover_list.split(", ").count(),
+            k,
+            "depth {k}: expected {k} cover pairs:\n{}",
+            chain_lines[0]
+        );
+        assert!(
+            !chain_lines[1].contains("cover ["),
+            "depth {k}: step-3 rewalk should print no cover pairs:\n{}",
+            chain_lines[1]
+        );
+        block_counts.push(blocks);
+    }
+    assert_eq!(
+        block_counts[0], block_counts[1],
+        "block count should stay constant"
+    );
+    assert_eq!(
+        block_counts[1], block_counts[2],
+        "block count should stay constant"
+    );
+
+    let unnumbered_src = "\
+struct B { c: i64 }
+struct A { b: B? }
+@test
+fn unnumbered() {
+    let mut a: A? = A(b: B(c: 0))
+    a?.b?.c = 1
+    assert(a?.b?.c == 1)
+}
+";
+    let (_, printed, _, _) = verify_built(unnumbered_src);
+    let unnumbered = function(&printed, "unnumbered");
+    assert_eq!(
+        unnumbered.matches("test_present_chain ").count(),
+        2,
+        "unnumbered @test should keep test_present_chain:\n{unnumbered}"
+    );
+    assert_eq!(
+        unnumbered.matches("test_present ").count(),
+        0,
+        "unnumbered @test should emit no single test_present:\n{unnumbered}"
+    );
+    assert!(
+        !unnumbered.contains("cover ["),
+        "unnumbered @test should print no cover pairs:\n{unnumbered}"
+    );
+}

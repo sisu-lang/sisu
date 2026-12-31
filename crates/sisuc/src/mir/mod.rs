@@ -744,6 +744,8 @@ pub(crate) enum Terminator {
         place: Place,
         some: BlockId,
         none: BlockId,
+        /// The absent and present coverage point of each step, in verify mode.
+        cover: Vec<(u32, u32)>,
     },
     SwitchValue {
         operand: Operand,

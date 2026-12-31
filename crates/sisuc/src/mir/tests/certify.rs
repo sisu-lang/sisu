@@ -5868,6 +5868,7 @@ fn test_present_chain_before_inner_test_present_should_prove_outer_some() {
             place: chain_place,
             some: BlockId(1),
             none: BlockId(3),
+            cover: Vec::new(),
         },
     );
     b.block(
@@ -5920,6 +5921,7 @@ fn test_present_chain_should_enforce_prefix_and_edge_rules() {
         place,
         some: BlockId(some_bb),
         none: BlockId(none_bb),
+        cover: Vec::new(),
     };
 
     // Positive: exact match on chain's final optional slot.
@@ -6128,6 +6130,7 @@ fn take_guard_should_walk_past_empty_test_present_chain() {
             place: chain_place,
             some: BlockId(2),
             none: BlockId(3),
+            cover: Vec::new(),
         },
     );
     b.block(

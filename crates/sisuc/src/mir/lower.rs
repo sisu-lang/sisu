@@ -726,14 +726,11 @@ impl<'a> Lowering<'a> {
                 _ => None,
             })
             .unwrap_or(call);
-        let cover = safe.cover.as_deref();
         let (root, steps, temp) = self.written_root(&safe.place, Some(marker))?;
-        self.if_present_all(&root, &steps, |lowering| {
-            lowering.cover(cover.and_then(|c| c.else_id));
+        self.if_present_all(&root, &steps, &safe.cover, |lowering| {
             lowering.release(temp);
             write_none(lowering);
         });
-        self.cover(cover.and_then(|c| c.then_id));
         let step2_mark = self.scope.len();
         for stmt in &safe.lets.stmts {
             if self.stmt(stmt).is_none() {
@@ -784,7 +781,7 @@ impl<'a> Lowering<'a> {
             return Some(dest);
         }
         // Re-test the receiver path before `apart_test` so a `None` step 3 never evaluates it.
-        self.if_present_all(&root, &steps, |lowering| {
+        self.if_present_all(&root, &steps, &[], |lowering| {
             lowering.release_scope(step2_mark);
             lowering.release(temp);
             write_none(lowering);
@@ -908,7 +905,7 @@ impl<'a> Lowering<'a> {
             });
             Some(place)
         } else {
-            self.if_present_all(root, steps, |lowering| {
+            self.if_present_all(root, steps, &[], |lowering| {
                 lowering.release_scope(step2_mark);
                 lowering.release(temp);
                 write_none(lowering);
@@ -1977,25 +1974,25 @@ impl<'a> Lowering<'a> {
                 value,
                 cover,
                 ..
-            } => self.element_write(place, value, cover.as_deref())?,
+            } => self.element_write(place, value, cover)?,
             Stmt::Append {
                 place,
                 value,
                 cover,
-            } => self.append(place, value, cover.as_deref())?,
+            } => self.append(place, value, cover)?,
             Stmt::Push {
                 place,
                 value,
                 span,
                 cover,
-            } => self.array_push(place, value, *span, cover.as_deref())?,
+            } => self.array_push(place, value, *span, cover)?,
             Stmt::Compound {
                 place,
                 op,
                 value,
                 span,
                 cover,
-            } => self.compound(place, *op, value, *span, cover.as_deref())?,
+            } => self.compound(place, *op, value, *span, cover)?,
             Stmt::LetElse {
                 scrutinee,
                 test,
@@ -3896,7 +3893,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         place: &Place,
         value: &Expr,
-        cover: Option<&tir::BranchCover>,
+        cover: &[tir::BranchCover],
     ) -> Option<()> {
         let (root, steps, temp) = self.written_root(place, Some(value))?;
         let has_some = steps.iter().any(|step| matches!(step, Step::Some(_)));
@@ -3908,12 +3905,10 @@ impl<'a> Lowering<'a> {
             return Some(());
         }
         let join = self.new_block();
-        self.if_present_all(&root, &steps, |lowering| {
-            lowering.cover(cover.and_then(|c| c.else_id));
+        self.if_present_all(&root, &steps, cover, |lowering| {
             lowering.release(temp);
             lowering.goto(join);
         });
-        self.cover(cover.and_then(|c| c.then_id));
         let value_op = self.placed(value)?;
         let place = self.rewalk_optional_place(
             &root,
@@ -3939,7 +3934,7 @@ impl<'a> Lowering<'a> {
         place: &Place,
         value: &Expr,
         at: Span,
-        cover: Option<&tir::BranchCover>,
+        cover: &[tir::BranchCover],
     ) -> Option<()> {
         let (root, steps, temp) = self.written_root(place, Some(value))?;
         let has_some = steps.iter().any(|step| matches!(step, Step::Some(_)));
@@ -3953,12 +3948,10 @@ impl<'a> Lowering<'a> {
         // The test reads the element of an indexed place, so a bad index panics here, before the
         // value runs. A push of an array that is not optional runs the value first.
         let join = self.new_block();
-        self.if_present_all(&root, &steps, |lowering| {
-            lowering.cover(cover.and_then(|c| c.else_id));
+        self.if_present_all(&root, &steps, cover, |lowering| {
             lowering.release(temp);
             lowering.goto(join);
         });
-        self.cover(cover.and_then(|c| c.then_id));
         // The checker rejects a value that never finishes (E0043), so the join stays reachable.
         let value = self.placed(value)?;
         let place = self.rewalk_optional_place(
@@ -4206,16 +4199,17 @@ impl<'a> Lowering<'a> {
         on_none: impl FnMut(&mut Self),
         replace_last: bool,
     ) -> MirPlace {
-        self.if_present_all(root, steps, on_none);
+        self.if_present_all(root, steps, &[], on_none);
         self.walk(root.clone(), steps, replace_last)
     }
 
     /// Ends the block with a test of every `Step::Some` in `steps`, outermost first. `absent`
-    /// lowers the single branch where any optional holds none, which must leave its block.
+    /// lowers each branch where an optional holds none, which must leave its block.
     fn if_present_all(
         &mut self,
         root: &MirPlace,
         steps: &[Step<'_>],
+        cover: &[tir::BranchCover],
         mut absent: impl FnMut(&mut Self),
     ) {
         let Some(last_some) = steps.iter().rposition(|step| matches!(step, Step::Some(_))) else {
@@ -4223,25 +4217,49 @@ impl<'a> Lowering<'a> {
         };
         let mut place = copy_place(root);
         let mut nested = false;
+        let mut some_count = 1;
         for step in &steps[..last_some] {
             if matches!(step, Step::Some(_)) {
                 nested = true;
+                some_count += 1;
             }
             place.projections.push(Self::projection(step));
             if let Step::Field(_, true) = step {
                 place.projections.push(Projection::Box);
             }
         }
-        let (some, none) = (self.new_block(), self.new_block());
-        let term = if nested {
-            Terminator::TestPresentChain { place, some, none }
+        let mut cover: Vec<(u32, u32)> = if self.verify {
+            cover
+                .iter()
+                .filter_map(|c| Some((c.else_id?, c.then_id?)))
+                .collect()
         } else {
-            Terminator::TestPresent { place, some, none }
+            Vec::new()
+        };
+        debug_assert!(
+            cover.is_empty() || cover.len() == some_count,
+            "optional-chain coverage entries should match `Step::Some` count"
+        );
+        let (some, none) = (self.new_block(), self.new_block());
+        let (term, single) = if nested {
+            (
+                Terminator::TestPresentChain {
+                    place,
+                    some,
+                    none,
+                    cover,
+                },
+                None,
+            )
+        } else {
+            (Terminator::TestPresent { place, some, none }, cover.pop())
         };
         self.terminate(term);
         self.current = Some(none);
+        self.cover(single.map(|(absent_id, _)| absent_id));
         absent(self);
         self.current = Some(some);
+        self.cover(single.map(|(_, present_id)| present_id));
     }
 
     /// Releases the operand of a statement that does not run, when it owns a reference: a
@@ -4255,12 +4273,7 @@ impl<'a> Lowering<'a> {
     /// `p += value` on a string field or element. Copies `p`, evaluates `value`, walks `p`,
     /// releases `p`'s own reference, concatenates, stores, and releases a field root's base.
     /// When `place` holds a `Some`, tests each `Some` before reading `p` and after `value`.
-    fn append(
-        &mut self,
-        place: &Place,
-        value: &Expr,
-        cover: Option<&tir::BranchCover>,
-    ) -> Option<()> {
+    fn append(&mut self, place: &Place, value: &Expr, cover: &[tir::BranchCover]) -> Option<()> {
         let (root, steps, temp) = self.written_root(place, Some(value))?;
         let has_some = steps.iter().any(|step| matches!(step, Step::Some(_)));
         if !has_some {
@@ -4285,12 +4298,10 @@ impl<'a> Lowering<'a> {
             return Some(());
         }
         let join = self.new_block();
-        self.if_present_all(&root, &steps, |lowering| {
-            lowering.cover(cover.and_then(|c| c.else_id));
+        self.if_present_all(&root, &steps, cover, |lowering| {
             lowering.release(temp);
             lowering.goto(join);
         });
-        self.cover(cover.and_then(|c| c.then_id));
         let read = Self::indexed(&root, &steps);
         let old_text = self
             .assign(Type::STRING, None, Rvalue::Copy(read))
@@ -4334,16 +4345,14 @@ impl<'a> Lowering<'a> {
         op: tir::BinaryOp,
         value: &Expr,
         span: Span,
-        cover: Option<&tir::BranchCover>,
+        cover: &[tir::BranchCover],
     ) -> Option<()> {
         let (root, steps, temp) = self.written_root(place, Some(value))?;
         let join = self.new_block();
-        self.if_present_all(&root, &steps, |lowering| {
-            lowering.cover(cover.and_then(|c| c.else_id));
+        self.if_present_all(&root, &steps, cover, |lowering| {
             lowering.release(temp);
             lowering.goto(join);
         });
-        self.cover(cover.and_then(|c| c.then_id));
         let read = Self::indexed(&root, &steps);
         let elem_ty = read
             .projections
