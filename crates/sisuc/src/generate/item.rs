@@ -794,12 +794,17 @@ struct GapScored: GapParamBound<GapOut> {
     fn combine(self, u: GapOut) -> GapBoxed { u.convert() }
     fn score(self, x: GapBoxed) -> i64 { x.gets() }
 }
-fn gap_scored<U: GapConvert<P.A.Item>, P: GapParamBound<U>>(p: P, u: U) -> i64 { p.score(p.combine(u)) }";
+fn gap_scored<U: GapConvert<P.A.Item>, P: GapParamBound<U>>(p: P, u: U) -> i64 { p.score(p.combine(u)) }
+struct GapFnBox<T> {
+    xs: [T]
+    cb: (i64) -> i64
+}
+fn gap_fn_inc(x: i64) -> i64 { x + 1 }";
 
 /// The declarations of the forms of `gap_forms` that reach lowering and the runtime. Their names
 /// start with `Gap` or `gap_`. The text is fixed and makes no draw. `gap_forms` writes the
 /// statements of `shapes` that use it.
-const LOWERING_GAP_ITEMS: &str = r"enum GapTerm {
+const LOWERING_GAP_ITEMS: &str = r#"enum GapTerm {
     Num(i64)
     Neg(GapTerm)
 }
@@ -838,7 +843,46 @@ fn gap_sorted<T: Ord>(a: T, b: T, c: T) -> bool { a < b < c }
 fn gap_tail(s: string, n: i64) -> string {
     if n == 0 { return s }
     gap_tail(s, n - 1)
-}";
+}
+struct GapMoveFile: NoCopy {
+    name: string
+}
+enum GapMoveRes {
+    Good(f: GapMoveFile)
+    Bad(s: string)
+}
+fn gap_move_show(r: GapMoveRes) -> string {
+    match r {
+        GapMoveRes.Good(f) => f.name
+        GapMoveRes.Bad(s) => s
+    }
+}
+fn gap_move_show_alt(r: GapMoveRes) -> string {
+    match r {
+        GapMoveRes.Good(f) => f.name + "!"
+        GapMoveRes.Bad(s) => s + "!"
+    }
+}
+@noinline
+fn gap_call_move_show(cb: (GapMoveRes) -> string, r: GapMoveRes) -> string {
+    cb(r)
+}
+struct GapOwnShow: Display, Eq {
+    name: string
+    fn to_string(self) -> string {
+        let mut xs: [GapOwnShow] = []
+        xs.push(self)
+        xs[0].name
+    }
+    fn eq(self, other: GapOwnShow) -> bool {
+        let mut xs: [GapOwnShow] = []
+        xs.push(other)
+        self.name == xs[0].name
+    }
+}
+struct GapOwnWrap {
+    b: GapOwnShow
+}"#;
 
 impl Gen<'_> {
     /// Writes the program, and returns its cost (decision 5), its known sites (decision 3) and the
@@ -3066,7 +3110,8 @@ fn it_first<S: Iterable<Item = i64>>(s: S) -> i64? {
     ///   - `GapRack`: a list that inherits through an `extend` block;
     ///   - `gap_wait` and `gap_wide`: a parameter that waits for an unbound type, and one that
     ///     is optional under a hint;
-    ///   - `GapAlias`, `GapAnyOf` and `GapItem`: an alias body that keeps a check.
+    ///   - `GapAlias`, `GapAnyOf` and `GapItem`: an alias body that keeps a check;
+    ///   - `GapFnBox`: an open generic struct that calls a function field (`function_field`).
     /// - the forms of `ANY_GAP_ITEMS` that the joins bullet below does not list. Each is for the
     ///   points of the checker in `GAP_POINTS` or the joins in `JOIN_ORDERS`. Each value is on
     ///   the branch that runs:
@@ -3093,6 +3138,8 @@ fn it_first<S: Iterable<Item = i64>>(s: S) -> i64? {
     ///     `string`;
     ///   - `gap_cells`: a consuming `match` with `Some(x)` under a boxed optional field;
     ///   - `gap_tail`: a self call in tail position that passes a named argument;
+    ///   - `gap_move_show`: a function value that wraps an owned move-only parameter;
+    ///   - `GapOwnShow`: written `Display` and `Eq` methods that own a counted parameter;
     /// - a `never` part of a string, as a statement on a branch that does not run;
     /// - the forms of joins and of type inference, each for a function that `tests/run`
     ///   reaches and no drawn rule does (`make fuzz-gaps`). Each has a point in `GAP_POINTS`
@@ -3259,6 +3306,17 @@ fn it_first<S: Iterable<Item = i64>>(s: S) -> i64? {
             "let _gap_lit: [i64] = gap_pick([GapCell<i64>(value: 7).convert(); 2], [1])",
             "let mut gap_open_fmt = []; if false { print(\"{gap_open_fmt[0]:5}\"); print(gap_open_fmt[0] + gap_open_fmt[0]) }; gap_open_fmt.push(\"a\")",
             "gap_return_unit()",
+            "let mut gap_fn_box = GapFnBox(xs: [], cb: gap_fn_inc)",
+            "let gap_fn_out = gap_fn_box.cb(1)",
+            "gap_fn_box.xs.push(\"a\")",
+            "print(\"{gap_fn_out} {gap_fn_box.xs.len()}\")",
+            "let gap_move_cb: (GapMoveRes) -> string = if gap_on { gap_move_show } else { gap_move_show_alt }",
+            "let gap_move_good = GapMoveRes.Good(f: GapMoveFile(name: \"a\" + if gap_on { \"b\" } else { \"c\" }))",
+            "let gap_move_bad = GapMoveRes.Bad(s: \"d\" + if gap_on { \"e\" } else { \"f\" })",
+            "print(\"{gap_call_move_show(gap_move_cb, gap_move_good)} {gap_call_move_show(gap_move_cb, gap_move_bad)}\")",
+            "let gap_own_w1 = GapOwnWrap(b: GapOwnShow(name: \"x\" + if gap_on { \"y\" } else { \"z\" }))",
+            "let gap_own_w2 = GapOwnWrap(b: GapOwnShow(name: \"x\" + if gap_on { \"y\" } else { \"z\" }))",
+            "print(\"{gap_own_w1} {gap_own_w1 == gap_own_w2}\")",
         ] {
             calls.push(line);
         }

@@ -1,0 +1,39 @@
+// GIVEN open generic structs that hold fixed or parametric function fields, including behind `?.`
+// WHEN a program calls each function field before the type parameter settles
+// THEN each call returns the expected value with no leak or panic
+
+struct FixedBox<T> {
+    xs: [T]
+    cb: (i64) -> i64
+}
+
+struct ParamBox<T> {
+    cb: (T) -> T
+}
+
+fn inc(x: i64) -> i64 {
+    x + 1
+}
+
+fn id<T>(x: T) -> T {
+    x
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let mut fixed = FixedBox(xs: [], cb: inc)
+    let out = fixed.cb(1)
+    fixed.xs.push(seed + "!")
+    print("{out} {fixed.xs[0]}") // 2 ok!
+
+    let param = ParamBox(cb: id)
+    print(param.cb(seed + "?")) // ok?
+
+    let opt = Some(FixedBox(xs: [], cb: inc))
+    print(opt?.cb(2) ?? 0) // 3
+    if let b = opt {
+        let mut b2 = b
+        b2.xs.push(seed + ".")
+        print(b2.xs[0]) // ok.
+    }
+}
