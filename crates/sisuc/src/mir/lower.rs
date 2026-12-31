@@ -968,7 +968,7 @@ impl<'a> Lowering<'a> {
             None
         };
         let call_dest = valued(call.ty).then(|| self.temp(call.ty));
-        let call_value = self.call_with_prelude(call, prelude_temps, call_dest);
+        let call_value = self.call_with_prelude(call, prelude_temps, &[], &[], call_dest);
         if let Some(plain_temp) = borrow_plain_temp {
             self.guarded[plain_temp.0] = false;
         }
@@ -1311,11 +1311,21 @@ impl<'a> Lowering<'a> {
         &mut self,
         call: &Expr,
         prelude_temps: &CallPrelude,
+        muts: &[tir::MutArg],
+        direct: &[Option<LocalId>],
         dest: Option<LocalId>,
     ) -> Lowered {
-        if prelude_temps.callee.is_none() && prelude_temps.args.is_empty() {
+        let has_direct = direct.iter().any(Option::is_some);
+        if prelude_temps.callee.is_none() && prelude_temps.args.is_empty() && !has_direct {
             return self.into(call, dest);
         }
+        let mut next_direct = muts.iter().zip(direct).peekable();
+        let mut take_direct = |arg: &Expr| -> Option<LocalId> {
+            let local = local_of(arg)?;
+            next_direct
+                .next_if(|(m, _)| m.temp == local)
+                .and_then(|(_, &v)| v)
+        };
         let value = if let ExprKind::Call { func, args, .. } = &call.kind {
             let is_move_self = self.program.functions[func.0].owner.is_some()
                 && self.program.functions[func.0].is_move_param(0);
@@ -1324,21 +1334,16 @@ impl<'a> Lowering<'a> {
                 && self.is_move_only(args[0].ty);
             let mut ops = Vec::with_capacity(args.len());
             if defer_receiver {
-                let prepared = match &prelude_temps.args[0] {
+                let prepared = match prelude_temps.args.first().unwrap_or(&ArgPrelude::None) {
                     ArgPrelude::IndexTemps(idx_temps) => {
                         Some(self.prelude_place_operand(&args[0], idx_temps)?)
                     }
                     ArgPrelude::None | ArgPrelude::Temp(_) => None,
                 };
                 ops.push(Operand::Const(Const::Unit));
-                for (arg, pt) in args[1..].iter().zip(&prelude_temps.args[1..]) {
-                    match pt {
-                        ArgPrelude::Temp(t) => ops.push(self.prelude_operand(*t)),
-                        ArgPrelude::IndexTemps(idx_temps) => {
-                            ops.push(Operand::Read(self.prelude_place_operand(arg, idx_temps)?));
-                        }
-                        ArgPrelude::None => ops.push(self.operand(arg)?),
-                    }
+                for (i, arg) in args[1..].iter().enumerate() {
+                    let pt = prelude_temps.args.get(i + 1).unwrap_or(&ArgPrelude::None);
+                    ops.push(self.lower_mut_call_arg(arg, pt, &mut take_direct)?);
                 }
                 ops[0] = if let Some(place) = prepared {
                     self.finish_move_self_receiver(place, &args[0], &args[1..])?
@@ -1347,14 +1352,9 @@ impl<'a> Lowering<'a> {
                     self.finish_move_self_receiver(prep, &args[0], &args[1..])?
                 };
             } else {
-                for (arg, pt) in args.iter().zip(&prelude_temps.args) {
-                    match pt {
-                        ArgPrelude::Temp(t) => ops.push(self.prelude_operand(*t)),
-                        ArgPrelude::IndexTemps(idx_temps) => {
-                            ops.push(Operand::Read(self.prelude_place_operand(arg, idx_temps)?));
-                        }
-                        ArgPrelude::None => ops.push(self.operand(arg)?),
-                    }
+                for (i, arg) in args.iter().enumerate() {
+                    let pt = prelude_temps.args.get(i).unwrap_or(&ArgPrelude::None);
+                    ops.push(self.lower_mut_call_arg(arg, pt, &mut take_direct)?);
                 }
             }
             Rvalue::Call {
@@ -1375,7 +1375,8 @@ impl<'a> Lowering<'a> {
             let (receiver, rest) = args
                 .split_first()
                 .expect("a call through a table should have a receiver");
-            let (mut ops, mut temps) = match &prelude_temps.args[0] {
+            let pt0 = prelude_temps.args.first().unwrap_or(&ArgPrelude::None);
+            let (mut ops, mut temps) = match pt0 {
                 ArgPrelude::Temp(t) => (vec![Operand::Read(whole(*t))], Vec::new()),
                 ArgPrelude::IndexTemps(idx_temps) => (
                     vec![Operand::Read(
@@ -1383,15 +1384,18 @@ impl<'a> Lowering<'a> {
                     )],
                     Vec::new(),
                 ),
-                ArgPrelude::None if modes.first() == Some(&tir::DynArgMode::Mut) => {
-                    (self.operands(&[receiver])?, Vec::new())
-                }
+                ArgPrelude::None if modes.first() == Some(&tir::DynArgMode::Mut) => (
+                    vec![self.lower_direct_or_operand(receiver, &mut take_direct)?],
+                    Vec::new(),
+                ),
                 ArgPrelude::None => self.borrowed(&[receiver])?,
             };
+            let rest_preludes = prelude_temps.args.get(1..).unwrap_or(&[]);
             self.lower_prelude_dyn_args(
                 rest,
-                &prelude_temps.args[1..],
+                rest_preludes,
                 &modes[1..],
+                &mut take_direct,
                 &mut ops,
                 &mut temps,
             )?;
@@ -1422,7 +1426,14 @@ impl<'a> Lowering<'a> {
             let callee_op = Operand::Read(whole(callee_local));
             let mut ops = Vec::with_capacity(args.len());
             let mut temps = Vec::new();
-            self.lower_prelude_dyn_args(args, &prelude_temps.args, modes, &mut ops, &mut temps)?;
+            self.lower_prelude_dyn_args(
+                args,
+                &prelude_temps.args,
+                modes,
+                &mut take_direct,
+                &mut ops,
+                &mut temps,
+            )?;
             let out = self.assign(
                 call.ty,
                 dest,
@@ -1442,6 +1453,33 @@ impl<'a> Lowering<'a> {
             );
         };
         Some(self.assign(call.ty, dest, value))
+    }
+
+    fn lower_direct_or_operand(
+        &mut self,
+        arg: &Expr,
+        take_direct: &mut impl FnMut(&Expr) -> Option<LocalId>,
+    ) -> Option<Operand> {
+        if let Some(v) = take_direct(arg) {
+            Some(self.read(v))
+        } else {
+            self.operand(arg)
+        }
+    }
+
+    fn lower_mut_call_arg(
+        &mut self,
+        arg: &Expr,
+        pt: &ArgPrelude,
+        take_direct: &mut impl FnMut(&Expr) -> Option<LocalId>,
+    ) -> Option<Operand> {
+        match pt {
+            ArgPrelude::Temp(t) => Some(self.prelude_operand(*t)),
+            ArgPrelude::IndexTemps(idx_temps) => {
+                Some(Operand::Read(self.prelude_place_operand(arg, idx_temps)?))
+            }
+            ArgPrelude::None => self.lower_direct_or_operand(arg, take_direct),
+        }
     }
 
     fn prelude_place_operand(&self, arg: &Expr, idx_temps: &[Option<LocalId>]) -> Option<MirPlace> {
@@ -1692,10 +1730,59 @@ impl<'a> Lowering<'a> {
         combined.expect("`apart_test` should be called only when `apart` is non-empty")
     }
 
+    /// Identifies plain-local `mut` arguments whose place can pass directly to the call without
+    /// copying through `m.temp` and storing back.
+    fn direct_mut_locals(
+        &self,
+        call: &Expr,
+        muts: &[tir::MutArg],
+        back: &Block,
+        take_flags: &[bool],
+    ) -> Vec<Option<LocalId>> {
+        let mut direct = vec![None; muts.len()];
+        for (i, m) in muts.iter().enumerate() {
+            if take_flags[i] || !m.setup.is_empty() {
+                continue;
+            }
+            let ExprKind::Local(v) = m.read.kind else {
+                continue;
+            };
+            if !valued(self.locals[v.0].ty) || self.mentions.within(v, &[call]) {
+                continue;
+            }
+            debug_assert!(
+                !self.borrowed.get(v.0).copied().unwrap_or(false)
+                    && !self.owners.contains_key(&v)
+                    && !self.is_guarded(v)
+                    && !self.env_locals.get(v.0).copied().unwrap_or(false),
+                "a `mut` local should be owned and writable"
+            );
+            debug_assert!(
+                matches!(
+                    back.stmts.get(i),
+                    Some(Stmt::Assign { place: Place::Local(target), value, .. })
+                        if *target == v && local_of(value) == Some(m.temp)
+                ),
+                "a plain-local `mut` store-back should assign `m.temp` back to the local"
+            );
+            debug_assert!(
+                !muts
+                    .iter()
+                    .enumerate()
+                    .any(|(j, other)| j != i && self.mentions.within(v, &[&other.read]))
+                    && !direct.contains(&Some(v)),
+                "no sibling `mut` argument should read or repeat the same local"
+            );
+            direct[i] = Some(v);
+        }
+        direct
+    }
+
     /// Lowers one edge of a `MutCall`, taking each part whose entry in `take_flags` is true.
     #[expect(
         clippy::too_many_arguments,
-        reason = "the call, prelude temps, mut arguments, take flags, and destination stay together"
+        clippy::too_many_lines,
+        reason = "the call, prelude temps, mut arguments, take flags, direct locals, and store-backs stay together"
     )]
     fn mut_call_body(
         &mut self,
@@ -1707,16 +1794,19 @@ impl<'a> Lowering<'a> {
         take_flags: &[bool],
         dest: Option<LocalId>,
     ) -> Lowered {
+        let direct = self.direct_mut_locals(call, muts, back, take_flags);
         let take = take_flags.iter().any(|&t| t);
         let mut walked = Vec::new();
         if take {
             walked.reserve(muts.len());
-            for (m, &take_part) in muts.iter().zip(take_flags) {
+            for ((m, &take_part), &direct_local) in muts.iter().zip(take_flags).zip(&direct) {
                 if take_part {
                     let (root, steps) = self.taken_place(&m.read);
                     walked.push(Some(self.walk(root, &steps, false)));
                 } else {
-                    self.copy_in_part(m);
+                    if direct_local.is_none() {
+                        self.copy_in_part(m);
+                    }
                     walked.push(None);
                 }
             }
@@ -1734,24 +1824,26 @@ impl<'a> Lowering<'a> {
                 }
             }
         } else {
-            for m in muts {
-                self.copy_in_part(m);
+            for (m, &direct_local) in muts.iter().zip(&direct) {
+                if direct_local.is_none() {
+                    self.copy_in_part(m);
+                }
             }
         }
         // No temporary joins the scope: no exit comes between a copy-in and its store-back, and a
         // call in the branch of an `&&` has no block of its own to release in.
-        let value = self.call_with_prelude(call, prelude_temps, dest)?;
+        let value = self.call_with_prelude(call, prelude_temps, muts, &direct, dest)?;
         // The temporaries stand in the arguments in the order of `muts`: one pass finds them.
-        let mut rest = muts.iter().peekable();
+        let mut rest = muts.iter().zip(&direct).peekable();
         for (index, arg) in args.iter().enumerate() {
             #[cfg(test)]
             OUT_STEPS.set(OUT_STEPS.get() + 1);
             // A `unit` temporary holds no value, so no final value comes back into it.
-            if let Some(m) = rest.next_if(|m| local_of(arg) == Some(m.temp))
+            if let Some((m, &direct_local)) = rest.next_if(|(m, _)| local_of(arg) == Some(m.temp))
                 && valued(self.locals[m.temp.0].ty)
             {
                 self.push(Statement::Assign {
-                    dest: Some(m.temp),
+                    dest: Some(direct_local.unwrap_or(m.temp)),
                     value: Rvalue::Out { index },
                 });
             }
@@ -1782,8 +1874,19 @@ impl<'a> Lowering<'a> {
                 muts.len(),
                 "the store-back should hold one statement per part"
             );
-            for (place, stmt) in walked.iter().zip(&back.stmts) {
-                if place.is_none() {
+            for ((place, &direct_local), stmt) in walked.iter().zip(&direct).zip(&back.stmts) {
+                if place.is_none() && direct_local.is_none() {
+                    self.stmt(stmt)?;
+                }
+            }
+        } else if direct.iter().any(Option::is_some) {
+            debug_assert_eq!(
+                back.stmts.len(),
+                muts.len(),
+                "the store-back should hold one statement per part"
+            );
+            for (&direct_local, stmt) in direct.iter().zip(&back.stmts) {
+                if direct_local.is_none() {
                     self.stmt(stmt)?;
                 }
             }
@@ -1793,7 +1896,10 @@ impl<'a> Lowering<'a> {
         // A store-back that its index test skipped leaves the temporary owned: the lost write. The
         // kept objects live until here.
         for (i, m) in muts.iter().enumerate().rev() {
-            if (!take || walked[i].is_none()) && self.locals[m.temp.0].counted {
+            if direct[i].is_none()
+                && (!take || walked[i].is_none())
+                && self.locals[m.temp.0].counted
+            {
                 self.push(Statement::ScopeRelease(m.temp));
             }
         }
@@ -3120,10 +3226,12 @@ impl<'a> Lowering<'a> {
         args: &[Expr],
         preludes: &[ArgPrelude],
         modes: &[tir::DynArgMode],
+        take_direct: &mut impl FnMut(&Expr) -> Option<LocalId>,
         ops: &mut Vec<Operand>,
         temps: &mut Vec<LocalId>,
     ) -> Option<()> {
-        for ((arg, pt), &mode) in args.iter().zip(preludes).zip(modes) {
+        for (i, (arg, &mode)) in args.iter().zip(modes).enumerate() {
+            let pt = preludes.get(i).unwrap_or(&ArgPrelude::None);
             match pt {
                 ArgPrelude::Temp(t) if mode == tir::DynArgMode::MoveOnlyRead => {
                     ops.push(Operand::Read(whole(*t)));
@@ -3137,7 +3245,9 @@ impl<'a> Lowering<'a> {
                     ops.append(&mut arg_ops);
                     temps.append(&mut arg_temps);
                 }
-                ArgPrelude::None => ops.push(self.operand(arg)?),
+                ArgPrelude::None => {
+                    ops.push(self.lower_direct_or_operand(arg, take_direct)?);
+                }
             }
         }
         Some(())

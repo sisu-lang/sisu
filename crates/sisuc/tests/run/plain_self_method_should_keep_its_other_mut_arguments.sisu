@@ -18,6 +18,7 @@ struct S: K {
 }
 
 // Recursive to a depth that `main` reads at run time, so that `-O2` keeps the calls.
+@noinline
 fn bump<T: K>(mut t: T, mut n: i64, depth: i64) {
     if depth > 0 {
         bump(mut t, mut n, depth - 1)

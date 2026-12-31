@@ -721,8 +721,8 @@ pub(super) const RANGE_HAS_END: u64 = 8;
 pub(super) const RANGE_STRING: u64 = 16;
 
 /// The ABI signature of a Sisu function, table entry, or indirect call.
-/// Parameters follow this order: optional raw receiver pointer, split value parameters,
-/// out pointers for `mut` parameters, optional prelude caller site, and optional `sret`.
+/// Parameters follow this order: optional raw receiver pointer, value or in-out `mut` pointer
+/// parameters, optional prelude caller site, and optional `sret`.
 pub(super) struct CallSig<'a> {
     /// When `true`, parameter 0 is an untyped `ptr` receiver.
     pub(super) raw_receiver: bool,
@@ -730,7 +730,7 @@ pub(super) struct CallSig<'a> {
     pub(super) params: &'a [Type],
     /// One flag per entry in `params`; never includes `raw_receiver`.
     pub(super) muts: &'a [bool],
-    /// When `true`, appends `(ptr, i64)` caller location after out pointers.
+    /// When `true`, appends `(ptr, i64)` caller location after the value parameters.
     pub(super) prelude_site: bool,
     /// `None` or `Some(Type::UNIT)` lowers to `void`; `by_memory` adds a trailing `sret` pointer.
     pub(super) ret: Option<Type>,
@@ -750,10 +750,10 @@ impl<'a> CallSig<'a> {
 }
 
 /// The unpacked entry parameters of a function matching a `CallSig`.
+/// A `mut` parameter appears in `values` as its raw in-out `ptr`.
 pub(super) struct EntryParams<'ctx> {
     pub(super) raw_receiver: Option<PointerValue<'ctx>>,
     pub(super) values: Vec<BasicValueEnum<'ctx>>,
-    pub(super) out_ptrs: Vec<Option<PointerValue<'ctx>>>,
     pub(super) prelude_site: Option<(PointerValue<'ctx>, IntValue<'ctx>)>,
 }
 
@@ -764,29 +764,22 @@ pub(super) enum CallTarget<'ctx> {
     Indirect(PointerValue<'ctx>),
 }
 
-/// How a call supplies out pointers for `mut` parameters.
+/// One argument passed to `emit_call`, matching a parameter in `CallSig`.
 #[derive(Clone, Copy)]
-pub(super) enum OutArgs<'a, 'ctx> {
-    None,
-    AllocSlots,
-    /// Appends the given out pointers in order without allocating stack slots.
-    Forward(&'a [PointerValue<'ctx>]),
+pub(super) enum CallArg<'ctx> {
+    Value(BasicValueEnum<'ctx>, Type),
+    MutSlot(PointerValue<'ctx>),
 }
 
-/// The return value and allocated out slots of an emitted call.
-pub(super) struct CallResult<'ctx> {
-    pub(super) value: Option<BasicValueEnum<'ctx>>,
-    pub(super) out_slots: Vec<Option<PointerValue<'ctx>>>,
-}
-
-/// How a Sisu value crosses a function boundary (ADR 0029). `CallSig` with `declare_fn`,
+/// How a Sisu value crosses a function boundary (ADR 0029, ADR 0063). `CallSig` with `declare_fn`,
 /// `unpack_entry` and `emit_call` owns parameter order across calls. `param_types`, `split` and
-/// `join` own how one value crosses a call. An array or a string, or the optional of one, crosses
-/// as three scalar parameters: its block, its data and its length. LLVM puts `range` only on an
-/// integer, so it is never one struct parameter. The out pointers of the `mut` parameters follow
-/// the value parameters (`out_param_types`). A value that stays in memory (`by_memory`) crosses
-/// as one pointer to it, which the callee reads and does not write. A result of that kind has no
-/// LLVM return value: the last parameter points to the place for it (`function_type`).
+/// `join` own how one non-`mut` value crosses a call. An array or a string, or the optional of
+/// one, crosses as three scalar parameters: its block, its data and its length. LLVM puts `range`
+/// only on an integer, so it is never one struct parameter. A `mut` parameter crosses as one
+/// in-out pointer to the caller's slot, mutated in place. A non-`mut` value that stays in memory
+/// (`by_memory`) crosses as one pointer to it, which the callee reads and does not write. A result
+/// of that kind has no LLVM return value: the last parameter points to the place for it
+/// (`function_type`).
 impl<'ctx> Codegen<'ctx, '_> {
     /// Builds the LLVM function type for `sig`.
     pub(super) fn call_fn_type(&self, sig: &CallSig<'_>) -> FunctionType<'ctx> {
@@ -800,8 +793,13 @@ impl<'ctx> Codegen<'ctx, '_> {
         if sig.raw_receiver {
             params.push(ptr.into());
         }
-        params.extend(sig.params.iter().flat_map(|&ty| self.param_types(ty)));
-        params.extend(self.out_param_types(sig.muts));
+        for (&ty, &is_mut) in sig.params.iter().zip(sig.muts) {
+            if is_mut {
+                params.push(ptr.into());
+            } else {
+                params.extend(self.param_types(ty));
+            }
+        }
         if sig.prelude_site {
             params.push(ptr.into());
             params.push(self.context.i64_type().into());
@@ -818,7 +816,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     ) -> FunctionValue<'ctx> {
         let fn_type = self.call_fn_type(sig);
         let function = self.module.add_function(name, fn_type, Some(linkage));
-        self.mark_len_params(function, u32::from(sig.raw_receiver), sig.params);
+        self.mark_sig_len_params(function, u32::from(sig.raw_receiver), sig.params, sig.muts);
         function
     }
 
@@ -833,31 +831,35 @@ impl<'ctx> Codegen<'ctx, '_> {
             sig.muts.len(),
             "each parameter in `CallSig` should have one `mut` flag"
         );
-        let first = usize::from(sig.raw_receiver);
-        let value_slots: usize = sig
-            .params
-            .iter()
-            .map(|&ty| self.param_types(ty).len())
-            .sum();
-        let out_start = first + value_slots;
-        let prelude_start = out_start + sig.muts.iter().filter(|&&m| m).count();
+        let mut parts = function.get_param_iter();
         let raw_receiver = sig.raw_receiver.then(|| {
-            function
-                .get_first_param()
+            parts
+                .next()
                 .expect("a function with a raw receiver should have parameter 0")
                 .into_pointer_value()
         });
-        let values = self.joined_params(function, u32::from(sig.raw_receiver), sig.params);
-        let out_ptrs = Self::out_pointers(function, out_start, sig.muts);
+        let values = sig
+            .params
+            .iter()
+            .zip(sig.muts)
+            .map(|(&ty, &is_mut)| {
+                if is_mut {
+                    parts
+                        .next()
+                        .expect("a `mut` parameter should have an in-out pointer")
+                } else {
+                    let own: Vec<_> = parts.by_ref().take(self.param_types(ty).len()).collect();
+                    self.join(ty, &own)
+                }
+            })
+            .collect();
         let prelude_site = sig.prelude_site.then(|| {
-            let start = u32::try_from(prelude_start)
-                .expect("a function should have fewer than `u32::MAX` parameters");
-            let at = function
-                .get_nth_param(start)
+            let at = parts
+                .next()
                 .expect("a prelude function should have its location pointer")
                 .into_pointer_value();
-            let at_len = function
-                .get_nth_param(start + 1)
+            let at_len = parts
+                .next()
                 .expect("a prelude function should have its location length")
                 .into_int_value();
             (at, at_len)
@@ -865,58 +867,8 @@ impl<'ctx> Codegen<'ctx, '_> {
         EntryParams {
             raw_receiver,
             values,
-            out_ptrs,
             prelude_site,
         }
-    }
-
-    /// The out pointers of `function`, indexed by parameter: the parameters after its first
-    /// `values` ones (`out_param_types`) go to the `mut` parameters of `muts`.
-    fn out_pointers(
-        function: FunctionValue<'ctx>,
-        values: usize,
-        muts: &[bool],
-    ) -> Vec<Option<PointerValue<'ctx>>> {
-        let mut pointers = function.get_param_iter().skip(values);
-        (muts.iter())
-            .map(|&m| {
-                m.then(|| {
-                    pointers
-                        .next()
-                        .expect("a `mut` parameter should have an out pointer")
-                        .into_pointer_value()
-                })
-            })
-            .collect()
-    }
-
-    /// The out slots of a call whose parameters `muts` flags: one `alloca` in the entry block for
-    /// each `mut` parameter, indexed by parameter, of the type in `params`. Their pointers go onto
-    /// `args` after the value arguments and before the location of a prelude callee
-    /// (`out_param_types`).
-    fn push_out_slots(
-        &self,
-        muts: &[bool],
-        params: &[Type],
-        args: &mut Vec<BasicMetadataValueEnum<'ctx>>,
-    ) -> Vec<Option<PointerValue<'ctx>>> {
-        let slots: Vec<_> = (muts.iter().zip(params))
-            .map(|(&m, &param)| {
-                m.then(|| {
-                    let ty = self
-                        .llvm_type(param)
-                        .expect("a `mut` parameter should have a value type");
-                    self.entry_alloca(ty, "out")
-                })
-            })
-            .collect();
-        args.extend(
-            slots
-                .iter()
-                .flatten()
-                .map(|&slot| BasicMetadataValueEnum::from(slot)),
-        );
-        slots
     }
 
     /// A scratch slot for the result of a call that returns a `ret`, and its LLVM type, when the
@@ -942,17 +894,17 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.call(assume, &[not_negative.into()]);
     }
 
-    /// Emits a direct or indirect call to `target` with `sig`, splitting `args` and appending out
-    /// slots, caller location, and `sret` when needed.
+    /// Emits a direct or indirect call to `target` with `sig`. Splits non-`mut` arguments,
+    /// passes in-out pointers for `mut` arguments, and appends caller location and `sret` when
+    /// needed.
     pub(super) fn emit_call(
         &self,
         target: CallTarget<'ctx>,
         sig: &CallSig<'_>,
         raw_receiver: Option<PointerValue<'ctx>>,
-        args: &[(BasicValueEnum<'ctx>, Type)],
-        outs: OutArgs<'_, 'ctx>,
+        args: &[CallArg<'ctx>],
         site: Option<(PointerValue<'ctx>, IntValue<'ctx>)>,
-    ) -> CallResult<'ctx> {
+    ) -> Option<BasicValueEnum<'ctx>> {
         debug_assert_eq!(
             sig.raw_receiver,
             raw_receiver.is_some(),
@@ -978,27 +930,24 @@ impl<'ctx> Codegen<'ctx, '_> {
         if let Some(receiver) = raw_receiver {
             call_args.push(receiver.into());
         }
-        call_args.extend(args.iter().flat_map(|&(value, ty)| self.split(ty, value)));
-        let out_slots = match outs {
-            OutArgs::None => {
-                debug_assert!(
-                    !sig.muts.contains(&true),
-                    "a call with `OutArgs::None` should not target a function with `mut` parameters"
-                );
-                Vec::new()
+        for (&arg, &is_mut) in args.iter().zip(sig.muts) {
+            match arg {
+                CallArg::Value(value, ty) => {
+                    debug_assert!(
+                        !is_mut,
+                        "a `mut` parameter should receive `CallArg::MutSlot`"
+                    );
+                    call_args.extend(self.split(ty, value));
+                }
+                CallArg::MutSlot(slot) => {
+                    debug_assert!(
+                        is_mut,
+                        "a non-`mut` parameter should receive `CallArg::Value`"
+                    );
+                    call_args.push(slot.into());
+                }
             }
-            OutArgs::AllocSlots if !sig.muts.contains(&true) => Vec::new(),
-            OutArgs::AllocSlots => self.push_out_slots(sig.muts, sig.params, &mut call_args),
-            OutArgs::Forward(ptrs) => {
-                debug_assert_eq!(
-                    ptrs.len(),
-                    sig.muts.iter().filter(|&&m| m).count(),
-                    "a call with `OutArgs::Forward` should pass one out pointer per `mut` parameter"
-                );
-                call_args.extend(ptrs.iter().copied().map(BasicMetadataValueEnum::from));
-                Vec::new()
-            }
-        };
+        }
         if let Some((at, at_len)) = site {
             call_args.push(at.into());
             call_args.push(at_len.into());
@@ -1037,7 +986,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                     .expect(POSITIONED)
             }
         };
-        let value = if let Some((slot, ty)) = result_slot {
+        if let Some((slot, ty)) = result_slot {
             Some(self.in_memory(slot, ty))
         } else {
             call.try_as_basic_value().basic().inspect(|&result| {
@@ -1047,8 +996,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                     result,
                 );
             })
-        };
-        CallResult { value, out_slots }
+        }
     }
 
     /// The LLVM types of the parameters that one value of type `ty` takes, in order.
@@ -1083,20 +1031,6 @@ impl<'ctx> Codegen<'ctx, '_> {
             Some(ret) => ret.fn_type(&params, false),
             None => void.fn_type(&params, false),
         }
-    }
-
-    /// The parameters that `muts` (one flag for each parameter) gives a function after its value
-    /// parameters: one `ptr`, the out pointer, for each `mut` one. A function, a table entry and
-    /// an indirect call of one all take them in this order, before the location of a prelude
-    /// function.
-    pub(super) fn out_param_types(
-        &self,
-        muts: &[bool],
-    ) -> impl Iterator<Item = BasicMetadataTypeEnum<'ctx>> {
-        let ptr = self.context.ptr_type(AddressSpace::default());
-        muts.iter()
-            .filter(|&&m| m)
-            .map(move |_| BasicMetadataTypeEnum::from(ptr))
     }
 
     /// The arguments that pass `value`, of type `ty`, at a call: one for each of `param_types`.
@@ -1173,16 +1107,52 @@ impl<'ctx> Codegen<'ctx, '_> {
             let count = u32::try_from(self.param_types(ty).len())
                 .expect("a value should take few parameters");
             if three_words(ty) {
-                let len = AttributeLoc::Param(at + count - 1);
-                function.add_attribute(
-                    len,
-                    self.context
-                        .create_enum_attribute(Attribute::get_named_enum_kind_id("noundef"), 0),
-                );
-                function.add_attribute(len, non_negative(&self.context));
+                self.add_len_attrs(function, at + count - 1);
             }
             at += count;
         }
+    }
+
+    /// Marks parameter attributes for a `CallSig`: `noalias`, `nonnull`, and `noundef` on each
+    /// in-out `mut` pointer, and length facts on non-`mut` array and string parameters.
+    fn mark_sig_len_params(
+        &self,
+        function: FunctionValue<'ctx>,
+        first: u32,
+        tys: &[Type],
+        muts: &[bool],
+    ) {
+        let mut at = first;
+        for (&ty, &is_mut) in tys.iter().zip(muts) {
+            if is_mut {
+                let param = AttributeLoc::Param(at);
+                for name in ["noalias", "nonnull", "noundef"] {
+                    function.add_attribute(
+                        param,
+                        self.context
+                            .create_enum_attribute(Attribute::get_named_enum_kind_id(name), 0),
+                    );
+                }
+                at += 1;
+                continue;
+            }
+            let count = u32::try_from(self.param_types(ty).len())
+                .expect("a value should take few parameters");
+            if three_words(ty) {
+                self.add_len_attrs(function, at + count - 1);
+            }
+            at += count;
+        }
+    }
+
+    fn add_len_attrs(&self, function: FunctionValue<'ctx>, index: u32) {
+        let len = AttributeLoc::Param(index);
+        function.add_attribute(
+            len,
+            self.context
+                .create_enum_attribute(Attribute::get_named_enum_kind_id("noundef"), 0),
+        );
+        function.add_attribute(len, non_negative(&self.context));
     }
 }
 

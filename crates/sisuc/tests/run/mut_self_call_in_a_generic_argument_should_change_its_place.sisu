@@ -12,6 +12,7 @@ struct T {
 
     // Recursive, to a depth that `main` reads at run time, so that `-O2` keeps the calls. Only
     // the last level changes `self`.
+    @noinline
     fn next(mut self, depth: i64) -> i64 {
         if depth > 0 {
             return self.next(depth - 1)

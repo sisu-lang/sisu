@@ -5,6 +5,7 @@
 // o2-calls: main f 1
 struct S { rows: [[i64]] }
 
+@noinline
 fn h(mut r: [[i64]], depth: i64) -> i64 {
     if depth > 0 {
         return h(mut r, depth - 1)
