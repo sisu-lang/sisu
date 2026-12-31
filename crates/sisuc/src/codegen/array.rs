@@ -448,13 +448,26 @@ impl<'ctx> Codegen<'ctx, '_> {
             .basic()
             .expect("`@sisu_rc.trim.[T]` should return the value, as `helper` declares it");
         self.assume_len(ty, trimmed);
+        let trimmed_block = self.value_block(trimmed);
+        let trimmed_data = self.value_data(trimmed);
         self.branch_to(join);
 
         self.builder.position_at_end(join);
-        self.phi(
-            self.value_type(),
-            &[(value, whole), (value, quarter), (trimmed, call)],
-        )
+        // `trim` never changes `len`; keep the caller's `len` so loops keep its bounds and range.
+        let ptr_ty = self.context.ptr_type(AddressSpace::default());
+        let out_block = self
+            .phi(
+                ptr_ty,
+                &[(block, whole), (block, quarter), (trimmed_block, call)],
+            )
+            .into_pointer_value();
+        let out_data = self
+            .phi(
+                ptr_ty,
+                &[(data, whole), (data, quarter), (trimmed_data, call)],
+            )
+            .into_pointer_value();
+        self.make_value(out_block, out_data, len)
     }
 
     /// Whether `len` is more than a quarter of `cap` (`len > (cap >> 2)`). The element size

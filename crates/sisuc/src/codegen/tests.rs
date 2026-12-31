@@ -10513,3 +10513,111 @@ fn main() {
     // AND empty emits zero `@llvm.memcpy` calls
     assert_eq!(empty.matches("@llvm.memcpy.").count(), 0, "empty:\n{empty}");
 }
+
+/// Counts `phi` instructions of struct type in `function`.
+fn struct_phi_count(function: FunctionValue<'_>) -> usize {
+    function
+        .get_basic_blocks()
+        .into_iter()
+        .flat_map(BasicBlock::get_instructions)
+        .filter(|instr| {
+            instr.get_opcode() == InstructionOpcode::Phi
+                && matches!(instr.get_type(), AnyTypeEnum::StructType(_))
+        })
+        .count()
+}
+
+/// Checks that every `call` line in `body` targets a direct `@symbol` callee.
+fn assert_no_indirect_calls(body: &str) {
+    for line in body.lines().filter(|line| line.contains("call ")) {
+        assert!(line.contains('@'), "unexpected indirect call: {line}");
+    }
+}
+
+/// Hand-written iterator adapters returning `i64?` must not leave aggregate `phi` nodes in
+/// `-O2` IR, because those block jump threading and loop optimization.
+#[test]
+fn iterator_adapter_pipeline_should_eliminate_struct_phis_at_o2() {
+    let src = "\
+struct Filter<I: Iterator<Item = i64>> {
+    inner: I
+}
+extend<I: Iterator<Item = i64>> Filter<I>: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? {
+        while let x = self.inner.next() {
+            if x % 3 == 0 {
+                return x
+            }
+        }
+        None
+    }
+}
+struct Map<I: Iterator<Item = i64>> {
+    inner: I
+}
+extend<I: Iterator<Item = i64>> Map<I>: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? {
+        if let x = self.inner.next() {
+            return x * x
+        }
+        None
+    }
+}
+fn sum_iter<I: Iterator<Item = i64>>(move it: I) -> i64 {
+    let mut s = it
+    let mut total = 0
+    while let x = s.next() {
+        total += x
+    }
+    total
+}
+fn main() {
+    let m = Map(inner: Filter(inner: 0..1_000_000))
+    print(sum_iter(move m))
+}";
+    let context = Context::create();
+    let module = optimized_at(&context, src, OptLevel::O2);
+    let main = module
+        .get_function("main")
+        .expect("the module should define `main`");
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@main(");
+    assert_eq!(struct_phi_count(main), 0, "{body}");
+    assert!(!body.contains("@sisu_alloc"), "{body}");
+    assert_no_indirect_calls(body);
+}
+
+/// Summing an array through a generic `Iterable` bound must lower without struct `phi` nodes,
+/// bounds-check panics, or un-unrolled loop bodies at `-O2`.
+#[test]
+fn iterable_sum_should_eliminate_bounds_checks_and_struct_phis_at_o2() {
+    let src = "\
+fn total<S: Iterable<Item = i64>>(s: S) -> i64 {
+    let mut it = s.iter()
+    let mut acc = 0
+    while let x = it.next() {
+        acc += x
+    }
+    acc
+}
+fn main() {
+    let mut xs = [0; 1_000_000]
+    for i in 0..1_000_000 { xs[i] = i }
+    print(total(xs))
+}";
+    let context = Context::create();
+    let module = optimized_at(&context, src, OptLevel::O2);
+    let main = module
+        .get_function("main")
+        .expect("the module should define `main`");
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@main(");
+    assert_eq!(struct_phi_count(main), 0, "{body}");
+    assert!(!body.contains("call void @sisu_panic_bounds("), "{body}");
+    assert!(
+        body.matches("@llvm.sadd.with.overflow.i64(").count() >= 2,
+        "sum loop should unroll at least 2x:\n{body}"
+    );
+}

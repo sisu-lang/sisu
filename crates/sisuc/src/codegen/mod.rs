@@ -37,10 +37,10 @@ use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetData, TargetMachine,
 };
-use inkwell::types::{BasicType, BasicTypeEnum, IntType};
+use inkwell::types::{AnyTypeEnum, BasicType, BasicTypeEnum, IntType, StructType};
 use inkwell::values::{
-    BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue,
-    InstructionOpcode, IntValue, MetadataValue, PointerValue,
+    AsValueRef, BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue,
+    InstructionOpcode, IntValue, MetadataValue, PhiValue, PointerValue,
 };
 use inkwell::{AddressSpace, GlobalVisibility, IntPredicate, OptimizationLevel};
 
@@ -2406,12 +2406,151 @@ fn text_part(ty: Type) -> bool {
     )
 }
 
+/// The cleanup pipeline that runs after `scalarize_struct_phis` splits aggregate phis.
+const SCALARIZE_CLEANUP_PASSES: &str = "function(instcombine<no-verify-fixpoint>,simplifycfg,sccp,jump-threading,correlated-propagation,simplifycfg,instcombine<no-verify-fixpoint>,gvn,loop-mssa(licm,loop-rotate,loop-deletion),indvars,loop-unroll<O2>,instcombine<no-verify-fixpoint>,simplifycfg,adce)";
+
+/// The maximum number of fields in a struct `phi` that `scalarize_struct_phis` splits.
+const MAX_SCALARIZE_FIELDS: u32 = 4;
+
+/// The maximum number of passes of `scalarize_struct_phis`, so nested structs also split.
+const MAX_SCALARIZE_PASSES: usize = 4;
+
+/// Splits `phi` nodes of small struct types into one scalar `phi` per field.
+///
+/// LLVM's inliner emits aggregate `phi` nodes (such as `phi { i1, i64 }`) when it merges
+/// multiple `ret` instructions of an `Option` or small struct. None of the passes in
+/// `default<O2>` split aggregate `phi` nodes, which blocks jump threading, range analysis,
+/// and loop unrolling. Splitting them into scalar `phi` nodes plus an `insertvalue` chain
+/// lets the cleanup pipeline simplify every `extractvalue` directly to its field `phi`.
+fn scalarize_struct_phis(module: &Module<'_>) -> bool {
+    let context = module.get_context();
+    let builder = context.create_builder();
+    let mut changed_any = false;
+    for _ in 0..MAX_SCALARIZE_PASSES {
+        let mut changed = false;
+        for function in module.get_functions() {
+            for block in function.get_basic_blocks() {
+                changed |= scalarize_block_struct_phis(&builder, block);
+            }
+        }
+        if !changed {
+            break;
+        }
+        changed_any = true;
+    }
+    changed_any
+}
+
+/// Splits eligible struct `phi` nodes in `block`, returning whether any `phi` changed.
+fn scalarize_block_struct_phis<'ctx>(builder: &Builder<'ctx>, block: BasicBlock<'ctx>) -> bool {
+    let mut targets: Vec<(PhiValue<'ctx>, StructType<'ctx>)> = Vec::new();
+    let mut first_non_phi = None;
+    let mut cursor = block.get_first_instruction();
+    while let Some(instr) = cursor {
+        if instr.get_opcode() != InstructionOpcode::Phi {
+            first_non_phi = Some(instr);
+            break;
+        }
+        if let AnyTypeEnum::StructType(struct_ty) = instr.get_type() {
+            let fields = struct_ty.count_fields();
+            if !struct_ty.is_opaque()
+                && (1..=MAX_SCALARIZE_FIELDS).contains(&fields)
+                && instr.get_first_use().is_some()
+                && let Ok(phi) = PhiValue::try_from(instr)
+                && phi.count_incoming() > 0
+                && phi.get_incomings().all(|(_, pred)| {
+                    pred.get_terminator().is_some_and(|term| {
+                        matches!(
+                            term.get_opcode(),
+                            InstructionOpcode::UncondBr
+                                | InstructionOpcode::CondBr
+                                | InstructionOpcode::Switch
+                        )
+                    })
+                })
+            {
+                targets.push((phi, struct_ty));
+            }
+        }
+        cursor = instr.get_next_instruction();
+    }
+    let Some(first_non_phi) = first_non_phi else {
+        return false;
+    };
+    if targets.is_empty() {
+        return false;
+    }
+    for (phi, struct_ty) in targets {
+        let old_instr = phi.as_instruction();
+        if old_instr.get_first_use().is_none() {
+            continue;
+        }
+        let field_tys = struct_ty.get_field_types();
+        let incomings: Vec<_> = phi.get_incomings().collect();
+        // Insert new `phi` nodes at the block start so they stay before any `insertvalue`.
+        let phi_anchor = block
+            .get_first_instruction()
+            .expect("a block with a target phi should have a first instruction");
+        builder.position_before(&phi_anchor);
+        let field_phis: Vec<PhiValue<'ctx>> = field_tys
+            .iter()
+            .map(|&ty| {
+                builder
+                    .build_phi(ty, "")
+                    .expect("building a scalar phi for a struct field should succeed")
+            })
+            .collect();
+        let mut extracted = FxHashMap::default();
+        for (value, pred) in incomings {
+            let fields = extracted
+                .entry((pred, value.as_value_ref()))
+                .or_insert_with(|| {
+                    let sv = value.into_struct_value();
+                    let term = pred
+                        .get_terminator()
+                        .expect("a checked incoming block should have a terminator");
+                    builder.position_before(&term);
+                    (0..field_tys.len())
+                        .map(|i| {
+                            let idx =
+                                u32::try_from(i).expect("MAX_SCALARIZE_FIELDS should fit in u32");
+                            builder.build_extract_value(sv, idx, "").expect(
+                                "extracting a struct field from a phi incoming should succeed",
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                });
+            for (field_phi, &field_val) in field_phis.iter().zip(fields.iter()) {
+                field_phi.add_incoming(&[(&field_val, pred)]);
+            }
+        }
+        // Rebuild the struct after all `phi` nodes; cleanup folds away `extractvalue` uses.
+        builder.position_before(&first_non_phi);
+        let mut rebuilt = struct_ty.get_poison();
+        for (i, &field_phi) in field_phis.iter().enumerate() {
+            let idx = u32::try_from(i).expect("MAX_SCALARIZE_FIELDS should fit in u32");
+            let field_val = field_phi.as_basic_value();
+            rebuilt = builder
+                .build_insert_value(rebuilt, field_val, idx, "")
+                .expect("inserting a field phi into the rebuilt struct should succeed")
+                .into_struct_value();
+        }
+        let rebuilt_instr = rebuilt
+            .as_instruction()
+            .expect("rebuilding a struct from field phis should produce an instruction");
+        old_instr.replace_all_uses_with(&rebuilt_instr);
+        old_instr.erase_from_basic_block();
+    }
+    true
+}
+
 /// Verifies `module` in a debug build, then runs the pipeline. At `-O0`, it first makes each
 /// function that is too large for `mem2reg` `optnone` (see `MEM2REG_LIMIT`). If an `alwaysinline`
 /// definition stays at `-O0`, it runs `always-inline` alone. It then runs the size check again, so
 /// an inlined function over `MEM2REG_LIMIT` skips `mem2reg`. Then it runs the rest of the pipeline.
-/// With `sanitize`, it marks each function with a body `sanitize_address` and runs
-/// `sanitized_pipeline`. A release build does not verify, because the verifier takes about 180 ms
+/// At `-O2` and `-O3`, it splits aggregate `phi` nodes left by inlining and runs a cleanup pass
+/// when any changed. With `sanitize`, it marks each function with a body `sanitize_address` and
+/// runs `asan` at the end. A release build does not verify, because the verifier takes about 180 ms
 /// of a 143k-line build. The tests that run `sisu` run a debug build, so it verifies each module
 /// that they build. No verifier runs after the pipeline: a pass that broke the IR reaches
 /// instruction selection, which would be an LLVM bug.
@@ -2444,14 +2583,32 @@ pub(crate) fn optimize(
             .run_passes(rest, machine, PassBuilderOptions::create())
             .map_err(|e| e.to_string());
     }
-    let passes = if sanitize.is_some() {
+    let passes = if level == OptLevel::O0 && sanitize.is_some() {
         sanitized_pipeline(level)
     } else {
         pipeline(level).to_owned()
     };
     module
         .run_passes(&passes, machine, PassBuilderOptions::create())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if level != OptLevel::O0 && scalarize_struct_phis(module) {
+        if cfg!(debug_assertions) {
+            module.verify().map_err(|e| e.to_string())?;
+        }
+        module
+            .run_passes(
+                SCALARIZE_CLEANUP_PASSES,
+                machine,
+                PassBuilderOptions::create(),
+            )
+            .map_err(|e| e.to_string())?;
+    }
+    if level != OptLevel::O0 && sanitize.is_some() {
+        module
+            .run_passes("asan", machine, PassBuilderOptions::create())
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Whether `module` defines any function with LLVM's `alwaysinline` attribute.
