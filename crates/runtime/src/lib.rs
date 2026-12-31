@@ -27,110 +27,140 @@ static LIVE: AtomicU64 = AtomicU64::new(0);
 
 /// Prints `value` and a newline to standard output. Sisu's `print` calls this for an `i64`
 /// argument.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name"
+#[cfg_attr(
+    not(test),
+    expect(
+        unsafe_code,
+        reason = "generated code calls this function by its unmangled symbol name"
+    )
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_print_int(value: i64) {
     print_bytes(text::int_text(value, &mut [0; 20]));
 }
 
 /// Prints `value` and a newline to standard output. Sisu's `print` calls this for a `u64`
 /// argument.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name"
+#[cfg_attr(
+    not(test),
+    expect(
+        unsafe_code,
+        reason = "generated code calls this function by its unmangled symbol name"
+    )
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_print_u64(value: u64) {
     print_bytes(text::u64_text(value, &mut [0; 20]));
 }
 
 /// Prints `value` and a newline to standard output. Sisu's `print` calls this for an `f32`
 /// argument.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name"
+#[cfg_attr(
+    not(test),
+    expect(
+        unsafe_code,
+        reason = "generated code calls this function by its unmangled symbol name"
+    )
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_print_f32(value: f32) {
     print_bytes(float::shortest_f32(value, &mut [0; 19]));
 }
 
 /// Prints `value` and a newline to standard output. Sisu's `print` calls this for an `f64`
 /// argument.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name"
+#[cfg_attr(
+    not(test),
+    expect(
+        unsafe_code,
+        reason = "generated code calls this function by its unmangled symbol name"
+    )
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_print_f64(value: f64) {
     print_bytes(float::shortest(value, &mut [0; 24]));
 }
 
 /// Prints `true` or `false` and a newline to standard output. Sisu's `print` calls this
 /// for a `bool` argument.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name"
+#[cfg_attr(
+    not(test),
+    expect(
+        unsafe_code,
+        reason = "generated code calls this function by its unmangled symbol name"
+    )
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_print_bool(value: bool) {
     print_bytes(text::bool_text(value));
 }
 
 /// Writes `value` and a newline to standard error. Sisu's `eprint` calls this for an `i64`
 /// argument.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name"
+#[cfg_attr(
+    not(test),
+    expect(
+        unsafe_code,
+        reason = "generated code calls this function by its unmangled symbol name"
+    )
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_eprint_int(value: i64) {
     eprint_bytes(text::int_text(value, &mut [0; 20]));
 }
 
 /// Writes `value` and a newline to standard error. Sisu's `eprint` calls this for a `u64`
 /// argument.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name"
+#[cfg_attr(
+    not(test),
+    expect(
+        unsafe_code,
+        reason = "generated code calls this function by its unmangled symbol name"
+    )
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_eprint_u64(value: u64) {
     eprint_bytes(text::u64_text(value, &mut [0; 20]));
 }
 
 /// Writes `value` and a newline to standard error. Sisu's `eprint` calls this for an `f32`
 /// argument.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name"
+#[cfg_attr(
+    not(test),
+    expect(
+        unsafe_code,
+        reason = "generated code calls this function by its unmangled symbol name"
+    )
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_eprint_f32(value: f32) {
     eprint_bytes(float::shortest_f32(value, &mut [0; 19]));
 }
 
 /// Writes `value` and a newline to standard error. Sisu's `eprint` calls this for an `f64`
 /// argument.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name"
+#[cfg_attr(
+    not(test),
+    expect(
+        unsafe_code,
+        reason = "generated code calls this function by its unmangled symbol name"
+    )
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_eprint_f64(value: f64) {
     eprint_bytes(float::shortest(value, &mut [0; 24]));
 }
 
 /// Writes `true` or `false` and a newline to standard error. Sisu's `eprint` calls this for a
 /// `bool` argument.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name"
+#[cfg_attr(
+    not(test),
+    expect(
+        unsafe_code,
+        reason = "generated code calls this function by its unmangled symbol name"
+    )
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_eprint_bool(value: bool) {
     eprint_bytes(text::bool_text(value));
 }
@@ -298,11 +328,14 @@ fn flush_or_panic() {
 
 /// Writes out what `print` has collected. The generated C `main` calls this when `sisu.main`
 /// returns, so a program that ends normally delivers all its output.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name"
+#[cfg_attr(
+    not(test),
+    expect(
+        unsafe_code,
+        reason = "generated code calls this function by its unmangled symbol name"
+    )
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_flush_stdout() {
     flush_or_panic();
 }
@@ -322,7 +355,7 @@ pub extern "C" fn sisu_flush_stdout() {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_panic(msg: *const u8, len: usize) -> ! {
     // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_text`'s.
     let msg = unsafe { raw_text(msg, len) };
@@ -360,7 +393,7 @@ unsafe fn raw_text<'a>(msg: *const u8, len: usize) -> std::borrow::Cow<'a, str> 
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes raw pointers"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_panic_message(
     at: *const u8,
     at_len: usize,
@@ -394,7 +427,7 @@ fn indent_after_newlines(text: &str) -> std::borrow::Cow<'_, str> {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes raw pointers"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_panic_assert(
     at: *const u8,
     at_len: usize,
@@ -433,7 +466,7 @@ pub unsafe extern "C" fn sisu_panic_assert(
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes raw pointers"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_panic_assert_cmp(
     at: *const u8,
     at_len: usize,
@@ -481,7 +514,7 @@ pub unsafe extern "C" fn sisu_panic_assert_cmp(
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_panic_bounds(
     msg: *const u8,
     len: usize,
@@ -537,7 +570,7 @@ fn format_shift_panic<'a>(buf: &'a mut [u8; 96], amount: i64, ty: &str) -> &'a s
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes raw pointers"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_panic_shift(
     msg: *const u8,
     len: usize,
@@ -616,7 +649,7 @@ fn range_text(kind: i64, start: i64, end: i64, len: i64) -> String {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_panic_range(
     at: *const u8,
     at_len: usize,
@@ -674,6 +707,17 @@ fn exit_with_panic(prefix: std::fmt::Arguments<'_>, payload: std::fmt::Arguments
 /// Allocates `size` bytes aligned to `align` for a Sisu object. Generated code calls this
 /// to construct a class instance.
 ///
+/// Validates a non-zero allocation layout, aborting on zero size or invalid alignment.
+fn checked_layout(size: usize, align: usize) -> Layout {
+    let Ok(layout) = Layout::from_size_align(size, align) else {
+        std::process::abort()
+    };
+    if size == 0 {
+        std::process::abort()
+    }
+    layout
+}
+
 /// Aborts when `size` is 0 or `align` is not a power of two, or when the layout overflows
 /// `isize`; codegen never asks for any of these. Calls `handle_alloc_error` when the
 /// allocator returns null, so the result is never null.
@@ -681,14 +725,9 @@ fn exit_with_panic(prefix: std::fmt::Arguments<'_>, payload: std::fmt::Arguments
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_alloc(size: usize, align: usize) -> *mut u8 {
-    let Ok(layout) = Layout::from_size_align(size, align) else {
-        std::process::abort()
-    };
-    if size == 0 {
-        std::process::abort()
-    }
+    let layout = checked_layout(size, align);
     // SAFETY: `layout` has a non-zero size, which `alloc` requires.
     let ptr = unsafe { alloc(layout) };
     if ptr.is_null() {
@@ -719,7 +758,7 @@ pub fn alloc_oom(size: usize, align: usize) -> ! {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_free(ptr: *mut u8, size: usize, align: usize) {
     // SAFETY: `sisu_alloc` accepted `size` and `align` as a valid layout, and the caller
     // passes the same two values.
@@ -747,19 +786,14 @@ pub unsafe extern "C" fn sisu_free(ptr: *mut u8, size: usize, align: usize) {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_realloc(
     ptr: *mut u8,
     old_size: usize,
     align: usize,
     new_size: usize,
 ) -> *mut u8 {
-    let Ok(new_layout) = Layout::from_size_align(new_size, align) else {
-        std::process::abort()
-    };
-    if new_size == 0 {
-        std::process::abort()
-    }
+    let new_layout = checked_layout(new_size, align);
     // SAFETY: the block was allocated with `old_size` and `align`, which `sisu_alloc` or an
     // earlier `sisu_realloc` accepted as a valid layout.
     let layout = unsafe { Layout::from_size_align_unchecked(old_size, align) };
@@ -777,11 +811,14 @@ const RC_CHECK_EXIT: i32 = 102;
 
 /// Exits with code 102 when any object is still live. Programs compiled with
 /// `--rc-checks` call this on a normal exit to detect leaks.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name"
+#[cfg_attr(
+    not(test),
+    expect(
+        unsafe_code,
+        reason = "generated code calls this function by its unmangled symbol name"
+    )
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_rc_check_exit() {
     let live = LIVE.load(Relaxed);
     if live != 0 {
@@ -800,11 +837,14 @@ pub extern "C" fn sisu_rc_check_exit() {
 /// object whose count is 0, kind 1 a release of one, kind 2 a read of a local after it was
 /// moved. Codegen names the kinds `RC_FAULT_RETAIN`, `RC_FAULT_RELEASE` and `RC_FAULT_MOVED`
 /// in `crates/sisuc/src/codegen/abi.rs`.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name"
+#[cfg_attr(
+    not(test),
+    expect(
+        unsafe_code,
+        reason = "generated code calls this function by its unmangled symbol name"
+    )
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_rc_fault(kind: u32) -> ! {
     flush_and_ignore_sigpipe();
     drop(match kind {
@@ -1789,6 +1829,198 @@ mod tests {
             let mut buf = [0_u8; 96];
             let text = super::format_shift_panic(&mut buf, amount, ty);
             assert_eq!(text, expected);
+        }
+    }
+
+    #[test]
+    fn format_shift_panic_should_fall_back_when_type_name_overflows_buffer() {
+        let mut buf = [0_u8; 96];
+        let long_ty = "x".repeat(80);
+        let text = super::format_shift_panic(&mut buf, 64, &long_ty);
+        assert_eq!(text, "shift amount out of range");
+    }
+
+    const PRINT_NUMERIC_VAR: &str = "SISU_RUNTIME_PRINT_NUMERIC";
+    const PANIC_ENTRY_VAR: &str = "SISU_RUNTIME_PANIC_ENTRY";
+
+    #[test]
+    fn print_numeric_child_should_write_u64_and_f32_when_selected() {
+        if std::env::var(PRINT_NUMERIC_VAR).is_err() {
+            return;
+        }
+        super::sisu_print_u64(u64::MAX);
+        super::sisu_print_f32(1.5_f32);
+        sisu_flush_stdout();
+        super::sisu_eprint_u64(42);
+        super::sisu_eprint_f32(-0.25_f32);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "spawns a child process, which Miri cannot")]
+    fn print_and_eprint_numeric_widths_should_write_expected_lines() {
+        let exe = std::env::current_exe().expect("test binary path");
+        let out = Command::new(exe)
+            .args([
+                "--exact",
+                "tests::print_numeric_child_should_write_u64_and_f32_when_selected",
+                "--nocapture",
+            ])
+            .env(PRINT_NUMERIC_VAR, "1")
+            .output()
+            .expect("spawn child test");
+        assert_eq!(out.status.code(), Some(0), "{:?}", out.status);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.contains("18446744073709551615\n1.5\n"), "{stdout}");
+        assert_eq!(out.stderr, b"42\n-0.25\n");
+    }
+
+    #[expect(unsafe_code, reason = "calls the runtime panic C ABI entry points")]
+    #[test]
+    fn panic_entry_child_should_exit_101_when_selected() {
+        let Ok(case) = std::env::var(PANIC_ENTRY_VAR) else {
+            return;
+        };
+        let at = "f.sisu:2:5";
+        let expr = "a == b";
+        let msg = "bad value";
+        let left = "1\n2";
+        let right = "3";
+        match case.as_str() {
+            "panic_loc" => {
+                let text = "f.sisu:2:5: boom";
+                // SAFETY: `text` is readable for `text.len()` bytes.
+                unsafe { super::sisu_panic(text.as_ptr(), text.len()) };
+            }
+            "panic_raw" => {
+                let text = "boom";
+                // SAFETY: `text` is readable for `text.len()` bytes.
+                unsafe { super::sisu_panic(text.as_ptr(), text.len()) };
+            }
+            "panic_msg" => {
+                // SAFETY: `at` and `msg` are readable for their lengths.
+                unsafe {
+                    super::sisu_panic_message(at.as_ptr(), at.len(), msg.as_ptr(), msg.len())
+                };
+            }
+            "assert_no_msg" => {
+                // SAFETY: `at` and `expr` are readable; null `msg` signals no custom message.
+                unsafe {
+                    super::sisu_panic_assert(
+                        at.as_ptr(),
+                        at.len(),
+                        expr.as_ptr(),
+                        expr.len(),
+                        std::ptr::null(),
+                        0,
+                    )
+                };
+            }
+            "assert_msg" => {
+                // SAFETY: `at`, `expr`, and `msg` are readable for their lengths.
+                unsafe {
+                    super::sisu_panic_assert(
+                        at.as_ptr(),
+                        at.len(),
+                        expr.as_ptr(),
+                        expr.len(),
+                        msg.as_ptr(),
+                        msg.len(),
+                    )
+                };
+            }
+            "assert_cmp_no_msg" => {
+                // SAFETY: `at`, `expr`, `left`, and `right` are readable; null `msg` means default.
+                unsafe {
+                    super::sisu_panic_assert_cmp(
+                        at.as_ptr(),
+                        at.len(),
+                        expr.as_ptr(),
+                        expr.len(),
+                        std::ptr::null(),
+                        0,
+                        left.as_ptr(),
+                        left.len(),
+                        right.as_ptr(),
+                        right.len(),
+                    )
+                };
+            }
+            "assert_cmp_msg" => {
+                // SAFETY: all slices are readable for their lengths.
+                unsafe {
+                    super::sisu_panic_assert_cmp(
+                        at.as_ptr(),
+                        at.len(),
+                        expr.as_ptr(),
+                        expr.len(),
+                        msg.as_ptr(),
+                        msg.len(),
+                        left.as_ptr(),
+                        left.len(),
+                        right.as_ptr(),
+                        right.len(),
+                    )
+                };
+            }
+            "shift" => {
+                let ty = "u8";
+                // SAFETY: `at` and `ty` are readable for their lengths.
+                unsafe { super::sisu_panic_shift(at.as_ptr(), at.len(), 8, ty.as_ptr(), ty.len()) };
+            }
+            other => panic!("unknown panic entry case {other}"),
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "spawns a child process, which Miri cannot")]
+    fn panic_entry_points_should_format_message_and_exit_101() {
+        let exe = std::env::current_exe().expect("test binary path");
+        let cases = [
+            ("panic_loc", "sisu: panic at f.sisu:2:5: boom\n"),
+            ("panic_raw", "sisu: panic at boom\n"),
+            ("panic_msg", "sisu: panic at f.sisu:2:5: bad value\n"),
+            (
+                "assert_no_msg",
+                "sisu: panic at f.sisu:2:5: assertion failed: a == b\n",
+            ),
+            (
+                "assert_msg",
+                "sisu: panic at f.sisu:2:5: assertion failed: bad value\n",
+            ),
+            (
+                "assert_cmp_no_msg",
+                "sisu: panic at f.sisu:2:5: assertion failed: a == b\n  left:  1\n         2\n  right: 3\n",
+            ),
+            (
+                "assert_cmp_msg",
+                "sisu: panic at f.sisu:2:5: assertion failed: bad value (a == b)\n  left:  1\n         2\n  right: 3\n",
+            ),
+            (
+                "shift",
+                "sisu: panic at f.sisu:2:5: shift amount 8 is out of range for u8\n",
+            ),
+        ];
+        let children: Vec<_> = cases
+            .into_iter()
+            .map(|(case, want)| {
+                let child = Command::new(&exe)
+                    .args([
+                        "--exact",
+                        "tests::panic_entry_child_should_exit_101_when_selected",
+                        "--nocapture",
+                    ])
+                    .env(PANIC_ENTRY_VAR, case)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .expect("spawn child test");
+                (case, want, child)
+            })
+            .collect();
+        for (case, want, child) in children {
+            let out = child.wait_with_output().expect("child should finish");
+            assert_eq!(out.status.code(), Some(101), "{case}: {:?}", out.status);
+            assert_eq!(String::from_utf8_lossy(&out.stderr), want, "{case}");
         }
     }
 

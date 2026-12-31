@@ -75,7 +75,7 @@ static LINES: Mutex<Lines> = Mutex::new(Lines::new());
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_read_line(len: *mut usize) -> *const u8 {
     // Nothing panics while the lock is held (`panic = "abort"`), so it is never poisoned.
     let mut lines = LINES.lock().unwrap_or_else(PoisonError::into_inner);

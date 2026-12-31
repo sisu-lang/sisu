@@ -177,7 +177,7 @@ pub(crate) fn finish_report(panic_bytes: &[u8]) {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes raw pointers"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_test_init(
     arg_count: i32,
     argv: *const *const c_char,
@@ -200,11 +200,14 @@ pub unsafe extern "C" fn sisu_test_init(
 }
 
 /// Records that one runtime `assert` check ran in the current test process.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name"
+#[cfg_attr(
+    not(test),
+    expect(
+        unsafe_code,
+        reason = "generated code calls this function by its unmangled symbol name"
+    )
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_test_record_assert() {
     ASSERT_COUNT.fetch_add(1, Relaxed);
 }
@@ -220,7 +223,7 @@ pub extern "C" fn sisu_test_record_assert() {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_test_finish_report(panic_ptr: *const u8, panic_len: usize) {
     let panic_bytes = if panic_ptr.is_null() || panic_len == 0 {
         &[]

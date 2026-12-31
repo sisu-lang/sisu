@@ -31,7 +31,7 @@ pub(crate) fn shortest_f32(x: f32, buffer: &mut [u8; FLOAT32_BYTES]) -> &[u8] {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_write_f32(x: f32, out: *mut u8) -> *mut u8 {
     // SAFETY: the caller promises room for the text, at most the 19 bytes `shortest_f32` gives.
     unsafe { crate::text::write(shortest_f32(x, &mut [0; FLOAT32_BYTES]), out) }
@@ -59,7 +59,7 @@ pub(crate) fn shortest(x: f64, buffer: &mut [u8; FLOAT_BYTES]) -> &[u8] {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_write_f64(x: f64, out: *mut u8) -> *mut u8 {
     // SAFETY: the caller promises room for the text, at most the 24 bytes `shortest` gives.
     unsafe { crate::text::write(shortest(x, &mut [0; FLOAT_BYTES]), out) }
@@ -82,7 +82,7 @@ const FIXED_BYTES: usize = 341;
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_write_f64_fixed(x: f64, precision: u8, out: *mut u8) -> *mut u8 {
     if x.is_nan() {
         // SAFETY: the caller promises room for at least a widened `f32` (41 bytes), and `nan`
