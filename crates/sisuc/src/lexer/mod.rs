@@ -6063,6 +6063,11 @@ mod tests {
             "    let b = r#\"\"\"\n",
             "        keep \"\"\" and \\t\n",
             "        \"\"\"#\n",
+            "    let c = \"\"\"\n",
+            "    {x} a\n",
+            "    b {y}\n",
+            "    c\n",
+            "    \"\"\"\n",
             "}\n",
         );
         let crlf = lf.replace('\n', "\r\n");
@@ -6075,7 +6080,10 @@ mod tests {
         let strs = |toks: &[Token]| -> Vec<String> {
             toks.iter()
                 .filter_map(|t| match &t.kind {
-                    TokenKind::Str(s) => Some(s.clone()),
+                    TokenKind::Str(s)
+                    | TokenKind::StrHead(s)
+                    | TokenKind::StrMiddle(s)
+                    | TokenKind::StrTail(s) => Some(s.clone()),
                     _ => None,
                 })
                 .collect()
@@ -6087,6 +6095,9 @@ mod tests {
                 "first\n  indented\n\n\"q\" and \"\" and \"\"\"\na\nb\tc\njoinedline",
                 "a\\nb {x}\\\nc",
                 "keep \"\"\" and \\t",
+                "",
+                " a\nb ",
+                "\nc",
             ]
         );
         let expected_breaks =

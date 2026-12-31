@@ -2917,7 +2917,7 @@ impl Printer<'_> {
             ExprKind::Bool(b) => write!(f, "{b}"),
             ExprKind::Char(c) => write!(f, "{c:?}"),
             ExprKind::Str(s) => write!(f, "{s:?}"),
-            ExprKind::ByteStr(bs) => write!(f, "b{:?}", String::from_utf8_lossy(bs)),
+            ExprKind::ByteStr(bs) => write!(f, "b\"{}\"", bs.escape_ascii()),
             ExprKind::None => f.write_str("None"),
             ExprKind::Unit => f.write_str("()"),
             ExprKind::Local(id) => self.local(f, *id),

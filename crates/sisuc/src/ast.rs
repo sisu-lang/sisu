@@ -1603,7 +1603,7 @@ impl fmt::Display for Expr {
             ExprKind::Bool(b) => write!(f, "{b}"),
             ExprKind::Char(c) => write!(f, "{c:?}"),
             ExprKind::Byte(b) => write!(f, "b'\\x{b:02x}'"),
-            ExprKind::ByteStr(bs) => write!(f, "b{:?}", String::from_utf8_lossy(bs)),
+            ExprKind::ByteStr(bs) => write!(f, "b\"{}\"", bs.escape_ascii()),
             ExprKind::Str(s) => write!(f, "{s:?}"),
             ExprKind::Interpolate(parts) => {
                 f.write_str("(interp")?;

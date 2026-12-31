@@ -458,7 +458,7 @@ fn main() {
 
 ## Byte literals
 
-A byte literal writes one ASCII byte between `b'` and `'`.
+A byte literal writes one byte between `b'` and `'`.
 Its concrete type is [`u8`](types.md#integers).
 It works in expressions, `const` declarations, and `match` literal or range patterns (`b'0'..=b'9'`).
 

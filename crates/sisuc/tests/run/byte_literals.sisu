@@ -42,4 +42,9 @@ fn main() {
         b'a' => 1
         _ => 0
     })
+    let n = 97
+    print(match n {
+        b'a' => 1
+        _ => 0
+    })
 }

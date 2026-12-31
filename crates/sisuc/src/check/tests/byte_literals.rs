@@ -44,6 +44,10 @@ fn byte_literals_should_report_type_const_and_pattern_errors() {
             &[(Code::Mismatch, (1, 42))],
         ),
         (
+            "fn main() { let x = 0; match x { 0 => 0; b'a' => 1; _ => 2 } }",
+            &[(Code::Mismatch, (1, 42))],
+        ),
+        (
             "fn main() { let bs = b\"hi\"; match bs { b\"hi\" => 1; _ => 0 } }",
             &[(Code::Expected, (1, 40))],
         ),
@@ -125,6 +129,10 @@ fn byte_and_multiline_edge_cases_should_report_expected_codes() {
             "fn main() {\n    let b'a' = 1\n}",
             &[(Code::Expected, (2, 9))],
         ),
+        (
+            "fn main() {\n    let _ = \"\"\"\n    a\n    \"\"\"[0:1]\n}\n",
+            &[(Code::ForeignRange, (4, 10))],
+        ),
     ];
     for &(src, expected) in rows {
         let found = front_end_found(src);
@@ -142,4 +150,9 @@ fn byte_and_multiline_edge_cases_should_report_expected_codes() {
         span: Span::new(0, 0),
     };
     assert_eq!(e_bs.to_string(), "b\"hi\"");
+    let e_raw = ast::Expr {
+        kind: ast::ExprKind::ByteStr(Arc::from([0xff_u8, 0xfe].as_slice())),
+        span: Span::new(0, 0),
+    };
+    assert_eq!(e_raw.to_string(), "b\"\\xff\\xfe\"");
 }

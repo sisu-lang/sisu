@@ -161,14 +161,27 @@
           break;
         }
         if (line.startsWith('"""', i)) {
+          const rest = line.slice(i + 3);
+          if (/^[ \t]*$/.test(rest)) {
+            ml = { raw: false, hashes: 0 };
+            out += `<span class="st">${esc(line.slice(i))}</span>`;
+            break;
+          }
+          let j = i + 3;
+          let closed = -1;
+          while (j < line.length) {
+            if (line[j] === '\\') { j += 2; continue; }
+            if (line.startsWith('"""', j)) { closed = j + 3; break; }
+            j++;
+          }
+          if (closed !== -1) {
+            out += `<span class="st">${esc(line.slice(i, closed))}</span>`;
+            i = closed;
+            continue;
+          }
           ml = { raw: false, hashes: 0 };
           out += `<span class="st">${esc('"""')}</span>`;
           i += 3;
-          const rest = line.slice(i);
-          if (/^[ \t]*$/.test(rest)) {
-            if (rest) out += `<span class="st">${esc(rest)}</span>`;
-            break;
-          }
           i = emitMl(i);
           continue;
         }

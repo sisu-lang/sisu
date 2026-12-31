@@ -298,7 +298,7 @@ A string literal delimited by `"""..."""`, `r"""..."""` or `r#"""..."""#`.
 It normalizes `\r\n` to `\n` and strips the closing delimiter's indentation.
 
 **Byte literal**:
-A single ASCII byte written `b'a'`, of concrete type `u8`.
+A single byte written `b'a'`, of concrete type `u8`.
 _Avoid_: byte character literal, byte char
 
 **Byte string literal**:
