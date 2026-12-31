@@ -1,6 +1,6 @@
 # Closures and iterators
 
-Function types, function values, and closures work today. Lazy iterator methods are planned, so their examples do not build yet.
+Function types, function values, closures, and lazy iterator methods work today.
 
 A *closure* is a function without a name. A program writes it where it needs it, and the closure can use the names around it.
 
@@ -245,8 +245,15 @@ Every iterable has these methods. An *adapter* returns a new iterator and does n
 | --- | --- | --- |
 | `map(f)` | An iterator of the results of `f` | Adapter |
 | `filter(keep)` | An iterator of the elements for which `keep` is true | Adapter |
+| `take(n)` | An iterator of the first `n` elements | Adapter |
+| `take_while(keep)` | An iterator of elements until `keep` returns false | Adapter |
 | `filter_some()` | For an iterator of `T?`, an iterator of the `T` values | Adapter |
 | `count()` | The number of elements, an `i64` | Uses up |
+| `any(f)` | True when `f` returns true for any element | Uses up |
+| `all(f)` | True when `f` returns true for every element | Uses up |
+| `find(f)` | The first element for which `f` returns true, or `None` | Uses up |
+| `fold(init, f)` | The result of folding every element into `init` | Uses up |
+| `to_array()` | An array of the elements | Uses up |
 | `sum()` | The sum, for elements of any number type | Uses up |
 
 ```sisu

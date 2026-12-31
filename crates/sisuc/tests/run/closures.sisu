@@ -1,6 +1,6 @@
-// GIVEN closures, named and generic function values, and move-only handles.
-// WHEN main calls each function value directly and from arrays, fields, and enums, sorts people two ways, and walks a tree with mut count.
-// THEN captures keep their creation-time copies, mut updates caller state, move-only modes hold, and every printed line matches.
+// GIVEN closures, named and generic function values, iterators, and move-only handles.
+// WHEN main calls function values, sorts people, walks a tree, runs pipelines, and iterates move-only handles.
+// THEN captures copy values, mut updates caller state, iterators run cleanly, and every line matches.
 
 struct Person {
     name: string
@@ -24,6 +24,39 @@ enum Tree {
 struct Handle: NoCopy {
     fd: i64
     label: string
+}
+
+struct Fib: Iterator {
+    type Item = i64
+    a: i64
+    b: i64
+
+    fn next(mut self) -> i64? {
+        let out = self.a
+        let next = self.a + self.b
+        self.a = self.b
+        self.b = next
+        out
+    }
+}
+
+struct Lines: NoCopy, Iterator {
+    type Item = string
+    items: [string]
+    idx: i64
+
+    fn next(mut self) -> string? {
+        if self.idx >= self.items.len() {
+            return None
+        }
+        let s = self.items[self.idx]
+        self.idx += 1
+        Some(s)
+    }
+}
+
+fn open_lines() -> Lines {
+    Lines(items: ["one", "two"], idx: 0)
 }
 
 fn check_num(n: i64, pred: (i64) -> bool) -> bool {
@@ -160,4 +193,25 @@ fn main() {
         },
         (move h) => h.fd + h.label.len()
     ) // 9, 10, 10, 11
+
+    let mut fibs: [i64] = []
+    for n in Fib(a: 0, b: 1).take_while(x => x < 10) {
+        fibs.push(n)
+    }
+    print(fibs) // [0, 1, 1, 2, 3, 5, 8]
+
+    let words = ["sauna", "sisu", "ice", "loyly", "ok"]
+    print(words.filter(w => w.len() > 3).count()) // 3
+    print((0..10).filter(x => x % 2 == 0).map(x => x * x).sum()) // 120
+
+    let opts: [i64?] = [Some(1), None, Some(2), None, Some(3)]
+    print(opts.filter_some().to_array()) // [1, 2, 3]
+
+    let lines = open_lines()
+    for line in move lines {
+        print(line) // one, two
+    }
+    for line in open_lines() {
+        print(line) // one, two
+    }
 }
