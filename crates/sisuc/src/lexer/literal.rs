@@ -418,6 +418,7 @@ pub(super) fn byte_literal(
                 error.get_or_insert_with(|| {
                     DiagnosticKind::NonAsciiInByteLiteral {
                         at: Span::new(i, i + c.len_utf8()),
+                        raw: false,
                     }
                     .into()
                 });
@@ -473,6 +474,7 @@ pub(super) fn byte_string(
                 error.get_or_insert_with(|| {
                     DiagnosticKind::NonAsciiInByteLiteral {
                         at: Span::new(i, i + c.len_utf8()),
+                        raw: false,
                     }
                     .into()
                 });
@@ -520,6 +522,7 @@ pub(super) fn raw_byte_string(
             error.get_or_insert_with(|| {
                 DiagnosticKind::NonAsciiInByteLiteral {
                     at: Span::new(i, i + c.len_utf8()),
+                    raw: true,
                 }
                 .into()
             });
@@ -564,12 +567,10 @@ fn byte_escape(
             }
             let digits = &source[digits_at..end];
             if digits.len() == 2 && digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-                u8::from_str_radix(digits, 16).map_err(|_| {
-                    DiagnosticKind::MalformedByteEscape {
-                        at: Span::new(backslash, end),
-                    }
-                    .into()
-                })
+                Ok(
+                    u8::from_str_radix(digits, 16)
+                        .expect("two ASCII hex digits should parse as u8"),
+                )
             } else {
                 Err(DiagnosticKind::MalformedByteEscape {
                     at: Span::new(backslash, end),

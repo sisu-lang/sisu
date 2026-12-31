@@ -1362,7 +1362,7 @@ pub(crate) enum DiagnosticKind {
     /// The `\x` escape at `at`, which is not two ASCII hex digits.
     MalformedByteEscape { at: Span },
     /// A non-ASCII character at `at` inside a byte literal or byte string literal.
-    NonAsciiInByteLiteral { at: Span },
+    NonAsciiInByteLiteral { at: Span, raw: bool },
     /// The `char` or byte literal at `at`, which holds no unit or more than one; `string` when
     /// its text can be rewritten as a double-quoted literal without changing its quotes.
     NotOneCodePoint { at: Span, string: bool, byte: bool },
@@ -7534,12 +7534,15 @@ impl From<DiagnosticKind> for Diagnostic {
                 Diagnostic::coded(code, at, r"malformed `\x` escape")
                     .with_help(r"write `\x` and two ASCII hex digits")
             }
-            DiagnosticKind::NonAsciiInByteLiteral { at } => Diagnostic::coded(
-                code,
-                at,
-                "byte literals only accept ASCII characters",
-            )
-            .with_help(r"write `\xHH` with two hex digits for a byte above 0x7F"),
+            DiagnosticKind::NonAsciiInByteLiteral { at, raw } => {
+                let help = if raw {
+                    r#"use a non-raw byte string (`b"..."`) with `\xHH` for a byte above 0x7F"#
+                } else {
+                    r"write `\xHH` with two hex digits for a byte above 0x7F"
+                };
+                Diagnostic::coded(code, at, "byte literals only accept ASCII characters")
+                    .with_help(help)
+            }
             DiagnosticKind::MalformedUnicodeEscape { at } => {
                 Diagnostic::coded(code, at, r"malformed `\u` escape")
                     .with_help(r"write `\u{` and 1 to 6 hex digits, then `}`")

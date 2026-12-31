@@ -1,11 +1,17 @@
-// GIVEN a match arm with a byte literal range against an i64 scrutinee
+// GIVEN match arms with byte and mixed byte/int ranges against i64 scrutinees
 // WHEN checked
-// THEN it reports E0032 naming u8 in the label
+// THEN both report E0032 naming u8 in the label
 fn main() {
     let x = 1
     let _ = match x {
         0 => 0
         b'0'..=b'9' => 1
+        _ => 2
+    }
+    let y = 1
+    let _ = match y {
+        0 => 0
+        0..=b'9' => 1
         _ => 2
     }
 }

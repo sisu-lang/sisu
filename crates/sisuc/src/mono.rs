@@ -2555,6 +2555,8 @@ fn static_function_cost(f: &Function) -> usize {
                 | ExprKind::Assert { text, .. } = &e.kind
                 {
                     cost = cost.saturating_add(text.len() / STR_BYTES_PER_UNIT);
+                } else if let ExprKind::ByteStr(bytes) = &e.kind {
+                    cost = cost.saturating_add(bytes.len() / STR_BYTES_PER_UNIT);
                 } else if let ExprKind::Interpolate { parts, .. } = &e.kind {
                     cost = cost.saturating_add(INTERPOLATE_PART_EXTRA.saturating_mul(parts.len()));
                 }
@@ -6977,5 +6979,25 @@ fn main() {
                 );
             }
         }
+    }
+
+    #[test]
+    fn mono_should_charge_byte_string_literal_bytes_toward_e0163() {
+        // GIVEN a generic function holding a 4096-byte byte string literal
+        let src = format!(
+            "fn big<T>(_x: T) -> i64 {{\n    b\"{}\".len()\n}}\nfn main() {{\n    print(big(1))\n}}\n",
+            "a".repeat(4096),
+        );
+        // WHEN monomorphized with an expansion limit below the byte string cost (4096 / 64 = 64)
+        let limits = Limits {
+            expansion: 50,
+            ..Limits::DEFAULT
+        };
+        let err = mono_with_limits(&src, limits)
+            .run()
+            .expect_err("large byte string literal should exceed expansion limit 50");
+        // THEN mono stops with E0163
+        assert_eq!(err.len(), 1, "{err:?}");
+        assert_eq!(err[0].code(), crate::diagnostic::Code::TooManyInstances);
     }
 }

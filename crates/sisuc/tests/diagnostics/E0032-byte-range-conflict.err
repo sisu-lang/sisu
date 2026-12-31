@@ -6,5 +6,13 @@ error[E0032]: the uses of `x` give it different types
 8 |         b'0'..=b'9' => 1
   |         ^^^^^^^^^^^ this use makes it `u8`
 
-sisu: 1 error
+error[E0032]: the uses of `y` give it different types
+  --> E0032-byte-range-conflict.sisu:14:9
+   |
+13 |         0 => 0
+   |         - this use makes it `i64`
+14 |         0..=b'9' => 1
+   |         ^^^^^^^^ this use makes it `u8`
+
+sisu: 2 errors
 sisu: for more on a code, run `sisu explain <code>`: E0032

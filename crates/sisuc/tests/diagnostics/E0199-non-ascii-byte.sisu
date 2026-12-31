@@ -1,6 +1,10 @@
-// GIVEN a byte literal holding a non-ASCII character
+// GIVEN a byte literal and a raw byte string literal holding non-ASCII characters
 // WHEN checked
-// THEN it reports E0199 at that character
-fn main() {
+// THEN both report E0199 with help tailored to raw and non-raw forms
+fn a() {
     let _ = b'ä'
 }
+fn b() {
+    let _ = br"ä"
+}
+fn main() {}
