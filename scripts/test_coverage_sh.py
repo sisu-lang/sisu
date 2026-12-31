@@ -494,6 +494,41 @@ class CoverageSh(unittest.TestCase):
         self.assertTrue((target_dir / "run-1.profraw").is_file())
         self.assertTrue((target_dir / "debug" / "run-2.profraw").is_file())
 
+    def test_dirty_tree_should_warn_on_stderr_and_keep_stdout_and_exit_zero(self) -> None:
+        # GIVEN a tracked file with uncommitted edits
+        self.write_tracked("changed\n")
+
+        # WHEN coverage.sh runs
+        run = self.run_script()
+
+        # THEN stderr warns, stdout keeps the dirty marker, and exit code is 0
+        self.assertIn(
+            "coverage: warning: working tree has uncommitted changes; "
+            "review logs require a clean tree",
+            run.stderr,
+        )
+        self.assertEqual(
+            run.stdout.splitlines(),
+            [f"coverage: measured (HEAD {self.head} with uncommitted changes)", "Coverage: stub"],
+        )
+
+    def test_profraw_cleanup_should_skip_unreadable_tmp_dirs(self) -> None:
+        # GIVEN an initialized target dir with a mode 0o300 directory under tmp/
+        self.run_script()
+        target_dir = Path(self.repo, "target/llvm-cov-target")
+        locked = target_dir / "tmp" / "locked"
+        locked.mkdir(parents=True)
+        locked.chmod(0o300)
+        self.addCleanup(locked.chmod, 0o700)
+
+        # WHEN coverage.sh deletes `.profraw` files after the report
+        self.run_script("profraw")
+
+        # THEN cleanup succeeds and deletes `.profraw` files outside tmp/
+        self.assertFalse((target_dir / "run-1.profraw").exists())
+        self.assertFalse((target_dir / "debug" / "run-2.profraw").exists())
+        self.assertTrue((target_dir / "sisu.profdata").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

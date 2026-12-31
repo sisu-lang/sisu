@@ -150,6 +150,45 @@ class OpenPr(unittest.TestCase):
                 self.assertIn("open_pr: FAIL: correct the pull request body", result.stdout)
                 self.assertFalse(self.log.exists())
 
+    def test_a_bad_title_should_fail_before_calling_gh(self) -> None:
+        """GIVEN a title breaking limits or glossary rules WHEN opening a PR THEN gh is skipped."""
+        for title, needle in (
+            ("Fix MIR lowering", "glossary term 'MIR'"),
+            ("Fix refcount drop", "glossary term 'refcount'"),
+            ("Leverage cache in parser", "non-STE phrase 'Leverage'"),
+            (r"Fix `expected a \`Box\``", "use double backticks"),
+        ):
+            with self.subTest(title=title):
+                result = subprocess.run(
+                    ["python3", SCRIPT, "--title", title, "--body-file", str(self.body)],
+                    cwd=self.repo,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env=self.env,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(needle, result.stdout)
+                self.assertIn("open_pr: FAIL: correct the pull request title", result.stdout)
+                self.assertFalse(self.log.exists())
+
+    def test_a_valid_title_with_mir_or_backticks_should_succeed(self) -> None:
+        """GIVEN a title with lowercase mir or backticked MIR WHEN opening a PR THEN it passes."""
+        for title in ("Fix mir lowering", "Fix `MIR` lowering"):
+            with self.subTest(title=title):
+                if self.log.exists():
+                    self.log.unlink()
+                result = subprocess.run(
+                    ["python3", SCRIPT, "--title", title, "--body-file", str(self.body)],
+                    cwd=self.repo,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env=self.env,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(self.log.exists())
+
     def test_a_non_md_body_file_should_report_its_real_path(self) -> None:
         txt = self.dir / "body.txt"
         txt.write_text(" ".join(["word"] * 26) + ".\n", encoding="utf-8")

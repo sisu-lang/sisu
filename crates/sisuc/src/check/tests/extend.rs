@@ -1127,3 +1127,75 @@ fn extension_probes_should_stay_linear_across_exact_sub_interfaces() {
         EXTENSION_PROBES.get()
     });
 }
+
+/// GIVEN user `extend` blocks against prelude types `Result<i64, string>` and `Option<i64>`
+/// WHEN the checker runs with `PRELUDE_SOURCE`
+/// THEN invalid blocks report the expected code with user spans, and valid blocks are clean
+#[test]
+fn prelude_struct_extensions_should_report_user_span_errors_without_panicking() {
+    let error_cases = [
+        (
+            "result_variant_conflict",
+            "extend Result<i64, string> {\n    fn Ok(self) -> i64 { 0 }\n}\nfn main() {}",
+            Code::DefinedTwice,
+        ),
+        (
+            "result_iterator_incomplete",
+            "extend Result<i64, string>: Iterator {}\nfn main() {}",
+            Code::ConformanceBody,
+        ),
+        (
+            "option_plain_extend",
+            "extend Option<i64> {\n    fn f(self) {}\n}\nfn main() {}",
+            Code::CannotExtend,
+        ),
+        (
+            "option_display_extend",
+            "extend Option<i64>: Display {\n    fn to_string(self) -> string { \"o\" }\n}\nfn main() {}",
+            Code::CannotExtend,
+        ),
+    ];
+    for (label, src, expected) in error_cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let errors: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .collect();
+        let codes: Vec<_> = errors.iter().map(|d| d.code()).collect();
+        assert_eq!(codes, [expected], "{label}");
+        for d in &ds {
+            let secondary = d.secondary().iter().map(|(s, _)| *s);
+            let edits = d
+                .fixes()
+                .iter()
+                .flat_map(Fix::edits)
+                .map(crate::diagnostic::Edit::span);
+            for span in std::iter::once(d.span()).chain(secondary).chain(edits) {
+                assert!(
+                    span.start() <= src.len() && span.end() <= src.len(),
+                    "{label}: span {span:?} exceeds {}",
+                    src.len()
+                );
+            }
+        }
+    }
+
+    let clean_cases = [
+        (
+            "result_display",
+            "extend Result<i64, string>: Display {\n    fn to_string(self) -> string { \"r\" }\n}\nfn main() {}",
+        ),
+        (
+            "result_eq",
+            "extend Result<i64, string>: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\nfn main() {}",
+        ),
+    ];
+    for (label, src) in clean_cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let errors: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .collect();
+        assert!(errors.is_empty(), "{label}: {errors:?}");
+    }
+}

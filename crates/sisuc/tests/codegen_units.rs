@@ -1350,3 +1350,21 @@ fn main() {
     assert_eq!(both_out.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&both_out.stdout), "1\n2\n");
 }
+
+/// GIVEN `for_iterators.sisu`
+/// WHEN the program is built with `--codegen-units 2` and run
+/// THEN the build succeeds with exit code 0 and prints `for_iterators.out`
+#[test]
+fn for_iterators_should_link_across_codegen_units() {
+    let dir = fixture(
+        "for_iterators_cgu2",
+        &[("for_iterators.sisu", include_str!("run/for_iterators.sisu"))],
+    );
+    let (exe, _) = build(&dir, "for_iterators", "2", &["--codegen-units", "2"]);
+    let out = run(&exe);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        include_str!("run/for_iterators.out")
+    );
+}

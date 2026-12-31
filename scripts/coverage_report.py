@@ -212,14 +212,27 @@ def report(
     text = f"{head}\n\nUncovered regions touching changed code:\n" + "\n".join(
         touching or ["(none)"]
     )
+    missed: list[str] = []
     if measured:
-        text += "\n\nMissed branches on changed lines:\n" + "\n".join(
-            missed_branches(lcov, changed, root, read_line) or ["(none)"]
-        )
+        missed = missed_branches(lcov, changed, root, read_line)
+        text += "\n\nMissed branches on changed lines:\n" + "\n".join(missed or ["(none)"])
     text += "\n\nOther uncovered regions in changed files (advisory):\n" + "\n".join(
         other or ["(none)"]
     )
+    text += justify_section(touching, missed)
     return f"{text}\n\n{head}"
+
+
+def justify_section(touching: list[str], missed: list[str]) -> str:
+    """Return the deduplicated, sorted lines-to-justify section, or empty text."""
+    gaps: set[tuple[str, int]] = set()
+    for entry in (*touching, *missed):
+        path, lineno, _rest = entry.split(":", 2)
+        gaps.add((path, int(lineno)))
+    if not gaps:
+        return ""
+    lines = [f"{path}:{lineno}" for path, lineno in sorted(gaps)]
+    return "\n\nLines to justify (path:line):\n" + "\n".join(lines)
 
 
 def test_module_lines(path: str, last: int, read_line: Callable[[str, int], str]) -> set[int]:

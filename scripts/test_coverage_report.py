@@ -82,7 +82,11 @@ def run(
 
 
 def sections(text: str) -> tuple[str, list[str], list[str]]:
-    head, touching, other, _tail = text.split("\n\n")
+    parts = text.split("\n\n")
+    if len(parts) == 5 and parts[3].startswith("Lines to justify (path:line):\n"):
+        head, touching, other, _justify, _tail = parts
+    else:
+        head, touching, other, _tail = parts
     return head, touching.splitlines()[1:], other.splitlines()[1:]
 
 
@@ -339,6 +343,42 @@ class Branches(unittest.TestCase):
         advisory_at = out.index("Other uncovered regions in changed files (advisory):")
         self.assertLess(touching_at, branches_at)
         self.assertLess(branches_at, advisory_at)
+
+    def test_lines_to_justify_should_deduplicate_and_sort_numerically(self) -> None:
+        # GIVEN uncovered regions and missed branches sharing a line across two files
+        exp = {
+            "data": [
+                {
+                    "totals": {**TOTALS, "branches": {"count": 10, "percent": 90.0}},
+                    "functions": [
+                        func("fa", [(1, 1, 20, 1, 1), (10, 1, 10, 5, 0), (2, 1, 2, 5, 0)]),
+                        func("fb", [(1, 1, 5, 1, 1), (3, 1, 3, 5, 0)], file="/r/b.rs"),
+                    ],
+                }
+            ]
+        }
+        lc = branch_lcov("a.rs", n2=[1, 0], n10=[1, 0]) + branch_lcov("b.rs", n1=[1, 0])
+        df = diff("a.rs", start=1, count=12) + diff("b.rs", start=1, count=4)
+
+        # WHEN the report runs
+        out = run(exp, lc, df)
+
+        # THEN Lines to justify deduplicates entries and sorts by (path, int(line))
+        advisory_at = out.index("Other uncovered regions in changed files (advisory):")
+        justify_at = out.index("Lines to justify (path:line):")
+        tail_at = out.rindex("Coverage:")
+        self.assertLess(advisory_at, justify_at)
+        self.assertLess(justify_at, tail_at)
+        block = out.split("Lines to justify (path:line):\n")[1].split("\n\n")[0]
+        self.assertEqual(block.splitlines(), ["a.rs:2", "a.rs:10", "b.rs:1", "b.rs:3"])
+
+    def test_lines_to_justify_should_be_omitted_when_no_gaps_exist(self) -> None:
+        # GIVEN only advisory uncovered regions and no missed branches
+        exp = branch_export(count=2, percent=100.0)
+        exp["data"][0]["functions"] = [func("f", [(1, 1, 9, 1, 1), (3, 1, 3, 10, 0)])]
+        lc = branch_lcov("a.rs", n1=[1, 1])
+        out = run(exp, lc, diff(start=1, count=1))
+        self.assertNotIn("Lines to justify", out)
 
 
 def source(*lines: str) -> Callable[[str, int], str]:

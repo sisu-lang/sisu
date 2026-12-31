@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 mod scratch_path;
@@ -2318,6 +2318,39 @@ fn build_should_report_a_bad_output_path_before_it_compiles() {
     }
 }
 
+#[cfg(unix)]
+struct ModeGuard {
+    path: PathBuf,
+    restore_mode: u32,
+}
+
+#[cfg(unix)]
+impl ModeGuard {
+    fn set(path: PathBuf, mode: u32, restore_mode: u32) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode))
+            .expect("should set directory permissions");
+        Self { path, restore_mode }
+    }
+
+    fn restore(path: PathBuf, restore_mode: u32) -> Self {
+        Self { path, restore_mode }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ModeGuard {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+
+        drop(fs::set_permissions(
+            &self.path,
+            fs::Permissions::from_mode(self.restore_mode),
+        ));
+    }
+}
+
 /// Takes write permission from `dir`. Returns `false` when the user can still create a file in it,
 /// as root can: the test then cannot show an unwritable directory.
 fn make_unwritable(dir: &Path) -> bool {
@@ -2345,6 +2378,7 @@ fn build_should_report_an_output_directory_it_cannot_write_before_it_compiles() 
     let locked = dir.join("ro");
     fs::create_dir(&locked).expect("creates");
     fs::write(dir.join("one.sisu"), "fn main() {\n    print(1)\n}\n").expect("writes");
+    let _guard = ModeGuard::restore(locked.clone(), 0o700);
     if !make_unwritable(&locked) {
         eprintln!("skipped: the user can write in a directory with mode 0o555");
         return;
@@ -2409,6 +2443,7 @@ fn build_should_report_a_temporary_directory_it_cannot_write_before_it_compiles(
     let locked = dir.join("ro");
     fs::create_dir(&locked).expect("creates");
     fs::write(dir.join("one.sisu"), "fn main() {\n    print(1)\n}\n").expect("writes");
+    let _guard = ModeGuard::restore(locked.clone(), 0o700);
     if !make_unwritable(&locked) {
         eprintln!("skipped: the user can write in a directory with mode 0o555");
         return;
@@ -3128,6 +3163,7 @@ fn run_should_find_a_bad_temporary_directory_before_the_front_end() {
             absent.display()
         ),
     )];
+    let _guard = ModeGuard::restore(locked.clone(), 0o700);
     if make_unwritable(&locked) {
         rows.push((
             locked.clone(),
@@ -5407,6 +5443,7 @@ fn run_verbose_should_log_each_cache_decision() {
     );
 
     let ro_cache = scratch_path::empty_dir("run_verbose_ro_cache");
+    let _ro_guard = ModeGuard::restore(ro_cache.clone(), 0o700);
     if make_unwritable(&ro_cache) {
         let fallback = sisu_run_cached(&ro_cache, &tmp)
             .args(["-v", "-e", code])
@@ -5424,8 +5461,6 @@ fn run_verbose_should_log_each_cache_decision() {
 /// THEN each run exits 0, prints program output, and logs the expected fallback or eviction line
 #[test]
 fn run_verbose_should_log_dir_and_eviction_fallbacks() {
-    use std::os::unix::fs::PermissionsExt;
-
     let tmp = scratch_path::empty_dir("run_verbose_dir_fallbacks_tmp");
     let code = "fn main() { print(5) }";
 
@@ -5450,19 +5485,16 @@ fn run_verbose_should_log_dir_and_eviction_fallbacks() {
     let ro_run_cache = scratch_path::empty_dir("run_verbose_0500_cache");
     let ro_run_dir = ro_run_cache.join("run");
     fs::create_dir(&ro_run_dir).expect("creates run dir");
-    fs::set_permissions(&ro_run_dir, fs::Permissions::from_mode(0o500)).expect("sets 0o500 mode");
+    let ro_guard = ModeGuard::set(ro_run_dir.clone(), 0o500, 0o700);
     let probe_500 = ro_run_dir.join("probe");
     if fs::write(&probe_500, "").is_ok() {
         fs::remove_file(&probe_500).expect("removes probe");
-        fs::set_permissions(&ro_run_dir, fs::Permissions::from_mode(0o700))
-            .expect("restores 0o700 mode");
     } else {
         let fallback_500 = sisu_run_cached(&ro_run_cache, &tmp)
             .args(["-v", "-e", code])
             .output()
             .expect("sisu starts");
-        fs::set_permissions(&ro_run_dir, fs::Permissions::from_mode(0o700))
-            .expect("restores 0o700 mode");
+        drop(ro_guard);
         let err_500 = String::from_utf8_lossy(&fallback_500.stderr);
         assert_eq!(fallback_500.status.code(), Some(0), "{err_500}");
         assert_eq!(String::from_utf8_lossy(&fallback_500.stdout), "5\n");
@@ -5475,14 +5507,13 @@ fn run_verbose_should_log_dir_and_eviction_fallbacks() {
     let wo_run_cache = scratch_path::empty_dir("run_verbose_0300_cache");
     let wo_run_dir = wo_run_cache.join("run");
     fs::create_dir(&wo_run_dir).expect("creates run dir");
-    fs::set_permissions(&wo_run_dir, fs::Permissions::from_mode(0o300)).expect("sets 0o300 mode");
+    let wo_guard = ModeGuard::set(wo_run_dir.clone(), 0o300, 0o700);
     if fs::read_dir(&wo_run_dir).is_err() {
         let evict_fail = sisu_run_cached(&wo_run_cache, &tmp)
             .args(["-v", "-e", code])
             .output()
             .expect("sisu starts");
-        fs::set_permissions(&wo_run_dir, fs::Permissions::from_mode(0o700))
-            .expect("restores 0o700 mode");
+        drop(wo_guard);
         let evict_err = String::from_utf8_lossy(&evict_fail.stderr);
         assert_eq!(evict_fail.status.code(), Some(0), "{evict_err}");
         assert_eq!(String::from_utf8_lossy(&evict_fail.stdout), "5\n");
@@ -5490,9 +5521,6 @@ fn run_verbose_should_log_dir_and_eviction_fallbacks() {
             evict_err.contains("sisu: cache: eviction failed ("),
             "{evict_err}"
         );
-    } else {
-        fs::set_permissions(&wo_run_dir, fs::Permissions::from_mode(0o700))
-            .expect("restores 0o700 mode");
     }
 }
 
@@ -5759,12 +5787,13 @@ fn run_should_fall_back_silently_for_unusable_cache_dir() {
 
     // Row 3: SISU_CACHE_DIR points to a mode 0o555 directory.
     let ro_cache = scratch_path::empty_dir("run_unusable_cache_ro");
+    let ro_guard = ModeGuard::restore(ro_cache.clone(), 0o700);
     if make_unwritable(&ro_cache) {
         let ro_out = sisu_run_cached(&ro_cache, &tmp)
             .args(["-e", code])
             .output()
             .expect("sisu starts");
-        fs::set_permissions(&ro_cache, fs::Permissions::from_mode(0o700)).expect("unlocks dir");
+        drop(ro_guard);
         assert_ok("mode 0o555 dir", ro_out);
     }
 
@@ -5772,13 +5801,13 @@ fn run_should_fall_back_silently_for_unusable_cache_dir() {
     let unsearchable_cache = scratch_path::empty_dir("run_unusable_cache_0600");
     let unsearchable_run = unsearchable_cache.join("run");
     fs::create_dir(&unsearchable_run).expect("creates run dir");
+    let unsearchable_guard = ModeGuard::restore(unsearchable_run.clone(), 0o700);
     if make_unsearchable(&unsearchable_run) {
         let out = sisu_run_cached(&unsearchable_cache, &tmp)
             .args(["-e", code])
             .output()
             .expect("sisu starts");
-        fs::set_permissions(&unsearchable_run, fs::Permissions::from_mode(0o700))
-            .expect("unlocks run dir");
+        drop(unsearchable_guard);
         assert_ok("mode 0o600 run dir", out);
     }
 
@@ -5830,7 +5859,7 @@ fn run_should_fall_back_silently_for_untrusted_cache_entry() {
         .next()
         .expect("warm run stores cache entry");
 
-    let run_case = |label: &str, setup: &dyn Fn(&Path)| -> std::path::PathBuf {
+    let run_case = |label: &str, setup: &dyn Fn(&Path)| -> PathBuf {
         let cache = scratch_path::empty_dir(&format!("run_untrusted_entry_{label}"));
         let run_dir = cache.join("run");
         fs::create_dir(&run_dir).expect("creates run dir");

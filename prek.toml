@@ -52,6 +52,14 @@ entry = "cargo clippy -p sisuc --features fuzz --lib --locked -- -D warnings"
 files = '(\.rs|Cargo\.toml|Cargo\.lock|clippy\.toml)$'
 pass_filenames = false
 
+[[repos.hooks]]
+id = "fuzz-cargo-lock"
+name = "fuzz Cargo.lock is in sync"
+language = "system"
+entry = "bash -c 'cargo metadata --manifest-path fuzz/Cargo.toml --locked --format-version 1 > /dev/null'"
+files = '(^|/)Cargo\.(toml|lock)$'
+pass_filenames = false
+
 # A dependency that no code uses, or one in the wrong table, such as a test-only crate in
 # [dependencies]. A removed `use` can leave one, so Rust changes re-run it too.
 [[repos.hooks]]

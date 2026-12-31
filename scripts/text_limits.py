@@ -16,6 +16,8 @@ Usage: python3 text_limits.py --diff REF FILE...
 python3 text_limits.py --whole FILE...
 --pr-body checks each line of a pull request body and rejects pinned origin/main SHAs:
 python3 text_limits.py --pr-body [--repo DIR] FILE...
+--title checks a pull request title directly with no file paths:
+python3 text_limits.py --title TITLE
 """
 
 import argparse
@@ -53,6 +55,11 @@ BANNED_PHRASES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bblast\s+radius\b", re.IGNORECASE), 'use "impact"'),
     (re.compile(r"\bleverag(?:e[ds]?|ing)\b", re.IGNORECASE), 'use "use"'),
     (re.compile(r"\butili[sz](?:e[ds]?|ing)\b", re.IGNORECASE), 'use "use"'),
+)
+PR_GLOSSARY_TERMS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\brefcounts?\b", re.IGNORECASE), 'use "reference count"'),
+    (re.compile(r"\bMIR\b"), 'use lowercase "mir"'),
+    (re.compile(r"\bTIR\b"), 'use lowercase "tir"'),
 )
 # `origin/main` immediately paired with a commit SHA, excluding `..` / `...` ranges.
 ORIGIN_MAIN_SHA = re.compile(
@@ -295,11 +302,14 @@ def prose(path: str, lines: list[str]) -> list[tuple[int, str]]:
 
 def prose_paragraphs(
     numbered: list[tuple[int, str]],
+    *,
+    allow_not_prose: bool = False,
 ) -> list[tuple[bool, list[tuple[int, str]]]]:
     """Group lines into `(is_prose, lines)` paragraphs.
 
     Blank lines, line-number gaps and `NOT_PROSE` lines end the current paragraph.
-    `NOT_PROSE` lines stay single-line non-prose blocks. `STARTS_BLOCK` starts a new prose block.
+    `NOT_PROSE` lines stay single-line non-prose blocks unless `allow_not_prose` is True.
+    `STARTS_BLOCK` starts a new prose block.
     """
     paragraphs: list[tuple[bool, list[tuple[int, str]]]] = []
     current: list[tuple[int, str]] = []
@@ -312,7 +322,7 @@ def prose_paragraphs(
 
     for n, text in numbered:
         stripped = text.lstrip()
-        if stripped.startswith(NOT_PROSE):
+        if not allow_not_prose and stripped.startswith(NOT_PROSE):
             flush()
             paragraphs.append((False, [(n, text)]))
         elif not text.strip():
@@ -454,14 +464,19 @@ def strip_links(
     return "".join(out), out_lines, out_touched
 
 
-def long_sentences(numbered: list[tuple[int, str]], changed: set[int]) -> list[tuple[int, int]]:
+def long_sentences(
+    numbered: list[tuple[int, str]],
+    changed: set[int],
+    *,
+    allow_not_prose: bool = False,
+) -> list[tuple[int, int]]:
     """Return each sentence over the limit with a changed line, as (first line, words).
 
     A gap in the line numbers, an empty line, a line of `NOT_PROSE` or a line that `STARTS_BLOCK`
-    matches ends the sentence.
+    matches ends the sentence. Set `allow_not_prose` to check lines starting with `NOT_PROSE`.
     """
     found = []
-    for is_prose, paragraph in prose_paragraphs(numbered):
+    for is_prose, paragraph in prose_paragraphs(numbered, allow_not_prose=allow_not_prose):
         if not is_prose:
             continue
         masked, line_nos, touched_flags = mask_code_spans(
@@ -560,21 +575,65 @@ def has_escaped_backtick_in_code_span(line: str) -> bool:
     return unclosed and escaped_or_odd
 
 
-def banned_phrases(path: str, numbered: list[tuple[int, str]], changed: set[int]) -> list[str]:
-    """Return one finding per banned non-STE phrase on a changed prose line."""
+def _prose_pattern_findings(  # noqa: PLR0913  shared helper for banned phrases and glossary terms
+    path: str,
+    numbered: list[tuple[int, str]],
+    changed: set[int],
+    patterns: tuple[tuple[re.Pattern[str], str], ...],
+    label: str,
+    *,
+    allow_not_prose: bool = False,
+) -> list[str]:
+    """Return one finding per matching pattern on a changed prose line."""
     out: list[str] = []
-    for _, paragraph in prose_paragraphs(numbered):
+    for _, paragraph in prose_paragraphs(numbered, allow_not_prose=allow_not_prose):
         masked, _, _ = mask_code_spans(paragraph)
         for (n, _), text in zip(paragraph, masked.split("\n"), strict=True):
             if n not in changed:
                 continue
             plain = QUOTED.sub("", LINK.sub(r"\1", text))
             out.extend(
-                f"{path}:{n}: non-STE phrase {match.group()!r}; {replacement}"
-                for pattern, replacement in BANNED_PHRASES
+                f"{path}:{n}: {label} {match.group()!r}; {replacement}"
+                for pattern, replacement in patterns
                 for match in pattern.finditer(plain)
             )
     return out
+
+
+def banned_phrases(
+    path: str,
+    numbered: list[tuple[int, str]],
+    changed: set[int],
+    *,
+    allow_not_prose: bool = False,
+) -> list[str]:
+    """Return one finding per banned non-STE phrase on a changed prose line."""
+    return _prose_pattern_findings(
+        path,
+        numbered,
+        changed,
+        BANNED_PHRASES,
+        "non-STE phrase",
+        allow_not_prose=allow_not_prose,
+    )
+
+
+def pr_glossary_findings(
+    path: str,
+    numbered: list[tuple[int, str]],
+    changed: set[int],
+    *,
+    allow_not_prose: bool = False,
+) -> list[str]:
+    """Return one finding per banned PR glossary term on a changed prose line."""
+    return _prose_pattern_findings(
+        path,
+        numbered,
+        changed,
+        PR_GLOSSARY_TERMS,
+        "glossary term",
+        allow_not_prose=allow_not_prose,
+    )
 
 
 def findings(path: str, lines: list[str], changed: set[int]) -> list[str]:
@@ -613,12 +672,12 @@ def _is_commit(repo: Path, token: str) -> bool:
 
 
 def pr_body_findings(path: str, lines: list[str], repo: Path) -> list[str]:
-    """Return text-limit and ref-pinning findings for a pull request body file."""
+    """Return text-limit, glossary, and ref-pinning findings for a pull request body file."""
     check_path = path if path.endswith(".md") else f"{path}.md"
-    out = [
-        item.replace(f"{check_path}:", f"{path}:", 1)
-        for item in findings(check_path, lines, set(range(1, len(lines) + 1)))
-    ]
+    all_lines = set(range(1, len(lines) + 1))
+    raw = findings(check_path, lines, all_lines)
+    raw.extend(pr_glossary_findings(check_path, prose(check_path, lines), all_lines))
+    out = [item.replace(f"{check_path}:", f"{path}:", 1) for item in raw]
     for lineno, line in enumerate(lines, 1):
         for match in ORIGIN_MAIN_SHA.finditer(line):
             sha = match.group(1)
@@ -639,6 +698,26 @@ def pr_body_findings(path: str, lines: list[str], repo: Path) -> list[str]:
                     f"{path}:{lineno}: BASE={sha} is an ancestor of origin/main; "
                     f"use BASE=origin/main (see {REVIEW_EDGE_CASES})"
                 )
+    return out
+
+
+def pr_title_findings(title: str) -> list[str]:
+    """Return text-limit and glossary findings for a pull request title."""
+    lines = title.splitlines()
+    numbered = list(enumerate(lines, 1))
+    changed = set(range(1, len(numbered) + 1))
+    out = [
+        f"title:{n}: a sentence has {words} words; the limit is {SENTENCE}: split it"
+        for n, words in long_sentences(numbered, changed, allow_not_prose=True)
+    ]
+    out.extend(banned_phrases("title", numbered, changed, allow_not_prose=True))
+    out.extend(pr_glossary_findings("title", numbered, changed, allow_not_prose=True))
+    for n, line in numbered:
+        if has_escaped_backtick_in_code_span(line):
+            out.append(
+                f"title:{n}: single-backtick code span escapes a backtick with \\`: "
+                "use double backticks"
+            )
     return out
 
 
@@ -720,6 +799,16 @@ def changed_lines(ref: str, top: str | None = None) -> dict[str, set[int]]:
     return changed
 
 
+def _check_title(parser: argparse.ArgumentParser, title: str, paths: list[str]) -> int:
+    """Check one pull request title with no file paths and return the exit code."""
+    if paths:
+        parser.error("--title takes no file paths")
+    items = pr_title_findings(title)
+    for line in items:
+        print(line)
+    return 1 if items else 0
+
+
 def main(argv: list[str]) -> int:
     """Check each path in `argv`, and return 1 when a changed line breaks a limit."""
     parser = argparse.ArgumentParser()
@@ -727,9 +816,12 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--diff", metavar="REF")
     mode.add_argument("--whole", action="store_true")
     mode.add_argument("--pr-body", action="store_true")
+    mode.add_argument("--title", metavar="TITLE")
     parser.add_argument("--repo", type=Path, default=Path())
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args(argv)
+    if args.title is not None:
+        return _check_title(parser, args.title, args.paths)
     changed: dict[str, set[int]] = {}
     top = ""
     tracked: set[str] | None = None

@@ -330,7 +330,7 @@ callee that keeps its calls recurses to a depth that the call sites do not
 fix. See `handover.sisu`. An `o2-calls` marker cannot name an `@inline`
 function. `keep_functions` skips it, and it is inlined away.
 
-A call through an `any` table has no symbol to name, so `o2-calls` cannot
+A call through an `any` table or a function value (`CallValue`) has no symbol to name, so `o2-calls` cannot
 count it. A second marker, `// o2-indirect-calls: <function> <count>`, counts
 the calls through a pointer in the `-O2` body of `<function>`, the release
 of an owned `any` too. The check runs `sisu build -O2 --emit ir` once, and
@@ -339,7 +339,8 @@ body is the real one, and it has no rule on parameters. `<function>` must
 still be a function of its own after `-O2`. The check fails with "inlined or
 specialized" if `-O2` inlined it, or made a clone of it, and the body is then
 not its own. Make `<function>` recurse, and not to a depth that its call
-sites fix. A count of 0 is rejected, as for `o2-calls`. See
+sites fix. A count of 0 is rejected, as for `o2-calls`. Pass the callee or
+receiver as a runtime-selected parameter so `-O2` does not devirtualize it. See
 `mut_any_o2.sisu`.
 
 `crates/sisuc/tests/programs` holds the few programs that the small-stack
@@ -454,11 +455,12 @@ another number.
 a `Coverage:` line, then two lists, or three when it measures branches.
 First, "Uncovered regions touching changed code" names regions that a changed
 line touches. When it measures branches, "Missed branches on changed lines"
-comes next. Last, "Other uncovered regions in changed files (advisory)" names
+comes next. Then, "Other uncovered regions in changed files (advisory)" names
 the rest of those files. It also names any region on an `unreachable!` or
 `panic!` line, whose message states an invariant no test should reach. It also
 names a region on an `assert!`, `assert_eq!` or `assert_ne!` line that ran (or a
-`debug_` one): such a region is the message, which runs only when the assert fails. Test code is left out:
+`debug_` one): such a region is the message, which runs only when the assert fails.
+When a changed line has a gap, `Lines to justify (path:line):` comes last. Test code is left out:
 `crates/*/tests/`, and unit-test modules in their own file, `src/**/tests.rs`
 or under `src/**/tests/`. With the nightly toolchain, the `#[cfg(test)]`
 modules and functions are left out too (see below). The `Coverage:` line comes again as the last line,
@@ -1102,10 +1104,9 @@ in this order:
 5. Run `generated_programs_should_reach_each_gap_rule` and
    `generated_programs_should_reach_each_lowering_rule`. They read only the
    seeds that the nightly reads. Remove the form for a moment: the test must fail.
-6. When the form prints a line, update the two pins in
-   `crates/sisuc/src/fuzz_program.rs`: the count of lines in
-   `a_budget_program_should_finish_within_the_limit`, and the stdout in
-   `a_failure_should_print_the_program`. Update the counts in their comments too.
+6. When the form prints a line, update the line-count pin in
+   `a_budget_program_should_finish_within_the_limit` (`crates/sisuc/src/fuzz_program.rs`).
+   Update the counts in its comment too.
 7. Remove the key from `fuzz/known_gaps.txt`. `make fuzz-gaps` must exit 0.
 
 A mark must prove that the function ran. A counter does. A needle in the IR

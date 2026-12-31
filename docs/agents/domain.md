@@ -1,54 +1,53 @@
 # Domain Docs
 
-How the engineering skills should consume this repo's domain documentation when exploring the codebase.
+How engineering skills read Sisu's single-context domain docs before exploring the repository.
 
 ## Before exploring, read these
 
-- **`GLOSSARY.md`** at the repo root, or
-- **`GLOSSARY-MAP.md`** at the repo root if it exists: it points at one `GLOSSARY.md` per context. Read each one relevant to the topic.
-- **`docs/adr/`**: read ADRs that touch the area you're about to work in. In multi-context repos, also check `src/<context>/docs/adr/` for context-scoped decisions.
-
-If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
+- **`GLOSSARY.md`** at the repository root.
+- **`docs/adr/`**: read ADRs that touch the area you plan to change.
+- **`docs/register.md`**: check unbuilt rulings and known structural debt.
 
 ## File structure
-
-Single-context repo (most repos):
 
 ```
 /
 ├── GLOSSARY.md
-├── docs/adr/
-│   ├── 0001-event-sourced-orders.md
-│   └── 0002-postgres-for-write-model.md
-└── src/
-```
-
-Multi-context repo (presence of `GLOSSARY-MAP.md` at the root):
-
-```
-/
-├── GLOSSARY-MAP.md
-├── docs/adr/                          ← system-wide decisions
-└── src/
-    ├── ordering/
-    │   ├── GLOSSARY.md
-    │   └── docs/adr/                  ← context-specific decisions
-    └── billing/
-        ├── GLOSSARY.md
-        └── docs/adr/
+├── docs/
+│   ├── register.md
+│   └── adr/
+│       ├── 0006-values-correctness-simplicity-readability-performance.md
+│       └── 0054-diagnostics-focus-on-first-error-repair.md
+└── crates/
 ```
 
 ## Use the glossary's vocabulary
 
-When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in `GLOSSARY.md`. Don't drift to synonyms the glossary explicitly avoids.
+Use terms as `GLOSSARY.md` defines them in issue titles, proposals, hypotheses, and test names. Avoid synonyms that the glossary rejects.
 
-If the concept you need isn't in the glossary yet, that's a signal: either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`).
+If a concept is missing from `GLOSSARY.md`, check whether you are inventing vocabulary. Otherwise add the term in the pull request that introduces it.
 
 ## Flag ADR conflicts
 
-If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:
+If your output contradicts an existing ADR, state the conflict explicitly:
 
-> _Contradicts ADR-0007 (event-sourced orders), but worth reopening because…_
+> _Contradicts ADR 0006, but worth reopening because…_
+
+## Before Round 1 ADR review
+
+1. Read every ADR listed in `Builds on`, including notes and open items.
+2. Grep every cited `crates/sisuc` or `crates/runtime` symbol and mutable global.
+3. Verify external CLI or tool flags with GitHits.
+4. Compile runnable ADR examples. Verify non-runnable examples against `docs/reference/`.
+
+## Cross-cutting ADR boundary matrix
+
+Before drafting a proposed ADR for ownership, ABI, concurrency, or modules, check these boundaries:
+
+- Value kinds and `NoCopy` versus copyable types.
+- `any I` tables and C callbacks.
+- Multi-entry projects and `sisu verify`.
+- Relevant debt rows in `docs/register.md`.
 
 ## ADR sections
 
