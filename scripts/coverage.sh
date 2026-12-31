@@ -29,6 +29,9 @@ base_sha=$(git rev-parse --verify "${base}^{commit}")
 head=$(git rev-parse HEAD)
 dirty=
 [[ -z $(git status --porcelain) ]] || dirty=' with uncommitted changes'
+if [[ -n $dirty ]]; then
+	echo "coverage: warning: working tree has uncommitted changes; review logs require a clean tree" >&2
+fi
 
 target_dir=${CARGO_TARGET_DIR:-$PWD/target}
 [[ $target_dir == /* ]] || target_dir="$PWD/$target_dir"
@@ -112,7 +115,7 @@ cargo llvm-cov report "${branch[@]}" --lcov --output-path "$out/lcov.info"
 # Clean raw profiles after the report so worktrees do not keep tens of gigabytes of `.profraw`
 # files. Keep them under NO_CLEAN, where callers accumulate runs.
 if [[ -z ${NO_CLEAN:-} && -d $SISU_COVERAGE_TARGET_DIR ]]; then
-	find "$SISU_COVERAGE_TARGET_DIR" -name '*.profraw' -delete
+	find "$SISU_COVERAGE_TARGET_DIR" -path '*/tmp' -prune -o -name '*.profraw' -exec rm -f {} +
 fi
 git diff --no-color --no-ext-diff -U0 --src-prefix=a/ --dst-prefix=b/ "$base" >"$out/changes.diff"
 

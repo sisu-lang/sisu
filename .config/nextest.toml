@@ -13,6 +13,8 @@ path = "junit.xml"
 # `make test`. The form matrix (`binary(form_matrix)`) runs in `make form-matrix` and in Linux CI,
 # not in `make test`. scripts/nextest_filters.py fails when this filter leaves out any other test.
 default-filter = 'not (binary(cases) & test(memory::)) & not binary(form_matrix)'
+# Stop hung tests after three minutes.
+slow-timeout = { period = "60s", terminate-after = 3 }
 
 [profile.memory]
 default-filter = 'binary(cases) & test(memory::)'
@@ -211,7 +213,6 @@ priority = 100
 [[profile.default.overrides]]
 filter = "binary(cases) & (test(run::) | test(memory::) | test(run_fail::) | test(site_run::) | test(site_run_fail::))"
 priority = 100
-slow-timeout = { period = "60s", terminate-after = 3 }
 
 # These unit tests sweep all seeds, fixtures, or deep alias limits in one test (6 to 30 s each),
 # so they start first instead of extending the tail of `make test`.
