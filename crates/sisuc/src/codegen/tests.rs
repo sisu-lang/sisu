@@ -10530,7 +10530,12 @@ fn struct_phi_count(function: FunctionValue<'_>) -> usize {
 /// Checks that every `call` line in `body` targets a direct `@symbol` callee.
 fn assert_no_indirect_calls(body: &str) {
     for line in body.lines().filter(|line| line.contains("call ")) {
-        assert!(line.contains('@'), "unexpected indirect call: {line}");
+        assert!(
+            line.split('(')
+                .next()
+                .is_some_and(|head| head.contains('@')),
+            "unexpected indirect call: {line}"
+        );
     }
 }
 
@@ -10620,4 +10625,39 @@ fn main() {
         body.matches("@llvm.sadd.with.overflow.i64(").count() >= 2,
         "sum loop should unroll at least 2x:\n{body}"
     );
+}
+
+/// GIVEN a tail-recursive function that swaps two small structs across a self-loop
+/// WHEN compiled at `-O2`
+/// THEN `scalarize_struct_phis` preserves SSA dominance and module verification passes
+#[test]
+fn self_looping_struct_phis_should_preserve_dominance_at_o2() {
+    let src = "\
+struct Pair {
+    a: i64
+    b: i64
+}
+fn spin(
+    b0: bool, b1: bool, b2: bool, b3: bool, b4: bool,
+    b5: bool, b6: bool, b7: bool, b8: bool, b9: bool,
+    p: Pair, q: Pair
+) -> Pair {
+    if b0 {
+        return spin(b1, b2, b3, b4, b5, b6, b7, b8, b9, b0, q, p)
+    }
+    p
+}
+fn main() {
+    let out = spin(
+        true, false, true, false, true,
+        false, true, false, true, false,
+        Pair(a: 1, b: 2), Pair(a: 3, b: 4)
+    )
+    print(out.a)
+}";
+    let context = Context::create();
+    let module = optimized_after(&context, src, OptLevel::O2, |m| keep_functions(m, "spin"));
+    module
+        .verify()
+        .expect("optimized module should pass verification");
 }
