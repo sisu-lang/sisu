@@ -11,7 +11,7 @@ license.workspace = true
 crate-type = ["staticlib"]
 
 [dependencies]
-mimalloc = "=0.1.52"
+mimalloc = "=3.7.3"
 sisu-runtime = { path = "../runtime", version = "0.1.0" }
 
 [lints]
