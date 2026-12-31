@@ -3140,12 +3140,14 @@ mod tests {
             [
                 "main",
                 "fill<i64>",
-                "[i64].sum",
+                "[i64].Iterable.sum",
                 "i64.min",
-                "[i64].contains"
+                "[i64].contains",
+                "[i64].Iterable.iter",
+                "$ArrayIter<i64>.Iterator.next"
             ]
         );
-        assert_eq!(struct_names(&program), ["Box<i64>"]);
+        assert_eq!(struct_names(&program), ["Box<i64>", "$ArrayIter<i64>"]);
         let enums: Vec<&str> = program.enums.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(enums, ["Shape"]);
         let mut exprs = Vec::new();
@@ -5216,9 +5218,7 @@ mod tests {
         for i in 0..40 {
             writeln!(src, "    let v{i} = {i} + 1").expect("writing to a `String` should succeed");
         }
-        src.push_str(
-            "    a.sum() + 5.min(3) + c.len() + v39\n}\nfn main() {\n    print(work())\n}\n",
-        );
+        src.push_str("    5.min(3) + c.len() + v39\n}\nfn main() {\n    print(work())\n}\n");
         let tight = Limits {
             instances: INSTANCE_LIMIT,
             arrays: 1,
@@ -5857,11 +5857,11 @@ mod tests {
             )
             .expect("writing to a `String` should succeed");
         }
-        src.push_str("fn main() {\n    print(g6<i64>(0) + [1].sum())\n}\n");
+        src.push_str("fn main() {\n    print(g6<i64>(0) + 5.min(3))\n}\n");
 
         assert!(
             mono_with_limit(&src, 63).run().is_ok(),
-            "63 generic instances plus non-generic `[1].sum()` should pass limit 63"
+            "63 generic instances plus non-generic `5.min(3)` should pass limit 63"
         );
         let mut over = mono_with_limit(&src, 62);
         over.expand();

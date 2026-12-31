@@ -1,8 +1,8 @@
-error[E0069]: `sum` needs an `[i8]`, an `[i16]`, an `[i32]`, an `[i64]`, an `[u8]`, an `[u16]`, an `[u32]`, an `[u64]`, an `[f32]` or an `[f64]`, found `[bool]`
+error[E0069]: `sum` needs elements of a number type, found `bool`
  --> E0069-function.sisu:3:11
   |
 3 |     print(sum(flags))
-  |           ^^^ `sum` is a method of an `[i8]`, an `[i16]`, an `[i32]`, an `[i64]`, an `[u8]`, an `[u16]`, an `[u32]`, an `[u64]`, an `[f32]` or an `[f64]`, not a function
+  |           ^^^ `sum` is a method, not a function
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0069

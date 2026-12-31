@@ -1081,6 +1081,9 @@ fn assoc_alias_joins_should_normalize_and_preserve_bounds() {
             let mut program = program.expect("clean program should have TIR");
             let mut assoc_types = Vec::new();
             for func in &mut program.functions {
+                if func.prelude {
+                    continue;
+                }
                 func.each_type_mut(&mut |ty| {
                     if ty.has_assoc() {
                         assoc_types.push(*ty);

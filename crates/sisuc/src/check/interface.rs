@@ -2560,9 +2560,18 @@ impl<'src> Checker<'src> {
     /// Whether `ty` is the name of a declared interface that no rejected or broken item poisons,
     /// with no `?` and no array around it.
     pub(super) fn is_interface_name(&self, ty: &ast::TypeExpr) -> bool {
-        ty.optional == 0
-            && matches!(ty.kind, ast::TypeKind::Name(_) | ast::TypeKind::Applied(_))
-            && self.names_interface(ty)
+        if ty.optional != 0 {
+            return false;
+        }
+        let name = match &ty.kind {
+            ast::TypeKind::Name(name) => *name,
+            ast::TypeKind::Applied(applied) => applied.name,
+            _ => return false,
+        };
+        if ty.bare.in_prelude() {
+            return matches!(self.names.interface(name), Some(super::Declared::Known(_)));
+        }
+        self.names_interface(ty)
     }
 
     /// Whether the element of `ty`, past its arrays and its `?`, names a declared interface that

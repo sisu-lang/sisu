@@ -878,7 +878,7 @@ fn write_steps<'n>(
         }
         let args = match ty.kind() {
             TypeKind::Struct(id, args) => {
-                if hidden_struct.is_some_and(|f| f(id)) && args.get().len() == 1 {
+                if hidden_struct.is_some_and(|f| f(id)) && !args.get().is_empty() {
                     out.push_str("<iterator of ");
                     owed += 1;
                     steps.extend([Step::Close(">"), Step::Type(args.get()[0])]);

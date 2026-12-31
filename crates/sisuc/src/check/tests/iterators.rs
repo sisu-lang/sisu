@@ -994,9 +994,12 @@ fn prelude_iterable_method_on_move_only_iterator_should_report_move_only_needs_c
     for (name, body, want_pos, want_help) in cases {
         let src = format!("{MOVE_ONLY_ITER_PRELUDE}\n{body}\n");
         let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
-        let got: Vec<_> = ds
+        let errors: Vec<_> = ds
             .iter()
             .filter(|d| d.severity() == Severity::Error)
+            .collect();
+        let got: Vec<_> = errors
+            .iter()
             .map(|d| (d.code(), line_col(&src, d.span().start())))
             .collect();
         assert_eq!(
@@ -1005,10 +1008,10 @@ fn prelude_iterable_method_on_move_only_iterator_should_report_move_only_needs_c
             "row: {name}; diags: {ds:?}"
         );
         assert_eq!(
-            ds[0].help().is_some(),
+            errors[0].help().is_some(),
             want_help,
             "row: {name}; help presence mismatch: {:?}",
-            ds[0]
+            errors[0]
         );
         assert!(ds.iter().all(|d| !d.span().in_prelude()), "row: {name}");
     }
@@ -1048,7 +1051,7 @@ fn sum_should_cover_all_active_numbers_and_leave_non_sum_open() {
         ("any", "xs.any(x => x == 1)"),
         ("all", "xs.all(x => x == 1)"),
         ("find", "xs.find(x => x == 1)"),
-        ("fold", "xs.fold(0, (a, x) => a + x)"),
+        ("fold", "xs.fold(0, (a, _) => a + 1)"),
         ("to_array", "xs.to_array()"),
     ] {
         let src = format!(

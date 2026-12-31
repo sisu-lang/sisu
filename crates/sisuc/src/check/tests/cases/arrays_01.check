@@ -444,7 +444,7 @@ prelude: std
 fn f(xs: [i64]) -> i64 { xs.sum() }
 fn main() {}
 === expect tir ===
-"(call [i64].sum xs#0)"
+"(call Self.Iterable.sum<[i64]> xs#0)"
 === case sum_and_contains_should_check_to_a_call_and_a_node [1] ===
 prelude: std
 === source ===

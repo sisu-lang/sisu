@@ -3121,6 +3121,40 @@ fn it_first<S: Iterable<Item = i64>>(s: S) -> i64? {
                 "{it_sum1} {it_sum2} {it_rsum} {it_bsum} {it_osum} {it_total(it_c)} {it_first(it_c) ?? -1}",
                 Some("6 6 2 6 15 6 1"),
             ),
+            ("let mut it_m = it_xs.map(x => x + 1)", None),
+            ("let mut it_f = it_xs.filter(x => x > 10)", None),
+            ("let mut it_t = it_xs.take(2)", None),
+            ("let mut it_tw = it_xs.take_while(x => x < 30)", None),
+            ("let it_opts: [i64?] = [Some(5), None, Some(6)]", None),
+            ("let mut it_fs = it_opts.filter_some()", None),
+            (
+                "{it_m.to_string()} {it_f.to_string()} {it_t.to_string()} {it_tw.to_string()} {it_fs.to_string()}",
+                Some(
+                    "<iterator of i64> <iterator of i64> <iterator of i64> <iterator of i64> <iterator of i64>",
+                ),
+            ),
+            (
+                "{it_m.count()} {it_f.any(x => x == 20)} {it_t.all(x => x > 0)} {it_tw.find(x => x == 20) ?? -1} {it_fs.fold(0, (a, x) => a + x)} {it_t.to_array()}",
+                Some("4 true true 20 11 [10, 20]"),
+            ),
+            (
+                "{it_m.next() ?? -1} {it_f.next() ?? -1} {it_t.next() ?? -1} {it_tw.next() ?? -1} {it_fs.next() ?? -1}",
+                Some("11 20 10 10 5"),
+            ),
+            ("let it_i8: [i8] = [1, 2]", None),
+            ("let it_i16: [i16] = [1, 2]", None),
+            ("let it_i32: [i32] = [1, 2]", None),
+            ("let it_i64: [i64] = [1, 2]", None),
+            ("let it_u8: [u8] = [1, 2]", None),
+            ("let it_u16: [u16] = [1, 2]", None),
+            ("let it_u32: [u32] = [1, 2]", None),
+            ("let it_u64: [u64] = [1, 2]", None),
+            ("let it_f32: [f32] = [1.0, 2.0]", None),
+            ("let it_f64: [f64] = [1.0, 2.0]", None),
+            (
+                "{it_i8.sum()} {it_i16.sum()} {it_i32.sum()} {it_i64.sum()} {it_u8.sum()} {it_u16.sum()} {it_u32.sum()} {it_u64.sum()} {it_f32.sum()} {it_f64.sum()}",
+                Some("3 3 3 3 3 3 3 3 3.0 3.0"),
+            ),
         ] {
             match printed {
                 Some(value) => {

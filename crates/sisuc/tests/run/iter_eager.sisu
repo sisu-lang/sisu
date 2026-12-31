@@ -47,15 +47,15 @@ fn main() {
 
     print(xs.any(x => x == 3))
     print(xs.any(x => x == 9))
-    print(empty.any(x => true))
+    print(empty.any(_ => true))
 
     print(xs.all(x => x > 0))
     print(xs.all(x => x < 3))
-    print(empty.all(x => false))
+    print(empty.all(_ => false))
 
     print(xs.find(x => x > 2) ?? -1)
     print(xs.find(x => x > 9) ?? -1)
-    print(empty.find(x => true) ?? -1)
+    print(empty.find(_ => true) ?? -1)
 
     print(xs.fold(0, (acc, x) => acc + x))
     print(empty.fold(7, (acc, x) => acc + x))

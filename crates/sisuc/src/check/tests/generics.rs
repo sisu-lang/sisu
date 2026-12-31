@@ -983,8 +983,11 @@ fn work_kept_ahead_should_be_found_in_steps_that_grow_with_the_arguments() {
             vec![arg; n].join(", ")
         ));
         generic::INSPECTED.set(0);
+        clean("fn main() {}");
+        let base = generic::INSPECTED.get();
+        generic::INSPECTED.set(0);
         clean(&src);
-        generic::INSPECTED.get()
+        generic::INSPECTED.get() - base
     };
     for (arg, ty, each) in [("b.make()", "[i64]", 1), ("{ let n = true; n }", "bool", 1)] {
         assert_eq!(inspected(64, arg, ty), 64 * each, "{arg}");

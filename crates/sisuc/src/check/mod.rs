@@ -1503,6 +1503,8 @@ pub(super) struct SpanMemos {
 pub(super) struct BodyState {
     /// The function, method or constant whose body this is; `None` for none, such as a signature.
     owner: Option<Owner>,
+    /// Whether this body belongs to the prelude or hidden prelude.
+    prelude: bool,
     scopes: Vec<FxHashMap<Symbol, Binding>>,
     locals: Vec<tir::Local>,
     /// `None` is `Error`.
@@ -3378,7 +3380,13 @@ impl Checker<'_> {
             }
             c.type_args(&ident(), &[], args, angles).map(|_| ty)
         };
-        let answer = self.meaning(name, names::Site::new(Position::Type, false));
+        let answer = if ident().span.in_prelude()
+            && let Some(ty) = built_in_type(name.as_str())
+        {
+            Resolved::BuiltinType(ty)
+        } else {
+            self.meaning(name, names::Site::new(Position::Type, false))
+        };
         self.deprecated_item(ident().span, answer);
         match answer {
             Resolved::TypeParam(i) => {
@@ -3536,6 +3544,7 @@ impl Checker<'_> {
             },
             state: BodyState {
                 owner: Some(Owner::Func(id)),
+                prelude,
                 ret,
                 ret_shown,
                 self_mode,

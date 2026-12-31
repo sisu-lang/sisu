@@ -1,1 +1,1 @@
-sisu: panic at iter_closure_overflow.sisu:7:25: integer overflow
+sisu: panic at iter_closure_overflow.sisu:7:23: integer overflow

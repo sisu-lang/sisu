@@ -4196,14 +4196,24 @@ fn a_prelude_function_should_report_the_location_it_got_from_its_caller() {
     let context = Context::create();
     let module = compiled(&context, "fn main() {\n    print([1, 2].sum())\n}");
     let ir = module.print_to_string().to_string();
-    let header = "define internal i64 @\"sisu.[i64].sum\"(";
+    let header = "define internal i64 @\"sisu.[i64].Iterable.sum\"(";
     let (at, at_len) = hidden_location(&ir, header);
     let sum = function_body(&ir, header);
     let overflow =
         format!("call void @sisu_panic_message(ptr {at}, i64 {at_len}, ptr @report.text");
     assert!(sum.contains(&overflow), "{overflow} in\n{sum}");
-    let bounds = format!("call void @sisu_panic_bounds(ptr {at}, i64 {at_len}, i64 ");
-    assert!(sum.contains(&bounds), "{bounds} in\n{sum}");
+    let next_call = format!(", ptr {at}, i64 {at_len})");
+    assert!(
+        sum.contains("@\"sisu.$ArrayIter<i64>.Iterator.next\"(") && sum.contains(&next_call),
+        "{next_call} in\n{sum}"
+    );
+    let next_header = "define internal { i1, i64 } @\"sisu.$ArrayIter<i64>.Iterator.next\"(";
+    let next_body = function_body(&ir, next_header);
+    let next_bounds = "call void @sisu_panic_bounds(ptr ";
+    assert!(
+        next_body.contains(next_bounds),
+        "bounds panic in\n{next_body}"
+    );
     // The call starts at the `[` on line 2, column 11 of the source.
     let location = "test.sisu:2:11";
     let constant = format!("c\"{location}\\00\"");
@@ -4215,7 +4225,7 @@ fn a_prelude_function_should_report_the_location_it_got_from_its_caller() {
     let main = function_body(&ir, "define internal void @sisu.main(");
     let call = format!(", ptr {global}, i64 {})", location.len());
     assert!(
-        main.contains("call i64 @\"sisu.[i64].sum\"(ptr ") && main.contains(&call),
+        main.contains("call i64 @\"sisu.[i64].Iterable.sum\"(ptr ") && main.contains(&call),
         "{call} in\n{main}"
     );
 }
@@ -4390,8 +4400,9 @@ fn sum_should_be_inlined_at_o2() {
         OptLevel::O2,
     );
     let ir = module.print_to_string().to_string();
-    assert!(!ir.contains("[i64].sum"), "{ir}");
-    assert!(!ir.contains("sisu_panic_message"), "{ir}");
+    assert!(!ir.contains("Iterable"), "{ir}");
+    assert!(!ir.contains(".sum"), "{ir}");
+    assert!(!ir.contains("call i64 @sisu."), "{ir}");
 }
 
 /// A swap in a loop, as quicksort's partition does it, makes its array unique once: `-O2` keeps

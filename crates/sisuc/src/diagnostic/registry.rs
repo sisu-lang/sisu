@@ -1310,16 +1310,18 @@ pub(crate) enum DiagnosticKind {
     /// The range at `at`, given to an array's `get`, which takes an `i64`. `base` is the receiver
     /// as written, when `base[a..b]` is the help: the receiver is an array and the call is `.`.
     ArrayGetTakesIndex { at: Span, base: Option<String> },
-    /// The method `method` at `at`, called on an array of type `ty`. The prelude gives the method
-    /// to the array types `targets`, and none of them is `ty`. `function` is whether the call
-    /// writes the method as a function, `method(xs)`, and the label then says it is a method: it
-    /// states the cause, so it is not a help.
+    /// The method `method` at `at`, called on an array or iterable of type `ty`. When
+    /// `numeric_elements` is true, every prelude `Iterable` block defining `method` binds `Item`
+    /// to a number type, and `ty` is the element type. Otherwise `targets` lists the array types
+    /// that define `method`. `function` is whether the call writes the method as a function,
+    /// `method(xs)`.
     SumNeedsNumbers {
         method: String,
         ty: String,
         targets: Vec<String>,
         at: Span,
         function: bool,
+        numeric_elements: bool,
     },
     /// A call at `at` of the method `name` of an array, a number, a class or an enum as a
     /// function, with its `receiver`.
@@ -3380,6 +3382,8 @@ pub(crate) enum MoveOnlyReason {
     },
     /// A method of a plain `extend<T>` block called on a move-only instantiation.
     ExtendNeedsCopy { param: String },
+    /// A prelude `Iterable` method called on a move-only `Iterator`.
+    IterableMethod { help: Option<IterableMethodHelp> },
     /// An associated type choice.
     AssocType,
     /// A slice of a move-only array.
@@ -3390,6 +3394,15 @@ pub(crate) enum MoveOnlyReason {
     Dbg,
     /// A move-only value captured by a closure.
     ClosureCapture,
+}
+
+/// Receiver-aware help for a prelude `Iterable` method called on a move-only `Iterator`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum IterableMethodHelp {
+    LetMut { name: String },
+    Let { name: String },
+    MutParam { name: String },
+    Temporary,
 }
 
 /// The help offered for a plain type parameter rejected by `MoveOnlyNeedsCopy`.
@@ -5576,6 +5589,24 @@ impl From<DiagnosticKind> for Diagnostic {
                     MoveOnlyReason::ExtendNeedsCopy { param } => {
                         d.with_label(format!("this method needs a `{param}` that can be copied"))
                     }
+                    MoveOnlyReason::IterableMethod { help } => {
+                        let d = d.with_label("this method needs a `Self` that can be copied");
+                        match help {
+                            Some(IterableMethodHelp::LetMut { name }) => d.with_help(format!(
+                                "write `for x in move {name}` to consume it, or `while let x = {name}.next()` to keep it"
+                            )),
+                            Some(IterableMethodHelp::Let { name }) => {
+                                d.with_help(format!("write `for x in move {name}` to consume it"))
+                            }
+                            Some(IterableMethodHelp::MutParam { name }) => {
+                                d.with_help(format!("write `while let x = {name}.next()`"))
+                            }
+                            Some(IterableMethodHelp::Temporary) => {
+                                d.with_help("use `for x in ...` to iterate over it")
+                            }
+                            None => d,
+                        }
+                    }
                     MoveOnlyReason::AssocType => d.with_label("an associated type can be copied"),
                     MoveOnlyReason::Slice => d
                         .with_label("a slice shares its elements")
@@ -7418,14 +7449,33 @@ impl From<DiagnosticKind> for Diagnostic {
                 targets,
                 at,
                 function,
+                numeric_elements,
             } => {
-                let targets = one_of(&targets);
-                let d =
-                    Diagnostic::coded(code, at, format!("`{method}` needs {targets}, found `{ty}`"));
-                if function {
-                    d.with_label(format!("`{method}` is a method of {targets}, not a function"))
+                if numeric_elements {
+                    let d = Diagnostic::coded(
+                        code,
+                        at,
+                        format!("`{method}` needs elements of a number type, found `{ty}`"),
+                    );
+                    if function {
+                        d.with_label(format!("`{method}` is a method, not a function"))
+                    } else {
+                        d
+                    }
                 } else {
-                    d
+                    let targets = one_of(&targets);
+                    let d = Diagnostic::coded(
+                        code,
+                        at,
+                        format!("`{method}` needs {targets}, found `{ty}`"),
+                    );
+                    if function {
+                        d.with_label(format!(
+                            "`{method}` is a method of {targets}, not a function"
+                        ))
+                    } else {
+                        d
+                    }
                 }
             }
             DiagnosticKind::MethodAsFunction {

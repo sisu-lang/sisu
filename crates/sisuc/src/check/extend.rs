@@ -374,13 +374,21 @@ impl<'a> Checker<'_> {
             ast::TypeKind::Name(name) => *name,
             _ => unreachable!("an interface name should be a name or an applied name"),
         };
-        let Some(super::names::Resolved::Item(super::names::ItemId::Interface(id))) =
-            Some(self.meaning(
-                iface_ident,
-                super::names::Site::new(super::names::Position::Type, false),
-            ))
-        else {
-            unreachable!("`is_interface_name` should hold for an interface extension target");
+        let id = if ty.bare.in_prelude() {
+            let Some(Declared::Known(id)) = self.names.interface(iface_ident) else {
+                unreachable!("`is_interface_name` should hold for a prelude interface extension");
+            };
+            id
+        } else {
+            let Some(super::names::Resolved::Item(super::names::ItemId::Interface(id))) =
+                Some(self.meaning(
+                    iface_ident,
+                    super::names::Site::new(super::names::Position::Type, false),
+                ))
+            else {
+                unreachable!("`is_interface_name` should hold for an interface extension target");
+            };
+            id
         };
         let self_sym = Symbol::intern("Self");
         let self_param = Type::intern(TypeKind::Param(self_sym, 0));
@@ -1184,6 +1192,16 @@ impl<'a> Checker<'_> {
                     if ext_entry.set.contains(&entry.0) && seen_matched.insert(entry) {
                         matched_ifaces.push(entry);
                     }
+                    if entry.0 == self.lang.iterator
+                        && self.is_iterator(self.lang.iterator)
+                        && self.is_iterable(self.lang.iterable)
+                        && !self.is_move_only(ty)
+                    {
+                        let implied = (self.lang.iterable, TypeArgs::NONE);
+                        if ext_entry.set.contains(&implied.0) && seen_matched.insert(implied) {
+                            matched_ifaces.push(implied);
+                        }
+                    }
                 }
             }
         } else if matches!(
@@ -1254,6 +1272,12 @@ impl<'a> Checker<'_> {
                     for b in &self.interfaces[iface.0].inherits {
                         stack.push(b.interface);
                     }
+                    if iface == self.lang.iterator
+                        && self.is_iterator(self.lang.iterator)
+                        && self.is_iterable(self.lang.iterable)
+                    {
+                        stack.push(self.lang.iterable);
+                    }
                 }
                 for target in reachable {
                     if seen_order.insert(target) {
@@ -1314,6 +1338,16 @@ impl<'a> Checker<'_> {
                 for entry in closure {
                     if seen.insert(entry) {
                         list.push(entry);
+                    }
+                    if entry.0 == self.lang.iterator
+                        && self.is_iterator(self.lang.iterator)
+                        && self.is_iterable(self.lang.iterable)
+                        && !self.is_move_only(ty)
+                    {
+                        let implied = (self.lang.iterable, TypeArgs::NONE);
+                        if seen.insert(implied) {
+                            list.push(implied);
+                        }
                     }
                 }
             }
@@ -1588,6 +1622,107 @@ fn single_binding_head(bound: &Bound) -> Option<(InterfaceId, TypeArgs, usize, B
     };
     let head = binding_head(eq.ty)?;
     Some((eq.declarer, eq.iargs, eq.k, head))
+}
+
+impl Checker<'_> {
+    /// Returns whether at least one prelude `extend Iterable` block defines `name`.
+    pub(super) fn is_prelude_iterable_method(&self, name: Symbol) -> bool {
+        if !self.is_iterable(self.lang.iterable) {
+            return false;
+        }
+        let Some(list) = self
+            .extension_methods
+            .get(&(Holder::Interface(self.lang.iterable), name))
+        else {
+            return false;
+        };
+        list.iter()
+            .any(|&(_, func)| self.signatures[func.0].span.in_prelude())
+    }
+
+    /// Returns whether every prelude `extend Iterable` block defining `name` binds `Item` to a
+    /// concrete number type (`sum`).
+    pub(super) fn is_numeric_iterable_method(&self, name: Symbol) -> bool {
+        let iterable = self.lang.iterable;
+        if !self.is_iterable(iterable) {
+            return false;
+        }
+        let Some(list) = self
+            .extension_methods
+            .get(&(Holder::Interface(iterable), name))
+        else {
+            return false;
+        };
+        let mut found = false;
+        for &(at, func) in list {
+            if !self.signatures[func.0].span.in_prelude() {
+                return false;
+            }
+            let Some(bound) = self.extensions[at].iface_target.as_ref() else {
+                return false;
+            };
+            let Some(bindings) = bound.bindings.as_deref() else {
+                return false;
+            };
+            let [eq] = bindings else {
+                return false;
+            };
+            if eq.declarer != iterable || eq.k != 0 || !eq.ty.is_number() {
+                return false;
+            }
+            found = true;
+        }
+        found
+    }
+
+    /// Returns the prelude `extend Iterable` method names that apply to `[elem]`.
+    pub(super) fn prelude_iterable_names_for_array(&self, elem: Type) -> Vec<&'static str> {
+        let iterable = self.lang.iterable;
+        if !self.is_iterable(iterable) {
+            return Vec::new();
+        }
+        let elem_head = binding_head(elem);
+        let mut out = Vec::new();
+        for (&(iface, name), key) in &self.extension_index.keys {
+            if iface != iterable {
+                continue;
+            }
+            match key {
+                ExtensionKey::Single { at, func } => {
+                    if !self.signatures[func.0].span.in_prelude() {
+                        continue;
+                    }
+                    let bound = self.extensions[*at].iface_target.as_ref();
+                    let matches = match bound.and_then(|b| b.bindings.as_deref()) {
+                        None | Some([]) => true,
+                        Some([eq]) if eq.declarer == iterable && eq.k == 0 => {
+                            binding_head(eq.ty) == elem_head && elem_head.is_some()
+                        }
+                        _ => false,
+                    };
+                    if matches {
+                        out.push(name.as_str());
+                    }
+                }
+                ExtensionKey::ByHead {
+                    declarer, assoc, ..
+                } => {
+                    if *declarer != iterable || *assoc != 0 {
+                        continue;
+                    }
+                    let Some(head) = elem_head else {
+                        continue;
+                    };
+                    if let Some(&(_, func)) = self.extension_index.map.get(&(iface, name, head))
+                        && self.signatures[func.0].span.in_prelude()
+                    {
+                        out.push(name.as_str());
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
 #[cfg(test)]

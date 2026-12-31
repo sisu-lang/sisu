@@ -249,7 +249,7 @@ Every iterable has these methods. An *adapter* returns a new iterator and does n
 | `count()` | The number of elements, an `i64` | Uses up |
 | `sum()` | The sum, for elements of any number type | Uses up |
 
-```sisu pending
+```sisu
 fn main() {
     let words = ["sauna", "sisu", "loyly", "kiuas"]
     print(words.filter(w => w.len() > 4).count())     // 3

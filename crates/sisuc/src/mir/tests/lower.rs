@@ -696,7 +696,7 @@ fn every_kind_of_node_should_lower() {
             "_ = false",
             "_ = call [i64].contains(use xs#1, 2)",
             "_ = array[4; 2]",
-            "_ = call [i64].sum(move _)",
+            "_ = call [i64].Iterable.sum(move _)",
             "_ = len_words s#2",
             "ws#11 = words s#2",
             "bs#12 = bytes s#2",

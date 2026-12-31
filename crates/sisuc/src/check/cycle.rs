@@ -2522,7 +2522,12 @@ fn positive_cycle(
         .map(|i| (i, place[&graph.edges[i].from], place[&graph.edges[i].to]))
         .collect();
     #[cfg(test)]
-    SEARCHED.set((nodes.len(), edges.len()));
+    {
+        let current = (nodes.len(), edges.len());
+        if current > SEARCHED.get() {
+            SEARCHED.set(current);
+        }
+    }
     let mut length = vec![0_i64; nodes.len()];
     // The edge that gave each node its longest way so far.
     let mut last: Vec<Option<usize>> = vec![None; nodes.len()];

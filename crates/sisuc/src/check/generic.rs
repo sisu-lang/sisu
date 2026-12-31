@@ -384,9 +384,13 @@ fn open_params(
 
 /// The type parameters of a callee after its `owner` ones, as themselves at their indices.
 /// They follow the owner's arguments in a list that `Type::subst` reads.
-fn own_params(names: &[Symbol], owner: usize) -> impl Iterator<Item = Type> {
+fn own_params(names: &[Symbol], owner: usize, record: bool) -> impl Iterator<Item = Type> {
     #[cfg(test)]
-    super::reached("own_params");
+    if record {
+        super::reached("own_params");
+    }
+    #[cfg(not(test))]
+    let _ = record;
     (0u32..)
         .zip(names)
         .skip(owner)
@@ -8541,7 +8545,11 @@ impl Checker<'_> {
             .unwrap_or_else(|| self.owner_args(func, ty))
             .get()
             .to_vec();
-        with.extend(own_params(&sig.type_params, owner));
+        with.extend(own_params(
+            &sig.type_params,
+            owner,
+            !self.body.state.prelude,
+        ));
         let ret_optional =
             (sig.ret.and_then(|ret| self.subst(ret, &with))).is_some_and(Type::holds_optional);
         CallShape {
@@ -8763,7 +8771,11 @@ impl Checker<'_> {
                         owner,
                     );
                     let mut with = hit.stands.get().to_vec();
-                    with.extend(own_params(&sig.type_params, owner));
+                    with.extend(own_params(
+                        &sig.type_params,
+                        owner,
+                        !self.body.state.prelude,
+                    ));
                     let ret_optional = (sig.ret.and_then(|ret| self.subst(ret, &with)))
                         .is_some_and(Type::holds_optional);
                     CallShape {
@@ -8797,7 +8809,7 @@ impl Checker<'_> {
                 let open = open_params_of_call(params, ret, &names, owner);
                 let mut with = vec![receiver];
                 with.extend_from_slice(one.args.get());
-                with.extend(own_params(&names, owner));
+                with.extend(own_params(&names, owner, !self.body.state.prelude));
                 let ret_optional = (requirement.ret.and_then(|ret| self.subst(ret, &with)))
                     .is_some_and(Type::holds_optional);
                 CallShape {

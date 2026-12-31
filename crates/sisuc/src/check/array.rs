@@ -778,7 +778,29 @@ impl Checker<'_> {
                 "prelude methods on `ty` should be handled before `array_method` rejects a missing name"
             );
             let targets = self.prelude_targets(method.name);
-            let d = if targets.is_empty() {
+            let d = if !targets.is_empty() {
+                DiagnosticKind::SumNeedsNumbers {
+                    method: name.to_string(),
+                    ty: self.type_name(ty),
+                    targets: targets.into_iter().map(|t| self.type_name(t)).collect(),
+                    at: method.span,
+                    function: false,
+                    numeric_elements: false,
+                }
+                .into()
+            } else if self.is_numeric_iterable_method(method.name)
+                && let TypeKind::Array(elem) = ty.kind()
+            {
+                DiagnosticKind::SumNeedsNumbers {
+                    method: name.to_string(),
+                    ty: self.type_name(elem),
+                    targets: Vec::new(),
+                    at: method.span,
+                    function: false,
+                    numeric_elements: true,
+                }
+                .into()
+            } else {
                 let names = METHODS.iter().map(|&(m, _)| m).chain(prelude);
                 let (d, suggested) =
                     no_member_suggested(Definition::Method, self.type_name(ty), method, names);
@@ -786,15 +808,6 @@ impl Checker<'_> {
                     self.stamp_mutating_method(ty, receiver_expr, suggested);
                 }
                 d
-            } else {
-                DiagnosticKind::SumNeedsNumbers {
-                    method: name.to_string(),
-                    ty: self.type_name(ty),
-                    targets: targets.into_iter().map(|t| self.type_name(t)).collect(),
-                    at: method.span,
-                    function: false,
-                }
-                .into()
             };
             return self.rejected_lookup(d, method, args);
         };

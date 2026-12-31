@@ -38,7 +38,7 @@ impl Checker<'_> {
 
     /// Normalizes `assoc` using `normalize_open` when it holds inference variables, or
     /// `normalize_concrete` otherwise.
-    fn normalize_iter_assoc(&self, assoc: Type) -> Type {
+    pub(super) fn normalize_iter_assoc(&self, assoc: Type) -> Type {
         if assoc.holds_infer() {
             self.normalize_open(assoc).unwrap_or(assoc)
         } else {

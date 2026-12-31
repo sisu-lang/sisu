@@ -695,6 +695,50 @@ impl Checker<'_> {
         peeled && matches!(cur.kind(), TypeKind::Function(..))
     }
 
+    /// Reports `MoveOnlyNeedsCopy` for a prelude `Iterable` method called on a move-only
+    /// `Iterator`, with receiver-aware help (`for` / `while let` / none).
+    fn reject_move_only_iterator_method(
+        &mut self,
+        ty: Type,
+        receiver_expr: &ast::Expr,
+        at: Span,
+    ) -> Reported {
+        let help = match &receiver_expr.kind {
+            ast::ExprKind::Name(name) => match self.lookup(*name) {
+                Some(b) if b.kind == super::BindingKind::Var && b.mut_param => {
+                    Some(crate::diagnostic::IterableMethodHelp::MutParam {
+                        name: name.to_string(),
+                    })
+                }
+                Some(b) if b.kind == super::BindingKind::Var => {
+                    Some(crate::diagnostic::IterableMethodHelp::LetMut {
+                        name: name.to_string(),
+                    })
+                }
+                Some(b)
+                    if matches!(
+                        b.kind,
+                        super::BindingKind::Let | super::BindingKind::MoveParam
+                    ) =>
+                {
+                    Some(crate::diagnostic::IterableMethodHelp::Let {
+                        name: name.to_string(),
+                    })
+                }
+                _ => None,
+            },
+            ast::ExprKind::Field { .. }
+            | ast::ExprKind::Index { .. }
+            | ast::ExprKind::SelfValue => None,
+            _ => Some(crate::diagnostic::IterableMethodHelp::Temporary),
+        };
+        self.error(DiagnosticKind::MoveOnlyNeedsCopy {
+            ty: self.type_name(ty),
+            at,
+            reason: crate::diagnostic::MoveOnlyReason::IterableMethod { help },
+        })
+    }
+
     /// The method named by `site` of `receiver`, whose checked value is `value`, in the call that
     /// starts at `span`. The type's own method wins; else the method of the one conformance block
     /// that has one, or the one that the call's context picks (`pick_conforming`). `Err` with
@@ -707,10 +751,11 @@ impl Checker<'_> {
     pub(super) fn find_method(
         &mut self,
         value: &Checked,
-        receiver_span: Span,
+        receiver_expr: &ast::Expr,
         site: Site<'_>,
         (span, nullary): (Span, bool),
     ) -> Result<Found, (Reported, Option<Symbol>)> {
+        let receiver_span = receiver_expr.span;
         let ty = known_type(value).map_err(|reported| (reported, None))?;
         let name = site.name;
         let mut masked = None;
@@ -733,7 +778,41 @@ impl Checker<'_> {
                 // fallbacks.
                 if masked.is_none() && self.failed_block.is_none() {
                     match self.lookup_interface_extension(ty, name.name) {
-                        super::extend::ExtensionLookup::None => {}
+                        super::extend::ExtensionLookup::None => {
+                            if !ty.holds_infer()
+                                && self.is_move_only(ty)
+                                && self.is_iterator(self.lang.iterator)
+                                && self.conforms(ty, self.lang.iterator, TypeArgs::NONE)
+                                && self.is_prelude_iterable_method(name.name)
+                            {
+                                return Err((
+                                    self.reject_move_only_iterator_method(ty, receiver_expr, span),
+                                    None,
+                                ));
+                            }
+                            if self.is_numeric_iterable_method(name.name)
+                                && self.is_iterable(self.lang.iterable)
+                                && self.conforms(ty, self.lang.iterable, TypeArgs::NONE)
+                            {
+                                let item_assoc = Type::intern(TypeKind::Assoc(
+                                    ty,
+                                    self.lang.iterable,
+                                    TypeArgs::NONE,
+                                    0,
+                                ));
+                                let item_ty = self.normalize_iter_assoc(item_assoc);
+                                let d = DiagnosticKind::SumNeedsNumbers {
+                                    method: name.name.to_string(),
+                                    ty: self.type_name(item_ty),
+                                    targets: Vec::new(),
+                                    at: name.span,
+                                    function: false,
+                                    numeric_elements: true,
+                                }
+                                .into();
+                                return Err((self.report_lookup_failure(d, name), None));
+                            }
+                        }
                         super::extend::ExtensionLookup::One(hit) => {
                             if let Some(reported) = self.reject_move_only_extend(ty, span) {
                                 return Err((reported, None));
@@ -1126,6 +1205,9 @@ impl Checker<'_> {
             .filter(|&&(h, _, at)| Some(h) == holder && self.covers(at, ty).is_some())
             .map(|&(_, name, _)| name.as_str())
             .collect();
+        if let TypeKind::Array(elem) = ty.kind() {
+            names.extend(self.prelude_iterable_names_for_array(elem));
+        }
         // Two blocks may give the same name.
         names.sort_unstable();
         names.dedup();

@@ -1327,10 +1327,43 @@ struct Walk {
     function_names: Vec<String>,
     /// How many of the typed tree's functions are the source's: the prelude's follow them.
     user_funcs: usize,
+    /// Raw `prelude method <owner>.<method>` key for prelude hidden `$` struct methods.
+    raw_prelude_keys: Vec<Option<String>>,
     /// Prelude functions whose body contains `ExprKind::TypeName`.
     type_name_funcs: FxHashSet<usize>,
     struct_names: Vec<String>,
     enum_names: Vec<String>,
+}
+
+/// Returns the `prelude method <owner>.<method>` key for prelude `Iterable` and hidden `$`
+/// iterator methods whose `Function::name` drops type bindings or uses `<iterator of ...>`.
+fn raw_prelude_key(program: &tir::Program, f: &tir::Function) -> Option<String> {
+    if !f.prelude {
+        return None;
+    }
+    if f.name == "Iterable.sum" {
+        return Some(format!("prelude method Iterable<Item = {}>.sum", f.ret));
+    }
+    if f.name == "Iterable.filter_some" {
+        return Some("prelude method Iterable<Item = T?>.filter_some".to_string());
+    }
+    let TypeKind::Struct(id, _) = f.owner?.kind() else {
+        return None;
+    };
+    let name = program.structs[id.0].name.as_str();
+    if !name.starts_with('$') {
+        return None;
+    }
+    let method = f.method.as_deref()?;
+    let params = &f.type_params[..f.owner_params];
+    if params.is_empty() {
+        Some(format!("prelude method {name}.{method}"))
+    } else {
+        Some(format!(
+            "prelude method {name}<{}>.{method}",
+            params.join(", ")
+        ))
+    }
 }
 
 /// Whether the first parameter of `f` is a bare type parameter with a bound, and a later one names
@@ -3490,6 +3523,10 @@ impl Walk {
             .collect()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "indexes program metadata, conformances, and prelude keys before walking TIR"
+    )]
     fn tir(&mut self, program: &tir::Program) {
         self.result = program.enums.iter().position(|e| e.name == "Result");
         self.field_types(program);
@@ -3517,6 +3554,11 @@ impl Walk {
         }
         self.interface_names = program.interfaces.iter().map(|i| i.name.clone()).collect();
         self.function_names = program.functions.iter().map(|f| f.name.clone()).collect();
+        self.raw_prelude_keys = program
+            .functions
+            .iter()
+            .map(|f| raw_prelude_key(program, f))
+            .collect();
         self.struct_names = program.structs.iter().map(|s| s.name.clone()).collect();
         self.enum_names = program.enums.iter().map(|e| e.name.clone()).collect();
         // A method of an `extend` block over a generic type is named for the type it extends,
@@ -4271,12 +4313,9 @@ impl Walk {
                 // method.
                 if func.0 >= self.user_funcs {
                     let raw = self.function_names[func.0].as_str();
-                    // Hidden `$ArrayIter<T>` formats as `<iterator of T>` in function names.
-                    let key = if let Some(method) = raw.strip_prefix("<iterator of T>.") {
-                        format!("prelude method $ArrayIter<T>.{method}")
-                    } else {
-                        format!("prelude method {raw}")
-                    };
+                    let key = self.raw_prelude_keys[func.0]
+                        .clone()
+                        .unwrap_or_else(|| format!("prelude method {raw}"));
                     let is_array_iter = raw == "[T].iter";
                     let has_type_name = self.type_name_funcs.contains(&func.0);
                     self.mark(&key);
@@ -11061,8 +11100,6 @@ fn pure_prelude_names_should_derive_only_non_panicking_prelude_methods() {
         "u64.min",
         "u64.max",
         "u64.clamp",
-        "[f32].sum",
-        "[f64].sum",
     ]
     .into_iter()
     .map(String::from)
@@ -11082,6 +11119,7 @@ extend [f32] {
     fn bad_chain(self, xs: [i64]) -> i64 { self.ints(xs).sum() }
 }
 extend Iterable { fn zero(self) -> i64 { 0 } }
+extend Iterable { fn drain(self) -> i64 { 0 } }
 extend Iterable<Item = f64> { fn sum(self) -> f64 { let mut t = 0.0; for x in self { t += x }; t } }
 ";
     // WHEN pure_prelude_names inspects the synthetic AST
@@ -11095,6 +11133,7 @@ extend Iterable<Item = f64> { fn sum(self) -> f64 { let mut t = 0.0; for x in se
         "[f32].bad2",
         "[f32].bad_chain",
         "Iterable.zero",
+        "Iterable.drain",
         "Iterable<Item = f64>.sum",
     ] {
         assert!(!got.contains(excluded), "unexpected {excluded} in {got:?}");
