@@ -67,6 +67,7 @@ pub(crate) fn swap_with(
     }
     let mut finder = Finder {
         source: program,
+        newlines: program.match_indices('\n').map(|(i, _)| i).collect(),
         generics: FxHashMap::default(),
         untyped_lets: FxHashMap::default(),
         untyped_nones: FxHashSet::default(),
@@ -413,6 +414,8 @@ struct LoopInfo {
 /// Finds the pairs of one program in a single bottom-up pass.
 struct Finder<'a> {
     source: &'a str,
+    /// Sorted byte offsets of `\n` in the program for O(log n) multiline span checks.
+    newlines: Vec<usize>,
     /// The generic functions that the program declares, by name.
     generics: FxHashMap<Symbol, &'a Function>,
     /// Visible untyped `let` locals in enclosing scopes, mapped to unique binding IDs.
@@ -1001,7 +1004,10 @@ impl<'a> Finder<'a> {
             .pop()
             .flatten()
             .expect("pushed loop frame should stay on `loop_stack`");
-        let breaks_line = |b: &BreakInfo| self.source[b.span.start()..b.span.end()].contains('\n');
+        let breaks_line = |b: &BreakInfo| {
+            let i = self.newlines.partition_point(|&pos| pos < b.span.start());
+            self.newlines.get(i).is_some_and(|&pos| pos < b.span.end())
+        };
         if !info.has_bare_break
             && let (Some(first), Some(last)) = (&info.first, &info.last)
             && !(first.in_interpolate && breaks_line(last))
@@ -1340,10 +1346,12 @@ mod tests {
     #[test]
     fn swap_joins_should_not_move_a_multiline_break_into_an_interpolation() {
         // GIVEN a loop with a multiline break and a break inside a string interpolation
-        let program = "let x = loop {\n    if c { break ({\n        let y = 1\n        y\n    }) }\n    print(\"{break 1}\")\n}\n";
+        let last_in_interp = "let x = loop {\n    if c { break ({\n        let y = 1\n        y\n    }) }\n    print(\"{break 1}\")\n}\n";
+        let first_in_interp = "let x = loop {\n    if c { print(\"{break 1}\") }\n    break ({\n        let y = 1\n        y\n    })\n}\n";
         // WHEN swap_joins runs
-        // THEN it leaves the pair unswapped so the interpolation stays single-line
-        assert_eq!(swap(program), None);
+        // THEN neither direction moves a multiline break into the interpolation
+        assert_eq!(swap(last_in_interp), None);
+        assert_eq!(swap(first_in_interp), None);
     }
 
     #[test]

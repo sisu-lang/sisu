@@ -10325,11 +10325,21 @@ fn checked_div_with_constant_divisor_should_fold_inline_at_o2() {
     let src = "@noinline\nfn d(x: i64) -> i64? { x.checked_div(10) }\n\
 fn main() { print(d((read_line() ?? \"\").len() - 50).to_string()) }\n";
     let context = Context::create();
-    // WHEN compiled at `-O2`
+    // WHEN compiled unoptimized and at `-O2`
+    let unopt_ir = compiled(&context, src).print_to_string().to_string();
+    let unopt_body = function_body(&unopt_ir, "@sisu.d(");
+    assert!(
+        unopt_body.contains("select "),
+        "expected unoptimized `select` guard before -O2:\n{unopt_body}"
+    );
     let module = optimized_at(&context, src, OptLevel::O2);
     let ir = module.print_to_string().to_string();
     let body = function_body(&ir, "@sisu.d(");
-    // THEN the division lowers inline with `sdiv` and zero helper calls
+    // THEN `-O2` folds away the `select` guard and keeps inline `sdiv` with zero helper calls
+    assert!(
+        !body.contains("select "),
+        "expected -O2 to fold away `select`:\n{body}"
+    );
     assert!(
         body.contains("sdiv "),
         "expected inline `sdiv` at -O2:\n{body}"

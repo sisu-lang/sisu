@@ -26,26 +26,14 @@ impl<'ctx> Codegen<'ctx, '_> {
         result_ty: Type,
         operands: &[BasicValueEnum<'ctx>],
     ) -> BasicValueEnum<'ctx> {
-        match op {
-            MathOp::FromBits => {
-                let float_ty = self
-                    .llvm_type(result_ty)
-                    .expect("from_bits should return a float type");
-                return self
-                    .builder
-                    .build_bit_cast(operands[0], float_ty, "from_bits")
-                    .expect(POSITIONED);
-            }
-            MathOp::ToBits => {
-                let int_ty = self
-                    .llvm_type(result_ty)
-                    .expect("to_bits should return an integer type");
-                return self
-                    .builder
-                    .build_bit_cast(operands[0], int_ty, "to_bits")
-                    .expect(POSITIONED);
-            }
-            _ => {}
+        if op == MathOp::FromBits {
+            let float_ty = self
+                .llvm_type(result_ty)
+                .expect("from_bits should return a float type");
+            return self
+                .builder
+                .build_bit_cast(operands[0], float_ty, "from_bits")
+                .expect(POSITIONED);
         }
         if let Some(int) = operand_ty.int_type() {
             return self.int_math(op, int, result_ty, operands);
@@ -54,6 +42,14 @@ impl<'ctx> Codegen<'ctx, '_> {
         let float_type = x.get_type();
         let infinity = float_type.const_float(f64::INFINITY);
         match op {
+            MathOp::ToBits => {
+                let int_ty = self
+                    .llvm_type(result_ty)
+                    .expect("to_bits should return an integer type");
+                self.builder
+                    .build_bit_cast(operands[0], int_ty, "to_bits")
+                    .expect(POSITIONED)
+            }
             MathOp::Hypot => {
                 let func = if float_type == self.context.f32_type() {
                     self.hypotf()
@@ -129,7 +125,6 @@ impl<'ctx> Codegen<'ctx, '_> {
             | MathOp::TrailingOnes
             | MathOp::SwapBytes
             | MathOp::ReverseBits
-            | MathOp::ToBits
             | MathOp::FromBits => {
                 unreachable!("non-float math ops should be handled above")
             }
@@ -387,20 +382,11 @@ impl<'ctx> Codegen<'ctx, '_> {
                     .build_select(bad, one, rhs, "saferhs")
                     .expect(POSITIONED)
                     .into_int_value();
-                let res = match (op, signed) {
-                    (MathOp::CheckedDiv, true) => {
-                        self.builder.build_int_signed_div(x, safe_rhs, "cdiv")
-                    }
-                    (MathOp::CheckedDiv, false) => {
-                        self.builder.build_int_unsigned_div(x, safe_rhs, "cdiv")
-                    }
-                    (MathOp::CheckedRem, true) => {
-                        self.builder.build_int_signed_rem(x, safe_rhs, "crem")
-                    }
-                    (MathOp::CheckedRem, false) => {
-                        self.builder.build_int_unsigned_rem(x, safe_rhs, "crem")
-                    }
-                    _ => unreachable!("outer arm matches CheckedDiv | CheckedRem"),
+                let res = match (op == MathOp::CheckedDiv, signed) {
+                    (true, true) => self.builder.build_int_signed_div(x, safe_rhs, "cdiv"),
+                    (true, false) => self.builder.build_int_unsigned_div(x, safe_rhs, "cdiv"),
+                    (false, true) => self.builder.build_int_signed_rem(x, safe_rhs, "crem"),
+                    (false, false) => self.builder.build_int_unsigned_rem(x, safe_rhs, "crem"),
                 }
                 .expect(POSITIONED);
                 let ok = self.builder.build_not(bad, "ok").expect(POSITIONED);

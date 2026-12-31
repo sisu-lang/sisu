@@ -1278,6 +1278,33 @@ fn stray_mut_before_a_line_break_should_be_removed_alone() {
     );
 }
 
+/// GIVEN a static numeric method called with a `mut` argument
+/// WHEN it is checked
+/// THEN it reports E0167 with a safe fix that removes `mut `
+#[test]
+fn static_numeric_method_should_refuse_mut_argument() {
+    let cases = [
+        (
+            "variable",
+            "fn main() {\n    let mut x: u32 = 0\n    let _ = f32.from_bits(mut x)\n    x = 1\n}",
+            (3, 27),
+        ),
+        (
+            "literal",
+            "fn main() {\n    let _ = f32.from_bits(mut 0)\n}",
+            (2, 27),
+        ),
+    ];
+    for (name, src, (line, col)) in cases {
+        let d = only(src, Code::MutMarkerNotMut);
+        assert_eq!(
+            fixes(src, &d),
+            [(true, vec![(line, col, "mut ", String::new())])],
+            "case `{name}`: {src}"
+        );
+    }
+}
+
 /// GIVEN a generic `clear<T>(mut n: T?, d: T) -> T` and a call with an `i64` place
 /// WHEN the call is checked and its result is used as a `string`
 /// THEN it is E0170 only: the failed `mut` argument fails the call, so the result raises no more

@@ -77,7 +77,7 @@ fn float_bits_type(ty: Type) -> Type {
     match ty.float_type() {
         Some(FloatType::F32) => Type::U32,
         Some(FloatType::F64) => Type::U64,
-        None => unreachable!("float bit conversions only apply to float types"),
+        None => unreachable!("float bit conversions should only apply to float types"),
     }
 }
 
@@ -721,6 +721,8 @@ impl Checker<'_> {
                     return Some(self.rejected(d.into(), args, Some(result)));
                 }
                 let labeled = self.labels(args);
+                let callee = self.method_name(ty, member.name.as_str());
+                self.refuse_mut(args, super::mut_args::Callee::Unnamed(&callee));
                 let want = param_ty.resolve(ty);
                 let checked: Vec<_> = args
                     .iter()
