@@ -145,7 +145,13 @@ before milestone 9.
   conform in an `extend` block, one interface for each block
   (`extend Celsius: Convert<Fahrenheit> { ... }`); `extend<T> Stack<T>` and `extend Stack<i64>` add methods to some
   instantiations, and a plain `extend T { ... }` adds methods that follow no
-  interface. Generic code calls the methods of its bounds, and `S.Item` names
+  interface. `extend I { ... }` adds static methods to every type that conforms
+  to a user-defined interface `I` (including `any I`). Bounds and `extend`
+  targets accept associated type bindings such as `I: Iterator<Item = i64>`.
+  `E0197` rejects disallowed projections. Extensions of one interface may share
+  a method name when they bind the same associated type to different outer type
+  constructors
+  ([ADR 0065](adr/0065-interface-extensions-and-iterators.md)). Generic code calls the methods of its bounds, and `S.Item` names
   an associated type through a bound. A call through a bound is static: `mono`
   replaces it with a call of the conformance's method. A type that does not
   meet its conformance, a conformance twice, an interface used as a type and a
@@ -229,6 +235,14 @@ before milestone 9.
   Number types have direct conversions, wrapping conversions (`T(wrapping: x)`),
   and typed literal arguments (`u32(5)`, `f32(0.1)`)
   ([ADR 0056](adr/0056-number-types-convert-only-when-written.md))
+- `Iterator`, `Iterable`, `Range<T>` values and `for` over iterators: `a..b`
+  and `a..=b` build a `Range<i64>` struct value that conforms to
+  `Iterator<Item = i64>`. Every copyable `Iterator` conforms to `Iterable`, and
+  arrays of copyable elements conform to `Iterable`. `for` walks any
+  `Iterable` or `Iterator` (with explicit `move` for move-only iterators, and
+  `E0035` for non-iterables); `string` and `[File]` are not iterable. Lazy and
+  eager iterator methods (`map`, `filter`, `count`, and the rest) are not built
+  yet ([ADR 0065](adr/0065-interface-extensions-and-iterators.md))
 - arrays such as `[i64]` and `[[bool]]`, built with `[1, 2, 3]` or `[0; n]`,
   read and written by index, compared with `==`, and walked with `for x in xs`
   or `for i in 0..n` (`..=` includes the end); `len`, `sum`, `contains`, `push`,
@@ -680,14 +694,16 @@ so it does not wait for later horizons:
     version.
 
   A build directory and `sisu clean` wait for separate compilation (see
-  "Modules"), when per-file objects are worth keeping. Before that,
-  `sisu run` caches its built executable as a standalone early-tooling task.
-  An unchanged script starts without a rebuild. The cache lives under the XDG
-  cache directory (or `~/Library/Caches/sisu/run` on macOS), with
-  `SISU_CACHE_DIR` and `--no-cache`. Its key hashes the source bytes, source
-  path (panics print it), build flags, compiler commit, and runtime archive.
-  Writes use atomic temp-file renames with a size cap. Builds with warnings
-  skip the cache so warnings never disappear silently.
+  "Modules"), when per-file objects are worth keeping. `sisu run` caches its
+  built executable, done as a standalone early-tooling task. An unchanged file
+  or inline program starts without a rebuild. The cache lives under
+  `$XDG_CACHE_HOME/sisu/run` when `XDG_CACHE_HOME` is absolute, else
+  `~/.cache/sisu/run` on Linux or `~/Library/Caches/sisu/run` on macOS. `SISU_CACHE_DIR` overrides the location,
+  and `SISU_CACHE_MAX_SIZE` sets the size cap (default 1 GiB). Its key hashes
+  source kind, path and bytes, build flags, compiler identity, and runtime
+  archive identity. Writes use atomic renames and LRU eviction. Builds with
+  warnings skip the cache. `--no-cache` bypasses the cache once, and `-v` or
+  `--verbose` logs cache decisions to stderr.
   No manifest at first: a single file, or a directory whose entry point is
   `main.sisu`, builds without one. A `sisu.toml` arrives when a project needs
   dependencies.
@@ -766,7 +782,7 @@ static reflection, and self-hosting all land before any stability freeze.
 
 | Horizon | Focus | Key deliverables |
 | --- | --- | --- |
-| Immediate standalone | Fast script iteration | `sisu run` build caching (`XDG` cache, atomic writes, size cap, skip on warnings, `--no-cache`) |
+| Immediate standalone | Fast script iteration | Done: `sisu run` build caching (`SISU_CACHE_DIR`, `SISU_CACHE_MAX_SIZE` default 1 GiB, atomic writes, LRU eviction, skip on warnings, `--no-cache`, `-v`/`--verbose`) |
 | Horizon 1 | Core language and correctness | `M9` -> `M12` -> `NoCopy` implicit `drop` -> `M10` -> core language completeness -> `M11` incremental-ready modules and core primitives (`string` methods, `Map`, `Set`, `Deque`, `Heap`, `Bytes`) |
 | Horizon 2 | Systems and application bring-up | `is` patterns, `let`-chains, array patterns, `FixedArray<T, N>`, `Simd<T, N>`, full `std` (`io`, `fs`/`path`, `process`, `env`, `signal`, injectable `time` and `rand`, `net`, `json`), colorless high-scale I/O (reactor -> M:N + `Shared<T>`), C FFI ([ADR 0060](adr/0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md)), `sisu.toml` packages with capability guards, `sisu fmt`/`fix`/`lsp`/`bench`, DWARF/stack traces, Tree-sitter, musl/`--target`, `selfhost/parser.sisu` |
 | Horizon 3 | Verification, metaprogramming, and self-hosting | Advanced `sisu verify` (determinism, `@property`, `@fuzz`, `--mutate`, struct `where` invariants, offline Z3 verifier, `--report-*`, `--emit api`), `const fn` on MIR interpreter + static reflection, `--lib` exports, `wasm32-wasip1` (+ browser playground), Windows, full self-hosted `sisuc` via LLVM C FFI |
@@ -988,7 +1004,7 @@ settle before work starts.
 | Slices: range indexes, `first`, `last`, `get` | 8 | `mut` parameters (step 1), milestone 9 |
 | Milestone 12: `Result` and `?` | 7, 8 | File I/O, the standard library (11), concurrency |
 | Milestone 9: closures and function types | Slices, structs and `NoCopy` ([ADR 0046](adr/0046-structs-replace-classes.md), [ADR 0057](adr/0057-move-only-structs.md)). Decided in [ADR 0061](adr/0061-closures-capture-by-copy.md) | Iterator methods (9), concurrency |
-| Milestone 9: lazy iterator methods | 8, slices, closures, speed gate | The standard library (11) |
+| Milestone 9: lazy iterator methods | 8, slices, closures, speed gate. Decided in [ADR 0065](adr/0065-interface-extensions-and-iterators.md) | The standard library (11) |
 | Milestone 10: named arguments, default parameters | Decision: argument labels | Tuple/newtype work |
 | Milestone 10: tuples, newtypes | 4 for `print`. Decisions: argument labels (structs landed in ADR 0046) | Generated conformances on request, tuple patterns in closure parameters (9) |
 | Milestone 10: generated conformances on request | 7, 8, structs. Decision: equality and hashing | `Map` keys of user types (11) |
@@ -1083,13 +1099,13 @@ Each is small once its milestone's main feature exists:
   designed on it once.
 - Milestone 9: `for` over any iterator. Milestone 3's `for` lowers to a loop
   over an array or a range. An iterator `for` lowers to a loop that calls
-  `next()` until it returns `None`, before `mir` is built, so a
-  `break` or `return` inside it still releases what the loop holds. A range
-  then becomes a value that can be passed and stored, so the glossary's
-  "range" entry changes with it.
-- Milestone 9: iterator `sum` over `i64` items needs a
-  `where Item == i64`-style constraint or a per-type built-in, since
-  milestone 8 has no `where` clauses.
+  `next()` until it returns `None`. That lowering runs before `mir`, so a
+  `break` or `return` inside the loop still releases what the loop holds.
+  `Range<T>` is a struct value that can be passed and stored
+  ([ADR 0065](adr/0065-interface-extensions-and-iterators.md)).
+- Milestone 9: iterator `sum` uses one `extend Iterable<Item = N>` block per
+  active number type. This needs no `where` clause
+  ([ADR 0065](adr/0065-interface-extensions-and-iterators.md)).
 - Milestone 9: function types, written `(i64, i64) -> i64` as in Swift and
   Kotlin. A named function and a closure have the same type, so a function
   can take, return and store either. A closure that captures nothing is a
@@ -1371,7 +1387,7 @@ concurrent TCP service with graceful shutdown and task-isolated panic recovery.
 ### Language additions
 
 - **Pattern expressions (`is`), `let`-chains, and array patterns.** Proposed in
-  [ADR 0066](adr/0066-pattern-expressions-let-chains-and-array-patterns.md)
+  [ADR 0067](adr/0067-pattern-expressions-let-chains-and-array-patterns.md)
   (2026-12-30). `expr is pattern` tests any pattern as a `bool` with no
   bindings (`ch is 'a'..='z' | 'A'..='Z'`). `if` and `while` headers chain
   boolean expressions and `let pattern = expr` clauses with `&&` and lower into
@@ -1381,13 +1397,13 @@ concurrent TCP service with graceful shutdown and task-isolated panic recovery.
   binds inline `..rest`.
 - **Conditional compilation (`@cfg`, superseded).** Replaced by top-level and
   body `const if` over `std.target.*` in
-  [ADR 0067](adr/0067-compile-time-evaluation-uses-const-and-mir.md), keeping
+  [ADR 0068](adr/0068-compile-time-evaluation-uses-const-and-mir.md), keeping
   [ADR 0055](adr/0055-attributes.md) attributes purely declarative.
 
 ### Systems data and performance
 
 - **`FixedArray<T, N>` and portable `Simd<T, N>`.** Proposed in
-  [ADR 0065](adr/0065-fixed-arrays-and-portable-simd-are-inline-value-types.md)
+  [ADR 0066](adr/0066-fixed-arrays-and-portable-simd-are-inline-value-types.md)
   (2026-12-30). `FixedArray<T, N>` stores inline fixed-size arrays with no
   header, count, or heap allocation. It supports `NoCopy` elements, C
   `extern struct` fields, and expected-type `[...]` and `[v; N]` literals.
@@ -1499,24 +1515,24 @@ stability freeze.
 
 Building on [ADR 0058](adr/0058-tests-run-in-isolated-processes-with-compiler-coverage.md),
 verification gates and compiler introspection are proposed in
-[ADR 0068](adr/0068-advanced-verify-gates-and-compiler-introspection.md)
+[ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)
 (2026-12-31).
 Struct `where` invariants and offline Z3 contract syntax stay in separate
 Horizon 3 ADRs:
 
-- **Determinism gate ([ADR 0068](adr/0068-advanced-verify-gates-and-compiler-introspection.md)):**
+- **Determinism gate ([ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)):**
   default `--repeat 2` and `--seed` using Horizon 2's injectable `time` and
   `rand` providers (`--sisu-seed`), checking identical status, panic text,
   assertions, `@__sisu_cov`, and output.
-- **Property testing and fuzzing ([ADR 0068](adr/0068-advanced-verify-gates-and-compiler-introspection.md)):**
+- **Property testing and fuzzing ([ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)):**
   `@property` using a shrinkable `std.testing.Gen` choice stream with
   parent-driven shrinking, and `@fuzz` targets replaying
   `testdata/fuzz/<target>/` by default and fuzzing via `@__sisu_cov` under
   `--fuzz`.
-- **User-code mutation testing ([ADR 0068](adr/0068-advanced-verify-gates-and-compiler-introspection.md)):**
+- **User-code mutation testing ([ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)):**
   opt-in `sisu verify --mutate` compiles diff-scoped mutant switches into one
   binary (`@__sisu_mutant_id`) and filters tests by baseline `@__sisu_cov`.
-- **Machine and performance introspection ([ADR 0068](adr/0068-advanced-verify-gates-and-compiler-introspection.md)):**
+- **Machine and performance introspection ([ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)):**
   `--report-checks`, `--report-copies`, and `--report-allocs` report surviving
   MIR checks, copies, and allocations. `--emit api` outputs a compact,
   always-accurate typed public API summary (replacing prose doc generation),
@@ -1524,7 +1540,7 @@ Horizon 3 ADRs:
 - **Struct `where` invariants (separate Horizon 3 ADR, decided 2026-12-28):**
   single-field newtypes and structs declare invariants such as
   `self.start <= self.end`. Constant arguments check at compile time via
-  [ADR 0067](adr/0067-compile-time-evaluation-uses-const-and-mir.md), dynamic
+  [ADR 0068](adr/0068-compile-time-evaluation-uses-const-and-mir.md), dynamic
   inputs return `T?` or `T | E`, and raw field writes are rejected.
 - **Optional offline formal verifier (separate Horizon 3 ADR):**
   `requires`/`ensures` contracts plus `@checkfree` and `@noalloc` proofs
@@ -1539,14 +1555,14 @@ and [ADR 0006](adr/0006-values-correctness-simplicity-readability-performance.md
 
 - **Compile-time evaluation (`const fn`, `const let`, `const if`, `const for`,
   and `const N: T`).** Proposed in
-  [ADR 0067](adr/0067-compile-time-evaluation-uses-const-and-mir.md)
+  [ADR 0068](adr/0068-compile-time-evaluation-uses-const-and-mir.md)
   (2026-12-31). One `const` modifier prefixes functions, unified top-level and
   local constants, target and compile-time branches (replacing `@cfg`), and
   homogeneous unrolled loops. Pure `const fn` runs in a deterministic,
   step-bounded `mir::eval` interpreter independent of host architecture,
   emitting frozen aggregates as read-only globals with `STATIC_COUNT`. Results
   feed lookup tables, generic `FixedArray<T, N>` and `Simd<T, N>` lengths
-  ([ADR 0065](adr/0065-fixed-arrays-and-portable-simd-are-inline-value-types.md)),
+  ([ADR 0066](adr/0066-fixed-arrays-and-portable-simd-are-inline-value-types.md)),
   and struct `where` invariants.
 - **Static compile-time reflection (separate Horizon 3 ADR).** Compiler-checked
   introspection over struct fields and enum variants (`fields_of<T>()`,
@@ -1656,7 +1672,7 @@ on real systems software and self-hosting:
 - **`Map` iteration order.** Open before milestone 11 part 2: decide whether
   `Map` keeps insertion order or leaves iteration order unspecified.
 - **`FixedArray<T, N>` literal syntax.** Proposed in
-  [ADR 0065](adr/0065-fixed-arrays-and-portable-simd-are-inline-value-types.md)
+  [ADR 0066](adr/0066-fixed-arrays-and-portable-simd-are-inline-value-types.md)
   (2026-12-30): expected-type `[...]` and `[v; N]` build `FixedArray<T, N>`
   inline, while untyped literals remain `[T]` and explicit `FixedArray(...)`
   infers `N`.
@@ -1908,7 +1924,7 @@ on real systems software and self-hosting:
   ([ADR 0044](adr/0044-let-else-and-jumps-are-expressions.md)).
 - **Compile-time evaluation and reflection.** Compile-time evaluation is
   proposed in
-  [ADR 0067](adr/0067-compile-time-evaluation-uses-const-and-mir.md)
+  [ADR 0068](adr/0068-compile-time-evaluation-uses-const-and-mir.md)
   (2026-12-31).
   One `const` modifier covers `const fn`, `const let`, `const if` (replacing
   `@cfg`), and homogeneous `const for` alongside `const N: T` generic

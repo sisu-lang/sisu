@@ -2,7 +2,7 @@ interface Shape {
     fn area(self) -> f64
 }
 
-extend Shape {
+extend Shape: Shape {
     fn twice(self) -> f64 {
         2.0
     }

@@ -30,7 +30,7 @@ use crate::conformance::RESOLVE_ALL_CALLS;
 use crate::diagnostic::Severity;
 use crate::front_end::{PRELUDE_SOURCE, front_end, prelude_program};
 use crate::lang::STRING_CHAIN_LINKS;
-use crate::mir::TAIL_ARGUMENTS;
+use crate::mir::{BORROW_ADAPTER_COPIES, TAIL_ARGUMENTS, VALUE_THUNK_COPIES};
 use crate::number::{FloatType, IntType, NumberType};
 use crate::symbol::Symbol;
 use crate::types::{Type, TypeKind};
@@ -647,6 +647,7 @@ const GAP_POINTS: &[&str] = &[
     "finish_deferred_formats",
     "finish_deferred_ops",
     "unify_unit_return",
+    "function_field",
 ];
 
 /// The joins that `Gen::gap_forms` writes in both orders of their members, each with how to find
@@ -1232,6 +1233,8 @@ struct Walk {
     function_names: Vec<String>,
     /// How many of the typed tree's functions are the source's: the prelude's follow them.
     user_funcs: usize,
+    /// Prelude functions whose body contains `ExprKind::TypeName`.
+    type_name_funcs: FxHashSet<usize>,
     struct_names: Vec<String>,
     enum_names: Vec<String>,
 }
@@ -1919,6 +1922,9 @@ impl Walk {
                     }
                     self.type_expr(arg);
                 }
+                for binding in &applied.bindings {
+                    self.type_expr(&binding.ty);
+                }
             }
             ast::TypeKind::Array(element) => {
                 self.mark("ast::TypeKind::Array");
@@ -2062,6 +2068,8 @@ impl Walk {
             if self.while_bound(before, cond, body) > 0 {
                 self.some_values.insert(value.span.start());
             }
+        } else if self.func == "it_total" {
+            // Fixed helper in `Gen::iterators_and_extensions` bounded by `ItCount`.
         } else {
             self.unbounded
                 .push(format!("a `while let` at byte {}", value.span.start()));
@@ -2371,12 +2379,21 @@ impl Walk {
                 self.mark("ast::ForSource::Array");
                 let len = name(array)
                     .map_or_else(|| array_len(array), |name| self.lens.get(name).copied());
+                let it_helper = match &array.kind {
+                    ast::ExprKind::Name(n) => matches!(n.as_str(), "it_c" | "it_r"),
+                    ast::ExprKind::Move { operand, .. } => name(operand) == Some("it_once"),
+                    ast::ExprKind::Call { callee, .. } => {
+                        matches!(callee.name.as_str(), "ItBag" | "ItOnce" | "ItWrap")
+                    }
+                    _ => false,
+                };
                 match len {
                     Some(runs) if runs <= i128::from(MAX_BOUND) => {
                         if runs > 0 {
                             self.mark("reach: a `for` over an array runs its body");
                         }
                     }
+                    _ if it_helper => {}
                     _ => self
                         .unbounded
                         .push(format!("a `for` at byte {}", array.span.start())),
@@ -3151,6 +3168,11 @@ impl Walk {
                             self.mark("reach: a guard keeps an index of a field in bounds");
                         }
                     }
+                    // Fixed stored-range helper indexes in `Gen::iterators_and_extensions`.
+                    _ if matches!(
+                        (name(base), name(index)),
+                        (Some("it_xs" | "it_s"), Some("it_r" | "it_one"))
+                    ) => {}
                     _ => self
                         .out_of_bounds
                         .push(format!("an index at byte {}", e.span.start())),
@@ -3350,6 +3372,23 @@ impl Walk {
         });
     }
 
+    /// Returns prelude function indices whose body contains `ExprKind::TypeName`.
+    fn prelude_type_name_funcs(program: &tir::Program, user_funcs: usize) -> FxHashSet<usize> {
+        (user_funcs..program.functions.len())
+            .filter(|&i| {
+                let mut found = false;
+                program.functions[i].body.visit_nodes(&mut |node| {
+                    if let tir::Node::Expr(expr) = node
+                        && matches!(expr.kind, tir::ExprKind::TypeName(_))
+                    {
+                        found = true;
+                    }
+                });
+                found
+            })
+            .collect()
+    }
+
     fn tir(&mut self, program: &tir::Program) {
         self.result = program.enums.iter().position(|e| e.name == "Result");
         self.field_types(program);
@@ -3436,6 +3475,7 @@ impl Walk {
             "the typed tree should hold every function the source writes"
         );
         self.user_funcs = program.prelude.funcs;
+        self.type_name_funcs = Self::prelude_type_name_funcs(program, self.user_funcs);
         self.bounds_of = vec![Vec::new(); program.functions.len()];
         for (at, (name, bounds)) in self.signatures.iter().enumerate() {
             let function = &program.functions[at];
@@ -4128,8 +4168,22 @@ impl Walk {
                 // An operator on a class or an enum with a written conformance is a call of its
                 // method.
                 if func.0 >= self.user_funcs {
-                    let key = format!("prelude method {}", self.function_names[func.0]);
+                    let raw = self.function_names[func.0].as_str();
+                    // Hidden `$ArrayIter<T>` formats as `<iterator of T>` in function names.
+                    let key = if let Some(method) = raw.strip_prefix("<iterator of T>.") {
+                        format!("prelude method $ArrayIter<T>.{method}")
+                    } else {
+                        format!("prelude method {raw}")
+                    };
+                    let is_array_iter = raw == "[T].iter";
+                    let has_type_name = self.type_name_funcs.contains(&func.0);
                     self.mark(&key);
+                    if is_array_iter {
+                        self.mark("types::Head::Array");
+                    }
+                    if has_type_name {
+                        self.mark("tir::ExprKind::TypeName");
+                    }
                 }
                 let name = &self.function_names[func.0];
                 let (operator, contains) = (
@@ -4326,6 +4380,7 @@ impl Walk {
                 self.tir_expr(message, Parent::Other);
             }
             tir::ExprKind::ReadLine => self.mark("tir::ExprKind::ReadLine"),
+            tir::ExprKind::TypeName(_) => self.mark("tir::ExprKind::TypeName"),
             tir::ExprKind::ArrayLit(elements) => {
                 self.mark("tir::ExprKind::ArrayLit");
                 self.tir_exprs(elements);
@@ -5798,8 +5853,10 @@ fn generated_interfaces_should_reach_their_maxima() {
             .iter()
             .filter_map(|item| match item {
                 ast::Item::Interface(interface)
-                    if !["Pinned", "Nest", "AnyStep", "Seen", "Heard", "MvSeen"]
-                        .contains(&interface.name.name.as_str()) =>
+                    if ![
+                        "Pinned", "Nest", "AnyStep", "Seen", "Heard", "MvSeen", "ItGreet", "ItBox",
+                    ]
+                    .contains(&interface.name.name.as_str()) =>
                 {
                     Some(interface)
                 }
@@ -8787,6 +8844,59 @@ fn main() {
             "fn f() {\n    return\n}\nfn main() {\n    f()\n}",
             &[],
         ),
+        (
+            "open generic struct calling a function field marks function_field",
+            r#"struct GapFnBox<T> {
+    xs: [T]
+    cb: (i64) -> i64
+}
+fn gap_fn_inc(x: i64) -> i64 { x + 1 }
+fn main() {
+    let mut b = GapFnBox(xs: [], cb: gap_fn_inc)
+    let out = b.cb(1)
+    b.xs.push("a")
+    print("{out} {b.xs.len()}")
+}"#,
+            &["function_field"],
+        ),
+        (
+            "closed non-generic struct calling a function field does not mark function_field",
+            "struct Box {\n    cb: (i64) -> i64\n}\nfn inc(x: i64) -> i64 { x + 1 }\nfn main() {\n    let b = Box(cb: inc)\n    print(b.cb(1))\n}",
+            &[],
+        ),
+        (
+            "open generic struct calling its own method does not mark function_field",
+            r#"struct Box<T> {
+    xs: [T]
+    fn cb(self, x: i64) -> i64 { x + 1 }
+}
+fn main() {
+    let mut b = Box(xs: [])
+    let out = b.cb(1)
+    b.xs.push("a")
+    print("{out} {b.xs.len()}")
+}"#,
+            &[],
+        ),
+        (
+            "open generic struct calling a conformance method does not mark function_field",
+            r#"interface I {
+    fn cb(self, x: i64) -> i64
+}
+struct Box<T> {
+    xs: [T]
+}
+extend<T> Box<T>: I {
+    fn cb(self, x: i64) -> i64 { x + 1 }
+}
+fn main() {
+    let mut b = Box(xs: [])
+    let out = b.cb(1)
+    b.xs.push("a")
+    print("{out} {b.xs.len()}")
+}"#,
+            &[],
+        ),
     ];
     for (row, source, want) in rows {
         let seen = marked(source);
@@ -8810,6 +8920,8 @@ const LOWERING_POINTS: &[&str] = &[
     "words count",
     "string chain",
     "tail argument",
+    "owned move-only value thunk",
+    "borrow adapter",
 ];
 
 /// The key that marks `point` of `LOWERING_POINTS`.
@@ -8825,6 +8937,8 @@ fn lowered(source: &str) -> FxHashSet<&'static str> {
     STRING_CHAIN_LINKS.set(0);
     TAIL_ARGUMENTS.set(0);
     LEN_WORDS.set(0);
+    VALUE_THUNK_COPIES.set(0);
+    BORROW_ADAPTER_COPIES.set(0);
     let (program, diagnostics) = crate::front_end::checked(source);
     let program = program.unwrap_or_else(|| panic!("{diagnostics:?}\n{source}"));
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
@@ -8861,6 +8975,8 @@ fn lowered(source: &str) -> FxHashSet<&'static str> {
         ("words count", LEN_WORDS.get() > 0),
         ("string chain", STRING_CHAIN_LINKS.get() > 0),
         ("tail argument", TAIL_ARGUMENTS.get() > 0),
+        ("owned move-only value thunk", VALUE_THUNK_COPIES.get() > 0),
+        ("borrow adapter", BORROW_ADAPTER_COPIES.get() > 0),
     ] {
         if hit {
             marked.insert(point);
@@ -9087,6 +9203,106 @@ fn main() { print(gap_tail("t", 2)) }"#
 }
 fn main() { print(c("t", 2)) }"#
                 .to_string(),
+            &[],
+        ),
+        (
+            "a function value wraps an owned plain move-only parameter",
+            r#"struct GapMoveFile: NoCopy {
+    name: string
+}
+enum GapMoveRes {
+    Good(f: GapMoveFile)
+    Bad(s: string)
+}
+fn gap_move_show(r: GapMoveRes) -> string {
+    match r {
+        GapMoveRes.Good(f) => f.name
+        GapMoveRes.Bad(s) => s
+    }
+}
+fn gap_move_show_alt(r: GapMoveRes) -> string {
+    match r {
+        GapMoveRes.Good(f) => f.name + "!"
+        GapMoveRes.Bad(s) => s + "!"
+    }
+}
+@noinline
+fn gap_call_move_show(cb: (GapMoveRes) -> string, r: GapMoveRes) -> string {
+    cb(r)
+}
+fn main() {
+    let on = [1].len() == 1
+    let cb: (GapMoveRes) -> string = if on { gap_move_show } else { gap_move_show_alt }
+    let good = GapMoveRes.Good(f: GapMoveFile(name: "a" + if on { "b" } else { "c" }))
+    let bad = GapMoveRes.Bad(s: "d" + if on { "e" } else { "f" })
+    print("{gap_call_move_show(cb, good)} {gap_call_move_show(cb, bad)}")
+}"#
+            .to_string(),
+            &["owned move-only value thunk"],
+        ),
+        (
+            "a function value wraps a borrowed plain move-only parameter",
+            r#"struct BorrowFile: NoCopy {
+    fd: i64
+    tag: string
+}
+fn read_file(f: BorrowFile) -> i64 { f.fd + f.tag.len() }
+fn read_file_alt(f: BorrowFile) -> i64 { f.fd + f.tag.len() + 1 }
+@noinline
+fn call_read(cb: (BorrowFile) -> i64, f: BorrowFile) -> i64 { cb(f) }
+fn main() {
+    let on = [1].len() == 1
+    let cb: (BorrowFile) -> i64 = if on { read_file } else { read_file_alt }
+    let f = BorrowFile(fd: 5, tag: "abc")
+    print(call_read(cb, f))
+}"#
+            .to_string(),
+            &[],
+        ),
+        (
+            "written Display and Eq methods own a counted parameter",
+            r#"struct GapOwnShow: Display, Eq {
+    name: string
+    fn to_string(self) -> string {
+        let mut xs: [GapOwnShow] = []
+        xs.push(self)
+        xs[0].name
+    }
+    fn eq(self, other: GapOwnShow) -> bool {
+        let mut xs: [GapOwnShow] = []
+        xs.push(other)
+        self.name == xs[0].name
+    }
+}
+struct GapOwnWrap {
+    b: GapOwnShow
+}
+fn main() {
+    let on = [1].len() == 1
+    let w1 = GapOwnWrap(b: GapOwnShow(name: "x" + if on { "y" } else { "z" }))
+    let w2 = GapOwnWrap(b: GapOwnShow(name: "x" + if on { "y" } else { "z" }))
+    print("{w1} {w1 == w2}")
+}"#
+            .to_string(),
+            &["borrow adapter"],
+        ),
+        (
+            "written Display and Eq methods borrow a counted parameter",
+            r#"struct GapBorrowShow: Display, Eq {
+    name: string
+    fn to_string(self) -> string { self.name }
+    fn eq(self, other: GapBorrowShow) -> bool { self.name == other.name }
+}
+struct GapBorrowWrap {
+    b: GapBorrowShow
+}
+fn main() {
+    let on = [1].len() == 1
+    let w1 = GapBorrowWrap(b: GapBorrowShow(name: "x" + if on { "y" } else { "z" }))
+    let w2 = GapBorrowWrap(b: GapBorrowShow(name: "x" + if on { "y" } else { "z" }))
+    print("{w1} {w1 == w2}")
+}"#
+            .to_string(),
             &[],
         ),
     ];
@@ -10572,7 +10788,15 @@ fn pure_prelude_names(items: &[ast::Item]) -> FxHashSet<String> {
         let ast::Item::Extend(extend) = item else {
             continue;
         };
-        if !extend.type_params.is_empty() {
+        let target_name = match &extend.target.kind {
+            ast::TypeKind::Name(name) => Some(name.as_str()),
+            ast::TypeKind::Applied(applied) => Some(applied.name.as_str()),
+            _ => None,
+        };
+        if !extend.type_params.is_empty()
+            || extend.interface.is_some()
+            || target_name == Some("Iterable")
+        {
             continue;
         }
         let target = extend.target.to_string();
@@ -10683,6 +10907,8 @@ extend [f32] {
     fn ints(self, xs: [i64]) -> [i64] { xs }
     fn bad_chain(self, xs: [i64]) -> i64 { self.ints(xs).sum() }
 }
+extend Iterable { fn zero(self) -> i64 { 0 } }
+extend Iterable<Item = f64> { fn sum(self) -> f64 { let mut t = 0.0; for x in self { t += x }; t } }
 ";
     // WHEN pure_prelude_names inspects the synthetic AST
     let got = pure_prelude_names(&prelude_program(synthetic).program.items);
@@ -10694,6 +10920,8 @@ extend [f32] {
         "[T].same",
         "[f32].bad2",
         "[f32].bad_chain",
+        "Iterable.zero",
+        "Iterable<Item = f64>.sum",
     ] {
         assert!(!got.contains(excluded), "unexpected {excluded} in {got:?}");
     }
@@ -10878,6 +11106,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::None
             | tir::ExprKind::Unit
             | tir::ExprKind::ReadLine
+            | tir::ExprKind::TypeName(_)
             | tir::ExprKind::Break { value: None, .. }
             | tir::ExprKind::Continue { .. }
             | tir::ExprKind::FuncRef { .. } => {}
@@ -11068,6 +11297,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Panic(_)
             | tir::ExprKind::Assert { .. }
             | tir::ExprKind::ReadLine
+            | tir::ExprKind::TypeName(_)
             | tir::ExprKind::Index { .. }
             | tir::ExprKind::Slice { .. }
             | tir::ExprKind::Loop { .. }

@@ -82,7 +82,7 @@ impl Checker<'_> {
                 }
             }
             ExprKind::Loop { body, crossed, .. } => {
-                crate::check::join::loop_break_values(body, *crossed, &mut |val| {
+                crate::check::parts::loop_break_values(body, *crossed, &mut |val| {
                     self.collect_nested_leaf_types(val, out, seen);
                 });
             }
@@ -157,6 +157,7 @@ impl Checker<'_> {
             | ExprKind::Print { .. }
             | ExprKind::Panic(_)
             | ExprKind::ReadLine
+            | ExprKind::TypeName(_)
             | ExprKind::Index { .. }
             | ExprKind::Slice { .. }
             | ExprKind::Len(_)
@@ -786,26 +787,24 @@ impl Checker<'_> {
         #[cfg(test)]
         crate::check::interface::BOUND_OBLIGATION_STEPS
             .set(crate::check::interface::BOUND_OBLIGATION_STEPS.get() + 1);
-        let (at, bound, on, need_method, implied) = (
+        let bound = obligation.bound.clone();
+        let (at, on, need_method, implied) = (
             obligation.at,
-            obligation.bound,
             obligation.on,
             obligation.need_method,
             obligation.implied,
         );
         if let Some((next_idx, open)) =
-            self.first_open_applied_arg(bound, obligation.arg_cursor.get())
+            self.first_open_applied_arg(&bound, obligation.arg_cursor.get())
         {
             obligation.arg_cursor.set(next_idx);
-            let snapshot = self.table.snapshot();
-            self.table.obligation(open, id);
-            self.keep_snapshot(snapshot);
+            self.watch_obligation(open, id);
             return;
         }
         let ty = self.resolved(on);
         let need = need_method.map(|method| self.block_need(method.as_str(), ty));
         // A bound that fails is reported here; the call keeps its type.
-        let _ = self.check_applied_bound(at, ty, bound, need, implied);
+        let _ = self.check_applied_bound(at, ty, &bound, need, implied);
     }
 
     /// Checks each obligation that still waits when the function ends, with each open `Int` as
@@ -868,7 +867,7 @@ impl Checker<'_> {
             };
             let (at, bound, need_method, implied) = (
                 obligation.at,
-                obligation.bound,
+                &obligation.bound,
                 obligation.need_method,
                 obligation.implied,
             );
@@ -882,7 +881,7 @@ impl Checker<'_> {
                 continue;
             };
             let need = need_method.map(|method| self.block_need(method.as_str(), ty));
-            let _ = self.check_applied_bound(at, ty, resolved_bound, need, implied);
+            let _ = self.check_applied_bound(at, ty, &resolved_bound, need, implied);
         }
     }
 
@@ -948,6 +947,8 @@ impl Checker<'_> {
             |ty, budget| {
                 crate::check::assoc::normalize_unify_budgeted(
                     &self.conformances,
+                    &self.interfaces,
+                    &self.body.types.bounds,
                     &self.loops,
                     ty,
                     budget,
@@ -972,7 +973,15 @@ impl Checker<'_> {
             a,
             b,
             at,
-            |ty| crate::check::assoc::normalize_unify_with(&self.conformances, &self.loops, ty),
+            |ty| {
+                crate::check::assoc::normalize_unify_with(
+                    &self.conformances,
+                    &self.interfaces,
+                    &self.body.types.bounds,
+                    &self.loops,
+                    ty,
+                )
+            },
             |base, iface, args| {
                 crate::check::assoc::assoc_may_normalize_open(&self.conformances, base, iface, args)
             },
@@ -992,7 +1001,15 @@ impl Checker<'_> {
                 a,
                 b,
                 at,
-                |ty| crate::check::assoc::normalize_unify_with(&self.conformances, &self.loops, ty),
+                |ty| {
+                    crate::check::assoc::normalize_unify_with(
+                        &self.conformances,
+                        &self.interfaces,
+                        &self.body.types.bounds,
+                        &self.loops,
+                        ty,
+                    )
+                },
                 |base, iface, args| {
                     crate::check::assoc::assoc_may_normalize_open(
                         &self.conformances,
@@ -1073,9 +1090,12 @@ impl Checker<'_> {
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
             return false;
         }
-        let (on, bound, arg_cursor) =
-            (obligation.on, obligation.bound, obligation.arg_cursor.get());
-        self.bound_breaks_applied(on, bound, arg_cursor)
+        let (on, bound, arg_cursor) = (
+            obligation.on,
+            obligation.bound.clone(),
+            obligation.arg_cursor.get(),
+        );
+        self.bound_breaks_applied(on, &bound, arg_cursor)
     }
 
     /// Ends the snapshot `to`, keeps what happened since, and reports each check that became ready

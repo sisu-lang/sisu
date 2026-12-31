@@ -10,12 +10,13 @@
 use super::{
     Checker, Conflict, ExprKind, FxHashMap, JoinForm, JoinMember, Joined, Leaf, Place, Reported,
     Site, Span, Symbol, Type, TypeArgs, TypeKind, ensure_stack, fill, member_type, nested_leaves,
-    part_at, target, tir, value_positions,
+    target, tir, value_positions,
 };
 use crate::check::any::{any_target, can_convert};
 use crate::check::beyond_one_layer;
 use crate::check::expectation::{Origin, own_name};
 use crate::check::expr::{callee, takes_unit};
+use crate::check::parts::part_at;
 use crate::diagnostic::{
     DiagnosticKind, Expected, JoinFix, JoinFormName, MismatchFix, NoValueCause,
 };
@@ -2014,7 +2015,7 @@ mod tests {
                 place,
                 value,
                 span: at(1),
-                cover: None,
+                cover: Vec::new(),
             };
             let block = tir::Block {
                 stmts: vec![stmt],

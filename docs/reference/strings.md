@@ -90,19 +90,25 @@ fn main() {
 sisu: panic at example.sisu:3:13: byte 2 is inside a character
 ```
 
-`s.get(r)` is the same substring as `s[r]`, written with a range in the call, and it gives a `string?`. It gives `None` where `s[r]` would stop the program. An empty range that is in bounds gives `Some("")`, not `None`.
+`s.get(r)` is the same substring as `s[r]`, and it gives a `string?`. It gives `None` where `s[r]` would stop the program, including an undrained reversed range such as `5..=2`. An empty range or a drained inclusive range that is in bounds gives `Some("")`, not `None`.
 
 ```sisu
 fn main() {
     let s = "häst"
-    print(s.get(1..3) ?? "none")             // ä
+    let r = 1..3
+    print(s[r])                              // ä
+    print(s.get(r) ?? "none")                // ä
     print(s.get(1..2) ?? "none")             // none
     print((s.get(3..3) ?? "none").len())     // 0
     print(s.get(0..9) ?? "none")             // none
+    print(s.get(5..=2) ?? "none")            // none
+    let mut drained = 3..=3
+    let _ = drained.next()
+    print((s.get(drained) ?? "none").len())  // 0
 }
 ```
 
-The argument of `get` is a range written in the call. Any other argument is an error ([E0032](../diagnostics/E0032.md)). `s.get(..)` is `Some(s)`, so it is an error ([E0023](../diagnostics/E0023.md)).
+The argument of `get` is a range written in the call or a `Range<i64>` value. Any other argument is an error ([E0032](../diagnostics/E0032.md)). `s.get(..)` is `Some(s)`, so it is an error ([E0023](../diagnostics/E0023.md)).
 
 ## Methods
 

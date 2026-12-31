@@ -1,0 +1,25 @@
+// GIVEN a generic `Iterator` initialized as open `None` and settled to hold `NoCopy` after `for`
+// WHEN `for` iterates over it without `move`
+// THEN it reports E0183 with `for` move/while-let help and no safe fix
+
+struct File: NoCopy {
+    fd: i64
+}
+
+struct GenIter<T: NoCopy>: Iterator {
+    type Item = i64
+    held: T?
+    done: bool
+
+    fn next(mut self) -> i64? {
+        None
+    }
+}
+
+fn main() {
+    let mut it = GenIter(held: None, done: false)
+    for n in it {
+        print(n)
+    }
+    it.held = Some(File(fd: 1))
+}

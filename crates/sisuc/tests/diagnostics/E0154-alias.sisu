@@ -3,12 +3,12 @@ struct Heap<T: Ord> {
 }
 
 interface Iter {
-    type Item
-    fn first(self) -> Item
+    type Part
+    fn first(self) -> Part
 }
 
 type H<T> = Heap<T>
-type X<T> = T.Item
+type X<T> = T.Part
 
 fn heap(h: H<bool>) {}
 

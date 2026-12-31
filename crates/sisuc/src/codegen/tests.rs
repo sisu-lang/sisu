@@ -2279,6 +2279,184 @@ fn rc_checks_should_guard_retain_release_drop_and_exit() {
     assert!(after_check.contains("ret i32 0"), "{main}");
 }
 
+/// Asserts that `body` checks the loaded box count `< 1` before `count == 1`, branching to
+/// `rc.fault*` (`sisu_rc_fault(1)`) or `rc.ok*` where `count == 1` lives. Returns the box pointer,
+/// the `slt`/`br`/`eq` line indices, and the `rc.ok*` block label.
+fn assert_box_count_checked<'a>(
+    label: &str,
+    body: &'a str,
+) -> (&'a str, usize, usize, usize, &'a str) {
+    let eq_step = |t: &str| t.starts_with("icmp eq i64 ") && t.ends_with(", 1");
+    assert_count_checked(body, 1, &eq_step);
+
+    let lines: Vec<&str> = body.lines().map(str::trim).collect();
+    let (eq_at, _, eq_text) = instruction(&lines, &eq_step)
+        .unwrap_or_else(|| panic!("{label}: no uniqueness check in\n{body}"));
+    let count_val = i64_operand(eq_text)
+        .unwrap_or_else(|| panic!("{label}: {eq_text:?} should use an i64 count in\n{body}"));
+    let box_ptr = count_owner(&lines, eq_text)
+        .unwrap_or_else(|| panic!("{label}: {eq_text:?} should use a loaded box count in\n{body}"));
+    let (slt_at, dead, _) = instruction(&lines, &|t| {
+        t.starts_with("icmp slt i64 ")
+            && t.ends_with(", 1")
+            && i64_operand(t) == Some(count_val)
+            && count_owner(&lines, t) == Some(box_ptr)
+    })
+    .unwrap_or_else(|| {
+        panic!("{label}: no `< 1` check reusing loaded count {count_val} of {box_ptr} in\n{body}")
+    });
+    let (branch_at, fault_lbl, ok_lbl) = cond_branch(&lines, dead)
+        .unwrap_or_else(|| panic!("{label}: no branch on {dead} in\n{body}"));
+    assert_eq!(
+        assert_faults_on(&lines, dead, 1, body),
+        branch_at,
+        "{label}: fault branch should match conditional branch in\n{body}"
+    );
+    assert!(
+        fault_lbl.starts_with("rc.fault") && ok_lbl.starts_with("rc.ok"),
+        "{label}: expected rc.fault/rc.ok targets, got {fault_lbl}/{ok_lbl} in\n{body}"
+    );
+    assert_eq!(
+        block_of(body, eq_at),
+        Some(ok_lbl),
+        "{label}: uniqueness check should live in {ok_lbl} in\n{body}"
+    );
+    (box_ptr, slt_at, branch_at, eq_at, ok_lbl)
+}
+
+/// GIVEN a program with a recursive enum that unboxes a boxed payload.
+/// WHEN codegen compiles it with `--rc-checks`.
+/// THEN `@sisu_rc.unbox.Expr` checks `count < 1` before loading payload or testing `count == 1`.
+#[test]
+fn rc_checks_should_guard_box_unbox_before_payload_load() {
+    let context = Context::create();
+    let src = "\
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+
+fn swap(e: Expr) -> Expr {
+    match e {
+        Add(l, r) => Expr.Add(r, l)
+        other => other
+    }
+}
+
+fn main() {
+    let c = swap(Expr.Add(Expr.Num(1), Expr.Num(2)))
+    print(c)
+}
+";
+    let ir = compiled_with(&context, src, true)
+        .print_to_string()
+        .to_string();
+    let body = function_body(&ir, "define internal ptr @sisu_rc.unbox.Expr(ptr");
+    let (box_ptr, slt_at, branch_at, eq_at, ok_lbl) =
+        assert_box_count_checked("unbox_checked", body);
+    let lines: Vec<&str> = body.lines().map(str::trim).collect();
+
+    let gep_suffix = format!("ptr {box_ptr}, i32 0, i32 1");
+    let (gep_at, payload_ptr, _) = instruction(&lines, &|t| {
+        t.starts_with("getelementptr ") && t.ends_with(gep_suffix.as_str())
+    })
+    .unwrap_or_else(|| panic!("no payload GEP from {box_ptr} in\n{body}"));
+    let load_prefix = format!("load %sisu.Expr, ptr {payload_ptr},");
+    let (load_at, _, _) = instruction(&lines, &|t| t.starts_with(load_prefix.as_str()))
+        .unwrap_or_else(|| panic!("no payload load from {payload_ptr} in\n{body}"));
+
+    assert!(
+        [slt_at, branch_at, eq_at, gep_at, load_at].is_sorted(),
+        "count check should precede payload load in\n{body}"
+    );
+    assert_eq!(
+        block_of(body, gep_at),
+        Some(ok_lbl),
+        "payload GEP should live in {ok_lbl} in\n{body}"
+    );
+    assert_eq!(
+        block_of(body, load_at),
+        Some(ok_lbl),
+        "payload load should live in {ok_lbl} in\n{body}"
+    );
+}
+
+/// GIVEN a program that generates `unbox`, `drop_box`, and `unique_box` helpers.
+/// WHEN codegen compiles it with and without `--rc-checks`.
+/// THEN checked `drop_box` and `unique_box` guard count, and plain builds omit `@sisu_rc_fault`.
+#[test]
+fn rc_checks_should_keep_box_drop_unique_and_plain_builds_unchanged() {
+    let context = Context::create();
+    let src = "\
+struct Node {
+    val: i64
+    next: Node?
+}
+
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+
+fn swap(e: Expr) -> Expr {
+    match e {
+        Add(l, r) => Expr.Add(r, l)
+        other => other
+    }
+}
+
+fn main() {
+    let mut n = Node(val: 1, next: Node(val: 2, next: None))
+    let m = n
+    n.next?.val = 3
+    n.next = None
+    let c = swap(Expr.Add(Expr.Num(1), Expr.Num(2)))
+    print(m.val)
+    print(c)
+}
+";
+    let checked = compiled_with(&context, src, true)
+        .print_to_string()
+        .to_string();
+    for (label, header) in [
+        (
+            "drop_box_checked, unchanged",
+            "define internal ptr @sisu_rc.drop_box.Node(ptr",
+        ),
+        (
+            "unique_box_checked, unchanged",
+            "define internal void @sisu_rc.unique_box.Node(ptr",
+        ),
+    ] {
+        let body = function_body(&checked, header);
+        assert_box_count_checked(label, body);
+    }
+
+    let plain = compiled_with(&context, src, false)
+        .print_to_string()
+        .to_string();
+    for (label, header) in [
+        (
+            "unbox_plain, unchanged",
+            "define internal ptr @sisu_rc.unbox.Expr(ptr",
+        ),
+        (
+            "drop_box_plain, unchanged",
+            "define internal ptr @sisu_rc.drop_box.Node(ptr",
+        ),
+        (
+            "unique_box_plain, unchanged",
+            "define internal void @sisu_rc.unique_box.Node(ptr",
+        ),
+    ] {
+        let body = function_body(&plain, header);
+        assert!(
+            !body.contains("@sisu_rc_fault"),
+            "{label}: plain build should emit no @sisu_rc_fault in\n{body}"
+        );
+    }
+}
+
 /// `fn main() { let s = "hi"; take(move s); print(s) }`: the mir of a read after a move, which
 /// the certifier would reject.
 fn print_after_move() -> mir::Function {
@@ -6495,6 +6673,216 @@ fn entry_glue_should_pass_the_out_pointer() {
             .any(|line| line.trim_start().starts_with(&format!("{slot} = alloca "))),
         "{slot} should be an `alloca` of `main`:\n{main}"
     );
+}
+
+/// Returns `(line_index, ptr_arg)` for each call to `helper` with one `ptr` argument in `body`.
+fn ptr_calls<'a>(body: &'a str, helper: &str) -> Vec<(usize, &'a str)> {
+    let prefix = format!("call void @{helper}(ptr ");
+    body.lines()
+        .enumerate()
+        .filter_map(|(idx, line)| {
+            let (_, rest) = line.split_once(&prefix)?;
+            let arg = rest.split_once(')')?.0;
+            Some((idx, arg))
+        })
+        .collect()
+}
+
+/// Checks that `body` stores `param` (`<ty> <ssa>`) into `slot` before line `retain_line`.
+fn assert_stored_before(body: &str, param: &str, slot: &str, retain_line: usize) {
+    let expected = format!("store {param}, ptr {slot}");
+    let stored = body
+        .lines()
+        .enumerate()
+        .take(retain_line)
+        .any(|(_, line)| line.contains(&expected));
+    assert!(
+        stored,
+        "expected `{expected}` before line {retain_line} in:\n{body}"
+    );
+}
+
+/// Extracts the trailing SSA name from an LLVM parameter declaration.
+fn param_ssa(param: &str) -> &str {
+    param.rsplit(' ').next().unwrap_or_default()
+}
+
+/// Checks entry glue for a single owned plain `Token: NoCopy` parameter.
+fn assert_plain_nocopy_entry_retain(context: &Context) {
+    let ir = compiled(
+        context,
+        "struct Token: NoCopy { name: string }\n\
+         fn sink(t: Token, n: i64) -> i64 { print(t.name); n }\n\
+         interface Worker { fn work(self, t: Token) -> i64 }\n\
+         struct W: Worker {\n\
+             fn work(self, t: Token) -> i64 { sink(t, if t.name.len() > 0 { 1 } else { 2 }) }\n\
+         }\n\
+         fn main() {\n\
+             let w: any Worker = W()\n\
+             let t = Token(name: \"a\")\n\
+             print(w.work(t))\n\
+         }",
+    )
+    .print_to_string()
+    .to_string();
+    let header = "define internal i64 @sisu_any.entry.W.work(";
+    let params = header_params(&ir, header);
+    assert_eq!(params.len(), 2, "{params:?}");
+    let glue = function_body(&ir, header);
+    let retains = ptr_calls(glue, "sisu_rc.retain.Token");
+    assert_eq!(retains.len(), 1, "expected one Token retain in:\n{glue}");
+    let (retain_line, slot) = retains[0];
+    let call_line = glue
+        .lines()
+        .position(|line| line.contains("call i64 @sisu.W.work("))
+        .unwrap_or_else(|| panic!("no call to @sisu.W.work in:\n{glue}"));
+    assert!(
+        retain_line < call_line,
+        "retain should precede call in:\n{glue}"
+    );
+    assert_stored_before(glue, &params[1], slot, retain_line);
+    assert!(
+        !glue.contains("@sisu_rc.release.Token"),
+        "entry glue should not release Token:\n{glue}"
+    );
+}
+
+/// Checks entry glue for mixed owned, borrowed, `mut`, and `move` parameters.
+fn assert_mixed_entry_retain(context: &Context) {
+    let ir = compiled(
+        context,
+        "struct Token: NoCopy { name: string }\n\
+         fn sink(t: Token, n: i64) -> i64 { print(t.name); n }\n\
+         fn sink_str(s: string, n: i64) -> i64 { print(s); n }\n\
+         interface Mixed { fn mix(self, a: Token, b: string, mut c: Token, move d: Token, e: Token, f: string) -> i64 }\n\
+         struct W: Mixed {\n\
+             fn mix(self, a: Token, b: string, mut c: Token, move d: Token, e: Token, f: string) -> i64 {\n\
+                 let n = sink(a, if a.name.len() > 0 { 1 } else { 2 })\n\
+                 let m = sink_str(f, if f.len() > 0 { 1 } else { 2 })\n\
+                 c.name = c.name + \"!\"\n\
+                 n + m + b.len() + d.name.len() + e.name.len()\n\
+             }\n\
+         }\n\
+         fn main() {\n\
+             let w: any Mixed = W()\n\
+             let a = Token(name: \"a\")\n\
+             let mut c = Token(name: \"c\")\n\
+             let d = Token(name: \"d\")\n\
+             let e = Token(name: \"e\")\n\
+             print(w.mix(a, \"b\", mut c, move d, e, \"f\"))\n\
+             print(c.name)\n\
+         }",
+    )
+    .print_to_string()
+    .to_string();
+    let header = "define internal i64 @sisu_any.entry.W.mix(";
+    let params = header_params(&ir, header);
+    assert_eq!(params.len(), 12, "{params:?}");
+    let glue = function_body(&ir, header);
+    let retains = ptr_calls(glue, "sisu_rc.retain.Token");
+    assert_eq!(retains.len(), 1, "expected one Token retain in:\n{glue}");
+    let (retain_line, slot) = retains[0];
+    let call_line = glue
+        .lines()
+        .position(|line| line.contains("call i64 @sisu.W.mix("))
+        .unwrap_or_else(|| panic!("no call to @sisu.W.mix in:\n{glue}"));
+    assert!(
+        retain_line < call_line,
+        "retain should precede call in:\n{glue}"
+    );
+    assert_stored_before(glue, &params[1], slot, retain_line);
+    for other in [&params[5], &params[6], &params[7]] {
+        let bad = format!("store {other}, ptr {slot}");
+        assert!(
+            !glue.contains(&bad),
+            "glue should not retain {other}:\n{glue}"
+        );
+    }
+    assert!(
+        !glue.contains("@sisu_rc.retain.string"),
+        "entry glue should not retain an owned string:\n{glue}"
+    );
+    let releases = ptr_calls(glue, "sisu_rc.release.string");
+    assert_eq!(releases.len(), 1, "expected one string release in:\n{glue}");
+    assert!(
+        releases[0].0 > call_line,
+        "string release should follow call in:\n{glue}"
+    );
+    assert!(
+        !glue.contains("@sisu_rc.release.Token"),
+        "entry glue should not release Token:\n{glue}"
+    );
+}
+
+/// Checks entry glue for a wide (> 256-byte) owned plain `Big: NoCopy` parameter.
+fn assert_wide_nocopy_entry_retain(context: &Context) {
+    let ir = compiled(
+        context,
+        "struct Pad { a: i64; _b: i64; _c: i64; _d: i64; _e: i64; _f: i64; _g: i64; _h: i64 }\n\
+         struct Big: NoCopy { name: string; p1: Pad; p2: Pad; p3: Pad; p4: Pad }\n\
+         fn sink(b: Big, n: i64) -> i64 { print(b.name); b.p1.a + b.p2.a + b.p3.a + b.p4.a + n }\n\
+         interface BigWorker { fn work(self, b: Big) -> i64 }\n\
+         struct W: BigWorker {\n\
+             fn work(self, b: Big) -> i64 { sink(b, if b.name.len() > 0 { 1 } else { 2 }) }\n\
+         }\n\
+         fn pad() -> Pad { Pad(a: 1, _b: 0, _c: 0, _d: 0, _e: 0, _f: 0, _g: 0, _h: 0) }\n\
+         fn main() {\n\
+             let w: any BigWorker = W()\n\
+             let b = Big(name: \"big\", p1: pad(), p2: pad(), p3: pad(), p4: pad())\n\
+             print(w.work(b))\n\
+         }",
+    )
+    .print_to_string()
+    .to_string();
+    let header = "define internal i64 @sisu_any.entry.W.work(";
+    let params = header_params(&ir, header);
+    assert_eq!(params.len(), 2, "{params:?}");
+    assert!(
+        params[1].starts_with("ptr "),
+        "wide Big parameter should pass by pointer: {params:?}"
+    );
+    let big = param_ssa(&params[1]);
+    let glue = function_body(&ir, header);
+    let retains = ptr_calls(glue, "sisu_rc.retain.Big");
+    assert_eq!(retains.len(), 1, "expected one Big retain in:\n{glue}");
+    assert_eq!(
+        retains[0].1, big,
+        "wide retain should pass incoming pointer {big} directly:\n{glue}"
+    );
+    let call_line = glue
+        .lines()
+        .position(|line| line.contains("call i64 @sisu.W.work("))
+        .unwrap_or_else(|| panic!("no call to @sisu.W.work in:\n{glue}"));
+    assert!(
+        retains[0].0 < call_line,
+        "wide retain should precede call in:\n{glue}"
+    );
+    assert!(
+        !glue.contains("alloca "),
+        "wide retain should not copy into an alloca:\n{glue}"
+    );
+    assert!(
+        !glue.contains("@sisu_rc.release.Big"),
+        "entry glue should not release Big:\n{glue}"
+    );
+}
+
+/// Table entry glue retains an owned plain `NoCopy` counted parameter before calling the method.
+/// It does not retain `mut`, `move`, borrowed `NoCopy`, or copyable parameters.
+///
+/// ```text
+/// GIVEN `any` methods with owned plain `Token: NoCopy`, mixed, and wide `Big: NoCopy` parameters
+/// WHEN each module is compiled before optimization
+/// THEN each entry glue retains only the owned plain `NoCopy` parameter before calling the method
+/// AND the mixed glue releases the borrowed `string` after the call and never releases `Token`
+/// AND the wide `Big` glue retains the incoming pointer directly without an `alloca` copy
+/// ```
+#[test]
+fn entry_glue_should_retain_owned_plain_nocopy_param_only() {
+    let context = Context::create();
+    assert_plain_nocopy_entry_retain(&context);
+    assert_mixed_entry_retain(&context);
+    assert_wide_nocopy_entry_retain(&context);
 }
 
 /// ```gherkin

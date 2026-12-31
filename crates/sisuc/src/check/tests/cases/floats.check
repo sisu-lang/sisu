@@ -1,0 +1,818 @@
+=== case literal_typing [0] ===
+=== source ===
+fn main() { let x: f64 = 1 }
+=== expect tir ===
+"(let x#0 1.0)"
+=== case literal_typing [1] ===
+=== source ===
+fn main() { let x: f64? = 1 }
+=== expect tir ===
+"(let x#0 (wrap 1.0))"
+=== case literal_typing [2] ===
+=== source ===
+fn main() { let x: f64 = 1 + 2 }
+=== expect tir ===
+"(let x#0 (+ 1.0 2.0))"
+=== case literal_typing [3] ===
+=== source ===
+fn main() {
+    let x = 2.5
+    let _ = 2 * x
+}
+=== expect tir ===
+"(* 2.0 x#0)"
+=== case literal_typing [4] ===
+=== source ===
+fn main() {
+    let x = 2.5
+    let _ = x * 2
+}
+=== expect tir ===
+"(* x#0 2.0)"
+=== case literal_typing [5] ===
+=== source ===
+fn main() { let _ = 1 + 2.5 }
+=== expect tir ===
+"(+ 1.0 2.5)"
+=== case literal_typing [6] ===
+=== source ===
+fn main() { let n = 1 }
+=== expect tir ===
+"(let n#0 1)"
+=== case negation_type [0] ===
+=== source ===
+fn main() {
+    let x = 2.5
+    let y = -x
+    let w: f64 = y
+}
+=== expect tir ===
+"(let y#1 (- x#0))"
+=== case negation_type [1] ===
+=== source ===
+fn main() {
+    let x = 2.5
+    let y: i64 = -x
+}
+=== expect codes ===
+E0032 3:18
+=== case negation_type [2] ===
+=== source ===
+fn main() { let z: f64 = -1 }
+=== expect tir ===
+"(let z#0 -1.0)"
+=== case char_after_a_rejected_integer_adds_no_error ===
+=== source ===
+fn main() {
+    let n = 1
+    print(n < 1.5 < 'c')
+}
+=== expect codes ===
+E0032 3:11
+=== case interpolation_should_write_an_f64_and_warn_on_an_optional_one [0] ===
+=== source ===
+fn f(x: f64) {
+    print("{x}!")
+}
+fn main() {}
+=== expect tir ===
+"(interp x#0 \"!\")"
+=== case interpolation_should_write_an_f64_and_warn_on_an_optional_one [1] ===
+=== source ===
+fn f(x: f64?) {
+    print("{x}")
+}
+fn main() {}
+=== expect codes ===
+W0015 2:13
+=== case an_integer_literal_argument_should_take_the_type_of_the_receiver [0] ===
+prelude: std
+=== source ===
+fn f(x: f64) {
+    print(x.pow(2))
+}
+fn main() {}
+=== expect tir ===
+"(math pow x#0 2.0)"
+=== case an_integer_literal_argument_should_take_the_type_of_the_receiver [1] ===
+prelude: std
+=== source ===
+fn f(x: f64) {
+    print(x.clamp(0, 1))
+}
+fn main() {}
+=== expect tir ===
+"(math clamp x#0 0.0 1.0)"
+=== case an_integer_literal_argument_should_take_the_type_of_the_receiver [2] ===
+prelude: std
+=== source ===
+fn f(n: i64) {
+    print(n.clamp(0, 1))
+}
+fn main() {}
+=== expect tir ===
+"(call i64.clamp n#0 0 1)"
+=== case math_prints ===
+=== source ===
+fn f(x: f64) {
+    print(x.sqrt())
+    print((-1.0).is_nan())
+    print(x.is_infinite())
+}
+fn main() {}
+=== expect tir ===
+"(math sqrt x#0)"
+"(math is_nan -1.0)"
+"(math is_infinite x#0)"
+=== case f64_constants [0] ===
+=== source ===
+fn main() {
+    let y: f64 = f64.pi
+    print(y)
+}
+=== expect tir ===
+"(let y#0 3.141592653589793)"
+=== case f64_constants [1] ===
+=== source ===
+fn main() {
+    let y: f64 = f64.tau
+    print(y)
+}
+=== expect tir ===
+"(let y#0 6.283185307179586)"
+=== case f64_constants [2] ===
+=== source ===
+fn main() {
+    let y: f64 = f64.e
+    print(y)
+}
+=== expect tir ===
+"(let y#0 2.718281828459045)"
+=== case f64_constants [3] ===
+=== source ===
+fn main() {
+    let y: f64 = f64.infinity
+    print(y)
+}
+=== expect tir ===
+"(let y#0 inf)"
+=== case f64_constants [4] ===
+=== source ===
+fn main() {
+    let y: f64 = f64.nan
+    print(y)
+}
+=== expect tir ===
+"(let y#0 nan)"
+=== case f64_constants [5] ===
+=== source ===
+fn main() {
+    let y: f64 = f64.max
+    print(y)
+}
+=== expect tir ===
+"(let y#0 1.7976931348623157e308)"
+=== case f64_constants [6] ===
+=== source ===
+fn main() {
+    let y: f64 = f64.min_positive
+    print(y)
+}
+=== expect tir ===
+"(let y#0 2.2250738585072014e-308)"
+=== case f64_constants [7] ===
+=== source ===
+fn main() {
+    let y: f64 = f64.epsilon
+    print(y)
+}
+=== expect tir ===
+"(let y#0 2.220446049250313e-16)"
+=== case shadowed_type_path ===
+=== source ===
+fn main() {
+    let f64 = 1
+    let _ = f64.pi
+}
+=== expect diagnostic ===
+E0063 3:17 "pi"
+=== case type_as_value_should_report_e0105 [0] ===
+=== source ===
+fn main() {
+    let x = f64
+}
+=== expect codes ===
+E0105 2:13
+=== case type_as_value_should_report_e0105 [1] ===
+=== source ===
+fn main() {
+    print(i64)
+}
+=== expect codes ===
+E0105 2:11
+=== case type_as_value_should_report_e0105 [2] ===
+=== source ===
+fn main() {
+    f64 = 1
+}
+=== expect codes ===
+E0105 2:5
+=== case type_as_value_should_report_e0105 [3] ===
+=== source ===
+struct Point {
+    x: i64
+}
+fn main() {
+    let p = Point
+}
+=== expect codes ===
+E0105 5:13
+=== case f64_constant_in_const_should_be_accepted [0] ===
+=== source ===
+const TWO_PI = 2 * f64.pi
+fn main() {
+    let x: f64 = TWO_PI
+    print(x)
+}
+=== expect tir ===
+"6.283185307179586"
+=== case f64_constant_in_const_should_be_accepted [1] ===
+=== source ===
+const C = f64.PI
+fn main() {}
+=== expect codes ===
+E0063 1:15
+=== case f64_constant_in_const_should_be_accepted [2] ===
+=== source ===
+struct P {
+    x: i64
+}
+const C = P.x
+fn main() {}
+=== expect codes ===
+E0086 4:11
+=== case f64_constant_in_const_should_be_accepted [3] ===
+=== source ===
+const C = f64.nan == f64.nan
+fn main() {}
+=== expect codes ===
+W0005 1:11
+=== case declared_math_should_not_be_the_idiom [0] ===
+=== source ===
+struct Math {
+    a: i64
+}
+fn f(x: f64) {
+    let _ = Math.PI
+}
+fn main() {}
+=== expect codes ===
+E0105 5:13
+=== case declared_math_should_not_be_the_idiom [1] ===
+=== source ===
+struct Math {
+    a: i64
+}
+fn f(x: f64) {
+    let _ = Math.sqrt(x)
+}
+fn main() {}
+=== expect codes ===
+E0105 5:13
+=== case declared_math_should_not_be_the_idiom [2] ===
+=== source ===
+struct Math {
+    a: i64
+}
+fn f(x: f64) {
+    let _ = Math.sqrt
+}
+fn main() {}
+=== expect codes ===
+E0105 5:13
+=== case declared_math_should_not_be_the_idiom [3] ===
+=== source ===
+interface Math {}
+fn f(x: f64) {
+    let _ = Math.PI
+}
+fn main() {}
+=== expect codes ===
+E0105 3:13
+=== case declared_math_should_not_be_the_idiom [4] ===
+=== source ===
+interface Math {}
+fn f(x: f64) {
+    let _ = Math.sqrt(x)
+}
+fn main() {}
+=== expect codes ===
+E0105 3:13
+=== case declared_math_should_not_be_the_idiom [5] ===
+=== source ===
+fn math() {}
+fn f(x: f64) {
+    let _ = math.sqrt(x)
+}
+fn main() {}
+=== expect codes ===
+E0063 3:18
+=== case declared_math_should_not_be_the_idiom [6] ===
+=== source ===
+fn math() {}
+fn f(x: f64) {
+    let _ = math.pi
+}
+fn main() {}
+=== expect codes ===
+E0063 3:18
+=== case declared_math_should_not_be_the_idiom [7] ===
+=== source ===
+const Math = 1
+fn f(x: f64) {
+    let _ = Math.PI
+}
+fn main() {}
+=== expect codes ===
+E0063 3:18
+=== case math_should_be_a_name_like_any_other [0] ===
+=== source ===
+struct M {
+    a: i64
+}
+fn f(x: f64) {
+    let math = M(a: 1)
+    let _ = math.sqrt(x)
+}
+fn main() {}
+=== expect codes ===
+E0063 6:18
+=== case math_should_be_a_name_like_any_other [1] ===
+=== source ===
+struct M {
+    a: i64
+}
+fn f() {
+    let Math = M(a: 1)
+    let _ = Math.a
+}
+fn main() {}
+=== expect codes ===
+=== case math_should_be_a_name_like_any_other [2] ===
+=== source ===
+fn f(x: f64) {
+    let _ = math.foo
+}
+fn main() {}
+=== expect codes ===
+E0033 2:13
+=== case math_should_be_a_name_like_any_other [3] ===
+=== source ===
+fn f(x: f64) {
+    let _ = Math.foo(x)
+}
+fn main() {}
+=== expect codes ===
+E0033 2:13
+=== case math_should_be_a_name_like_any_other [4] ===
+=== source ===
+fn f(x: f64) {
+    let _ = math.PI()
+}
+fn main() {}
+=== expect codes ===
+E0033 2:13
+=== case f32_should_reject_struct_name_and_type_argument_parse [0] ===
+=== source ===
+struct f32 {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0026 1:8
+=== case f32_should_reject_struct_name_and_type_argument_parse [1] ===
+=== source ===
+fn h(_a: bool, _b: bool) -> bool { true }
+fn f(x: f32) -> bool { h(f32.pi < x, x > (1.0)) }
+fn main() {}
+=== expect codes ===
+E0137 2:26
+=== case closed_int_beside_f32_should_report_e0032 [0] ===
+=== source ===
+fn main() {
+    let n = 5
+    let x: f32 = 2.0
+    print(x + n)
+}
+=== expect codes ===
+E0032 4:13
+=== case closed_int_beside_f32_should_report_e0032 [1] ===
+=== source ===
+fn main() {
+    let n = 5
+    let x: f32 = 2.0
+    print(n + x)
+}
+=== expect codes ===
+E0032 4:13
+=== case closed_int_beside_f32_should_report_e0032 [2] ===
+=== source ===
+fn main() {
+    let n = 5
+    let x: f32 = 2.0
+    print(x < n)
+}
+=== expect codes ===
+E0032 4:13
+=== case closed_int_beside_f32_should_report_e0032 [3] ===
+=== source ===
+fn main() {
+    let n = 5
+    let x: f32 = 2.0
+    print(1 < n < x)
+}
+=== expect codes ===
+E0032 4:13
+=== case closed_int_beside_f32_should_report_e0032 [4] ===
+=== source ===
+fn main() {
+    let n = 5
+    let mut x: f32 = 2.0
+    x += n
+}
+=== expect codes ===
+E0032 4:7
+=== case open_float_and_mixed_int_literals_should_delay_e0103_and_e0104 [0] ===
+=== source ===
+fn main() {
+    let x = 1e39
+    let y: f32 = x
+    print(y)
+}
+=== expect codes ===
+E0103 2:13
+=== case open_float_and_mixed_int_literals_should_delay_e0103_and_e0104 [1] ===
+=== source ===
+fn main() {
+    let x = -1e39
+    let y: f32 = x
+    print(y)
+}
+=== expect codes ===
+E0103 2:14
+=== case open_float_and_mixed_int_literals_should_delay_e0103_and_e0104 [2] ===
+=== source ===
+fn main() {
+    let x = 16777217 + 0.5
+    let y: f32 = x
+    print(y)
+}
+=== expect codes ===
+E0104 2:13
+=== case open_float_and_mixed_int_literals_should_delay_e0103_and_e0104 [3] ===
+=== source ===
+fn main() {
+    let x = 9007199254740993 + 0.5
+    print(x)
+}
+=== expect codes ===
+E0104 2:13
+=== case open_float_and_mixed_int_literals_should_delay_e0103_and_e0104 [4] ===
+=== source ===
+fn main() {
+    let x = 1e39
+    print(x)
+}
+=== expect clean ===
+=== case open_float_dispatch_and_rule_j_isolation_should_hold [0] ===
+=== source ===
+fn main() {
+    let x = 0.5
+    let _ = x.sqrt()
+    let y: f32 = x
+    print(y)
+}
+=== expect codes ===
+E0032 4:18
+=== case open_float_dispatch_and_rule_j_isolation_should_hold [1] ===
+=== source ===
+fn main() {
+    let x = 0.5
+    let _ = f64(x)
+    let y: f32 = x
+    print(y)
+}
+=== expect codes ===
+E0054 3:17
+E0032 4:18
+=== case open_float_dispatch_and_rule_j_isolation_should_hold [2] ===
+=== source ===
+fn main() {
+    let x = 0.5
+    let _ = i32(x)
+    let y: f32 = x
+    print(y)
+}
+=== expect codes ===
+E0032 4:18
+=== case open_float_dispatch_and_rule_j_isolation_should_hold [3] ===
+=== source ===
+fn main() {
+    let n = 5
+    print(1 < n < 0.5)
+}
+=== expect codes ===
+E0032 3:13
+=== case open_float_dispatch_and_rule_j_isolation_should_hold [4] ===
+=== source ===
+fn main() {
+    let n = 5
+    print(1 < 0.5 < n)
+}
+=== expect codes ===
+E0032 3:13
+=== case open_float_dispatch_and_rule_j_isolation_should_hold [5] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let x = 0.5
+    let y = id(x)
+    print(y + 1.5)
+}
+=== expect clean ===
+=== case open_float_dispatch_and_rule_j_isolation_should_hold [6] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let x = 0.5
+    let y = id(x)
+    let z: f32 = y
+    print(z)
+}
+=== expect clean ===
+=== case open_float_dispatch_and_rule_j_isolation_should_hold [7] ===
+=== source ===
+struct Box<T> {
+    v: T
+}
+extend Box<f64>: Eq {
+    fn eq(self, other: Box<f64>) -> bool { self.v == other.v }
+}
+extend Box<f32>: Eq {
+    fn eq(self, other: Box<f32>) -> bool { self.v == other.v }
+}
+fn main() {
+    let a = Box(v: 0.5)
+    let b = Box(v: 1.5)
+    print(a == b)
+    let c: Box<f32> = a
+    print(c.v)
+}
+=== expect codes ===
+E0032 14:23
+=== case open_float_dispatch_and_rule_j_isolation_should_hold [8] ===
+=== source ===
+struct Box<T> {
+    v: T
+}
+extend<T> Box<T>: Eq {
+    fn eq(self, other: Box<T>) -> bool { true }
+}
+fn main() {
+    let a = Box(v: 0.5)
+    let b = Box(v: 1.5)
+    print(a == b)
+    let c: Box<f32> = a
+    print(c.v)
+}
+=== expect clean ===
+=== case open_float_dispatch_and_rule_j_isolation_should_hold [9] ===
+=== source ===
+struct Box<T> {
+    v: T
+}
+extend Box<f32>: Eq {
+    fn eq(self, other: Box<f32>) -> bool { self.v == other.v }
+}
+fn main() {
+    let a = Box(v: 0.5)
+    let b = Box(v: 1.5)
+    print(a == b)
+    let c: Box<f32> = a
+    print(c.v)
+}
+=== expect codes ===
+E0032 11:23
+=== case open_float_dispatch_and_rule_j_isolation_should_hold [10] ===
+=== source ===
+fn main() {
+    let n = 5
+    print([n, 0.5])
+}
+=== expect codes ===
+E0032 3:11
+=== case open_float_dispatch_and_rule_j_isolation_should_hold [11] ===
+=== source ===
+fn main() {
+    let n = 5
+    print([0.5, n])
+}
+=== expect codes ===
+E0032 3:11
+=== case open_float_dispatch_and_rule_j_isolation_should_hold [12] ===
+=== source ===
+interface Tag {
+    type Out
+    fn out(self) -> Self.Out
+}
+struct Box<T> {
+    v: T
+}
+extend Box<f64?>: Tag {
+    type Out = f64
+    fn out(self) -> f64 { self.v ?? 0.0 }
+}
+fn take<T: Tag>(b: T, x: T.Out) -> T.Out { x }
+fn main() {
+    let mut b = Box(v: None)
+    let r = take(b, 2.5)
+    b = Box(v: Some(0.5))
+    print(r)
+}
+=== expect clean ===
+=== case generic_float_conformance_defaulting_should_match_and_reject_mismatched_types [0] ===
+=== source ===
+interface Item {
+    type Out
+    fn out(self) -> Self.Out
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+extend<T> Pair<T, T>: Item {
+    type Out = T
+    fn out(self) -> T { self.a }
+}
+fn get<P: Item>(p: P) -> P.Out { p.out() }
+fn main() {
+    print(get(Pair(a: 0.5, b: 1.5)))
+}
+=== expect clean ===
+=== case generic_float_conformance_defaulting_should_match_and_reject_mismatched_types [1] ===
+=== source ===
+interface Item {
+    type Out
+    fn out(self) -> Self.Out
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+extend<T> Pair<T, T>: Item {
+    type Out = T
+    fn out(self) -> T { self.a }
+}
+fn get<P: Item>(p: P) -> P.Out { p.out() }
+fn main() {
+    print(get(Pair(a: 0.5, b: f64(1.5))))
+}
+=== expect clean ===
+=== case generic_float_conformance_defaulting_should_match_and_reject_mismatched_types [2] ===
+=== source ===
+interface Item {
+    type Out
+    fn out(self) -> Self.Out
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+extend<T> Pair<T, T>: Item {
+    type Out = T
+    fn out(self) -> T { self.a }
+}
+fn get<P: Item>(p: P) -> P.Out { p.out() }
+fn main() {
+    let n = 1
+    print(get(Pair(a: 0.5, b: n)))
+}
+=== expect codes ===
+E0154 16:15
+=== case generic_float_conformance_defaulting_should_match_and_reject_mismatched_types [3] ===
+=== source ===
+interface Tag {
+    type Out
+    fn out(self) -> Self.Out
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+extend<T> Pair<T, T>: Tag {
+    type Out = T
+    fn out(self) -> T { self.a }
+}
+fn take<P: Tag>(p: P, x: P.Out) -> P.Out { x }
+fn main() {
+    let a = 0.5
+    let b: f64 = 1.5
+    print(take(Pair(a: a, b: b), 2.5))
+}
+=== expect clean ===
+=== case parenthesized_negated_int_and_open_float_conflict_root_should_check [0] ===
+=== source ===
+fn main() {
+    let a: f32 = -(3)
+    let b: f64 = -(3)
+    print("{a} {b}")
+}
+=== expect clean ===
+=== case parenthesized_negated_int_and_open_float_conflict_root_should_check [1] ===
+=== source ===
+fn main() {
+    let a: f32 = -(16777217)
+    print(a)
+}
+=== expect codes ===
+E0104 2:20
+=== case parenthesized_negated_int_and_open_float_conflict_root_should_check [2] ===
+=== source ===
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+fn take_int(_x: i64?) {}
+fn take_str(_x: string?) {}
+fn main() {
+    let p = Pair(a: 0.5, b: None)
+    take_int(p.b)
+    take_str(p.b)
+    print(p)
+}
+=== expect diagnostic ===
+E0032 10:14 "p.b"
+secondary: 9:14
+=== case open_float_patterns_should_report_e0127_and_e0124 [0] ===
+=== source ===
+fn main() {
+    let x = Some(0.5)
+    if let 1 = x {
+        print(1)
+    }
+}
+=== expect codes ===
+E0127 3:12
+=== case open_float_patterns_should_report_e0127_and_e0124 [1] ===
+=== source ===
+fn main() {
+    let x = Some(0.5)
+    if let 0..10 = x {
+        print(1)
+    }
+}
+=== expect codes ===
+E0127 3:12
+=== case open_float_patterns_should_report_e0127_and_e0124 [2] ===
+=== source ===
+fn main() {
+    let x = Some(0.5)
+    if let 1 | 2 = x {
+        print(1)
+    }
+}
+=== expect codes ===
+E0127 3:12
+E0127 3:16
+=== case open_float_patterns_should_report_e0127_and_e0124 [3] ===
+=== source ===
+fn main() {
+    let x = Some(0.5)
+    match x {
+        Some(None) => print(1)
+        _ => print(2)
+    }
+}
+=== expect codes ===
+E0127 4:14
+=== case open_float_patterns_should_report_e0127_and_e0124 [4] ===
+=== source ===
+fn main() {
+    let x = 0.5
+    match x {
+        1 => print(1)
+        _ => print(2)
+    }
+}
+=== expect codes ===
+E0124 3:11
+=== case open_float_patterns_should_report_e0127_and_e0124 [5] ===
+=== source ===
+fn main() {
+    let x = Some(0.5)
+    if let v = x {
+        let y: f32 = v
+        print(y)
+    }
+}
+=== expect clean ===

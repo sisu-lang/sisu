@@ -1,0 +1,99 @@
+// GIVEN a copyable `Iterator` (`Counter`), an array, and a `Range<i64>` value
+// WHEN `for` loops over them directly, with labels, with `xs.iter()`, and in generic functions
+// THEN copyable iterators restart on a second `for`, labels jump cleanly, and generics work on all three
+
+struct Counter: Iterator {
+    type Item = i64
+    n: i64
+    max: i64
+
+    fn next(mut self) -> i64? {
+        if self.n >= self.max {
+            return None
+        }
+        let v = self.n
+        self.n += 1
+        Some(v)
+    }
+}
+
+struct OptIter: Iterator {
+    type Item = i64?
+    n: i64
+
+    fn next(mut self) -> i64?? {
+        if self.n >= 3 {
+            return None
+        }
+        let v: i64? = if self.n == 1 {
+            None
+        } else {
+            Some(self.n + 1)
+        }
+        self.n += 1
+        Some(v)
+    }
+}
+
+fn total<I: Iterator<Item = i64>>(it: I) -> i64 {
+    let mut sum = 0
+    for x in it {
+        sum += x
+    }
+    sum
+}
+
+fn show<S: Iterable<Item = i64>>(s: S) {
+    for x in s {
+        print(x)
+    }
+}
+
+fn main() {
+    let c = Counter(n: 0, max: 3)
+    for x in c {
+        print(x)
+    }
+    for x in c {
+        print(x)
+    }
+
+    outer: for x in Counter(n: 0, max: 3) {
+        for y in [1, 2] {
+            print(x * 10 + y)
+            continue outer
+        }
+    }
+
+    let xs = [10, 20, 30]
+    let mut it = xs.iter()
+    for x in it {
+        print(x)
+        break
+    }
+    while let x = it.next() {
+        print(x)
+    }
+
+    let r = 1..4
+    for x in r {
+        print(x)
+    }
+    for x in r {
+        print(x)
+    }
+
+    print(total(r))
+    print(total(c))
+    show([7, 8])
+    show(r)
+    show(c)
+
+    let opts: [i64?] = [Some(1), None, Some(3)]
+    for x in opts.iter() {
+        print(x ?? -1)
+    }
+    for x in OptIter(n: 0) {
+        print(x ?? -1)
+    }
+}

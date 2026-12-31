@@ -9,7 +9,7 @@ use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
 use crate::codegen::OptLevel;
 use crate::report::Format;
-use crate::{Allocator, Backend, Mode, Sanitizer, Source, Stage};
+use crate::{Allocator, Backend, Mode, RunOptions, Sanitizer, Source, Stage};
 
 /// The Sisu compiler.
 #[derive(Parser)]
@@ -78,6 +78,13 @@ enum Command {
     Run {
         #[command(flatten)]
         flags: BuildFlags,
+        /// Bypass the cache once without replacing a stored entry; delete the cache directory to
+        /// clear stale entries
+        #[arg(long)]
+        no_cache: bool,
+        /// Print cache status lines to stderr
+        #[arg(short, long)]
+        verbose: bool,
         /// The program, as text on the command line, then the program's arguments
         #[arg(short = 'e', value_name = "CODE", num_args = 1.., allow_hyphen_values = true)]
         inline: Vec<OsString>,
@@ -324,7 +331,7 @@ pub(crate) fn parse(args: &[OsString]) -> Result<(Format, Mode), clap::Error> {
             timings,
         } => {
             let (format, backend) = flags.into_parts("build")?;
-            reject_json_timings(&format, timings, "build")?;
+            reject_json_flag(&format, timings, "--timings", "build")?;
             (
                 format,
                 build_mode(backend, emit, program.into_source(), output, timings)?,
@@ -332,10 +339,13 @@ pub(crate) fn parse(args: &[OsString]) -> Result<(Format, Mode), clap::Error> {
         }
         Command::Run {
             flags,
+            no_cache,
+            verbose,
             inline,
             rest,
         } => {
             let (format, backend) = flags.into_parts("run")?;
+            reject_json_flag(&format, verbose, "--verbose", "run")?;
             let inline_given = !inline.is_empty();
             let mut values = if inline_given { inline } else { rest }
                 .into_iter()
@@ -357,6 +367,7 @@ pub(crate) fn parse(args: &[OsString]) -> Result<(Format, Mode), clap::Error> {
                     source,
                     args,
                     backend,
+                    options: RunOptions { no_cache, verbose },
                 },
             )
         }
@@ -365,7 +376,7 @@ pub(crate) fn parse(args: &[OsString]) -> Result<(Format, Mode), clap::Error> {
             timings,
             program,
         } => {
-            reject_json_timings(&format, timings, "check")?;
+            reject_json_flag(&format, timings, "--timings", "check")?;
             (
                 format,
                 Mode::Check {
@@ -467,17 +478,18 @@ fn verify_mode(
     )
 }
 
-/// A usage error of `subcommand` for `--timings` with `--format json`: a text line would break
-/// the JSON Lines stream.
-fn reject_json_timings(
+/// A usage error of `subcommand` for `flag` with `--format json`: a text line would break the
+/// JSON Lines stream.
+fn reject_json_flag(
     format: &Format,
-    timings: bool,
+    enabled: bool,
+    flag: &str,
     subcommand: &str,
 ) -> Result<(), clap::Error> {
-    if timings && matches!(format, Format::Json) {
+    if enabled && matches!(format, Format::Json) {
         return Err(usage_error(
             subcommand,
-            "`--timings` does not work with `--format json`",
+            format!("`{flag}` does not work with `--format json`"),
         ));
     }
     Ok(())

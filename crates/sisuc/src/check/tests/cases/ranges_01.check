@@ -1,0 +1,1366 @@
+=== case range_outside_a_place_should_be_e0023_at_the_whole_range [0: let value] ===
+=== source ===
+fn main() {
+    let r = 0..3
+}
+=== expect clean ===
+=== case range_outside_a_place_should_be_e0023_at_the_whole_range [1: inclusive value] ===
+=== source ===
+fn main() {
+    let r = 0..=3
+}
+=== expect clean ===
+=== case range_outside_a_place_should_be_e0023_at_the_whole_range [2: argument] ===
+=== source ===
+fn main() {
+    print(0..3)
+}
+=== expect clean ===
+=== case range_outside_a_place_should_be_e0023_at_the_whole_range [3: operand] ===
+=== source ===
+fn main() {
+    print(1 + 0..3)
+}
+=== expect clean ===
+=== case range_with_a_missing_bound_should_be_e0023_at_the_whole_range [0: for source, no end] ===
+=== source ===
+fn main() {
+    for i in 0.. { print(i) }
+}
+=== expect codes ===
+E0023 2:14
+=== case range_with_a_missing_bound_should_be_e0023_at_the_whole_range [1: for source, no start] ===
+=== source ===
+fn main() {
+    for i in ..3 { print(i) }
+}
+=== expect codes ===
+E0023 2:14
+=== case range_with_a_missing_bound_should_be_e0023_at_the_whole_range [2: for source, no bounds] ===
+=== source ===
+fn main() {
+    for i in .. { print(i) }
+}
+=== expect codes ===
+E0023 2:14
+=== case range_with_a_missing_bound_should_be_e0023_at_the_whole_range [3: for source, inclusive no end] ===
+=== source ===
+fn main() {
+    for i in 0..= { print(i) }
+}
+=== expect codes ===
+E0023 2:14
+=== case range_with_a_missing_bound_should_be_e0023_at_the_whole_range [4: value, no start] ===
+=== source ===
+fn main() {
+    let r = ..5
+}
+=== expect codes ===
+E0023 2:13
+=== case range_with_a_missing_bound_should_be_e0023_at_the_whole_range [5: value, no end] ===
+=== source ===
+fn main() {
+    let r = 5..
+}
+=== expect codes ===
+E0023 2:13
+=== case range_with_a_missing_bound_should_be_e0023_at_the_whole_range [6: value, no bounds] ===
+=== source ===
+fn main() {
+    let r = ..
+}
+=== expect codes ===
+E0023 2:13
+=== case range_with_a_missing_bound_should_be_e0023_at_the_whole_range [7: value, inclusive no end] ===
+=== source ===
+fn main() {
+    let r = 5..=
+}
+=== expect codes ===
+E0023 2:13
+=== case range_with_a_missing_bound_should_be_e0023_at_the_whole_range [8: value, inclusive no start] ===
+=== source ===
+fn main() {
+    let r = ..=5
+}
+=== expect codes ===
+E0023 2:13
+=== case for_range_with_a_missing_bound_should_check_the_bound_that_is_there ===
+=== source ===
+fn f(b: u8) { for i in b.. { print(i + 1) } }
+fn main() {}
+=== expect codes ===
+E0023 1:24
+E0032 1:24
+=== case range_as_a_constant_value_should_be_e0023 [0: both bounds] ===
+=== source ===
+const r = 1..5
+fn main() {}
+=== expect codes ===
+E0086 1:11
+=== case range_as_a_constant_value_should_be_e0023 [1: missing end] ===
+=== source ===
+const r = 1..
+fn main() {}
+=== expect codes ===
+E0023 1:11
+=== case range_index_with_no_bounds_should_be_e0023 [0: read] ===
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    print(xs[..])
+}
+=== expect codes ===
+E0023 3:14
+=== case range_index_with_no_bounds_should_be_e0023 [1: inclusive read] ===
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    print(xs[..=])
+}
+=== expect codes ===
+E0023 3:14
+=== case range_index_with_no_bounds_should_be_e0023 [2: inclusive no end read] ===
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    print(xs[1..=])
+}
+=== expect codes ===
+E0023 3:14
+=== case range_index_with_no_bounds_should_be_e0023 [3: assignment target] ===
+=== source ===
+fn main() {
+    let mut xs = [1, 2]
+    xs[..] = [1]
+}
+=== expect codes ===
+E0023 3:8
+=== case range_index_with_no_bounds_should_be_e0023 [4: compound target] ===
+=== source ===
+fn main() {
+    let mut xs = [1, 2]
+    xs[..] += [1]
+}
+=== expect codes ===
+E0023 3:8
+=== case range_index_with_no_bounds_should_be_e0023 [5: inclusive target] ===
+=== source ===
+fn main() {
+    let mut xs = [1, 2]
+    xs[..=] = [1]
+}
+=== expect codes ===
+E0023 3:8
+=== case range_index_with_no_bounds_should_be_e0023 [6: inclusive no end target] ===
+=== source ===
+fn main() {
+    let mut xs = [1, 2]
+    xs[1..=] = [1]
+}
+=== expect codes ===
+E0023 3:8
+=== case range_index_of_a_string_should_be_a_string [0: both bounds] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    let t: string = s[0..2]
+    print(t)
+}
+=== expect clean ===
+=== case range_index_of_a_string_should_be_a_string [1: inclusive] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    let t: string = s[0..=1]
+    print(t)
+}
+=== expect clean ===
+=== case range_index_of_a_string_should_be_a_string [2: no end] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    let t: string = s[1..]
+    print(t)
+}
+=== expect clean ===
+=== case range_index_of_a_string_should_be_a_string [3: no start] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    let t: string = s[..2]
+    print(t)
+}
+=== expect clean ===
+=== case range_index_of_a_string_should_be_a_string [4: inclusive no start] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    let t: string = s[..=1]
+    print(t)
+}
+=== expect clean ===
+=== case range_index_of_a_string_should_be_a_string [5: of a substring] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    let t: string = s[1..][1..]
+    print(t)
+}
+=== expect clean ===
+=== case range_index_of_a_string_should_check_its_bounds ===
+=== source ===
+fn main() {
+    let s = "abc"
+    print(s[0..true])
+}
+=== expect codes ===
+E0032 3:16
+=== case single_index_of_a_string_should_be_e0068_at_the_string [0: plain] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    print(s[0])
+}
+=== expect codes ===
+E0068 3:11
+=== case single_index_of_a_string_should_be_e0068_at_the_string [1: substring] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    print(s[0..2][0])
+}
+=== expect codes ===
+E0068 3:11
+=== case string_get_with_a_range_should_be_an_optional_string [0: both bounds] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    print(s.get(1..3) ?? "")
+}
+=== expect clean ===
+=== case string_get_with_a_range_should_be_an_optional_string [1: inclusive] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    print(s.get(1..=2) ?? "")
+}
+=== expect clean ===
+=== case string_get_with_a_range_should_be_an_optional_string [2: no end] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    print(s.get(1..) ?? "")
+}
+=== expect clean ===
+=== case string_get_with_a_range_should_be_an_optional_string [3: no start] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    print(s.get(..2) ?? "")
+}
+=== expect clean ===
+=== case string_get_with_a_range_should_be_an_optional_string [4: inclusive no start] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    print(s.get(..=1) ?? "")
+}
+=== expect clean ===
+=== case string_get_with_a_range_should_be_an_optional_string [5: of a substring] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    print(s[1..].get(0..1) ?? "")
+}
+=== expect clean ===
+=== case string_get_through_safe_access_should_be_an_optional_string [0: both bounds] ===
+=== source ===
+struct C { o: string? }
+fn main() {
+    let o: string? = "abc"
+    let c = C(o: o)
+    let d: C? = c
+    print(o?.get(1..3) ?? "")
+}
+=== expect clean ===
+=== case string_get_through_safe_access_should_be_an_optional_string [1: inclusive] ===
+=== source ===
+struct C { o: string? }
+fn main() {
+    let o: string? = "abc"
+    let c = C(o: o)
+    let d: C? = c
+    print(o?.get(1..=2) ?? "")
+}
+=== expect clean ===
+=== case string_get_through_safe_access_should_be_an_optional_string [2: no end] ===
+=== source ===
+struct C { o: string? }
+fn main() {
+    let o: string? = "abc"
+    let c = C(o: o)
+    let d: C? = c
+    print(o?.get(1..) ?? "")
+}
+=== expect clean ===
+=== case string_get_through_safe_access_should_be_an_optional_string [3: no start] ===
+=== source ===
+struct C { o: string? }
+fn main() {
+    let o: string? = "abc"
+    let c = C(o: o)
+    let d: C? = c
+    print(o?.get(..2) ?? "")
+}
+=== expect clean ===
+=== case string_get_through_safe_access_should_be_an_optional_string [4: chained] ===
+=== source ===
+struct C { o: string? }
+fn main() {
+    let o: string? = "abc"
+    let c = C(o: o)
+    let d: C? = c
+    print(o?.get(0..2)?.get(0..1) ?? "")
+}
+=== expect clean ===
+=== case string_get_through_safe_access_should_be_an_optional_string [5: of a field] ===
+=== source ===
+struct C { o: string? }
+fn main() {
+    let o: string? = "abc"
+    let c = C(o: o)
+    let d: C? = c
+    print(c.o?.get(1..3) ?? "")
+}
+=== expect clean ===
+=== case string_get_through_safe_access_should_be_an_optional_string [6: of a field of an optional] ===
+=== source ===
+struct C { o: string? }
+fn main() {
+    let o: string? = "abc"
+    let c = C(o: o)
+    let d: C? = c
+    print(d?.o?.get(1..3) ?? "")
+}
+=== expect clean ===
+=== case string_get_on_an_optional_string_should_be_e0062_at_the_receiver [0: local] ===
+=== source ===
+struct C { o: string? }
+fn main() {
+    let o: string? = "abc"
+    let c = C(o: o)
+    print(o.get(1..3))
+}
+=== expect codes ===
+E0062 5:11
+=== case string_get_on_an_optional_string_should_be_e0062_at_the_receiver [1: field] ===
+=== source ===
+struct C { o: string? }
+fn main() {
+    let o: string? = "abc"
+    let c = C(o: o)
+    print(c.o.get(1..3))
+}
+=== expect codes ===
+E0062 5:11
+=== case string_get_on_an_optional_string_should_be_e0062_at_the_receiver [2: len] ===
+=== source ===
+struct C { o: string? }
+fn main() {
+    let o: string? = "abc"
+    let c = C(o: o)
+    print(o.len())
+}
+=== expect codes ===
+E0062 5:11
+=== case string_get_through_safe_access_on_a_nested_optional_should_be_e0062_once ===
+=== source ===
+fn main() {
+    let o: string?? = Some(Some("abc"))
+    print(o?.get(1..2) ?? "")
+}
+=== expect codes ===
+E0062 3:11
+=== case string_get_with_a_label_should_be_e0055_at_the_label [0: range] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    let o: string? = s
+    print(s.get(nope: 0..1) ?? "")
+}
+=== expect codes ===
+E0055 4:17
+=== case string_get_with_a_label_should_be_e0055_at_the_label [1: value] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    let o: string? = s
+    print(s.get(nope: 1) ?? "")
+}
+=== expect codes ===
+E0055 4:17
+E0032 4:23
+=== case string_get_with_a_label_should_be_e0055_at_the_label [2: safe] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    let o: string? = s
+    print(o?.get(nope: 0..1) ?? "")
+}
+=== expect codes ===
+E0055 4:18
+=== case string_get_with_a_label_should_be_e0055_at_the_label [3: two arguments] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    let o: string? = s
+    print(s.get(nope: 0..1, 2..3) ?? "")
+}
+=== expect codes ===
+E0053 4:11
+E0055 4:17
+=== case string_get_with_a_label_should_not_warn_of_an_unused_value ===
+=== source ===
+fn main() {
+    let s = "abc"
+    s.get(nope: 0..1)
+}
+=== expect codes ===
+E0055 3:11
+=== case string_get_should_take_one_range [0: integer] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    let n = 1
+    print(s.get(1))
+}
+=== expect codes ===
+E0032 4:17
+=== case string_get_should_take_one_range [1: string] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    let n = 1
+    print(s.get("a"))
+}
+=== expect codes ===
+E0032 4:17
+=== case string_get_should_take_one_range [2: integer in a variable] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    let n = 1
+    print(s.get(n))
+}
+=== expect codes ===
+E0032 4:17
+=== case string_get_should_take_one_range [3: no argument] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    let n = 1
+    print(s.get())
+}
+=== expect codes ===
+E0053 4:11
+=== case string_get_should_take_one_range [4: two arguments] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    let n = 1
+    print(s.get(0..1, 2))
+}
+=== expect codes ===
+E0053 4:11
+=== case string_get_with_a_range_that_is_an_error_for_good_should_be_e0023 [0: no bounds] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    print(s.get(..))
+}
+=== expect codes ===
+E0023 3:17
+=== case string_get_with_a_range_that_is_an_error_for_good_should_be_e0023 [1: inclusive no bounds] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    print(s.get(..=))
+}
+=== expect codes ===
+E0023 3:17
+=== case string_get_with_a_range_that_is_an_error_for_good_should_be_e0023 [2: inclusive no end] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    print(s.get(1..=))
+}
+=== expect codes ===
+E0023 3:17
+=== case string_get_should_check_its_bounds ===
+=== source ===
+fn main() {
+    let s = "abc"
+    print(s.get(0..true))
+}
+=== expect codes ===
+E0032 3:20
+=== case assignment_to_a_range_index_should_be_e0021_at_the_range_index [0: array] ===
+unused: keep
+=== source ===
+fn main() {
+    let mut xs = [1, 2, 3]
+    let mut s = "abc"
+    xs[0..2] = [7, 8]
+    s += "d"
+    print(xs)
+    print(s)
+}
+=== expect codes ===
+E0021 4:5
+=== case assignment_to_a_range_index_should_be_e0021_at_the_range_index [1: element] ===
+unused: keep
+=== source ===
+fn main() {
+    let mut xs = [1, 2, 3]
+    let mut s = "abc"
+    xs[0..2][0] = 9
+    s += "d"
+    print(xs)
+    print(s)
+}
+=== expect codes ===
+E0021 4:5
+=== case assignment_to_a_range_index_should_be_e0021_at_the_range_index [2: compound element] ===
+unused: keep
+=== source ===
+fn main() {
+    let mut xs = [1, 2, 3]
+    let mut s = "abc"
+    xs[1..][0] += 5
+    s += "d"
+    print(xs)
+    print(s)
+}
+=== expect codes ===
+E0021 4:5
+=== case assignment_to_a_range_index_should_be_e0021_at_the_range_index [3: no start] ===
+unused: keep
+=== source ===
+fn main() {
+    let mut xs = [1, 2, 3]
+    let mut s = "abc"
+    xs[..2][0] = 9
+    s += "d"
+    print(xs)
+    print(s)
+}
+=== expect codes ===
+E0021 4:5
+=== case assignment_to_a_range_index_should_be_e0021_at_the_range_index [4: string] ===
+unused: keep
+=== source ===
+fn main() {
+    let mut xs = [1, 2, 3]
+    let mut s = "abc"
+    s[0..2] = "x"
+    xs[0] = 0
+    print(xs)
+    print(s)
+}
+=== expect codes ===
+E0021 4:5
+=== case assignment_to_a_range_index_should_be_e0021_at_the_range_index [5: string append] ===
+unused: keep
+=== source ===
+fn main() {
+    let mut xs = [1, 2, 3]
+    let mut s = "abc"
+    s[0..2] += "x"
+    xs[0] = 0
+    print(xs)
+    print(s)
+}
+=== expect codes ===
+E0021 4:5
+=== case assignment_to_a_range_index_should_be_e0021_at_the_range_index [6: string inclusive] ===
+unused: keep
+=== source ===
+fn main() {
+    let mut xs = [1, 2, 3]
+    let mut s = "abc"
+    s[0..=1] += "x"
+    xs[0] = 0
+    print(xs)
+    print(s)
+}
+=== expect codes ===
+E0021 4:5
+=== case assignment_to_a_range_index_should_be_e0021_at_the_range_index [7: string no end] ===
+unused: keep
+=== source ===
+fn main() {
+    let mut xs = [1, 2, 3]
+    let mut s = "abc"
+    s[1..] += "x"
+    xs[0] = 0
+    print(xs)
+    print(s)
+}
+=== expect codes ===
+E0021 4:5
+=== case assignment_to_a_range_index_should_be_e0021_at_the_range_index [8: string no start] ===
+unused: keep
+=== source ===
+fn main() {
+    let mut xs = [1, 2, 3]
+    let mut s = "abc"
+    s[..2] = "x"
+    xs[0] = 0
+    print(xs)
+    print(s)
+}
+=== expect codes ===
+E0021 4:5
+=== case assignment_to_a_range_index_should_be_e0021_at_the_range_index [9: string other operator] ===
+unused: keep
+=== source ===
+fn main() {
+    let mut xs = [1, 2, 3]
+    let mut s = "abc"
+    s[0..2] -= "x"
+    xs[0] = 0
+    print(xs)
+    print(s)
+}
+=== expect codes ===
+E0021 4:5
+=== case assignment_to_a_range_index_should_report_a_wrong_base_once ===
+=== source ===
+fn main() {
+    ys[0..2] = [1]
+}
+=== expect codes ===
+E0033 2:5
+=== case assignment_to_a_range_of_no_array_should_report_the_base_alone [0: number] ===
+unused: keep
+=== source ===
+fn main() {
+    let mut n = 5
+    n[0..1] = 5
+    print(n)
+}
+=== expect codes ===
+E0068 3:5
+=== case assignment_to_a_range_of_no_array_should_report_the_base_alone [1: optional array] ===
+unused: keep
+=== source ===
+fn main() {
+    let mut o: [i64]? = [1]
+    o[0..1] = [2]
+    print(o == None)
+}
+=== expect codes ===
+E0062 3:5
+=== case assignment_to_a_range_index_should_check_the_value ===
+=== source ===
+fn main() {
+    let mut xs = [1, 2]
+    xs[0..1] = ys
+    print(xs)
+}
+=== expect codes ===
+E0021 3:5
+E0033 3:16
+=== case optional_array_get_with_a_range_should_be_e0062_then_e0032 [0: optional array] ===
+prelude: std
+=== source ===
+fn main() {
+    let o: [i64]? = Some([1, 2])
+    print(o.get(1..) ?? 0)
+}
+=== expect codes ===
+E0062 3:11
+E0032 3:17
+=== case optional_array_get_with_a_range_should_be_e0062_then_e0032 [1: both bounds] ===
+prelude: std
+=== source ===
+fn main() {
+    let o: [i64]? = Some([1, 2])
+    print(o.get(0..1) ?? 0)
+}
+=== expect codes ===
+E0062 3:11
+E0032 3:17
+=== case optional_array_get_with_a_range_should_be_e0062_then_e0032 [2: doubly optional] ===
+prelude: std
+=== source ===
+fn main() {
+    let oo: [i64]?? = Some(Some([1, 2]))
+    print(oo.get(..) ?? 0)
+}
+=== expect codes ===
+E0062 3:11
+E0032 3:18
+=== case optional_array_get_with_a_range_should_be_e0062_then_e0032 [3: through safe access] ===
+prelude: std
+=== source ===
+fn main() {
+    let o: [i64]? = Some([1, 2])
+    print(o?.get(1..) ?? 0)
+}
+=== expect codes ===
+E0032 3:18
+=== case optional_array_get_with_a_range_should_be_e0062_then_e0032 [4: no range] ===
+prelude: std
+=== source ===
+fn main() {
+    let o: [i64]? = Some([1, 2])
+    print(o.first() ?? 0)
+}
+=== expect codes ===
+E0062 3:11
+=== case optional_array_get_with_a_range_should_be_e0062_then_e0032 [5: string] ===
+prelude: std
+=== source ===
+fn main() {
+    let s: string? = Some("abc")
+    print(s.get(1..) ?? "")
+}
+=== expect codes ===
+E0062 3:11
+=== case optional_array_get_with_a_range_should_be_e0062_then_e0032 [6: field] ===
+prelude: std
+=== source ===
+struct C { o: [i64]? }
+fn main() {
+    let c = C(o: Some([1, 2]))
+    print(c.o.get(1..) ?? 0)
+}
+=== expect codes ===
+E0062 4:11
+E0032 4:19
+=== case optional_array_get_with_a_range_should_be_e0062_then_e0032 [7: call result] ===
+prelude: std
+=== source ===
+fn f() -> [i64]? { Some([1]) }
+fn main() {
+    print(f().get(1..) ?? 0)
+}
+=== expect codes ===
+E0062 3:11
+E0032 3:19
+=== case optional_array_get_with_a_range_should_be_e0062_then_e0032 [8: element] ===
+prelude: std
+=== source ===
+fn main() {
+    let a: [[i64]?] = [Some([1])]
+    print(a[0].get(1..) ?? 0)
+}
+=== expect codes ===
+E0062 3:11
+E0032 3:20
+=== case optional_array_get_with_a_range_should_be_e0062_then_e0032 [9: alias] ===
+prelude: std
+=== source ===
+type V = [i64]?
+fn main() {
+    let o: V = Some([1, 2])
+    print(o.get(1..) ?? 0)
+}
+=== expect codes ===
+E0062 4:11
+E0032 4:17
+=== case optional_array_get_with_a_range_should_be_e0062_then_e0032 [10: generic element] ===
+prelude: std
+=== source ===
+fn g<T>(o: [T]?) {
+    print(o.get(1..).is_none())
+}
+fn main() {}
+=== expect codes ===
+E0062 2:11
+E0032 2:17
+=== case optional_array_get_with_a_range_should_be_e0062_then_e0032 [11: other method] ===
+prelude: std
+=== source ===
+fn main() {
+    let o: [i64]? = Some([1, 2])
+    print(o.contains(0..1) ?? 0)
+}
+=== expect codes ===
+E0062 3:11
+E0032 3:22
+=== case optional_array_get_with_a_range_should_be_e0062_then_e0032 [12: generic optional] ===
+prelude: std
+=== source ===
+fn g<T>(o: T?) {
+    print(o.get(1..).is_none())
+}
+fn main() {}
+=== expect codes ===
+E0063 2:13
+E0023 2:17
+=== case optional_array_get_with_a_range_should_be_e0062_then_e0032 [13: doubly optional through safe access] ===
+prelude: std
+=== source ===
+fn main() {
+    let oo: [i64]?? = Some(Some([1, 2]))
+    print(oo?.get(..) ?? 0)
+}
+=== expect codes ===
+E0062 3:11
+E0032 3:19
+=== case push_range_argument_should_be_e0023 ===
+=== source ===
+fn main() {
+    let mut xs = [1, 2]
+    xs.push(0..1)
+    print(xs)
+}
+=== expect codes ===
+E0032 3:13
+=== case method_range_argument_should_not_hide_the_error_of_the_call [0: unknown method] ===
+prelude: std
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    let s = "abc"
+    print(xs.nope(0..1))
+}
+=== expect codes ===
+E0063 4:14
+=== case method_range_argument_should_not_hide_the_error_of_the_call [1: too many arguments] ===
+prelude: std
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    let s = "abc"
+    print(xs.contains(1, 0..1))
+}
+=== expect codes ===
+E0053 4:11
+=== case method_range_argument_should_not_hide_the_error_of_the_call [2: unknown string method] ===
+prelude: std
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    let s = "abc"
+    print(s.contains(1..))
+}
+=== expect codes ===
+E0063 4:13
+E0023 4:22
+=== case method_range_argument_should_not_hide_the_error_of_the_call [3: safe access on a non-optional] ===
+prelude: std
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    let s = "abc"
+    print(xs?.contains(0..1))
+}
+=== expect codes ===
+E0049 4:11
+E0032 4:24
+=== case push_onto_a_range_index_should_report_e0021_alone [0: array] ===
+unused: keep
+=== source ===
+fn main() {
+    let mut xs = [1, 2]
+    xs[1..].push(4)
+    print(xs)
+}
+=== expect codes ===
+E0021 3:5
+=== case push_onto_a_range_index_should_report_e0021_alone [1: nested] ===
+unused: keep
+=== source ===
+fn main() {
+    let mut xs = [[1, 2]]
+    xs[0][1..].push(4)
+    print(xs)
+}
+=== expect codes ===
+E0021 3:5
+=== case a_range_index_read_should_leave_the_never_reassigned_warning ===
+unused: keep
+=== source ===
+fn main() {
+    let mut xs = [1, 2]
+    print(xs[1..])
+    print(xs)
+}
+=== expect codes ===
+W0002 2:13
+=== case range_index_should_report_a_base_that_is_no_array_once [0: array] ===
+=== source ===
+fn main() {
+    let xs = [1, 2, 3]
+    let t: [i64] = xs[0..2]
+    print(t)
+}
+=== expect codes ===
+=== case range_index_should_report_a_base_that_is_no_array_once [1: number] ===
+=== source ===
+fn main() {
+    let n = 5
+    print(n[0..true])
+}
+=== expect codes ===
+E0068 3:11
+=== case range_index_should_report_a_base_that_is_no_array_once [2: optional array] ===
+=== source ===
+fn main() {
+    let opt: [i64]? = [1]
+    print(opt[true..])
+}
+=== expect codes ===
+E0062 3:11
+=== case range_index_should_report_a_base_that_is_no_array_once [3: optional string] ===
+=== source ===
+fn main() {
+    let opt: string? = "ab"
+    print(opt[0..2])
+}
+=== expect codes ===
+E0062 3:11
+=== case range_bound_should_be_an_i64 [0: start] ===
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    print(xs[true..])
+}
+=== expect codes ===
+E0032 3:14
+=== case range_bound_should_be_an_i64 [1: end] ===
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    print(xs[0..true])
+}
+=== expect codes ===
+E0032 3:17
+=== case range_bound_should_be_an_i64 [2: inclusive end] ===
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    print(xs[..='a'])
+}
+=== expect codes ===
+E0032 3:17
+=== case range_bound_should_be_an_i64 [3] ===
+unused: keep
+=== source ===
+fn main() {
+    let mut xs = [1, 2, 3]
+    xs[0..true].push(4)
+    print(xs)
+}
+=== expect codes ===
+E0032 3:11
+=== case get_with_a_range_should_report_only_true_errors [0: failed safe access] ===
+=== source ===
+fn main() {
+    let s = "x"
+    print(s?.get(..) ?? "")
+}
+=== expect codes ===
+E0049 3:11
+E0023 3:18
+=== case get_with_a_range_should_report_only_true_errors [1: failed safe access, inclusive] ===
+=== source ===
+fn main() {
+    let s = "x"
+    print(s?.get(..=) ?? "")
+}
+=== expect codes ===
+E0049 3:11
+E0023 3:18
+=== case get_with_a_range_should_report_only_true_errors [2: failed safe access, no end] ===
+=== source ===
+fn main() {
+    let s = "x"
+    print(s?.get(1..=) ?? "")
+}
+=== expect codes ===
+E0049 3:11
+E0023 3:18
+=== case get_with_a_range_should_report_only_true_errors [3: failed safe access, nested optional] ===
+=== source ===
+fn main() {
+    let s: string?? = Some(Some("ab"))
+    print(s?.get(..) ?? "")
+}
+=== expect codes ===
+E0062 3:11
+E0023 3:18
+=== case get_with_a_range_should_report_only_true_errors [4: safe access on an optional] ===
+=== source ===
+fn main() {
+    let s: string? = "x"
+    print(s?.get(..) ?? "")
+}
+=== expect codes ===
+E0023 3:18
+=== case get_with_a_range_should_report_only_true_errors [5: plain] ===
+=== source ===
+fn main() {
+    let s = "x"
+    print(s.get(..) ?? "")
+}
+=== expect codes ===
+E0023 3:17
+=== case get_with_a_range_should_report_only_true_errors [6: failed safe access on a field] ===
+=== source ===
+struct Node {
+    name: string
+}
+
+fn main() {
+    let c = Node(name: "x")
+    print(c?.name.get(..) ?? "")
+}
+=== expect codes ===
+E0049 7:11
+=== case get_with_a_range_should_report_only_true_errors [7: wrong count] ===
+=== source ===
+fn f(n: i64) -> string {
+    return "x"
+}
+
+fn main() {
+    print(f(1, 2).get(..) ?? "")
+}
+=== expect codes ===
+E0053 6:11
+E0023 6:23
+=== case get_with_a_range_should_report_only_true_errors [8: unknown receiver] ===
+=== source ===
+fn main() {
+    print(nope?.get(..) ?? "")
+}
+=== expect codes ===
+E0033 2:11
+=== case get_with_a_range_should_report_only_true_errors [9: unknown receiver, bad bound] ===
+=== source ===
+fn main() {
+    print(nope.get(0..true) ?? "")
+}
+=== expect codes ===
+E0033 2:11
+E0032 2:23
+=== case get_with_a_range_should_report_only_true_errors [10: unknown receiver, no end] ===
+=== source ===
+fn main() {
+    print(nope.get(1..=) ?? "")
+}
+=== expect codes ===
+E0033 2:11
+=== case get_with_a_range_should_report_only_true_errors [11: unknown receiver, label] ===
+=== source ===
+fn main() {
+    print(nope.get(r: ..) ?? "")
+}
+=== expect codes ===
+E0033 2:11
+E0055 2:20
+=== case get_with_a_range_should_report_only_true_errors [12: unknown receiver, other method] ===
+=== source ===
+fn main() {
+    print(nope.foo(..))
+}
+=== expect codes ===
+E0033 2:11
+E0023 2:20
+=== case get_with_a_range_should_report_only_true_errors [13: array] ===
+=== source ===
+fn main() {
+    let xs = [1]
+    print(xs?.get(..) ?? 0)
+}
+=== expect codes ===
+E0049 3:11
+E0032 3:19
+=== case get_with_a_range_should_report_only_true_errors [14: index through failed safe access] ===
+=== source ===
+struct Node {
+    name: string
+}
+
+fn main() {
+    let c = Node(name: "x")
+    print(c?.name[..])
+}
+=== expect codes ===
+E0049 7:11
+E0023 7:19
+=== case get_with_a_range_should_report_only_true_errors [15: assignment through failed safe access] ===
+=== source ===
+struct Node {
+    name: string
+}
+
+fn main() {
+    let c = Node(name: "x")
+    c?.name[..] = "y"
+}
+=== expect codes ===
+E0049 7:5
+E0023 7:13
+=== case get_with_a_range_should_report_only_true_errors [16: nested optional] ===
+=== source ===
+fn main() {
+    let s: string?? = Some(Some("ab"))
+    print(s.get(0..1) ?? "")
+}
+=== expect codes ===
+E0062 3:11
+=== case get_with_a_range_should_report_only_true_errors [17: triple optional] ===
+=== source ===
+fn main() {
+    let s: string??? = Some(Some(Some("ab")))
+    print(s.get(0..1) ?? "")
+}
+=== expect codes ===
+E0062 3:11
+=== case get_with_a_range_should_report_only_true_errors [18: nested optional, no bounds] ===
+=== source ===
+fn main() {
+    let s: string?? = Some(Some("ab"))
+    print(s.get(..) ?? "")
+}
+=== expect codes ===
+E0062 3:11
+E0023 3:17
+=== case get_with_a_range_should_report_only_true_errors [19: nested optional, bad bound] ===
+=== source ===
+fn main() {
+    let s: string?? = Some(Some("ab"))
+    print(s.get(0..true) ?? "")
+}
+=== expect codes ===
+E0062 3:11
+E0032 3:20
+=== case get_with_a_range_should_report_only_true_errors [20: nested optional, label] ===
+=== source ===
+fn main() {
+    let s: string?? = Some(Some("ab"))
+    print(s.get(r: 0..1) ?? "")
+}
+=== expect codes ===
+E0062 3:11
+E0055 3:17
+=== case get_with_a_range_should_report_only_true_errors [21: nested optional, safe access] ===
+=== source ===
+fn main() {
+    let s: string?? = Some(Some("ab"))
+    print(s?.get(0..1) ?? "")
+}
+=== expect codes ===
+E0062 3:11
+=== case get_with_a_range_should_report_only_true_errors [22: nested optional array] ===
+=== source ===
+fn main() {
+    let xs: [i64]?? = Some(Some([1]))
+    print(xs.get(0..1) ?? 0)
+}
+=== expect codes ===
+E0062 3:11
+E0032 3:18
+=== case get_with_a_range_should_report_only_true_errors [23: optional, dot] ===
+=== source ===
+fn main() {
+    let s: string? = "ab"
+    print(s.get(0..1) ?? "")
+}
+=== expect codes ===
+E0062 3:11
+=== case get_with_a_range_should_report_only_true_errors [24: optional, bad bound] ===
+=== source ===
+fn main() {
+    let s: string? = "ab"
+    print(s.get(0..true) ?? "")
+}
+=== expect codes ===
+E0062 3:11
+E0032 3:20
+=== case get_with_a_range_should_report_only_true_errors [25: optional, no bounds] ===
+=== source ===
+fn main() {
+    let s: string? = "ab"
+    print(s.get(..) ?? "")
+}
+=== expect codes ===
+E0062 3:11
+E0023 3:17
+=== case get_with_a_range_should_report_only_true_errors [26: chain of failed safe accesses] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    print(s?.get(..)?.get(..) ?? "")
+}
+=== expect codes ===
+E0049 3:11
+E0023 3:18
+=== case get_with_a_range_should_report_only_true_errors [27: failed safe access after a poisoned call] ===
+=== source ===
+fn g(n: i64) -> string {
+    return "x"
+}
+fn main() {
+    print(g(nope)?.get(..) ?? "")
+}
+=== expect codes ===
+E0049 5:11
+E0033 5:13
+E0023 5:24
+=== case array_get_with_a_range_should_report_every_true_error [0: range second] ===
+prelude: std
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    print(xs.get(1, ..2) ?? 0)
+}
+=== expect codes ===
+E0053 3:11
+E0032 3:21
+=== case array_get_with_a_range_should_report_every_true_error [1: range first] ===
+prelude: std
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    print(xs.get(..2, 1) ?? 0)
+}
+=== expect codes ===
+E0053 3:11
+E0032 3:18
+=== case array_get_with_a_range_should_report_every_true_error [2: two ranges] ===
+prelude: std
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    print(xs.get(..1, ..2) ?? 0)
+}
+=== expect codes ===
+E0053 3:11
+E0032 3:18
+E0032 3:23
+=== case array_get_with_a_range_should_report_every_true_error [3: label] ===
+prelude: std
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    print(xs.get(at: ..2) ?? 0)
+}
+=== expect codes ===
+E0055 3:18
+E0032 3:22
+=== case array_get_with_a_range_should_report_every_true_error [4: label and count] ===
+prelude: std
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    print(xs.get(at: 1, ..2) ?? 0)
+}
+=== expect codes ===
+E0053 3:11
+E0055 3:18
+E0032 3:25
+=== case array_get_with_a_range_should_report_every_true_error [5: optional receiver, dot] ===
+prelude: std
+=== source ===
+fn main() {
+    let xs: [i64]? = [1, 2]
+    print(xs.get(1, ..2) ?? 0)
+}
+=== expect codes ===
+E0062 3:11
+E0053 3:11
+E0032 3:21
+=== case array_get_with_a_range_should_report_every_true_error [6: optional receiver, safe access] ===
+prelude: std
+=== source ===
+fn main() {
+    let xs: [i64]? = [1, 2]
+    print(xs?.get(1, ..2) ?? 0)
+}
+=== expect codes ===
+E0053 3:11
+E0032 3:22
+=== case array_get_with_a_range_should_report_every_true_error [7: nested optional receiver, safe access] ===
+prelude: std
+=== source ===
+fn main() {
+    let oo: [i64]?? = Some(Some([1, 2]))
+    print(oo?.get(1, ..2) ?? 0)
+}
+=== expect codes ===
+E0062 3:11
+E0053 3:11
+E0032 3:22
+=== case array_get_with_a_range_should_report_every_true_error [8: wrong other argument] ===
+prelude: std
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    print(xs.get(nope, ..2) ?? 0)
+}
+=== expect codes ===
+E0053 3:11
+E0033 3:18
+E0032 3:24
+=== case array_get_with_a_range_should_report_every_true_error [9: nested array] ===
+prelude: std
+=== source ===
+fn main() {
+    let xss = [[1]]
+    print(xss.get(0, ..1) ?? [0])
+}
+=== expect codes ===
+E0053 3:11
+E0032 3:22
+=== case array_get_with_a_range_should_report_every_true_error [10: single range, nested array] ===
+prelude: std
+=== source ===
+fn main() {
+    let xss = [[1]]
+    print(xss.get(..1) ?? [0])
+}
+=== expect codes ===
+E0032 3:19
+=== case array_get_with_a_range_should_report_every_true_error [11: two integers] ===
+prelude: std
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    print(xs.get(1, 2) ?? 0)
+}
+=== expect codes ===
+E0053 3:11
+=== case array_get_with_a_range_should_report_every_true_error [12: no argument] ===
+prelude: std
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    print(xs.get() ?? 0)
+}
+=== expect codes ===
+E0053 3:11
+=== case array_get_with_a_range_should_report_every_true_error [13: label on an integer] ===
+prelude: std
+=== source ===
+fn main() {
+    let xs = [1, 2]
+    print(xs.get(at: 1) ?? 0)
+}
+=== expect codes ===
+E0055 3:18
+=== case array_get_with_a_range_should_report_every_true_error [14: string, two arguments] ===
+prelude: std
+=== source ===
+fn main() {
+    let s = "ab"
+    print(s.get(1, ..2) ?? "")
+}
+=== expect codes ===
+E0053 3:11

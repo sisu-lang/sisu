@@ -391,6 +391,10 @@ impl TypeExpr {
             }
             TypeKind::Applied(applied) => {
                 applied.args.iter().any(|arg| arg.names_local_member(local))
+                    || applied
+                        .bindings
+                        .iter()
+                        .any(|binding| binding.ty.names_local_member(local))
             }
             TypeKind::Array(element) | TypeKind::Any(element) => element.names_local_member(local),
             TypeKind::Function { params, ret } => {
@@ -428,11 +432,21 @@ pub(crate) enum TypeKind {
     },
 }
 
-/// `Name<A, B>`; at least one argument. `angles` is `<` through `>`.
+/// `Item = T` in a bound or `extend` interface target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AssocBinding {
+    pub(crate) name: Ident,
+    pub(crate) ty: TypeExpr,
+    /// `name` through the end of `ty`.
+    pub(crate) span: Span,
+}
+
+/// `Name<A, B, Item = T>`; at least one argument or binding. `angles` is `<` through `>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Applied {
     pub(crate) name: Symbol,
     pub(crate) args: Vec<TypeExpr>,
+    pub(crate) bindings: Vec<AssocBinding>,
     pub(crate) angles: Span,
 }
 
@@ -962,7 +976,28 @@ impl fmt::Display for TypeExpr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
             TypeKind::Name(name) => f.write_str(name.as_str())?,
-            TypeKind::Applied(applied) => write!(f, "{}{}", applied.name, angled(&applied.args))?,
+            TypeKind::Applied(applied) => {
+                write!(f, "{}", applied.name)?;
+                if !applied.args.is_empty() || !applied.bindings.is_empty() {
+                    f.write_str("<")?;
+                    let mut first = true;
+                    for arg in &applied.args {
+                        if !first {
+                            f.write_str(", ")?;
+                        }
+                        first = false;
+                        write!(f, "{arg}")?;
+                    }
+                    for binding in &applied.bindings {
+                        if !first {
+                            f.write_str(", ")?;
+                        }
+                        first = false;
+                        write!(f, "{} = {}", binding.name.name, binding.ty)?;
+                    }
+                    f.write_str(">")?;
+                }
+            }
             TypeKind::Array(element) => write!(f, "[{element}]")?,
             TypeKind::SelfType => f.write_str("Self")?,
             TypeKind::Member { base, name } => write!(f, "{base}.{}", name.name)?,

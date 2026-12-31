@@ -170,11 +170,13 @@ and builds into every program.
 The file declares `Option` and `Result`. It also extends built-in types.
 All eight integer types have `min`, `max` and `clamp`. Signed integers also
 have `abs`. Arrays of any number type have `sum`, and `[T]` has
-`contains` when `T: Eq`. A user's file may not extend a built-in type (E0155).
+`contains` when `T: Eq`. A user's file may not extend a built-in type or a
+prelude or language interface (E0155).
 A panic in a function of the prelude names the call in the user's file.
 The names `print`, `eprint`, `panic`, `read_line`, `dbg` and `assert` stay built in: the
-checker and codegen write them. The **Language interface**s are in `lang.sisu`,
-which the compiler checks before the prelude.
+checker and codegen write them. The **Language interface**s and `Range<T>` are
+in `lang.sisu`, and internal iterator helpers (whose `$` names user source
+cannot lex) are in `hidden.sisu`; the compiler checks both before the prelude.
 
 **Type alias**:
 Another name for a type, declared with `type`: `type Grid = [[char?]]`. A
@@ -243,9 +245,10 @@ of sharing it, so a write that follows can skip the copy.
 _Avoid_: move (see **Last-use move**: the compiler's name for how mir hands it over, not the language rule)
 
 **Range**:
-`a..b`, covering `a` up to but not including `b`, or `a..=b`, which includes
-`b`. It appears in a `for` head, as a pattern, as an index, and as the
-argument of a string's `get`. It is not a value.
+A generic struct value `Range<T>` with fields `start`, `end`, `inclusive` and
+`done`. `a..b` and `a..=b` build a `Range<i64>`, which conforms to
+`Iterator<Item = i64>` and works in `for`, as an index and in `s.get(r)`.
+Partial ranges (`a..`, `..b`, `..=b` and `..`) stay syntax-only.
 
 **Slice**:
 The array or string that a range index gives, as in `xs[a..b]` or `s[a..b]`.
@@ -530,6 +533,7 @@ _Avoid_: derived, synthesized, auto-implemented
 An interface that the language itself uses. `Display` is for `print` and
 interpolation. `Eq` is for `==` and `!=`. `Ord` is for `<`, `<=`, `>` and `>=`.
 `NoCopy` marks a move-only struct or a generic parameter that accepts one.
+`Iterator` and `Iterable` are for `for` loops.
 `Error` is for the right side of `|` and for `main`. `Convert` is for `?`.
 
 **Requirement**:
@@ -546,9 +550,11 @@ through the type: `S.Item`. Inside a conformance, the choice is written
 `Item`.
 
 **`extend`**:
-A block that adds methods to a type declared elsewhere (`extend T { ... }`),
-or one conformance (`extend T: I { ... }`). Only the prelude may write a
-plain `extend` of a built-in type. From milestone 11, a block without an
+A block that adds methods to a type declared elsewhere (`extend T { ... }`)
+or one conformance (`extend T: I { ... }`). `extend I { ... }` adds static
+methods to every type that conforms to a user-defined interface `I`. Only the
+prelude may write a plain `extend` of a built-in type or extend a prelude or
+language interface. From milestone 11, a block without an
 interface lives in its type's module. A program may then conform a built-in
 type to an interface when it declares the interface or one of its
 arguments.
@@ -599,13 +605,25 @@ _Avoid_: generator, enumerator, cursor
 
 **Iterable**:
 A value that conforms to `Iterable`, so `for` can walk it: `iter()` gives
-an iterator over it. Arrays, ranges and every iterator are iterable.
+an iterator over it. Arrays of copyable elements, `Range<i64>` and copyable
+iterators are iterable. Move-only iterators, arrays of move-only elements
+such as `[File]`, and `string` are not iterable.
 _Avoid_: sequence, collection
 
 **Adapter**:
 An iterator that wraps another and changes what it gives, such as the
 result of `map` or `filter`.
 _Avoid_: combinator
+
+**Lazy method**:
+An `Iterable` method, such as `map`, `filter`, `take`, `take_while` or
+`filter_some`, that returns an adapter. It does no work until a `for` loop or
+an **Eager method** consumes it.
+
+**Eager method**:
+An `Iterable` method, such as `count`, `any`, `all`, `find`, `fold`,
+`to_array` or `sum`, that consumes an iterator right away and returns a
+result.
 
 ## Results
 

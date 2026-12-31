@@ -1,7 +1,7 @@
-error[E0156]: `Item` on `T` could come from `Source` or `Feed`
+error[E0156]: `Part` on `T` could come from `Source` or `Feed`
   --> E0156-alias.sisu:11:18
    |
-11 | type Both<T> = T.Item
+11 | type Both<T> = T.Part
    |                  ^^^^
 
 sisu: 1 error

@@ -1,0 +1,1255 @@
+=== case a_function_with_the_wrong_count_should_keep_its_result_type ===
+=== source ===
+fn g(n: i64) -> [string] { [] }
+fn f() {
+    let n: i64 = g(1, 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 3:18
+E0032 3:18
+=== case a_function_with_a_wrong_argument_should_keep_its_result_type ===
+=== source ===
+fn g(n: i64) -> [string] { [] }
+fn f() {
+    let n: i64 = g("s")
+}
+fn main() {}
+=== expect codes ===
+E0032 3:18
+E0032 3:20
+=== case a_method_with_the_wrong_count_should_keep_its_result_type ===
+=== source ===
+struct Node {
+    v: i64
+    fn ys(self, n: i64) -> [string] { [] }
+}
+fn f() {
+    let n: i64 = Node(v: 1).ys(1, 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 6:18
+E0032 6:18
+=== case a_method_of_a_generic_class_should_keep_the_result_of_its_receiver_arguments [0] ===
+=== source ===
+struct Bx<T> {
+    v: T
+    fn get(self, n: i64) -> T { self.v }
+}
+fn f() {
+    let s: string = Bx(v: 1).get(1, 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 6:21
+E0032 6:21
+=== case a_method_of_a_generic_class_should_keep_the_result_of_its_receiver_arguments [1] ===
+=== source ===
+struct Bx<T> {
+    v: T
+    fn get(self, n: i64) -> T { self.v }
+}
+fn f() {
+    let s: string = Bx(v: 1).get("s")
+}
+fn main() {}
+=== expect codes ===
+E0032 6:21
+E0032 6:34
+=== case an_interface_requirement_with_the_wrong_count_should_keep_its_result_type ===
+=== source ===
+interface Named {
+    fn name(self) -> string
+}
+struct Cat: Named {
+    fn name(self) -> string { "cat" }
+}
+fn show(n: any Named) {
+    let k: i64 = n.name(1)
+}
+fn main() {}
+=== expect codes ===
+E0053 8:18
+E0032 8:18
+=== case a_function_with_written_type_arguments_should_keep_the_result_they_fix [0] ===
+=== source ===
+fn gen<T>(t: T) -> [T] { [t] }
+fn f() {
+    let s: string = gen<i64>(1, 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 3:21
+E0032 3:21
+=== case a_function_with_written_type_arguments_should_keep_the_result_they_fix [1] ===
+=== source ===
+fn gen<T>(t: T) -> [T] { [t] }
+fn f() {
+    let s: string = gen<i64>("s")
+}
+fn main() {}
+=== expect codes ===
+E0032 3:21
+E0032 3:30
+=== case a_constructor_with_a_mistake_should_keep_its_class [0] ===
+=== source ===
+struct Pair {
+    a: [string]
+}
+fn f() {
+    let n: i64 = Pair([], [])
+}
+fn main() {}
+=== expect codes ===
+E0032 5:18
+E0065 5:23
+=== case a_constructor_with_a_mistake_should_keep_its_class [1] ===
+=== source ===
+struct Pair {
+    a: [string]
+}
+fn f() {
+    let n: i64 = Pair(a: 1)
+}
+fn main() {}
+=== expect codes ===
+E0032 5:18
+E0032 5:26
+=== case a_variant_with_a_mistake_should_keep_its_enum [0] ===
+=== source ===
+enum Opt {
+    Wrap([string])
+    Nope
+}
+fn f() {
+    let n: i64 = Opt.Wrap([], [])
+}
+fn main() {}
+=== expect codes ===
+E0053 6:18
+E0032 6:18
+=== case a_variant_with_a_mistake_should_keep_its_enum [1] ===
+=== source ===
+enum Opt {
+    Wrap([string])
+    Nope
+}
+fn f() {
+    let n: i64 = Opt.Wrap(1)
+}
+fn main() {}
+=== expect codes ===
+E0032 6:18
+E0032 6:27
+=== case a_variant_should_check_each_argument_after_a_failed_one [0] ===
+=== source ===
+enum E {
+    V(i64, i64)
+}
+fn f() {
+    let _v = E.V(missing_first, missing_second)
+}
+fn main() {}
+=== expect codes ===
+E0033 5:18
+E0033 5:33
+=== case a_variant_should_check_each_argument_after_a_failed_one [1] ===
+=== source ===
+enum E {
+    V(i64, i64)
+}
+fn f() {
+    let _v = E.V("s", missing_second)
+}
+fn main() {}
+=== expect codes ===
+E0032 5:18
+E0033 5:23
+=== case a_generic_function_with_an_unbound_result_should_stay_error_when_it_fails ===
+=== source ===
+fn gen<T>(t: T) -> [T] { [t] }
+fn f() {
+    let s: string = gen(1, 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 3:21
+=== case a_call_that_fails_its_block_bound_should_stay_error_when_the_count_is_wrong [0] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(xs: [Node], a: Node) {
+    let s: string = xs.contains(a, a)
+}
+fn main() {}
+=== expect codes ===
+E0053 3:21
+=== case a_call_that_fails_its_block_bound_should_stay_error_when_the_count_is_wrong [1] ===
+prelude: std
+=== source ===
+struct Node { d: any Display }
+fn f(xs: [Node], a: Node) {
+    let s: string = xs.contains(a)
+}
+fn main() {}
+=== expect codes ===
+E0154 3:21
+=== case an_interface_requirement_with_written_type_arguments_should_keep_the_result_they_fix ===
+=== source ===
+interface Keep {
+    fn keep<U>(self, x: U) -> [U]
+}
+fn show<T: Keep>(t: T) {
+    let s: string = t.keep<i64>(true)
+}
+fn main() {}
+=== expect codes ===
+E0032 5:21
+E0032 5:33
+=== case a_count_error_should_not_type_a_call_whose_bound_fails [0: a1] ===
+=== source ===
+struct Node { d: any Display }
+struct N { d: any Display }
+fn bq<T: Eq>(t: T) -> [T] { [t] }
+fn hb<T: Eq>(t: T) -> [string] { [] }
+fn ge<T: Eq>(n: T) -> T { n }
+fn h<T: Eq>(n: T) -> [string] { [] }
+struct Bx<T> {
+    v: T
+    fn mk<U: Eq>(self, u: U) -> T { self.v }
+}
+interface Keep {
+    fn keep<U: Eq>(self, x: U) -> [U]
+}
+fn f<T: Keep>(t: T) {
+    let s: string = bq<Node>(Node(d: 1), 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 15:21
+=== case a_count_error_should_not_type_a_call_whose_bound_fails [1: a2] ===
+=== source ===
+struct Node { d: any Display }
+struct N { d: any Display }
+fn bq<T: Eq>(t: T) -> [T] { [t] }
+fn hb<T: Eq>(t: T) -> [string] { [] }
+fn ge<T: Eq>(n: T) -> T { n }
+fn h<T: Eq>(n: T) -> [string] { [] }
+struct Bx<T> {
+    v: T
+    fn mk<U: Eq>(self, u: U) -> T { self.v }
+}
+interface Keep {
+    fn keep<U: Eq>(self, x: U) -> [U]
+}
+fn f<T: Keep>(t: T) {
+    let s: string = hb(Node(d: 1), 1)
+}
+fn main() {}
+=== expect codes ===
+E0053 15:21
+=== case a_count_error_should_not_type_a_call_whose_bound_fails [2: a3] ===
+=== source ===
+struct Node { d: any Display }
+struct N { d: any Display }
+fn bq<T: Eq>(t: T) -> [T] { [t] }
+fn hb<T: Eq>(t: T) -> [string] { [] }
+fn ge<T: Eq>(n: T) -> T { n }
+fn h<T: Eq>(n: T) -> [string] { [] }
+struct Bx<T> {
+    v: T
+    fn mk<U: Eq>(self, u: U) -> T { self.v }
+}
+interface Keep {
+    fn keep<U: Eq>(self, x: U) -> [U]
+}
+fn f<T: Keep>(t: T) {
+    let s: string = Bx(v: 1).mk<Node>(Node(d: 1), 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 15:21
+=== case a_count_error_should_not_type_a_call_whose_bound_fails [3: a4] ===
+=== source ===
+struct Node { d: any Display }
+struct N { d: any Display }
+fn bq<T: Eq>(t: T) -> [T] { [t] }
+fn hb<T: Eq>(t: T) -> [string] { [] }
+fn ge<T: Eq>(n: T) -> T { n }
+fn h<T: Eq>(n: T) -> [string] { [] }
+struct Bx<T> {
+    v: T
+    fn mk<U: Eq>(self, u: U) -> T { self.v }
+}
+interface Keep {
+    fn keep<U: Eq>(self, x: U) -> [U]
+}
+fn f<T: Keep>(t: T) {
+    let s: string = t.keep<Node>(Node(d: 1), 1)
+}
+fn main() {}
+=== expect codes ===
+E0053 15:21
+=== case a_count_error_should_not_type_a_call_whose_bound_fails [4: a5] ===
+=== source ===
+struct Node { d: any Display }
+struct N { d: any Display }
+fn bq<T: Eq>(t: T) -> [T] { [t] }
+fn hb<T: Eq>(t: T) -> [string] { [] }
+fn ge<T: Eq>(n: T) -> T { n }
+fn h<T: Eq>(n: T) -> [string] { [] }
+struct Bx<T> {
+    v: T
+    fn mk<U: Eq>(self, u: U) -> T { self.v }
+}
+interface Keep {
+    fn keep<U: Eq>(self, x: U) -> [U]
+}
+fn f<T: Keep>(t: T) {
+    let s: string = ge<N>()
+}
+fn main() {}
+=== expect codes ===
+E0053 15:21
+=== case a_count_error_should_not_type_a_call_whose_bound_fails [5: a6] ===
+=== source ===
+struct Node { d: any Display }
+struct N { d: any Display }
+fn bq<T: Eq>(t: T) -> [T] { [t] }
+fn hb<T: Eq>(t: T) -> [string] { [] }
+fn ge<T: Eq>(n: T) -> T { n }
+fn h<T: Eq>(n: T) -> [string] { [] }
+struct Bx<T> {
+    v: T
+    fn mk<U: Eq>(self, u: U) -> T { self.v }
+}
+interface Keep {
+    fn keep<U: Eq>(self, x: U) -> [U]
+}
+fn f<T: Keep>(t: T) {
+    let s: string = Bx(v: 1).mk(1, 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 15:21
+=== case a_count_error_should_not_type_a_call_whose_bound_fails [6: a9] ===
+=== source ===
+struct Node { d: any Display }
+struct N { d: any Display }
+fn bq<T: Eq>(t: T) -> [T] { [t] }
+fn hb<T: Eq>(t: T) -> [string] { [] }
+fn ge<T: Eq>(n: T) -> T { n }
+fn h<T: Eq>(n: T) -> [string] { [] }
+struct Bx<T> {
+    v: T
+    fn mk<U: Eq>(self, u: U) -> T { self.v }
+}
+interface Keep {
+    fn keep<U: Eq>(self, x: U) -> [U]
+}
+fn f<T: Keep>(t: T) {
+    let s: string = hb(1, 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 15:21
+=== case a_count_error_should_not_type_a_call_whose_bound_fails [7: a7] ===
+=== source ===
+struct Node { d: any Display }
+struct N { d: any Display }
+fn bq<T: Eq>(t: T) -> [T] { [t] }
+fn hb<T: Eq>(t: T) -> [string] { [] }
+fn ge<T: Eq>(n: T) -> T { n }
+fn h<T: Eq>(n: T) -> [string] { [] }
+struct Bx<T> {
+    v: T
+    fn mk<U: Eq>(self, u: U) -> T { self.v }
+}
+interface Keep {
+    fn keep<U: Eq>(self, x: U) -> [U]
+}
+fn f<T: Keep>(t: T) {
+    let s: string = ge<i64>(1, 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 15:21
+E0032 15:21
+=== case a_count_error_should_not_type_a_call_whose_bound_fails [8: a8] ===
+=== source ===
+struct Node { d: any Display }
+struct N { d: any Display }
+fn bq<T: Eq>(t: T) -> [T] { [t] }
+fn hb<T: Eq>(t: T) -> [string] { [] }
+fn ge<T: Eq>(n: T) -> T { n }
+fn h<T: Eq>(n: T) -> [string] { [] }
+struct Bx<T> {
+    v: T
+    fn mk<U: Eq>(self, u: U) -> T { self.v }
+}
+interface Keep {
+    fn keep<U: Eq>(self, x: U) -> [U]
+}
+fn f<T: Keep>(t: T) {
+    let s: string = h<i64>(1, 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 15:21
+E0032 15:21
+=== case a_count_error_should_not_type_a_call_whose_written_list_fails [0: b1] ===
+=== source ===
+fn h2<T>(t: T) -> [string] { [] }
+fn gen<T>(t: T) -> [T] { [t] }
+fn k() -> [string] { [] }
+struct B<T> {
+    v: T
+    fn g<U>(self, n: U) -> T { self.v }
+}
+fn f() {
+    let s: string = h2<i64, i64>(1, 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 9:21
+E0137 9:23
+=== case a_count_error_should_not_type_a_call_whose_written_list_fails [1: b2] ===
+=== source ===
+fn h2<T>(t: T) -> [string] { [] }
+fn gen<T>(t: T) -> [T] { [t] }
+fn k() -> [string] { [] }
+struct B<T> {
+    v: T
+    fn g<U>(self, n: U) -> T { self.v }
+}
+fn f() {
+    let s: string = B(v: 1).g<Nope>()
+}
+fn main() {}
+=== expect codes ===
+E0053 9:21
+E0030 9:31
+=== case a_count_error_should_not_type_a_call_whose_written_list_fails [2: b3] ===
+=== source ===
+fn h2<T>(t: T) -> [string] { [] }
+fn gen<T>(t: T) -> [T] { [t] }
+fn k() -> [string] { [] }
+struct B<T> {
+    v: T
+    fn g<U>(self, n: U) -> T { self.v }
+}
+fn f() {
+    let s: string = B(v: 1).g<i64, bool>()
+}
+fn main() {}
+=== expect codes ===
+E0053 9:21
+E0137 9:30
+=== case a_count_error_should_not_type_a_call_whose_written_list_fails [3: b4] ===
+=== source ===
+fn h2<T>(t: T) -> [string] { [] }
+fn gen<T>(t: T) -> [T] { [t] }
+fn k() -> [string] { [] }
+struct B<T> {
+    v: T
+    fn g<U>(self, n: U) -> T { self.v }
+}
+fn f() {
+    let s: string = B(v: 1).g<never>()
+}
+fn main() {}
+=== expect codes ===
+E0053 9:21
+E0138 9:31
+=== case a_count_error_should_not_type_a_call_whose_written_list_fails [4: b5] ===
+=== source ===
+fn h2<T>(t: T) -> [string] { [] }
+fn gen<T>(t: T) -> [T] { [t] }
+fn k() -> [string] { [] }
+struct B<T> {
+    v: T
+    fn g<U>(self, n: U) -> T { self.v }
+}
+fn f() {
+    let s: string = h2<Nope>(1, 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 9:21
+E0030 9:24
+=== case a_count_error_should_not_type_a_call_whose_written_list_fails [5: b6] ===
+=== source ===
+fn h2<T>(t: T) -> [string] { [] }
+fn gen<T>(t: T) -> [T] { [t] }
+fn k() -> [string] { [] }
+struct B<T> {
+    v: T
+    fn g<U>(self, n: U) -> T { self.v }
+}
+fn f() {
+    let s: string = gen<i64, i64>(1, 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 9:21
+E0137 9:24
+=== case a_count_error_should_not_type_a_call_whose_written_list_fails [6: b7] ===
+=== source ===
+fn h2<T>(t: T) -> [string] { [] }
+fn gen<T>(t: T) -> [T] { [t] }
+fn k() -> [string] { [] }
+struct B<T> {
+    v: T
+    fn g<U>(self, n: U) -> T { self.v }
+}
+fn f() {
+    let s: string = k<i64>(1)
+}
+fn main() {}
+=== expect codes ===
+E0053 9:21
+E0032 9:21
+E0137 9:22
+=== case a_built_in_call_with_a_label_or_argument_error_should_keep_its_result_type [0: c1] ===
+=== source ===
+enum E: Eq {
+    A
+    B
+}
+fn u() {}
+fn f(b: f64, e: E) {
+    let s: string = b.pow(n: 1.0)
+}
+fn main() {}
+=== expect codes ===
+E0032 7:21
+E0055 7:27
+=== case a_built_in_call_with_a_label_or_argument_error_should_keep_its_result_type [1: c3] ===
+=== source ===
+enum E: Eq {
+    A
+    B
+}
+fn u() {}
+fn f(b: f64, e: E) {
+    let s: string = e.eq(1)
+}
+fn main() {}
+=== expect codes ===
+E0032 7:21
+E0032 7:26
+=== case a_built_in_call_with_a_label_or_argument_error_should_keep_its_result_type [2: c4] ===
+=== source ===
+enum E: Eq {
+    A
+    B
+}
+fn u() {}
+fn f(b: f64, e: E) {
+    let s: string = print(n: 1)
+}
+fn main() {}
+=== expect codes ===
+E0043 7:21
+E0055 7:27
+=== case a_built_in_call_with_a_label_or_argument_error_should_keep_its_result_type [3: c5] ===
+=== source ===
+enum E: Eq {
+    A
+    B
+}
+fn u() {}
+fn f(b: f64, e: E) {
+    let s: string = panic(n: "x")
+}
+fn main() {}
+=== expect codes ===
+E0043 7:21
+E0055 7:27
+=== case a_built_in_call_with_a_label_or_argument_error_should_keep_its_result_type [4: c7] ===
+=== source ===
+enum E: Eq {
+    A
+    B
+}
+fn u() {}
+fn f(b: f64, e: E) {
+    let s: string = print(nope)
+}
+fn main() {}
+=== expect codes ===
+E0043 7:21
+E0033 7:27
+=== case a_built_in_call_with_a_label_or_argument_error_should_keep_its_result_type [5: c8] ===
+=== source ===
+enum E: Eq {
+    A
+    B
+}
+fn u() {}
+fn f(b: f64, e: E) {
+    let s: string = panic(1)
+}
+fn main() {}
+=== expect codes ===
+E0043 7:21
+E0032 7:27
+=== case a_generic_construction_with_a_written_list_should_keep_its_type_when_it_fails [0: d1] ===
+=== source ===
+struct B<T> {
+    v: T
+}
+enum E<T> {
+    V(T)
+}
+type C = E<i64>
+fn f() {
+    let s: string = B<i64>()
+}
+fn main() {}
+=== expect codes ===
+E0056 9:21
+E0032 9:21
+=== case a_generic_construction_with_a_written_list_should_keep_its_type_when_it_fails [1: d3] ===
+=== source ===
+struct B<T> {
+    v: T
+}
+enum E<T> {
+    V(T)
+}
+type C = E<i64>
+fn f() {
+    let s: string = B<i64>(v: "x")
+}
+fn main() {}
+=== expect codes ===
+E0032 9:21
+E0032 9:31
+=== case a_generic_construction_with_a_written_list_should_keep_its_type_when_it_fails [2: d4] ===
+=== source ===
+struct B<T> {
+    v: T
+}
+enum E<T> {
+    V(T)
+}
+type C = E<i64>
+fn f() {
+    let s: string = E<i64>.V()
+}
+fn main() {}
+=== expect codes ===
+E0053 9:21
+E0032 9:21
+=== case a_generic_construction_with_a_written_list_should_keep_its_type_when_it_fails [3: d7] ===
+=== source ===
+struct B<T> {
+    v: T
+}
+enum E<T> {
+    V(T)
+}
+type C = E<i64>
+fn f() {
+    let s: string = Some<i64>(1, 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 9:21
+E0032 9:21
+=== case a_generic_construction_with_a_written_list_should_keep_its_type_when_it_fails [4: d10] ===
+=== source ===
+struct B<T> {
+    v: T
+}
+enum E<T> {
+    V(T)
+}
+type C = E<i64>
+fn f() {
+    let s: string = C.V()
+}
+fn main() {}
+=== expect codes ===
+E0053 9:21
+E0032 9:21
+=== case a_failed_construction_should_not_type_a_call_whose_bound_or_written_list_fails [0: d13] ===
+=== source ===
+struct Node { d: any Display }
+struct B<T> {
+    v: T
+}
+struct Bq<T: Eq> {
+    v: T
+}
+enum Eq2<T: Eq> {
+    V(T)
+}
+struct Bq2<T: Eq> {
+    a: T
+    b: i64
+}
+type A<T> = Bq2<T>
+fn f() {
+    let s: string = Bq<Node>()
+}
+fn main() {}
+=== expect codes ===
+E0056 17:21
+=== case a_failed_construction_should_not_type_a_call_whose_bound_or_written_list_fails [1: d14] ===
+=== source ===
+struct Node { d: any Display }
+struct B<T> {
+    v: T
+}
+struct Bq<T: Eq> {
+    v: T
+}
+enum Eq2<T: Eq> {
+    V(T)
+}
+struct Bq2<T: Eq> {
+    a: T
+    b: i64
+}
+type A<T> = Bq2<T>
+fn f() {
+    let s: string = Eq2<Node>.V()
+}
+fn main() {}
+=== expect codes ===
+E0053 17:21
+=== case a_failed_construction_should_not_type_a_call_whose_bound_or_written_list_fails [2: d15] ===
+=== source ===
+struct Node { d: any Display }
+struct B<T> {
+    v: T
+}
+struct Bq<T: Eq> {
+    v: T
+}
+enum Eq2<T: Eq> {
+    V(T)
+}
+struct Bq2<T: Eq> {
+    a: T
+    b: i64
+}
+type A<T> = Bq2<T>
+fn f() {
+    let s: string = B<Nope>()
+}
+fn main() {}
+=== expect codes ===
+E0056 17:21
+E0030 17:23
+=== case a_failed_construction_should_not_type_a_call_whose_bound_or_written_list_fails [3: d16] ===
+=== source ===
+struct Node { d: any Display }
+struct B<T> {
+    v: T
+}
+struct Bq<T: Eq> {
+    v: T
+}
+enum Eq2<T: Eq> {
+    V(T)
+}
+struct Bq2<T: Eq> {
+    a: T
+    b: i64
+}
+type A<T> = Bq2<T>
+fn f() {
+    let s: string = A(a: Node(d: 1), b: "x")
+}
+fn main() {}
+=== expect codes ===
+E0154 17:21
+E0032 17:41
+=== case a_struct_construction_through_an_alias_should_not_keep_its_type_when_a_bound_fails [0: d17] ===
+=== source ===
+struct Node { d: any Display }
+struct Bq2<T: Eq> {
+    a: T
+    b: i64
+}
+type A<T> = Bq2<T>
+fn f() {
+    let s: string = A(a: Node(d: 1), b: missing)
+}
+fn main() {}
+=== expect codes ===
+E0154 8:21
+E0033 8:41
+=== case a_some_through_an_alias_should_keep_the_alias_type_when_it_fails [0: s1] ===
+=== source ===
+type G<T> = T
+type W<T> = [T]?
+type O = i64?
+type P<T> = T?
+type MM<T> = T??
+fn f() {
+    let s: string = W<i64>.Some(1, 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 7:21
+E0032 7:21
+=== case a_some_through_an_alias_should_keep_the_alias_type_when_it_fails [1: s2] ===
+=== source ===
+type G<T> = T
+type W<T> = [T]?
+type O = i64?
+type P<T> = T?
+type MM<T> = T??
+fn f() {
+    let s: string = O.Some(1, 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 7:21
+E0032 7:21
+=== case a_some_through_an_alias_should_keep_the_alias_type_when_it_fails [2: s3] ===
+=== source ===
+type G<T> = T
+type W<T> = [T]?
+type O = i64?
+type P<T> = T?
+type MM<T> = T??
+fn f() {
+    let s: string = G<i64?>.Some(1, 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 7:21
+E0032 7:21
+=== case a_some_through_an_alias_should_keep_the_alias_type_when_it_fails [3: s4] ===
+=== source ===
+type G<T> = T
+type W<T> = [T]?
+type O = i64?
+type P<T> = T?
+type MM<T> = T??
+fn f() {
+    let s: string = W<i64>.Some(n: [1])
+}
+fn main() {}
+=== expect codes ===
+E0032 7:21
+E0055 7:33
+=== case a_some_through_an_alias_should_keep_the_alias_type_when_it_fails [4: s5] ===
+=== source ===
+type G<T> = T
+type W<T> = [T]?
+type O = i64?
+type P<T> = T?
+type MM<T> = T??
+fn f() {
+    let s: string = O.Some(n: 1)
+}
+fn main() {}
+=== expect codes ===
+E0032 7:21
+E0055 7:28
+=== case a_some_through_an_alias_should_keep_the_alias_type_when_it_fails [5: s6] ===
+=== source ===
+type G<T> = T
+type W<T> = [T]?
+type O = i64?
+type P<T> = T?
+type MM<T> = T??
+fn f() {
+    let s: string = W<i64>.Some("a")
+}
+fn main() {}
+=== expect codes ===
+E0032 7:21
+E0032 7:33
+=== case a_some_through_an_alias_should_keep_the_alias_type_when_it_fails [6: s7] ===
+=== source ===
+type G<T> = T
+type W<T> = [T]?
+type O = i64?
+type P<T> = T?
+type MM<T> = T??
+fn f() {
+    let s: string = O.Some("a")
+}
+fn main() {}
+=== expect codes ===
+E0032 7:21
+E0032 7:28
+=== case a_some_through_an_alias_should_keep_the_alias_type_when_it_fails [7: s8] ===
+=== source ===
+type G<T> = T
+type W<T> = [T]?
+type O = i64?
+type P<T> = T?
+type MM<T> = T??
+fn f() {
+    W<i64>.Some(1, 2).push("a")
+}
+fn main() {}
+=== expect codes ===
+E0062 7:5
+E0053 7:5
+E0021 7:5
+=== case a_some_through_an_alias_should_keep_the_alias_type_when_it_fails [8: s9] ===
+=== source ===
+type G<T> = T
+type W<T> = [T]?
+type O = i64?
+type P<T> = T?
+type MM<T> = T??
+fn f() {
+    let s: string = P<i64>.Some(1, 2)
+}
+fn main() {}
+=== expect codes ===
+E0053 7:21
+E0032 7:21
+=== case a_some_through_an_alias_should_keep_the_alias_type_when_it_fails [9: s10] ===
+=== source ===
+type G<T> = T
+type W<T> = [T]?
+type O = i64?
+type P<T> = T?
+type MM<T> = T??
+fn f() {
+    let s: string = MM<i64>.Some(n: Some(1))
+}
+fn main() {}
+=== expect codes ===
+E0032 7:21
+E0055 7:34
+=== case a_some_through_an_alias_should_keep_the_alias_type_when_it_fails [10: s11] ===
+=== source ===
+type G<T> = T
+type W<T> = [T]?
+type O = i64?
+type P<T> = T?
+type MM<T> = T??
+fn f() {
+    let s: string = P.Some(n: 1)
+}
+fn main() {}
+=== expect codes ===
+E0055 7:28
+E0032 7:31
+=== case a_failed_some_should_get_no_warning_that_it_can_be_none [0: c1] ===
+=== source ===
+struct C {
+    v: i64
+}
+type O = i64?
+type P<T> = T?
+fn mk(a: i64) -> i64? { None }
+fn f(c: C?) {
+    print(Some<i64>(n: 1))
+}
+fn main() {}
+=== expect codes ===
+E0055 8:21
+=== case a_failed_some_should_get_no_warning_that_it_can_be_none [1: c2] ===
+=== source ===
+struct C {
+    v: i64
+}
+type O = i64?
+type P<T> = T?
+fn mk(a: i64) -> i64? { None }
+fn f(c: C?) {
+    print(Some<i64>(1, 2))
+}
+fn main() {}
+=== expect codes ===
+E0053 8:11
+=== case a_failed_some_should_get_no_warning_that_it_can_be_none [2: c3] ===
+=== source ===
+struct C {
+    v: i64
+}
+type O = i64?
+type P<T> = T?
+fn mk(a: i64) -> i64? { None }
+fn f(c: C?) {
+    print(Some<i64>("a"))
+}
+fn main() {}
+=== expect codes ===
+E0032 8:21
+=== case a_failed_some_should_get_no_warning_that_it_can_be_none [3: c4] ===
+=== source ===
+struct C {
+    v: i64
+}
+type O = i64?
+type P<T> = T?
+fn mk(a: i64) -> i64? { None }
+fn f(c: C?) {
+    print(O.Some(n: 1))
+}
+fn main() {}
+=== expect codes ===
+E0055 8:18
+=== case a_failed_some_should_get_no_warning_that_it_can_be_none [4: c5] ===
+=== source ===
+struct C {
+    v: i64
+}
+type O = i64?
+type P<T> = T?
+fn mk(a: i64) -> i64? { None }
+fn f(c: C?) {
+    print("x {Some<i64>(n: 1)}")
+}
+fn main() {}
+=== expect codes ===
+E0055 8:25
+=== case a_failed_some_should_get_no_warning_that_it_can_be_none [5: c6] ===
+=== source ===
+struct C {
+    v: i64
+}
+type O = i64?
+type P<T> = T?
+fn mk(a: i64) -> i64? { None }
+fn f(c: C?) {
+    print(Some(c.v))
+}
+fn main() {}
+=== expect codes ===
+E0062 8:16
+=== case a_failed_some_should_get_no_warning_that_it_can_be_none [6: c7] ===
+=== source ===
+struct C {
+    v: i64
+}
+type O = i64?
+type P<T> = T?
+fn mk(a: i64) -> i64? { None }
+fn f(c: C?) {
+    print("x {Some(c.v)}")
+}
+fn main() {}
+=== expect codes ===
+E0062 8:20
+=== case a_failed_some_should_get_no_warning_that_it_can_be_none [7: c8] ===
+=== source ===
+struct C {
+    v: i64
+}
+type O = i64?
+type P<T> = T?
+fn mk(a: i64) -> i64? { None }
+fn f(c: C?) {
+    print(P<i64>.Some(1, 2))
+}
+fn main() {}
+=== expect codes ===
+E0053 8:11
+=== case a_failed_some_should_get_no_warning_that_it_can_be_none [8: c10] ===
+=== source ===
+struct C {
+    v: i64
+}
+type O = i64?
+type P<T> = T?
+fn mk(a: i64) -> i64? { None }
+fn f(c: C?) {
+    print(Option.Some(c.v))
+}
+fn main() {}
+=== expect codes ===
+E0062 8:23
+=== case a_failed_some_should_get_no_warning_that_it_can_be_none [9: c11] ===
+=== source ===
+struct C {
+    v: i64
+}
+type O = i64?
+type P<T> = T?
+fn mk(a: i64) -> i64? { None }
+fn f(c: C?) {
+    print(Some<i64>(c.v))
+}
+fn main() {}
+=== expect codes ===
+E0062 8:21
+=== case a_failed_some_should_get_no_warning_that_it_can_be_none [10: c12] ===
+=== source ===
+struct C {
+    v: i64
+}
+type O = i64?
+type P<T> = T?
+fn mk(a: i64) -> i64? { None }
+fn f(c: C?) {
+    print((Some<i64>(n: 1)))
+}
+fn main() {}
+=== expect codes ===
+E0055 8:22
+=== case a_failed_some_should_get_no_warning_that_it_can_be_none [11: c9] ===
+=== source ===
+struct C {
+    v: i64
+}
+type O = i64?
+type P<T> = T?
+fn mk(a: i64) -> i64? { None }
+fn f(c: C?) {
+    print(mk(1, 2))
+}
+fn main() {}
+=== expect codes ===
+E0053 8:11
+W0015 8:11
+=== case a_failed_some_should_get_no_warning_that_it_can_be_none [12: c13] ===
+=== source ===
+struct C {
+    v: i64
+}
+type O = i64?
+type P<T> = T?
+fn mk(a: i64) -> i64? { None }
+fn f(c: C?) {
+    print({ Some<i64>(n: 1) })
+}
+fn main() {}
+=== expect codes ===
+W0015 8:11
+E0055 8:23
+=== case a_failed_some_should_get_no_warning_that_it_can_be_none [13: c14] ===
+=== source ===
+struct C {
+    v: i64
+}
+type O = i64?
+type P<T> = T?
+fn mk(a: i64) -> i64? { None }
+fn f(c: C?) {
+    print("x {mk(1, 2)}")
+}
+fn main() {}
+=== expect codes ===
+E0053 8:15
+W0015 8:15
+=== case a_labeled_mut_argument_should_leave_the_result_to_the_arguments [0] ===
+=== source ===
+fn keep<U>(mut x: U) -> U { x }
+fn f() {
+    let mut n = 1
+    let s = keep(v: mut n)
+    let t: string = s
+}
+fn main() {}
+=== expect codes ===
+W0002 1:16
+E0055 4:18
+=== case a_labeled_mut_argument_should_leave_the_result_to_the_arguments [1] ===
+=== source ===
+interface Keep {
+    fn keep<U>(self, mut x: U) -> U
+}
+fn g<T: Keep>(t: T) {
+    let mut n = 1
+    let s = t.keep(v: mut n)
+    let u: string = s
+}
+fn main() {}
+=== expect codes ===
+E0055 6:20
+=== case a_some_of_a_failed_call_should_be_untyped ===
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn f() {
+    let y = Some(h(1, 2))
+    let s: string = y
+}
+fn main() {}
+=== expect codes ===
+E0053 3:18
+=== case a_labeled_generic_call_should_still_report_an_open_parameter [0: let _ = id(first(xs: []))] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn main() {
+    let _ = id(first(xs: []))
+}
+=== expect codes ===
+E0050 4:16
+E0055 4:22
+=== case a_labeled_generic_call_should_still_report_an_open_parameter [1: let _a: i64? = id(first(xs: []))] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn main() {
+    let _a: i64? = id(first(xs: []))
+}
+=== expect codes ===
+E0055 4:29
+=== case a_labeled_generic_call_should_still_report_an_open_parameter [2: let _a: [i64]? = id(first(xs: []))] ===
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? { None }
+fn main() {
+    let _a: [i64]? = id(first(xs: []))
+}
+=== expect codes ===
+E0055 4:31
+=== case a_held_argument_in_a_function_with_a_signature_error_should_not_panic [0] ===
+=== source ===
+interface Source {
+    type Item
+    fn first(self) -> Item
+}
+struct Named: Source {
+    type Item = string
+    v: string
+    fn first(self) -> string { self.v }
+}
+fn puts<S: Source>(_s: string, _v: S.Item) -> S? { None }
+fn mk(name: string) -> Named? { Named(v: name) }
+fn nest_c(c: boon) -> i63 {
+    let a = [mk("a"), if c { puts("x", "y") } else { None }]
+    a.len()
+}
+fn main() {}
+
+=== expect codes ===
+E0030 12:14
+E0030 12:23
+=== case a_held_argument_in_a_function_with_a_signature_error_should_not_panic [1] ===
+=== source ===
+interface Source {
+    type Item
+    fn first(self) -> Item
+}
+struct Named: Source {
+    type Item = string
+    v: string
+    fn first(self) -> string { self.v }
+}
+fn puts<S: Source>(_s: string, _v: S.Item) -> S? { None }
+fn mk(name: string) -> Named? { Named(v: name) }
+fn nest_d(c: boon) -> i64 {
+    let a = [mk("a"), if c { puts("x", "y") } else { None }]
+    a.len()
+}
+fn main() {}
+
+=== expect codes ===
+E0030 12:14
+=== case call_value_wrong_count_should_keep_outer_param_return_type ===
+=== source ===
+fn f<T>(t: T, k: (T) -> [T]) {
+    let _x: i64 = k(t, t)
+}
+fn main() {}
+=== expect codes ===
+E0053 2:19
+E0032 2:19

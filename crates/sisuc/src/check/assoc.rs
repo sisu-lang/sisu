@@ -13,7 +13,7 @@ use super::reports::Reported;
 use super::{Checker, Definition, DiagnosticKind, Holder, Symbol, built_in_type};
 use crate::ast;
 use crate::conformance::{
-    BudgetExhausted, Cause, Stuck, normalize_failing, normalize_failing_budgeted,
+    BudgetExhausted, Cause, NormalizeMemo, Stuck, normalize_failing, normalize_failing_budgeted,
     normalize_open_budgeted, normalize_open_memo, normalize_open_noting,
 };
 use crate::diagnostic::{CannotExtendForm, UnknownForm, WideKind};
@@ -61,6 +61,10 @@ impl Choices {
     pub(super) fn iter(&self) -> std::slice::Iter<'_, Choice> {
         self.list.iter()
     }
+
+    pub(super) fn iter_mut(&mut self) -> std::slice::IterMut<'_, Choice> {
+        self.list.iter_mut()
+    }
 }
 
 /// What a bare name stands for where associated types are in scope.
@@ -86,10 +90,20 @@ impl Checker<'_> {
 
     /// `normalize` of a type that holds an associated type.
     fn normalized(&self, ty: Type, failed: Option<Type>) -> Option<Type> {
+        let reduced = reduce_assoc_with(&self.interfaces, &self.body.types.bounds, ty);
         let mut stuck = Vec::new();
-        let normal = normalize_failing(&self.conformances, ty, failed, &mut stuck);
+        let normal = normalize_failing(&self.conformances, reduced, failed, &mut stuck);
         self.record_stuck(stuck);
-        normal
+        let normal = normal?;
+        if normal != reduced && normal.has_assoc() {
+            Some(reduce_assoc_with(
+                &self.interfaces,
+                &self.body.types.bounds,
+                normal,
+            ))
+        } else {
+            Some(normal)
+        }
     }
 
     /// `normalize` keeping `Assoc` nodes whose base or interface arguments hold an `Infer`
@@ -98,17 +112,27 @@ impl Checker<'_> {
         if !ty.has_assoc() {
             return Some(ty);
         }
+        let reduced = reduce_assoc_with(&self.interfaces, &self.body.types.bounds, ty);
         let mut stuck = Vec::new();
-        let normal = normalize_open_noting(&self.conformances, ty, &mut stuck);
+        let normal = normalize_open_noting(&self.conformances, reduced, &mut stuck);
         self.record_stuck(stuck);
-        normal
+        let normal = normal?;
+        if normal != reduced && normal.has_assoc() {
+            Some(reduce_assoc_with(
+                &self.interfaces,
+                &self.body.types.bounds,
+                normal,
+            ))
+        } else {
+            Some(normal)
+        }
     }
 
     /// `normalize_open`, reusing `memo` across calls so shared type DAGs normalize once.
     pub(super) fn normalize_open_with_memo(
         &self,
         ty: Type,
-        memo: &mut FxHashMap<Type, Type>,
+        memo: &mut NormalizeMemo,
     ) -> Option<Type> {
         if !ty.has_assoc() {
             return Some(ty);
@@ -250,7 +274,9 @@ impl Checker<'_> {
             None => match owner.and_then(super::extend::holder_of) {
                 Some(Holder::Struct(id)) => Rc::clone(&self.structs[id.0].assoc),
                 Some(Holder::Enum(e)) => Rc::clone(&self.enums[e.0].assoc),
-                Some(Holder::Array | Holder::Number(_)) | None => Rc::default(),
+                Some(Holder::Array | Holder::Number(_) | Holder::Interface(_)) | None => {
+                    Rc::default()
+                }
             },
         }
     }
@@ -457,10 +483,21 @@ impl Checker<'_> {
             }
             found.sort_by_key(|&(at, ..)| at);
         }
-        found
+        let mut result: Vec<_> = found
             .into_iter()
             .map(|(_, interface, args, k)| (interface, args, k))
-            .collect()
+            .collect();
+        // Rule 3: copyable `I: Iterator` implies `I: Iterable` with the same `Item`.
+        if result.len() > 1
+            && self.is_iterator(self.lang.iterator)
+            && self.is_iterable(self.lang.iterable)
+            && result
+                .iter()
+                .any(|&(i, a, k)| i == self.lang.iterator && a == TypeArgs::NONE && k == 0)
+        {
+            result.retain(|&(i, a, k)| !(i == self.lang.iterable && a == TypeArgs::NONE && k == 0));
+        }
+        result
     }
 
     /// Resolves `found` for `base_ty.name`, reporting missing or ambiguous declarations.
@@ -473,7 +510,23 @@ impl Checker<'_> {
         match found[..] {
             [(interface, args, k)] => {
                 let k = u32::try_from(k).expect("an interface should have fewer than 2^32 types");
-                Ok(Type::intern(TypeKind::Assoc(base_ty, interface, args, k)))
+                let assoc = Type::intern(TypeKind::Assoc(base_ty, interface, args, k));
+                if self.pass1b.is_none()
+                    && (base_ty.has_assoc()
+                        || self.body.types.bounds.iter().any(|b| {
+                            b.list
+                                .iter()
+                                .any(|x| x.bindings.is_some() || self.is_iterator(x.interface))
+                        }))
+                {
+                    Ok(reduce_assoc_with(
+                        &self.interfaces,
+                        &self.body.types.bounds,
+                        assoc,
+                    ))
+                } else {
+                    Ok(assoc)
+                }
             }
             [] => {
                 let add = match self.declaring_assoc.get(&name.name).map(Vec::as_slice) {
@@ -599,14 +652,33 @@ impl Checker<'_> {
             // The declaration's bounds are over the interface's parameters, `Self` first.
             let mut with = vec![base];
             with.extend_from_slice(args.get());
+            let is_identity = is_identity_subst(&with, &self.interfaces[interface.0].type_params);
             let bounds: Vec<Bound> = (self.interfaces[interface.0].assoc[k as usize]
                 .bounds
                 .list
                 .iter())
-            .map(|b| Bound {
-                interface: b.interface,
-                args: b.args.subst(&with),
-                at: b.at,
+            .map(|b| {
+                if is_identity {
+                    return b.clone();
+                }
+                Bound {
+                    interface: b.interface,
+                    args: self.subst_args(b.args, &with),
+                    bindings: b.bindings.as_ref().map(|list| {
+                        list.iter()
+                            .map(|eq| super::interface::BoundBinding {
+                                declarer: eq.declarer,
+                                iargs: self.subst_args(eq.iargs, &with),
+                                k: eq.k,
+                                ty: self
+                                    .subst(eq.ty, &with)
+                                    .unwrap_or_else(|| eq.ty.subst(&with)),
+                                at: eq.at,
+                            })
+                            .collect()
+                    }),
+                    at: b.at,
+                }
             })
             .collect();
             let mut out = Vec::new();
@@ -615,6 +687,16 @@ impl Checker<'_> {
             self.closure_seen = seen;
             if let Err(j) = wide {
                 self.too_wide_assoc(ty, bounds[j].at);
+            }
+            let copyable = !self.interfaces[interface.0].assoc[k as usize]
+                .bounds
+                .poisoned_no_copy;
+            if copyable
+                && self.is_iterator(self.lang.iterator)
+                && out.contains(&(self.lang.iterator, TypeArgs::NONE))
+                && !out.contains(&(self.lang.iterable, TypeArgs::NONE))
+            {
+                out.push((self.lang.iterable, TypeArgs::NONE));
             }
             // The flag is final once its interface signature is done.
             if self.closure_inherits_failed(&out) {
@@ -644,21 +726,328 @@ impl Checker<'_> {
     }
 }
 
+pub(super) const REDUCE_CHAIN_LIMIT: usize = 512;
+
+fn is_identity_subst(with: &[Type], type_params: &[Symbol]) -> bool {
+    with.iter().enumerate().all(|(i, &t)| {
+        if let TypeKind::Param(name, p) = t.kind() {
+            p as usize == i && type_params.get(i).copied() == Some(name)
+        } else {
+            false
+        }
+    })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Non-memoized visits performed by `AssocReducer::step` on this thread.
+    pub(super) static REDUCE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Reduces associated type projections in `ty` under binding rules 1, 2, 4, and 5. Stops lazily
+/// when no binding matches and guards against cyclic bindings.
+pub(super) fn reduce_assoc_with(
+    interfaces: &[super::interface::InterfaceInfo],
+    scope_bounds: &[super::interface::Bounds],
+    ty: Type,
+) -> Type {
+    reduce_assoc_budgeted(interfaces, scope_bounds, ty, &mut None)
+        .expect("unbounded reduce_assoc should not hit a budget")
+}
+
+/// `reduce_assoc_with`, charging visited nodes to `budget`.
+pub(super) fn reduce_assoc_budgeted(
+    interfaces: &[super::interface::InterfaceInfo],
+    scope_bounds: &[super::interface::Bounds],
+    ty: Type,
+    budget: &mut Option<&mut usize>,
+) -> Result<Type, BudgetExhausted> {
+    if !ty.has_assoc() {
+        return Ok(ty);
+    }
+    let mut reducer = AssocReducer {
+        interfaces,
+        scope_bounds,
+        active: rustc_hash::FxHashSet::default(),
+        memo: FxHashMap::default(),
+        chain_depth: 0,
+        exhausted: false,
+        budget: budget.as_deref_mut(),
+    };
+    let (result, _) = reducer.step(ty);
+    if reducer.exhausted {
+        Err(BudgetExhausted)
+    } else {
+        Ok(result)
+    }
+}
+
+pub(super) struct AssocReducer<'a, 'b> {
+    interfaces: &'a [super::interface::InterfaceInfo],
+    scope_bounds: &'a [super::interface::Bounds],
+    active: rustc_hash::FxHashSet<Type>,
+    memo: FxHashMap<Type, Type>,
+    chain_depth: usize,
+    exhausted: bool,
+    budget: Option<&'b mut usize>,
+}
+
+impl<'a> AssocReducer<'a, '_> {
+    pub(super) fn new(
+        interfaces: &'a [super::interface::InterfaceInfo],
+        scope_bounds: &'a [super::interface::Bounds],
+    ) -> Self {
+        AssocReducer {
+            interfaces,
+            scope_bounds,
+            active: rustc_hash::FxHashSet::default(),
+            memo: FxHashMap::default(),
+            chain_depth: 0,
+            exhausted: false,
+            budget: None,
+        }
+    }
+
+    pub(super) fn reduce(&mut self, ty: Type) -> Type {
+        self.step(ty).0
+    }
+}
+
+impl AssocReducer<'_, '_> {
+    /// Returns `(reduced_type, tainted)`, where `tainted` is true when any subtree hit an active
+    /// cycle, the chain limit, or budget exhaustion. Untainted subtrees are memoized even when an
+    /// outer ancestor is in `self.active`.
+    fn step(&mut self, ty: Type) -> (Type, bool) {
+        if self.exhausted || !ty.has_assoc() {
+            return (ty, self.exhausted);
+        }
+        if self.chain_depth >= REDUCE_CHAIN_LIMIT {
+            return (ty, true);
+        }
+        if crate::conformance::spend_budget(&mut self.budget, 1).is_err() {
+            self.exhausted = true;
+            return (ty, true);
+        }
+        if let Some(&done) = self.memo.get(&ty) {
+            return (done, false);
+        }
+        #[cfg(test)]
+        REDUCE_STEPS.set(REDUCE_STEPS.get() + 1);
+        let (result, tainted) = crate::conformance::ensure_stack(|| {
+            let mut child_tainted = false;
+            let current = ty.map_children(|child| {
+                let (next, tainted) = self.step(child);
+                child_tainted |= tainted;
+                next
+            });
+            if self.exhausted {
+                return (ty, true);
+            }
+            let TypeKind::Assoc(next_base, iface, next_args, k) = current.kind() else {
+                return (current, child_tainted);
+            };
+            let (rhs, match_tainted) =
+                self.match_assoc_binding(current, next_base, iface, next_args, k as usize);
+            let Some(rhs) = rhs else {
+                return (current, child_tainted || match_tainted);
+            };
+            if rhs == current {
+                return (current, child_tainted || match_tainted);
+            }
+            if !self.active.insert(current) {
+                return (current, true);
+            }
+            self.chain_depth += 1;
+            let (reduced, rhs_tainted) = self.step(rhs);
+            self.chain_depth -= 1;
+            self.active.remove(&current);
+            (reduced, child_tainted || match_tainted || rhs_tainted)
+        });
+        if !tainted {
+            self.memo.insert(ty, result);
+        }
+        (result, tainted)
+    }
+
+    pub(super) fn reduce_args(&mut self, args: TypeArgs) -> (TypeArgs, bool) {
+        if !args.has_assoc() {
+            return (args, false);
+        }
+        let slice = args.get();
+        let mut tainted = false;
+        let mut changed: Option<Vec<Type>> = None;
+        for (idx, &arg) in slice.iter().enumerate() {
+            let (next, t) = self.step(arg);
+            tainted |= t;
+            if let Some(out) = &mut changed {
+                out.push(next);
+            } else if next != arg {
+                let mut out = Vec::with_capacity(slice.len());
+                out.extend_from_slice(&slice[..idx]);
+                out.push(next);
+                changed = Some(out);
+            }
+            if self.exhausted {
+                return (args, true);
+            }
+        }
+        let out = changed.map_or(args, |v| TypeArgs::intern(&v));
+        (out, tainted)
+    }
+
+    fn match_assoc_binding(
+        &mut self,
+        current: Type,
+        base: Type,
+        iface: InterfaceId,
+        iargs: TypeArgs,
+        k: usize,
+    ) -> (Option<Type>, bool) {
+        let mut lazy = Vec::new();
+        {
+            let (list, with, allows_no_copy): (&[Bound], Option<Vec<Type>>, bool) =
+                if let TypeKind::Param(_, place) = base.kind() {
+                    let Some(bounds) = self.scope_bounds.get(place as usize) else {
+                        return (None, false);
+                    };
+                    (
+                        &bounds.list,
+                        None,
+                        bounds.no_copy || bounds.poisoned_no_copy,
+                    )
+                } else if let TypeKind::Assoc(owner, owner_iface, owner_args, owner_k) = base.kind()
+                {
+                    let Some(iface_info) = self.interfaces.get(owner_iface.0) else {
+                        return (None, false);
+                    };
+                    let Some(assoc) = iface_info.assoc.get(owner_k as usize) else {
+                        return (None, false);
+                    };
+                    let mut with = Vec::with_capacity(1 + owner_args.get().len());
+                    with.push(owner);
+                    with.extend_from_slice(owner_args.get());
+                    let is_identity = is_identity_subst(&with, &iface_info.type_params);
+                    (
+                        &assoc.bounds.list,
+                        (!is_identity).then_some(with),
+                        assoc.bounds.no_copy || assoc.bounds.poisoned_no_copy,
+                    )
+                } else {
+                    return (None, false);
+                };
+            for b in list.iter().flat_map(Bound::bindings_iter) {
+                if b.declarer != iface || b.k != k || b.iargs.get().len() != iargs.get().len() {
+                    continue;
+                }
+                let (cand_iargs, cand_ty) = match &with {
+                    Some(with) => (b.iargs.subst(with), b.ty.subst(with)),
+                    None => (b.iargs, b.ty),
+                };
+                if cand_iargs == iargs {
+                    return (Some(cand_ty), false);
+                }
+                if cand_iargs.has_assoc() {
+                    lazy.push((cand_iargs, cand_ty));
+                }
+            }
+            // Rule 3: copyable `I: Iterator` implies `Iterable` with `I.Iter == I` and
+            // `I.Item == I.Iterator.Item`.
+            if !allows_no_copy
+                && iargs == TypeArgs::NONE
+                && self.interfaces.get(iface.0).is_some_and(|info| {
+                    info.name.span.in_prelude() && info.name.name.as_str() == "Iterable"
+                })
+                && let Some(iter_id) = find_iterator_in_bounds(self.interfaces, list)
+            {
+                let rhs = match k {
+                    0 => Some(Type::intern(TypeKind::Assoc(
+                        base,
+                        iter_id,
+                        TypeArgs::NONE,
+                        0,
+                    ))),
+                    1 => Some(base),
+                    _ => None,
+                };
+                if rhs.is_some() {
+                    return (rhs, false);
+                }
+            }
+        }
+        if lazy.is_empty() {
+            return (None, false);
+        }
+        if !self.active.insert(current) {
+            return (None, true);
+        }
+        self.chain_depth += 1;
+        let mut found = None;
+        let mut tainted = false;
+        for (cand_iargs, cand_ty) in lazy {
+            let (reduced, t) = self.reduce_args(cand_iargs);
+            tainted |= t;
+            if self.exhausted {
+                break;
+            }
+            if reduced == iargs {
+                found = Some(cand_ty);
+                break;
+            }
+        }
+        self.chain_depth -= 1;
+        self.active.remove(&current);
+        (found, tainted)
+    }
+}
+
+fn find_iterator_in_bounds(
+    interfaces: &[super::interface::InterfaceInfo],
+    list: &[Bound],
+) -> Option<InterfaceId> {
+    let mut stack: Vec<InterfaceId> = list
+        .iter()
+        .filter(|b| b.args == TypeArgs::NONE)
+        .map(|b| b.interface)
+        .collect();
+    let mut seen = rustc_hash::FxHashSet::default();
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(info) = interfaces.get(id.0) else {
+            continue;
+        };
+        if info.name.span.in_prelude() && info.name.name.as_str() == "Iterator" {
+            return Some(id);
+        }
+        for b in &info.inherits {
+            if b.args == TypeArgs::NONE {
+                stack.push(b.interface);
+            }
+        }
+    }
+    None
+}
+
 /// Normalizes `ty` for unification using disjoint checker fields so callers may borrow
 /// `self.table`. Concrete `Assoc` types normalize strictly; open `Assoc` types normalize only when
 /// their conformance already resolves them to a different type without stalling.
 pub(super) fn normalize_unify_with(
     conformances: &crate::tir::Conformances,
+    interfaces: &[super::interface::InterfaceInfo],
+    scope_bounds: &[super::interface::Bounds],
     loops: &std::cell::RefCell<super::StuckChoices>,
     ty: Type,
 ) -> Option<Type> {
-    normalize_unify_budgeted(conformances, loops, ty, &mut None)
+    normalize_unify_budgeted(conformances, interfaces, scope_bounds, loops, ty, &mut None)
         .expect("unbounded normalize_unify should not hit a budget")
 }
 
 /// `normalize_unify_with`, charging normalization and conformance matching to `budget`.
 pub(super) fn normalize_unify_budgeted(
     conformances: &crate::tir::Conformances,
+    interfaces: &[super::interface::InterfaceInfo],
+    scope_bounds: &[super::interface::Bounds],
     loops: &std::cell::RefCell<super::StuckChoices>,
     ty: Type,
     budget: &mut Option<&mut usize>,
@@ -666,11 +1055,21 @@ pub(super) fn normalize_unify_budgeted(
     if !ty.has_assoc() {
         return Ok(None);
     }
+    let reduced = reduce_assoc_budgeted(interfaces, scope_bounds, ty, budget)?;
     let mut stuck = Vec::new();
-    let normal = if ty.holds_infer() {
-        normalize_open_budgeted(conformances, ty, &mut stuck, budget)?.filter(|&done| done != ty)
+    let normal = if reduced.holds_infer() {
+        normalize_open_budgeted(conformances, reduced, &mut stuck, budget)?
+            .filter(|&done| done != ty)
     } else {
-        normalize_failing_budgeted(conformances, ty, None, &mut stuck, budget)?
+        normalize_failing_budgeted(conformances, reduced, None, &mut stuck, budget)?
+            .map(|done| {
+                if done != reduced && done.has_assoc() {
+                    reduce_assoc_budgeted(interfaces, scope_bounds, done, budget)
+                } else {
+                    Ok(done)
+                }
+            })
+            .transpose()?
     };
     record_stuck_in(loops, stuck);
     Ok(normal)

@@ -1,0 +1,67 @@
+// Hidden prelude declarations loaded at `PRELUDE_BASE`. Names starting with `$` cannot be
+// lexed in user source files.
+
+struct $ArrayIter<T> {
+    items: [T]
+    index: i64
+}
+
+extend<T> $ArrayIter<T>: Iterator {
+    type Item = T
+    fn next(mut self) -> T? {
+        if self.index >= self.items.len() {
+            return None
+        }
+        let item = self.items[self.index]
+        self.index += 1
+        item
+    }
+}
+
+extend<T> $ArrayIter<T>: Display {
+    fn to_string(self) -> string {
+        "<iterator of {$type_name<T>()}>"
+    }
+}
+
+extend<T> [T]: Iterable {
+    type Item = T
+    type Iter = $ArrayIter<T>
+    fn iter(self) -> $ArrayIter<T> {
+        $ArrayIter(items: self, index: 0)
+    }
+}
+
+extend Range<i64>: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? {
+        if self.done {
+            return None
+        }
+        if self.inclusive && self.start > self.end {
+            self.done = true
+            return None
+        }
+        if !self.inclusive && self.start >= self.end {
+            self.done = true
+            return None
+        }
+        let value = self.start
+        if self.inclusive && self.start == self.end {
+            self.done = true
+        } else {
+            self.start += 1
+        }
+        value
+    }
+}
+
+extend<T: Display> Range<T>: Display {
+    fn to_string(self) -> string {
+        if self.inclusive {
+            "{self.start}..={self.end}"
+        } else {
+            "{self.start}..{self.end}"
+        }
+    }
+}

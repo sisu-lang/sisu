@@ -4,6 +4,9 @@ Status: accepted, 2026-10-13. It settles which names milestone 5 makes
 visible in every file. Changed in part by
 [ADR 0046](0046-structs-replace-classes.md) (built 2026-12-27): `AnyObject` is
 removed, and `NoCopy` is added ([ADR 0057](0057-move-only-structs.md)).
+Changed in part by
+[ADR 0065](0065-interface-extensions-and-iterators.md) (2026-12-30):
+`Iterator`, `Iterable` and `Range` live in `lang.sisu`.
 
 The prelude is the set of names visible in every file without an import. A
 name belongs in it only if almost every program uses it, or the language
@@ -74,8 +77,10 @@ same reason.
 - A function that does not meet the rule goes in a module, such as `os` and
   `io` in milestone 11.
 
-Note (2026-11-14, ADR 0051; updated 2026-12-28, 2026-12-29): `Error`, `Convert`
-and `AnyError` will live in `lang.sisu`, not in the prelude. `ContextError`
+Note (2026-11-14, ADR 0051; updated 2026-12-28, 2026-12-29, 2026-12-30):
+`Error`, `Convert` and `AnyError` will live in `lang.sisu`, not in the
+prelude. `Iterator`, `Iterable` and `Range` live in `lang.sisu`
+([ADR 0065](0065-interface-extensions-and-iterators.md)). `ContextError`
 will live in `prelude.sisu` beside `Result.context`. `io` and `env` now arrive
 in Horizon 2 ([ADR 0027](0027-what-sisu-is-for.md)). `read_file`, `write_file`
 and `IoError` stay a temporary prelude exception until Horizon 2 moves them

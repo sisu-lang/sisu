@@ -1,14 +1,14 @@
 interface Source {
-    type Item
-    fn next(self) -> Item?
+    type Part
+    fn next(self) -> Part?
 }
 
 interface Feed {
-    type Item
+    type Part
     fn feed(self) -> i64
 }
 
-type Both<T> = T.Item
+type Both<T> = T.Part
 
 fn main() {
     print(1)

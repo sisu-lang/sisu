@@ -1,0 +1,14 @@
+error[E0154]: `Box<I>` does not conform to `Summable`
+ --> E0154-conditional-binding.sisu:8:56
+  |
+6 | extend<I: Iterator<Item = i64>> Box<I>: Summable { fn total(self) -> i64 { 42 } }
+  |           -------------------- this conformance needs `I: Iterator<Item = i64>`
+7 | fn run<S: Summable>(s: S) -> i64 { s.total() }
+  |           -------- required by this bound
+8 | fn generic_caller<I: Iterator>(b: Box<I>) -> i64 { run(b) }
+  |                                                        ^
+  |
+  = help: add a bound: `I: Iterator<Item = i64>`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0154

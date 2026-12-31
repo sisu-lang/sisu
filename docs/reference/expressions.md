@@ -416,6 +416,8 @@ Only an array takes a single index. A `string` takes only a range index ([Substr
 
 `xs[a..b]` is a range index. It gives the elements from `a` up to, but not including, `b`. A range outside the array is a panic ([Range indexes](arrays.md#range-indexes)).
 
+A full range `start..end` or `start..=end` is an expression of type `Range<i64>` ([Range](types.md#range)). A stored range works in `xs[r]`, `s[r]` and `s.get(r)`.
+
 ## return, break and continue
 
 `return`, `break` and `continue` are expressions of the type `never` ([Types](types.md#never)). They can stand wherever an expression can. Each one takes everything to its right that an expression can take, so `a ?? return b ?? 7` is `a ?? return (b ?? 7)`.

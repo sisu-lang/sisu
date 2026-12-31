@@ -93,12 +93,12 @@ enum E2 {
     V(i64, i64)
 }
 interface Has {
-    type Item
+    type Part
 }
 struct Box<A, B> {
     a: A
 }
-type Alias<T> = Box<T, T.Item>
+type Alias<T> = Box<T, T.Part>
 type Bqa<T> = Bq<T>
 enum Bv<T> {
     B(v: T)
@@ -370,17 +370,17 @@ enum EqChoice<T: Eq> {
 type EqChoiceAlias<T> = EqChoice<T>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct HasWrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct AssocPair<A, B> {
     a: A?
     b: B?
 }
-type AssocPairAlias<T> = AssocPair<T, T.Item>
+type AssocPairAlias<T> = AssocPair<T, T.Part>
 fn generic<U: Named, V, W: Km>(u: U, v: V, c: bool, d: bool, k: i64, n: any Named, p: any Pet, op: (any Pet)?, ob: Bx?, w: W?, st: St) {
     let mut mq: (any Pet)? = op
     let mut mu = g()
@@ -606,7 +606,7 @@ loop { break None }
 { [] }
 if c { [] } else { [] }
 loop { if c { break 1 }; break "x" }
-# A variant with two fields that is given a name that is not bound, and an alias over `T.Item`
+# A variant with two fields that is given a name that is not bound, and an alias over `T.Part`
 # that is given an argument that does not conform.
 E2.V(missing, k)
 Alias(a: Rock())

@@ -32,6 +32,7 @@ source.rs	<sisuc::source::LineIndex>::line_start
 source.rs	<sisuc::source::LineIndex>::render_line
 ## Only a program with no generic item and no recorded prelude use reaches these fast-path checks and names. No fixed seed is one. In one sample, 6 of 6257 generated inputs were, and `tests/run` reaches them.
 mono.rs	sisuc::mono::prelude_method_of_outside_type
+tir.rs	<sisuc::tir::Conformances>::prune_above
 types.rs	sisuc::types::write_method
 ## Only a value over 256 bytes reaches these: it stays in memory (ADR 0048). The generator makes no type that large; the `wide_enum` cases of `tests/run` reach them.
 codegen/layout.rs	<sisuc::codegen::Codegen>::pair_field
@@ -43,9 +44,8 @@ check/place.rs	sisuc::check::place::spilled_index
 check/generic.rs	<sisuc::check::Checker>::check_open_wait
 check/generic.rs	<sisuc::check::Checker>::resolve_open_wait_type
 check/join.rs	<sisuc::check::Checker>::open_wrap_if_needed
-## Only a bounded generic call or bounded generic type alias that opens in a join or expected-type check reaches these helpers. The generator does not emit that shape. `generic_join_any_and_bounded_alias_should_run.sisu` reaches them.
+## Only a bounded generic call or bounded generic type alias that opens in a join or expected-type check reaches this helper. The generator does not emit that shape. `generic_join_any_and_bounded_alias_should_run.sisu` reaches it.
 check/interface.rs	<sisuc::check::Checker>::applied_bound_has_local_arg
-check/interface.rs	<sisuc::check::Checker>::conforms_applied
 ## Only a multi-depth optional join with nested `any` type arguments reaches this helper. The generator does not emit nested `any` type arguments in multi-depth optional joins. `generic_join_any_and_bounded_alias_should_run.sisu` reaches it.
 check/join.rs	<sisuc::check::Checker>::fill_clash_args
 ## Valid programs reach this helper only on a line-initial `{`, as in `nested_held_argument_should_keep_inner_and_outer_values.sisu:198`. The generator never starts a line with `{`.
@@ -67,21 +67,17 @@ check/generic.rs	<sisuc::check::Checker>::advance_deferred_watches
 check/generic.rs	<sisuc::check::Checker>::defer_tied_arg
 check/generic.rs	<sisuc::check::Checker>::normalize_place_for_value
 check/generic.rs	<sisuc::check::Checker>::report_tied_arg
+check/generic.rs	<sisuc::check::Checker>::settled_pair
 check/generic.rs	<sisuc::check::generic::Bindings>::bind_all
 check/generic.rs	<sisuc::check::generic::DeferredCheck>::pending_watches_mut
 check/generic.rs	<sisuc::check::generic::origins::Origins>::raw
 check/infer.rs	<sisuc::check::infer::KahnRootKey as core::cmp::PartialEq>::eq
-check/infer.rs	<sisuc::check::infer::KahnRootKey as core::hash::Hash>::hash
-check/infer.rs	<sisuc::check::infer::Table>::default_numeric_ty
 check/infer.rs	<sisuc::check::infer::Table>::find_root
 check/infer.rs	<sisuc::check::infer::Table>::obligation_info
 check/infer.rs	<sisuc::check::infer::Table>::pair_reported_open
 check/infer.rs	<sisuc::check::infer::Table>::slice_reported_open
-check/infer.rs	<sisuc::check::infer::Table>::take_final_added
-check/infer.rs	<sisuc::check::infer::Table>::take_final_bound
-check/infer.rs	<sisuc::check::infer::Table>::take_final_done
+check/infer.rs	<sisuc::check::infer::Table>::take_final_events
 check/infer.rs	<sisuc::check::infer::Table>::take_final_unions
-check/infer.rs	<sisuc::check::infer::Table>::take_int_woken
 check/infer/checker.rs	<sisuc::check::Checker>::commit_default_int_roots
 check/infer/checker.rs	<sisuc::check::Checker>::commit_default_ints
 check/infer/checker.rs	<sisuc::check::Checker>::mask_place_for_open_assoc
@@ -107,11 +103,8 @@ check/infer/defaulting.rs	<sisuc::check::infer::Table>::open_open_assocs_in
 check/infer/defaulting.rs	<sisuc::check::infer::Table>::walk_assoc_roots
 check/infer/defaulting.rs	<sisuc::check::infer::defaulting::GenericPatTrie>::insert
 check/infer/defaulting.rs	<sisuc::check::infer::defaulting::GenericPatTrie>::query
-check/infer/resolve.rs	<sisuc::check::infer::Table>::holds_open_any
 check/infer/resolve.rs	<sisuc::check::infer::Table>::mark_local
 check/infer/shape.rs	<sisuc::check::infer::shape::PendingWatches>::advance_after_settled
-check/infer/shape.rs	sisuc::check::infer::shape::outside_roots
-check/infer/shape.rs	sisuc::check::infer::shape::push_outside_roots
 check/join.rs	<sisuc::check::Checker>::collect_deferred_join_types
 check/join.rs	<sisuc::check::Checker>::drain_final_events
 check/join.rs	<sisuc::check::Checker>::drain_final_unions
@@ -132,17 +125,13 @@ check/join.rs	<sisuc::check::join::FinalKahn>::next_gen
 check/join.rs	<sisuc::check::join::FinalKahn>::promote
 check/join.rs	<sisuc::check::join::FinalKahn>::push_ready
 check/join.rs	<sisuc::check::join::FinalKahn>::reblock_if_produced
-check/join.rs	<sisuc::check::join::FinalKahn>::register_or_update_producer
 check/join.rs	<sisuc::check::join::FinalKahn>::repromote
 check/join.rs	<sisuc::check::join::FinalKahn>::retire
 check/join.rs	<sisuc::check::join::FinalKahn>::set_live_ob
 check/join.rs	<sisuc::check::join::FinalKahn>::suspend
 check/join.rs	<sisuc::check::join::RetiredSet>::insert
-check/join.rs	sisuc::check::join::cached_open_roots
 check/join.rs	sisuc::check::join::dedup_deferred_join_types
-check/join.rs	sisuc::check::join::ensure_cached_open_roots
 check/join.rs	sisuc::check::join::pick_held_watch_root
-check/join.rs	sisuc::check::join::pick_watch_root_from
 check/join.rs	sisuc::check::join::wrap_descent
 check/mut_args.rs	<sisuc::check::Checker>::defer_mut_arg
 check/mut_args.rs	<sisuc::check::Checker>::report_mut_arg
@@ -187,3 +176,7 @@ check/infer/checker.rs	<sisuc::check::Checker>::try_unify_speculative
 check/infer/unify.rs	<sisuc::check::infer::Table>::unify_speculative
 ## Only `assert` with an interpolated string reaches `AssertTextScan::at_interp_end`. The generator does not emit interpolated strings inside `assert`.
 check/prelude.rs	<sisuc::check::prelude::AssertTextScan>::at_interp_end
+## Only a call with two `mut` arguments sharing a struct-field prefix on one root reaches `Step::eq`. The generator does not emit sibling `mut` paths under one field. `plain_receiver_should_borrow_nocopy_receivers.sisu` reaches it.
+check/mut_args.rs	<sisuc::check::mut_args::Step as core::cmp::PartialEq>::eq
+## Only an open generic type alias constructing a struct, enum variant, or `Option` reaches `use_checks_in_call`. Random generic aliases cover `[T]`, `T?`, and `[[T]]` in type positions, and `GapLists<i64>.Some([4])` is closed. No seed emits an open generic alias in a value position. `aliases.sisu` reaches it.
+check/alias.rs	<sisuc::check::Checker>::use_checks_in_call

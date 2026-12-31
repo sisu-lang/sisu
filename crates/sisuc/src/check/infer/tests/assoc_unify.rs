@@ -109,11 +109,7 @@ fn keep_candidate_should_keep_bindings_and_drop_candidate_bounds() {
         c.table.literal(var, literal(span, 300));
         let mark = c.candidate_snapshot();
         let bound = c.apply_bound(
-            crate::check::interface::Bound {
-                interface: tir::InterfaceId(0),
-                args: TypeArgs::NONE,
-                at: span,
-            },
+            &crate::check::interface::Bound::plain(tir::InterfaceId(0), TypeArgs::NONE, span),
             &[],
         );
         c.body.hints.candidate_bounds.push((var, bound));
@@ -1634,17 +1630,17 @@ fn held_watch_should_wake_when_watched_root_unions_as_smaller_set_and_rolls_back
 
     table.set_track_final(true);
     assert!(table.unify(big_int1, watched_any).is_some());
-    let bound = table.take_final_bound();
-    let woken = table.take_int_woken();
+    let events = table.take_final_events();
     assert!(
-        bound.contains(&watched_id.0),
-        "smaller watched Any root should appear in final_bound: {bound:?}"
+        events.bound.contains(&watched_id.0),
+        "smaller watched Any root should appear in final_bound: {:?}",
+        events.bound
     );
     assert!(
-        woken.contains(&0),
-        "obligation at smaller watched Any root should appear in int_woken: {woken:?}"
+        events.int_woken.contains(&0),
+        "obligation at smaller watched Any root should appear in int_woken: {:?}",
+        events.int_woken
     );
-    drop(table.take_final_unions());
 
     // Rolled-back union, bind, and obligation must leave all final-tracking vectors empty.
     let other_any = table.fresh(Kind::Any, at(3));
@@ -1762,8 +1758,40 @@ fn obligation_rewatch_and_wake_should_handle_any_move_dirty_refill_cursors_rollb
     table.set_track_final(true);
     assert!(table.unify(a, Type::I64).is_some());
     assert_eq!(table.obligations[0].at, root_of(m));
-    assert_eq!(table.take_int_woken(), vec![0]);
+    assert_eq!(table.take_final_events().int_woken, vec![0]);
     table.set_track_final(false);
+}
+
+#[test]
+fn take_final_events_should_drain_all_five_queues_together() {
+    // GIVEN a table with final tracking enabled and all five event queues populated
+    let mut table = Table::default();
+    let any_var = table.fresh(Kind::Any, at(0));
+    let int_var = table.fresh(Kind::Int, at(1));
+    table.set_track_final(true);
+    table.obligation(any_var, ObligationId(0));
+    assert!(table.unify(any_var, int_var).is_some());
+    assert!(table.unify(int_var, Type::I64).is_some());
+
+    // WHEN `take_final_events` drains the queues once
+    let first = table.take_final_events();
+
+    // THEN all five fields hold recorded events
+    assert!(!first.unions.is_empty(), "expected union events");
+    assert!(!first.added.is_empty(), "expected added events");
+    assert!(!first.done.is_empty(), "expected done events");
+    assert!(!first.bound.is_empty(), "expected bound events");
+    assert!(!first.int_woken.is_empty(), "expected int_woken events");
+
+    // WHEN `take_final_events` runs a second time
+    let second = table.take_final_events();
+
+    // THEN all five fields are empty
+    assert!(second.unions.is_empty(), "expected empty unions");
+    assert!(second.added.is_empty(), "expected empty added");
+    assert!(second.done.is_empty(), "expected empty done");
+    assert!(second.bound.is_empty(), "expected empty bound");
+    assert!(second.int_woken.is_empty(), "expected empty int_woken");
 }
 
 #[test]

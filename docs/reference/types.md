@@ -583,6 +583,31 @@ fn main() {
 - An `if` without an `else` gives no `unit?` value, as it gives no value of another optional type. It also cannot be the argument of `Some(...)`. [E0043](../diagnostics/E0043.md) A function body that ends in one has no value, except where the return type is `unit`. [E0031](../diagnostics/E0031.md)
 - A statement that does not use a `unit?` value, such as `o?.log()`, gives no warning. [W0004](../diagnostics/W0004.md)
 
+## Range
+
+`Range<T>` holds four fields: `start`, `end`, `inclusive` and `done`. The range expressions `start..end` and `start..=end` build a `Range<i64>` value.
+
+```sisu
+fn main() {
+    let mut r = 1..=3
+    print(r)                           // 1..=3
+    print(r.next() ?? -1)              // 1
+    print(r)                           // 2..=3
+    let mut single = 2..=2
+    let fresh = 2..=2
+    let _ = single.next()
+    print(single == fresh)             // false
+    print(single)                      // 2..=2
+}
+```
+
+**Rules**
+
+- `Range<i64>` conforms to `Iterator<Item = i64>` and, because it is copyable, to `Iterable<Item = i64>`.
+- `Range<T>` conforms to `Display` when `T` does. It prints `start..end` or `start..=end`.
+- `Range<T>` uses field-by-field `Eq`, so a drained `2..=2` is not equal to a fresh `2..=2`.
+- `start..=i64.max` ends after `i64.max` without overflow.
+
 ## Conversions
 
 A *conversion* is a call written with the name of a type, such as `f64(n)`. Sisu never converts a value to another type without one, except a number literal ([Literals](literals.md#the-type-of-an-integer-literal)) and a `T` that becomes a `T?`.

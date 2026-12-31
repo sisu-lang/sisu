@@ -1,0 +1,5807 @@
+=== case a_rejected_part_of_a_context_should_reject_the_parameter_of_a_nested_call [10: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I>(_p: T, _a: T?) {}
+fn main() {
+    h(5, Some(none()))
+}
+=== expect codes ===
+E0154 48:7
+=== case a_rejected_part_of_a_context_should_reject_the_parameter_of_a_nested_call [11: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I>(_p: T, _a: Two<T, i64>) {}
+fn main() {
+    let n = 5
+    h(n, Two.P(none(), 1))
+}
+=== expect codes ===
+E0154 49:7
+=== case a_rejected_part_of_a_context_should_reject_the_parameter_of_a_nested_call [12: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn any<X>() -> X { panic("e") }
+fn h<T: I>(_p: T, _a: [T]) {}
+fn main() {
+    h(5, any())
+}
+=== expect codes ===
+E0154 49:7
+=== case a_rejected_part_of_a_context_should_reject_the_parameter_of_a_nested_call [13: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn any<X>() -> X { panic("e") }
+fn h<T: I>(_p: T, _a: Two<T, i64>) {}
+fn main() {
+    h(5, any())
+}
+=== expect codes ===
+E0154 49:7
+=== case a_rejected_part_of_a_context_should_reject_the_parameter_of_a_nested_call [14: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn any<X>() -> X { panic("e") }
+fn h<T: I>(_p: T, _a: [[T]]) {}
+fn main() {
+    h(5, [any()])
+}
+=== expect codes ===
+E0154 49:7
+=== case a_rejected_part_of_a_context_should_reject_the_parameter_of_a_nested_call [15: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I>(_p: T, _a: [T?]) {}
+fn main() {
+    h(5, id([none()]))
+}
+=== expect codes ===
+E0154 48:7
+=== case a_rejected_part_of_a_context_should_reject_the_parameter_of_a_nested_call [16: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn any<X>() -> X { panic("e") }
+fn h<T: I>(_p: T, _a: [T]) {}
+fn main() {
+    h(5, dbg(any()))
+}
+=== expect codes ===
+E0154 49:7
+=== case a_rejected_part_of_a_context_should_reject_the_parameter_of_a_nested_call [17: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Sf {
+    fn m<X>(self, x: X?) -> X? { None }
+}
+fn h<T: I>(_p: T, _a: [T?]?) {}
+fn main() {
+    let o: Sf? = Sf()
+    h(5, o?.m(none()))
+}
+=== expect codes ===
+E0154 52:7
+=== case a_rejected_part_of_a_context_should_reject_the_parameter_of_a_nested_call [18: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn same<X>() -> Two<X, X> { panic("e") }
+fn h<T: I, U>(_p: T, _a: Two<[U], [T]>) {}
+fn main() {
+    h(5, same())
+}
+=== expect codes ===
+E0154 49:7
+=== case a_rejected_part_of_a_context_should_reject_the_parameter_of_a_nested_call [19: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn same<X>() -> Two<X, X> { panic("e") }
+fn h<T: I, U>(_p: T, _a: Two<[T], [U]>) {}
+fn main() {
+    h(5, same())
+}
+=== expect codes ===
+E0154 49:7
+=== case a_rejected_part_of_a_context_should_reject_the_parameter_of_a_nested_call [20: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn same<X>() -> Two<X, X> { panic("e") }
+fn h<T: I, U>(_p: T, _a: Two<U?, T?>) {}
+fn main() {
+    h(5, same())
+}
+=== expect codes ===
+E0154 49:7
+=== case an_unbound_part_next_to_a_rejected_one_should_keep_its_inference_error [0: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct P {}
+fn two_p<B>() -> Two<P, B> { panic("e") }
+fn h<T: I, U>(_a: T, _b: Two<T, U>) {}
+fn main() {
+    h(P(), two_p())
+}
+=== expect codes ===
+E0050 50:5
+E0154 50:7
+=== case an_unbound_part_next_to_a_rejected_one_should_keep_its_inference_error [1: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I, U>(_p: T, _a: Two<T, U>?) {}
+fn main() {
+    h(5, dbg(none()))
+}
+=== expect codes ===
+E0050 48:5
+E0154 48:7
+=== case an_unbound_part_next_to_a_rejected_one_should_keep_its_inference_error [2: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn g<A, B>(_x: B?) -> A? { None }
+fn h<T: I>(_p: T, _a: T?) {}
+fn main() {
+    h(5, g(none()))
+}
+=== expect codes ===
+E0154 49:7
+E0050 49:12
+=== case an_unbound_part_next_to_a_rejected_one_should_keep_its_inference_error [3: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I, U>(_p: T, _a: U?) {}
+fn main() {
+    h(5, id(none()))
+}
+=== expect codes ===
+E0050 48:5
+E0154 48:7
+=== case an_unbound_part_next_to_a_rejected_one_should_keep_its_inference_error [4: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I, U>(_p: T, _a: U?) {}
+fn main() {
+    h(5, none())
+}
+=== expect codes ===
+E0050 48:5
+E0154 48:7
+=== case an_unbound_part_next_to_a_rejected_one_should_keep_its_inference_error [5: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I, U>(_p: T, _a: Two<T, U>) {}
+fn main() {
+    h(5, two())
+}
+=== expect codes ===
+E0050 48:5
+E0154 48:7
+=== case an_unbound_part_next_to_a_rejected_one_should_keep_its_inference_error [6: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I, U>(_p: T, _a: Two<U, T>) {}
+fn main() {
+    h(5, two())
+}
+=== expect codes ===
+E0050 48:5
+E0154 48:7
+=== case an_unbound_part_next_to_a_rejected_one_should_keep_its_inference_error [7: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I, U>(_p: T, _a: [Two<T, U>]) {}
+fn main() {
+    h(5, [two()])
+}
+=== expect codes ===
+E0050 48:5
+E0154 48:7
+=== case an_unbound_part_next_to_a_rejected_one_should_keep_its_inference_error [8: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I, U>(_p: T, _a: Two<T, U>) {}
+fn main() {
+    h(5, id(two()))
+}
+=== expect codes ===
+E0050 48:5
+E0154 48:7
+=== case an_unbound_part_next_to_a_rejected_one_should_keep_its_inference_error [9: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I, U>(_p: T, _a: Two<[T], U>) {}
+fn main() {
+    h(5, two())
+}
+=== expect codes ===
+E0050 48:5
+E0154 48:7
+=== case an_unbound_part_next_to_a_rejected_one_should_keep_its_inference_error [10: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I, U>(_p: T, _a: Two<U, [T]>) {}
+fn main() {
+    h(5, two())
+}
+=== expect codes ===
+E0050 48:5
+E0154 48:7
+=== case an_unbound_part_next_to_a_rejected_one_should_keep_its_inference_error [11: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I, U>(_p: T, _a: Two<[T], U>?) {}
+fn main() {
+    h(5, none())
+}
+=== expect codes ===
+E0050 48:5
+E0154 48:7
+=== case an_unbound_part_next_to_a_rejected_one_should_keep_its_inference_error [12: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn any<X>() -> X { panic("e") }
+fn h<T: I, U>(_p: T, _a: [T], _b: U?) {}
+fn main() {
+    h(5, any(), none())
+}
+=== expect codes ===
+E0050 49:5
+E0154 49:7
+=== case a_call_that_rejected_a_parameter_should_blame_no_argument_for_its_expected_type [0: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I, U>(p: Two<T, U>) -> Two<T, U> { p }
+fn main() {
+    let n: i64 = 5
+    let x: Two<Plain, bool> = h(Two.P(n, 7))
+}
+=== expect codes ===
+E0154 49:33
+=== case a_call_that_rejected_a_parameter_should_blame_no_argument_for_its_expected_type [1: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I, U>(p: Two<T, U>) -> Two<T, U> { p }
+fn main() {
+    let n: i64 = 5
+    let x: Two<W, bool> = h(Two.P(n, 7))
+}
+=== expect codes ===
+E0154 49:29
+=== case a_context_that_fails_a_bound_should_blame_no_argument [0: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Vi: I {
+    type Item = bool
+}
+struct Gr<X: I> {
+    x: X
+    fn n<U: I>(self, a: U) -> X { self.x }
+}
+struct Bx {
+    fn m<T: I>(self, a: T) -> T { a }
+}
+fn h<T: I>(a: T, _p: Two<T, i64>) -> T { a }
+fn hb<T>(a: T, _p: Two<T, i64>) -> T { a }
+fn g<T: I>(a: T) -> T { a }
+fn g2<T: I>(a: T, _b: T) -> T { a }
+fn hk1<T: K<U>, U>(_a: T) -> Two<T, U> { panic("e") }
+fn hk2<T: K<U>, U>(a: T) -> T { a }
+fn main() {
+    let _x: i64 = h(W(), Two.P(5, 7))
+}
+=== expect codes ===
+E0032 63:21
+=== case a_context_that_fails_a_bound_should_blame_no_argument [1: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Vi: I {
+    type Item = bool
+}
+struct Gr<X: I> {
+    x: X
+    fn n<U: I>(self, a: U) -> X { self.x }
+}
+struct Bx {
+    fn m<T: I>(self, a: T) -> T { a }
+}
+fn h<T: I>(a: T, _p: Two<T, i64>) -> T { a }
+fn hb<T>(a: T, _p: Two<T, i64>) -> T { a }
+fn g<T: I>(a: T) -> T { a }
+fn g2<T: I>(a: T, _b: T) -> T { a }
+fn hk1<T: K<U>, U>(_a: T) -> Two<T, U> { panic("e") }
+fn hk2<T: K<U>, U>(a: T) -> T { a }
+fn main() {
+    let _x: i64 = g(W())
+}
+=== expect codes ===
+E0032 63:19
+=== case a_context_that_fails_a_bound_should_blame_no_argument [2: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Vi: I {
+    type Item = bool
+}
+struct Gr<X: I> {
+    x: X
+    fn n<U: I>(self, a: U) -> X { self.x }
+}
+struct Bx {
+    fn m<T: I>(self, a: T) -> T { a }
+}
+fn h<T: I>(a: T, _p: Two<T, i64>) -> T { a }
+fn hb<T>(a: T, _p: Two<T, i64>) -> T { a }
+fn g<T: I>(a: T) -> T { a }
+fn g2<T: I>(a: T, _b: T) -> T { a }
+fn hk1<T: K<U>, U>(_a: T) -> Two<T, U> { panic("e") }
+fn hk2<T: K<U>, U>(a: T) -> T { a }
+fn main() {
+    let _x: i64? = g2(W(), W())
+}
+=== expect codes ===
+E0032 63:20
+=== case a_context_that_fails_a_bound_should_blame_no_argument [3: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Vi: I {
+    type Item = bool
+}
+struct Gr<X: I> {
+    x: X
+    fn n<U: I>(self, a: U) -> X { self.x }
+}
+struct Bx {
+    fn m<T: I>(self, a: T) -> T { a }
+}
+fn h<T: I>(a: T, _p: Two<T, i64>) -> T { a }
+fn hb<T>(a: T, _p: Two<T, i64>) -> T { a }
+fn g<T: I>(a: T) -> T { a }
+fn g2<T: I>(a: T, _b: T) -> T { a }
+fn hk1<T: K<U>, U>(_a: T) -> Two<T, U> { panic("e") }
+fn hk2<T: K<U>, U>(a: T) -> T { a }
+fn main() {
+    let _x: Two<i64, bool> = hk1(V())
+}
+=== expect codes ===
+E0032 63:34
+=== case a_context_that_fails_a_bound_should_blame_no_argument [4: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Vi: I {
+    type Item = bool
+}
+struct Gr<X: I> {
+    x: X
+    fn n<U: I>(self, a: U) -> X { self.x }
+}
+struct Bx {
+    fn m<T: I>(self, a: T) -> T { a }
+}
+fn h<T: I>(a: T, _p: Two<T, i64>) -> T { a }
+fn hb<T>(a: T, _p: Two<T, i64>) -> T { a }
+fn g<T: I>(a: T) -> T { a }
+fn g2<T: I>(a: T, _b: T) -> T { a }
+fn hk1<T: K<U>, U>(_a: T) -> Two<T, U> { panic("e") }
+fn hk2<T: K<U>, U>(a: T) -> T { a }
+fn main() {
+    let _x: i64 = hk2(V())
+}
+=== expect codes ===
+E0032 63:23
+=== case a_context_that_fails_a_bound_should_blame_no_argument [5: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Vi: I {
+    type Item = bool
+}
+struct Gr<X: I> {
+    x: X
+    fn n<U: I>(self, a: U) -> X { self.x }
+}
+struct Bx {
+    fn m<T: I>(self, a: T) -> T { a }
+}
+fn h<T: I>(a: T, _p: Two<T, i64>) -> T { a }
+fn hb<T>(a: T, _p: Two<T, i64>) -> T { a }
+fn g<T: I>(a: T) -> T { a }
+fn g2<T: I>(a: T, _b: T) -> T { a }
+fn hk1<T: K<U>, U>(_a: T) -> Two<T, U> { panic("e") }
+fn hk2<T: K<U>, U>(a: T) -> T { a }
+fn main() {
+    let _x: i64 = Bx().m(W())
+}
+=== expect codes ===
+E0032 63:19
+=== case a_context_that_fails_a_bound_should_blame_no_argument [6: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Vi: I {
+    type Item = bool
+}
+struct Gr<X: I> {
+    x: X
+    fn n<U: I>(self, a: U) -> X { self.x }
+}
+struct Bx {
+    fn m<T: I>(self, a: T) -> T { a }
+}
+fn h<T: I>(a: T, _p: Two<T, i64>) -> T { a }
+fn hb<T>(a: T, _p: Two<T, i64>) -> T { a }
+fn g<T: I>(a: T) -> T { a }
+fn g2<T: I>(a: T, _b: T) -> T { a }
+fn hk1<T: K<U>, U>(_a: T) -> Two<T, U> { panic("e") }
+fn hk2<T: K<U>, U>(a: T) -> T { a }
+fn p3<A: I, B: I>(a: A, b: B) -> Two<A, B> { panic("e") }
+fn main() {
+    let _x: Two<i64, V> = p3(W(), W())
+}
+=== expect codes ===
+E0032 64:27
+=== case a_context_that_fails_a_bound_should_blame_no_argument [7: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Vi: I {
+    type Item = bool
+}
+struct Gr<X: I> {
+    x: X
+    fn n<U: I>(self, a: U) -> X { self.x }
+}
+struct Bx {
+    fn m<T: I>(self, a: T) -> T { a }
+}
+fn h<T: I>(a: T, _p: Two<T, i64>) -> T { a }
+fn hb<T>(a: T, _p: Two<T, i64>) -> T { a }
+fn g<T: I>(a: T) -> T { a }
+fn g2<T: I>(a: T, _b: T) -> T { a }
+fn hk1<T: K<U>, U>(_a: T) -> Two<T, U> { panic("e") }
+fn hk2<T: K<U>, U>(a: T) -> T { a }
+fn main() {
+    let _x: i64 = hb(W(), Two.P(5, 7))
+}
+=== expect codes ===
+E0032 63:22
+=== case a_context_that_fails_a_bound_should_blame_no_argument [8: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Vi: I {
+    type Item = bool
+}
+struct Gr<X: I> {
+    x: X
+    fn n<U: I>(self, a: U) -> X { self.x }
+}
+struct Bx {
+    fn m<T: I>(self, a: T) -> T { a }
+}
+fn h<T: I>(a: T, _p: Two<T, i64>) -> T { a }
+fn hb<T>(a: T, _p: Two<T, i64>) -> T { a }
+fn g<T: I>(a: T) -> T { a }
+fn g2<T: I>(a: T, _b: T) -> T { a }
+fn hk1<T: K<U>, U>(_a: T) -> Two<T, U> { panic("e") }
+fn hk2<T: K<U>, U>(a: T) -> T { a }
+fn main() {
+    let _x: Vi = g2(W(), W())
+}
+=== expect codes ===
+E0032 63:18
+=== case a_context_that_fails_a_bound_should_blame_no_argument [9: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Vi: I {
+    type Item = bool
+}
+struct Gr<X: I> {
+    x: X
+    fn n<U: I>(self, a: U) -> X { self.x }
+}
+struct Bx {
+    fn m<T: I>(self, a: T) -> T { a }
+}
+fn h<T: I>(a: T, _p: Two<T, i64>) -> T { a }
+fn hb<T>(a: T, _p: Two<T, i64>) -> T { a }
+fn g<T: I>(a: T) -> T { a }
+fn g2<T: I>(a: T, _b: T) -> T { a }
+fn hk1<T: K<U>, U>(_a: T) -> Two<T, U> { panic("e") }
+fn hk2<T: K<U>, U>(a: T) -> T { a }
+fn main() {
+    let _x: i64 = g2(W(), Vi())
+}
+=== expect codes ===
+E0032 63:22
+E0032 63:27
+=== case a_context_that_fails_a_bound_should_blame_no_argument [10: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Vi: I {
+    type Item = bool
+}
+struct Gr<X: I> {
+    x: X
+    fn n<U: I>(self, a: U) -> X { self.x }
+}
+struct Bx {
+    fn m<T: I>(self, a: T) -> T { a }
+}
+fn h<T: I>(a: T, _p: Two<T, i64>) -> T { a }
+fn hb<T>(a: T, _p: Two<T, i64>) -> T { a }
+fn g<T: I>(a: T) -> T { a }
+fn g2<T: I>(a: T, _b: T) -> T { a }
+fn hk1<T: K<U>, U>(_a: T) -> Two<T, U> { panic("e") }
+fn hk2<T: K<U>, U>(a: T) -> T { a }
+fn main() {
+    let _x: i64 = Gr(x: W()).n(W())
+}
+=== expect codes ===
+E0032 63:19
+=== case a_bound_that_names_a_parameter_in_a_larger_type_should_wait_for_it [0: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Va: K<[i64]> {
+}
+struct Vo: K<i64?> {
+}
+struct Vt: K<Two<i64, bool>> {
+}
+struct Vc: K<Box<i64, bool>> {
+}
+fn h<T: K<[U]>, U>(_a: T, _b: U) {}
+fn main() {
+    h(Va(), 1)
+}
+=== expect codes ===
+=== case a_bound_that_names_a_parameter_in_a_larger_type_should_wait_for_it [1: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Va: K<[i64]> {
+}
+struct Vo: K<i64?> {
+}
+struct Vt: K<Two<i64, bool>> {
+}
+struct Vc: K<Box<i64, bool>> {
+}
+fn h<T: K<U?>, U>(_a: T, _b: U) {}
+fn main() {
+    h(Vo(), 1)
+}
+=== expect codes ===
+=== case a_bound_that_names_a_parameter_in_a_larger_type_should_wait_for_it [2: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Va: K<[i64]> {
+}
+struct Vo: K<i64?> {
+}
+struct Vt: K<Two<i64, bool>> {
+}
+struct Vc: K<Box<i64, bool>> {
+}
+fn h<T: K<Two<U, bool>>, U>(_a: T, _b: U) {}
+fn main() {
+    h(Vt(), 1)
+}
+=== expect codes ===
+=== case a_bound_that_names_a_parameter_in_a_larger_type_should_wait_for_it [3: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Va: K<[i64]> {
+}
+struct Vo: K<i64?> {
+}
+struct Vt: K<Two<i64, bool>> {
+}
+struct Vc: K<Box<i64, bool>> {
+}
+fn h<T: K<Box<U, bool>>, U>(_a: T, _b: U) {}
+fn main() {
+    h(Vc(), 1)
+}
+=== expect codes ===
+=== case a_bound_that_names_a_parameter_in_a_larger_type_should_wait_for_it [4: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Va: K<[i64]> {
+}
+struct Vo: K<i64?> {
+}
+struct Vt: K<Two<i64, bool>> {
+}
+struct Vc: K<Box<i64, bool>> {
+}
+fn h<T: K<[U]>, U>(_a: T, _b: U) {}
+fn main() {
+    h(Plain(d: 1), 1)
+}
+=== expect codes ===
+E0154 56:7
+=== case a_bound_that_names_an_associated_type_of_a_rejected_parameter_should_add_no_error [0: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I, U: K<T.Item>>(_p: Two<T, U>) {}
+fn main() {
+    h(Two.P(Plain(d: 1), V()))
+}
+=== expect codes ===
+E0154 48:7
+=== case a_failed_bound_should_come_before_a_mismatch_with_the_expected_type [0: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I>(_p: Two<T, i64>) -> T? { None }
+fn main() {
+    let n: i64 = 5
+    let x: W? = h(Two.P(n, 7))
+}
+=== expect codes ===
+E0154 49:19
+=== case a_failed_bound_should_come_before_a_mismatch_with_the_expected_type [1: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I>(_p: Two<T, T.Item>) -> T? { None }
+fn main() {
+    let n: i64 = 5
+    let x: W? = h(Two.P(n, 7))
+}
+=== expect codes ===
+E0154 49:19
+=== case a_failed_bound_should_come_before_a_mismatch_with_the_expected_type [2: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I>(_p: Two<T, i64>, a: T) -> T { a }
+fn main() {
+    let n: i64 = 5
+    let x: i64 = h(Two.P(n, 7), W())
+}
+=== expect codes ===
+E0154 49:20
+=== case a_failed_bound_should_come_before_a_mismatch_with_the_expected_type [3: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I>(_p: Two<T, i64>, a: [T]) -> [T] { a }
+fn main() {
+    let n: i64 = 5
+    let x: [W] = h(Two.P(n, 7), [W()])
+}
+=== expect codes ===
+E0154 49:20
+=== case a_failed_bound_should_come_before_a_mismatch_with_the_expected_type [4: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I>(_p: Two<T, i64>, a: T) -> Two<T, T> { Two.P(a, a) }
+fn main() {
+    let n: i64 = 5
+    let x: Two<W, W> = h(Two.P(n, 7), W())
+}
+=== expect codes ===
+E0154 49:26
+=== case a_failed_bound_should_come_before_a_mismatch_with_the_expected_type [5: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Sf {
+    fn m<T: I>(self, _p: Two<T, i64>, _a: T) -> T? { None }
+}
+fn main() {
+    let n: i64 = 5
+    let o: Sf? = Sf()
+    let x: W? = o?.m(Two.P(n, 7), W())
+}
+=== expect codes ===
+E0154 52:22
+=== case a_bound_that_the_expected_type_binds_should_give_one_error_when_it_fails [0: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn mkb<T: I>() -> Two<T, i64>? { None }
+fn main() {
+    let x: Two<i64, i64>? = mkb()
+}
+=== expect codes ===
+E0154 48:29
+=== case a_bound_that_holds_should_leave_the_arguments_after_it_checked [0: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I>(_a: T, _p: Two<T, i64>) {}
+fn main() {
+    h(W(), Two.P(5, 7))
+}
+=== expect codes ===
+E0032 48:5
+=== case a_bound_that_holds_should_leave_the_arguments_after_it_checked [1: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+struct Gi<T: I> {
+    x: T
+    fn m(self, _a: T.Item) {}
+}
+fn main() {
+    Gi(x: W()).m(5)
+    Gi(x: W()).m("s")
+}
+=== expect codes ===
+E0032 52:18
+=== case a_bound_that_holds_should_leave_the_arguments_after_it_checked [2: interface J { } interface K<X> { } struct V: K<i64> { } stru] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface J {
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+    d: any Display
+}
+fn none<T>() -> T? { None }
+fn two<A, B>() -> Two<A, B> { panic("e") }
+fn h<T: I>(_p: Two<T, i64>, _a: T) {}
+fn main() {
+    h(Two.P(W(), 7), W())
+    h(Two.P(W(), 7), 5)
+}
+=== expect codes ===
+E0032 49:5
+=== case an_array_literal_should_not_make_the_call_that_holds_it_optional [0] ===
+=== source ===
+fn g() { let r: [i64?]? = id([Some(1)]) }
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types id ===
+["[i64?]", "[i64?]"]
+=== case an_array_literal_should_not_make_the_call_that_holds_it_optional [1] ===
+=== source ===
+fn g(c: bool) { let r: [i64?]? = id([if c { 1 } else { None }]) }
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect call-types id ===
+["[i64?]", "[i64?]"]
+=== case a_call_that_does_not_fit_should_be_checked_first_in_an_array_argument ===
+prelude: std
+=== source ===
+fn g() {
+    take_all([dbg<i64>([]), [1]])
+}
+fn take_all<T>(xs: [T]) {}
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T? {
+    if xs.len() == 0 { return None }
+    xs[0]
+}
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn opt<T>(x: T?) -> T? { x }
+fn wrap<T>(x: T) -> [T] { [x] }
+fn make<T>() -> [T] { [] }
+fn make_ints() -> [i64] { [1] }
+fn fill<T>(xs: [T], s: Stack<T>) {}
+fn take<U>(x: U, n: i64) {}
+struct Pile<T> {
+    top: Cell<T>?
+    fn push(mut self, x: T) { self.top = Cell(value: x, next: self.top) }
+}
+struct Box<T> {
+    v: T
+    fn map_all<U>(self, u: U) -> [U] { [u] }
+    fn make<U>(self) -> [U] { [] }
+}
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+enum Opt2<T> {
+    S(T)
+    N
+}
+enum Wrap<T> { W(T) }
+enum E<T> {
+    A(T)
+    fn map<U>(self, u: U) -> [U] { [u] }
+}
+struct Cell<T> {
+    value: T
+    next: Cell<T>?
+}
+struct Stack<T> {
+    top: Cell<T>?
+}
+struct Point {
+    x: i64
+}
+fn main() {}
+=== expect codes ===
+E0137 2:18
+=== case a_waiting_call_after_a_failed_argument_should_not_report_e0050 [0: fn none<T>() -> T? { None } fn h<T>(_a: T, _b: T?) -> i64 {] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn none<T>() -> T? { None }
+fn h<T>(_a: T, _b: T?) -> i64 { 1 }
+fn ha<T>(_a: T, _b: [T?]) -> i64 { 1 }
+fn hr<T>(_b: T?, _a: T) -> i64 { 1 }
+fn h3<T>(_a: T, _b: T, _c: T) -> i64 { 1 }
+fn main() {
+    print(h(nope, none()))
+}
+=== expect codes ===
+E0033 41:13
+=== case a_waiting_call_after_a_failed_argument_should_not_report_e0050 [1: fn none<T>() -> T? { None } fn h<T>(_a: T, _b: T?) -> i64 {] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn none<T>() -> T? { None }
+fn h<T>(_a: T, _b: T?) -> i64 { 1 }
+fn ha<T>(_a: T, _b: [T?]) -> i64 { 1 }
+fn hr<T>(_b: T?, _a: T) -> i64 { 1 }
+fn h3<T>(_a: T, _b: T, _c: T) -> i64 { 1 }
+fn main() {
+    print(ha(nope, [none()]))
+}
+=== expect codes ===
+E0033 41:14
+=== case a_waiting_call_after_a_failed_argument_should_not_report_e0050 [2: fn none<T>() -> T? { None } fn h<T>(_a: T, _b: T?) -> i64 {] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn none<T>() -> T? { None }
+fn h<T>(_a: T, _b: T?) -> i64 { 1 }
+fn ha<T>(_a: T, _b: [T?]) -> i64 { 1 }
+fn hr<T>(_b: T?, _a: T) -> i64 { 1 }
+fn h3<T>(_a: T, _b: T, _c: T) -> i64 { 1 }
+fn main() {
+    print(hr(none(), nope))
+}
+=== expect codes ===
+E0033 41:22
+=== case a_waiting_call_after_a_failed_argument_should_not_report_e0050 [3: fn none<T>() -> T? { None } fn h<T>(_a: T, _b: T?) -> i64 {] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn none<T>() -> T? { None }
+fn h<T>(_a: T, _b: T?) -> i64 { 1 }
+fn ha<T>(_a: T, _b: [T?]) -> i64 { 1 }
+fn hr<T>(_b: T?, _a: T) -> i64 { 1 }
+fn h3<T>(_a: T, _b: T, _c: T) -> i64 { 1 }
+fn main() {
+    print(h(nope, id(none())))
+}
+=== expect codes ===
+E0033 41:13
+=== case a_waiting_call_after_a_failed_argument_should_not_report_e0050 [4: fn none<T>() -> T? { None } fn h<T>(_a: T, _b: T?) -> i64 {] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn none<T>() -> T? { None }
+fn h<T>(_a: T, _b: T?) -> i64 { 1 }
+fn ha<T>(_a: T, _b: [T?]) -> i64 { 1 }
+fn hr<T>(_b: T?, _a: T) -> i64 { 1 }
+fn h3<T>(_a: T, _b: T, _c: T) -> i64 { 1 }
+fn main() {
+    print(h(1 + true, none()))
+}
+=== expect codes ===
+E0032 41:17
+=== case a_waiting_call_after_a_failed_argument_should_not_report_e0050 [5: fn none<T>() -> T? { None } fn h<T>(_a: T, _b: T?) -> i64 {] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn none<T>() -> T? { None }
+fn h<T>(_a: T, _b: T?) -> i64 { 1 }
+fn ha<T>(_a: T, _b: [T?]) -> i64 { 1 }
+fn hr<T>(_b: T?, _a: T) -> i64 { 1 }
+fn h3<T>(_a: T, _b: T, _c: T) -> i64 { 1 }
+fn main() {
+    print(h3(nope, 1, "s"))
+}
+=== expect codes ===
+E0032 41:11
+E0033 41:14
+=== case a_waiting_call_after_a_failed_argument_should_not_report_e0050 [6: fn none<T>() -> T? { None } fn h<T>(_a: T, _b: T?) -> i64 {] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn none<T>() -> T? { None }
+fn h<T>(_a: T, _b: T?) -> i64 { 1 }
+fn ha<T>(_a: T, _b: [T?]) -> i64 { 1 }
+fn hr<T>(_b: T?, _a: T) -> i64 { 1 }
+fn h3<T>(_a: T, _b: T, _c: T) -> i64 { 1 }
+fn main() {
+    print(h(nope, Some(none())))
+}
+=== expect codes ===
+E0033 41:13
+=== case a_waiting_call_after_a_failed_argument_should_not_report_e0050 [7: fn none<T>() -> T? { None } fn ho<T>(_a: [T], _b: T?) -> i64] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn none<T>() -> T? { None }
+fn ho<T>(_a: [T], _b: T?) -> i64 { 1 }
+fn main() {
+    print(ho(nope, none()))
+}
+=== expect codes ===
+E0033 38:14
+=== case a_waiting_call_after_a_failed_argument_should_not_report_e0050 [8: fn none<T>() -> T? { None } fn hp<T>(_a: T?, _b: T?) -> i64] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn none<T>() -> T? { None }
+fn hp<T>(_a: T?, _b: T?) -> i64 { 1 }
+fn main() {
+    print(hp(nope, none()))
+}
+=== expect codes ===
+E0033 38:14
+=== case a_waiting_call_after_a_failed_argument_should_not_report_e0050 [9: fn none<T>() -> T? { None } fn hc<T>(_a: Box<T, i64>, _b: T?] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn none<T>() -> T? { None }
+fn hc<T>(_a: Box<T, i64>, _b: T?) -> i64 { 1 }
+fn main() {
+    print(hc(nope, none()))
+}
+=== expect codes ===
+E0033 38:14
+=== case a_waiting_call_after_a_failed_argument_should_not_report_e0050 [10: fn none<T>() -> T? { None } fn he<T>(_a: Two<T, i64>, _b: T?] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn none<T>() -> T? { None }
+fn he<T>(_a: Two<T, i64>, _b: T?) -> i64 { 1 }
+fn main() {
+    print(he(nope, none()))
+}
+=== expect codes ===
+E0033 38:14
+=== case a_waiting_call_after_a_failed_argument_should_not_report_e0050 [11: interface K<X> { } fn none<T>() -> T? { None } fn hy<T>(_a:] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface K<X> {
+}
+fn none<T>() -> T? { None }
+fn hy<T>(_a: any K<T>, _b: T?) -> i64 { 1 }
+fn main() {
+    print(hy(nope, none()))
+}
+=== expect codes ===
+E0033 40:14
+=== case a_waiting_call_after_a_failed_argument_should_not_report_e0050 [12: fn none<T>() -> T? { None } fn hs<T: I>(_a: Box<T.Item, T>,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn none<T>() -> T? { None }
+fn hs<T: I>(_a: Box<T.Item, T>, _b: T?) -> i64 { 1 }
+fn main() {
+    print(hs(nope, none()))
+}
+=== expect codes ===
+E0033 38:14
+=== case a_waiting_call_after_a_failed_argument_should_not_report_e0050 [13: struct O { fn m<X>(self, x: X?) -> X? { x } } fn mko() -> O?] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+struct O {
+    fn m<X>(self, x: X?) -> X? { x }
+}
+fn mko() -> O? { None }
+fn none<T>() -> T? { None }
+fn h<T>(_a: T, _b: T?) -> i64 { 1 }
+fn main() {
+    let o = mko()
+    print(h(nope, o?.m(none())))
+}
+=== expect codes ===
+E0033 43:13
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [0: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    print(g(mkp(), mkr()))
+}
+=== expect codes ===
+E0032 46:11
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [1: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    let x: i64? = mkp()
+}
+=== expect codes ===
+E0032 46:19
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [2: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    let x: i64 = mkp()
+}
+=== expect codes ===
+E0032 46:18
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [3: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    print(fi(mkp()))
+}
+=== expect codes ===
+E0032 46:14
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [4: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    print(g2(mkp(), 1))
+}
+=== expect codes ===
+E0032 46:11
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [5: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    let x: i64 = mk2()
+}
+=== expect codes ===
+E0032 46:18
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [6: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    print(g2(1, mk2()))
+}
+=== expect codes ===
+E0032 46:11
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [7: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    let x: [i64] = mk2()
+}
+=== expect codes ===
+E0032 46:20
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [8: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    let x = mkp()
+}
+=== expect codes ===
+E0050 46:13
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [9: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    let x: Box<i64, bool>? = mkp()
+}
+=== expect codes ===
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [10: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    let o = mko()
+    let y: i64? = o?.m()
+}
+=== expect codes ===
+E0032 47:19
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [11: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    let o = mko()
+    print(fi(o?.m()))
+}
+=== expect codes ===
+E0032 47:14
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [12: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    let o = mko()
+    let y: i64 = o?.m()
+}
+=== expect codes ===
+E0032 47:18
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [13: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    let o = O()
+    let y: i64? = o.m()
+}
+=== expect codes ===
+E0032 47:19
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [14: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    print(1 == mk2())
+}
+=== expect codes ===
+E0047 46:11
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [15: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    print(mk2() != 1)
+}
+=== expect codes ===
+E0047 46:11
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [16: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    print(Some(1) == mk2())
+}
+=== expect codes ===
+E0047 46:11
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [17: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    print(mk2() == Some(1))
+}
+=== expect codes ===
+E0047 46:11
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [18: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    let b: bool = 1 == mk2()
+}
+=== expect codes ===
+E0047 46:19
+=== case a_call_that_cannot_meet_its_known_context_should_report_the_mismatch [19: fn mkp<X>() -> Box<X, bool>? { None } fn mk2<X>() -> Box<X,] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn mkp<X>() -> Box<X, bool>? { None }
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn mkr<E>() -> Result<i64, E> { Ok(1) }
+fn fi(_x: i64?) -> i64 { 0 }
+fn g<T>(_c: T?, _d: Result<T, string>) -> i64 { 0 }
+fn g2<T>(_c: T?, _d: T) -> i64 { 0 }
+struct O {
+    fn m<X>(self) -> Box<X, bool> { panic("no") }
+}
+fn mko() -> O? { None }
+fn main() {
+    let o = mko()
+    print(1 == o?.m())
+}
+=== expect codes ===
+E0047 47:11
+=== case fill_or_sum_argument_should_take_the_written_context [0: n509_1] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8], bool> = Ok([5; 2])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [1: n509_2] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8], bool> = Ok([5; 0])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [2: n509_3] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<bool, [u8]> = Err([5; 2])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [3: n509_4] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: [u8] = id([5; 2])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [4: n509_5] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Bx<[u8]> = Bx.B(v: [5; 2])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [5: n509_7] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[[u8]], bool> = Ok([[5; 2]])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [6: n509_8] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[[u8]], bool> = Ok([[5; 2]; 3])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [7: n509_9] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[[u8]], bool> = Ok([[5, 6]; 3])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [8: n509_10] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8], bool> = Ok([1 + 2; 2])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [9: n509_11] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8], bool> = Ok([id(5); 2])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [10: n509_14] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8?], bool> = Ok([None; 2])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [11: n509_15] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8?], bool> = Ok([5; 2])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [12: n509_19] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: [u8] = if c == 1 { id([5; 2]) } else { [v] }
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [13: n557_2] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(1 + loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [14: n557_3] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(loop { break 2 } + 1)
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [15: n557_5] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(loop { break 2 } + v)
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [16: n557_7] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(1 + id(2))
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [17: n557_8] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(id(2) + 1)
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [18: n557_11] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok({ 1 + loop { break 2 } })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [19: n557_12] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(match c { 1 => 1 + loop { break 2 }; _ => 3 })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [20: n557_13] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(id(1 + loop { break 2 }))
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [21: n557_14] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(1 + 2 * loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [22: n557_15] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(loop { break 2 } * 2 + 1)
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [23: n557_17] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8], i64> = Ok([v, loop { break 2 }])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [24: n557_23] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8], i64> = Ok([loop { break 2 }; 3])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [25: n557_24] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8], i64> = Ok([1 + loop { break 2 }])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [26: n557_25] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[[u8]], i64> = Ok([[v], [loop { break 2 }]])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [27: n557_27] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(if c == 9 { 1 + loop { break 2 } } else { 3 })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [28: n557_28] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Bx<u8> = Bx.B(v: 1 + loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [29: n557_29] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: u8 = id(1 + loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [30: n557_32] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(1 + (loop { break 2 }))
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [31: a1] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(5 - loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [32: a2] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(5 * loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [33: a3] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(5 / loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [34: a4] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(5 % loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [35: a5] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(5 - id(2))
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [36: a11] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: E = E.P(v: id(1 + loop { break 2 }))
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [37: a13] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Bx<[u8]> = Bx.B(v: [loop { break 2 }; 2])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [38: a16] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(id(id(1 + loop { break 2 })))
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [39: a17] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8], i64> = Ok(id(id([5; 2])))
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [40: a18] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<Result<u8, i64>, i64> = Ok(Ok(1 + loop { break 2 }))
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [41: a19] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<Result<[u8], i64>, i64> = Ok(Ok([5; 2]))
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [42: a28] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8], i64> = Ok([v, 1 + loop { break 2 }])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [43: a31] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[[u8]], i64> = Ok([[5; 2], [loop { break 2 }]])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [44: a33] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8?, i64> = Ok(1 + loop { break 2 })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [45: a34] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8]?, i64> = Ok([5; 2])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [46: a35] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum Bx<T> { B(v: T) }
+enum E { P(v: u8) }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(id(2) + id(3))
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [47: b24] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let k = 1
+    let q: i64 = 5
+    let ys: [i64] = [1]
+    let x = v == first([1; 2])
+    print(x)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [48: d12] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: u8 = id(1 + mk())
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [49: d13] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: u8 = id(mk() + 1)
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [50: d14] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(mk() + mk())
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [51: d15] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(mk() - mk() * 1)
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [52: d16] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<[u8], i64> = Ok([mk(); 2])
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [53: d20] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: Result<u8, i64> = Ok(1 + loop { break 2 } + loop { break 3 })
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [54: waiting sum, written u8] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: u8 = id(mk() + mk())
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [55: waiting sum, written u8?] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r: u8? = id(mk() + mk())
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [56: waiting sum, hint of ==] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r = v == id(mk() + mk())
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [57: waiting sum, later branch] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r = if c == 1 { v } else { id(mk() + mk()) }
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [58: waiting sum, beside u8] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn mk<T>() -> T { panic("x") }
+fn main() {
+    let v: u8 = 1
+    let c = 1
+    let k: i64 = 2
+    let r = v + id(mk() + mk())
+    print(r)
+}
+
+=== expect errors ===
+=== case fill_or_sum_argument_should_take_the_written_context [59: 509] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a: Result<[u8], bool> = Ok([5; 2])
+    print(a)
+}
+
+=== expect errors ===

@@ -1,0 +1,11 @@
+// GIVEN a struct that conforms to both `Iterator` and `Iterable`
+// WHEN checking the program
+// THEN E0034 reports `Iterable` as an interface defined twice without a cascading `iter` error
+struct Both: Iterator, Iterable {
+    type Item = i64
+    type Iter = Both
+    fn next(mut self) -> i64? { None }
+    fn iter(self) -> Both { self }
+}
+
+fn main() {}

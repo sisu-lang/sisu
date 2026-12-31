@@ -1,0 +1,4421 @@
+=== case interface_declarations_should_check_clean [0] ===
+=== source ===
+interface Ord2: Same {
+    fn less(self, other: Self) -> bool
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [1] ===
+=== source ===
+interface Solid: Later {
+    fn area(self) -> f64
+}
+interface Later {
+    fn volume(self) -> f64
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [2] ===
+=== source ===
+interface C {
+    fn c(self) -> i64
+}
+interface A: C {}
+interface B: C {}
+interface D: A, B {
+    fn d(self) -> i64
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [3] ===
+=== source ===
+interface Solid: Named {
+    fn area(self) -> f64
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [4] ===
+=== source ===
+interface Solid: Named, Same, Shape {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [5] ===
+=== source ===
+interface Holds2 {
+    type Item
+}
+interface Wrap<S: Holds2, T: Convert<S.Item>> {
+    fn wrap(self, s: S, t: T)
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [6] ===
+=== source ===
+interface Draw {
+    fn f(self, c: Circle) -> Self
+    fn g(self, xs: [Self], b: Box<Self>?) -> [Self?]
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [7] ===
+=== source ===
+interface Both {
+    fn f(self) -> Circle
+    fn g<U>(self, u: U) -> U
+    fn h(self)
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [8] ===
+=== source ===
+interface Feed<T>: Convert<T> {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [9] ===
+=== source ===
+interface Fixed<T>: Convert<i64> {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [10] ===
+=== source ===
+interface Boxed<T>: Convert<Box<i64>> {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [11] ===
+=== source ===
+interface Swap<A, B>: Pair2<B, A> {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [12] ===
+=== source ===
+interface Me: Convert<Self> {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [13] ===
+=== source ===
+interface Both<T>: Convert<T>, Convert<i64> {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [14] ===
+=== source ===
+interface Line { fn a(self) -> i64; fn b(self) -> i64 }
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [15] ===
+=== source ===
+struct Node {
+    next: Self?
+    fn same(self, other: Self) -> Self { other }
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [16] ===
+=== source ===
+struct Pair<T> {
+    first: T
+    fn swap(self, other: Self) -> Self { other }
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [17] ===
+=== source ===
+enum Shade {
+    Dark
+    Light
+    fn flip(self) -> Self { Shade.Light }
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [18] ===
+=== source ===
+enum Tree<T> {
+    Leaf
+    Node(Self, T)
+    fn me(self) -> Self { self }
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [19] ===
+=== source ===
+fn f<T: Shape>(x: T) {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [20] ===
+=== source ===
+fn f<T: Named & Same>(x: T) {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [21] ===
+=== source ===
+fn f<T: Shape & Named & Same>(x: T) {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [22] ===
+=== source ===
+fn f<T: Convert<U>, U>(x: T, y: U) {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [23] ===
+=== source ===
+fn f<T: Convert<[U]>, U: Same>(x: T, y: U) {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [24] ===
+=== source ===
+struct Holder<T: Shape> {
+    value: T
+    fn get<U: Convert<T>>(self, u: U) -> T { self.value }
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [25] ===
+=== source ===
+enum Opt<T: Same> {
+    No
+    Yes(T)
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [26] ===
+=== source ===
+interface Wrap<T: Same> {
+    fn f<U: Convert<T>>(self, u: U) -> T
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case interface_declarations_should_check_clean [27] ===
+=== source ===
+interface Twice {
+    fn a<U>(self, u: U)
+    fn b<U>(self, u: U)
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect clean ===
+=== case self_should_lower_to_the_declared_type ===
+=== source ===
+struct Pair<T> {
+    first: T
+    fn swap(self, other: Self) -> Self { other }
+}
+enum Shade {
+    Dark
+    fn flip(self, to: Self) -> Self { to }
+}
+fn main() {}
+=== expect tir ===
+"(fn Pair<T>.swap ((self#0 Pair<T>) (other#1 Pair<T>)) Pair<T> "
+"(fn Shade.flip ((self#0 Shade) (to#1 Shade)) Shade "
+=== case interface_names_should_be_reported_as_types_and_values [0] ===
+=== source ===
+fn f(s: Shape) {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0147 1:9
+=== case interface_names_should_be_reported_as_types_and_values [1] ===
+=== source ===
+fn f(s: [Shape]) {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0147 1:10
+=== case interface_names_should_be_reported_as_types_and_values [2] ===
+=== source ===
+fn f(s: Shape?) {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0147 1:9
+=== case interface_names_should_be_reported_as_types_and_values [3] ===
+=== source ===
+fn f(s: Stack<Shape>) {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0147 1:15
+=== case interface_names_should_be_reported_as_types_and_values [4] ===
+=== source ===
+fn f() -> Shape {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0147 1:11
+=== case interface_names_should_be_reported_as_types_and_values [5] ===
+=== source ===
+fn f(c: Convert<i64>) {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0147 1:9
+=== case interface_names_should_be_reported_as_types_and_values [6] ===
+=== source ===
+fn g() {
+    let s: Shape = 1
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0147 2:12
+=== case interface_names_should_be_reported_as_types_and_values [7] ===
+=== source ===
+struct C {
+    s: Shape
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0147 2:8
+=== case interface_names_should_be_reported_as_types_and_values [8] ===
+=== source ===
+enum E {
+    A(Shape)
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0147 2:7
+=== case interface_names_should_be_reported_as_types_and_values [9] ===
+=== source ===
+fn f(s: Shape) -> f64 { s.area() }
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0147 1:9
+=== case interface_names_should_be_reported_as_types_and_values [10] ===
+=== source ===
+fn g() {
+    Shape(1)
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0105 2:5
+=== case interface_names_should_be_reported_as_types_and_values [11] ===
+=== source ===
+fn g() -> i64 {
+    Shape.x
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0105 2:5
+=== case interface_names_should_be_reported_as_types_and_values [12] ===
+=== source ===
+fn g() {
+    let s = Shape
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0105 2:13
+=== case interface_names_should_be_reported_as_types_and_values [13] ===
+=== source ===
+enum E {
+    Shape
+    Other
+}
+fn g() {
+    let s = Shape
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0105 6:13
+=== case a_bound_with_missing_arguments_should_be_reported_at_its_name ===
+=== source ===
+fn f<T: Convert>() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect diagnostic ===
+E0137 1:9 "Convert"
+=== case a_bound_should_name_an_interface [0] ===
+=== source ===
+fn f<T: Circle>() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0148 1:9
+=== case a_bound_should_name_an_interface [1] ===
+=== source ===
+fn f<T: i64>() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0148 1:9
+=== case a_bound_should_name_an_interface [2] ===
+=== source ===
+fn f<T: [i64]>() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0148 1:9
+=== case a_bound_should_name_an_interface [3] ===
+=== source ===
+fn f<T, U: T>() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0148 1:12
+=== case a_bound_should_name_an_interface [4] ===
+=== source ===
+fn f<T: Circle?>() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0148 1:9
+=== case a_bound_should_name_an_interface [5] ===
+=== source ===
+fn f<T: [Circle]>() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0148 1:9
+=== case a_bound_should_name_an_interface [6] ===
+=== source ===
+fn f<U: Shape?>() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0148 1:9
+=== case a_bound_should_name_an_interface [7] ===
+=== source ===
+fn f<U: [Shape]>() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0148 1:9
+=== case a_bound_should_name_an_interface [8] ===
+=== source ===
+fn f<T: [Shape?]>() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0148 1:9
+=== case a_bound_should_name_an_interface [9] ===
+=== source ===
+fn f<T: Convert<i64>?>() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0148 1:9
+=== case a_bound_should_name_an_interface [10] ===
+=== source ===
+fn f<T: Box<i64>>() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0148 1:9
+=== case a_bound_should_name_an_interface [11] ===
+=== source ===
+enum Color {
+    Red
+}
+fn f<T: Color>() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0148 4:9
+=== case a_bound_should_name_an_interface [12] ===
+=== source ===
+struct C<T: Circle> {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0148 1:13
+=== case a_bound_should_name_an_interface [13] ===
+=== source ===
+struct C: Circle {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0148 1:11
+=== case a_bound_should_name_an_interface [14] ===
+=== source ===
+interface I: Circle {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0148 1:14
+=== case a_bound_should_name_an_interface [15] ===
+=== source ===
+interface I {
+    fn f<U: Circle>(self, u: U)
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0148 2:13
+=== case a_bound_should_name_an_interface [16] ===
+=== source ===
+fn f<T: Convert<i64, i64>>() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0137 1:16
+=== case a_bound_should_name_an_interface [17] ===
+=== source ===
+fn f<T: Shape<i64>>() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0137 1:14
+=== case self_outside_a_class_an_enum_and_an_interface_should_be_reported [0] ===
+=== source ===
+fn f() -> Self {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0149 1:11
+=== case self_outside_a_class_an_enum_and_an_interface_should_be_reported [1] ===
+=== source ===
+fn f() {
+    let x: Self = 1
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0149 2:12
+=== case self_outside_a_class_an_enum_and_an_interface_should_be_reported [2] ===
+=== source ===
+fn f(x: [Self?]) {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0149 1:10
+=== case self_outside_a_class_an_enum_and_an_interface_should_be_reported [3] ===
+=== source ===
+struct K {}
+fn f() -> Self {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0149 2:11
+=== case self_outside_a_class_an_enum_and_an_interface_should_be_reported [4] ===
+=== source ===
+enum Color {
+    Red
+}
+fn f() -> Self {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0149 4:11
+=== case self_outside_a_class_an_enum_and_an_interface_should_be_reported [5] ===
+=== source ===
+interface I {
+    fn f(self) -> Self
+}
+fn f() -> Self {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0149 4:11
+=== case self_outside_a_class_an_enum_and_an_interface_should_be_reported [6] ===
+=== source ===
+fn f<T: Self?>() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0149 1:9
+=== case self_outside_a_class_an_enum_and_an_interface_should_be_reported [7] ===
+=== source ===
+fn f<T: [Self]>() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0149 1:10
+=== case inheritance_errors_should_be_reported [0] ===
+=== source ===
+interface A: B {}
+interface B: A {}
+fn main() {}
+=== expect codes ===
+E0150 1:14
+=== case inheritance_errors_should_be_reported [1] ===
+=== source ===
+interface A: A {}
+fn main() {}
+=== expect codes ===
+E0150 1:14
+=== case inheritance_errors_should_be_reported [2] ===
+=== source ===
+interface A: B {}
+interface B: C {}
+interface C: A {}
+fn main() {}
+=== expect codes ===
+E0150 1:14
+=== case inheritance_errors_should_be_reported [3] ===
+=== source ===
+interface A: B, C {}
+interface B: A {}
+interface C: A {}
+fn main() {}
+=== expect codes ===
+E0150 1:14
+=== case inheritance_errors_should_be_reported [4] ===
+=== source ===
+interface Ok1 {}
+interface A: Ok1, B {}
+interface B: A {}
+fn main() {}
+=== expect codes ===
+E0150 2:14
+=== case inheritance_errors_should_be_reported [5] ===
+=== source ===
+interface A: B {}
+interface B: A {}
+interface C: D {}
+interface D: C {}
+fn main() {}
+=== expect codes ===
+E0150 1:14
+E0150 3:14
+=== case inheritance_errors_should_be_reported [6] ===
+=== source ===
+interface Feed<T>: Convert<[T]> {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0151 1:28
+=== case inheritance_errors_should_be_reported [7] ===
+=== source ===
+interface Feed<T>: Convert<T?> {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0151 1:28
+=== case inheritance_errors_should_be_reported [8] ===
+=== source ===
+interface Feed<T>: Convert<Box<T>> {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0151 1:28
+=== case inheritance_errors_should_be_reported [9] ===
+=== source ===
+interface Feed: Convert<[Self]> {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0151 1:25
+=== case inheritance_errors_should_be_reported [10] ===
+=== source ===
+interface Feed<T>: Pair2<[T], T?> {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0151 1:26
+E0151 1:31
+=== case inheritance_errors_should_be_reported [11] ===
+=== source ===
+interface Feed: Nothing {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0030 1:17
+=== case inheritance_errors_should_be_reported [12] ===
+=== source ===
+fn f<T: Nothing>() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0030 1:9
+=== case inheritance_errors_should_be_reported [13] ===
+=== source ===
+interface i64 {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0026 1:11
+=== case an_interface_name_and_its_requirements_should_be_defined_once [0] ===
+=== source ===
+interface Dup {}
+interface Dup {}
+fn main() {}
+=== expect codes ===
+E0034 2:11
+=== case an_interface_name_and_its_requirements_should_be_defined_once [1] ===
+=== source ===
+interface Dup {}
+struct Dup {}
+fn main() {}
+=== expect codes ===
+E0034 2:8
+=== case an_interface_name_and_its_requirements_should_be_defined_once [2] ===
+=== source ===
+interface Dup {}
+fn Dup() {}
+fn main() {}
+=== expect codes ===
+E0034 2:4
+=== case an_interface_name_and_its_requirements_should_be_defined_once [3] ===
+=== source ===
+interface Dup {
+    fn a(self)
+    fn a(self)
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0034 3:8
+=== case an_interface_name_and_its_requirements_should_be_defined_once [4] ===
+=== source ===
+interface Dup<T> {
+    fn a<T>(self, x: T)
+    fn b<T>(self, y: T)
+    fn c(self, z: T)
+}
+fn main() {}
+=== expect codes ===
+E0034 2:10
+E0034 3:10
+=== case an_interface_name_and_its_requirements_should_be_defined_once [5] ===
+=== source ===
+interface Solid: Named {
+    fn name(self) -> string
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0034 2:8
+=== case an_interface_name_and_its_requirements_should_be_defined_once [6] ===
+=== source ===
+interface Solid: Named {
+    fn area(self) -> f64
+    fn name(self) -> string
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0034 3:8
+=== case an_interface_name_and_its_requirements_should_be_defined_once [7] ===
+=== source ===
+interface Gone {
+    fn a<U>(self, u: U)
+    fn b(self, u: U)
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect codes ===
+E0030 3:19
+=== case an_interface_name_and_its_requirements_should_be_defined_once [8] ===
+=== source ===
+interface A: B {
+    fn x(self)
+}
+interface B: A {
+    fn x(self)
+}
+fn main() {}
+=== expect codes ===
+E0150 1:14
+=== case an_interface_name_and_its_requirements_should_be_defined_once [9] ===
+=== source ===
+interface C {
+    fn x(self)
+}
+interface A: C {}
+interface B: C {}
+interface D: A, B {
+    fn x(self)
+}
+fn main() {}
+=== expect codes ===
+E0034 7:8
+=== case the_parameters_of_a_requirement_should_be_named_as_a_function_names_them [0] ===
+=== source ===
+interface I {
+    fn f(self, x: i64, x: string)
+}
+fn main() {}
+=== expect codes ===
+E0039 2:24
+=== case the_parameters_of_a_requirement_should_be_named_as_a_function_names_them [1] ===
+=== source ===
+interface I {
+    fn f(self, Some: i64)
+}
+fn main() {}
+=== expect codes ===
+E0026 2:16
+=== case the_parameters_of_a_requirement_should_be_named_as_a_function_names_them [2] ===
+=== source ===
+enum E {
+    A
+}
+interface I {
+    fn f(self, E: i64)
+}
+fn main() {}
+=== expect codes ===
+E0116 5:16
+=== case a_name_taken_twice_should_point_at_the_first [0] ===
+=== source ===
+interface Solid: Named {
+    fn name(self) -> string
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+interface Pair2<A, B> {
+    fn first(self) -> A
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+struct Circle {
+    r: f64
+}
+struct Box<T> {
+    value: T
+}
+struct Stack<T> {
+    items: [T]
+}
+fn main() {}
+=== expect diagnostic ===
+E0034 2:8 "name"
+secondary: 8:8
+=== case a_name_taken_twice_should_point_at_the_first [1] ===
+=== source ===
+interface Dup {}
+struct Dup {}
+fn main() {}
+=== expect diagnostic ===
+E0034 2:8 "Dup"
+secondary: 1:11
+=== case a_name_taken_twice_should_point_at_the_first [2] ===
+=== source ===
+interface A {
+    fn x(self)
+}
+interface B: A {
+    fn x(self)
+}
+interface C: B {
+    fn x(self)
+}
+fn main() {}
+=== expect found ===
+E0034 5:8 | 2:8
+E0034 8:8 | 5:8
+=== case conformances_should_check_clean [0] ===
+=== source ===
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Square {
+    side: f64
+}
+extend Square: Shape {
+    fn area(self) -> f64 { self.side }
+}
+enum Dir: Same {
+    North
+    South
+    fn same(self, other: Dir) -> bool { true }
+}
+extend Circle {
+    fn grow(self, by: f64) -> Circle { Circle(r: self.r + by) }
+}
+fn main() {
+    let g = Circle(r: 1.0).grow(1.0)
+    print(g.area() + Square(side: 1.0).area())
+    print(Dir.North.same(Dir.South))
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case conformances_should_check_clean [1] ===
+=== source ===
+interface A {
+    fn name(self) -> string
+}
+interface B {
+    fn name(self) -> string
+}
+struct C: A, B {
+    fn name(self) -> string { "c" }
+}
+fn main() {
+    print(C().name())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case conformances_should_check_clean [2] ===
+=== source ===
+struct Cube: Solid {
+    fn volume(self) -> f64 { 1.0 }
+}
+extend Cube: Named {
+    fn name(self) -> string { "cube" }
+}
+struct Ball: Solid {
+    fn volume(self) -> f64 { 1.0 }
+    fn name(self) -> string { "ball" }
+}
+struct Disc: Solid, Named {
+    fn volume(self) -> f64 { 1.0 }
+    fn name(self) -> string { "disc" }
+}
+fn main() {
+    print(Cube().volume() + Ball().volume() + Disc().volume())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case conformances_should_check_clean [3] ===
+=== source ===
+extend Cube: Named {
+    fn name(self) -> string { "cube" }
+}
+struct Cube: Solid {
+    fn volume(self) -> f64 { 1.0 }
+}
+fn main() {
+    print(Cube().volume())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case conformances_should_check_clean [4] ===
+=== source ===
+struct Pin: Same {
+    n: i64
+    fn same(self, other: Pin) -> bool { self.n == other.n }
+}
+fn main() {
+    print(Pin(n: 1).same(Pin(n: 1)))
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case conformances_should_check_clean [5] ===
+=== source ===
+struct Pin: Same {
+    n: i64
+    fn same(self, other: Self) -> bool { self.n == other.n }
+}
+struct Peg {
+    n: i64
+}
+extend Peg: Same {
+    fn same(self, other: Self) -> bool { self.n == other.n }
+}
+fn main() {
+    print(Pin(n: 1).same(Pin(n: 1)))
+    print(Peg(n: 1).same(Peg(n: 2)))
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case conformances_should_check_clean [6] ===
+=== source ===
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+    fn grow(self) -> f64 { self.r }
+}
+fn main() {
+    print(Circle(r: 1.0).grow())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case conformances_should_check_clean [7] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle: Label {
+    fn name(self) -> string { "circle" }
+}
+extend Circle: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn show(s: string) -> string { s }
+fn code() -> i64 {
+    Circle(r: 1.0).name()
+}
+fn main() {
+    let c = Circle(r: 1.0)
+    let s: string = c.name()
+    let k: i64 = c.name()
+    let o: string? = c.name()
+    print(o ?? "")
+    print(show(c.name()))
+    print(s)
+    print(k)
+    print(code())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case conformances_should_check_clean [8] ===
+=== source ===
+struct Box {
+    n: i64
+    fn keep<V>(self, x: V) -> V { x }
+}
+struct Crate: Keep {
+    n: i64
+    fn keep<V>(self, x: V) -> V { x }
+}
+fn main() {
+    print(Crate(n: 1).keep(2))
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case conformances_should_check_clean [9] ===
+=== source ===
+interface Both {
+    fn both<U: Named & Same>(self, x: U)
+}
+struct Crate: Both {
+    fn both<V: Same & Named>(self, x: V) {}
+}
+struct Pin: Named, Same {
+    fn name(self) -> string { "pin" }
+    fn same(self, other: Pin) -> bool { true }
+}
+fn main() {
+    Crate().both(Pin())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case conformances_should_check_clean [10] ===
+=== source ===
+struct Circle {
+    r: f64
+    fn name(self) -> string { "body" }
+}
+extend Circle: Label {
+    fn name(self) -> string { "label" }
+}
+fn main() {
+    let c = Circle(r: 1.0)
+    let s = c.name()
+    print(s)
+    print(c.r)
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case conformances_should_check_clean [11] ===
+=== source ===
+interface Maker {
+    fn make<U>(self) -> [U]
+}
+struct C {
+    x: i64
+}
+extend C: Maker {
+    fn make<U>(self) -> [U] { [] }
+}
+fn take<T>(x: T, y: T) -> T { x }
+fn main() {
+    let c = C(x: 1)
+    print(take(c.make(), [1]).len())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case conformances_should_check_clean [12] ===
+=== source ===
+interface Back<T> {
+    fn back(self) -> T
+}
+struct Loop {
+    x: i64
+}
+extend Loop: Back<Self> {
+    fn back(self) -> Self { self }
+}
+fn main() {
+    print(Loop(x: 1).back().x)
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case conformances_should_check_clean [13] ===
+=== source ===
+struct C {
+    x: i64
+}
+extend C {
+    fn make<U>(self) -> [U] { [] }
+}
+fn take<T>(x: T, y: T) -> T { x }
+fn main() {
+    let c = C(x: 1)
+    print(take(c.make(), [1]).len())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case conformances_should_check_clean [14] ===
+=== source ===
+interface Convert<Y> {
+    fn convert(self) -> Y
+}
+struct Box<U> {
+    value: U
+}
+interface Mix<T> {
+    fn mix<U: Convert<T>>(self, other: U) -> T
+}
+extend<U> Box<U>: Mix<U> {
+    fn mix<U2: Convert<U>>(self, other: U2) -> U { other.convert() }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case conformances_should_check_clean [15] ===
+=== source ===
+interface Pairs<X> {
+    fn pair(self) -> i64
+}
+struct Leaf {
+    n: i64
+}
+struct Crate<T> {
+    inner: T
+}
+extend Leaf: Pairs<Crate<Leaf>> {
+    fn pair(self) -> i64 { self.n }
+}
+extend<T: Pairs<Self>> Crate<T> {
+    fn with_self(self) -> i64 { self.inner.pair() }
+}
+fn main() {
+    print(Crate(inner: Leaf(n: 1)).with_self())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect clean ===
+=== case conformance_methods_should_lower_with_their_interface_in_the_symbol [0] ===
+=== source ===
+struct Circle {
+    r: f64
+    fn name(self) -> string { "body" }
+}
+extend Circle: Label {
+    fn name(self) -> string { "label" }
+}
+extend Circle: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn main() {
+    let c = Circle(r: 1.0)
+    let s = c.name()
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect tir ===
+"(fn Circle.name ((self#0 Circle)) string "
+"(fn Circle.Label.name ((self#0 Circle)) string "
+"(fn Circle.Code.name ((self#0 Circle)) i64 "
+"(let s#"
+"(call Circle.name c#"
+=== case conformance_methods_should_lower_with_their_interface_in_the_symbol [1] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle: Label {
+    fn name(self) -> string { "label" }
+}
+fn main() {
+    let s = Circle(r: 1.0).name()
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect tir ===
+"(fn Circle.Label.name ("
+"(call Circle.Label.name "
+=== case a_conformance_that_a_type_does_not_meet_should_be_reported [0] ===
+=== source ===
+interface Both {
+    fn area(self) -> f64
+    fn perimeter(self) -> f64
+}
+struct Circle: Both {
+    r: f64
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0152 5:16
+=== case a_conformance_that_a_type_does_not_meet_should_be_reported [1] ===
+=== source ===
+struct Circle: Shape {
+    fn area(self) -> i64 { 1 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0152 2:8
+=== case a_conformance_that_a_type_does_not_meet_should_be_reported [2] ===
+=== source ===
+struct Pin: Same {
+    fn same(self, other: i64) -> bool { true }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0152 2:8
+=== case a_conformance_that_a_type_does_not_meet_should_be_reported [3] ===
+=== source ===
+struct Circle: Shape {
+    fn area(self, by: f64) -> f64 { by }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0152 2:8
+=== case a_conformance_that_a_type_does_not_meet_should_be_reported [4] ===
+=== source ===
+struct Circle: Shape {
+    fn area(self) {}
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0152 2:8
+=== case a_conformance_that_a_type_does_not_meet_should_be_reported [5] ===
+=== source ===
+struct Crate: Keep {
+    fn keep<V: Same>(self, x: V) -> V { x }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0152 2:8
+=== case a_conformance_that_a_type_does_not_meet_should_be_reported [6] ===
+=== source ===
+interface Both {
+    fn both<U: Named & Same>(self, x: U)
+}
+struct Crate: Both {
+    fn both<V: Same>(self, x: V) {}
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0152 5:8
+=== case a_conformance_that_a_type_does_not_meet_should_be_reported [7] ===
+=== source ===
+struct Crate: Keep {
+    fn keep<V, W>(self, x: V) -> V { x }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0152 2:8
+=== case a_conformance_that_a_type_does_not_meet_should_be_reported [8] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { 1.0 }
+    fn perimeter(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0152 6:8
+=== case a_conformance_that_a_type_does_not_meet_should_be_reported [9] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle: Label {
+    fn name(self) -> string { "l" }
+}
+extend Circle: Named {
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0152 7:16
+=== case a_conformance_that_a_type_does_not_meet_should_be_reported [10] ===
+=== source ===
+struct Circle {
+    r: f64
+    fn name(self) -> string { "b" }
+}
+extend Circle: Named {
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0152 5:16
+=== case a_conformance_that_a_type_does_not_meet_should_be_reported [11] ===
+=== source ===
+struct Cube: Solid {
+    fn volume(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0152 1:14
+=== case a_conformance_that_a_type_does_not_meet_should_be_reported [12] ===
+=== source ===
+enum Dir: Same {
+    North
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0152 1:11
+=== case a_conformance_that_a_type_does_not_meet_should_be_reported [13] ===
+=== source ===
+enum Dir {
+    North
+}
+extend Dir: Same {
+    fn same(self, other: Dir) -> bool { true }
+    fn flip(self) -> Dir { Dir.North }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0152 6:8
+=== case a_second_conformance_to_an_interface_should_be_reported_once [0] ===
+=== source ===
+struct Circle {
+    r: f64
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { 1.0 }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { 2.0 }
+}
+fn main() {
+    print(Circle(r: 1.0).area())
+}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0153 7:16
+=== case a_second_conformance_to_an_interface_should_be_reported_once [1] ===
+=== source ===
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { 1.0 }
+}
+extend Circle: Shape {
+    fn area(self) -> f64 { 2.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0153 5:16
+=== case a_second_conformance_to_an_interface_should_be_reported_once [2] ===
+=== source ===
+extend Circle: Shape {
+    fn area(self) -> f64 { 2.0 }
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0153 4:16
+=== case a_second_conformance_to_an_interface_should_be_reported_once [3] ===
+=== source ===
+struct Circle: Shape, Shape {
+    fn area(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0153 1:23
+=== case a_second_conformance_to_an_interface_should_be_reported_once [4] ===
+=== source ===
+struct Circle: Display {}
+extend Circle: Display {
+    fn to_string(self) -> string { "c" }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0153 2:16
+=== case a_second_conformance_to_an_interface_should_be_reported_once [5] ===
+=== source ===
+extend Circle: Display {
+    fn to_string(self) -> string { "c" }
+}
+struct Circle: Display {}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0153 4:16
+=== case a_second_conformance_to_an_interface_should_be_reported_once [6] ===
+=== source ===
+struct Circle: Display {}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+=== case a_second_conformance_to_an_interface_should_be_reported_once [7] ===
+=== source ===
+interface Labeled: Display {}
+struct Circle: Labeled, Display {}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+=== case a_second_conformance_to_an_interface_should_be_reported_once [8] ===
+=== source ===
+struct Circle: Shape {
+    fn area(self) -> f64 { 1.0 }
+}
+struct Square: Shape {
+    fn area(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+=== case a_conformance_that_its_duplicate_meets_should_report_only_the_duplicate [0: a list, then a block] ===
+=== source ===
+struct C: Shape {}
+extend C: Shape {
+    fn area(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0153 2:11
+=== case a_conformance_that_its_duplicate_meets_should_report_only_the_duplicate [1: a block, then a list] ===
+=== source ===
+extend C: Shape {
+    fn area(self) -> f64 { 1.0 }
+}
+struct C: Shape {}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0153 4:11
+=== case a_conformance_that_its_duplicate_meets_should_report_only_the_duplicate [2: an empty block, then a block] ===
+=== source ===
+struct C {}
+extend C: Shape {}
+extend C: Shape {
+    fn area(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0153 3:11
+=== case a_conformance_that_its_duplicate_meets_should_report_only_the_duplicate [3: a method in the body and one in the block] ===
+=== source ===
+interface Two {
+    fn a(self)
+    fn b(self)
+}
+struct C: Two {
+    fn a(self) {}
+}
+extend C: Two {
+    fn b(self) {}
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0153 8:11
+=== case a_conformance_that_its_duplicate_meets_should_report_only_the_duplicate [4: a wrong method in the body] ===
+=== source ===
+struct C: Shape {
+    fn area(self) -> i64 { 1 }
+}
+extend C: Shape {
+    fn area(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0153 4:11
+=== case a_conformance_that_its_duplicate_meets_should_report_only_the_duplicate [5: Eq on a class] ===
+=== source ===
+struct C: Eq {}
+extend C: Eq {
+    fn eq(self, other: C) -> bool { true }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0153 2:11
+=== case a_conformance_that_its_duplicate_meets_should_report_only_the_duplicate [6: Ord on an enum] ===
+=== source ===
+enum E: Ord {
+    A
+}
+extend E: Ord {
+    fn less(self, other: E) -> bool { true }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0153 4:11
+=== case a_conformance_that_its_duplicate_meets_should_report_only_the_duplicate [7: an associated type that the block chooses] ===
+=== source ===
+interface H {
+    type Item
+}
+struct C: H {}
+extend C: H {
+    type Item = i64
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0153 5:11
+=== case a_conformance_that_its_duplicate_meets_should_report_only_the_duplicate [8: an empty block between the list and the block] ===
+=== source ===
+struct C: Shape {}
+extend C: Shape {}
+extend C: Shape {
+    fn area(self) -> f64 { 1.0 }
+}
+fn main() {}
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Same {
+    fn same(self, other: Self) -> bool
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+interface Keep {
+    fn keep<U>(self, x: U) -> U
+}
+
+=== expect codes ===
+E0153 2:11
+E0153 3:11

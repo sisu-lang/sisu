@@ -1,0 +1,10 @@
+error[E0185]: `f` cannot give up its value
+  --> E0185-for-array-move.sisu:11:14
+   |
+11 |     for f in move files {
+   |              ^^^^^^^^^^ `for` only reads
+   |
+   = help: write `while let Some(f) = files.pop()`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0185

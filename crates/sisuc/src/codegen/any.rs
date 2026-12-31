@@ -9,7 +9,7 @@
 //! - slots 1 and 2 show the value, as `print` and as `dbg` do: `(sink, data, quoted)`;
 //! - slot 3 copies a box (`@sisu_any.copy.<T>(old_box) -> new_box`), or is `null` for an object;
 //! - then one entry for each requirement of each interface of the layout of the `any` type
-//!   (`tir::AnyLayout`), in its order: `(data, owned arguments..., out pointers...)` returning the
+//!   (`tir::AnyLayout`), in its order: `(data, arguments..., out pointers...)` returning the
 //!   result, with one out pointer for each `mut` parameter of the requirement after `self`;
 //! - then a pointer to the table of each interface of the layout after the first, so that
 //!   converting an `any J` to an `any I` that `J` inherits, or to `any Display`, loads the table
@@ -18,9 +18,11 @@
 //! An entry is glue for one concrete method. For a plain-`self` method, the entry reads the value
 //! out of a box and retains it when the method owns `self`. For a `mut self` method, the caller
 //! makes the box unique first (`@sisu_any.unique`). The entry moves the value out with no retain,
-//! passes a local out slot, and stores the updated value back into the box. Every other argument
-//! is owned by the caller. The entry passes on owned arguments and releases borrowed arguments
-//! after the call (ADR 0029).
+//! passes a local out slot, and stores the updated value back into the box. Copyable, `mut`, and
+//! `move` arguments transfer ownership from the caller. The entry passes on owned arguments and
+//! releases borrowed copyable arguments after the call (ADR 0029). The caller borrows plain
+//! `NoCopy` arguments (`DynArgMode::MoveOnlyRead`), and the entry retains them when the concrete
+//! method owns them.
 
 use inkwell::AddressSpace;
 use inkwell::IntPredicate;
@@ -331,10 +333,6 @@ impl<'ctx> Codegen<'ctx, '_> {
         if let Some(glue) = self.module.get_function(&name) {
             return glue;
         }
-        assert!(
-            !function.prelude,
-            "no table entry should call a method of the prelude"
-        );
         // The receiver is the data, a pointer, whatever the method's `self` is.
         let method_tys: Vec<Type> = std::iter::once(ty)
             .chain(
@@ -388,6 +386,23 @@ impl<'ctx> Codegen<'ctx, '_> {
         }
         // The out pointers of the entry go on to the method, in the order they came.
         forwarded.extend(entry.out_ptrs.into_iter().flatten());
+        let site = function.prelude.then(|| self.text("<prelude>"));
+        // The caller borrows a plain move-only argument (`DynArgMode::MoveOnlyRead`), so the entry
+        // retains it when the concrete method expects an owned parameter.
+        for (i, local) in function.locals[..function.params]
+            .iter()
+            .enumerate()
+            .skip(1)
+        {
+            if !function.borrowed[i]
+                && !function.muts[i]
+                && !function.move_params[i]
+                && local.counted
+                && local.move_only
+            {
+                self.retain(method_args[i].0, local.ty);
+            }
+        }
         let result = self
             .emit_call(
                 CallTarget::Direct(method),
@@ -395,7 +410,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 None,
                 &method_args,
                 OutArgs::Forward(&forwarded),
-                None,
+                site,
             )
             .value;
         // An argument that the method borrows is the entry's to release, after the call.
@@ -406,15 +421,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             .enumerate()
             .skip(1)
         {
-            if function.borrowed[i]
-                && local
-                    .ty
-                    .is_counted(&self.program.enums, &self.program.structs)
-                && !local.ty.is_move_only(
-                    |id| self.program.structs[id.0].move_only,
-                    |id| self.program.enums[id.0].move_only,
-                )
-            {
+            if function.borrowed[i] && !local.move_only {
                 self.release(method_args[i].0, local.ty);
             }
         }

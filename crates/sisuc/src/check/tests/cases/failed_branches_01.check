@@ -1,0 +1,2006 @@
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [0: if in a call] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    f(if c { m } else { 8 })
+}
+
+=== expect errors ===
+E0053 5:5
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [1: else if in a call] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    f(if c { m } else if c { 9 } else { 8 })
+}
+
+=== expect errors ===
+E0053 5:5
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [2: match in a call] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    f(match c {
+     true => m
+     false => 8
+     })
+}
+
+=== expect errors ===
+E0053 5:5
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [3: if after the name] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = v1 ?? (if c { m } else { 8 })
+}
+
+=== expect errors ===
+E0033 5:14
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [4: literal first] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = v1 ?? (if c { 8 } else { m })
+}
+
+=== expect errors ===
+E0033 5:14
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [5: match, literal first] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = v1 ?? (match c {
+     true => 8
+     false => m
+     })
+}
+
+=== expect errors ===
+E0033 5:14
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [6: arrays] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = v1 ?? (if c { [m] } else { [8] })
+}
+
+=== expect errors ===
+E0033 5:14
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [7: plus] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = v1 + (if c { m } else { 8 })
+}
+
+=== expect errors ===
+E0033 5:14
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [8: call of an unknown name] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = v1(if c { m } else { 8 })
+}
+
+=== expect errors ===
+E0052 5:14
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [9: method of an unknown name] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = v1.foo(if c { m } else { 8 })
+}
+
+=== expect errors ===
+E0033 5:14
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [10: unknown method] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = m.nope(if c { m } else { 8 })
+}
+
+=== expect errors ===
+E0063 5:16
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [11: conversion with two arguments] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = i64(if c { m } else { 8 }, 1)
+}
+
+=== expect errors ===
+E0053 5:14
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [12: unknown declared type] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x: Nope = if c { m } else { 8 }
+}
+
+=== expect errors ===
+E0030 5:13
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [13: float] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = v1 ?? (if c { 1.5 } else { 8 })
+}
+
+=== expect errors ===
+E0033 5:14
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [14: some] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = v1 ?? (if c { Some(m) } else { 8 })
+}
+
+=== expect errors ===
+E0033 5:14
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [15: arrays in arrays] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = v1 ?? (if c { [[m]] } else { [[8]] })
+}
+
+=== expect errors ===
+E0033 5:14
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [16: negative literal] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = v1 ?? (if c { m } else { -8 })
+}
+
+=== expect errors ===
+E0033 5:14
+E0042 5:39
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [17: negative literal first] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = v1 ?? (if c { -8 } else { m })
+}
+
+=== expect errors ===
+E0033 5:14
+E0042 5:28
+=== case a_literal_branch_in_a_failed_context_should_take_the_type_of_the_others [18: literal too large] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    f(if c { m } else { 300 })
+}
+
+=== expect errors ===
+E0053 5:5
+E0040 5:25
+=== case a_failed_context_should_keep_a_true_error_holds_before_and_after [0: literal and one in an operator] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    f(if c { m } else { 8 } + 1)
+}
+
+=== expect errors ===
+E0053 5:5
+=== case a_failed_context_should_keep_a_true_error_holds_before_and_after [1: none second] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = v1 ?? (if c { m } else { None })
+}
+
+=== expect errors ===
+E0033 5:14
+=== case a_failed_context_should_keep_a_true_error_holds_before_and_after [2: none first] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = v1 ?? (if c { None } else { 8 })
+}
+
+=== expect errors ===
+E0033 5:14
+=== case a_failed_context_should_keep_a_true_error_holds_before_and_after [3: string against u8] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = v1 ?? (if c { m } else { "s" })
+}
+
+=== expect errors ===
+E0033 5:14
+E0032 5:21
+=== case a_failed_context_should_keep_a_true_error_holds_before_and_after [4: array of string against array of u8] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = v1 ?? (if c { [m] } else { ["a"] })
+}
+
+=== expect errors ===
+E0033 5:14
+E0032 5:21
+=== case a_failed_context_should_keep_a_true_error_holds_before_and_after [5: arrays with no failed context] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = if c { [m] } else { [8] }
+     print(_x)
+}
+
+=== expect errors ===
+=== case a_failed_context_should_keep_a_true_error_holds_before_and_after [6: array literal first] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let _x = v1 ?? (if c { [8] } else { [m] })
+}
+
+=== expect errors ===
+E0033 5:14
+=== case a_failed_context_should_keep_a_true_error_holds_before_and_after [7: empty array in a match arm beside a typed arm] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    f(match c {
+     true => m
+     false => []
+     })
+}
+
+=== expect errors ===
+E0053 5:5
+E0032 5:7
+=== case a_break_after_a_failed_break_should_wait_for_the_next_run [0: none] ===
+mode: checked_with_prelude
+=== source ===
+fn nothing() {}
+fn main() {
+    let c = true
+    let o: i64? = 1
+    let m = 5
+    let a = loop { if c { break yy }; break None }
+}
+
+=== expect errors ===
+E0033 6:33
+=== case a_break_after_a_failed_break_should_wait_for_the_next_run [1: none, then an optional] ===
+mode: checked_with_prelude
+=== source ===
+fn nothing() {}
+fn main() {
+    let c = true
+    let o: i64? = 1
+    let m = 5
+    let a = loop { if c { break yy }; if c { break None }; break o }
+}
+
+=== expect errors ===
+E0033 6:33
+=== case a_break_after_a_failed_break_should_wait_for_the_next_run [2: failed break of an outer loop] ===
+mode: checked_with_prelude
+=== source ===
+fn nothing() {}
+fn main() {
+    let c = true
+    let o: i64? = 1
+    let m = 5
+    let a = outer: loop { loop { if c { break outer yy } }; break None }
+}
+
+=== expect errors ===
+E0033 6:53
+=== case a_break_after_a_failed_break_should_wait_for_the_next_run [3: call that gives no value] ===
+mode: checked_with_prelude
+=== source ===
+fn nothing() {}
+fn main() {
+    let c = true
+    let o: i64? = 1
+    let m = 5
+    let a = loop { if c { break if c { 1 } }; break None }
+}
+
+=== expect errors ===
+E0043 6:33
+=== case a_break_after_a_failed_break_should_wait_for_the_next_run [4: array of none] ===
+mode: checked_with_prelude
+=== source ===
+fn nothing() {}
+fn main() {
+    let c = true
+    let o: i64? = 1
+    let m = 5
+    let a = loop { if c { break [yy] }; break [None] }
+}
+
+=== expect errors ===
+E0033 6:34
+=== case a_break_after_a_failed_break_should_wait_for_the_next_run [5: conversion] ===
+mode: checked_with_prelude
+=== source ===
+fn nothing() {}
+fn main() {
+    let c = true
+    let o: i64? = 1
+    let m = 5
+    let a = loop { if c { break i64(yy) }; break None }
+}
+
+=== expect errors ===
+E0033 6:37
+=== case a_break_after_a_failed_break_should_wait_for_the_next_run [6: empty array] ===
+mode: checked_with_prelude
+=== source ===
+fn nothing() {}
+fn main() {
+    let c = true
+    let o: i64? = 1
+    let m = 5
+    let a = loop { if c { break yy }; break [] }
+}
+
+=== expect errors ===
+E0033 6:33
+=== case a_break_after_a_failed_break_should_wait_for_the_next_run [7: loop of none] ===
+mode: checked_with_prelude
+=== source ===
+fn nothing() {}
+fn main() {
+    let c = true
+    let o: i64? = 1
+    let m = 5
+    let a = loop { if c { break yy }; break loop { break None } }
+}
+
+=== expect errors ===
+E0033 6:33
+=== case a_break_after_a_failed_break_should_wait_for_the_next_run [8: typed break between] ===
+mode: checked_with_prelude
+=== source ===
+fn nothing() {}
+fn main() {
+    let c = true
+    let o: i64? = 1
+    let m = 5
+    let a = loop { if c { break yy }; if c { break m }; break None }
+}
+
+=== expect errors ===
+E0033 6:33
+=== case a_break_after_a_failed_break_should_wait_for_the_next_run [9: later values of two types] ===
+mode: checked_with_prelude
+=== source ===
+fn nothing() {}
+fn main() {
+    let c = true
+    let o: i64? = 1
+    let m = 5
+    let a = loop { if c { break yy }; if c { break 1 }; break "s" }
+}
+
+=== expect errors ===
+E0033 6:33
+=== case a_break_that_is_first_or_a_true_error_should_stay_holds_before_and_after [0: none first] ===
+mode: checked_with_prelude
+=== source ===
+fn nothing() {}
+fn main() {
+    let c = true
+    let o: i64? = 1
+    let m = 5
+    let a = loop { if c { break None }; break yy }
+}
+
+=== expect errors ===
+E0033 6:47
+=== case a_break_that_is_first_or_a_true_error_should_stay_holds_before_and_after [1: none first, then an optional] ===
+mode: checked_with_prelude
+=== source ===
+fn nothing() {}
+fn main() {
+    let c = true
+    let o: i64? = 1
+    let m = 5
+    let a = loop { if c { break None }; break o }
+}
+
+=== expect errors ===
+=== case a_break_that_is_first_or_a_true_error_should_stay_holds_before_and_after [2: typed after a failed break] ===
+mode: checked_with_prelude
+=== source ===
+fn nothing() {}
+fn main() {
+    let c = true
+    let o: i64? = 1
+    let m = 5
+    let a = loop { if c { break yy }; break 1 }
+}
+
+=== expect errors ===
+E0033 6:33
+=== case a_break_that_is_first_or_a_true_error_should_stay_holds_before_and_after [3: declared optional] ===
+mode: checked_with_prelude
+=== source ===
+fn nothing() {}
+fn main() {
+    let c = true
+    let o: i64? = 1
+    let m = 5
+    let a: i64? = loop { if c { break yy }; break None }
+}
+
+=== expect errors ===
+E0033 6:39
+=== case a_break_that_is_first_or_a_true_error_should_stay_holds_before_and_after [4: conversion of none] ===
+mode: checked_with_prelude
+=== source ===
+fn nothing() {}
+fn main() {
+    let c = true
+    let o: i64? = 1
+    let m = 5
+    let a = loop { if c { break yy }; break i64(None) }
+}
+
+=== expect errors ===
+E0033 6:33
+E0050 6:49
+=== case a_break_in_a_failed_join_should_wait_for_a_loop_outside_it [0: statement in a later branch] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { f(if c { if c { break Some(1) } else { 8 } } else { if c { break None }; 8 }) }
+}
+
+=== expect errors ===
+E0053 5:20
+=== case a_break_in_a_failed_join_should_wait_for_a_loop_outside_it [1: later branch of a lower rank] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { f(if c { if c { break Some(m) } else { 8 } } else { if c { break None } else { m } }) }
+}
+
+=== expect errors ===
+E0053 5:20
+=== case a_break_in_a_failed_join_should_wait_for_a_loop_outside_it [2: else if] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { f(if c { if c { break Some(1) } else { 8 } } else if c { 9 } else { if c { break None }; 8 }) }
+}
+
+=== expect errors ===
+E0053 5:20
+=== case a_break_in_a_failed_join_should_wait_for_a_loop_outside_it [3: if let] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let o: u8? = Some(1)
+    let a = loop { f(if let v = o { if c { break Some(v) } else { 8 } } else { if c { break None }; 8 }) }
+}
+
+=== expect errors ===
+E0053 6:20
+=== case a_break_in_a_failed_join_should_wait_for_a_loop_outside_it [4: match of blocks] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { f(match c {
+     true => { if c { break Some(1) } else { 8 } }
+     false => { if c { break None }; 8 }
+     }) }
+}
+
+=== expect errors ===
+E0053 5:20
+=== case a_break_in_a_failed_join_should_wait_for_a_loop_outside_it [5: match of values] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { f(match c {
+     true => if c { break Some(m) } else { 8 }
+     false => if c { break None } else { m }
+     }) }
+}
+
+=== expect errors ===
+E0053 5:20
+=== case a_break_in_a_failed_join_should_wait_for_a_loop_outside_it [6: right side of coalesce] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { let _x = yy ?? (if c { if c { break Some(1) } else { 8 } } else { if c { break None }; 8 }) }
+}
+
+=== expect errors ===
+E0033 5:29
+=== case a_break_in_a_failed_join_should_wait_for_a_loop_outside_it [7: outer loop by label] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = outer: loop { f(if c { if c { break outer Some(1) } else { 8 } } else { loop { if c { break outer None } }; 8 }) }
+}
+
+=== expect errors ===
+E0053 5:27
+=== case a_break_in_a_failed_join_should_wait_for_a_loop_outside_it [8: first break none in a failed join] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { f(if c { if c { break None }; 8 } else { 9 }) }
+}
+
+=== expect errors ===
+E0053 5:20
+E0050 5:42
+=== case a_break_in_a_failed_join_should_wait_for_a_loop_outside_it [9: branch of literals] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { f(if c { m } else { if c { break None } else { 8 } }) }
+}
+
+=== expect errors ===
+E0053 5:20
+E0050 5:53
+=== case a_break_in_a_failed_join_should_wait_for_a_loop_outside_it [10: inner failed join in a loop of a failed join] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    f(if c { let x = loop { f(if c { if c { break Some(1) } else { 8 } } else { if c { break None }; 8 }) }; 8 } else { 9 })
+}
+
+=== expect errors ===
+E0053 5:5
+E0053 5:29
+=== case a_break_in_a_failed_join_should_wait_for_a_loop_outside_it [11: typed break in a later branch] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { f(if c { if c { break Some(m) } else { 8 } } else { if c { break 1 }; 8 }) }
+}
+
+=== expect errors ===
+E0053 5:20
+=== case a_break_in_a_failed_join_should_wait_for_a_loop_outside_it [12: two later breaks after the join] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { f(if c { break Some(m) } else { 8 }); if c { break m }; break None }
+}
+
+=== expect errors ===
+E0053 5:20
+=== case a_break_in_a_failed_join_should_wait_for_a_loop_outside_it [13: later break of another type after the join] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { f(if c { if c { break Some(m) } else { 8 } } else { if c { break 1 }; 8 }); if c { break "s" }; break 2 }
+}
+
+=== expect errors ===
+E0032 5:13
+E0053 5:20
+=== case a_break_in_a_failed_join_should_wait_for_a_loop_outside_it [14: break of a name in a later branch] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { f(if c { if c { break Some(m) } else { 8 } } else { if c { break m }; 8 }) }
+}
+
+=== expect errors ===
+E0053 5:20
+=== case a_break_in_a_failed_join_should_wait_for_a_loop_outside_it [15: typed break on the right side of coalesce] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { let _x = yy ?? (if c { if c { break Some(m) } else { 8 } } else { if c { break 1 }; 8 }) }
+}
+
+=== expect errors ===
+E0033 5:29
+=== case a_break_in_a_failed_join_should_wait_for_a_loop_outside_it [16: typed break in a match] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { f(match c {
+     true => if c { break Some(m) } else { 8 }
+     false => { if c { break 1 }; 8 }
+     }) }
+}
+
+=== expect errors ===
+E0053 5:20
+=== case a_break_in_a_failed_join_should_wait_for_a_loop_outside_it [17: guard of a match arm] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let n = 3
+    let a = loop { f(match n {
+     1 => if c { break Some(m) } else { 8 }
+     x if (if c { break None } else { c }) => m
+     _ => 8
+     }) }
+}
+
+=== expect errors ===
+E0053 6:20
+=== case a_break_in_a_failed_join_should_keep_its_output_holds_before_and_after [0: loop opened inside the join] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    f(if c { let x = loop { break None }; 8 } else { 9 })
+}
+
+=== expect errors ===
+E0053 5:5
+E0050 5:35
+=== case a_break_in_a_failed_join_should_keep_its_output_holds_before_and_after [1: loop with a typed break inside the join] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { f(if c { 8 } else { let b = loop { if c { break None }; break 1 }; 9 }) }
+}
+
+=== expect errors ===
+E0043 5:13
+E0053 5:20
+=== case a_break_in_a_failed_join_should_keep_its_output_holds_before_and_after [2: valid coalesce] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let o: i64? = None
+    let a = loop { let _x = o ?? (if c { if c { break Some(1) }; 8 } else { if c { break None }; 9 }) }
+    print(a ?? 0)
+}
+
+=== expect errors ===
+=== case a_break_in_a_failed_join_should_keep_its_output_holds_before_and_after [3: valid call with a typed break in a later branch] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { f(if c { if c { break Some(m) } else { 8 } } else { if c { break 1 }; 8 }, true) }
+    print(a ?? 0)
+}
+
+=== expect errors ===
+=== case a_break_in_a_failed_join_should_keep_its_output_holds_before_and_after [4: valid call with a later break of a name] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { f(if c { break Some(m) } else { 8 }, true); if c { break m }; break None }
+    print(a ?? 0)
+}
+
+=== expect errors ===
+=== case a_break_in_a_failed_join_should_keep_its_output_holds_before_and_after [5: never value in a waiting position] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { f(if c { if c { break panic("x") } else { 8 } } else { 8 }) }
+}
+
+=== expect errors ===
+E0043 5:13
+E0053 5:20
+=== case a_break_in_a_failed_join_should_keep_its_output_holds_before_and_after [6: no expectation] ===
+mode: checked_with_prelude
+=== source ===
+fn f(a: u8, b: bool) {}
+fn main() {
+    let m: u8 = 7
+    let c = true
+    let a = loop { let _x = if c { if c { break Some(1) } else { 8 } } else { if c { break None }; 8 } }
+}
+
+=== expect errors ===
+=== case a_typed_poisoned_break_value_should_give_its_loop_the_type [0: alone] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn main() {
+    let a = loop { break h() }
+    print(a + true)
+}
+
+=== expect errors ===
+E0053 3:26
+E0032 4:15
+=== case a_typed_poisoned_break_value_should_give_its_loop_the_type [1: first of two, then a number] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn main() {
+    let c = true
+    let a = loop { if c { break 1 }; break h() }; print(a + true)
+}
+
+=== expect errors ===
+E0053 4:44
+E0032 4:61
+=== case a_typed_poisoned_break_value_should_give_its_loop_the_type [2: with a declared type] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn main() {
+    let c = true
+    let a: bool = loop { break h() }; print(a)
+}
+
+=== expect errors ===
+E0032 4:26
+E0053 4:32
+=== case a_typed_poisoned_break_value_should_give_its_loop_the_type [3: with two wrong arguments] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn main() {
+    let c = true
+    let a = loop { break h(1, 2) }; print(a + true)
+}
+
+=== expect errors ===
+E0053 4:26
+E0032 4:47
+=== case a_typed_poisoned_break_value_should_give_its_loop_the_type [4: by a label] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn main() {
+    let a = out: loop {
+        loop { break out h() }
+    }
+    print(a + true)
+}
+
+=== expect errors ===
+E0053 4:26
+E0032 6:15
+=== case a_typed_poisoned_break_value_should_join_with_the_other_breaks [0: a bool after it] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn main() {
+    let c = true
+    let a = loop { if c { break h() }; break true }; print(a)
+}
+
+=== expect errors ===
+E0032 4:13
+E0053 4:33
+=== case a_typed_poisoned_break_value_should_join_with_the_other_breaks [1: a bool before it] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn main() {
+    let c = true
+    let a = loop { if c { break true }; break h() }; print(a)
+}
+
+=== expect errors ===
+E0032 4:13
+E0053 4:47
+=== case a_typed_poisoned_break_value_should_join_with_the_other_breaks [2: a bare break before it] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn f(c: bool) {
+    let a = loop {
+        if c { break }
+        break h()
+    }
+}
+fn main() {}
+
+=== expect errors ===
+E0043 4:16
+E0053 5:15
+=== case a_typed_poisoned_break_value_should_join_with_the_other_breaks [3: a bare break after it] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn main() {
+    let c = true
+    let a = loop { if c { break h() }; break }
+}
+
+=== expect errors ===
+E0053 4:33
+E0043 4:40
+=== case a_typed_poisoned_break_value_should_join_with_the_other_breaks [4: a call with a wrong count] ===
+mode: checked_with_prelude
+=== source ===
+fn u(x: i64) {}
+fn main() {
+    let a = loop { break u() }
+    print(a)
+}
+
+=== expect errors ===
+E0053 3:26
+=== case a_typed_poisoned_first_break_should_set_the_type_of_the_loop [0: first break typed and poisoned] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn main() {
+    let c = true
+    let a = loop { if c { break h() }; break 1 }; print(a + true)
+}
+
+=== expect errors ===
+E0053 4:33
+E0032 4:61
+=== case a_break_with_a_failed_value_should_be_never_in_its_branch [0: if] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn main() {
+    let c = true
+    let a = loop { if c { break h() } else { let b = 1 } }; print(a)
+}
+
+=== expect errors ===
+E0053 4:33
+=== case a_break_with_a_failed_value_should_be_never_in_its_branch [1: else if] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn main() {
+    let c = true
+    let a = loop { if c { break h() } else if c { let b = 1 } else { let d = 2 } }; print(a)
+}
+
+=== expect errors ===
+E0053 4:33
+=== case a_break_with_a_failed_value_should_be_never_in_its_branch [2: match] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn main() {
+    let c = true
+    let a = loop { match c {
+        true => { break h() }
+        false => { let b = 1 }
+    } }; print(a)
+}
+
+=== expect errors ===
+E0053 5:25
+=== case a_break_with_a_failed_value_should_be_never_in_its_branch [3: a block value with a failed statement] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn main() {
+    let c = true
+    let a = loop { if c { break { print(missing); true } } else { let b = 1 } }; print(a)
+}
+
+=== expect errors ===
+E0033 4:41
+=== case a_break_with_a_failed_value_should_be_never_in_its_branch [4: a struct with an unknown name] ===
+mode: checked_with_prelude
+=== source ===
+struct S { g: bool }
+fn main() {
+    let c = true
+    let a = loop { if c { break S(g: missing) } else { let b = 1 } }
+    print(a.g)
+}
+
+=== expect errors ===
+E0033 4:38
+=== case a_break_with_a_failed_value_should_be_never_in_its_branch [5: an untyped value] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn main() {
+    let c = true
+    let a = loop { if c { break missing } else { let b = 1 } }
+}
+
+=== expect errors ===
+E0033 4:33
+=== case a_break_with_a_failed_value_should_be_never_in_its_branch [6: the value of the if] ===
+mode: checked_with_prelude
+=== source ===
+struct S { g: bool }
+fn main() {
+    let c = true
+    loop {
+        let x = if c { break S(g: missing) } else { 5 }
+        print(x + true)
+    }
+}
+
+=== expect errors ===
+E0033 5:35
+E0032 6:19
+=== case an_untyped_break_value_should_fail_the_loop_holds_before_and_after [0: an unknown name] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn main() {
+    let c = true
+    let a = loop { break missing }; print(a + true)
+}
+
+=== expect errors ===
+E0033 4:26
+=== case an_untyped_break_value_should_fail_the_loop_holds_before_and_after [1: a typed value, outside a loop] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn main() {
+    let c = true
+    let a = h(); print(a + true)
+}
+
+=== expect errors ===
+E0053 4:13
+E0032 4:28
+=== case an_untyped_break_value_should_fail_the_loop_holds_before_and_after [2: a block that never ends] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn main() {
+    let a = loop { break { return; h() } }
+    print(a + true)
+}
+
+=== expect errors ===
+E0043 3:13
+E0053 3:36
+=== case an_untyped_break_value_should_fail_the_loop_holds_before_and_after [3: a none first] ===
+mode: checked_with_prelude
+=== source ===
+fn h(x: i64) -> i64 { x }
+fn f(c: bool) {
+    let a = loop {
+        if c { break None }
+        break h()
+    }
+    print(a + true)
+}
+fn main() {}
+
+=== expect errors ===
+E0053 5:15
+E0032 7:11
+=== case a_condition_that_is_not_bool_should_keep_the_join_of_the_branches [0: if condition with else] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = if 1 { 2 } else { 3 }
+    print(x == false)
+}
+=== expect errors ===
+E0032 2:16
+E0047 3:11
+=== case a_condition_that_is_not_bool_should_keep_the_join_of_the_branches [1: if condition without else] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = if 1 { 2 }
+    print(x)
+}
+=== expect errors ===
+E0043 2:13
+E0032 2:16
+=== case a_condition_that_is_not_bool_should_keep_the_join_of_the_branches [2: if condition without else, as the value of a block] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = { if 1 { 2 } }
+    print(x)
+}
+=== expect errors ===
+E0043 2:15
+E0032 2:18
+=== case a_condition_that_is_not_bool_should_keep_the_join_of_the_branches [3: if let subject that is no optional, without else] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = if let v = 5 { 2 }
+    print(x)
+}
+=== expect errors ===
+E0043 2:13
+E0051 2:24
+=== case a_condition_that_is_not_bool_should_keep_the_join_of_the_branches [4: if let subject that is not found, without else] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = if let Some(v) = missing { 2 }
+    print(x)
+}
+=== expect errors ===
+E0043 2:13
+E0033 2:30
+=== case a_condition_that_is_not_bool_should_keep_the_join_of_the_branches [5: if let subject that is not found, as the value of a block] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = { if let Some(v) = missing { 2 } }
+    print(x)
+}
+=== expect errors ===
+E0043 2:15
+E0033 2:32
+=== case a_condition_that_is_not_bool_should_keep_the_join_of_the_branches [6: a none as the condition] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let x = if None { 1 } else { 2 }
+    print(x && true)
+}
+=== expect errors ===
+E0032 2:16
+E0032 3:11
+=== case a_condition_that_is_not_bool_should_keep_the_join_of_the_branches [7: a number, then an addition] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = if 1 { 2 } else { 3 }
+    print(a + true)
+}
+=== expect errors ===
+E0032 2:16
+E0032 3:15
+=== case a_condition_that_is_not_bool_should_keep_the_join_of_the_branches [8: an else if condition] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let c = true
+    let a = if c { 1 } else if 2 { 3 } else { 4 }
+    print(a + true)
+}
+=== expect errors ===
+E0032 3:32
+E0032 4:15
+=== case a_condition_that_is_not_bool_should_keep_the_join_of_the_branches [9: an else if condition at depth 3] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let c = true
+    loop {
+        let a = if c { 1 } else if c { 2 } else if 3 { 4 } else { 5 }
+        print(a + true)
+    }
+}
+=== expect errors ===
+E0032 4:52
+E0032 5:19
+=== case a_condition_that_is_not_bool_should_keep_the_join_of_the_branches [10: a declared type that the join misses] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a: bool = if 1 { 2 } else { 3 }
+    print(a)
+}
+=== expect errors ===
+E0032 2:19
+E0032 2:22
+=== case a_condition_that_is_not_bool_should_keep_the_join_of_the_branches [11: an if let subject that is no optional] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = if let Some(v) = 5 { 2 } else { 3 }
+    print(a + true)
+}
+=== expect errors ===
+E0051 2:30
+E0032 3:15
+=== case a_condition_that_is_not_bool_should_keep_the_join_of_the_branches [12: an else if let subject that is no optional] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let c = true
+    let a = if c { 1 } else if let Some(v) = 5 { 2 } else { 3 }
+    print(a + true)
+}
+=== expect errors ===
+E0051 3:46
+E0032 4:15
+=== case a_condition_that_is_not_bool_should_keep_the_join_of_the_branches [13: a bad condition in the arm of a failed match] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = match missing { _ => if 2 { 3 } else { 4 } }
+    print(a + true)
+}
+=== expect errors ===
+E0033 2:19
+E0032 2:37
+E0032 3:15
+=== case a_condition_that_is_not_bool_should_keep_the_join_of_the_branches [14: a bad condition before the value that the function returns] ===
+mode: checked_with_prelude
+=== source ===
+fn g() -> string { if 1 { 2 } else { 3 } }
+fn main() {}
+
+=== expect errors ===
+E0032 1:20
+E0032 1:23
+=== case a_failure_that_the_join_fix_does_not_reach_should_keep_its_errors_holds_before_and_after [0: a branch that uses the binding of an if let] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = if let Some(v) = 5 { v } else { 3 }
+    print(a + true)
+}
+=== expect errors ===
+E0051 2:30
+=== case a_failure_that_the_join_fix_does_not_reach_should_keep_its_errors_holds_before_and_after [1: an enum subject that is unknown] ===
+mode: checked_with_prelude
+=== source ===
+enum E {
+    A(i64)
+    B
+}
+fn main() {
+    let e = E.B
+    let a = if let E.A(v) = missing { v } else { 3 }
+    print(a + true)
+}
+=== expect errors ===
+E0033 7:29
+=== case a_failure_that_the_join_fix_does_not_reach_should_keep_its_errors_holds_before_and_after [2: a while let subject that is no optional] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    while let Some(v) = 5 { print(v + true) }
+}
+=== expect errors ===
+E0051 2:25
+=== case a_failure_that_the_join_fix_does_not_reach_should_keep_its_errors_holds_before_and_after [3: a guard that is not bool] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let k = 1
+    let a = match k { 0 if 1 => 2; _ => 3 }
+    print(a + true)
+}
+=== expect errors ===
+E0032 3:28
+E0032 4:15
+=== case a_failure_that_the_join_fix_does_not_reach_should_keep_its_errors_holds_before_and_after [4: a condition that is not bool, and branches that never end] ===
+mode: checked_with_prelude
+=== source ===
+fn g() -> i64 {
+    let a = if 1 { return 1 } else { return 2 }
+    a + true
+}
+fn main() { print(g()) }
+
+=== expect errors ===
+E0043 2:13
+E0032 2:16
+=== case a_failure_that_the_join_fix_does_not_reach_should_keep_its_errors_holds_before_and_after [5: an unknown condition] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let a = if missing { 2 } else { 3 }
+    print(a + true)
+}
+=== expect errors ===
+E0033 2:16
+E0032 3:15
+=== case a_failure_that_the_join_fix_does_not_reach_should_keep_its_errors_holds_before_and_after [6: the same, with the condition repaired] ===
+mode: checked_with_prelude
+=== source ===
+fn g() -> string { if true { 2 } else { 3 } }
+fn main() {}
+
+=== expect errors ===
+E0032 1:20
+=== case a_failed_head_should_add_no_conflict_of_its_branches [0: a failed condition in a `match` arm, in an argument] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    print(take(match e { E.A => a; _ => if nope { 1 } else { 2 } }))
+}
+
+=== expect errors ===
+E0033 12:44
+=== case a_failed_head_should_add_no_conflict_of_its_branches [1: a failed condition in a `match` arm, in a field] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    let b = Box(v: match e { E.A => a; _ => if nope { 1 } else { 2 } })
+}
+
+=== expect errors ===
+E0033 12:48
+=== case a_failed_head_should_add_no_conflict_of_its_branches [2: a failed condition in a `match` arm, at a `let`] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    let x = match e { E.A => a; _ => if nope { 1 } else { 2 } }
+}
+
+=== expect errors ===
+E0033 12:41
+=== case a_failed_head_should_add_no_conflict_of_its_branches [3: a failed comparison as the `else if` condition, in an argume] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    print(take(if c { a } else if c == "s" { 1 } else { 2 }))
+}
+
+=== expect errors ===
+E0047 12:35
+=== case a_failed_head_should_add_no_conflict_of_its_branches [4: a failed comparison as the `else if` condition, in a field] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    let b = Box(v: if c { a } else if c == "s" { 1 } else { 2 })
+}
+
+=== expect errors ===
+E0047 12:39
+=== case a_failed_head_should_add_no_conflict_of_its_branches [5: a failed comparison as the `else if` condition, at a `let`] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    let x = if c { a } else if c == "s" { 1 } else { 2 }
+}
+
+=== expect errors ===
+E0047 12:32
+=== case a_failed_head_should_add_no_conflict_of_its_branches [6: a failed `else if` condition, in an argument] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    print(take(if c { a } else if ready { 1 } else { 2 }))
+}
+
+=== expect errors ===
+E0033 12:35
+=== case a_failed_head_should_add_no_conflict_of_its_branches [7: a failed `else if` condition, in a field] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    let b = Box(v: if c { a } else if ready { 1 } else { 2 })
+}
+
+=== expect errors ===
+E0033 12:39
+=== case a_failed_head_should_add_no_conflict_of_its_branches [8: a failed `else if` condition, at a `let`] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    let x = if c { a } else if ready { 1 } else { 2 }
+}
+
+=== expect errors ===
+E0033 12:32
+=== case a_failed_head_should_add_no_conflict_of_its_branches [9: a failed guard, in an argument] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    print(take(match e { E.A => a; _ if nope => 1; _ => 2 }))
+}
+
+=== expect errors ===
+E0033 12:41
+=== case a_failed_head_should_add_no_conflict_of_its_branches [10: a failed guard, in a field] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    let b = Box(v: match e { E.A => a; _ if nope => 1; _ => 2 })
+}
+
+=== expect errors ===
+E0033 12:45
+=== case a_failed_head_should_add_no_conflict_of_its_branches [11: a failed guard, at a `let`] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    let x = match e { E.A => a; _ if nope => 1; _ => 2 }
+}
+
+=== expect errors ===
+E0033 12:38
+=== case a_failed_head_should_add_no_conflict_of_its_branches [12: a failed value of an `else if let`, in an argument] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    print(take(if c { a } else if let Some(v) = nope { v } else { 2 }))
+}
+
+=== expect errors ===
+E0033 12:49
+=== case a_failed_head_should_add_no_conflict_of_its_branches [13: a failed value of an `else if let`, in a field] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    let b = Box(v: if c { a } else if let Some(v) = nope { v } else { 2 })
+}
+
+=== expect errors ===
+E0033 12:53
+=== case a_failed_head_should_add_no_conflict_of_its_branches [14: a failed value of an `else if let`, at a `let`] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    let x = if c { a } else if let Some(v) = nope { v } else { 2 }
+}
+
+=== expect errors ===
+E0033 12:46
+=== case a_failed_head_should_add_no_conflict_of_its_branches [15: `None` and `Some(1)` after a failed condition, in an argumen] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    print(takeo(if c { o } else if nope { None } else { Some(1) }))
+}
+
+=== expect errors ===
+E0033 12:36
+=== case a_failed_head_should_add_no_conflict_of_its_branches [16: `None` and `Some(1)` after a failed condition, in a field] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    let b = BoxO(v: if c { o } else if nope { None } else { Some(1) })
+}
+
+=== expect errors ===
+E0033 12:40
+=== case a_failed_head_should_add_no_conflict_of_its_branches [17: `None` and `Some(1)` after a failed condition, at a `let`] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    let x = if c { o } else if nope { None } else { Some(1) }
+}
+
+=== expect errors ===
+E0033 12:32
+=== case a_failed_head_should_add_no_conflict_of_its_branches [18: a failed condition in a generic argument, in an argument] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    print(take(pick(if nope { 1 } else { 2 }, a)))
+}
+
+=== expect errors ===
+E0033 12:24
+=== case a_failed_head_should_add_no_conflict_of_its_branches [19: a failed comparison in a generic argument, in an argument] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    print(take(pick(if c == "s" { 1 } else { 2 }, a)))
+}
+
+=== expect errors ===
+E0047 12:24
+=== case a_failed_head_should_add_no_conflict_of_its_branches [20: a failed comparison in a generic argument, in a field] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    let b = Box(v: pick(if c == "s" { 1 } else { 2 }, a))
+}
+
+=== expect errors ===
+E0047 12:28
+=== case a_failed_head_should_add_no_conflict_of_its_branches [21: a failed comparison in a generic argument, at a `let`] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    let x = pick(if c == "s" { 1 } else { 2 }, a)
+}
+
+=== expect errors ===
+E0047 12:21
+=== case a_failed_head_should_add_no_conflict_of_its_branches [22: a failed condition in a generic argument, in a field] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    let b = Box(v: pick(if nope { 1 } else { 2 }, a))
+}
+
+=== expect errors ===
+E0033 12:28
+=== case a_failed_head_should_add_no_conflict_of_its_branches [23: a failed condition in a generic argument, at a `let`] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn take(v: u8) -> u8 { v }
+fn takeo(v: u8?) -> bool { v == None }
+struct Box { v: u8 }
+struct BoxO { v: u8? }
+enum E { A; B }
+fn main() {
+    let a: u8 = 2
+    let o: u8? = Some(2)
+    let c = [1].len() == 2
+    let e = E.B
+    let x = pick(if nope { 1 } else { 2 }, a)
+}
+
+=== expect errors ===
+E0033 12:21
+=== case a_failed_scrutinee_should_report_once_in_each_wrapper [0: `Some` of a `match`] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum S { C(r: f64); Q(s: f64) }
+fn main() {
+    let c = [1].len() == 2
+    let x = Some(match shp { S.C(r) => r; S.Q(s) => s })
+    dbg(x)
+}
+
+=== expect errors ===
+E0033 5:24
+=== case a_failed_scrutinee_should_report_once_in_each_wrapper [1: two `Some` around a `match`] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum S { C(r: f64); Q(s: f64) }
+fn main() {
+    let c = [1].len() == 2
+    let x = Some(Some(match shp { S.C(r) => r; S.Q(s) => s }))
+    dbg(x)
+}
+
+=== expect errors ===
+E0033 5:29
+=== case a_failed_scrutinee_should_report_once_in_each_wrapper [2: two generic calls around a `match`] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum S { C(r: f64); Q(s: f64) }
+fn main() {
+    let c = [1].len() == 2
+    let x = id(id(match shp { S.C(r) => r; S.Q(s) => s }))
+    dbg(x)
+}
+
+=== expect errors ===
+E0033 5:25
+=== case a_failed_scrutinee_should_report_once_in_each_wrapper [3: two generic calls around an `if let`] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum S { C(r: f64); Q(s: f64) }
+fn main() {
+    let c = [1].len() == 2
+    let x = id(id(if let Some(v) = nope { v } else { 0 }))
+    dbg(x)
+}
+
+=== expect errors ===
+E0033 5:36
+=== case a_failed_scrutinee_should_report_once_in_each_wrapper [4: a generic call and `Some` around an `if let`] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum S { C(r: f64); Q(s: f64) }
+fn main() {
+    let c = [1].len() == 2
+    let x = id(Some(if let Some(v) = nope { v } else { 0 }))
+    dbg(x)
+}
+
+=== expect errors ===
+E0033 5:38
+=== case a_failed_scrutinee_should_report_once_in_each_wrapper [5: `Some` of a `match` of an unknown function] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum S { C(r: f64); Q(s: f64) }
+fn main() {
+    let c = [1].len() == 2
+    let x = Some(match nofn() { _ => 1 })
+    dbg(x)
+}
+
+=== expect errors ===
+E0052 5:24
+=== case a_failed_scrutinee_should_report_once_in_each_wrapper [6: two generic calls around a `match` of an unknown function] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum S { C(r: f64); Q(s: f64) }
+fn main() {
+    let c = [1].len() == 2
+    let x = id(id(match nofn() { _ => 1 }))
+    dbg(x)
+}
+
+=== expect errors ===
+E0052 5:25
+=== case a_failed_scrutinee_should_report_once_in_each_wrapper [7: a generic call of an `if let` of an unknown function] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum S { C(r: f64); Q(s: f64) }
+fn main() {
+    let c = [1].len() == 2
+    let x = id(if let Some(v) = nofn() { v } else { 0 })
+    dbg(x)
+}
+
+=== expect errors ===
+E0052 5:33
+=== case a_failed_scrutinee_should_report_once_in_each_wrapper [8: `Some` of a `match` of a failed addition] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum S { C(r: f64); Q(s: f64) }
+fn main() {
+    let c = [1].len() == 2
+    let x = Some(match 1 + true { _ => 1 })
+    dbg(x)
+}
+
+=== expect errors ===
+E0032 5:28
+=== case a_failed_scrutinee_should_report_once_in_each_wrapper [9: two generic calls around a `match` of a failed addition] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum S { C(r: f64); Q(s: f64) }
+fn main() {
+    let c = [1].len() == 2
+    let x = id(id(match 1 + true { _ => 1 }))
+    dbg(x)
+}
+
+=== expect errors ===
+E0032 5:29
+=== case a_failed_scrutinee_should_report_once_in_each_wrapper [10: a generic call of an `if let` of a failed addition] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum S { C(r: f64); Q(s: f64) }
+fn main() {
+    let c = [1].len() == 2
+    let x = id(if let Some(v) = 1 + true { v } else { 0 })
+    dbg(x)
+}
+
+=== expect errors ===
+E0032 5:37
+=== case a_failed_scrutinee_should_report_once_in_each_wrapper [11: two `Some` around an `if` with a failed comparison] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum S { C(r: f64); Q(s: f64) }
+fn main() {
+    let c = [1].len() == 2
+    let x = Some(Some(if c == "s" { 1 } else { 2 }))
+    dbg(x)
+}
+
+=== expect errors ===
+E0047 5:26
+=== case a_failed_scrutinee_should_report_once_in_each_wrapper [12: a generic call of a `match`] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum S { C(r: f64); Q(s: f64) }
+fn main() {
+    let c = [1].len() == 2
+    let x = id(match nope { _ => 1 })
+    dbg(x)
+}
+
+=== expect errors ===
+E0033 5:22
+=== case a_failed_scrutinee_should_report_once_in_each_wrapper [13: a generic call of an `if let`] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum S { C(r: f64); Q(s: f64) }
+fn main() {
+    let c = [1].len() == 2
+    let x = id(if let Some(v) = nope { v } else { 0 })
+    dbg(x)
+}
+
+=== expect errors ===
+E0033 5:33
+=== case a_failed_scrutinee_should_report_once_in_each_wrapper [14: a generic call of a `match` of an unknown enum value] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+enum S { C(r: f64); Q(s: f64) }
+fn main() {
+    let c = [1].len() == 2
+    let x = id(match shp { S.C(r) => r; S.Q(s) => s })
+    dbg(x)
+}
+
+=== expect errors ===
+E0033 5:22

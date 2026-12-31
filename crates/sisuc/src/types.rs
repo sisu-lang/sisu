@@ -83,7 +83,7 @@ pub(crate) const HOLE_INDEX: u32 = u32::MAX;
 pub(crate) const REJECTED_INDEX: u32 = u32::MAX - 1;
 
 /// The index of a join's mark: the callee's type parameter that a call's join decides, at its
-/// place in a parameter's type (see `check::join::part_at`). A type that the call decided before
+/// place in a parameter's type (see `check::parts::part_at`). A type that the call decided before
 /// can hold a type parameter of the caller with the same name, never one at this index. No
 /// declaration has a parameter at this index.
 pub(crate) const MARK_INDEX: u32 = u32::MAX - 2;
@@ -403,6 +403,48 @@ impl fmt::Debug for ModeList {
 /// The bytes of type text that `write_type` writes before it cuts the text.
 pub(crate) const NAME_LIMIT: usize = 256;
 
+/// Whether `ty` holds a prelude-only `$` struct at any depth.
+pub(crate) fn holds_hidden_name(ty: Type, is_hidden_struct: &impl Fn(StructId) -> bool) -> bool {
+    let mut seen = FxHashSet::default();
+    let mut stack = vec![ty];
+    while let Some(cur) = stack.pop() {
+        if !seen.insert(cur) {
+            continue;
+        }
+        if let TypeKind::Struct(id, _) = cur.kind()
+            && is_hidden_struct(id)
+        {
+            return true;
+        }
+        let _ = cur.map_children(|child| {
+            if !seen.contains(&child) {
+                stack.push(child);
+            }
+            child
+        });
+    }
+    false
+}
+
+/// Formats `ty` for user-facing display, rendering prelude-only `$` iterators as
+/// `<iterator of T>` via `write_steps` (respecting `NAME_LIMIT`).
+pub(crate) fn format_shown_type<'a>(
+    ty: Type,
+    head: &impl Fn(Head) -> &'a str,
+    is_hidden_struct: &impl Fn(StructId) -> bool,
+) -> String {
+    let mut out = String::new();
+    let _ = write_steps(
+        &mut out,
+        vec![Step::Type(ty)],
+        0,
+        head,
+        |_| None,
+        Some(is_hidden_struct),
+    );
+    out
+}
+
 /// A class, an enum, an interface or an associated type (an interface and the index of the
 /// associated type among its), which a type's text names by its head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -411,6 +453,7 @@ pub(crate) enum Head {
     Enum(EnumId),
     Interface(InterfaceId),
     Assoc(InterfaceId, u32),
+    Array,
 }
 
 /// The nominal head of a `Struct`, `Enum`, or `Any` type.
@@ -642,7 +685,7 @@ fn write_type_with<'n>(
     head: impl Fn(Head) -> &'n str,
     named: impl Fn(Type) -> Option<(&'n str, bool)>,
 ) -> bool {
-    write_steps(out, vec![Step::Type(ty)], 0, head, named)
+    write_steps(out, vec![Step::Type(ty)], 0, head, named, None)
 }
 
 /// Writes the name of a method to `out`: the type `owner` it is declared on, the interface of its
@@ -700,7 +743,7 @@ pub(crate) fn write_args_with<'n>(
 ) -> bool {
     let mut steps = Vec::new();
     let owed = push_args(out, &mut steps, args);
-    write_steps(out, steps, owed, head, named)
+    write_steps(out, steps, owed, head, named, None)
 }
 
 /// Writes `steps` to `out`, the last first. One string grows in place, and a stack stands in for
@@ -719,6 +762,7 @@ fn write_steps<'n>(
     mut owed: usize,
     head: impl Fn(Head) -> &'n str,
     named: impl Fn(Type) -> Option<(&'n str, bool)>,
+    hidden_struct: Option<&dyn Fn(StructId) -> bool>,
 ) -> bool {
     let mut cut = false;
     while let Some(step) = steps.pop() {
@@ -794,6 +838,12 @@ fn write_steps<'n>(
         }
         let args = match ty.kind() {
             TypeKind::Struct(id, args) => {
+                if hidden_struct.is_some_and(|f| f(id)) && args.get().len() == 1 {
+                    out.push_str("<iterator of ");
+                    owed += 1;
+                    steps.extend([Step::Close(">"), Step::Type(args.get()[0])]);
+                    continue;
+                }
                 out.push_str(head(Head::Struct(id)));
                 args
             }
@@ -1108,6 +1158,92 @@ impl Type {
     /// Whether the type holds an associated type, anywhere inside it.
     pub(crate) fn has_assoc(self) -> bool {
         self.names().has(FLAG_ASSOC)
+    }
+
+    /// Rebuilds `self` after applying `f` to each direct child type. Returns `self` unchanged when
+    /// no child changes or when `self` has no children.
+    pub(crate) fn map_children(self, mut f: impl FnMut(Type) -> Type) -> Type {
+        let map_args = |args: TypeArgs, f: &mut dyn FnMut(Type) -> Type| -> TypeArgs {
+            let slice = args.get();
+            let mut changed: Option<Vec<Type>> = None;
+            for (idx, &arg) in slice.iter().enumerate() {
+                let next = f(arg);
+                if let Some(out) = &mut changed {
+                    out.push(next);
+                } else if next != arg {
+                    let mut out = Vec::with_capacity(slice.len());
+                    out.extend_from_slice(&slice[..idx]);
+                    out.push(next);
+                    changed = Some(out);
+                }
+            }
+            changed.map_or(args, |out| TypeArgs::intern(&out))
+        };
+        match self.kind() {
+            TypeKind::Array(el) => {
+                let next = f(el);
+                if next == el { self } else { Type::array(next) }
+            }
+            TypeKind::Optional(inner) => {
+                let next = f(inner);
+                if next == inner {
+                    self
+                } else {
+                    Type::optional(next)
+                }
+            }
+            TypeKind::Struct(id, args) => {
+                let next = map_args(args, &mut f);
+                if next == args {
+                    self
+                } else {
+                    Type::intern(TypeKind::Struct(id, next))
+                }
+            }
+            TypeKind::Enum(id, args) => {
+                let next = map_args(args, &mut f);
+                if next == args {
+                    self
+                } else {
+                    Type::intern(TypeKind::Enum(id, next))
+                }
+            }
+            TypeKind::Any(id, args) => {
+                let next = map_args(args, &mut f);
+                if next == args {
+                    self
+                } else {
+                    Type::intern(TypeKind::Any(id, next))
+                }
+            }
+            TypeKind::Function(params, ret, modes) => {
+                let next_params = map_args(params, &mut f);
+                let next_ret = f(ret);
+                if next_params == params && next_ret == ret {
+                    self
+                } else {
+                    Type::intern(TypeKind::Function(next_params, next_ret, modes))
+                }
+            }
+            TypeKind::Assoc(base, iface, args, k) => {
+                let next_base = f(base);
+                let next_args = map_args(args, &mut f);
+                if next_base == base && next_args == args {
+                    self
+                } else {
+                    Type::intern(TypeKind::Assoc(next_base, iface, next_args, k))
+                }
+            }
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Infer(_)
+            | TypeKind::Param(..) => self,
+        }
     }
 
     /// Whether the type holds an inference variable, anywhere inside it. A cache that outlives a
@@ -1561,7 +1697,7 @@ mod tests {
             let cut = write_type(&mut out, ty, |head| match head {
                 Head::Struct(_) => &long,
                 Head::Assoc(_, k) => ["B", "C"][k as usize],
-                Head::Enum(_) | Head::Interface(_) => {
+                Head::Enum(_) | Head::Interface(_) | Head::Array => {
                     unreachable!("the type holds no enum and no interface")
                 }
             });
@@ -1708,6 +1844,25 @@ mod tests {
         READS.set(0);
         assert_eq!(plain.anys(), []);
         assert_eq!(READS.get(), 1);
+    }
+
+    #[test]
+    fn holds_hidden_name_should_read_each_shared_type_once() {
+        let hidden_id = StructId(9);
+        let is_hidden = |id: StructId| id == hidden_id;
+        let hidden = Type::intern(TypeKind::Struct(hidden_id, TypeArgs::NONE));
+        let reads = |leaf, depth, want| {
+            let ty = doubled(leaf, depth);
+            READS.set(0);
+            assert_eq!(holds_hidden_name(ty, &is_hidden), want, "depth {depth}");
+            READS.get()
+        };
+        crate::mir::tests::assert_near_linear(
+            reads(Type::I64, 20, false),
+            reads(Type::I64, 40, false),
+            reads(Type::I64, 60, false),
+        );
+        assert!(holds_hidden_name(doubled(hidden, 20), &is_hidden));
     }
 
     /// One interface in two `any` types of one type is found once.
@@ -2420,6 +2575,9 @@ mod tests {
             eq: InterfaceId(1),
             ord: InterfaceId(2),
             no_copy: InterfaceId(3),
+            iterator: InterfaceId(4),
+            iterable: InterfaceId(5),
+            range: StructId(0),
         };
         let fn_ty = Type::function(&[Type::I64], Type::BOOL, &[ParamMode::Plain]);
         // WHEN checking generated conformances
@@ -2519,5 +2677,48 @@ mod tests {
         assert_eq!(same_nominal(s0_a, s0_b), Some((a, b)));
         assert_eq!(same_nominal(s0_a, s1_b), None);
         assert_eq!(same_nominal(s0_a, e0_b), None);
+    }
+
+    #[test]
+    fn map_children_should_rebuild_only_changed_variants() {
+        let p = Type::I64;
+        let q = Type::STRING;
+        let s0 = StructId(1);
+        let e0 = EnumId(2);
+        let i0 = InterfaceId(3);
+        let flip = |t: Type| if t == p { q } else { t };
+
+        assert_eq!(Type::array(p).map_children(flip), Type::array(q));
+        assert_eq!(Type::array(q).map_children(flip), Type::array(q));
+        assert_eq!(Type::optional(p).map_children(flip), Type::optional(q));
+        assert_eq!(
+            Type::intern(TypeKind::Struct(s0, TypeArgs::intern(&[p, q]))).map_children(flip),
+            Type::intern(TypeKind::Struct(s0, TypeArgs::intern(&[q, q]))),
+        );
+        assert_eq!(
+            Type::intern(TypeKind::Enum(e0, TypeArgs::intern(&[q, p]))).map_children(flip),
+            Type::intern(TypeKind::Enum(e0, TypeArgs::intern(&[q, q]))),
+        );
+        assert_eq!(
+            Type::intern(TypeKind::Any(i0, TypeArgs::intern(&[p]))).map_children(flip),
+            Type::intern(TypeKind::Any(i0, TypeArgs::intern(&[q]))),
+        );
+        assert_eq!(
+            Type::intern(TypeKind::Function(
+                TypeArgs::intern(&[p, q]),
+                p,
+                ModeList::NONE,
+            ))
+            .map_children(flip),
+            Type::intern(TypeKind::Function(
+                TypeArgs::intern(&[q, q]),
+                q,
+                ModeList::NONE,
+            )),
+        );
+        assert_eq!(
+            Type::intern(TypeKind::Assoc(p, i0, TypeArgs::intern(&[p]), 0)).map_children(flip),
+            Type::intern(TypeKind::Assoc(q, i0, TypeArgs::intern(&[q]), 0)),
+        );
     }
 }

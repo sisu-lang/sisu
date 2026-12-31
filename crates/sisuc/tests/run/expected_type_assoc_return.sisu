@@ -2,7 +2,7 @@
 // WHEN each call gets its type argument from its expected type
 // THEN `main` prints each expected inner value
 interface Has {
-    type Item
+    type Part
 }
 
 struct Wrap<T> {
@@ -10,7 +10,7 @@ struct Wrap<T> {
 }
 
 extend<T> Wrap<T>: Has {
-    type Item = T
+    type Part = T
 }
 
 struct Two<A: Has, B> {
@@ -18,9 +18,9 @@ struct Two<A: Has, B> {
     b: B?
 }
 
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(_a: a, b: b)
 }
 
@@ -29,9 +29,9 @@ struct Rev<B, A: Has> {
     _a: A?
 }
 
-type RevItem<T> = Rev<T.Item, T>
+type RevItem<T> = Rev<T.Part, T>
 
-fn rev<T: Has>(b: T.Item?, a: T?) -> Rev<T.Item, T> {
+fn rev<T: Has>(b: T.Part?, a: T?) -> Rev<T.Part, T> {
     Rev(b: b, _a: a)
 }
 
@@ -39,14 +39,14 @@ enum Box2<A: Has, B> {
     Pair(A?, B?)
 }
 
-type Box2Item<T> = Box2<T, T.Item>
+type Box2Item<T> = Box2<T, T.Part>
 
 struct ClsTwo<A: Has, B> {
     _a: A?
     b: B?
 }
 
-type ClsTwoItem<T> = ClsTwo<T, T.Item>
+type ClsTwoItem<T> = ClsTwo<T, T.Part>
 
 interface HasParam<U> {
     type Elem
@@ -112,7 +112,7 @@ fn mk_nested<T: MidI>(a: T?, b: T.Mid.Out?) -> Pair<T, T.Mid.Out> {
 struct Holder {}
 
 extend Holder {
-    fn make<T: Has>(self, a: T?, b: T.Item?) -> Two<T, T.Item> {
+    fn make<T: Has>(self, a: T?, b: T.Part?) -> Two<T, T.Part> {
         Two(_a: a, b: b)
     }
 }
@@ -125,7 +125,7 @@ fn consume(x: Two<Wrap<i64>, i64>) -> i64 {
     x.b ?? 0
 }
 
-fn relay<T: Has>() -> Two<T, T.Item> {
+fn relay<T: Has>() -> Two<T, T.Part> {
     TwoItem(_a: None, b: None)
 }
 

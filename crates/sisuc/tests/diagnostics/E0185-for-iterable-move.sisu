@@ -1,0 +1,20 @@
+// GIVEN a move-only `Iterable` that does not conform to `Iterator`
+// WHEN `for` uses `move bag`
+// THEN it reports E0185 with help to delete `move`
+
+struct Bag: NoCopy, Iterable {
+    type Item = i64
+    type Iter = Range<i64>
+    count: i64
+
+    fn iter(self) -> Range<i64> {
+        0..self.count
+    }
+}
+
+fn main() {
+    let bag = Bag(count: 2)
+    for x in move bag {
+        print(x)
+    }
+}

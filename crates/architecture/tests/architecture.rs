@@ -1068,7 +1068,7 @@ fn infer_matches_should_not_grow() {
         ("conformance.rs", 4),
         ("payload_limit.rs", 1),
         ("tir.rs", 2),
-        ("types.rs", 5),
+        ("types.rs", 6),
     ];
     let found = infer_matches();
     let wrong = check_infer_matches(&found, ALLOWED);
@@ -2735,7 +2735,7 @@ const ALLOWED_TYPE_KIND_WILDCARDS: &[(&str, &str, usize)] = &[
     ("check/infer/shape.rs", "can_fill_clash", 2),
     ("check/infer/unify.rs", "Table::conflict_pair", 1),
     ("check/infer/unify.rs", "Table::unify_work_item", 1),
-    ("check/interface.rs", "Checker::add_bound", 1),
+    ("check/interface.rs", "Checker::add_bound_with", 1),
     ("check/interface.rs", "Checker::bound", 1),
     ("check/interface.rs", "Checker::conforms", 1),
     ("check/interface.rs", "Checker::leaf", 1),
@@ -2744,7 +2744,6 @@ const ALLOWED_TYPE_KIND_WILDCARDS: &[(&str, &str, usize)] = &[
     ("check/join.rs", "Checker::drop_opened", 1),
     ("check/join.rs", "Checker::enter", 3),
     ("check/join.rs", "fill_in", 1),
-    ("check/join.rs", "part_in", 1),
     ("check/join/join_report.rs", "Checker::open_name", 1),
     ("check/member.rs", "Checker::field_is_array", 1),
     ("check/member.rs", "Checker::find_field", 1),
@@ -2754,6 +2753,7 @@ const ALLOWED_TYPE_KIND_WILDCARDS: &[(&str, &str, usize)] = &[
     ("check/mod.rs", "payload", 1),
     ("check/optional.rs", "Checker::some_of", 1),
     ("check/optional.rs", "some_shape", 1),
+    ("check/parts.rs", "part_in", 1),
     ("check/pattern.rs", "Checker::name_pattern", 1),
     ("check/pattern.rs", "Checker::variant_pattern", 1),
     ("check/pattern.rs", "literal_fits", 1),

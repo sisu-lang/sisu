@@ -1,0 +1,8 @@
+// GIVEN an array iterator assigned to an `i64`
+// WHEN checking the program
+// THEN E0032 shows `<iterator of i64>` and never `$ArrayIter`
+fn main() {
+    let xs = [1, 2, 3]
+    let n: i64 = xs.iter()
+    print(n)
+}

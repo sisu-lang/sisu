@@ -3,23 +3,23 @@
 // THEN each field normalizes to its concrete type and runs cleanly
 
 interface Seq {
-    type Item
-    fn head(self) -> Self.Item
+    type Part
+    fn head(self) -> Self.Part
 }
 
 struct Ints: Seq {
-    type Item = i64
+    type Part = i64
     v: i64
     fn head(self) -> i64 { self.v }
 }
 
 struct _Ints: Seq {
-    type Item = i64
+    type Part = i64
     _v: i64
     fn head(self) -> i64 { self._v }
 }
 
-type Elem<T> = T.Item
+type Elem<T> = T.Part
 
 struct Holder: Eq {
     x: Elem<Ints>

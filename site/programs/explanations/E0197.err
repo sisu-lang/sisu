@@ -1,0 +1,10 @@
+error[E0197]: `S.Item` cannot be used in a bound here
+ --> E0197.sisu:1:41
+  |
+1 | fn bad<S: Iterator, T: Iterator<Item = [S.Item]>>(s: S, t: T) {}
+  |                                         ^^^^^^ an associated type
+  |
+  = help: a binding names a type or a type parameter, such as `T` in `<T, S: Iterator<Item = T>>`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0197

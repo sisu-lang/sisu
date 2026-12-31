@@ -1,0 +1,1056 @@
+=== case let_mut_index_should_not_be_passed_twice_error ===
+=== source ===
+fn f(mut a: i64, n: i64, mut b: i64) {
+    a = 3
+    b = 4
+}
+fn change(mut i: i64) -> i64 {
+    i = 1
+    0
+}
+fn main() {
+    let mut xs = [0, 0]
+    let mut i = 0
+    f(mut xs[i], change(mut i), mut xs[i])
+    print(xs)
+}
+=== expect codes ===
+=== case two_fields_of_one_object_should_not_overlap ===
+=== source ===
+fn swap(mut a: [i64], mut b: [i64]) {
+    let t = a
+    a = b
+    b = t
+}
+struct Pair {
+    a: [i64]
+    b: [i64]
+    fn flip(mut self) {
+        swap(mut self.a, mut self.b)
+    }
+}
+struct P {
+    x: [i64]
+    y: [i64]
+}
+fn main() {
+    let mut p = P(x: [1], y: [2])
+    swap(mut p.x, mut p.y)
+    let mut q = Pair(a: [1], b: [2])
+    q.flip()
+    print(p.x)
+    print(q.a)
+}
+=== expect codes ===
+=== case different_index_locals_should_check_clean ===
+=== source ===
+fn swap(mut a: i64, mut b: i64) {
+    let t = a
+    a = b
+    b = t
+}
+fn main() {
+    let mut xs = [1, 2]
+    let i = 0
+    let j = 1
+    swap(mut xs[i], mut xs[j])
+    print(xs)
+}
+=== expect codes ===
+=== case mut_argument_should_not_promote ===
+=== source ===
+fn clear(mut n: i64?) {
+    n = None
+}
+fn main() {
+    let mut n = 1
+    clear(mut n)
+    print(n)
+}
+=== expect codes ===
+E0170 6:15
+=== case local_passed_mut_should_not_warn ===
+unused: keep
+=== source ===
+fn set(mut xs: [i64]) {
+    xs[0] = 9
+}
+fn main() {
+    let mut xs = [1]
+    set(mut xs)
+    print(xs)
+}
+=== expect codes ===
+=== case let_mut_passed_mut_and_never_read_should_warn ===
+unused: keep
+=== source ===
+fn set(mut xs: [i64]) {
+    xs[0] = 9
+}
+fn main() {
+    let mut xs = [1]
+    set(mut xs)
+}
+=== expect codes ===
+W0014 5:13
+=== case place_passed_mut_to_a_call_with_a_result_should_count_as_read [0: local] ===
+unused: keep
+=== source ===
+fn take(mut n: i64) -> i64 {
+    let old = n
+    n = 1
+    old
+}
+fn main() {
+    let mut x = 2
+    print(take(mut x))
+}
+=== expect codes ===
+=== case place_passed_mut_to_a_call_with_a_result_should_count_as_read [1: element] ===
+unused: keep
+=== source ===
+fn take(mut n: i64) -> i64 {
+    let old = n
+    n = 1
+    old
+}
+fn main() {
+    let mut xs = [2]
+    print(take(mut xs[0]))
+}
+=== expect codes ===
+=== case place_passed_mut_to_a_call_with_a_result_should_count_as_read [2: local in a loop] ===
+unused: keep
+=== source ===
+fn take(mut n: i64) -> i64 {
+    let old = n
+    n = 1
+    old
+}
+fn main() {
+    let mut x = 2
+    for i in 0..2 {
+        print(take(mut x) + i)
+    }
+}
+=== expect codes ===
+=== case place_passed_mut_to_a_call_with_a_result_should_count_as_read [3: exchange] ===
+prelude: std
+unused: keep
+=== source ===
+fn main() {
+    let mut x = 2
+    print(exchange(mut x, 3))
+}
+=== expect codes ===
+=== case local_that_is_only_written_should_warn_beside_a_mut_call_with_a_result ===
+unused: keep
+=== source ===
+fn take(mut n: i64) -> i64 {
+    let old = n
+    n = 1
+    old
+}
+fn main() {
+    let mut x = 2
+    print(take(mut x))
+    let mut y = 2
+    y = 3
+}
+=== expect codes ===
+W0014 9:13
+=== case mut_parameter_never_reassigned_should_warn_in_each_kind_of_function [0: function] ===
+=== source ===
+fn f(mut xs: [i64]) {
+    print(xs)
+}
+fn main() {}
+=== expect codes ===
+W0002 1:10
+=== case mut_parameter_never_reassigned_should_warn_in_each_kind_of_function [1: generic function] ===
+=== source ===
+fn f<T>(mut xs: [T]) -> [T] {
+    xs
+}
+fn main() {}
+=== expect codes ===
+W0002 1:13
+=== case mut_parameter_never_reassigned_should_warn_in_each_kind_of_function [2: method] ===
+=== source ===
+struct C {
+    n: i64
+    fn f(self, mut xs: [i64]) {
+        print(xs)
+    }
+}
+fn main() {}
+=== expect codes ===
+W0002 3:20
+=== case mut_parameter_never_reassigned_should_warn_in_each_kind_of_function [3: method of a generic struct] ===
+=== source ===
+struct C<T> {
+    n: T
+    fn f(self, mut xs: [T]) -> [T] {
+        xs
+    }
+}
+fn main() {}
+=== expect codes ===
+W0002 3:20
+=== case mut_parameter_never_reassigned_should_warn_in_each_kind_of_function [4: method of an extend block] ===
+=== source ===
+struct C {
+    n: i64
+}
+extend C {
+    fn f(self, mut xs: [i64]) {
+        print(xs)
+    }
+}
+fn main() {}
+=== expect codes ===
+W0002 5:20
+=== case mut_parameter_never_reassigned_should_warn_in_each_kind_of_function [5: second parameter] ===
+=== source ===
+fn f(mut a: [i64], mut b: [i64]) {
+    a[0] = 1
+    print(b)
+}
+fn main() {}
+=== expect codes ===
+W0002 1:24
+=== case mut_parameter_that_changes_should_not_warn [0: assigned] ===
+=== source ===
+fn set(mut xs: [i64]) {
+    xs[0] = 9
+}
+fn f(mut xs: [i64]) {
+    xs = [1]
+}
+fn main() {}
+=== expect codes ===
+=== case mut_parameter_that_changes_should_not_warn [1: element] ===
+=== source ===
+fn set(mut xs: [i64]) {
+    xs[0] = 9
+}
+fn f(mut xs: [i64]) {
+    xs[0] = 1
+}
+fn main() {}
+=== expect codes ===
+=== case mut_parameter_that_changes_should_not_warn [2: push] ===
+=== source ===
+fn set(mut xs: [i64]) {
+    xs[0] = 9
+}
+fn f(mut xs: [i64]) {
+    xs.push(1)
+}
+fn main() {}
+=== expect codes ===
+=== case mut_parameter_that_changes_should_not_warn [3: passed mut] ===
+=== source ===
+fn set(mut xs: [i64]) {
+    xs[0] = 9
+}
+fn f(mut xs: [i64]) {
+    set(mut xs)
+}
+fn main() {}
+=== expect codes ===
+=== case mut_parameter_that_changes_should_not_warn [4: passed mut to an element] ===
+=== source ===
+fn set(mut xs: [i64]) {
+    xs[0] = 9
+}
+fn f(mut xs: [[i64]]) {
+    set(mut xs[0])
+}
+fn main() {}
+=== expect codes ===
+=== case mut_parameter_that_changes_should_not_warn [5: method] ===
+=== source ===
+fn set(mut xs: [i64]) {
+    xs[0] = 9
+}
+struct C {
+    n: i64
+    fn f(self, mut xs: [i64]) {
+        set(mut xs)
+    }
+}
+fn main() {}
+=== expect codes ===
+=== case mut_parameter_that_changes_should_not_warn [6: number] ===
+=== source ===
+fn set(mut xs: [i64]) {
+    xs[0] = 9
+}
+fn f(mut n: i64) {
+    n += 1
+}
+fn main() {}
+=== expect codes ===
+=== case mut_parameter_of_a_todo_body_should_not_warn ===
+=== source ===
+fn f(mut xs: [i64]) {
+    todo
+}
+fn main() {}
+=== expect codes ===
+W0003 2:5
+=== case requirement_mut_should_not_warn [0: struct body] ===
+=== source ===
+interface Filler {
+    fn fill(self, mut xs: [i64])
+}
+struct C: Filler {
+    n: i64
+    fn fill(self, mut xs: [i64]) {
+        print(xs)
+    }
+}
+fn main() {}
+=== expect codes ===
+=== case requirement_mut_should_not_warn [1: extend block] ===
+=== source ===
+interface Filler {
+    fn fill(self, mut xs: [i64])
+}
+struct C {
+    n: i64
+}
+extend C: Filler {
+    fn fill(self, mut xs: [i64]) {
+        print(xs)
+    }
+}
+fn main() {}
+=== expect codes ===
+=== case requirement_mut_should_not_warn [2: generic interface] ===
+=== source ===
+interface Filler<T> {
+    fn fill(self, mut xs: [T])
+}
+struct C: Filler<i64> {
+    n: i64
+    fn fill(self, mut xs: [i64]) {
+        print(xs)
+    }
+}
+fn main() {}
+=== expect codes ===
+=== case requirement_mut_should_not_warn [3: inherited interface] ===
+=== source ===
+interface A {
+    fn fill(self, mut xs: [i64])
+}
+interface B: A {
+    fn other(self)
+}
+struct C: B {
+    n: i64
+    fn fill(self, mut xs: [i64]) {
+        print(xs)
+    }
+    fn other(self) {}
+}
+fn main() {}
+=== expect codes ===
+=== case requirement_mut_should_not_warn [4: two interfaces] ===
+=== source ===
+interface A {
+    fn fill(self, mut xs: [i64])
+}
+interface B {
+    fn fill(self, mut xs: [i64])
+}
+struct C: A, B {
+    n: i64
+    fn fill(self, mut xs: [i64]) {
+        print(xs)
+    }
+}
+fn main() {}
+=== expect codes ===
+=== case conformance_with_another_parameter_count_should_give_e0152_without_a_note [0: method lacks a mut parameter] ===
+=== source ===
+interface Filler {
+    fn fill(self, mut xs: [i64], n: i64)
+}
+struct C: Filler {
+    n: i64
+    fn fill(self, n: i64) {
+        print(n)
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+E0152 6:8 "fill"
+=== case conformance_with_another_parameter_count_should_give_e0152_without_a_note [1: requirement lacks a mut parameter] ===
+=== source ===
+interface Filler {
+    fn fill(self, a: i64, mut xs: [i64])
+}
+struct C: Filler {
+    n: i64
+    fn fill(self, mut a: i64) {
+        a = 1
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+E0152 6:8 "fill"
+=== case requirement_mut_should_exempt_a_method_that_fails_on_a_type ===
+=== source ===
+interface Filler {
+    fn fill(self, mut xs: [i64])
+}
+struct C: Filler {
+    n: i64
+    fn fill(self, mut xs: [bool]) {
+        print(xs)
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+E0152 6:8 "fill"
+=== case conformance_mut_that_differs_should_give_e0152_with_a_note [0: requirement mut, struct body] ===
+=== source ===
+interface Filler {
+    fn fill(self, mut xs: [i64])
+}
+struct C: Filler {
+    n: i64
+    fn fill(self, xs: [i64]) {
+        print(xs)
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+E0152 6:8 "fill"
+secondary: 2:23
+=== case conformance_mut_that_differs_should_give_e0152_with_a_note [1: requirement not mut, struct body] ===
+=== source ===
+interface Filler {
+    fn fill(self, xs: [i64])
+}
+struct C: Filler {
+    n: i64
+    fn fill(self, mut xs: [i64]) {
+        xs[0] = 1
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+E0152 6:8 "fill"
+secondary: 2:19
+=== case conformance_mut_that_differs_should_give_e0152_with_a_note [2: requirement mut, extend block] ===
+=== source ===
+interface Filler {
+    fn fill(self, mut xs: [i64])
+}
+struct C {
+    n: i64
+}
+extend C: Filler {
+    fn fill(self, xs: [i64]) {
+        print(xs)
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+E0152 8:8 "fill"
+secondary: 2:23
+=== case conformance_mut_that_differs_should_give_e0152_with_a_note [3: second parameter, generic interface] ===
+=== source ===
+interface Filler<T> {
+    fn fill(self, n: i64, mut xs: [T])
+}
+struct C: Filler<i64> {
+    n: i64
+    fn fill(self, n: i64, xs: [i64]) {
+        print(xs)
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+E0152 6:8 "fill"
+secondary: 2:31
+=== case conformance_with_mut_and_type_differing_should_give_one_e0152 ===
+=== source ===
+interface Filler {
+    fn fill(self, mut xs: [i64], n: i64)
+}
+struct C: Filler {
+    n: i64
+    fn fill(self, xs: [i64], n: bool) {
+        print(xs)
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+E0152 6:8 "fill"
+secondary: 2:23
+=== case unmarked_place_should_leave_a_mismatch_only_to_a_closed_result [0: let] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(mut xs: [T]) -> T {
+    let x = xs[0]
+    xs[0] = x
+    x
+}
+fn count(mut xs: [i64]) -> i64 {
+    xs[0] += 1
+    xs[0]
+}
+fn text(s: string) {
+    print(s)
+}
+struct Holder {
+    s: string
+}
+struct Names {
+    cells: [string]
+    fn pick<T>(self, mut xs: [T]) -> T {
+        let x = xs[0]
+        xs[0] = x
+        x
+    }
+}
+fn main() {
+    let names = ["a"]
+    let n: i64 = first(names)
+    print(n)
+}
+=== expect errors ===
+E0166 26:24
+=== case unmarked_place_should_leave_a_mismatch_only_to_a_closed_result [1: let mut] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(mut xs: [T]) -> T {
+    let x = xs[0]
+    xs[0] = x
+    x
+}
+fn count(mut xs: [i64]) -> i64 {
+    xs[0] += 1
+    xs[0]
+}
+fn text(s: string) {
+    print(s)
+}
+struct Holder {
+    s: string
+}
+struct Names {
+    cells: [string]
+    fn pick<T>(self, mut xs: [T]) -> T {
+        let x = xs[0]
+        xs[0] = x
+        x
+    }
+}
+fn main() {
+    let mut names = ["a"]
+    let n: i64 = first(names)
+    print(n)
+}
+=== expect errors ===
+E0166 26:24
+=== case unmarked_place_should_leave_a_mismatch_only_to_a_closed_result [2: function that is not generic] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(mut xs: [T]) -> T {
+    let x = xs[0]
+    xs[0] = x
+    x
+}
+fn count(mut xs: [i64]) -> i64 {
+    xs[0] += 1
+    xs[0]
+}
+fn text(s: string) {
+    print(s)
+}
+struct Holder {
+    s: string
+}
+struct Names {
+    cells: [string]
+    fn pick<T>(self, mut xs: [T]) -> T {
+        let x = xs[0]
+        xs[0] = x
+        x
+    }
+}
+fn main() {
+    let ys = [1]
+    let s: string = count(ys)
+    print(s)
+}
+=== expect errors ===
+E0032 26:21
+E0166 26:27
+=== case unmarked_place_should_leave_a_mismatch_only_to_a_closed_result [3: field] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(mut xs: [T]) -> T {
+    let x = xs[0]
+    xs[0] = x
+    x
+}
+fn count(mut xs: [i64]) -> i64 {
+    xs[0] += 1
+    xs[0]
+}
+fn text(s: string) {
+    print(s)
+}
+struct Holder {
+    s: string
+}
+struct Names {
+    cells: [string]
+    fn pick<T>(self, mut xs: [T]) -> T {
+        let x = xs[0]
+        xs[0] = x
+        x
+    }
+}
+fn main() {
+    let b = Names(cells: ["a"])
+    let n: i64 = first(b.cells)
+    print(n)
+}
+=== expect errors ===
+E0166 26:24
+=== case unmarked_place_should_leave_a_mismatch_only_to_a_closed_result [4: method] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(mut xs: [T]) -> T {
+    let x = xs[0]
+    xs[0] = x
+    x
+}
+fn count(mut xs: [i64]) -> i64 {
+    xs[0] += 1
+    xs[0]
+}
+fn text(s: string) {
+    print(s)
+}
+struct Holder {
+    s: string
+}
+struct Names {
+    cells: [string]
+    fn pick<T>(self, mut xs: [T]) -> T {
+        let x = xs[0]
+        xs[0] = x
+        x
+    }
+}
+fn main() {
+    let b = Names(cells: ["a"])
+    let ys = ["a"]
+    let n: i64 = b.pick(ys)
+    print(n)
+}
+=== expect errors ===
+E0166 27:25
+=== case unmarked_place_should_leave_a_mismatch_only_to_a_closed_result [5: argument of another call] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(mut xs: [T]) -> T {
+    let x = xs[0]
+    xs[0] = x
+    x
+}
+fn count(mut xs: [i64]) -> i64 {
+    xs[0] += 1
+    xs[0]
+}
+fn text(s: string) {
+    print(s)
+}
+struct Holder {
+    s: string
+}
+struct Names {
+    cells: [string]
+    fn pick<T>(self, mut xs: [T]) -> T {
+        let x = xs[0]
+        xs[0] = x
+        x
+    }
+}
+fn main() {
+    let ys = [1]
+    text(first(ys))
+}
+=== expect errors ===
+E0166 26:16
+=== case unmarked_place_should_leave_a_mismatch_only_to_a_closed_result [6: field of a constructor] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(mut xs: [T]) -> T {
+    let x = xs[0]
+    xs[0] = x
+    x
+}
+fn count(mut xs: [i64]) -> i64 {
+    xs[0] += 1
+    xs[0]
+}
+fn text(s: string) {
+    print(s)
+}
+struct Holder {
+    s: string
+}
+struct Names {
+    cells: [string]
+    fn pick<T>(self, mut xs: [T]) -> T {
+        let x = xs[0]
+        xs[0] = x
+        x
+    }
+}
+fn main() {
+    let ys = [1]
+    let h = Holder(s: first(ys))
+    print(h.s)
+}
+=== expect errors ===
+E0166 26:29
+=== case unmarked_place_should_leave_a_mismatch_only_to_a_closed_result [7: return] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(mut xs: [T]) -> T {
+    let x = xs[0]
+    xs[0] = x
+    x
+}
+fn count(mut xs: [i64]) -> i64 {
+    xs[0] += 1
+    xs[0]
+}
+fn text(s: string) {
+    print(s)
+}
+struct Holder {
+    s: string
+}
+struct Names {
+    cells: [string]
+    fn pick<T>(self, mut xs: [T]) -> T {
+        let x = xs[0]
+        xs[0] = x
+        x
+    }
+}
+fn give(ys: [i64]) -> string {
+    first(ys)
+}
+fn main() {}
+=== expect errors ===
+E0166 25:11
+=== case mut_call_should_hide_each_argument_that_a_mut_argument_can_change ===
+=== source ===
+fn f(mut a: i64, b: i64, c: i64, d: i64, e: i64) {
+    a = b + c + d + e
+}
+fn main() {
+    let mut xs = [1, 2, 3]
+    let j = 1
+    let mut i = 0
+    let k = 2
+    f(mut xs[i], 5, k, 7 + 1, xs[j])
+    print(xs)
+    i = 0
+}
+=== expect tir ===
+"(block (let #5 i#2) (let #6 (+ 7 1)) (let #7 (index xs#0 j#1)) (mut_call (call f #4 5 k#3 #6 #7)"
+"(mut #4 (index xs#0 #5))"
+=== case a_mut_argument_for_a_parameter_with_no_type_should_report_only_the_declaration ===
+=== source ===
+fn f(mut x: Nope) {}
+fn main() {
+    let mut a = 1
+    f(mut a)
+}
+=== expect codes ===
+W0002 1:10
+E0030 1:13
+=== case a_constant_should_not_be_a_mut_argument ===
+=== source ===
+const N = 3
+fn bump(mut n: i64) {
+    n = 1
+}
+fn main() {
+    bump(mut N)
+}
+=== expect diagnostic ===
+E0169 6:14 "N"
+secondary: 1:7
+=== case a_mut_argument_that_is_a_field_with_no_type_should_report_only_the_declaration ===
+=== source ===
+struct C {
+    f: Nope
+}
+fn set(mut n: i64) {
+    n = 1
+}
+fn main() {
+    let mut c = C(f: 1)
+    set(mut c.f)
+}
+=== expect codes ===
+E0030 2:8
+=== case generic_mut_optional_param_should_settle_open_types [0: mut_opt_param_settles_open_array_elem] ===
+=== source ===
+fn f<T>(mut x: T?) { x = None }
+fn main() {
+    let mut a = []
+    f(mut a[0])
+    a.push(Some(1))
+    print(a.len())
+}
+
+=== expect clean ===
+=== case generic_mut_optional_param_should_settle_open_types [1: mut_box_opt_param_settles_open_array_elem] ===
+=== source ===
+struct Box<T> { v: T }
+fn f<T>(mut b: Box<T?>) { b = Box(v: None) }
+fn main() {
+    let mut a = []
+    let mut b = Box(v: a[0])
+    f(mut b)
+    a.push(Some(1))
+    print(a.len())
+}
+
+=== expect clean ===
+=== case generic_mut_optional_param_should_settle_open_types [2: mut_box_opt_param_defers_open_assoc] ===
+=== source ===
+interface Has {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { n: T }
+extend Clash<i64>: Has {
+    type Item = i64
+    fn get(self) -> i64 { self.n }
+}
+extend Clash<u8>: Has {
+    type Item = string?
+    fn get(self) -> string? { Some("ok") }
+}
+struct Box<T> { v: T }
+fn take_item<T: Has>(c: T) -> T.Item { c.get() }
+fn f<T>(mut b: Box<T?>) -> T? {
+    let old = b.v
+    b = Box(v: None)
+    old
+}
+fn main() {
+    let n = 5
+    let mut b = Box(v: take_item(Clash(n: n)))
+    let r = f(mut b)
+    let u: u8 = n
+    print(r ?? "none")
+    print(u)
+}
+
+=== expect clean ===
+=== case unmarked_place_opt_mismatch_should_not_cascade_to_later_arg [0: unmarked_place_opt_mismatch_no_cascade] ===
+=== source ===
+fn f<T>(mut x: T?, y: T) { x = Some(y) }
+fn main() {
+    let mut n = 1
+    f(n, "hi")
+    print(n)
+}
+
+=== expect codes ===
+E0166 4:7
+=== case mut_opt_param_unsettled_open_array_should_report_cannot_infer [0: mut_opt_param_unsettled_open_array] ===
+=== source ===
+fn f<T>(mut x: T?) { x = None }
+fn main() {
+    let mut a = []
+    f(mut a[0])
+    print(a.len())
+}
+
+=== expect codes ===
+E0050 3:17
+=== case mut_box_opt_param_plain_associated_type_should_report_mut_type [0: mut_box_opt_param_open_assoc_plain_settled, unchanged] ===
+=== source ===
+interface Has {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { n: T }
+extend Clash<i64>: Has {
+    type Item = i64
+    fn get(self) -> i64 { self.n }
+}
+extend Clash<u8>: Has {
+    type Item = string?
+    fn get(self) -> string? { Some("ok") }
+}
+struct Box<T> { v: T }
+fn take_item<T: Has>(c: T) -> T.Item { c.get() }
+fn f<T>(mut b: Box<T?>) -> T? {
+    let old = b.v
+    b = Box(v: None)
+    old
+}
+fn main() {
+    let n = 5
+    let mut b = Box(v: take_item(Clash(n: n)))
+    let r = f(mut b)
+    let u: i64 = n
+    print(r == None)
+    print(u)
+}
+
+=== expect codes ===
+E0170 24:19
+=== case failed_optional_mut_arg_should_not_leak_speculative_bindings [0: early_bound_later_mut_arg] ===
+=== source ===
+interface I { fn i(self) -> i64 }
+interface K<U> { fn k(self) -> i64 }
+struct A {}
+struct B {}
+struct C {}
+extend A: I { fn i(self) -> i64 { 1 } }
+extend C: K<B> { fn k(self) -> i64 { 2 } }
+fn f<A1: I, B1, C1: K<B1>>(mut a: A1, mut b: B1?, mut c: C1) {
+    a = a
+    b = None
+    c = c
+    print(a.i() + c.k())
+}
+fn main() {
+    let mut a = A()
+    let mut b = B()
+    let mut c = C()
+    f(mut a, mut b, mut c)
+}
+
+=== expect codes ===
+E0170 18:18
+=== case failed_optional_mut_arg_should_not_leak_speculative_bindings [1: compound_optional_early_bound_later_mut_arg] ===
+=== source ===
+interface I { fn i(self) -> i64 }
+interface K<U> { fn k(self) -> i64 }
+struct A {}
+struct B {}
+struct C {}
+struct Pair<X, Y> { x: X; y: Y }
+extend A: I { fn i(self) -> i64 { 1 } }
+extend C: K<B> { fn k(self) -> i64 { 2 } }
+fn f<A1: I, B1, C1: K<B1>>(mut a: A1, mut b: Pair<A1, B1>?, mut c: C1) {
+    a = a
+    b = None
+    c = c
+    print(a.i() + c.k())
+}
+fn main() {
+    let mut a = A()
+    let mut b = Pair(x: A(), y: B())
+    let mut c = C()
+    f(mut a, mut b, mut c)
+}
+
+=== expect codes ===
+E0170 19:18
+=== case failed_optional_mut_arg_should_not_leak_speculative_bindings [2: later_non_mut_arg_sharing_param] ===
+=== source ===
+fn f<T>(mut n: T?, x: T) {
+    n = None
+    print(x)
+}
+fn main() {
+    let mut n = 1
+    f(mut n, "hi")
+}
+
+=== expect codes ===
+E0170 7:11
+=== case failed_optional_mut_arg_should_not_leak_speculative_bindings [3: later_mut_arg_sharing_param] ===
+=== source ===
+fn f<T>(mut a: T?, mut b: T) {
+    a = None
+    b = b
+}
+fn main() {
+    let mut a = 1
+    let mut b = "hi"
+    f(mut a, mut b)
+}
+
+=== expect codes ===
+E0170 8:11
+=== case failed_optional_mut_arg_should_not_leak_speculative_bindings [4: compound_keeps_earlier_param_rolls_back_fresh_param] ===
+=== source ===
+struct A {}
+struct B {}
+struct C {}
+struct D {}
+struct Pair<X, Y> { x: X; y: Y }
+fn f<A1, B1>(mut a: A1, mut b: Pair<A1, B1>?, x: A1, y: B1) {
+    a = a
+    b = None
+    let _ = x
+    let _ = y
+}
+fn main() {
+    let mut a = A()
+    let mut b = Pair(x: A(), y: B())
+    f(mut a, mut b, C(), D())
+}
+
+=== expect codes ===
+E0170 15:18
+E0032 15:21
+=== case failed_optional_mut_arg_should_not_leak_speculative_bindings [5: later_mut_assoc_arg_mismatch] ===
+=== source ===
+interface I { fn i(self) -> i64 }
+interface P { type Item }
+struct A {}
+struct B {}
+extend A: I { fn i(self) -> i64 { 1 } }
+extend B: P { type Item = i64 }
+fn f<A1: I, B1: P>(mut a: A1, mut b: B1?, mut x: B1.Item) {
+    a = a
+    b = None
+    x = x
+    print(a.i())
+}
+fn main() {
+    let mut a = A()
+    let mut b = B()
+    let mut x = "bad"
+    f(mut a, mut b, mut x)
+}
+
+=== expect codes ===
+E0170 17:18
+=== case mut_param_should_reject_different_integer_width ===
+=== source ===
+fn bump(mut p: i64) {
+    p += 1
+}
+fn main() {
+    let mut x: i32 = 1
+    bump(mut x)
+}
+
+=== expect codes ===
+E0170 6:14

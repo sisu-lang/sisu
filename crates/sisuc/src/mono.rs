@@ -109,6 +109,7 @@ pub(crate) fn instantiate_with_mode(
         program.functions.truncate(prelude.funcs);
         program.structs.truncate(prelude.structs);
         program.enums.truncate(prelude.enums);
+        program.conformances.prune_above(prelude.funcs);
         // A method of a conformance block has its interface in its symbol.
         for i in 0..program.functions.len() {
             if let Some((mut name, cut)) = program.method_name(&program.functions[i]) {
@@ -142,6 +143,7 @@ fn prelude_method_of_outside_type(program: &Program) -> bool {
         let in_prelude = match head_of(conformance.target) {
             Some(Head::Struct(id)) => id.0 >= prelude.structs,
             Some(Head::Enum(id)) => id.0 >= prelude.enums,
+            Some(Head::Array) => true,
             Some(Head::Interface(_) | Head::Assoc(..)) | None => false,
         };
         !in_prelude && conformance.methods.iter().any(|f| f.0 >= prelude.funcs)
@@ -487,7 +489,7 @@ impl Mono {
                 out_arg.for_each_value_holder(&mut seen, &mut stack, |head| match head {
                     Head::Enum(e) => extra.push((holder, e.0)),
                     Head::Struct(s) => extra.push((holder, count + s.0)),
-                    Head::Interface(_) | Head::Assoc(..) => {}
+                    Head::Interface(_) | Head::Assoc(..) | Head::Array => {}
                 });
             }
         };
@@ -502,18 +504,23 @@ impl Mono {
         }
     }
 
-    /// Resolves provisional `MoveOnlyRead` marks on `DynCall` arguments back to `Owned` for
-    /// copyable types, now that `layout_types` and `propagate_phantom_move_only` have finished.
+    /// Finalizes `DynCall` and `CallValue` argument modes and rewrites plain-`self` receivers on
+    /// `MutCall` nodes now that `layout_types` and `propagate_phantom_move_only` have finished.
     fn finalize_dyn_modes(&mut self) {
+        let first_mut = &self.first_mut;
         let structs = &self.out.structs;
         let enums = &self.out.enums;
         for func in self.functions.iter_mut().flatten() {
-            func.body
-                .each_expr_mut(&mut |expr| Self::finalize_dyn_expr(expr, structs, enums));
+            func.body.each_expr_mut(&mut |expr| {
+                Self::finalize_dyn_expr(expr, first_mut, structs, enums);
+            });
         }
     }
 
-    fn finalize_dyn_expr(expr: &mut Expr, structs: &[Struct], enums: &[Enum]) {
+    fn finalize_dyn_expr(expr: &mut Expr, first_mut: &[bool], structs: &[Struct], enums: &[Enum]) {
+        expr.each_child_mut(&mut |child| {
+            Self::finalize_dyn_expr(child, first_mut, structs, enums);
+        });
         if let ExprKind::DynCall { args, modes, .. } = &mut expr.kind {
             for (arg, mode) in args.iter().zip(modes.iter_mut()).skip(1) {
                 if *mode == DynArgMode::MoveOnlyRead
@@ -534,8 +541,9 @@ impl Mono {
                     *mode = DynArgMode::Owned;
                 }
             }
+        } else {
+            Self::plain_receiver(expr, first_mut, structs, enums);
         }
-        expr.each_child_mut(&mut |child| Self::finalize_dyn_expr(child, structs, enums));
     }
 
     fn run(mut self) -> Result<Program, Vec<Diagnostic>> {
@@ -1461,6 +1469,7 @@ impl Mono {
     fn head(&self, head: Head) -> &str {
         match head {
             Head::Assoc(..) => unreachable!("mono should replace every associated type"),
+            Head::Array => "[]",
             Head::Interface(id) => &self.out.interfaces[id.0].name,
             Head::Struct(id) => match &self.struct_decls[id.0] {
                 Some(decl) => &decl.name,
@@ -2004,6 +2013,22 @@ impl Mono {
         }
         let ty = e.ty;
         match &mut e.kind {
+            K::TypeName(ty) => {
+                // Format before `self.output` turns `$ArrayIter<T>` into an argless instance name.
+                let concrete = self.subst(*ty, args);
+                if self.failed() {
+                    return;
+                }
+                let _ = self.output(concrete);
+                if self.failed() {
+                    return;
+                }
+                let shown =
+                    crate::types::format_shown_type(concrete, &|head| self.head(head), &|id| {
+                        self.head(Head::Struct(id)).starts_with('$')
+                    });
+                e.kind = K::Str(std::sync::Arc::from(shown));
+            }
             K::Int(_)
             | K::Float(_)
             | K::Bool(_)
@@ -2110,6 +2135,15 @@ impl Mono {
                 }
                 let Some((index, bindings)) = find(&self.conformances, *interface, receiver, rest)
                 else {
+                    // Copyable `Iterator` implies `Iterable` with `iter(self) -> Self`.
+                    if *interface == self.out.lang.iterable && *method == 0 {
+                        let [mut operand]: [Expr; 1] = mem::take(operands)
+                            .try_into()
+                            .expect("a call of `iter` should have one operand");
+                        self.expr(&mut operand, args);
+                        *e = operand;
+                        return;
+                    }
                     // No written conformance covers the receiver: the checker proved that the
                     // compiler writes it, and the operator itself is the call.
                     let lang = self.out.lang;
@@ -2352,19 +2386,14 @@ impl Mono {
                     }
                 }
                 self.block(back, args);
-                if self.failed() {
-                    return;
-                }
-                self.plain_receiver(e);
             }
         }
     }
 
     /// Rewrites `e`, a `MutCall`, when its receiver is a `mut` part and the callee that mono
-    /// picked takes plain `self`: a plain-`self` method that meets a `mut self` requirement. The
-    /// part's copy-in becomes `let`s before the call, its store-back goes, and the other parts
-    /// stay. The callee has no out slot for its receiver, so the change is nothing to keep.
-    fn plain_receiver(&self, e: &mut Expr) {
+    /// picked takes plain `self`. Moves `part.setup` before the call, drops the store-back, and
+    /// keeps move-only receivers in place on `call.args[0]` so lowering borrows them.
+    fn plain_receiver(e: &mut Expr, first_mut: &[bool], structs: &[Struct], enums: &[Enum]) {
         use ExprKind as K;
         let K::MutCall {
             call,
@@ -2376,14 +2405,14 @@ impl Mono {
         else {
             return;
         };
-        let K::Call { func, args, .. } = &call.kind else {
+        let K::Call { func, args, .. } = &mut call.kind else {
             return;
         };
         let receiver = match (args.first(), muts.first()) {
             (Some(arg), Some(m)) => matches!(arg.kind, K::Local(l) if l == m.temp),
             _ => false,
         };
-        if !receiver || self.first_mut[func.0] {
+        if !receiver || first_mut[func.0] {
             return;
         }
         debug_assert_eq!(
@@ -2402,22 +2431,48 @@ impl Mono {
             true
         });
         if let Some(safe) = safe {
+            debug_assert!(
+                part.setup.is_empty(),
+                "a safe receiver should bind its indexes in the outer block, not `setup`"
+            );
             safe.plain = Some(part.temp);
             return;
         }
-        let stmts = vec![Stmt::Let {
-            local: part.temp,
-            init: part.read,
-        }];
+        let move_only = part
+            .read
+            .ty
+            .is_move_only(|id| structs[id.0].move_only, |id| enums[id.0].move_only);
         let (ty, span) = (e.ty, e.span);
+        let mut stmts = part.setup;
+        if move_only {
+            args[0] = part.read;
+            call.refresh_exits();
+        } else {
+            stmts.push(Stmt::Let {
+                local: part.temp,
+                init: part.read,
+            });
+        }
         // A `MutCall` with no part left is its plain call.
-        let inner = if muts.is_empty() { hole(call) } else { hole(e) };
-        let block = Block {
-            stmts,
-            value: Some(Box::new(inner)),
-            ty,
+        let inner = if muts.is_empty() {
+            hole(call)
+        } else {
+            e.refresh_exits();
+            hole(e)
         };
-        *e = Expr::new(K::Block(block), ty, span);
+        *e = if stmts.is_empty() {
+            inner
+        } else {
+            Expr::new(
+                K::Block(Block {
+                    stmts,
+                    value: Some(Box::new(inner)),
+                    ty,
+                }),
+                ty,
+                span,
+            )
+        };
     }
 
     /// `holds` over the checked program's ids.
@@ -3387,7 +3442,11 @@ mod tests {
     fn a_type_parameter_left_behind_should_be_caught() {
         let src = "fn id<T>(x: T) -> T { x }\nfn main() {\n    print(id(1))\n}";
         let (program, diagnostics) = check_alone(&parse_ok(src), src, &[]);
-        assert_concrete(&program.unwrap_or_else(|| panic!("{diagnostics:?}")));
+        let mut program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
+        program.structs.truncate(program.prelude.structs);
+        program.enums.truncate(program.prelude.enums);
+        program.functions.truncate(program.prelude.funcs);
+        assert_concrete(&program);
     }
 
     /// A type parameter left only in a nested block's type is caught: in either branch of an
@@ -3489,7 +3548,12 @@ mod tests {
                    fn main() {\n    print(f(E.A(P(x: 1))))\n}";
         let (program, diagnostics) = check_alone(&parse_ok(src), src, &[]);
         let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
-        let (text, count) = (program.to_string(), program.functions.len());
+        let (mut user_only, _) = check_alone(&parse_ok(src), src, &[]);
+        let user_only = user_only.as_mut().expect("user_only should check");
+        user_only.structs.truncate(user_only.prelude.structs);
+        user_only.enums.truncate(user_only.prelude.enums);
+        user_only.functions.truncate(user_only.prelude.funcs);
+        let (text, count) = (user_only.to_string(), user_only.functions.len());
         let program = instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
         assert_eq!(program.to_string(), text);
         assert_eq!(program.functions.len(), count);
@@ -3574,6 +3638,18 @@ mod tests {
         let program = program.unwrap_or_else(|| panic!("{row}: {diagnostics:?}"));
         assert_eq!(FAST_PATHS.get(), before + 1, "{row}");
         assert_eq!(function_names(&program), ["main"], "{row}");
+    }
+
+    #[test]
+    fn prelude_structs_should_keep_mono_fast_path() {
+        let before = FAST_PATHS.get();
+        let (program, diagnostics) = crate::front_end::front_end(
+            "fn main() {\n    for i in [1, 2, 3] {\n        print(i)\n    }\n}",
+        );
+        let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
+        assert_eq!(FAST_PATHS.get(), before + 1, "mono fast path should run");
+        assert!(program.fast_path);
+        assert_eq!(function_names(&program), ["main"]);
     }
 
     /// The prelude of the tests below: a struct, an enum and a function that are not generic, so

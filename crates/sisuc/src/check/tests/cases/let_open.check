@@ -1,0 +1,400 @@
+=== case non_settling_read_should_keep_open_int_for_u8 [0: a read that wants no type leaves `u8` open] ===
+=== source ===
+fn main() {
+    let n = 7
+    print(n)
+    let _b: u8 = n
+}
+
+=== expect codes ===
+=== case integer_division_should_reject_f64_for_open_int [0: an integer division rejects `f64`] ===
+=== source ===
+fn main() {
+    let n = 7
+    print(n / 2)
+    let _f: f64 = n
+}
+
+=== expect codes ===
+E0032 4:19
+=== case local_that_no_type_reaches_should_report_at_its_literal [0: an unread `None` local] ===
+=== source ===
+fn main() {
+    let _x = None
+}
+
+=== expect codes ===
+E0050 2:14
+=== case local_that_no_type_reaches_should_report_at_its_literal [1: an unread `[]` local] ===
+=== source ===
+fn main() {
+    let _x = []
+}
+
+=== expect codes ===
+E0050 2:14
+=== case conflicting_push_should_report_mismatch_at_second_push [0: a local pushed twice, with two types] ===
+=== source ===
+fn main() {
+    let mut pushed = []
+    pushed.push('a')
+    pushed.push("b")
+    print(pushed.len())
+}
+
+=== expect codes ===
+E0032 4:17
+=== case first_write_should_settle_open_int_to_u8 [0: a write of the local] ===
+=== source ===
+fn main() {
+    let b: u8 = 3
+    let mut w = 1
+    w = b
+    print(w)
+}
+
+=== expect codes ===
+=== case first_write_should_settle_open_int_to_u8 [1: a write with the local at its root] ===
+=== source ===
+fn main() {
+    let b: u8 = 3
+    let mut a = [0; 3]
+    a[0] = b
+    print(a)
+}
+
+=== expect codes ===
+=== case deferred_e0050_should_not_hide_later_checks [0: an unread `None` in a `while` body: W0011 and E0050] ===
+=== source ===
+fn main() {
+    let i = 0
+    while i < 10 {
+        let _x = None
+    }
+}
+
+=== expect codes ===
+W0011 3:11
+E0050 4:18
+=== case deferred_e0050_should_not_hide_later_checks [1: an unread `[]` in a `while` body: W0011 and E0050] ===
+=== source ===
+fn main() {
+    let i = 0
+    while i < 10 {
+        let _x = []
+    }
+}
+
+=== expect codes ===
+W0011 3:11
+E0050 4:18
+=== case deferred_e0050_should_not_hide_later_checks [2: a `None` before the `get` of a string: E0050 and E0032] ===
+=== source ===
+fn main() {
+    let w = None
+    let s = "abc"
+    print(s.get(None))
+}
+
+=== expect codes ===
+E0050 2:13
+E0032 4:17
+=== case deferred_e0050_should_not_hide_later_checks [3: a `[]` before the `get` of a string: E0050 and E0032] ===
+=== source ===
+fn main() {
+    let w = []
+    let s = "abc"
+    print(s.get([]))
+}
+
+=== expect codes ===
+E0050 2:13
+E0032 4:17
+=== case deferred_e0050_should_not_hide_later_checks [4: a fill of `None` before the `get` of a string: E0050 and E00] ===
+=== source ===
+fn main() {
+    let w = [None; 2]
+    let s = "abc"
+    print(s.get(None))
+}
+
+=== expect codes ===
+E0050 2:14
+E0032 4:17
+=== case deferred_e0050_should_not_hide_later_checks [5: a `None` in the argument of the `get` of a string: E0050 and] ===
+=== source ===
+fn main() {
+    let s = "abc"
+    print(s.get({
+        let _z = None
+        None
+    }))
+}
+
+=== expect codes ===
+E0032 3:17
+E0050 4:18
+=== case eq_none_on_an_open_local_should_report_cannot_infer [0: is6] ===
+=== source ===
+fn main() {
+    let mut best = None
+    for n in [3, 1, 2] {
+        if best == None {
+            best = Some(n)
+        }
+    }
+    print(best)
+}
+
+=== expect codes ===
+E0050 4:12
+W0015 8:11
+=== case generic_call_with_open_let_in_branch_should_infer [0: d2] ===
+=== source ===
+fn first<T>(xs: [T], d: T) -> T { d }
+fn main() {
+    let c = true
+    print(first(if c {
+        let acc = []
+        acc
+    } else {
+        []
+    }, "x"))
+}
+
+=== expect codes ===
+=== case unread_open_let_in_some_branch_should_report_both_e0050_and_w0015 [0: a3] ===
+=== source ===
+fn main() {
+    let c = true
+    let v = Some(if c {
+        let z = []
+        1
+    } else {
+        2
+    })
+    print(v)
+}
+
+=== expect codes ===
+E0050 4:17
+W0015 9:11
+=== case unread_open_let_in_branch_should_keep_branch_mismatch [0: s6] ===
+=== source ===
+fn pick<T>(a: T, b: T) -> T { a }
+fn main() {
+    let r: i64 = pick(if true { let z = None
+        1 } else { "b" }, 1)
+}
+
+=== expect codes ===
+E0050 3:41
+E0032 4:20
+=== case array_fill_of_none_with_bad_count_should_report_none_first [0: f1] ===
+=== source ===
+fn main() {
+    let w = [None; "a"]
+    print(1)
+}
+
+=== expect codes ===
+E0050 2:14
+E0032 2:20
+=== case array_fill_of_empty_array_with_bad_count_should_report_array_first [0: f2] ===
+=== source ===
+fn main() {
+    let w = [[]; true]
+}
+
+=== expect codes ===
+E0050 2:14
+E0032 2:18
+=== case field_access_on_open_array_element_should_report_cannot_infer ===
+=== source ===
+fn main() {
+    let xs = []
+    let _ = xs[0].x
+}
+
+=== expect codes ===
+E0050 3:13
+=== case coalesce_open_array_element_with_shared_default_should_report_cannot_infer [0: open_array_elem_coalesce_elem] ===
+=== source ===
+fn main() {
+    let a = []
+    let b = a[0] ?? a[1]
+}
+
+=== expect codes ===
+E0050 3:13
+=== case coalesce_open_array_element_with_shared_default_should_report_cannot_infer [1: open_array_elem_coalesce_self] ===
+=== source ===
+fn main() {
+    let a = []
+    let b = a[0] ?? a
+}
+
+=== expect codes ===
+E0050 3:13
+=== case coalesce_open_array_element_with_shared_default_should_report_cannot_infer [2: open_array_elem_coalesce_nested_array] ===
+=== source ===
+fn main() {
+    let a = []
+    let b = a[0] ?? [a[1]]
+}
+
+=== expect codes ===
+E0050 3:13
+=== case coalesce_open_array_element_with_shared_default_should_report_cannot_infer [3: open_array_elem_coalesce_some_elem] ===
+=== source ===
+fn main() {
+    let a = []
+    let b = a[0] ?? Some(a[1])
+}
+
+=== expect codes ===
+E0050 3:13
+=== case coalesce_open_array_element_with_shared_default_should_report_cannot_infer [4: open_array_branch_lhs_coalesce_elem] ===
+=== source ===
+fn main() {
+    let a = []
+    let b = (if true { a[0] } else { a[0] }) ?? a[1]
+}
+
+=== expect codes ===
+E0050 3:13
+=== case coalesce_open_array_element_with_shared_default_should_report_cannot_infer [5: open_array_elem_coalesce_chain] ===
+=== source ===
+fn main() {
+    let a = []
+    let b = a[0] ?? a[1] ?? a[2]
+}
+
+=== expect codes ===
+E0050 3:13
+=== case coalesce_open_array_element_with_shared_default_should_report_cannot_infer [6: open_array_elem_coalesce_rhs_elem_plus_unknown] ===
+=== source ===
+fn main() {
+    let a = []
+    let b = a[0] ?? (a[1] + unknown_var)
+}
+
+=== expect codes ===
+E0050 3:13
+E0033 3:29
+=== case coalesce_open_array_element_with_shared_default_should_report_cannot_infer [7: nested_coalesce_other_open_array] ===
+=== source ===
+fn main() {
+    let a = []
+    let b = a[0] ?? { let c = []; c[0] ?? c[1] }
+}
+
+=== expect codes ===
+E0050 3:13
+E0050 3:35
+=== case coalesce_open_array_element_with_shared_default_should_report_cannot_infer [8: nested_2d_open_array_elem_coalesce] ===
+=== source ===
+fn main() {
+    let a = [[]]
+    let b = a[0][0] ?? a[0][1]
+}
+
+=== expect codes ===
+E0050 3:13
+=== case coalesce_open_array_element_with_shared_default_should_report_cannot_infer [9: if_let_open_array_elem_coalesce] ===
+=== source ===
+fn main() {
+    let a = []
+    if let v = a[0] ?? a[1] { let _ = v }
+}
+
+=== expect codes ===
+E0050 3:16
+=== case coalesce_open_array_element_with_shared_default_should_report_cannot_infer [10: typed_let_open_array_elem_coalesce] ===
+=== source ===
+fn main() {
+    let a = []
+    let b: i64 = a[0] ?? a[1]
+    let _ = b
+}
+
+=== expect codes ===
+E0050 3:18
+=== case coalesce_open_array_element_independent_errors_and_poison_should_stay_unchanged [0: open_array_elem_coalesce_unknown, unchanged] ===
+=== source ===
+fn main() {
+    let a = []
+    let b = a[0] ?? unknown_var
+}
+
+=== expect codes ===
+E0050 3:13
+E0033 3:21
+=== case coalesce_open_array_element_independent_errors_and_poison_should_stay_unchanged [1: open_array_elem_coalesce_rhs_break, unchanged] ===
+=== source ===
+fn main() {
+    let a = []
+    let x: i64 = loop { let _ = a[0] ?? break 1 }
+    let _ = x
+}
+
+=== expect codes ===
+E0050 3:33
+=== case coalesce_open_array_element_independent_errors_and_poison_should_stay_unchanged [2: failed_open_branch_lhs_coalesce_some, unchanged] ===
+=== source ===
+fn main() {
+    let a = []
+    let b: i64 = (if 1 { a[0] } else { a[0] }) ?? Some(1)
+    let _ = b
+}
+
+=== expect codes ===
+E0032 3:22
+=== case coalesce_open_array_element_independent_errors_and_poison_should_stay_unchanged [3: unknown_call_with_open_coalesce_arg, unchanged] ===
+=== source ===
+fn main() {
+    let a = []
+    unknown(a[0], a[1] ?? a[2])
+}
+
+=== expect codes ===
+E0052 3:5
+=== case coalesce_open_array_element_independent_errors_and_poison_should_stay_unchanged [4: none_coalesce_open_array_elem, unchanged] ===
+=== source ===
+fn main() {
+    let a = []
+    let b = None ?? a[0]
+    let _ = b
+}
+
+=== expect codes ===
+E0050 2:13
+=== case coalesce_open_array_element_independent_errors_and_poison_should_stay_unchanged [5: non_local_empty_array_coalesce, unchanged] ===
+=== source ===
+fn main() {
+    let b = [][0] ?? [][0]
+    let _ = b
+}
+
+=== expect codes ===
+E0050 2:13
+E0050 2:22
+=== case coalesce_open_array_element_independent_errors_and_poison_should_stay_unchanged [6: open_none_local_coalesce_self, unchanged] ===
+=== source ===
+fn main() {
+    let x = None
+    let b = x ?? x
+    let _ = b
+}
+
+=== expect codes ===
+E0050 2:13
+=== case typed_optional_array_element_coalesce_should_check_clean [0: typed_optional_array_elem_coalesce_elem, unchanged] ===
+=== source ===
+fn main() {
+    let a: [i64?] = []
+    let b = a[0] ?? a[1]
+    let _ = b
+}
+
+=== expect clean ===

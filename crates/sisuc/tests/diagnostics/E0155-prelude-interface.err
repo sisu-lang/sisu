@@ -1,0 +1,10 @@
+error[E0155]: only the prelude can extend `Iterable`
+ --> E0155-prelude-interface.sisu:5:8
+  |
+5 | extend Iterable {
+  |        ^^^^^^^^
+  |
+  = help: write a function: `fn my_sum<S: Iterable>(s: S)`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0155

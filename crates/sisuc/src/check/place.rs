@@ -98,15 +98,15 @@ pub(super) struct Shape {
 }
 
 impl Shape {
-    pub(super) fn first_some_span(&self) -> Option<Span> {
-        self.steps.iter().find_map(|step| match *step {
+    pub(super) fn some_spans(&self) -> impl Iterator<Item = Span> + '_ {
+        self.steps.iter().filter_map(|step| match *step {
             ShapeStep::Some(op_span) => Some(op_span),
             ShapeStep::Field(_) | ShapeStep::Index => None,
         })
     }
 
     fn has_some(&self) -> bool {
-        self.first_some_span().is_some()
+        self.some_spans().next().is_some()
     }
 
     /// The path again, with `operands` in the order that `Path::split` gave them.
@@ -394,7 +394,7 @@ impl Checker<'_> {
         matches!(e.kind, ast::ExprKind::SelfValue)
             && matches!(
                 self.body.types.self_type.known().map(Type::kind),
-                Some(TypeKind::Struct(..) | TypeKind::Enum(..))
+                Some(TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Param(..))
             )
     }
 
@@ -1043,16 +1043,16 @@ impl Checker<'_> {
                 .pop()
                 .expect("`spill` should return one operand per input");
         }
-        let first_some = shape.first_some_span();
+        let mut cover: Vec<tir::BranchCover> = shape
+            .some_spans()
+            .map(|op| optional_chain_cover(receiver_span, span, op))
+            .collect();
         let mut place = build(shape.path(operands));
-        let op_span = first_some.or_else(|| {
-            some.then(|| {
-                self.source
-                    .token_in_gap(Span::new(receiver_span.end(), span.end()), "?.")
-            })
-        });
-        let cover = op_span.map(|op| Box::new(optional_chain_cover(receiver_span, span, op)));
         if some {
+            let op = self
+                .source
+                .token_in_gap(Span::new(receiver_span.end(), span.end()), "?.");
+            cover.push(optional_chain_cover(receiver_span, span, op));
             place = tir::Place::Some(Box::new(place));
         }
         stmts.push(tir::Stmt::Push {
@@ -1192,10 +1192,12 @@ impl Checker<'_> {
         };
         let (op, rhs) = unwrap_compound_rhs(value);
         let (shape, operands) = path.split();
-        let first_some = shape.first_some_span();
+        let cover: Vec<tir::BranchCover> = shape
+            .some_spans()
+            .map(|op| optional_chain_cover(target.span, span, op))
+            .collect();
         let (mut stmts, operands) = self.spill_place_before(operands, rhs.exits());
         let place_tir = build(shape.path(operands));
-        let cover = first_some.map(|op| Box::new(optional_chain_cover(target.span, span, op)));
         let stmt = match op {
             None => tir::Stmt::Append {
                 place: place_tir,
@@ -1380,7 +1382,7 @@ impl Checker<'_> {
         cause: Immutable,
     ) -> (Option<DiagnosticKind>, Option<Reported>) {
         let d = change.immutable(name, at, cause);
-        if change.holds() {
+        if change.holds() || change == Change::Element {
             return (Some(d), None);
         }
         (None, Some(self.error(d)))
@@ -1650,52 +1652,133 @@ impl Checker<'_> {
                     Change::Push(..) | Change::MutArg | Change::Receiver(..) => change,
                     Change::Assign | Change::Element | Change::Field => Change::Element,
                 };
-                let (inner, optional, element, element_report) = self.with_expr_flags(
-                    |f| f.indexed = true,
-                    |c| {
-                        let mut inner = c.place(span, base, inner_change);
-                        // The array of an optional array is no place, but its element has a type.
-                        let optional = inner.value_ty().filter(|&ty| is_optional_array(ty));
-                        // A root that failed or cannot change has no write to help with.
-                        let usage = change.index_usage(inner.reported.is_none() && inner.writable);
-                        let elem = optional.and_then(optional_element);
-                        let (element, element_report) = match (optional, elem) {
-                            (Some(_), Some(e))
-                                if matches!(change, Change::Push(..))
-                                    && inner.held.is_some()
-                                    && inner.has_some()
-                                    && (matches!(payload(e).kind(), TypeKind::Array(_))
-                                        || c.finds_mut_self(
-                                            innermost(e),
-                                            Symbol::intern("push"),
-                                        )) =>
+                let (inner, optional, element, element_report, range_write, close_mark) = self
+                    .with_expr_flags(
+                        |f| f.indexed = true,
+                        |c| {
+                            let mut inner = c.place(span, base, inner_change);
+                            let base_val_ty = inner.value_ty();
+                            // Stored-range write `xs[r] = ...` or `s[r] = ...` reports E0021.
+                            if let Some(bty) = base_val_ty
+                                && (bty == Type::STRING || matches!(bty.kind(), TypeKind::Array(_)))
                             {
-                                let d = inner.held.take().expect("the guard should hold a report");
+                                let mark = c.table.enter_close();
+                                let raw_idx = c.with_expr_flags(
+                                    |f| f.indexed = false,
+                                    |c| c.value(index, Expectation::Member),
+                                );
+                                if let Ok(idx_expr) = &raw_idx
+                                    && c.match_range_i64(idx_expr.ty)
+                                {
+                                    let place = is_place(base) && c.rooted_place(base);
+                                    if !inner.writable {
+                                        inner.held = None;
+                                    }
+                                    let reported =
+                                        c.stored_range_write(target.span, base, bty, place);
+                                    return (
+                                        inner,
+                                        None,
+                                        None,
+                                        Some(reported),
+                                        Some((Ok(idx_expr.clone()), true)),
+                                        Some(mark),
+                                    );
+                                }
+                                if inner_change == Change::Element
+                                    && let Some(d) = inner.held.take()
+                                {
+                                    let reported = c.error(d);
+                                    inner.reported.get_or_insert(reported);
+                                }
+                                let optional = base_val_ty.filter(|&ty| is_optional_array(ty));
+                                let usage =
+                                    change.index_usage(inner.reported.is_none() && inner.writable);
+                                let (element, element_report) =
+                                    c.element(base, (base_val_ty, false), usage);
+                                return (
+                                    inner,
+                                    optional,
+                                    element,
+                                    element_report,
+                                    Some((raw_idx, false)),
+                                    Some(mark),
+                                );
+                            }
+                            if inner_change == Change::Element
+                                && let Some(d) = inner.held.take()
+                            {
                                 let reported = c.error(d);
-                                (Some(e), Some(reported))
+                                inner.reported.get_or_insert(reported);
                             }
-                            (Some(_), elem) => {
-                                let reported = c.optional_array_target(base, &inner);
-                                (elem, Some(reported))
-                            }
-                            (None, _) => c.element(base, (inner.value_ty(), false), usage),
-                        };
-                        (inner, optional, element, element_report)
-                    },
-                );
+                            // The array of an optional array is no place, yet its element has a
+                            // type.
+                            let optional = base_val_ty.filter(|&ty| is_optional_array(ty));
+                            // A root that failed or cannot change has no write to help with.
+                            let usage =
+                                change.index_usage(inner.reported.is_none() && inner.writable);
+                            let elem = optional.and_then(optional_element);
+                            let (element, element_report) = match (optional, elem) {
+                                (Some(_), Some(e))
+                                    if matches!(change, Change::Push(..))
+                                        && inner.held.is_some()
+                                        && inner.has_some()
+                                        && (matches!(payload(e).kind(), TypeKind::Array(_))
+                                            || c.finds_mut_self(
+                                                innermost(e),
+                                                Symbol::intern("push"),
+                                            )) =>
+                                {
+                                    let d =
+                                        inner.held.take().expect("the guard should hold a report");
+                                    let reported = c.error(d);
+                                    (Some(e), Some(reported))
+                                }
+                                (Some(_), elem) => {
+                                    let reported = c.optional_array_target(base, &inner);
+                                    (elem, Some(reported))
+                                }
+                                (None, _) => c.element(base, (base_val_ty, false), usage),
+                            };
+                            (inner, optional, element, element_report, None, None)
+                        },
+                    );
                 // A base with no element, such as a string, takes no `i64` index either.
                 let origin = if element.is_some() {
                     Origin::PlaceIndex
                 } else {
                     Origin::None
                 };
-                let (index, mismatched) = self.with_expr_flags(
-                    |f| {
-                        // The index is not part of the chain that it ends.
-                        f.indexed = false;
-                    },
-                    |c| c.operand(index, Expectation::Required(Type::I64, origin)),
-                );
+                let (index, mismatched) = match range_write {
+                    Some((raw_idx, true)) => {
+                        if let Some(mark) = close_mark {
+                            self.table.close_held(mark);
+                        }
+                        (raw_idx, false)
+                    }
+                    Some((raw_idx, false)) => {
+                        let settled = self.with_expr_flags(
+                            |f| {
+                                f.indexed = false;
+                            },
+                            |c| {
+                                let want = Expectation::Required(Type::I64, origin);
+                                c.settled(index, raw_idx, want)
+                            },
+                        );
+                        if let Some(mark) = close_mark {
+                            self.table.close_held(mark);
+                        }
+                        settled
+                    }
+                    None => self.with_expr_flags(
+                        |f| {
+                            // The index is not part of the chain that it ends.
+                            f.indexed = false;
+                        },
+                        |c| c.operand(index, Expectation::Required(Type::I64, origin)),
+                    ),
+                };
                 let reported = (inner.reported.or(element_report))
                     .or_else(|| index.as_ref().err().map(Poisoned::reported));
                 let index = index.ok();
@@ -1921,7 +2004,12 @@ impl Checker<'_> {
             // A write inside a value that a call gives is lost. A `push` may be a method of the
             // field's own type, which reads it.
             let (held, reported, temporary) = match change {
-                Change::Assign | Change::Element | Change::Field => {
+                Change::Element => (
+                    Some(DiagnosticKind::AssignToExpression { at, range: None }),
+                    None,
+                    None,
+                ),
+                Change::Assign | Change::Field => {
                     let d = DiagnosticKind::AssignToExpression { at, range: None };
                     (None, Some(self.error(d)), None)
                 }
@@ -2125,6 +2213,10 @@ impl Checker<'_> {
                 Change::Assign | Change::Element | Change::Field => None,
             };
             let (held, reported) = match change {
+                Change::Element => (
+                    Some(DiagnosticKind::AssignToExpression { at, range: None }),
+                    None,
+                ),
                 Change::Push(..) | Change::Receiver(..) => (
                     Some(DiagnosticKind::PushToTemporary {
                         at,
@@ -2133,7 +2225,7 @@ impl Checker<'_> {
                     }),
                     None,
                 ),
-                Change::Assign | Change::Element | Change::Field | Change::MutArg => (
+                Change::Assign | Change::Field | Change::MutArg => (
                     None,
                     Some(self.error(DiagnosticKind::AssignToExpression { at, range: None })),
                 ),
@@ -2463,8 +2555,11 @@ impl Checker<'_> {
     /// instead; nothing in it can exit, so nothing spills.
     fn write(&mut self, span: Span, place_span: Span, path: Path, value: tir::Expr) -> tir::Stmt {
         let (shape, mut operands) = path.split();
-        let first_some = shape.first_some_span();
-        let has_some = first_some.is_some();
+        let cover: Vec<tir::BranchCover> = shape
+            .some_spans()
+            .map(|op| optional_chain_cover(place_span, span, op))
+            .collect();
+        let has_some = !cover.is_empty();
         let (mut stmts, value) = if has_some {
             let (stmts, ops) = self.spill_place_before(operands, value.exits());
             operands = ops;
@@ -2484,7 +2579,6 @@ impl Checker<'_> {
         let append = !matches!(place, tir::Place::Local(_))
             && matches!(&value.kind, ExprKind::Concat { lhs, rhs }
                 if !rhs.exits() && same_place(&place, lhs));
-        let cover = first_some.map(|op| Box::new(optional_chain_cover(place_span, span, op)));
         let assign = match value.kind {
             ExprKind::Concat { rhs, .. } if append => tir::Stmt::Append {
                 place,

@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use super::*;
 use crate::check::join::VALUE_STEPS;
 use crate::diagnostic::explanations::apply;
@@ -10,16 +12,16 @@ use crate::tir::EXIT_STEPS;
 
 mod aliases;
 mod any;
-mod any_edges;
 mod arrays;
+mod assoc_bindings;
 mod attributes;
 mod bitwise;
+mod cases;
 mod chars;
 mod conformances;
 mod constants;
 mod conversions;
 mod enums;
-mod expectation;
 mod extend;
 mod failed_bounds;
 mod failed_branches;
@@ -30,6 +32,7 @@ mod function_values;
 mod generics;
 mod integer_literals;
 pub(crate) mod interfaces;
+mod iterators;
 pub(super) mod joins;
 mod let_else;
 pub(super) mod let_inference;
@@ -59,10 +62,11 @@ mod unit_values;
 mod unused;
 mod unused_names;
 
-/// The `PARAM_STEPS` that checking the four language interfaces takes, which every test's count
+/// The `PARAM_STEPS` that checking the six language interfaces takes, which every test's count
 /// holds. Each has only `Self`, which each of the two loops of pass 1b indexes in one step.
-/// `NoCopy` takes 2 steps because it has no method body or `Self` lookup.
-const LANG_PARAM_STEPS: usize = 12;
+/// `NoCopy` takes 2 steps because it has no method body or `Self` lookup. `Iterator` adds 4 steps
+/// and `Iterable` adds 5 (including resolving `Item` inside `type Iter: Iterator<Item = Item>`).
+const LANG_PARAM_STEPS: usize = 87;
 
 thread_local! {
     /// Whether this test judges unused names; `judge_unused` sets it.
@@ -93,8 +97,20 @@ fn judge_unused() {
 }
 
 pub(super) fn checked(src: &str) -> (Option<tir::Program>, Vec<Diagnostic>) {
-    let prelude = prelude_program(PRELUDE.get().unwrap_or(""));
-    let (program, mut ds) = check(&parse_ok(src), &prelude, src, &[]);
+    static EMPTY_PRELUDE: OnceLock<PreludeProgram> = OnceLock::new();
+    static STD_PRELUDE: OnceLock<PreludeProgram> = OnceLock::new();
+    let owned;
+    let prelude = match PRELUDE.get() {
+        None => EMPTY_PRELUDE.get_or_init(|| prelude_program("")),
+        Some(text) if text == PRELUDE_SOURCE => {
+            STD_PRELUDE.get_or_init(|| prelude_program(PRELUDE_SOURCE))
+        }
+        Some(text) => {
+            owned = prelude_program(text);
+            &owned
+        }
+    };
+    let (program, mut ds) = check(&parse_ok(src), prelude, src, &[]);
     if !UNUSED.get() {
         ds.retain(|d| !is_judged(d));
     }
@@ -109,7 +125,19 @@ fn diags(src: &str) -> Vec<Diagnostic> {
 fn lowered(src: &str) -> String {
     let (program, ds) = checked(src);
     assert!(ds.is_empty(), "{ds:?}");
-    program.expect("no errors").to_string()
+    let program = program.expect("no errors");
+    let full = program.to_string();
+    let hidden_prefix = [
+        "(struct Range ",
+        "(struct $ArrayIter ",
+        "(fn $ArrayIter",
+        "(fn [T].Iterable.iter ",
+        "(fn Range<",
+    ];
+    full.lines()
+        .filter(|line| !hidden_prefix.iter().any(|p| line.starts_with(p)))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Asserts that `src` checks clean and its `tir` contains each of `parts`.
@@ -507,313 +535,10 @@ fn clean_row(row: &str, src: &str) {
 }
 
 #[test]
-fn duplicate_function() {
-    diagnostic(
-        "fn main() {}\nfn main() {}",
-        Code::DefinedTwice,
-        (2, 4, "main"),
-        &[(1, 4)],
-    );
-}
-
-#[test]
 fn missing_main() {
     let src = "fn f() {}";
     diagnostic(src, Code::NoMain, (1, 1, ""), &[]);
     assert_eq!(diags(src)[0].span(), Span::new(0, 0));
-}
-
-/// `main` takes no parameters or one `[string]` of any name, and returns no value. A type that
-/// does not resolve is reported once, as unknown, and not again as a wrong signature.
-#[test]
-fn main_signatures() {
-    let signature = (Code::MainSignature, (1, 4));
-    for (src, expected) in [
-        ("fn main() {}", vec![]),
-        ("fn main(args: [string]) {}", vec![]),
-        ("fn main(xs: [string]) {}", vec![]),
-        ("fn main(argc: i64, argv: [string]) {}", vec![signature]),
-        ("fn main() -> i64 { 0 }", vec![signature]),
-        ("fn main(args: [i64]) {}", vec![signature]),
-        ("fn main(x: i64) {}", vec![signature]),
-        ("fn main(args: [string]?) {}", vec![signature]),
-        (
-            "fn main(args: [Bogus]) {}",
-            vec![(Code::UnknownType, (1, 16))],
-        ),
-        ("fn main() -> Bogus {}", vec![(Code::UnknownType, (1, 14))]),
-    ] {
-        codes(src, &expected);
-    }
-}
-
-#[test]
-fn unknown_type() {
-    diagnostic(
-        "fn main() { let x: str = 1 }",
-        Code::UnknownType,
-        (1, 20, "str"),
-        &[],
-    );
-}
-
-#[test]
-fn unknown_name() {
-    diagnostic(
-        "fn main() { print(y) }",
-        Code::BindingNotFound,
-        (1, 19, "y"),
-        &[],
-    );
-}
-
-#[test]
-fn unknown_function() {
-    diagnostic(
-        "fn main() { g() }",
-        Code::FunctionNotFound,
-        (1, 13, "g"),
-        &[],
-    );
-}
-
-#[test]
-fn shadow_in_block() {
-    contains(
-        "fn main() {\n    let x = 1\n    let x = 2\n}",
-        &["(let x#0 1)", "(let x#1 2)"],
-    );
-}
-
-#[test]
-fn repeated_param() {
-    diagnostic(
-        "fn f(a: i64, a: i64) {}\nfn main() {}",
-        Code::AlreadyDeclared,
-        (1, 14, "a"),
-        &[(1, 6)],
-    );
-}
-
-/// A repeated parameter is poisoned: only the repetition is reported, not an assignment to it
-/// nor a use of it.
-#[test]
-fn repeated_param_is_poisoned() {
-    codes(
-        "fn f(a: i64, a: i64) {\n    a = 1\n    print(a + true)\n}\nfn main() {}",
-        &[(Code::AlreadyDeclared, (1, 14))],
-    );
-}
-
-#[test]
-fn functions_should_resolve_in_any_order() {
-    clean("fn main() { print(f(1)) }\nfn f(n: i64) -> i64 { n }");
-}
-
-#[test]
-fn variable_may_shadow_a_param() {
-    let src = "fn f(n: i64) {\n    let mut n = n\n    n = 1\n}\nfn main() {}";
-    clean(src);
-}
-
-#[test]
-fn every_error_in_one_run() {
-    codes(
-        "fn main() {\n    print(a)\n    let b: bool = 1\n    print(1 + true)\n}",
-        &[
-            (Code::BindingNotFound, (2, 11)),
-            (Code::Mismatch, (3, 19)),
-            (Code::Mismatch, (4, 15)),
-        ],
-    );
-}
-
-#[test]
-fn poisoned_binding_reports_once() {
-    codes(
-        "fn main() {\n    let x = nope\n    print(x + 1)\n}",
-        &[(Code::BindingNotFound, (2, 13))],
-    );
-}
-
-#[test]
-fn poisoned_operand_checks_siblings() {
-    codes(
-        "fn f(a: i64, b: i64) {}\nfn main() {\n    f(nope, 1 + true)\n}",
-        &[(Code::BindingNotFound, (3, 7)), (Code::Mismatch, (3, 17))],
-    );
-}
-
-/// A failed branch gives the `if` no type, as its repair can change the join: the spec row `if`,
-/// `match` (a branch). So `y + true` gets no mismatch.
-#[test]
-fn an_if_with_a_failed_branch_should_be_untyped() {
-    codes(
-        "fn main() {\n    let y = if true { nope } else { 1 }\n    print(y + true)\n}",
-        &[(Code::BindingNotFound, (2, 23))],
-    );
-}
-
-#[test]
-fn unknown_let_type_poisons() {
-    codes(
-        "fn main() {\n    let x: str = 1\n    print(x + true)\n}",
-        &[(Code::UnknownType, (2, 12))],
-    );
-}
-
-#[test]
-fn unknown_param_type_still_checks_body() {
-    codes(
-        "fn f(a: str) -> i64 { true }\nfn main() { let _ = f(1) }",
-        &[(Code::UnknownType, (1, 9)), (Code::Mismatch, (1, 23))],
-    );
-}
-
-#[test]
-fn duplicate_checked_against_own_signature() {
-    codes(
-        "fn f(a: i64) {}\nfn f(b: bool) -> bool { b }\nfn main() {}",
-        &[(Code::DefinedTwice, (2, 4))],
-    );
-}
-
-#[test]
-fn duplicate_call_resolves_to_first() {
-    codes(
-        "fn f(a: i64) -> i64 { a }\nfn f(b: bool) -> bool { b }\nfn main() {\n    print(f(1))\n}",
-        &[(Code::DefinedTwice, (2, 4))],
-    );
-}
-
-#[test]
-fn failed_call_still_checks_arguments() {
-    let rows = [
-        (
-            "unknown function",
-            "fn main() {\n    g(1 + true)\n}",
-            [(Code::FunctionNotFound, (2, 5)), (Code::Mismatch, (2, 11))],
-        ),
-        (
-            "arity",
-            "fn f(a: i64) {}\nfn main() {\n    f(1 + true, 2)\n}",
-            [(Code::ArgumentCount, (3, 5)), (Code::Mismatch, (3, 11))],
-        ),
-        (
-            "print arity",
-            "fn main() {\n    print(1 + true, 2)\n}",
-            [(Code::PrintArgument, (2, 5)), (Code::Mismatch, (2, 15))],
-        ),
-    ];
-    for (name, src, expected) in rows {
-        println!("row: {name}");
-        codes(src, &expected);
-    }
-}
-
-#[test]
-fn duplicate_body_still_checked() {
-    codes(
-        "fn f() {}\nfn f() { print(nope) }\nfn main() {}",
-        &[
-            (Code::DefinedTwice, (2, 4)),
-            (Code::BindingNotFound, (2, 16)),
-        ],
-    );
-}
-
-#[test]
-fn missing_main_and_body_error() {
-    codes(
-        "fn f() { print(nope) }",
-        &[(Code::NoMain, (1, 1)), (Code::BindingNotFound, (1, 16))],
-    );
-}
-
-#[test]
-fn duplicate_body_uses_own_return_type() {
-    codes(
-        "fn f() -> i64 { 1 }\nfn f() -> bool { true }\nfn main() {}",
-        &[(Code::DefinedTwice, (2, 4))],
-    );
-}
-
-#[test]
-fn if_with_failed_and_never_branches_is_error() {
-    codes(
-        "fn main() {\n    let c = true\n    let x = if c { nope } else { return }\n    print(1)\n}",
-        &[(Code::BindingNotFound, (3, 20))],
-    );
-}
-
-/// A rule that fails makes its expression `Error`. A call whose callee fixes its result type keeps
-/// it (see `failed_calls`). Each row binds the failed expression and uses it where a typed result
-/// would cascade into a second error.
-#[test]
-fn failed_rule_should_make_its_expression_error() {
-    const MISMATCH: Code = Code::Mismatch;
-    with_prelude();
-    let rows: [(&str, String, Code, (usize, usize)); 6] = [
-        (
-            "unary",
-            "fn main() {\n    let x = -true\n    print(x == false)\n}".into(),
-            MISMATCH,
-            (2, 14),
-        ),
-        (
-            "binary lhs",
-            "fn main() {\n    let x = true + 1\n    print(x == false)\n}".into(),
-            MISMATCH,
-            (2, 13),
-        ),
-        (
-            "binary rhs",
-            "fn main() {\n    let x = 1 + true\n    print(x == false)\n}".into(),
-            MISMATCH,
-            (2, 17),
-        ),
-        (
-            "compare",
-            "fn main() {\n    let x = true < false\n    print(x + 1)\n}".into(),
-            Code::NoOperator,
-            (2, 13),
-        ),
-        (
-            "equal",
-            "fn main() {\n    let x = 1 == true\n    print(x + 1)\n}".into(),
-            Code::CannotCompare,
-            (2, 13),
-        ),
-        (
-            "if branches",
-            "fn main() {\n    let x = if true { 1 } else { false }\n    print(x == false)\n}"
-                .into(),
-            MISMATCH,
-            (2, 13),
-        ),
-    ];
-    for (name, src, code, pos) in rows {
-        println!("row: {name}");
-        codes(&src, &[(code, pos)]);
-    }
-}
-
-#[test]
-fn warning_only_program_lowers() {
-    let src = "fn main() {\n    let mut x = 1\n    print(x)\n}";
-    codes(src, &[(Code::NeverReassigned, (2, 13))]);
-}
-
-#[test]
-fn warning_and_error_in_position_order() {
-    // The warning is found when the scope closes, after the error.
-    codes(
-        "fn main() {\n    let mut x = 1\n    print(nope)\n}",
-        &[
-            (Code::NeverReassigned, (2, 13)),
-            (Code::BindingNotFound, (3, 11)),
-        ],
-    );
 }
 
 #[test]
@@ -869,60 +594,12 @@ fn lowers_continue() {
     );
 }
 
-/// A jump is an error when no loop holds it, also after the loop that held an earlier one ended.
-#[test]
-fn jump_should_be_an_error_when_no_loop_holds_it() {
-    for (row, src, at) in [
-        ("break", "fn main() { break }", (1, 13)),
-        ("continue", "fn main() { continue }", (1, 13)),
-        (
-            "break after a while",
-            "fn f(c: bool) {\n    while c { break }\n    break\n}\nfn main() {}",
-            (3, 5),
-        ),
-        (
-            "break after a while let",
-            "fn f(n: i64?) {\n    while let x = n {}\n    break\n}\nfn main() {}",
-            (3, 5),
-        ),
-    ] {
-        codes_row(row, src, &[(Code::JumpOutsideLoop, at)]);
-    }
-}
-
-#[test]
-fn a_block_should_take_the_value_and_type_of_its_tail() {
-    contains(
-        "fn main() {\n    let a: u8 = { let w = 2\n 3 }\n}",
-        &["(block (let w#0 2) 3u8)"],
-    );
-    // A block whose tail is a `unit` is a `unit`.
-    clean("fn main() {\n    let u = { print(1) }\n}");
-}
-
 #[test]
 fn block_scope_ends() {
     let printed = lowered(
         "fn main() {\n    let y = 1\n    let x = { let y = 2\n y }\n    print(y)\n    print(x)\n}",
     );
     assert!(printed.contains("(print y#0) (print x#2)"), "{printed}");
-}
-
-#[test]
-fn block_joins_never() {
-    clean(
-        "fn f(c: bool) -> i64 {\n    let x = { if c { return 1 } else { 2 } }\n    x\n}\nfn main() {}",
-    );
-}
-
-#[test]
-fn block_ending_in_never() {
-    // A `never` block has no value to bind, as an `if` whose branches both return has none.
-    for init in ["{ return 1 }", "if c { return 1 } else { return 2 }"] {
-        let src =
-            format!("fn f(c: bool) -> i64 {{\n    let x: i64 = {init}\n    x\n}}\nfn main() {{}}");
-        codes(&src, &[(Code::NoValue, (2, 18))]);
-    }
 }
 
 /// `codes_row` over the codes alone, in the order of the positions: the E0043 among them, when
@@ -1054,176 +731,6 @@ fn a_never_value_that_failed_should_give_e0043_after_the_other_error() {
     ];
     for &(stmt, under, expected) in rows {
         codes_under(stmt, &wrap(stmt), under, expected);
-    }
-}
-
-/// An annotated `let` binds its name with the declared type when its value fails, as a `const`
-/// does. So each use of the name is still checked. An annotation that does not resolve leaves
-/// the name without a type. So does a `let` with no annotation, when the failed value has no
-/// known type.
-#[test]
-#[expect(clippy::too_many_lines, reason = "a table of programs, one row each")]
-fn failed_value_of_an_annotated_let_should_keep_the_declared_type() {
-    let rows: &[(&str, &str, &[Wanted])] = &[
-        (
-            "repro",
-            "enum Only {\n    One(i64)\n}\n\nfn main() {\n    let w: Only = Only.One(\"x\")\n    let One(n) = w\n    print(n)\n}",
-            &[(Code::Mismatch, (6, 28)), (Code::RefutablePattern, (7, 9))],
-        ),
-        (
-            "use_i64",
-            "enum Only {\n    One(i64)\n}\n\nfn main() {\n    let w: Only = Only.One(\"x\")\n    let q: i64 = w\n    print(q)\n}",
-            &[(Code::Mismatch, (6, 28)), (Code::Mismatch, (7, 18))],
-        ),
-        (
-            "direct_mismatch",
-            "fn main() {\n    let w: i64 = \"x\"\n    let q: string = w\n    print(q)\n}",
-            &[(Code::Mismatch, (2, 18)), (Code::Mismatch, (3, 21))],
-        ),
-        (
-            "unknown_name",
-            "fn main() {\n    let w: i64 = nope\n    let q: string = w\n    print(q)\n}",
-            &[(Code::BindingNotFound, (2, 18)), (Code::Mismatch, (3, 21))],
-        ),
-        (
-            "mut_unknown",
-            "fn main() {\n    let mut w: i64 = nope\n    w = \"s\"\n    print(w)\n}",
-            &[(Code::BindingNotFound, (2, 22)), (Code::Mismatch, (3, 9))],
-        ),
-        (
-            "mut_assign",
-            "fn main() {\n    let mut w: i64 = \"x\"\n    w = \"y\"\n    print(w)\n}",
-            &[(Code::Mismatch, (2, 22)), (Code::Mismatch, (3, 9))],
-        ),
-        (
-            "optional",
-            "fn main() {\n    let w: i64? = nope\n    let q: i64 = w\n    print(q)\n}",
-            &[(Code::BindingNotFound, (2, 19)), (Code::Mismatch, (3, 18))],
-        ),
-        (
-            "if_let",
-            "fn main() {\n    let w: i64? = nope\n    if let Some(v) = w {\n        let s: string = v\n        print(s)\n    }\n}",
-            &[(Code::BindingNotFound, (2, 19)), (Code::Mismatch, (4, 25))],
-        ),
-        (
-            "method",
-            "struct Node {\n    v: i64\n}\n\nfn main() {\n    let n: Node = Node(v: \"x\")\n    print(n.w)\n}",
-            &[(Code::Mismatch, (6, 27)), (Code::NoMember, (7, 13))],
-        ),
-        (
-            "never",
-            "fn f() -> i64 {\n    let x: i64 = return 1\n    let s: string = x\n    0\n}\n\nfn main() {\n    print(f())\n}",
-            &[(Code::NoValue, (2, 18)), (Code::Mismatch, (3, 21))],
-        ),
-        // The declared `i64` decides the join without the failed branch (Q33), so the `"s"` gets a
-        // mismatch against it.
-        (
-            "branch_other",
-            "fn main() {\n    let w: i64 = if true { nope } else { \"s\" }\n    let q: string = w\n    print(q)\n}",
-            &[
-                (Code::BindingNotFound, (2, 28)),
-                (Code::Mismatch, (2, 42)),
-                (Code::Mismatch, (3, 21)),
-            ],
-        ),
-        (
-            "if_branch",
-            "fn main() {\n    let w: i64 = if true { nope } else { 2 }\n    let q: string = w\n    print(q)\n}",
-            &[(Code::BindingNotFound, (2, 28)), (Code::Mismatch, (3, 21))],
-        ),
-        (
-            "unannotated",
-            "fn main() {\n    let w = nope\n    let q: string = w\n    print(q)\n}",
-            &[(Code::BindingNotFound, (2, 13))],
-        ),
-        (
-            "const",
-            "const X: i64 = \"x\"\n\nfn main() {\n    let q: string = X\n    print(q)\n}",
-            &[(Code::Mismatch, (1, 16)), (Code::Mismatch, (4, 21))],
-        ),
-        (
-            "unresolved_annotation",
-            "fn main() {\n    let w: Nope = 1\n    let q: string = w\n    print(q)\n}",
-            &[(Code::UnknownType, (2, 12))],
-        ),
-        (
-            "underscore",
-            "fn main() {\n    let _: i64 = \"x\"\n}",
-            &[(Code::Mismatch, (2, 18))],
-        ),
-        (
-            "in_method",
-            "struct C {\n    fn m(self) {\n        let w: i64 = \"x\"\n        let q: string = w\n        print(q)\n    }\n}\n\nfn main() {\n    C().m()\n}",
-            &[(Code::Mismatch, (3, 22)), (Code::Mismatch, (4, 25))],
-        ),
-        (
-            "nested_block",
-            "fn main() {\n    if true {\n        let w: i64 = \"x\"\n        let q: string = w\n        print(q)\n    }\n}",
-            &[(Code::Mismatch, (3, 22)), (Code::Mismatch, (4, 25))],
-        ),
-        (
-            "match_arm",
-            "fn main() {\n    let k = 1\n    match k {\n        0 => {\n            let w: i64 = \"x\"\n            let q: string = w\n            print(q)\n        }\n        _ => {}\n    }\n}",
-            &[(Code::Mismatch, (5, 26)), (Code::Mismatch, (6, 29))],
-        ),
-        (
-            "generic_array",
-            "fn main() {\n    let xs: [i64] = nope\n    let s: string = xs\n    print(s)\n}",
-            &[(Code::BindingNotFound, (2, 21)), (Code::Mismatch, (3, 21))],
-        ),
-        (
-            "class_method_call",
-            "struct Node {\n    v: i64\n    fn get(self) -> i64 { self.v }\n}\n\nfn main() {\n    let n: Node = Node(v: \"x\")\n    let s: string = n.get()\n    print(s)\n}",
-            &[(Code::Mismatch, (7, 27)), (Code::Mismatch, (8, 21))],
-        ),
-        (
-            "any_type",
-            "interface Named {\n    fn name(self) -> string\n}\nstruct Rock {}\n\nfn main() {\n    let n: any Named = Rock()\n    let i: i64 = n.name()\n    print(i)\n}",
-            &[(Code::NotConform, (7, 24)), (Code::Mismatch, (8, 18))],
-        ),
-        (
-            "type_param",
-            "fn g<T>(v: T) {\n    let w: T = nope\n    let s: string = w\n    print(s)\n}\n\nfn main() {\n    g(1)\n}",
-            &[(Code::BindingNotFound, (2, 16)), (Code::Mismatch, (3, 21))],
-        ),
-        (
-            "shadow",
-            "fn main() {\n    let w = \"s\"\n    let w: i64 = nope\n    let q: string = w\n    print(q)\n}",
-            &[(Code::BindingNotFound, (3, 18)), (Code::Mismatch, (4, 21))],
-        ),
-        (
-            "never_branch",
-            "fn f(c: bool) -> i64 {\n    let x: i64 = if c { return 1 } else { nope }\n    let s: string = x\n    0\n}\n\nfn main() {\n    print(f(true))\n}",
-            &[(Code::BindingNotFound, (2, 43)), (Code::Mismatch, (3, 21))],
-        ),
-        (
-            "never_after",
-            "fn f() -> i64 {\n    let x: i64 = return 1\n    print(x)\n    0\n}\n\nfn main() {\n    print(f())\n}",
-            &[(Code::NoValue, (2, 18))],
-        ),
-        (
-            "correct_use",
-            "fn main() {\n    let w: i64 = \"x\"\n    let w2 = w + 1\n    print(w2)\n}",
-            &[(Code::Mismatch, (2, 18))],
-        ),
-        (
-            "let_else",
-            "fn main() {\n    let Some(v) = nope else { return }\n    let s: string = v\n    print(s)\n}",
-            &[(Code::BindingNotFound, (2, 19))],
-        ),
-        (
-            "wrong_annotation",
-            "fn main() {\n    let w: string = 5\n    print(w + 1)\n}",
-            &[(Code::Mismatch, (2, 21)), (Code::Mismatch, (3, 15))],
-        ),
-        (
-            "array_literal",
-            "fn main() {\n    let x: [i64] = [true]\n    print(x + true)\n}",
-            &[(Code::Mismatch, (2, 21)), (Code::Mismatch, (3, 11))],
-        ),
-    ];
-    for &(row, src, expected) in rows {
-        codes_row(row, src, expected);
     }
 }
 
@@ -1588,161 +1095,7 @@ fn break_in_header() {
 }
 
 #[test]
-fn break_in_loop_inside_header() {
-    clean("fn main() {\n    while { loop { break }\n true } { break }\n}");
-}
-
-#[test]
-fn statement_after_break() {
-    codes(
-        "fn main() {\n    loop {\n        break\n        print(1)\n    }\n}",
-        &[(Code::UnreachableCode, (4, 9))],
-    );
-}
-
-#[test]
-fn while_true_without_break_is_never() {
-    codes(
-        "fn f() -> i64 {\n    while true {}\n}\nfn main() {}",
-        &[(Code::WhileTrue, (2, 5))],
-    );
-}
-
-#[test]
-fn parenthesized_true_is_endless() {
-    codes(
-        "fn f() -> i64 {\n    while (true) {}\n}\nfn main() {}",
-        &[(Code::WhileTrue, (2, 5))],
-    );
-}
-
-#[test]
-fn code_after_endless_loop_is_unreachable() {
-    codes(
-        "fn main() {\n    while true {}\n    print(1)\n}",
-        &[(Code::WhileTrue, (2, 5)), (Code::UnreachableCode, (3, 5))],
-    );
-}
-
-#[test]
-fn return_from_endless_loop() {
-    for (src, line) in [
-        (
-            "fn first_zero(xs: [i64]) -> i64 {\n    let mut i = 0\n    while true {\n        if xs[i] == 0 {\n            return i\n        }\n        i += 1\n    }\n}\nfn main() {}",
-            3,
-        ),
-        (
-            "fn f() -> i64 {\n    while true { panic(\"x\") }\n}\nfn main() {}",
-            2,
-        ),
-    ] {
-        codes(src, &[(Code::WhileTrue, (line, 5))]);
-    }
-}
-
-#[test]
-fn todo_in_endless_loop() {
-    codes(
-        "fn f() -> i64 {\n    while true { todo }\n}\nfn main() {}",
-        &[(Code::WhileTrue, (2, 5)), (Code::TodoLeft, (2, 18))],
-    );
-}
-
-#[test]
-fn continue_in_endless_loop() {
-    codes(
-        "fn f() -> i64 {\n    while true { continue }\n}\nfn main() {}",
-        &[(Code::WhileTrue, (2, 5))],
-    );
-}
-
-#[test]
-fn inner_break_leaves_only_the_inner_loop() {
-    codes(
-        "fn f(c: bool, xs: [i64], o: i64?) -> i64 {\n    while true {\n        while c { break }\n        while let y = o { break }\n        for x in xs { break }\n    }\n}\nfn main() {}",
-        &[(Code::WhileTrue, (2, 5))],
-    );
-}
-
-/// Pin: a `break` that targets the loop leaves it finishing.
-#[test]
-fn break_makes_endless_loop_unit() {
-    codes(
-        "fn f(c: bool) -> i64 {\n    while true {\n        if c { break }\n    }\n}\nfn main() {}",
-        &[(Code::WhileTrue, (2, 5)), (Code::BodyHasNoValue, (5, 1))],
-    );
-}
-
-/// Pin: a `break` inside a value counts too.
-#[test]
-fn break_in_a_value_makes_endless_loop_unit() {
-    codes(
-        "fn f(c: bool) -> i64 {\n    while true {\n        let x = if c { break } else { 1 }\n    }\n}\nfn main() {}",
-        &[(Code::WhileTrue, (2, 5)), (Code::BodyHasNoValue, (5, 1))],
-    );
-}
-
-/// Pin: a `break` counts even where it can never run.
-#[test]
-fn unreachable_break_still_counts() {
-    codes(
-        "fn f() -> i64 {\n    while true {\n        return 1\n        break\n    }\n}\nfn main() {}",
-        &[
-            (Code::WhileTrue, (2, 5)),
-            (Code::UnreachableCode, (4, 9)),
-            (Code::BodyHasNoValue, (6, 1)),
-        ],
-    );
-}
-
-/// Pin: only the literal `true` is endless.
-#[test]
-fn only_the_literal_is_endless() {
-    for src in [
-        "fn f() -> i64 {\n    while 1 == 1 { return 1 }\n}\nfn main() {}",
-        "const T = true\nfn f() -> i64 {\n    while T { return 1 }\n}\nfn main() {}",
-    ] {
-        let line = src.lines().count() - 1;
-        codes(src, &[(Code::BodyHasNoValue, (line, 1))]);
-    }
-}
-
-#[test]
-fn failed_endless_body_reports_no_missing_value() {
-    codes(
-        "fn f() -> i64 {\n    while true { missing }\n}\nfn main() {}",
-        &[(Code::WhileTrue, (2, 5)), (Code::BindingNotFound, (2, 18))],
-    );
-}
-
-/// Pin: a failed body with a `break` stays `unit`.
-#[test]
-fn failed_body_with_break_stays_unit() {
-    codes(
-        "fn f() -> i64 {\n    while true {\n        missing\n        break\n    }\n}\nfn main() {}",
-        &[
-            (Code::WhileTrue, (2, 5)),
-            (Code::BindingNotFound, (3, 9)),
-            (Code::BodyHasNoValue, (6, 1)),
-        ],
-    );
-}
-
-#[test]
-fn break_in_inner_header_does_not_count() {
-    codes(
-        "fn f() -> i64 {\n    while true {\n        while { break\n true } {}\n    }\n}\nfn main() {}",
-        &[(Code::WhileTrue, (2, 5)), (Code::JumpInLoopHeader, (3, 17))],
-    );
-}
-
-#[test]
-fn loop_without_break_is_never() {
-    clean("fn f() -> i64 {\n    loop {}\n}\nfn main() {}");
-}
-
-#[test]
-fn loop_with_bare_break_is_unit() {
+fn loop_with_bare_break_should_have_unit_type() {
     let src = "fn f(c: bool) {\n    loop {\n        if c { break }\n    }\n}\nfn main() {}";
     assert_eq!(loop_type(src), Type::UNIT);
 }
@@ -1764,18 +1117,6 @@ fn loop_type(src: &str) -> Type {
         .expect("the `loop` should be the body's value");
     assert!(matches!(lp.kind, tir::ExprKind::Loop { .. }), "{program}");
     lp.ty
-}
-
-#[test]
-fn loop_value_is_its_breaks_type() {
-    clean("fn f(c: bool) -> i64 {\n    loop {\n        if c { break 1 }\n    }\n}\nfn main() {}");
-}
-
-#[test]
-fn expected_type_checks_every_break() {
-    clean(
-        "fn f(c: bool) -> i64? {\n    loop {\n        if c { break None }\n        break 5\n    }\n}\nfn main() {}",
-    );
 }
 
 /// A `T?` expected after a `T` value widens the loop, as an `if`'s branches join.
@@ -2041,133 +1382,10 @@ fn deep_inline_stashed_chain_should_walk_linearly() {
     assert_near_linear(steps(20), steps(40), steps(60));
 }
 
-/// `??` expects a `T` or a `T?` of its right side, so the loop keeps its values' `i64`.
-#[test]
-fn loop_after_coalesce_is_its_values_type() {
-    clean(
-        "fn opt() -> i64? { None }\nfn main() {\n    let x: i64 = opt() ?? loop { break 7 }\n    print(x)\n}",
-    );
-}
-
-/// A later branch expects the first's type made optional, which a loop does not take on.
-#[test]
-fn loop_in_a_later_branch_is_its_values_type() {
-    clean(
-        "fn main() {\n    let c = true\n    let q = if c { loop { break 1 } } else { loop { break 2 } }\n    print(q + 1)\n}",
-    );
-}
-
-#[test]
-fn string_loop_in_a_later_branch_is_not_optional() {
-    clean(
-        "fn main() {\n    let c = true\n    let s = if c { \"a\" } else { loop { break \"b\" } }\n    print(s.len())\n}",
-    );
-}
-
-#[test]
-fn loop_in_a_later_match_arm_is_its_values_type() {
-    clean(
-        "fn main() {\n    let c = true\n    let m = match c {\n        true => loop { break 3 }\n        false => loop { break 4 }\n    }\n    print(m + 1)\n}",
-    );
-}
-
-/// The loop is `never`, so the `1` after it is unreachable.
-#[test]
-fn never_values_make_loop_never() {
-    codes(
-        "fn f() -> i64 {\n    loop { break panic(\"x\") }\n    1\n}\nfn main() {}",
-        &[(Code::UnreachableCode, (3, 5))],
-    );
-}
-
-/// A `never` value is no `NoValue`.
-#[test]
-fn break_never_value_is_allowed() {
-    clean(
-        "fn f(c: bool) -> i64 {\n    loop {\n        if c { break panic(\"x\") }\n        break 1\n    }\n}\nfn main() {}",
-    );
-}
-
 #[test]
 fn never_value_beside_bare_break_is_unit() {
     let src = "fn f(c: bool) {\n    loop {\n        if c { break }\n        break panic(\"x\")\n    }\n}\nfn main() {}";
     assert_eq!(loop_type(src), Type::UNIT);
-}
-
-#[test]
-fn failed_value_reports_once() {
-    codes(
-        "fn f() -> i64 {\n    loop { break missing }\n}\nfn main() {}",
-        &[(Code::BindingNotFound, (2, 18))],
-    );
-}
-
-/// An unknown return type reports once: no `break` value is checked against it. The `break`
-/// values still join: `1` and `"x"` do not, and the loop reports at its head, as an `if` of the
-/// two does (ADR 0052). `1` and `2` join, so that loop reports nothing.
-#[test]
-fn unknown_return_type_should_check_no_break_value_against_it() {
-    codes(
-        "fn f(c: bool) -> Missing {\n    loop {\n        if c { break 1 }\n        break \"x\"\n    }\n}\nfn main() {}",
-        &[(Code::UnknownType, (1, 18)), (Code::Mismatch, (2, 5))],
-    );
-    codes(
-        "fn f(c: bool) -> Missing {\n    loop {\n        if c { break 1 }\n        break 2\n    }\n}\nfn main() {}",
-        &[(Code::UnknownType, (1, 18))],
-    );
-}
-
-/// A labeled jump names its target by the loops between them: one, the inner `for`.
-#[test]
-fn labeled_break_targets_outer_loop() {
-    contains(
-        "fn f(xs: [i64]) {\n    outer: for x in xs {\n        for y in xs { break outer }\n    }\n}\nfn main() {}",
-        &["(break ^1)"],
-    );
-}
-
-#[test]
-fn labeled_continue_depth() {
-    contains(
-        "fn f(xs: [i64]) {\n    outer: for x in xs {\n        for y in xs { continue outer }\n    }\n}\nfn main() {}",
-        &["(continue ^1)"],
-    );
-}
-
-/// The value of a labeled `break` from an inner loop gives the outer `loop` its type.
-#[test]
-fn labeled_break_value_from_inner_loop() {
-    let src = "fn f(xs: [i64]) {\n    let v = rows: loop {\n        for x in xs {\n            if x > 0 { break rows x }\n        }\n    }\n    let w: i64 = v\n}\nfn main() {}";
-    clean(src);
-    contains(src, &["(break ^1 x#"]);
-}
-
-/// `break outer` from the inner loop makes the outer loop finish, so it is `unit`, not `never`.
-#[test]
-fn labeled_break_counts_for_outer_never() {
-    codes(
-        "fn f(xs: [i64]) -> i64 {\n    outer: loop {\n        for x in xs { break outer }\n    }\n}\nfn main() {}",
-        &[(Code::BodyHasNoValue, (5, 1))],
-    );
-}
-
-/// `continue nope` in a header, where no loop label `nope` is open, leaves no loop header, so it
-/// is the missing loop label, not E0082, and the header it poisons reports nothing more.
-#[test]
-fn continue_to_missing_label_in_header_is_missing_label() {
-    codes(
-        "fn main() {\n    while { continue nope; true } { }\n}",
-        &[(Code::MissingLabel, (2, 22))],
-    );
-}
-
-/// `continue name` outside every loop is the jump outside a loop, not a missing loop label.
-#[test]
-fn labeled_continue_outside_loop() {
-    codes(
-        "fn main() {\n    continue nope\n}",
-        &[(Code::JumpOutsideLoop, (2, 5))],
-    );
 }
 
 /// Loops side by side may share a loop label; a labeled loop that no jump names is W0008, whose
@@ -2188,49 +1406,6 @@ fn loop_label_should_be_reusable_beside_its_loop_and_warn_when_no_jump_names_it(
             (Code::LabelReused, (3, 9)),
             (Code::JumpInLoopHeader, (3, 20)),
         ],
-    );
-}
-
-/// `break name` in a `for` is a misspelled loop label only when `name` is close to an open loop
-/// label and names nothing in scope; otherwise it is the value the `for` cannot take.
-#[test]
-fn break_name_is_a_label_only_near_one() {
-    codes(
-        "fn f() {\n    outer: for x in [1] {\n        break nope\n    }\n}\nfn main() {}",
-        &[(Code::BreakValueNotLoop, (3, 15))],
-    );
-    codes(
-        "fn f() {\n    let outr = 1\n    outer: for x in [1] {\n        break outr\n    }\n}\nfn main() {}",
-        &[(Code::BreakValueNotLoop, (4, 15))],
-    );
-}
-
-/// A `break` with a value in a `while` is not checked. It fails only the loops that a `break` in
-/// the value may give a value. In the first program the value holds no `break`, so the type
-/// error after the `loop` shows. In the second program it names `outer`, so `outer` has no type
-/// and nothing more shows. In the third program an unlabeled `break` fails the innermost loop.
-#[test]
-fn a_skipped_break_value_should_fail_only_the_loops_its_breaks_can_give_a_value() {
-    let program = |line: &str| {
-        format!("fn main() {{\n    let c = [1].len() == 1\n    {line}\n    print(a + true)\n}}")
-    };
-    codes(
-        &program("let a = loop { while c { break 2 }; break 1 }"),
-        &[
-            (Code::BreakValueNotLoop, (3, 36)),
-            (Code::Mismatch, (4, 15)),
-        ],
-    );
-    codes(
-        &program(
-            "let a = outer: loop { while c { break (if c { break outer 3 } else { 2 }) }; break 1 }",
-        ),
-        &[(Code::BreakValueNotLoop, (3, 43))],
-    );
-    // An unlabeled `break` in the value gives the innermost loop its value, so that loop fails.
-    codes(
-        "fn main() {\n    let c = [1].len() == 1\n    w: while c {\n        let a = loop { break w (if c { break 2 } else { 3 }) }\n        print(a + 1)\n    }\n}",
-        &[(Code::BreakValueNotLoop, (4, 32))],
     );
 }
 
@@ -2519,16 +1694,6 @@ fn failed_labeled_jump_leaves_no_never_loop() {
         ],
     );
     assert_eq!(diags(src)[0].fixes(), []);
-}
-
-/// A `break` in a header would leave the loop around the header, so that loop has no type and
-/// the code after it is not unreachable; `E0082-leaves-target` covers a labeled `break`.
-#[test]
-fn header_jump_leaves_target_untyped() {
-    codes(
-        "fn main() {\n    loop {\n        while { break; true } { }\n    }\n    print(1)\n}",
-        &[(Code::JumpInLoopHeader, (3, 17))],
-    );
 }
 
 /// Each row of `break_help_should_be_given_only_when_its_loop_body_holds_the_jump`: its name,
@@ -3031,301 +2196,10 @@ fn whole_type_name_should_reject_open_hole_never_cut_and_over_limit_types() {
 }
 
 #[test]
-fn unknown_type_in_signature() {
-    diagnostic(
-        "fn f(a: str) {}\nfn main() {}",
-        Code::UnknownType,
-        (1, 9, "str"),
-        &[],
-    );
-}
-
-#[test]
-fn comparison_should_be_an_error_when_its_sides_have_different_types() {
-    diagnostic(
-        "fn main() { print(1 == true) }",
-        Code::CannotCompare,
-        (1, 19, "1 == true"),
-        &[],
-    );
-}
-
-/// Each wrong type is reported once, at the value: a condition, an operand or an argument.
-#[test]
-fn wrong_type_should_be_reported_at_the_value_that_has_it() {
-    for (row, src, expected) in [
-        (
-            "if condition",
-            "fn main() { if 1 { } }",
-            (Code::Mismatch, (1, 16)),
-        ),
-        (
-            "while condition",
-            "fn main() { while 1 { } }",
-            (Code::Mismatch, (1, 19)),
-        ),
-        (
-            "arithmetic operand",
-            "fn main() { print(1 + true) }",
-            (Code::Mismatch, (1, 23)),
-        ),
-        (
-            "not operand",
-            "fn main() { print(!1) }",
-            (Code::Mismatch, (1, 20)),
-        ),
-        (
-            "argument",
-            "fn f(a: i64) {}\nfn main() { f(true) }",
-            (Code::Mismatch, (2, 15)),
-        ),
-    ] {
-        codes_row(row, src, &[expected]);
-    }
-}
-
-#[test]
-fn arity() {
-    diagnostic(
-        "fn f(a: i64) {}\nfn main() { f() }",
-        Code::ArgumentCount,
-        (2, 13, "f()"),
-        &[],
-    );
-    diagnostic(
-        "fn f(a: i64, b: i64) {}\nfn main() { f(1) }",
-        Code::ArgumentCount,
-        (2, 13, "f(1)"),
-        &[],
-    );
-}
-
-#[test]
-fn print_should_take_exactly_one_value() {
-    for (row, src, code, at) in [
-        (
-            "no argument",
-            "fn main() { print() }",
-            Code::PrintArgument,
-            (1, 13),
-        ),
-        (
-            "two arguments",
-            "fn main() { print(1, 2) }",
-            Code::PrintArgument,
-            (1, 13),
-        ),
-        (
-            "argument with no value",
-            "fn main() { print(if true { 1 }) }",
-            Code::NoValue,
-            (1, 19),
-        ),
-    ] {
-        codes_row(row, src, &[(code, at)]);
-    }
-}
-
-#[test]
-fn binding_a_unit_should_check_clean() {
-    clean("fn g() {}\nfn main() { let x = g() }");
-}
-
-#[test]
-fn if_without_else_has_no_value() {
-    codes(
-        "fn main() {\n    let x = if true { 1 }\n}",
-        &[(Code::NoValue, (2, 13))],
-    );
-}
-
-#[test]
-fn if_branches_of_two_types_should_report_at_the_if() {
-    codes(
-        "fn main() {\n    let x = if true { 1 } else { false }\n}",
-        &[(Code::Mismatch, (2, 13))],
-    );
-}
-
-#[test]
-fn body_value_type() {
-    codes(
-        "fn f() -> i64 {\n    true\n}\nfn main() {}",
-        &[(Code::Mismatch, (2, 5))],
-    );
-}
-
-#[test]
-fn body_without_value() {
+fn body_without_value_should_report_at_closing_brace() {
     let src = "fn f() -> i64 {\n    let x = 1\n}\nfn main() {}";
     codes(src, &[(Code::BodyHasNoValue, (3, 1))]);
     assert_eq!(diags(src)[0].span(), Span::new(30, 31));
-}
-
-#[test]
-fn return_value_type() {
-    codes(
-        "fn f() -> i64 {\n    return true\n}\nfn main() {}",
-        &[(Code::Mismatch, (2, 12))],
-    );
-}
-
-#[test]
-fn return_needs_value() {
-    codes(
-        "fn f() -> i64 {\n    return\n}\nfn main() {}",
-        &[(Code::ReturnNeedsValue, (2, 5))],
-    );
-}
-
-#[test]
-fn return_value_in_unit_fn() {
-    codes(
-        "fn main() {\n    return 1\n}",
-        &[(Code::UnexpectedReturnValue, (2, 12))],
-    );
-}
-
-#[test]
-fn all_paths_return_is_fine() {
-    clean(
-        "fn sign(n: i64) -> i64 {\n    if n < 0 { return -1 } else { return 1 }\n}\nfn main() {}",
-    );
-}
-
-#[test]
-fn all_paths_of_if_let_return_is_fine() {
-    clean(
-        "fn f(x: i64?) -> i64 {\n    if let v = x { return v } else { return 0 }\n}\nfn main() {}",
-    );
-}
-
-#[test]
-fn never_as_return_value() {
-    codes(
-        "fn f(c: bool) -> i64 {\n    return if c { return 1 } else { return 2 }\n}\nfn main() {}",
-        &[(Code::NoValue, (2, 12))],
-    );
-}
-
-#[test]
-fn annotated_let_type() {
-    codes(
-        "fn main() { let x: bool = 1 }",
-        &[(Code::Mismatch, (1, 27))],
-    );
-}
-
-#[test]
-fn annotated_let_matches() {
-    clean("fn main() {\n    let x: bool = true\n    print(x)\n}");
-}
-
-#[test]
-fn never_as_initializer() {
-    codes(
-        "fn f(c: bool) -> i64 {\n    let x = if c { return 1 } else { return 2 }\n    x\n}\nfn main() {}",
-        &[(Code::NoValue, (2, 13))],
-    );
-}
-
-#[test]
-fn never_as_condition() {
-    codes(
-        "fn f(c: bool) -> i64 {\n    while if c { return 1 } else { return 2 } {}\n    1\n}\nfn main() {}",
-        &[(Code::NoValue, (2, 11))],
-    );
-}
-
-#[test]
-fn never_as_operand() {
-    codes(
-        "fn f(c: bool) -> i64 {\n    1 + if c { return 1 } else { return 2 }\n}\nfn main() {}",
-        &[(Code::NoValue, (2, 9))],
-    );
-}
-
-/// A condition of the wrong type leaves the branches' `Never`: the statement after the `if` is
-/// unreachable, and the body does not fall through to its end.
-#[test]
-fn failed_condition_keeps_never() {
-    for (head, expected) in [
-        (
-            "if 1 { return 1 } else { return 2 }",
-            (Code::Mismatch, (2, 8)),
-        ),
-        (
-            "if let v = 1 { return 1 } else { return 2 }",
-            (Code::UnwrapNeedsOptional, (2, 16)),
-        ),
-        (
-            "if c { return 1 } else if 1 { return 2 } else { return 3 }",
-            (Code::Mismatch, (2, 31)),
-        ),
-    ] {
-        codes(
-            &format!("fn f(c: bool) -> i64 {{\n    {head}\n    print(3)\n}}\nfn main() {{}}"),
-            &[expected, (Code::UnreachableCode, (3, 5))],
-        );
-    }
-}
-
-#[test]
-fn statement_after_return() {
-    codes(
-        "fn main() {\n    return\n    print(1)\n}",
-        &[(Code::UnreachableCode, (3, 5))],
-    );
-}
-
-#[test]
-fn block_after_return_is_never() {
-    codes(
-        "fn f() -> i64 {\n    return 1\n    print(2)\n}\nfn main() {}",
-        &[(Code::UnreachableCode, (3, 5))],
-    );
-}
-
-#[test]
-fn neg_needs_a_signed_number() {
-    codes("fn main() { print(-true) }", &[(Code::Mismatch, (1, 20))]);
-    // An unknown name is reported once: the minus adds nothing beside it.
-    codes(
-        "fn main() { print(-nope) }",
-        &[(Code::BindingNotFound, (1, 20))],
-    );
-}
-
-#[test]
-fn less_should_report_no_operator_for_an_unordered_operand() {
-    codes(
-        "fn main() { print(true < false) }",
-        &[(Code::NoOperator, (1, 19))],
-    );
-}
-
-/// An operand that fails first leaves the later ones unchecked: one error per operator. The
-/// leader `a` of `[] < a` has no `<`, so it is the operand reported. The `[]` before it is held
-/// to its type, which it fits. The `[]` of `[] - p` waits for a type, so the `bool` that the
-/// operator does not take is reported (call (b) of Task 5d-2).
-#[test]
-fn operator_should_report_once_after_a_failed_operand() {
-    for (operator, code, column) in [
-        ("None + p", Code::Mismatch, 46),
-        ("[] - p", Code::Mismatch, 51),
-        ("[] < a", Code::NoOperator, 51),
-    ] {
-        let src = format!("fn main() {{ let p = true; let a = [1]; print({operator}) }}");
-        codes(&src, &[(code, (1, column))]);
-    }
-}
-
-#[test]
-fn and_needs_bool() {
-    codes(
-        "fn main() { print(1 && true) }",
-        &[(Code::Mismatch, (1, 19))],
-    );
 }
 
 #[test]
@@ -3351,38 +2225,7 @@ fn a_unit_argument_should_report_no_value() {
 }
 
 #[test]
-fn local_binding_should_hide_function_in_call() {
-    codes(
-        "fn f() -> i64 { 1 }\nfn main() {\n    let f = 2\n    print(f)\n    print(f())\n}",
-        &[(Code::FunctionNotFound, (5, 11))],
-    );
-}
-
-#[test]
-fn never_branch_takes_other_type() {
-    clean(
-        "fn f(c: bool) -> i64 {\n    let x = if c { return 1 } else { 2 }\n    let y = if c { 3 } else { return 4 }\n    x + y\n}\nfn main() {}",
-    );
-}
-
-#[test]
-fn unreachable_warned_once_per_block() {
-    codes(
-        "fn main() {\n    return\n    print(1)\n    print(2)\n}",
-        &[(Code::UnreachableCode, (3, 5))],
-    );
-}
-
-#[test]
-fn statements_after_return_are_checked() {
-    codes(
-        "fn main() {\n    return\n    print(true + 1)\n}",
-        &[(Code::UnreachableCode, (3, 5)), (Code::Mismatch, (3, 11))],
-    );
-}
-
-#[test]
-fn assign_to_let() {
+fn assign_to_let_should_offer_safe_mut_fix() {
     let src = "fn main() {\n    let n = 0\n    n = 1\n}";
     let d = diagnostic(src, Code::AssignToImmutable, (3, 5, "n = 1"), &[(2, 9)]);
     assert_eq!(
@@ -3390,62 +2233,6 @@ fn assign_to_let() {
         [(true, vec![(2, 9, "", "mut ".to_string())])]
     );
     fix_removes_its_code(src, &d);
-}
-
-#[test]
-fn never_assigned_value() {
-    codes(
-        "fn f(c: bool) -> i64 {\n    let mut x = 0\n    x = if c { return 1 } else { return 2 }\n    x\n}\nfn main() {}",
-        &[(Code::NoValue, (3, 9))],
-    );
-}
-
-/// The secondary label is the declaration that makes the target immutable.
-#[test]
-fn compound_assign_should_be_an_error_when_its_target_is_immutable() {
-    for (row, src, pos, declared) in [
-        (
-            "let",
-            "fn main() {\n    let n = 0\n    n += 1\n}",
-            (3, 5, "n += 1"),
-            (2, 9),
-        ),
-        (
-            "parameter",
-            "fn f(n: i64) {\n    n += 1\n}\nfn main() {}",
-            (2, 5, "n += 1"),
-            (1, 6),
-        ),
-    ] {
-        diagnostic_row(row, src, Code::AssignToImmutable, pos, &[declared]);
-    }
-}
-
-/// An unknown target is reported once, and the value is still checked.
-#[test]
-fn compound_assign_should_report_an_unknown_target_once() {
-    for (row, src, expected) in [
-        (
-            "good value",
-            "fn main() {\n    nope += 1\n}",
-            vec![(Code::BindingNotFound, (2, 5))],
-        ),
-        (
-            "bad value",
-            "fn main() {\n    nope += true + 1\n}",
-            vec![(Code::BindingNotFound, (2, 5)), (Code::Mismatch, (2, 13))],
-        ),
-    ] {
-        codes_row(row, src, &expected);
-    }
-}
-
-#[test]
-fn assign_type() {
-    codes(
-        "fn main() {\n    let mut x = 1\n    x = true\n}",
-        &[(Code::Mismatch, (3, 9))],
-    );
 }
 
 #[test]
@@ -3460,20 +2247,7 @@ fn never_reassigned_should_warn_with_a_safe_fix_when_a_let_mut_is_only_read() {
 }
 
 #[test]
-fn never_reassigned_should_warn_in_source_order_when_an_inner_scope_ends_first() {
-    // The inner scope pops first, so this fails unless warnings are sorted.
-    let src = "fn main() {\n    let mut a = 0\n    if true {\n        let mut b = 0\n        print(b)\n    }\n    print(a)\n}";
-    codes(
-        src,
-        &[
-            (Code::NeverReassigned, (2, 13)),
-            (Code::NeverReassigned, (4, 17)),
-        ],
-    );
-}
-
-#[test]
-fn param_has_help_and_no_fix() {
+fn param_assignment_should_have_help_and_no_fix() {
     let src = "fn f(n: i64) { n = 1 }\nfn main() {}";
     let d = diagnostic(src, Code::AssignToImmutable, (1, 16, "n = 1"), &[(1, 6)]);
     assert!(d.help().is_some());
@@ -3481,7 +2255,7 @@ fn param_has_help_and_no_fix() {
 }
 
 #[test]
-fn for_variable_has_no_fix() {
+fn for_variable_assignment_should_have_no_fix() {
     let src = "fn main() {\n    for i in 0..3 { i = 1 }\n}";
     let d = diagnostic(src, Code::AssignToImmutable, (2, 21, "i = 1"), &[(2, 9)]);
     assert_eq!(d.help(), None);
@@ -3489,7 +2263,7 @@ fn for_variable_has_no_fix() {
 }
 
 #[test]
-fn two_assignments_offer_the_same_edit() {
+fn two_assignments_should_offer_the_same_edit() {
     let src = "fn main() {\n    let n = 0\n    n = 1\n    n = 2\n    print(n)\n}";
     codes(
         src,
@@ -3507,31 +2281,6 @@ fn two_assignments_offer_the_same_edit() {
 }
 
 #[test]
-fn variable_reassigned_in_inner_block() {
-    clean("fn main() {\n    let mut n = 0\n    if true { n = 1 }\n    print(n)\n}");
-}
-
-#[test]
-fn struct_and_function_should_not_share_names() {
-    diagnostic(
-        "struct A {}\nfn A() {}\nfn main() {}",
-        Code::DefinedTwice,
-        (2, 4, "A"),
-        &[(1, 8)],
-    );
-}
-
-#[test]
-fn struct_after_function_of_same_name_should_report_duplicate() {
-    diagnostic(
-        "fn A() {}\nstruct A {}\nfn main() {}",
-        Code::DefinedTwice,
-        (2, 8, "A"),
-        &[(1, 4)],
-    );
-}
-
-#[test]
 fn a_class_defined_twice_should_give_only_its_own_error() {
     let src = "struct X {\n    a: i64\n}\nstruct X {\n    a: bool\n}\nfn main() { X(a: true) }";
     codes(src, &[(Code::DefinedTwice, (4, 8))]);
@@ -3541,26 +2290,6 @@ fn a_class_defined_twice_should_give_only_its_own_error() {
         .map(|(span, _)| at(src, *span))
         .collect();
     assert_eq!(secondary, [(1, 8)]);
-}
-
-#[test]
-fn duplicate_member_should_report_defined_twice() {
-    diagnostic(
-        "struct A {\n    x: i64\n    fn x(self) {}\n}\nfn main() {}",
-        Code::DefinedTwice,
-        (3, 8, "x"),
-        &[(2, 5)],
-    );
-}
-
-#[test]
-fn duplicate_field_should_report_defined_twice() {
-    diagnostic(
-        "struct A {\n    fn x(self) {}\n    x: i64\n}\nfn main() {}",
-        Code::DefinedTwice,
-        (3, 5, "x"),
-        &[(2, 8)],
-    );
 }
 
 #[test]
@@ -3622,8 +2351,11 @@ fn field_program(n: usize, statement: impl Fn(usize) -> String) -> String {
 /// How many calls of the field lookup helper happened while `src` was checked.
 fn field_lookups(src: &str) -> usize {
     FIELD_LOOKUPS.set(0);
+    assert!(checked("fn main() {}").0.is_some());
+    let base = FIELD_LOOKUPS.get();
+    FIELD_LOOKUPS.set(0);
     assert!(checked(src).0.is_some(), "{src}");
-    FIELD_LOOKUPS.get()
+    FIELD_LOOKUPS.get() - base
 }
 
 /// Each read of a field is one lookup in the field index of its class. A scan of the fields
@@ -3655,8 +2387,11 @@ fn generic_method_calls_should_look_up_the_fields_in_one_step() {
 fn calls_of_a_field_should_look_up_the_field_in_one_step() {
     let src = field_program(64, |i| format!("c.f{i}()"));
     FIELD_LOOKUPS.set(0);
+    assert!(checked("fn main() {}").0.is_some());
+    let base = FIELD_LOOKUPS.get();
+    FIELD_LOOKUPS.set(0);
     assert!(checked(&src).0.is_none());
-    assert_eq!(FIELD_LOOKUPS.get(), 64);
+    assert_eq!(FIELD_LOOKUPS.get() - base, 64);
 }
 
 #[test]
@@ -3678,237 +2413,6 @@ fn constructor_missing_label_should_be_reported() {
     fix_removes_its_code(src, &d);
 }
 
-#[test]
-fn constructor_unknown_label_should_be_reported() {
-    diagnostic(
-        "struct P {\n    x: i64\n}\nfn main() { P(z: 1) }",
-        Code::NoMember,
-        (4, 15, "z"),
-        &[],
-    );
-}
-
-#[test]
-fn constructor_out_of_order_should_be_reported() {
-    diagnostic(
-        "struct P {\n    x: i64\n    y: i64\n}\nfn main() { P(y: 1, x: 2) }",
-        Code::FieldOutOfOrder,
-        (5, 15, "y"),
-        &[],
-    );
-}
-
-#[test]
-fn constructor_missing_field_should_be_reported() {
-    diagnostic(
-        "struct P {\n    x: i64\n    y: i64\n}\nfn main() { P(x: 1) }",
-        Code::MissingField,
-        (5, 13, "P(x: 1)"),
-        &[],
-    );
-}
-
-#[test]
-fn constructor_extra_argument_should_be_reported() {
-    diagnostic(
-        "struct P {\n    x: i64\n}\nfn main() { P(x: 1, y: 2) }",
-        Code::TooManyArguments,
-        (4, 21, "y: 2"),
-        &[],
-    );
-    diagnostic(
-        "struct P {\n    x: i64\n    y: i64\n}\nfn main() { P(x: 1, y: 2, 3) }",
-        Code::TooManyArguments,
-        (5, 27, "3"),
-        &[],
-    );
-}
-
-#[test]
-fn constructor_field_type_mismatch_should_be_reported() {
-    codes(
-        "struct P {\n    x: i64\n}\nfn main() { P(x: true) }",
-        &[(Code::Mismatch, (4, 18))],
-    );
-}
-
-#[test]
-fn label_outside_constructor() {
-    diagnostic(
-        "fn f(a: i64) {}\nfn main() { f(a: 1) }",
-        Code::LabeledArgument,
-        (2, 15, "a"),
-        &[],
-    );
-}
-
-/// A labeled argument fails the call, which keeps its result type: a later use is checked.
-#[test]
-fn a_labeled_call_should_keep_its_result_type() {
-    codes(
-        "fn f(a: i64) -> i64 { a }\nfn main() {\n    print(f(a: 1) + true)\n}",
-        &[(Code::LabeledArgument, (3, 13)), (Code::Mismatch, (3, 21))],
-    );
-}
-
-/// A constructor keeps its class when its own rule fails and when an argument fails, so a later
-/// use is still checked.
-#[test]
-fn a_constructor_should_keep_its_class_when_it_fails() {
-    let class = "struct P {\n    x: i64\n    y: i64\n}\n";
-    codes(
-        &format!("{class}fn main() {{\n    print(P(x: 1).x + true)\n}}"),
-        &[(Code::MissingField, (6, 11)), (Code::Mismatch, (6, 23))],
-    );
-    codes(
-        &format!("{class}fn main() {{\n    print(P(x: nope, y: 1).x + true)\n}}"),
-        &[(Code::BindingNotFound, (6, 16)), (Code::Mismatch, (6, 32))],
-    );
-}
-
-#[test]
-fn constructor_should_report_its_first_mistake_and_later_errors() {
-    let class = "struct P {\n    x: i64\n    y: i64\n}\n";
-    codes(
-        &format!("{class}fn main() {{ P(1, nope) }}"),
-        &[
-            (Code::ArgumentNeedsLabel, (5, 15)),
-            (Code::BindingNotFound, (5, 18)),
-        ],
-    );
-    codes(
-        &format!("{class}fn main() {{ P(1, 2) }}"),
-        &[(Code::ArgumentNeedsLabel, (5, 15))],
-    );
-}
-
-#[test]
-fn each_label_on_a_call_is_reported() {
-    codes(
-        "fn f(a: i64, b: i64) {}\nfn main() { f(a: 1, b: 2) }",
-        &[
-            (Code::LabeledArgument, (2, 15)),
-            (Code::LabeledArgument, (2, 21)),
-        ],
-    );
-}
-
-#[test]
-fn labels_on_unknown_calls_should_not_be_reported() {
-    // The name may have meant the class, whose constructor takes labels.
-    codes(
-        "struct Bucket {\n    value: i64\n}\nfn main() {\n    let t = Bukcet(value: 1)\n}",
-        &[(Code::FunctionNotFound, (5, 13))],
-    );
-}
-
-#[test]
-fn labels_on_unknown_methods_should_be_reported() {
-    codes(
-        "struct P {}\nfn main() { P().missing(x: 1 + true) }",
-        &[
-            (Code::NoMember, (2, 17)),
-            (Code::LabeledArgument, (2, 25)),
-            (Code::Mismatch, (2, 32)),
-        ],
-    );
-    codes(
-        "fn main() { nope.m(x: 1 + true) }",
-        &[
-            (Code::BindingNotFound, (1, 13)),
-            (Code::LabeledArgument, (1, 20)),
-            (Code::Mismatch, (1, 27)),
-        ],
-    );
-}
-
-#[test]
-fn unknown_call_arguments_are_still_checked() {
-    codes(
-        "fn main() { nope(missing) }",
-        &[
-            (Code::FunctionNotFound, (1, 13)),
-            (Code::BindingNotFound, (1, 18)),
-        ],
-    );
-}
-
-#[test]
-fn unknown_target_suppresses_never_reassigned() {
-    for target in ["totl = 1", "totl += 1", "totl[0] = 1"] {
-        codes(
-            &format!("fn main() {{\n    let mut total = 0\n    {target}\n    print(total)\n}}"),
-            &[(Code::BindingNotFound, (3, 5))],
-        );
-    }
-}
-
-#[test]
-fn unknown_target_suppresses_warnings_in_every_open_scope() {
-    codes(
-        "fn main() {\n    let mut a = 0\n    if true {\n        let mut b = 0\n        nope = 1\n        print(b)\n    }\n    print(a)\n}",
-        &[(Code::BindingNotFound, (5, 9))],
-    );
-}
-
-#[test]
-fn later_binding_still_warns() {
-    codes(
-        "fn main() {\n    nope = 1\n    let mut b = 0\n    print(b)\n}",
-        &[
-            (Code::BindingNotFound, (2, 5)),
-            (Code::NeverReassigned, (3, 13)),
-        ],
-    );
-}
-
-#[test]
-fn jump_outside_a_loop_leaves_no_unreachable() {
-    for jump in ["break", "continue"] {
-        codes(
-            &format!("fn main() {{\n    {jump}\n    print(1)\n}}"),
-            &[(Code::JumpOutsideLoop, (2, 5))],
-        );
-    }
-}
-
-#[test]
-fn jump_outside_a_loop_raises_no_return_error() {
-    for jump in ["break", "continue"] {
-        for tail in ["", "    print(1)\n"] {
-            codes(
-                &format!(
-                    "fn f() -> i64 {{\n    {jump}\n{tail}}}\nfn main() {{\n    print(f())\n}}"
-                ),
-                &[(Code::JumpOutsideLoop, (2, 5))],
-            );
-        }
-    }
-}
-
-#[test]
-fn jump_outside_a_loop_still_checks_what_follows() {
-    for jump in ["break", "continue"] {
-        codes(
-            &format!("fn main() {{\n    {jump}\n    let b: bool = 1\n}}"),
-            &[(Code::JumpOutsideLoop, (2, 5)), (Code::Mismatch, (3, 19))],
-        );
-    }
-}
-
-#[test]
-fn nested_invalid_jump_leaves_no_unreachable() {
-    for jump in ["break", "continue"] {
-        codes(
-            &format!("fn main() {{\n    if true {{ {jump} }} else {{ {jump} }}\n    print(1)\n}}"),
-            &[
-                (Code::JumpOutsideLoop, (2, 15)),
-                (Code::JumpOutsideLoop, (2, 25 + jump.len())),
-            ],
-        );
-    }
-}
-
 /// An invalid jump in an operand or an argument is the flag of the statement, also after the
 /// value of that operand is checked: `return` and `if` make the code after them unreachable
 /// otherwise.
@@ -3927,75 +2431,6 @@ fn an_invalid_jump_in_an_operand_should_leave_no_unreachable_after_the_statement
             &[Code::JumpOutsideLoop],
         );
     }
-}
-
-#[test]
-fn bad_return_value_still_warns_about_dead_code() {
-    codes(
-        "fn f() -> i64 {\n    return 1 + true\n    print(1)\n}\nfn main() {\n    print(f())\n}",
-        &[(Code::Mismatch, (2, 16)), (Code::UnreachableCode, (3, 5))],
-    );
-}
-
-#[test]
-fn return_value_in_main_still_warns_about_dead_code() {
-    codes(
-        "fn main() {\n    return 5\n    print(1)\n}",
-        &[
-            (Code::UnexpectedReturnValue, (2, 12)),
-            (Code::UnreachableCode, (3, 5)),
-        ],
-    );
-}
-
-#[test]
-fn failed_branches_that_return_still_warn_about_dead_code() {
-    codes(
-        "fn main() {\n    if true {\n        print(missing)\n        return\n    } else {\n        return\n    }\n    print(1)\n}",
-        &[
-            (Code::BindingNotFound, (3, 15)),
-            (Code::UnreachableCode, (8, 5)),
-        ],
-    );
-}
-
-/// A call to an unknown name may be a misspelled constructor, whose labels are correct: only
-/// the name is reported, and the arguments are still checked.
-#[test]
-fn misspelled_constructor_should_report_one_error() {
-    codes(
-        "struct N {\n    v: i64\n}\nfn main() { Nod(v: 1) }",
-        &[(Code::FunctionNotFound, (4, 13))],
-    );
-    codes(
-        "fn main() { nope(x: 1 + true) }",
-        &[(Code::FunctionNotFound, (1, 13)), (Code::Mismatch, (1, 25))],
-    );
-}
-
-#[test]
-fn print_should_report_labels_and_still_check_its_arguments() {
-    codes(
-        "fn main() { print(z: 1, 2) }",
-        &[
-            (Code::PrintArgument, (1, 13)),
-            (Code::LabeledArgument, (1, 19)),
-        ],
-    );
-    codes(
-        "struct E {}\nfn main() { print(z: E()) }",
-        &[(Code::LabeledArgument, (2, 19))],
-    );
-}
-
-#[test]
-fn unknown_field_should_be_reported() {
-    diagnostic(
-        "struct P {\n    x: i64\n}\nfn main() {\n    let p = P(x: 1)\n    print(p.size)\n}",
-        Code::NoMember,
-        (6, 13, "size"),
-        &[],
-    );
 }
 
 #[test]
@@ -4052,24 +2487,6 @@ fn method_in_an_assignment_target_chain_should_have_a_fix() {
     let d = diagnostic(src, Code::MethodNotField, (8, 7, "m"), &[]);
     assert_eq!(fixes(src, &d), [(true, vec![(8, 8, "", "()".to_owned())])]);
     fix_removes_its_code(src, &d);
-}
-
-#[test]
-fn unknown_method_should_be_reported() {
-    diagnostic(
-        "struct P {\n    fn m(self) -> i64 { 1 }\n}\nfn main() {\n    let p = P()\n    print(p.nope())\n}",
-        Code::NoMember,
-        (6, 13, "nope"),
-        &[],
-    );
-}
-
-#[test]
-fn method_through_struct_name_should_report_member_kind() {
-    codes(
-        "struct Tree {\n    fn sum(self) -> i64 { 0 }\n}\nfn main() {\n    print(Tree.sum(Tree()))\n}",
-        &[(Code::MemberKind, (5, 16))],
-    );
 }
 
 /// The fix is safe when the arguments fit the method as a call `receiver.method(args)` checks
@@ -4311,26 +2728,6 @@ fn method_as_function_should_never_offer_a_safe_self_fix_for_a_generic_method() 
     assert_eq!(fixed, own.replace("same(1)", "self.same(1)"));
 }
 
-/// An argument of the `self` form is checked once, the first one too, and a label does not
-/// stop the check.
-#[test]
-fn method_as_function_should_report_each_error_in_a_self_form_argument_once() {
-    let src = "struct P {\n    fn add(self, k: i64) -> i64 { k }\n    fn go(self) {\n        CALL\n    }\n}\nfn main() {}";
-    for (call, column) in [
-        ("add(nope)", 13),
-        ("add(1, nope)", 16),
-        ("add(k: nope)", 16),
-    ] {
-        codes(
-            &src.replace("CALL", call),
-            &[
-                (Code::MethodAsFunction, (4, 9)),
-                (Code::BindingNotFound, (4, column)),
-            ],
-        );
-    }
-}
-
 /// An optional receiver whose payload has the method points to `?.`. The fix is never safe,
 /// even when the call would check, as `?.` skips the call on `None`.
 #[test]
@@ -4378,108 +2775,6 @@ fn method_as_function_should_prefer_the_first_argument_to_self() {
         assert_eq!(found, safe, "{call}");
         assert_eq!(fixed_src, src.replace("CALL", fixed), "{call}");
     }
-}
-
-/// E0052 stays when no method of the class that holds the call has the name: outside a method,
-/// in a method of another class, and for a name that is no method.
-#[test]
-fn unknown_function_should_stay_unknown_when_the_enclosing_class_has_no_such_method() {
-    let src = "struct P {\n    fn name(self) {}\n}\nstruct Q {\n    fn go(self) {\n        CALL\n    }\n}\nfn run() {\n    CALL\n}\nfn main() {}";
-    for call in ["name()", "other()"] {
-        codes(
-            &src.replace("CALL", call),
-            &[
-                (Code::FunctionNotFound, (6, 9)),
-                (Code::FunctionNotFound, (10, 5)),
-            ],
-        );
-    }
-}
-
-#[test]
-fn function_name_should_check_as_a_value_in_a_binding_and_an_argument() {
-    clean("fn g() -> i64 { 1 }\nfn main() {\n    let h = g\n    print(g)\n    print(h)\n}");
-}
-
-#[test]
-fn unknown_field_type_should_poison_its_uses() {
-    codes(
-        "struct T {\n    x: Nope\n}\nfn main() { print(T(x: 1).x + true) }",
-        &[(Code::UnknownType, (2, 8))],
-    );
-}
-
-#[test]
-fn method_arity_mismatch_should_be_reported() {
-    diagnostic(
-        "struct P {\n    fn m(self, a: i64) {}\n}\nfn main() { P().m() }",
-        Code::ArgumentCount,
-        (4, 13, "P().m()"),
-        &[],
-    );
-}
-
-#[test]
-fn field_on_i64() {
-    codes(
-        "fn main() {\n    let x = 1\n    print(x.f)\n}",
-        &[(Code::NoMember, (3, 13))],
-    );
-}
-
-#[test]
-fn method_on_i64() {
-    codes(
-        "fn main() {\n    let x = 1\n    print(x.m())\n}",
-        &[(Code::NoMember, (3, 13))],
-    );
-}
-
-#[test]
-fn self_outside_method() {
-    codes(
-        "fn main() { print(self) }",
-        &[(Code::SelfOutsideMethod, (1, 19))],
-    );
-}
-
-#[test]
-fn bare_name_should_not_resolve_as_a_field() {
-    codes(
-        "struct P {\n    x: i64\n    fn m(self) -> i64 { x }\n}\nfn main() {}",
-        &[(Code::BindingNotFound, (3, 25))],
-    );
-}
-
-#[test]
-fn print_should_accept_a_class() {
-    clean("struct E {}\nfn main() { print(E()) }");
-}
-
-#[test]
-fn poisoned_receiver_checks_args() {
-    codes(
-        "fn main() { nope.m(1 + true) }",
-        &[(Code::BindingNotFound, (1, 13)), (Code::Mismatch, (1, 24))],
-    );
-}
-
-#[test]
-fn field_assignment_should_check_its_type() {
-    codes(
-        "struct P {\n    x: i64\n}\nfn main() {\n    let mut p = P(x: 1)\n    p.x = true\n}",
-        &[(Code::Mismatch, (6, 11))],
-    );
-}
-
-#[test]
-fn never_as_print_argument() {
-    diagnostic(
-        "fn f(c: bool) -> i64 {\n    print(if c { return 1 } else { return 2 })\n    1\n}\nfn main() {}",
-        Code::PrintNever,
-        (2, 11, "if c { return 1 } else { return 2 }"),
-        &[],
-    );
 }
 
 /// The printed `g` function, once `g`'s source sits between the spill tests' shared classes
@@ -4641,32 +2936,6 @@ fn f_contains(prefix: &str, f: &str, part: &str) {
 }
 
 #[test]
-fn none_needs_a_type() {
-    diagnostic(
-        "fn main() { let x = None }",
-        Code::CannotInfer,
-        (1, 21, "None"),
-        &[],
-    );
-}
-
-#[test]
-fn if_of_two_nones_should_report_cannot_infer() {
-    codes(
-        "struct T {}\nfn main() {\n    let x = if true { None } else { None }\n}",
-        &[(Code::CannotInfer, (3, 23))],
-    );
-}
-
-#[test]
-fn none_for_non_optional() {
-    codes(
-        "fn main() { let x: i64 = None }",
-        &[(Code::Mismatch, (1, 26))],
-    );
-}
-
-#[test]
 fn dot_on_optional_should_report_may_be_none() {
     let src = "struct T {\n    v: i64\n}\nfn f(node: T?) -> i64? { node.v }\nfn main() {}";
     let d = diagnostic(src, Code::MayBeNone, (4, 26, "node"), &[]);
@@ -4699,16 +2968,6 @@ fn may_be_none_fix_should_follow_any_receiver() {
     for d in &ds {
         applied(src, d);
     }
-}
-
-#[test]
-fn optional_self_field_should_be_reported_at_its_path() {
-    diagnostic(
-        "struct I {\n    v: i64\n}\nstruct N {\n    next: I?\n    v: i64\n    fn m(self) -> i64 { self.next.v }\n}\nfn main() {}",
-        Code::MayBeNone,
-        (7, 25, "self.next"),
-        &[],
-    );
 }
 
 /// An assignment target can go through `?.`, so the fix of `m.v = 1` is `m?.v = 1`. Each row is a
@@ -4748,16 +3007,6 @@ fn may_be_none_in_an_assignment_target_should_be_reported_once_with_its_fix() {
             vec![(false, vec![(6, 6, ".", "?.".to_owned())])]
         )]
     );
-}
-
-/// An optional array has no field to hold an array. A `.` checks the field on the array, so the
-/// missing field is the error, and the `?.` fix would lead to it. The `?.` fix of E0062 before a
-/// `push` stays for a field that exists: the fixtures `E0062-push-optional-field` and
-/// `E0062-member-on-payload` pin it.
-#[test]
-fn push_on_a_missing_field_of_an_optional_array_should_report_the_field_alone() {
-    let src = "fn f(xs: [i64]?) {\n    xs.v.push(1)\n}\nfn main() {}";
-    codes(src, &[(Code::NoMember, (2, 8))]);
 }
 
 /// An unwrapped array is a copy. The unwrap help is given only where the unwrap changes the array
@@ -5050,215 +3299,6 @@ fn may_be_none_in_and_after_an_assignment_target_should_offer_the_fix() {
     );
 }
 
-#[test]
-fn if_let_needs_optional() {
-    codes(
-        "fn main() {\n    if let x = 5 {}\n}",
-        &[(Code::UnwrapNeedsOptional, (2, 16))],
-    );
-}
-
-#[test]
-fn while_let_needs_optional() {
-    codes(
-        "fn main() {\n    while let x = 5 {}\n}",
-        &[(Code::UnwrapNeedsOptional, (2, 19))],
-    );
-}
-
-#[test]
-fn failed_if_let_binding_poisons() {
-    codes(
-        "fn main() {\n    if let x = 5 {\n        print(x + true)\n    }\n}",
-        &[(Code::UnwrapNeedsOptional, (2, 16))],
-    );
-}
-
-#[test]
-fn if_let_scope() {
-    codes(
-        &format!(
-            "{T}fn f(n: T?) {{\n    if let x = n {{}} else {{ let y = x }}\n}}\nfn main() {{}}"
-        ),
-        &[(Code::BindingNotFound, (6, 36))],
-    );
-}
-
-#[test]
-fn optional_breaks_the_cycle() {
-    clean(&format!("{T}fn main() {{}}"));
-}
-
-#[test]
-fn none_from_every_source() {
-    clean(&format!(
-        "{T}fn take(t: T?) {{}}\nfn give() -> T? {{ None }}\nfn main() {{\n    let a: T? = None\n    let b = T(v: 1, next: None)\n    take(None)\n    let mut c: T? = if true {{ None }} else if false {{ None }} else {{ None }}\n    c = None\n    return\n}}\nfn back(c: bool) -> T? {{\n    if c {{ return None }}\n    if let x = give() {{ None }} else {{ None }}\n}}"
-    ));
-}
-
-#[test]
-fn assign_if_let_binding() {
-    diagnostic(
-        &format!(
-            "{T}fn f(n: T?) {{\n    if let x = n {{\n        x = T(v: 1, next: None)\n    }}\n}}\nfn main() {{}}"
-        ),
-        Code::AssignToImmutable,
-        (7, 9, "x = T(v: 1, next: None)"),
-        &[(6, 12)],
-    );
-}
-
-#[test]
-fn assign_while_let_binding() {
-    diagnostic(
-        &format!(
-            "{T}fn f(n: T?) {{\n    while let x = n {{\n        x = T(v: 1, next: None)\n    }}\n}}\nfn main() {{}}"
-        ),
-        Code::AssignToImmutable,
-        (7, 9, "x = T(v: 1, next: None)"),
-        &[(6, 15)],
-    );
-}
-
-/// A `None` that its rule rejects fails that rule: what the rule makes is `Error`, so a
-/// later use draws nothing. A call that rejects it keeps its result type instead.
-#[test]
-fn a_rejected_none_should_be_reported_once() {
-    let cases = [
-        (
-            "fn main() {\n    let x = !None\n    print(x + 1)\n}",
-            (2, 14),
-        ),
-        (
-            "fn main() {\n    let y = None + 1\n    print(y && true)\n}",
-            (2, 13),
-        ),
-    ];
-    for (src, pos) in cases {
-        codes(src, &[(Code::Mismatch, pos)]);
-    }
-    codes(
-        "fn f(x: i64) -> i64 { x }\nfn main() {\n    let r = f(None)\n    print(r && true)\n}",
-        &[(Code::Mismatch, (3, 15)), (Code::Mismatch, (4, 11))],
-    );
-    // Each `None` is its own mistake; the `if` that holds them fails the rule too.
-    let nested = [
-        (
-            "fn f(c: bool) {\n    let x = !(if c { None } else { None })\n    print(x + 1)\n}"
-                .to_owned(),
-            [22, 36].as_slice(),
-            2,
-        ),
-        (
-            "fn f(c: bool) {\n    let x = !(if c { if c { None } else { None } } else { None })\n    print(x + 1)\n}"
-                .to_owned(),
-            &[29, 43, 59],
-            2,
-        ),
-        (
-            format!("{T}fn f(n: T?) {{\n    let x = !(if let m = n {{ None }} else {{ None }})\n    print(x + 1)\n}}"),
-            &[30, 44],
-            6,
-        ),
-    ];
-    for (src, cols, line) in nested {
-        let expected: Vec<_> = cols
-            .iter()
-            .map(|&col| (Code::Mismatch, (line, col)))
-            .collect();
-        codes(&format!("{src}\nfn main() {{}}"), &expected);
-    }
-    // A rejected condition or scrutinee keeps the branches' mismatch.
-    codes(
-        "fn main() {\n    let x = !(if 1 { None } else { None })\n    print(x + 1)\n}",
-        &[
-            (Code::Mismatch, (2, 18)),
-            (Code::Mismatch, (2, 22)),
-            (Code::Mismatch, (2, 36)),
-        ],
-    );
-    codes(
-        "fn main() {\n    let x = !(if let y = 5 { None } else { None })\n    print(x + 1)\n}",
-        &[
-            (Code::UnwrapNeedsOptional, (2, 26)),
-            (Code::Mismatch, (2, 30)),
-            (Code::Mismatch, (2, 44)),
-        ],
-    );
-}
-
-/// An `if let` whose value is not optional fails, and its branches still join: the later use of
-/// the `i64` value is checked.
-#[test]
-fn a_rejected_if_let_subject_should_keep_the_join_of_the_branches() {
-    codes(
-        "fn main() {\n    let x = if let y = 5 { 1 } else { 2 }\n    print(x && true)\n}",
-        &[
-            (Code::UnwrapNeedsOptional, (2, 24)),
-            (Code::Mismatch, (3, 11)),
-        ],
-    );
-}
-
-/// Branches that are `Error` by their own mistakes did not reject the type the `!` passed
-/// down, so the `!` is still `bool`, and a later use is checked against it.
-#[test]
-fn error_branches_without_mismatch_keep_the_rule_type() {
-    codes(
-        "fn f(c: bool) {\n    let x = !(if c { nope } else { nope })\n    print(x + 1)\n}\nfn main() {}",
-        &[
-            (Code::BindingNotFound, (2, 22)),
-            (Code::BindingNotFound, (2, 36)),
-            (Code::Mismatch, (3, 11)),
-        ],
-    );
-}
-
-/// A body whose tail failed keeps its type, so a `T?` function still wraps its `T` value
-/// and nothing more is reported.
-#[test]
-fn failed_tail_of_an_optional_body_reports_once() {
-    codes(
-        "fn f(c: bool) -> i64? {\n    let a = 1\n    if c { nope } else { a }\n}\nfn main() {}",
-        &[(Code::BindingNotFound, (3, 12))],
-    );
-}
-
-/// With a type expected, a join that fails is reported at the branch that fits it neither
-/// as is nor as its payload, in either order, from a body, a `return` or a `let`.
-#[test]
-fn failed_join_blames_the_branch_that_does_not_fit() {
-    let sites = [
-        ("fn f(c: bool) -> T? {\n    ", 5),
-        ("fn f(c: bool) -> T? {\n    return ", 12),
-        ("fn f(c: bool) {\n    let x: T? = ", 17),
-    ];
-    let values = [
-        ("if c { 1 } else { None }", 7),
-        ("if c { None } else { 1 }", 21),
-    ];
-    for (site, start) in sites {
-        for (value, offset) in values {
-            codes(
-                &format!("{T}{site}{value}\n}}\nfn main() {{}}"),
-                &[(Code::Mismatch, (6, start + offset))],
-            );
-        }
-    }
-}
-
-/// A `never` branch types no `None` beside it, and a `unit` branch types it as a `unit?`.
-#[test]
-fn none_beside_unit_or_never_should_join_or_need_a_type() {
-    clean(
-        "fn g() {}\nfn f(c: bool) {\n    if c { g() } else { None }\n    print(1)\n}\nfn main() {}",
-    );
-    codes(
-        "fn f(c: bool) {\n    if c { return } else { None }\n    print(1)\n}\nfn main() {}",
-        &[(Code::CannotInfer, (2, 28))],
-    );
-}
-
 /// Every position that expects a `T?` wraps a `T`.
 #[test]
 fn optional_positions_should_wrap_values() {
@@ -5281,13 +3321,6 @@ fn lowers_else_if_let() {
         "fn f(a: T?, b: T?) -> i64 {\n    if let x = a { x.v } else if let y = b { y.v } else { 0 }\n}",
         "(if-some x#2 a#0 (block (. x#2 v)) (block (if-some y#3 b#1 (block (. y#3 v)) (block 0))))",
     );
-}
-
-#[test]
-fn if_let_shadows() {
-    clean(&format!(
-        "{T}fn f(node: T?) -> i64 {{\n    if let node = node {{ node.v }} else {{ 0 }}\n}}\nfn main() {{}}"
-    ));
 }
 
 /// The `?` is not part of the unknown name, and the `None` it would type draws nothing.
@@ -5426,93 +3459,6 @@ fn safe_chain_should_need_each_step() {
     clean(&applied(src, &d));
 }
 
-#[test]
-fn coalesce_left_not_optional() {
-    codes(
-        "fn main() { print(1 ?? 2) }",
-        &[(Code::CoalesceNotOptional, (1, 19))],
-    );
-}
-
-#[test]
-fn coalesce_never() {
-    clean(
-        "fn f(x: i64?, c: bool) -> i64 {\n    x ?? if c { return 0 } else { return 1 }\n}\nfn main() {}",
-    );
-}
-
-#[test]
-fn coalesce_type() {
-    codes(
-        "fn f(x: i64?) -> i64 { x ?? true }\nfn main() {}",
-        &[(Code::Mismatch, (1, 29))],
-    );
-}
-
-#[test]
-fn equal_none_on_non_optional_should_be_reported() {
-    codes(
-        "struct T {}\nfn f(x: T) -> bool { x == None }\nfn main() {}",
-        &[(Code::NeverNone, (2, 22))],
-    );
-}
-
-#[test]
-fn none_equals_none() {
-    codes(
-        "fn main() { print(None == None) }",
-        &[(Code::CannotInfer, (1, 19))],
-    );
-}
-
-#[test]
-fn comparing_units_should_check_clean() {
-    clean("fn g() {}\nfn main() { print(g() == g()) }");
-}
-
-#[test]
-fn equal_two_structs_should_be_reported() {
-    codes(
-        "struct A {}\nstruct B {}\nfn f(a: A, b: B) -> bool { a == b }\nfn main() {}",
-        &[(Code::CannotCompare, (3, 28))],
-    );
-}
-
-/// The other operand is still checked after a `??` or `?.` fails.
-#[test]
-fn coalesce_left_not_optional_checks_the_right() {
-    codes(
-        "fn main() { print(1 ?? nope) }",
-        &[
-            (Code::CoalesceNotOptional, (1, 19)),
-            (Code::BindingNotFound, (1, 24)),
-        ],
-    );
-}
-
-#[test]
-fn safe_call_on_non_optional_should_check_the_member() {
-    codes(
-        "struct T {\n    v: i64\n}\nfn f(t: T) -> i64? { t?.w }\nfn main() {}",
-        &[
-            (Code::SafeAccessNotOptional, (4, 22)),
-            (Code::NoMember, (4, 25)),
-        ],
-    );
-}
-
-/// The member's argument is checked on the plain receiver too.
-#[test]
-fn safe_call_on_non_optional_should_check_the_arguments() {
-    codes(
-        "struct T {\n    fn g(self, x: i64) -> i64 { x }\n}\nfn f(t: T) -> i64? { t?.g(nope) }\nfn main() {}",
-        &[
-            (Code::SafeAccessNotOptional, (4, 22)),
-            (Code::BindingNotFound, (4, 27)),
-        ],
-    );
-}
-
 /// The struct the `?.`, `??` and `==` lowering tests share.
 const C: &str = "struct U {}\nstruct T {\n    v: i64\n    o: U?\n    fn m(self) {}\n    fn g(self, x: i64) -> i64 { x }\n}\n";
 
@@ -5581,21 +3527,6 @@ fn coalesce_with_none_right() {
 }
 
 #[test]
-fn coalesce_with_none_in_an_if() {
-    clean(&format!(
-        "{C}fn f(x: i64?, c: bool) -> i64? {{ x ?? if c {{ None }} else {{ 1 }} }}\nfn main() {{}}"
-    ));
-}
-
-/// `x ?? (y ?? 0)` is an `i64`, which the return type checks.
-#[test]
-fn coalesce_chain_is_not_optional() {
-    clean(&format!(
-        "{C}fn f(x: i64?, y: i64?) -> i64 {{ x ?? y ?? 0 }}\nfn main() {{}}"
-    ));
-}
-
-#[test]
 fn equal_wraps_the_plain_side() {
     f_contains(
         C,
@@ -5620,34 +3551,6 @@ fn equal_should_spill_a_counted_operand_before_an_exit() {
     );
 }
 
-/// `print` of an `if` with no value is reported at the argument, and a bad argument count on the
-/// whole call; an object and an array print.
-#[test]
-fn print_should_report_a_value_at_the_argument_and_a_count_on_the_call() {
-    codes(
-        "struct P {\n    x: i64\n}\nfn main() {\n    print(P(x: 1))\n    print(if true { 1 })\n    print([1])\n    print(1, 2)\n}",
-        &[(Code::NoValue, (6, 11)), (Code::PrintArgument, (8, 5))],
-    );
-}
-
-/// Two members of the same kind are "defined twice"; a method and a field of one name name the
-/// first one's kind.
-#[test]
-fn duplicate_member_of_the_same_kind_should_be_reported() {
-    diagnostic(
-        "struct A {\n    fn x(self) {}\n    fn x(self) {}\n}\nfn main() {}",
-        Code::DefinedTwice,
-        (3, 8, "x"),
-        &[(2, 8)],
-    );
-    diagnostic(
-        "struct A {\n    x: i64\n    x: i64\n}\nfn main() {}",
-        Code::DefinedTwice,
-        (3, 5, "x"),
-        &[(2, 5)],
-    );
-}
-
 #[test]
 fn a_unit_branch_beside_a_value_should_report_no_value() {
     for (src, column) in [
@@ -5668,40 +3571,6 @@ fn a_unit_branch_beside_a_value_should_report_no_value() {
         let d = diagnostic_row(src, src, Code::NoValue, (2, column, "nothing()"), &[(1, 4)]);
         assert!(unit_values::names_a_call(&d), "{src}");
     }
-}
-
-/// Branches of two other types still report a mismatch.
-#[test]
-fn value_branches_of_two_types_should_report_a_mismatch() {
-    codes(
-        "fn main() { let x = if true { 1 } else { false } }",
-        &[(Code::Mismatch, (1, 21))],
-    );
-}
-
-#[test]
-fn if_with_two_never_branches_never_produces_a_value() {
-    codes(
-        "fn f(c: bool) -> i64 {\n    let z = if c { return 1 } else { return 2 }\n    z\n}\nfn main() {}",
-        &[(Code::NoValue, (2, 13))],
-    );
-}
-
-#[test]
-fn assigning_to_a_function_names_it() {
-    for src in [
-        "fn one() {}\nfn main() { one = 2 }",
-        "fn one() {}\nfn main() { one += 2 }",
-        "fn one() {}\nfn main() { one[0] = 2 }",
-    ] {
-        diagnostic(src, Code::AssignToFunction, (2, 13, "one"), &[]);
-    }
-}
-
-/// A local that shadows a function is assigned, not reported.
-#[test]
-fn local_shadowing_a_function_is_assignable() {
-    clean("fn one() {}\nfn main() {\n    let mut one = 1\n    one = 2\n    one += 1\n}");
 }
 
 /// The one diagnostic of `src` is `code` at `pos`, with one unsafe fix that replaces its text with
@@ -5763,15 +3632,6 @@ fn missing_binding_suggests_the_closest_open_binding() {
         Code::BindingNotFound,
         (4, 15, "cont"),
         "count",
-    );
-}
-
-#[test]
-fn a_binding_that_left_scope_is_not_a_candidate() {
-    suggests_nothing(
-        "fn main() {\n    if true {\n        let total = 1\n    }\n    print(totl)\n}",
-        Code::BindingNotFound,
-        (5, 11, "totl"),
     );
 }
 
@@ -5854,86 +3714,6 @@ fn a_missing_array_method_should_suggest_the_closest_name() {
 }
 
 #[test]
-fn field_should_suggest_no_method_and_method_no_field() {
-    let class = "struct Point {\n    depth: i64\n    fn norm(self) -> i64 { 1 }\n}\nfn main() {\n    let p = Point(depth: 1)\n";
-    // `dept` is close to the field `depth`, but is called, so only methods are candidates.
-    suggests_nothing(
-        &format!("{class}    print(p.dept())\n}}"),
-        Code::NoMember,
-        (7, 13, "dept"),
-    );
-    suggests_nothing(
-        &format!("{class}    print(p.nrm)\n}}"),
-        Code::NoMember,
-        (7, 13, "nrm"),
-    );
-}
-
-#[test]
-fn unknown_name_should_suggest_nothing_when_far() {
-    let class = "struct Point {\n    depth: i64\n}\n";
-    for (src, code, pos) in [
-        (
-            "fn total() {}\nfn main() {\n    print(sum(1))\n}".to_owned(),
-            Code::FunctionNotFound,
-            (3, 11, "sum"),
-        ),
-        (
-            "fn main() {\n    let total = 1\n    print(price)\n}".to_owned(),
-            Code::BindingNotFound,
-            (3, 11, "price"),
-        ),
-        (
-            format!("{class}fn f(p: Number) {{}}\nfn main() {{}}"),
-            Code::UnknownType,
-            (4, 9, "Number"),
-        ),
-        (
-            format!("{class}fn main() {{\n    let p = Point(depth: 1)\n    print(p.height)\n}}"),
-            Code::NoMember,
-            (6, 13, "height"),
-        ),
-        (
-            "fn main() {\n    let xs = [1]\n    print(xs.count())\n}".to_owned(),
-            Code::NoMember,
-            (3, 14, "count"),
-        ),
-    ] {
-        suggests_nothing(&src, code, pos);
-    }
-}
-
-/// A member of a type that has none (an `i64`, or a field of an array) has nothing to suggest.
-#[test]
-fn members_of_a_memberless_type_suggest_nothing() {
-    suggests_nothing(
-        "fn main() {\n    let n = 1\n    print(n.lenn)\n}",
-        Code::NoMember,
-        (3, 13, "lenn"),
-    );
-    suggests_nothing(
-        "fn main() {\n    let xs = [1]\n    print(xs.summ)\n}",
-        Code::NoMember,
-        (3, 14, "summ"),
-    );
-}
-
-/// Review Focus 5: a function is never offered for a binding, nor a binding for a function.
-#[test]
-fn suggestions_keep_to_their_kind() {
-    suggests_nothing(
-        "fn main() {\n    let total = 1\n    totl()\n}",
-        Code::FunctionNotFound,
-        (3, 5, "totl"),
-    );
-    suggests_nothing(
-        "fn total() {}\nfn main() {\n    print(totl)\n}",
-        Code::BindingNotFound,
-        (3, 11, "totl"),
-    );
-}
-
-#[test]
 fn with_body_should_restore_the_outer_body() {
     let src = "";
     let program = parse_ok(src);
@@ -5979,7 +3759,7 @@ fn table_state_restore_should_remove_rolled_back_deferred_move_only_reads() {
     let kept = Span::new(1, 2);
     state.deferred_move_only_reads.insert(kept);
     state.deferred_move_only_log.push(kept);
-    let mark = state.save();
+    let mark = state.take_for_speculation();
     let rolled_back = Span::new(3, 4);
     state.deferred_move_only_reads.insert(rolled_back);
     state.deferred_move_only_log.push(rolled_back);

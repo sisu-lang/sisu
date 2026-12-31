@@ -1,0 +1,708 @@
+=== case let_pattern_without_else_should_report_by_the_value_type [0: let One(n) = w] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let One(n) = w
+}
+=== expect codes ===
+E0174 17:9
+=== case let_pattern_without_else_should_report_by_the_value_type [1: let A(n) | B(n) = v] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let A(n) | B(n) = v
+}
+=== expect codes ===
+E0174 17:9
+=== case let_pattern_without_else_should_report_by_the_value_type [2: let P(a, b) = p] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let P(a, b) = p
+}
+=== expect codes ===
+E0051 17:19
+=== case let_pattern_without_else_should_report_by_the_value_type [3: let Q(a) = p] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let Q(a) = p
+}
+=== expect codes ===
+E0051 17:16
+=== case let_pattern_without_else_should_report_by_the_value_type [4: let f(x) = 5] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let f(x) = 5
+}
+=== expect codes ===
+E0051 17:16
+=== case let_pattern_without_else_should_report_by_the_value_type [5: let 1 = 5] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let 1 = 5
+}
+=== expect codes ===
+E0051 17:13
+=== case let_pattern_without_else_should_report_by_the_value_type [6: let "a" = "b"] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let "a" = "b"
+}
+=== expect codes ===
+E0051 17:15
+=== case let_pattern_without_else_should_report_by_the_value_type [7: let x..y = 5] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let x..y = 5
+}
+=== expect codes ===
+E0051 17:16
+=== case let_pattern_without_else_should_report_by_the_value_type [8: let f(x) = v] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let f(x) = v
+}
+=== expect codes ===
+E0118 17:9
+=== case let_pattern_without_else_should_report_by_the_value_type [9: let A(n, m) = v] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let A(n, m) = v
+}
+=== expect codes ===
+E0128 17:9
+=== case let_pattern_without_else_should_report_by_the_value_type [10: let Some(n) = o] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let Some(n) = o
+}
+=== expect codes ===
+E0174 17:9
+=== case let_pattern_without_else_should_report_by_the_value_type [11: let A(n) = v] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let A(n) = v
+}
+=== expect codes ===
+E0174 17:9
+=== case let_pattern_without_else_should_report_by_the_value_type [12: let None = o] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let None = o
+}
+=== expect codes ===
+E0174 17:9
+=== case let_pattern_without_else_should_report_by_the_value_type [13: let One(n) = zz] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let One(n) = zz
+}
+=== expect codes ===
+E0174 17:9
+E0033 17:18
+=== case let_pattern_without_else_should_report_by_the_value_type [14: let One(n) = Only.One(zz)] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let One(n) = Only.One(zz)
+}
+=== expect codes ===
+E0174 17:9
+E0033 17:27
+=== case let_pattern_without_else_should_report_by_the_value_type [15: let One(n) = w n = 2] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let One(n) = w
+    n = 2
+}
+=== expect codes ===
+E0174 17:9
+E0001 18:5
+=== case let_pattern_without_else_should_agree_with_its_else_form [0: let One(n) = w] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let One(n) = w else { return }
+}
+=== expect codes ===
+E0131 17:9
+=== case let_pattern_without_else_should_agree_with_its_else_form [1: let A(n) | B(n) = v] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let A(n) | B(n) = v else { return }
+}
+=== expect codes ===
+E0131 17:9
+=== case let_pattern_without_else_should_agree_with_its_else_form [2: let P(a, b) = p] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let P(a, b) = p else { return }
+}
+=== expect codes ===
+E0051 17:19
+=== case let_pattern_without_else_should_agree_with_its_else_form [3: let Q(a) = p] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let Q(a) = p else { return }
+}
+=== expect codes ===
+E0051 17:16
+=== case let_pattern_without_else_should_agree_with_its_else_form [4: let f(x) = 5] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let f(x) = 5 else { return }
+}
+=== expect codes ===
+E0051 17:16
+=== case let_pattern_without_else_should_agree_with_its_else_form [5: let 1 = 5] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let 1 = 5 else { return }
+}
+=== expect codes ===
+E0051 17:13
+=== case let_pattern_without_else_should_agree_with_its_else_form [6: let "a" = "b"] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let "a" = "b" else { return }
+}
+=== expect codes ===
+E0051 17:15
+=== case let_pattern_without_else_should_agree_with_its_else_form [7: let x..y = 5] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let x..y = 5 else { return }
+}
+=== expect codes ===
+E0051 17:16
+=== case let_pattern_without_else_should_agree_with_its_else_form [8: let f(x) = v] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let f(x) = v else { return }
+}
+=== expect codes ===
+E0118 17:9
+=== case let_pattern_without_else_should_agree_with_its_else_form [9: let A(n, m) = v] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let A(n, m) = v else { return }
+}
+=== expect codes ===
+E0128 17:9
+=== case let_pattern_without_else_should_agree_with_its_else_form [10: let Some(n) = o] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let Some(n) = o else { return }
+}
+=== expect codes ===
+=== case let_pattern_without_else_should_agree_with_its_else_form [11: let A(n) = v] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let A(n) = v else { return }
+}
+=== expect codes ===
+=== case let_pattern_without_else_should_agree_with_its_else_form [12: let None = o] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let None = o else { return }
+}
+=== expect codes ===
+=== case let_pattern_without_else_should_agree_with_its_else_form [13: let One(n) = zz] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let One(n) = zz else { return }
+}
+=== expect codes ===
+E0033 17:18
+=== case let_pattern_without_else_should_agree_with_its_else_form [14: let One(n) = Only.One(zz)] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let One(n) = Only.One(zz) else { return }
+}
+=== expect codes ===
+E0131 17:9
+E0033 17:27
+=== case let_pattern_without_else_should_agree_with_its_else_form [15: let One(n) = w n = 2] ===
+=== source ===
+enum E {
+    A(i64)
+    B(i64)
+}
+enum Only {
+    One(i64)
+}
+struct P {
+    x: i64
+    y: i64
+}
+fn main() {
+    let v = E.A(1)
+    let w = Only.One(1)
+    let p = P(x: 1, y: 2)
+    let o: i64? = 1
+    let One(n) = w else { return }
+    n = 2
+}
+=== expect codes ===
+E0131 17:9
+E0001 18:5

@@ -1,0 +1,21 @@
+// GIVEN two extensions of `Source` defining `f` with the same outer head `Box`
+// WHEN `sisu check` runs on it
+// THEN it reports E0034 at 18:8 with secondary at 14:8 and the head-disjoint help
+
+interface Source {
+    type Item
+}
+
+struct Box<T> {
+    value: T
+}
+
+extend Source<Item = Box<i64>> {
+    fn f(self) {}
+}
+
+extend Source<Item = Box<string>> {
+    fn f(self) {}
+}
+
+fn main() {}

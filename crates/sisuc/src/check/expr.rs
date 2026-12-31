@@ -449,14 +449,18 @@ impl Checker<'_> {
             ExprKind::ArrayFill { value, len } => self.array_fill(e.span, value, len, expected),
             ExprKind::Index { base, index } => self.index(e.span, base, index),
             ExprKind::Range(range) => {
-                let d = Self::range_outside(range, RangePlace::Elsewhere);
-                let reported = self.diagnostics.error(d);
-                // Only the diagnostics of the bounds matter. A bound can hold a `break` that
-                // uses a label.
-                for bound in [&range.start, &range.end].into_iter().flatten() {
-                    drop(self.expr(bound, Expectation::Poisoned));
+                if let (Some(start), Some(end)) = (&range.start, &range.end) {
+                    self.range_value(e.span, range, start, end)
+                } else {
+                    let d = Self::range_outside(range, RangePlace::Elsewhere);
+                    let reported = self.diagnostics.error(d);
+                    // Only the diagnostics of the bounds matter. A bound can hold a `break` that
+                    // uses a label.
+                    for bound in [&range.start, &range.end].into_iter().flatten() {
+                        drop(self.expr(bound, Expectation::Poisoned));
+                    }
+                    Err(Poisoned::untyped(reported))
                 }
-                Err(Poisoned::untyped(reported))
             }
             ExprKind::NoneLit => self.none(e.span, expected),
             ExprKind::Name(name) => self.name(e.span, *name, &[], use_),
@@ -673,9 +677,11 @@ impl Checker<'_> {
                     self.block(block, expected)
                 } else {
                     let outer_open = self.table_state.open_let_span;
-                    if outer_open == Some(e.span) {
-                        self.table_state.open_let_span = Some(block.span);
-                    }
+                    let open_let = if outer_open == Some(e.span) {
+                        Some(block.span)
+                    } else {
+                        outer_open
+                    };
                     let outer_some = self.body.hints.flags.some_payload;
                     if let Some((s, p)) = outer_some
                         && p == e.span
@@ -685,9 +691,10 @@ impl Checker<'_> {
                     let guide = self
                         .pick_guide(e.span)
                         .map(|(ty, allow)| (block.span, ty, allow));
-                    let checked = self.with_pick_guide(guide, |c| c.block(block, expected));
+                    let checked = self.with_open_let(open_let, |c| {
+                        c.with_pick_guide(guide, |c| c.block(block, expected))
+                    });
                     self.body.hints.flags.some_payload = outer_some;
-                    self.table_state.open_let_span = outer_open;
                     checked
                 };
                 checked.map(|block| {
@@ -753,7 +760,7 @@ impl Checker<'_> {
                     help,
                     None,
                 );
-                for &b in &param_bounds.list {
+                for b in &param_bounds.list {
                     let applied = self.apply_bound(b, &vars);
                     waits.push(super::generic::OpenWait {
                         at: span,
@@ -1812,6 +1819,7 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         | tir::ExprKind::Panic(_)
         | tir::ExprKind::Assert { .. }
         | tir::ExprKind::ReadLine
+        | tir::ExprKind::TypeName(_)
         | tir::ExprKind::ArrayLit(_)
         | tir::ExprKind::ArrayFill { .. }
         | tir::ExprKind::Index { .. }
@@ -1981,6 +1989,7 @@ impl Checker<'_> {
                 | tir::ExprKind::Print { .. }
                 | tir::ExprKind::Panic(_)
                 | tir::ExprKind::ReadLine
+                | tir::ExprKind::TypeName(_)
                 | tir::ExprKind::Index { .. }
                 | tir::ExprKind::Slice { .. }
                 | tir::ExprKind::Len(_)

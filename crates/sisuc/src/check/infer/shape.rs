@@ -9,8 +9,162 @@ use super::{HOLE_PLACES_STEPS, WALKED};
 use super::{KahnRootKey, Kind, Table};
 use crate::conformance::ensure_stack;
 use crate::symbol::Symbol;
-use crate::tir::{Type, TypeArgs, TypeKind};
+use crate::tir::{self, Type, TypeArgs, TypeKind};
 use crate::types::{MARK_INDEX, intern_nominal, nominal, nominal_of};
+
+/// The outer type constructor (head) of an associated type binding in an interface extension.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::check) enum BindingHead {
+    Struct(tir::StructId),
+    Enum(tir::EnumId),
+    Array,
+    Optional,
+    Function,
+    Any(tir::InterfaceId),
+    Number(crate::number::NumberType),
+    Bool,
+    Char,
+    String,
+    Unit,
+}
+
+/// Returns the outer type constructor of `ty`, or `None` for open, projected, or unheaded types.
+pub(in crate::check) fn binding_head(ty: Type) -> Option<BindingHead> {
+    match ty.kind() {
+        TypeKind::Struct(id, _) => Some(BindingHead::Struct(id)),
+        TypeKind::Enum(id, _) => Some(BindingHead::Enum(id)),
+        TypeKind::Array(_) => Some(BindingHead::Array),
+        TypeKind::Optional(_) => Some(BindingHead::Optional),
+        TypeKind::Function(..) => Some(BindingHead::Function),
+        TypeKind::Any(id, _) => Some(BindingHead::Any(id)),
+        TypeKind::Int(i) => Some(BindingHead::Number(crate::number::NumberType::Int(i))),
+        TypeKind::Float(f) => Some(BindingHead::Number(crate::number::NumberType::Float(f))),
+        TypeKind::Bool => Some(BindingHead::Bool),
+        TypeKind::Char => Some(BindingHead::Char),
+        TypeKind::String => Some(BindingHead::String),
+        TypeKind::Unit => Some(BindingHead::Unit),
+        TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Never | TypeKind::Infer(_) => None,
+    }
+}
+
+/// Bijective parameter-index map used to compare types up to alpha-renaming.
+/// Slot `0` (`Self`) stays fixed to `0`.
+#[derive(Default)]
+pub(in crate::check) struct AlphaMap {
+    a_to_b: FxHashMap<u32, u32>,
+    b_to_a: FxHashMap<u32, u32>,
+}
+
+impl AlphaMap {
+    fn match_param(&mut self, i: u32, j: u32) -> bool {
+        if i == 0 || j == 0 {
+            return i == j;
+        }
+        match (self.a_to_b.get(&i), self.b_to_a.get(&j)) {
+            (Some(&mapped), Some(&back)) => mapped == j && back == i,
+            (None, None) => {
+                self.a_to_b.insert(i, j);
+                self.b_to_a.insert(j, i);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Compares two type argument lists up to alpha-renaming of non-`Self` type parameters.
+pub(in crate::check) fn alpha_eq_args(a: TypeArgs, b: TypeArgs, map: &mut AlphaMap) -> bool {
+    a.get().len() == b.get().len()
+        && a.get()
+            .iter()
+            .zip(b.get())
+            .all(|(&x, &y)| alpha_eq_type(x, y, map))
+}
+
+fn alpha_eq_type(a: Type, b: Type, map: &mut AlphaMap) -> bool {
+    match (a.kind(), b.kind()) {
+        (TypeKind::Param(_, i), TypeKind::Param(_, j)) => map.match_param(i, j),
+        (TypeKind::Array(x), TypeKind::Array(y))
+        | (TypeKind::Optional(x), TypeKind::Optional(y)) => alpha_eq_type(x, y, map),
+        (TypeKind::Struct(ia, x), TypeKind::Struct(ib, y)) if ia == ib => alpha_eq_args(x, y, map),
+        (TypeKind::Enum(ia, x), TypeKind::Enum(ib, y)) if ia == ib => alpha_eq_args(x, y, map),
+        (TypeKind::Any(ia, x), TypeKind::Any(ib, y)) if ia == ib => alpha_eq_args(x, y, map),
+        (TypeKind::Assoc(base_a, ia, aa, ka), TypeKind::Assoc(base_b, ib, ab, kb))
+            if ia == ib && ka == kb =>
+        {
+            alpha_eq_type(base_a, base_b, map) && alpha_eq_args(aa, ab, map)
+        }
+        (TypeKind::Function(pa, ra, ma), TypeKind::Function(pb, rb, mb)) if ma == mb => {
+            alpha_eq_args(pa, pb, map) && alpha_eq_type(ra, rb, map)
+        }
+        (
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Struct(..)
+            | TypeKind::Enum(..)
+            | TypeKind::Param(..)
+            | TypeKind::Array(_)
+            | TypeKind::Optional(_)
+            | TypeKind::Assoc(..)
+            | TypeKind::Any(..)
+            | TypeKind::Function(..)
+            | TypeKind::Infer(_),
+            _,
+        ) => a == b,
+    }
+}
+
+/// Substitutes only bound entries of `slots` into `args`, leaving unbound parameters unchanged.
+pub(in crate::check) fn subst_partial_args(args: TypeArgs, slots: &[Option<Type>]) -> TypeArgs {
+    let list = args.get();
+    if list.is_empty() || !list.iter().any(|t| t.has_param()) {
+        return args;
+    }
+    let out: Vec<Type> = list.iter().map(|&t| subst_partial(t, slots)).collect();
+    TypeArgs::intern(&out)
+}
+
+fn subst_partial(ty: Type, slots: &[Option<Type>]) -> Type {
+    if !ty.has_param() {
+        return ty;
+    }
+    match ty.kind() {
+        TypeKind::Param(_, i) => slots.get(i as usize).copied().flatten().unwrap_or(ty),
+        TypeKind::Array(inner) => Type::intern(TypeKind::Array(subst_partial(inner, slots))),
+        TypeKind::Optional(inner) => Type::intern(TypeKind::Optional(subst_partial(inner, slots))),
+        TypeKind::Struct(id, args) => {
+            Type::intern(TypeKind::Struct(id, subst_partial_args(args, slots)))
+        }
+        TypeKind::Enum(id, args) => {
+            Type::intern(TypeKind::Enum(id, subst_partial_args(args, slots)))
+        }
+        TypeKind::Any(id, args) => Type::intern(TypeKind::Any(id, subst_partial_args(args, slots))),
+        TypeKind::Assoc(base, id, args, k) => Type::intern(TypeKind::Assoc(
+            subst_partial(base, slots),
+            id,
+            subst_partial_args(args, slots),
+            k,
+        )),
+        TypeKind::Function(params, ret, modes) => Type::intern(TypeKind::Function(
+            subst_partial_args(params, slots),
+            subst_partial(ret, slots),
+            modes,
+        )),
+        TypeKind::Int(_)
+        | TypeKind::Float(_)
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Infer(_) => ty,
+    }
+}
 
 pub(super) fn push_outside_roots(
     seen_out: &mut FxHashSet<KahnRootKey>,
@@ -440,7 +594,7 @@ pub(in crate::check) fn leaf_part(
     depth: usize,
 ) -> Option<Type> {
     if depth == 0 {
-        return crate::check::join::part_at(table, place, hole, ty);
+        return crate::check::parts::part_at(table, place, hole, ty);
     }
     ensure_stack(|| match place.kind() {
         TypeKind::Param(name, MARK_INDEX) if name == hole => Some(ty),
@@ -762,4 +916,88 @@ pub(in crate::check) fn can_fill_clash(
     });
     memo.insert((seed, skeleton), ok);
     ok
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::*;
+    use crate::ast::ParamMode;
+    use crate::tir::{EnumId, InterfaceId, StructId};
+    use crate::types::ModeList;
+
+    #[test]
+    fn alpha_eq_args_should_match_bijectively_and_fix_self() {
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("Self"), 0));
+        let p1 = Type::intern(TypeKind::Param(Symbol::intern("A"), 1));
+        let p2 = Type::intern(TypeKind::Param(Symbol::intern("B"), 2));
+        let s0 = StructId(1);
+        let e0 = EnumId(2);
+        let i0 = InterfaceId(3);
+        let wrap = |t: Type| {
+            let opt = Type::optional(t);
+            let en = Type::intern(TypeKind::Enum(e0, TypeArgs::intern(&[opt])));
+            let an = Type::intern(TypeKind::Any(i0, TypeArgs::intern(&[en])));
+            let as_ = Type::intern(TypeKind::Assoc(an, i0, TypeArgs::intern(&[t]), 0));
+            Type::intern(TypeKind::Function(
+                TypeArgs::intern(&[
+                    as_,
+                    Type::intern(TypeKind::Struct(s0, TypeArgs::intern(&[p0]))),
+                ]),
+                Type::array(t),
+                ModeList::intern(&[ParamMode::Plain, ParamMode::Plain]),
+            ))
+        };
+        assert!(alpha_eq_args(
+            TypeArgs::intern(&[wrap(p1), p2]),
+            TypeArgs::intern(&[wrap(p2), p1]),
+            &mut AlphaMap::default(),
+        ));
+        assert!(!alpha_eq_args(
+            TypeArgs::intern(&[p0]),
+            TypeArgs::intern(&[p1]),
+            &mut AlphaMap::default(),
+        ));
+        assert!(!alpha_eq_args(
+            TypeArgs::intern(&[p1, p1]),
+            TypeArgs::intern(&[p1, p2]),
+            &mut AlphaMap::default(),
+        ));
+        assert!(!alpha_eq_args(
+            TypeArgs::intern(&[p1]),
+            TypeArgs::intern(&[p1, p2]),
+            &mut AlphaMap::default(),
+        ));
+    }
+
+    #[test]
+    fn subst_partial_args_should_substitute_all_type_kinds() {
+        let p1 = Type::intern(TypeKind::Param(Symbol::intern("T"), 1));
+        let s0 = StructId(1);
+        let e0 = EnumId(2);
+        let i0 = InterfaceId(3);
+        let compound = Type::intern(TypeKind::Function(
+            TypeArgs::intern(&[
+                Type::array(p1),
+                Type::optional(p1),
+                Type::intern(TypeKind::Struct(s0, TypeArgs::intern(&[p1]))),
+                Type::intern(TypeKind::Enum(e0, TypeArgs::intern(&[p1]))),
+                Type::intern(TypeKind::Any(i0, TypeArgs::intern(&[p1]))),
+                Type::intern(TypeKind::Assoc(p1, i0, TypeArgs::intern(&[p1]), 0)),
+            ]),
+            Type::I64,
+            ModeList::NONE,
+        ));
+        let out = subst_partial_args(
+            TypeArgs::intern(&[compound, Type::BOOL]),
+            &[None, Some(Type::STRING)],
+        );
+        assert_eq!(out.get()[1], Type::BOOL);
+        assert_ne!(out.get()[0], compound);
+        assert!(!out.get()[0].has_param());
+        assert_eq!(
+            subst_partial_args(TypeArgs::intern(&[Type::I64]), &[Some(Type::BOOL)]),
+            TypeArgs::intern(&[Type::I64]),
+        );
+    }
 }

@@ -1248,9 +1248,8 @@ impl Checker<'_> {
                 Err(failed) => done(fail_all(checked, failed.reported()), None, true),
             };
         }
-        let outer_open = self.table_state.open_let_span.take();
-        let closed = self.close_join(ty, (head, whole), Expectation::None);
-        self.table_state.open_let_span = outer_open;
+        let closed =
+            self.with_open_let(None, |c| c.close_join(ty, (head, whole), Expectation::None));
         let ty = match closed {
             Ok(ty) => ty,
             Err(failed) => return done(fail_all(checked, failed.reported()), None, true),
@@ -2235,12 +2234,10 @@ impl Checker<'_> {
         } else {
             Expectation::None
         };
-        let outer_open = self.table_state.open_let_span.take();
         let closed = joined
             .map(|ty| self.table.resolve(ty))
             .map_err(Poisoned::untyped)
-            .and_then(|ty| self.close_join(ty, (head, span), close));
-        self.table_state.open_let_span = outer_open;
+            .and_then(|ty| self.with_open_let(None, |c| c.close_join(ty, (head, span), close)));
         let ty = match closed {
             Ok(ty) => ty,
             Err(poisoned) => {
@@ -2264,12 +2261,7 @@ impl Checker<'_> {
             return Err(Poisoned::untyped(reported));
         }
         // Function values have no equality, except `f == None` / `f != None` via the niche.
-        let inner_ty = if let TypeKind::Optional(inner) = ty.kind() {
-            inner
-        } else {
-            ty
-        };
-        if none.is_none() && matches!(inner_ty.kind(), TypeKind::Function(..)) {
+        if none.is_none() && is_fn_like(ty) {
             let kind = DiagnosticKind::CannotCompare {
                 left: self.open_name(ty),
                 right: self.open_name(ty),
@@ -2838,35 +2830,17 @@ pub(super) struct DeferredShift {
 impl Checker<'_> {
     /// Queues a deferred binary arithmetic check watching `watch`.
     fn defer_binary_op(&mut self, watch: Type, entry: DeferredBinaryOp) {
-        let id = super::infer::ObligationId(self.table_state.obligations.len());
-        self.table_state
-            .obligations
-            .push(super::generic::DeferredCheck::BinaryOp(entry));
-        let snapshot = self.table.snapshot();
-        self.table.obligation(watch, id);
-        self.keep_snapshot(snapshot);
+        self.queue_obligation(watch, super::generic::DeferredCheck::BinaryOp(entry));
     }
 
     /// Queues a deferred comparison check watching `watch`.
     fn defer_compare(&mut self, watch: Type, entry: DeferredCompare) {
-        let id = super::infer::ObligationId(self.table_state.obligations.len());
-        self.table_state
-            .obligations
-            .push(super::generic::DeferredCheck::Compare(entry));
-        let snapshot = self.table.snapshot();
-        self.table.obligation(watch, id);
-        self.keep_snapshot(snapshot);
+        self.queue_obligation(watch, super::generic::DeferredCheck::Compare(entry));
     }
 
     /// Queues a deferred equality check watching `watch`.
     fn defer_equal(&mut self, watch: Type, entry: DeferredEqual) {
-        let id = super::infer::ObligationId(self.table_state.obligations.len());
-        self.table_state
-            .obligations
-            .push(super::generic::DeferredCheck::Equal(entry));
-        let snapshot = self.table.snapshot();
-        self.table.obligation(watch, id);
-        self.keep_snapshot(snapshot);
+        self.queue_obligation(watch, super::generic::DeferredCheck::Equal(entry));
     }
 
     /// Re-checks a deferred binary arithmetic operator once its watched open associated type
@@ -2904,28 +2878,16 @@ impl Checker<'_> {
                 )
                 | None => return,
             };
-        let Some(lhs) = self.normalize_for_deferred(entry_lhs) else {
+        let Some((lhs, rhs)) =
+            self.settled_pair(id, entry_lhs, entry_rhs, |stored, lhs, rhs, pending| {
+                if let super::generic::DeferredCheck::BinaryOp(entry) = stored {
+                    entry.tys = [lhs, rhs];
+                    entry.pending = pending;
+                }
+            })
+        else {
             return;
         };
-        let Some(rhs) = self.normalize_for_deferred(entry_rhs) else {
-            return;
-        };
-        let mut pending = self.table.open_assocs_to_watch(lhs, rhs);
-        if let Some(watch) = pending.take_next(&self.table) {
-            if self.table.pair_reported_open(lhs, rhs) {
-                return;
-            }
-            if let Some(super::generic::DeferredCheck::BinaryOp(stored)) =
-                self.table_state.obligations.get_mut(id.0)
-            {
-                stored.tys = [lhs, rhs];
-                stored.pending = pending;
-            }
-            let snapshot = self.table.snapshot();
-            self.table.obligation(watch, id);
-            self.keep_snapshot(snapshot);
-            return;
-        }
         if self.table.pair_reported_open(lhs, rhs) {
             return;
         }
@@ -3079,9 +3041,7 @@ impl Checker<'_> {
                 stored.operand_tys = tys;
                 stored.pending = pending;
             }
-            let snapshot = self.table.snapshot();
-            self.table.obligation(watch, id);
-            self.keep_snapshot(snapshot);
+            self.watch_obligation(watch, id);
             return;
         }
         if self.table.slice_reported_open(&tys)
@@ -3258,28 +3218,16 @@ impl Checker<'_> {
             )
             | None => return,
         };
-        let Some(lhs) = self.normalize_for_deferred(entry_lhs) else {
+        let Some((lhs, rhs)) =
+            self.settled_pair(id, entry_lhs, entry_rhs, |stored, lhs, rhs, pending| {
+                if let super::generic::DeferredCheck::Equal(entry) = stored {
+                    entry.tys = [lhs, rhs];
+                    entry.pending = pending;
+                }
+            })
+        else {
             return;
         };
-        let Some(rhs) = self.normalize_for_deferred(entry_rhs) else {
-            return;
-        };
-        let mut pending = self.table.open_assocs_to_watch(lhs, rhs);
-        if let Some(watch) = pending.take_next(&self.table) {
-            if self.table.pair_reported_open(lhs, rhs) {
-                return;
-            }
-            if let Some(super::generic::DeferredCheck::Equal(stored)) =
-                self.table_state.obligations.get_mut(id.0)
-            {
-                stored.tys = [lhs, rhs];
-                stored.pending = pending;
-            }
-            let snapshot = self.table.snapshot();
-            self.table.obligation(watch, id);
-            self.keep_snapshot(snapshot);
-            return;
-        }
         if self.table.pair_reported_open(lhs, rhs)
             || self.table.first_conflict_in(lhs).is_some()
             || self.table.first_conflict_in(rhs).is_some()
@@ -4005,6 +3953,7 @@ impl Checker<'_> {
             | tir::ExprKind::Dbg { .. }
             | tir::ExprKind::Panic(_)
             | tir::ExprKind::ReadLine
+            | tir::ExprKind::TypeName(_)
             | tir::ExprKind::ArrayLit(_)
             | tir::ExprKind::ArrayFill { .. }
             | tir::ExprKind::Index { .. }

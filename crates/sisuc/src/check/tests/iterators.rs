@@ -1,0 +1,958 @@
+//! Tests for `Range<T>`, `$ArrayIter<T>`, `Iterator`, `Iterable`, and copyable `Iterator`.
+
+use super::*;
+
+#[test]
+fn move_only_array_should_reject_iter_while_allowing_for() {
+    let src = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+fn main() {
+    let files = [File(fd: 1)]
+    let _ = files.iter()
+}
+";
+    let ds = diags(src);
+    let found: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(found, [Code::MoveOnlyNeedsCopy], "{ds:?}");
+
+    let for_src = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+fn main() {
+    let files = [File(fd: 1)]
+    for f in files {
+        print(f.fd)
+    }
+}
+";
+    clean(for_src);
+
+    let bound_src = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+fn take<S: NoCopy & Iterable>(s: S) {}
+
+fn main() {
+    let files = [File(fd: 1)]
+    take(files)
+}
+";
+    codes(bound_src, &[(Code::NotConform, (9, 10))]);
+}
+
+#[test]
+fn conforming_to_both_iterator_and_iterable_should_be_defined_twice() {
+    let copyable = "\
+struct Both: Iterator, Iterable {
+    type Item = i64
+    type Iter = Both
+    fn next(mut self) -> i64? { None }
+    fn iter(self) -> Both { self }
+}
+
+fn main() {}
+";
+    codes(copyable, &[(Code::DefinedTwice, (1, 24))]);
+
+    let reversed = "\
+struct Both {
+    x: i64
+}
+
+extend Both: Iterable {
+    type Item = i64
+    type Iter = Both
+    fn iter(self) -> Both { self }
+}
+
+extend Both: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? { None }
+}
+
+fn main() {}
+";
+    codes(reversed, &[(Code::DefinedTwice, (11, 14))]);
+
+    let move_only = "\
+struct MoveBoth: NoCopy, Iterator, Iterable {
+    type Item = i64
+    type Iter = MoveBoth
+    fn next(mut self) -> i64? { None }
+    fn iter(self) -> MoveBoth { MoveBoth() }
+}
+
+fn main() {}
+";
+    codes(
+        move_only,
+        &[
+            (Code::DefinedTwice, (1, 36)),
+            (Code::MoveOnlyNeedsCopy, (3, 17)),
+        ],
+    );
+
+    let own_iter = "\
+struct Counter: Iterator {
+    type Item = i64
+    n: i64
+    fn next(mut self) -> i64? { None }
+    fn iter(self) -> Counter { self }
+}
+
+fn main() {}
+";
+    codes(own_iter, &[(Code::DefinedTwice, (5, 8))]);
+
+    let specialized_iter = "\
+struct Box<T> {
+    v: T
+}
+
+extend<T> Box<T>: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? { None }
+}
+
+extend Box<i64> {
+    fn iter(self) -> i64 { 42 }
+}
+
+fn main() {}
+";
+    codes(specialized_iter, &[(Code::DefinedTwice, (11, 8))]);
+}
+
+#[test]
+fn temporary_iter_next_should_be_e0021() {
+    let src = "\
+fn main() {
+    let xs = [1, 2]
+    let _ = xs.iter().next()
+}
+";
+    codes(src, &[(Code::AssignToExpression, (3, 13))]);
+}
+
+#[test]
+fn const_range_should_be_constant_not_known() {
+    let src = "const R = 1..3\nfn main() {}\n";
+    codes(src, &[(Code::ConstantNotKnown, (1, 11))]);
+}
+
+#[test]
+fn return_array_iter_should_be_e0037_without_fix() {
+    let src = "\
+fn f(xs: [i64]) {
+    return xs.iter()
+}
+
+fn main() {}
+";
+    let ds = diags(src);
+    let [d] = ds.as_slice() else {
+        panic!("expected one diagnostic: {ds:?}");
+    };
+    assert_eq!(d.code(), Code::UnexpectedReturnValue);
+    assert!(d.fixes().is_empty(), "should have no fix: {d:?}");
+}
+
+#[test]
+fn whole_type_name_should_reject_hidden_dollar_types() {
+    let src = "fn main() {}\n";
+    let parsed = parse_ok(src);
+    let prelude = prelude_program(PRELUDE_SOURCE);
+    let mut checker = Checker::new(&parsed, src, &prelude.text);
+    let items: Vec<&ast::Item> = parsed.items.iter().chain(&prelude.program.items).collect();
+    drop(checker.declare_items(&items, parsed.items.len(), &parsed.broken));
+    let iter_id = (0..checker.structs.len())
+        .find(|&i| checker.structs[i].name.name.as_str() == "$ArrayIter")
+        .map(tir::StructId)
+        .expect("hidden.sisu should declare $ArrayIter");
+    let iter_i64 = Type::intern(TypeKind::Struct(iter_id, TypeArgs::intern(&[Type::I64])));
+    assert_eq!(checker.whole_type_name(iter_i64), None);
+    assert_eq!(checker.whole_type_name(Type::array(iter_i64)), None);
+    assert_eq!(checker.type_name(iter_i64), "<iterator of i64>");
+    assert_eq!(
+        checker.type_name(Type::array(iter_i64)),
+        "[<iterator of i64>]"
+    );
+}
+
+#[test]
+fn array_passed_to_iterator_bound_should_report_not_conform() {
+    let src = "\
+fn take<I: Iterator<Item = i64>>(it: I) -> i64 {
+    let mut copy = it.iter()
+    copy.next() ?? 0
+}
+
+fn main() {
+    let xs = [1, 2]
+    print(take(xs))
+}
+";
+    codes(src, &[(Code::NotConform, (8, 16))]);
+}
+
+#[test]
+fn stored_range_write_should_be_e0021() {
+    let array_src = "\
+fn main() {
+    let mut xs = [1, 2, 3]
+    let r = 0..2
+    xs[r] = [9]
+}
+";
+    codes(array_src, &[(Code::AssignToExpression, (4, 5))]);
+
+    let string_src = "\
+fn main() {
+    let mut s = \"abc\"
+    let r = 0..2
+    s[r] = \"x\"
+}
+";
+    codes(string_src, &[(Code::AssignToExpression, (4, 5))]);
+
+    let immutable_src = "\
+fn main() {
+    let xs = [1, 2, 3]
+    let r = 0..2
+    xs[r] = [9]
+}
+";
+    codes(immutable_src, &[(Code::AssignToExpression, (4, 5))]);
+}
+
+#[test]
+fn copyable_iterator_should_imply_iterable() {
+    let src = "\
+struct Counter: Iterator {
+    type Item = i64
+    n: i64
+    fn next(mut self) -> i64? {
+        if self.n <= 0 {
+            return None
+        }
+        self.n -= 1
+        Some(self.n)
+    }
+}
+
+fn first<I: Iterator<Item = i64>>(it: I) -> i64? {
+    let mut copy = it.iter()
+    copy.next()
+}
+
+fn take_iterable<S: Iterable<Item = i64>>(s: S) -> S.Iter {
+    s.iter()
+}
+
+fn main() {
+    let c = Counter(n: 2)
+    print(first(c) ?? -1)
+    let _ = take_iterable(c)
+    let r = 0..3
+    print(first(r) ?? -1)
+    let _ = take_iterable(r)
+}
+";
+    clean(src);
+}
+
+#[test]
+fn move_only_iterator_should_not_imply_iterable() {
+    let src = "\
+struct Lines: NoCopy, Iterator {
+    type Item = string
+    done: bool
+    fn next(mut self) -> string? {
+        None
+    }
+}
+
+fn take_iterable<S: NoCopy & Iterable<Item = string>>(s: S) {
+    let _ = s.iter()
+}
+
+fn main() {
+    let ls = Lines(done: true)
+    take_iterable(ls)
+}
+";
+    codes(src, &[(Code::NotConform, (15, 19))]);
+}
+
+#[test]
+fn generated_iter_should_reject_type_arguments() {
+    let known = "\
+fn main() {
+    let r = 0..3
+    let _ = r.iter<i64>()
+}
+";
+    codes(known, &[(Code::TypeArguments, (3, 19))]);
+
+    let unknown = "\
+fn main() {
+    let r = 0..3
+    let _ = r.iter<NopeNotAType>()
+}
+";
+    codes(unknown, &[(Code::TypeArguments, (3, 19))]);
+
+    let args_src = "\
+fn main() {
+    let r = 0..3
+    let _ = r.iter(1)
+}
+";
+    let found: Vec<_> = diags(args_src).into_iter().map(|d| d.code()).collect();
+    assert_eq!(found, [Code::ArgumentCount]);
+}
+
+#[test]
+fn constructed_range_should_work_in_index_slice_get_and_reject_write() {
+    let read_src = "\
+fn main() {
+    let xs = [10, 20, 30, 40]
+    let s = \"abcd\"
+    let r = Range(start: 1, end: 3, inclusive: false, done: false)
+    print(xs[r])
+    print(s[r])
+    print(s.get(r) ?? \"none\")
+}
+";
+    clean(read_src);
+
+    let write_src = "\
+fn main() {
+    let mut xs = [10, 20, 30, 40]
+    let r = Range(start: 1, end: 3, inclusive: false, done: false)
+    xs[r] = [9]
+}
+";
+    codes(write_src, &[(Code::AssignToExpression, (4, 5))]);
+}
+
+const MOVE_ONLY_ITER_PRELUDE: &str = "\
+struct Lines: NoCopy, Iterator {
+    type Item = string
+    done: bool
+
+    fn next(mut self) -> string? {
+        None
+    }
+}
+
+fn open_lines() -> Lines {
+    Lines(done: false)
+}
+
+struct Bag: NoCopy, Iterable {
+    type Item = i64
+    type Iter = Range<i64>
+    count: i64
+
+    fn iter(self) -> Range<i64> {
+        0..self.count
+    }
+}
+
+struct CopyBag: Iterable {
+    type Item = i64
+    type Iter = Range<i64>
+    count: i64
+
+    fn iter(self) -> Range<i64> {
+        0..self.count
+    }
+}
+
+struct File: NoCopy {
+    fd: i64
+}
+";
+
+fn move_iter_line(rel: usize) -> usize {
+    MOVE_ONLY_ITER_PRELUDE.lines().count() + 1 + rel
+}
+
+#[test]
+fn for_move_only_iterator_should_require_move_on_movable_places() {
+    let cases = [
+        (
+            "let mut variable",
+            "fn main() {\n    let mut lines = open_lines()\n    for s in lines { print(s) }\n}",
+            vec![(Code::MoveRequired, (move_iter_line(3), 14))],
+        ),
+        (
+            "let variable",
+            "fn main() {\n    let lines = open_lines()\n    for s in lines { print(s) }\n}",
+            vec![(Code::MoveRequired, (move_iter_line(3), 14))],
+        ),
+        (
+            "mut parameter",
+            "fn read(mut lines: Lines) {\n    for s in lines { print(s) }\n}\nfn main() {}",
+            vec![(Code::MoveRequired, (move_iter_line(2), 14))],
+        ),
+    ];
+    for (name, body, want) in cases {
+        let src = format!("{MOVE_ONLY_ITER_PRELUDE}\n{body}\n");
+        let ds = diags(&src);
+        let got: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(|d| (d.code(), line_col(&src, d.span().start())))
+            .collect();
+        assert_eq!(got, want, "row: {name}; diags: {ds:?}");
+    }
+}
+
+#[test]
+fn for_move_only_iterator_should_reject_non_movable_places() {
+    let cases = [
+        (
+            "plain param",
+            "fn show(ls: Lines) {\n    for s in ls { print(s) }\n}\nfn main() {}",
+            vec![(Code::CannotMove, (move_iter_line(2), 14))],
+        ),
+        (
+            "plain self",
+            "extend Lines {\n    fn dump(self) {\n        for s in self { print(s) }\n    }\n}\nfn main() {}",
+            vec![(Code::CannotMove, (move_iter_line(3), 18))],
+        ),
+        (
+            "if let read binding",
+            "fn show(o: Lines?) {\n    if let Some(ls) = o {\n        for s in ls { print(s) }\n    }\n}\nfn main() {}",
+            vec![(Code::CannotMove, (move_iter_line(3), 18))],
+        ),
+        (
+            "array element",
+            "fn show(xs: [Lines]) {\n    for s in xs[0] { print(s) }\n}\nfn main() {}",
+            vec![(Code::CannotMove, (move_iter_line(2), 14))],
+        ),
+    ];
+    for (name, body, want) in cases {
+        let src = format!("{MOVE_ONLY_ITER_PRELUDE}\n{body}\n");
+        let ds = diags(&src);
+        let got: Vec<_> = ds
+            .iter()
+            .map(|d| (d.code(), line_col(&src, d.span().start())))
+            .collect();
+        assert_eq!(got, want, "row: {name}; diags: {ds:?}");
+    }
+}
+
+#[test]
+fn for_move_source_should_mark_iterator_moved() {
+    let cases = [
+        (
+            "move-only iterator used after loop",
+            "fn main() {\n    let mut lines = open_lines()\n    for s in move lines {}\n    let _ = lines.next()\n}",
+            vec![(Code::UseAfterMove, (move_iter_line(4), 13))],
+        ),
+        (
+            "copyable range iterator used after move loop",
+            "fn main() {\n    let r = 0..3\n    for x in move r {}\n    print(r)\n}",
+            vec![(Code::UseAfterMove, (move_iter_line(4), 11))],
+        ),
+    ];
+    for (name, body, want) in cases {
+        let src = format!("{MOVE_ONLY_ITER_PRELUDE}\n{body}\n");
+        let ds = diags(&src);
+        let got: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(|d| (d.code(), line_col(&src, d.span().start())))
+            .collect();
+        assert_eq!(got, want, "row: {name}; diags: {ds:?}");
+    }
+}
+
+#[test]
+fn for_over_move_only_iterator_and_move_sources_should_follow_rules() {
+    let cases = [
+        (
+            "move array with move-only elements",
+            "fn main() {\n    let files = [File(fd: 1)]\n    for f in move files { print(f.fd) }\n}",
+            vec![(Code::CannotMove, (move_iter_line(3), 14))],
+        ),
+        (
+            "move move-only iterable",
+            "fn main() {\n    let bag = Bag(count: 2)\n    for x in move bag { print(x) }\n}",
+            vec![(Code::CannotMove, (move_iter_line(3), 14))],
+        ),
+        (
+            "move copyable iterable",
+            "fn main() {\n    let bag = CopyBag(count: 2)\n    for x in move bag { print(x) }\n}",
+            vec![(Code::CannotMove, (move_iter_line(3), 14))],
+        ),
+        (
+            "move temporary move-only iterator",
+            "fn main() {\n    for s in move open_lines() {}\n}",
+            vec![(Code::CannotMove, (move_iter_line(2), 19))],
+        ),
+        (
+            "move temporary copyable iterator",
+            "fn main() {\n    for x in move (0..3) {}\n}",
+            vec![(Code::CannotMove, (move_iter_line(2), 19))],
+        ),
+        (
+            "bare move-only iterable stays live",
+            "fn main() {\n    let bag = Bag(count: 2)\n    for x in bag { print(x) }\n    print(bag.count)\n}",
+            vec![],
+        ),
+        (
+            "bare temporary move-only iterator moves automatically",
+            "fn main() {\n    for s in open_lines() { print(s) }\n}",
+            vec![],
+        ),
+    ];
+    for (name, body, want) in cases {
+        let src = format!("{MOVE_ONLY_ITER_PRELUDE}\n{body}\n");
+        let ds = diags(&src);
+        let got: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(|d| (d.code(), line_col(&src, d.span().start())))
+            .collect();
+        assert_eq!(got, want, "row: {name}; diags: {ds:?}");
+    }
+}
+
+#[test]
+fn for_over_generic_move_only_iterator_should_require_move() {
+    let plain_src = "\
+fn drain<I: NoCopy & Iterator<Item = i64>>(it: I) {
+    for x in it { print(x) }
+}
+fn main() {}
+";
+    codes(plain_src, &[(Code::CannotMove, (2, 14))]);
+
+    let move_param_src = "\
+fn drain<I: NoCopy & Iterator<Item = i64>>(move it: I) {
+    for x in it { print(x) }
+}
+fn main() {}
+";
+    codes(move_param_src, &[(Code::MoveRequired, (2, 14))]);
+
+    let moved_src = "\
+fn drain<I: NoCopy & Iterator<Item = i64>>(move it: I) {
+    for x in move it { print(x) }
+}
+fn main() {}
+";
+    clean(moved_src);
+}
+
+#[test]
+fn open_receivers_and_for_sources_should_preserve_inference() {
+    let optional_open = "\
+fn main() {
+    let x = None
+    for y in x { print(y) }
+}
+";
+    codes(optional_open, &[(Code::MayBeNone, (3, 14))]);
+
+    let struct_open = "\
+struct Box<T> {
+    v: T
+}
+
+fn main() {
+    let b = Box(v: 1)
+    for x in b { print(x) }
+}
+";
+    codes(struct_open, &[(Code::ForNeedsArray, (7, 14))]);
+
+    let int_open = "\
+fn main() {
+    let n = 3
+    for x in n { print(x) }
+}
+";
+    let ds = diags(int_open);
+    let [d] = ds.as_slice() else {
+        panic!("expected one diagnostic: {ds:?}");
+    };
+    assert_eq!(d.code(), Code::ForNeedsArray);
+    assert_eq!(line_col(int_open, d.span().start()), (3, 14));
+    assert!(!d.fixes().is_empty(), "expected 0.. fix: {d:?}");
+    assert_eq!(d.fixes()[0].edits()[0].replacement(), "0..");
+
+    let iter_fixes_array = "\
+fn main() {
+    let xs = [1, 2]
+    for x in xs.iter() {
+        let b: u8 = x
+        print(b)
+    }
+}
+";
+    clean(iter_fixes_array);
+
+    let array_fixes_iter = "\
+fn main() {
+    let ys = [1, 2]
+    for y in ys.iter() {
+        print(y)
+    }
+    let b: u8 = ys[0]
+    print(b)
+}
+";
+    clean(array_fixes_iter);
+
+    let open_range_struct = "\
+fn main() {
+    let n = 3
+    for x in Range(start: 0, end: n, inclusive: false, done: false) {
+        print(x)
+    }
+}
+";
+    clean(open_range_struct);
+}
+
+#[test]
+fn for_open_conditional_iter_should_reject_no_copy_when_settled() {
+    let iterable_src = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+struct Wrap<T: NoCopy> {
+    v: T
+}
+
+extend<T> Wrap<T>: Iterable {
+    type Item = i64
+    type Iter = Range<i64>
+    fn iter(self) -> Range<i64> {
+        0..1
+    }
+}
+
+fn main() {
+    let mut w = Wrap(v: None)
+    let mut i = 0
+    while i < 2 {
+        for x in w {
+            print(x)
+        }
+        w = Wrap(v: Some(File(fd: 7)))
+        i += 1
+    }
+}
+";
+    let iterable_ds = diags(iterable_src);
+    assert!(
+        iterable_ds
+            .iter()
+            .any(|d| d.severity() == Severity::Error && d.code() == Code::NotConform),
+        "expected NotConform on conditional Iterable settling to NoCopy: {iterable_ds:?}"
+    );
+
+    let iterator_src = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+struct Wrap<T: NoCopy> {
+    v: T
+}
+
+extend<T> Wrap<T>: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? {
+        None
+    }
+}
+
+fn main() {
+    let mut w = Wrap(v: None)
+    let mut i = 0
+    while i < 2 {
+        for x in move w {
+            print(x)
+        }
+        w = Wrap(v: Some(File(fd: 7)))
+        i += 1
+    }
+}
+";
+    let iterator_ds = diags(iterator_src);
+    assert!(
+        iterator_ds
+            .iter()
+            .any(|d| d.severity() == Severity::Error && d.code() == Code::NotConform),
+        "expected NotConform on conditional Iterator settling to NoCopy: {iterator_ds:?}"
+    );
+}
+
+#[test]
+fn for_open_shared_dag_iterator_should_check_linearly() {
+    use std::fmt::Write as _;
+    let mut src = String::from(
+        "\
+struct File: NoCopy {
+    fd: i64
+}
+
+struct Pair<A, B>: Iterator {
+    type Item = i64
+    a: A
+    b: B
+
+    fn next(mut self) -> i64? {
+        None
+    }
+}
+
+type P0<T> = T
+",
+    );
+    let depth = 22usize;
+    for k in 1..=depth {
+        let _ = writeln!(src, "type P{k}<T> = Pair<P{}<T>, P{}<T>>", k - 1, k - 1);
+    }
+    let _ = write!(
+        src,
+        "\
+fn mk<T>(x: T) -> P{depth}<T> {{
+    panic(\"x\")
+}}
+
+fn main() {{
+    let v = 1
+    let p = mk(v)
+    for x in p {{
+        print(x)
+    }}
+}}
+"
+    );
+    let before = crate::check::enums::TYPE_WALK_STEPS.get();
+    drop(diags(&src));
+    let steps = crate::check::enums::TYPE_WALK_STEPS.get() - before;
+    assert!(
+        steps < 10_000,
+        "open shared-DAG iterator should stay linear, took {steps} TYPE_WALK_STEPS"
+    );
+}
+
+#[test]
+fn for_move_on_temporary_iterable_should_be_rejected() {
+    let arr_src = "\
+fn make() -> [i64] {
+    [1, 2]
+}
+
+fn main() {
+    for x in move make() {
+        print(x)
+    }
+}
+";
+    let arr_codes: Vec<_> = diags(arr_src).into_iter().map(|d| d.code()).collect();
+    assert!(arr_codes.contains(&Code::CannotMove), "{arr_codes:?}");
+
+    let bag_src = "\
+struct Bag: Iterable {
+    type Item = i64
+    type Iter = Range<i64>
+    n: i64
+    fn iter(self) -> Range<i64> {
+        0..self.n
+    }
+}
+
+fn make_bag() -> Bag {
+    Bag(n: 2)
+}
+
+fn main() {
+    for x in move make_bag() {
+        print(x)
+    }
+}
+";
+    let bag_codes: Vec<_> = diags(bag_src).into_iter().map(|d| d.code()).collect();
+    assert!(bag_codes.contains(&Code::CannotMove), "{bag_codes:?}");
+}
+
+#[test]
+fn for_on_moved_iterator_should_report_use_after_move() {
+    let src = "\
+struct Counter: Iterator, NoCopy {
+    type Item = i64
+    n: i64
+
+    fn next(mut self) -> i64? {
+        None
+    }
+}
+
+fn main() {
+    let c = Counter(n: 0)
+    for x in move c {
+        print(x)
+    }
+    for y in c {
+        print(y)
+    }
+}
+";
+    let codes: Vec<_> = diags(src).into_iter().map(|d| d.code()).collect();
+    assert!(codes.contains(&Code::UseAfterMove), "{codes:?}");
+}
+
+#[test]
+fn range_slice_on_move_only_array_should_be_rejected() {
+    let src = "\
+struct File: NoCopy {
+    fd: i64
+}
+
+fn main() {
+    let files = [File(fd: 1), File(fd: 2)]
+    let r = 0..1
+    let _ = files[r]
+}
+";
+    let codes: Vec<_> = diags(src).into_iter().map(|d| d.code()).collect();
+    assert_eq!(codes, [Code::MoveOnlyNeedsCopy]);
+}
+
+#[test]
+fn move_on_generated_iter_should_be_rejected() {
+    let for_src = "\
+fn main() {
+    let r = 0..3
+    for _ in move r.iter() {}
+}
+";
+    let for_codes: Vec<_> = diags(for_src).into_iter().map(|d| d.code()).collect();
+    assert!(for_codes.contains(&Code::CannotMove), "{for_codes:?}");
+
+    let let_src = "\
+fn main() {
+    let r = 0..3
+    let x = move r.iter()
+    print(r)
+    print(x)
+}
+";
+    let let_codes: Vec<_> = diags(let_src).into_iter().map(|d| d.code()).collect();
+    assert_eq!(let_codes, [Code::CannotMove]);
+}
+
+#[test]
+fn user_extend_on_range_should_report_conforms_twice() {
+    let display_src = "\
+struct Pt { x: i64 }
+extend Range<Pt>: Display {
+    fn to_string(self) -> string { \"pts\" }
+}
+fn main() {
+    print(\"x\")
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, display_src);
+    let found: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(found, [Code::ConformsTwice]);
+    assert!(ds.iter().all(|d| !d.span().in_prelude()));
+
+    let iter_src = "\
+extend Range<i64>: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? { None }
+}
+fn main() {}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, iter_src);
+    let found: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(found, [Code::ConformsTwice]);
+    assert!(ds.iter().all(|d| !d.span().in_prelude()));
+}
+
+#[test]
+fn range_conflicting_with_prelude_iterator_should_be_defined_twice() {
+    let iterable_src = "\
+extend Range<i64>: Iterable {
+    type Item = i64
+    type Iter = Range<i64>
+    fn iter(self) -> Range<i64> { self }
+}
+fn main() {}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, iterable_src);
+    let found: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(found, [Code::DefinedTwice]);
+    assert!(ds.iter().all(|d| !d.span().in_prelude()));
+
+    let method_src = "\
+extend Range<i64> {
+    fn iter(self) -> string { \"nope\" }
+}
+fn main() {}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, method_src);
+    let found: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(found, [Code::DefinedTwice]);
+    assert!(ds.iter().all(|d| !d.span().in_prelude()));
+}
+
+#[test]
+fn generated_iter_on_move_only_iterator_should_report_move_only_needs_copy() {
+    let src = "\
+struct L: Iterator, NoCopy {
+    type Item = i64
+    fn next(mut self) -> i64? { None }
+}
+fn main() {
+    let l = L()
+    let _ = l.iter()
+}
+";
+    let found: Vec<_> = diags(src).into_iter().map(|d| d.code()).collect();
+    assert_eq!(found, [Code::MoveOnlyNeedsCopy]);
+}
+
+#[test]
+fn plain_extend_on_range_naming_prelude_field_should_be_defined_twice() {
+    let start_src = "\
+extend Range<i64> {
+    fn start(self) -> i64 { 0 }
+}
+fn main() {}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, start_src);
+    let found: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(found, [Code::DefinedTwice]);
+    assert!(ds.iter().all(|d| !d.span().in_prelude()));
+
+    let done_src = "\
+extend<T> Range<T> {
+    fn done(self) -> bool { false }
+}
+fn main() {}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, done_src);
+    let found: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(found, [Code::DefinedTwice]);
+    assert!(ds.iter().all(|d| !d.span().in_prelude()));
+}

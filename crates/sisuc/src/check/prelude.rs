@@ -29,6 +29,27 @@ impl Checker<'_> {
         self.names.function(name).is_some() || PRELUDE.contains(&name.as_str())
     }
 
+    /// Prelude-only `$type_name<T>() -> string`, folded to a string literal in `mono`.
+    pub(super) fn prelude_type_name(
+        &mut self,
+        span: Span,
+        written: &[ast::TypeExpr],
+        args: &[ast::Arg],
+    ) -> Checked {
+        debug_assert!(
+            span.in_prelude(),
+            "$type_name is only callable from prelude"
+        );
+        debug_assert!(args.is_empty(), "$type_name takes no value arguments");
+        let [ty_expr] = written else {
+            panic!("internal compiler error: $type_name expects one type argument");
+        };
+        let ty = self
+            .resolve(ty_expr)
+            .expect("internal compiler error: $type_name type argument should resolve");
+        typed(span, Type::STRING, false, Ok(tir::ExprKind::TypeName(ty)))
+    }
+
     /// A call of the prelude function `callee`; `None` when `callee` names none.
     pub(super) fn prelude_call(
         &mut self,
@@ -76,12 +97,13 @@ impl Checker<'_> {
     /// `dbg(x)`, of the type of `x`, which it checks against `expected`. It does not warn when
     /// `x` is an optional: `dbg` is meant to be run.
     fn dbg(&mut self, span: Span, args: &[ast::Arg], expected: Expectation) -> Checked {
-        let outer_open = self.table_state.open_let_span;
         let open_let =
             expected == Expectation::None && self.open_let_value(span) && args.len() == 1;
-        if open_let {
-            self.table_state.open_let_span = Some(args[0].value.span);
-        }
+        let open_let_span = if open_let {
+            Some(args[0].value.span)
+        } else {
+            self.table_state.open_let_span
+        };
         let outer_waits = open_let || expected == Expectation::Member;
         let guide = (args.len() == 1)
             .then(|| {
@@ -96,9 +118,10 @@ impl Checker<'_> {
         {
             self.body.hints.flags.some_payload = Some((s, args[0].value.span));
         }
-        let shown = self.with_pick_guide(guide, |c| c.shown(span, args, "dbg", (expected, None)));
+        let shown = self.with_open_let(open_let_span, |c| {
+            c.with_pick_guide(guide, |c| c.shown(span, args, "dbg", (expected, None)))
+        });
         self.body.hints.flags.some_payload = outer_some;
-        self.table_state.open_let_span = outer_open;
         let (arg, checked, labeled) = match shown {
             Ok(shown) => shown,
             Err(failed) => return failed,

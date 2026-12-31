@@ -1,0 +1,13 @@
+// GIVEN `Range<i64>` and an array iterator converted to `any Display`
+// WHEN printed directly and through `.to_string()`
+// THEN both dispatch through their prelude `Display` conformances without panicking
+fn main() {
+    let a: any Display = 0..3
+    print(a)
+    print(a.to_string())
+
+    let xs = [1, 2]
+    let b: any Display = xs.iter()
+    print(b)
+    print(b.to_string())
+}

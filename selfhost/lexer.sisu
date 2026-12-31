@@ -514,8 +514,17 @@ struct Tracker {
             Eq | Ge | ShrEq | While | For | Loop => {
                 // The first `=` of `type Item = ...` or `type P<T> = ...` starts the type of an
                 // associated type's choice or of an alias.
-                let chooses = kind == Kind.Eq && self.current.annotation == None && self.current.first == Start.TypeWord
-                self.current.annotation = if chooses { 0 } else { None }
+                // An `=` inside `< ... >` is an associated type binding (`Item = T`), so keep
+                // the open annotation depth until `>` closes it.
+                let binding = if let a = self.current.annotation {
+                    kind == Kind.Eq && a < 0
+                } else {
+                    false
+                }
+                if !binding {
+                    let chooses = kind == Kind.Eq && self.current.annotation == None && self.current.first == Start.TypeWord
+                    self.current.annotation = if chooses { 0 } else { None }
+                }
             }
             Gt => {
                 if let a = self.current.annotation {

@@ -1,0 +1,12 @@
+// GIVEN an array passed where an `Iterator` bound is required
+// WHEN checking the program
+// THEN E0154 suggests bounding the parameter by `Iterable` instead
+fn take<I: Iterator<Item = i64>>(it: I) -> i64 {
+    let mut copy = it.iter()
+    copy.next() ?? 0
+}
+
+fn main() {
+    let xs = [1, 2]
+    print(take(xs))
+}

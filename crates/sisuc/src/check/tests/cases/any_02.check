@@ -1,0 +1,6147 @@
+=== case a_join_should_report_the_member_that_leaves_it_against_the_written_type [4: an `any` value under a class it does not fit, in a `match`] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let o: Circle? = None
+    let s: any Shape = Circle(r: 1.0)
+    let os: (any Shape)? = None
+    let r: Circle? = match 1 {
+        0 => o
+        _ => s
+    }
+}
+=== expect diagnostic ===
+E0032 39:14 "s"
+secondary: 37:12
+=== case a_join_should_report_the_member_that_leaves_it_against_the_written_type [5: an `any` value under a class it does not fit, second] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let o: Circle? = None
+    let s: any Shape = Circle(r: 1.0)
+    let os: (any Shape)? = None
+    let r: Circle? = if true { o } else { s }
+}
+=== expect diagnostic ===
+E0032 37:43 "s"
+secondary: 37:12
+=== case a_join_should_report_the_member_that_leaves_it_against_the_written_type [6: an `any` value beside a `Some` of the class] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let o: Circle? = None
+    let s: any Shape = Circle(r: 1.0)
+    let os: (any Shape)? = None
+    let r: Circle? = if true { s } else { Some(Circle(r: 1.0)) }
+}
+=== expect diagnostic ===
+E0032 37:32 "s"
+secondary: 37:12
+=== case a_join_should_report_the_member_that_leaves_it_against_the_written_type [7: an `any` value beside a `None`] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let o: Circle? = None
+    let s: any Shape = Circle(r: 1.0)
+    let os: (any Shape)? = None
+    let r: Circle? = if true { s } else { None }
+}
+=== expect diagnostic ===
+E0032 37:32 "s"
+secondary: 37:12
+=== case a_join_should_report_the_member_that_leaves_it_against_the_written_type [8: a `??` default of a `Some` of a class that does not conform] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let o: Circle? = None
+    let s: any Shape = Circle(r: 1.0)
+    let os: (any Shape)? = None
+    let r: (any Shape)? = os ?? Some(Kelvin(k: 1.0))
+}
+=== expect diagnostic ===
+E0154 37:38 "Kelvin(k: 1.0)"
+secondary: 37:12
+=== case a_join_should_report_the_member_that_leaves_it_against_the_written_type [9: a `??` default of a `Some` of a class that does not conform,] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let o: Circle? = None
+    let s: any Shape = Circle(r: 1.0)
+    let os: (any Shape)? = None
+    let r = os ?? Some(Kelvin(k: 1.0))
+}
+=== expect diagnostic ===
+E0032 37:16 "??"
+secondary: 37:13 37:24
+=== case a_join_should_report_the_member_that_leaves_it_against_the_written_type [10: a `??` default that is a join] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let o: Circle? = None
+    let s: any Shape = Circle(r: 1.0)
+    let os: (any Shape)? = None
+    let r: (any Shape)? = os ?? if true { o } else { s }
+}
+=== expect diagnostic ===
+E0032 37:43 "o"
+secondary: 37:12
+=== case a_join_should_report_the_member_that_leaves_it_against_the_written_type [11: a `??` default of an optional class] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let o: Circle? = None
+    let s: any Shape = Circle(r: 1.0)
+    let os: (any Shape)? = None
+    let r: (any Shape)? = os ?? o
+}
+=== expect diagnostic ===
+E0032 37:33 "o"
+secondary: 37:12
+=== case a_join_should_report_the_member_that_leaves_it_against_the_written_type [12: a `??` whose optional `any` value does not fit] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let o: Circle? = None
+    let s: any Shape = Circle(r: 1.0)
+    let os: (any Shape)? = None
+    let r: Circle? = os ?? o
+}
+=== expect diagnostic ===
+E0032 37:22 "os"
+secondary: 37:12
+=== case a_join_should_report_the_member_that_leaves_it_against_the_written_type [13: an `any` value under a type that is no object] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let o: Circle? = None
+    let s: any Shape = Circle(r: 1.0)
+    let os: (any Shape)? = None
+    let r: i64 = if true { s } else { o }
+}
+=== expect codes ===
+E0032 37:28
+E0032 37:39
+=== case a_join_should_report_the_member_that_leaves_it_against_the_written_type [14: a branch with no value, after a branch that does not fit] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let o: Circle? = None
+    let s: any Shape = Circle(r: 1.0)
+    let os: (any Shape)? = None
+    let r: (any Shape)? = if true { o } else { print(1) }
+}
+=== expect codes ===
+E0032 37:37
+E0043 37:48
+=== case a_join_should_report_the_member_that_leaves_it_against_the_written_type [15: an optional class, then an `any` default] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let o: Circle? = None
+    let s: any Shape = Circle(r: 1.0)
+    let os: (any Shape)? = None
+    let r: (any Shape)? = o ?? s
+}
+=== expect clean ===
+=== case a_join_should_report_the_member_that_leaves_it_against_the_written_type [16: an optional `any` value, then an `any` default] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let o: Circle? = None
+    let s: any Shape = Circle(r: 1.0)
+    let os: (any Shape)? = None
+    let r: (any Shape)? = os ?? s
+}
+=== expect clean ===
+=== case a_join_should_report_the_member_that_leaves_it_against_the_written_type [17: an optional `any` value, then a `Some` of a class] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let o: Circle? = None
+    let s: any Shape = Circle(r: 1.0)
+    let os: (any Shape)? = None
+    let r: (any Shape)? = os ?? Some(Circle(r: 1.0))
+}
+=== expect clean ===
+=== case a_join_should_report_the_member_that_leaves_it_against_the_written_type [18: an optional `any` value, then a join] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let o: Circle? = None
+    let s: any Shape = Circle(r: 1.0)
+    let os: (any Shape)? = None
+    let r: (any Shape)? = os ?? if true { s } else { Circle(r: 1.0) }
+}
+=== expect clean ===
+=== case an_interface_value_should_be_named_as_one_where_an_interface_belongs [0: a bound] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn f<T: any Shape>(_x: T) {}
+fn main() {}
+=== expect codes ===
+E0148 33:9
+=== case an_interface_value_should_be_named_as_one_where_an_interface_belongs [1: an interface that a class meets] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+struct Sq: any Shape {
+    s: f64
+    fn area(self) -> f64 { self.s }
+}
+fn main() {}
+=== expect codes ===
+E0148 33:12
+=== case an_interface_value_should_be_named_as_one_where_an_interface_belongs [2: an interface that an interface inherits] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+interface Deeper: any Shape {}
+fn main() {}
+=== expect codes ===
+E0148 33:19
+=== case an_interface_value_should_be_named_as_one_where_an_interface_belongs [3: an optional interface value] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn f<T: (any Shape)?>(_x: T) {}
+fn main() {}
+=== expect codes ===
+E0148 33:9
+=== case a_branch_should_steer_the_inference_of_the_branches_after_it [0: an `if`] ===
+=== source ===
+struct G<T> {
+    x: T
+}
+fn mk<T>(v: T) -> G<T> { G(x: v) }
+fn main() {
+    let u: u8 = 5
+    let o: u8? = 5
+    let c = true
+    let d = false
+    let n = 1
+    let b = if c { G(x: u) } else { G(x: 1) }
+}
+=== expect clean ===
+=== case a_branch_should_steer_the_inference_of_the_branches_after_it [1: a `match`] ===
+=== source ===
+struct G<T> {
+    x: T
+}
+fn mk<T>(v: T) -> G<T> { G(x: v) }
+fn main() {
+    let u: u8 = 5
+    let o: u8? = 5
+    let c = true
+    let d = false
+    let n = 1
+    let b = match n {
+        0 => G(x: u)
+        _ => G(x: 1)
+    }
+}
+=== expect clean ===
+=== case a_branch_should_steer_the_inference_of_the_branches_after_it [2: an `else if` chain] ===
+=== source ===
+struct G<T> {
+    x: T
+}
+fn mk<T>(v: T) -> G<T> { G(x: v) }
+fn main() {
+    let u: u8 = 5
+    let o: u8? = 5
+    let c = true
+    let d = false
+    let n = 1
+    let b = if c { G(x: u) } else if d { G(x: 1) } else { G(x: 2) }
+}
+=== expect clean ===
+=== case a_branch_should_steer_the_inference_of_the_branches_after_it [3: an `if let`] ===
+=== source ===
+struct G<T> {
+    x: T
+}
+fn mk<T>(v: T) -> G<T> { G(x: v) }
+fn main() {
+    let u: u8 = 5
+    let o: u8? = 5
+    let c = true
+    let d = false
+    let n = 1
+    let b = if let v = o { G(x: v) } else { G(x: 1) }
+}
+=== expect clean ===
+=== case a_branch_should_steer_the_inference_of_the_branches_after_it [4: a generic function] ===
+=== source ===
+struct G<T> {
+    x: T
+}
+fn mk<T>(v: T) -> G<T> { G(x: v) }
+fn main() {
+    let u: u8 = 5
+    let o: u8? = 5
+    let c = true
+    let d = false
+    let n = 1
+    let b = if c { mk(u) } else { mk(1) }
+}
+=== expect clean ===
+=== case a_branch_should_steer_the_inference_of_the_branches_after_it [5: a nested class] ===
+=== source ===
+struct G<T> {
+    x: T
+}
+fn mk<T>(v: T) -> G<T> { G(x: v) }
+fn main() {
+    let u: u8 = 5
+    let o: u8? = 5
+    let c = true
+    let d = false
+    let n = 1
+    let b = if c { G(x: G(x: u)) } else { G(x: G(x: 1)) }
+}
+=== expect clean ===
+=== case a_branch_should_steer_the_inference_of_the_branches_after_it [6: an array field] ===
+=== source ===
+struct G<T> {
+    x: T
+}
+fn mk<T>(v: T) -> G<T> { G(x: v) }
+fn main() {
+    let u: u8 = 5
+    let o: u8? = 5
+    let c = true
+    let d = false
+    let n = 1
+    let b = if c { G(x: [u]) } else { G(x: [1]) }
+}
+=== expect clean ===
+=== case a_branch_should_steer_the_inference_of_the_branches_after_it [7: a `Some`] ===
+=== source ===
+struct G<T> {
+    x: T
+}
+fn mk<T>(v: T) -> G<T> { G(x: v) }
+fn main() {
+    let u: u8 = 5
+    let o: u8? = 5
+    let c = true
+    let d = false
+    let n = 1
+    let b = if c { G(x: u) } else { Some(G(x: 1)) }
+}
+=== expect clean ===
+=== case a_sibling_type_should_not_convert_a_value_to_its_any_type [0: an `else if` chain of `any` values] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d = false
+    let n = 1
+    let s: any Shape = Circle(r: 1.0)
+    let x: any Solid = Cube(s: 1.0)
+    let n2: any Named = x
+    let jo: (any Solid)? = x
+    let r = if c { s } else if d { s } else { s }
+    let t: any Shape = r
+}
+=== expect clean ===
+=== case a_sibling_type_should_not_convert_a_value_to_its_any_type [1: a nested `if` of two classes] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d = false
+    let n = 1
+    let s: any Shape = Circle(r: 1.0)
+    let x: any Solid = Cube(s: 1.0)
+    let n2: any Named = x
+    let jo: (any Solid)? = x
+    let r = if c { s } else { if d { Circle(r: 1.0) } else { Rect(w: 1.0) } }
+    let t: any Shape = r
+}
+=== expect clean ===
+=== case a_sibling_type_should_not_convert_a_value_to_its_any_type [2: a nested `match` of two classes] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d = false
+    let n = 1
+    let s: any Shape = Circle(r: 1.0)
+    let x: any Solid = Cube(s: 1.0)
+    let n2: any Named = x
+    let jo: (any Solid)? = x
+    let r = if c { s } else {
+        match n {
+            0 => Circle(r: 1.0)
+            _ => Rect(w: 1.0)
+        }
+    }
+    let t: any Shape = r
+}
+=== expect clean ===
+=== case a_sibling_type_should_not_convert_a_value_to_its_any_type [3: a member wider than the sibling] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d = false
+    let n = 1
+    let s: any Shape = Circle(r: 1.0)
+    let x: any Solid = Cube(s: 1.0)
+    let n2: any Named = x
+    let jo: (any Solid)? = x
+    let r = if c { x } else if d { Cube(s: 1.0) } else { n2 }
+    let t: any Named = r
+}
+=== expect clean ===
+=== case a_sibling_type_should_not_convert_a_value_to_its_any_type [4: a `None` after a member wider than the sibling] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d = false
+    let n = 1
+    let s: any Shape = Circle(r: 1.0)
+    let x: any Solid = Cube(s: 1.0)
+    let n2: any Named = x
+    let jo: (any Solid)? = x
+    let r = if c { x } else if d { n2 } else { None }
+    let t: (any Named)? = r
+}
+=== expect clean ===
+=== case a_sibling_type_should_not_convert_a_value_to_its_any_type [5: a loop in a branch] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d = false
+    let n = 1
+    let s: any Shape = Circle(r: 1.0)
+    let x: any Solid = Cube(s: 1.0)
+    let n2: any Named = x
+    let jo: (any Solid)? = x
+    let r = if c { s } else { loop { break Circle(r: 1.0) } }
+    let t: any Shape = r
+}
+=== expect clean ===
+=== case a_sibling_type_should_not_convert_a_value_to_its_any_type [6: a loop of two classes in a branch] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d = false
+    let n = 1
+    let s: any Shape = Circle(r: 1.0)
+    let x: any Solid = Cube(s: 1.0)
+    let n2: any Named = x
+    let jo: (any Solid)? = x
+    let r = if c { s } else {
+        loop {
+            if d { break Circle(r: 1.0) }
+            break Rect(w: 1.0)
+        }
+    }
+    let t: any Shape = r
+}
+=== expect clean ===
+=== case a_sibling_type_should_not_convert_a_value_to_its_any_type [7: a loop value wider than the sibling] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d = false
+    let n = 1
+    let s: any Shape = Circle(r: 1.0)
+    let x: any Solid = Cube(s: 1.0)
+    let n2: any Named = x
+    let jo: (any Solid)? = x
+    let r = if c { x } else { loop { break n2 } }
+    let t: any Named = r
+}
+=== expect clean ===
+=== case a_sibling_type_should_not_convert_a_value_to_its_any_type [8: a later `break` value that holds a join] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d = false
+    let n = 1
+    let s: any Shape = Circle(r: 1.0)
+    let x: any Solid = Cube(s: 1.0)
+    let n2: any Named = x
+    let jo: (any Solid)? = x
+    let r = loop {
+        if d { break x }
+        break if c { n2 } else { Cube(s: 1.0) }
+    }
+    let t: any Named = r
+}
+=== expect clean ===
+=== case a_sibling_type_should_not_convert_a_value_to_its_any_type [9: a `??` default that holds a join] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d = false
+    let n = 1
+    let s: any Shape = Circle(r: 1.0)
+    let x: any Solid = Cube(s: 1.0)
+    let n2: any Named = x
+    let jo: (any Solid)? = x
+    let r = jo ?? if d { n2 } else { Cube(s: 1.0) }
+    let t: any Named = r
+}
+=== expect clean ===
+=== case a_sibling_type_should_not_convert_a_value_to_its_any_type [10: a `??` default that is a block] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d = false
+    let n = 1
+    let s: any Shape = Circle(r: 1.0)
+    let x: any Solid = Cube(s: 1.0)
+    let n2: any Named = x
+    let jo: (any Solid)? = x
+    let r = jo ?? { if d { n2 } else { Cube(s: 1.0) } }
+    let t: any Named = r
+}
+=== expect clean ===
+=== case a_sibling_type_should_not_convert_a_value_to_its_any_type [11: a `Some` of a value wider than the sibling] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d = false
+    let n = 1
+    let s: any Shape = Circle(r: 1.0)
+    let x: any Solid = Cube(s: 1.0)
+    let n2: any Named = x
+    let jo: (any Solid)? = x
+    let r = if c { x } else { Some(n2) }
+    let t: (any Named)? = r
+}
+=== expect clean ===
+=== case a_sibling_type_should_not_convert_a_value_to_its_any_type [12: a `Some` of a join wider than the sibling] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d = false
+    let n = 1
+    let s: any Shape = Circle(r: 1.0)
+    let x: any Solid = Cube(s: 1.0)
+    let n2: any Named = x
+    let jo: (any Solid)? = x
+    let r = if c { x } else { Some(if d { n2 } else { Cube(s: 1.0) }) }
+    let t: (any Named)? = r
+}
+=== expect clean ===
+=== case coalesce_should_join_its_payload_and_its_default_to_the_any_type [0: a class payload and an `any` default] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c: Circle? = None
+    let s: any Shape = Rect(w: 1.0)
+    let r = c ?? s
+}
+=== expect clean ===
+=== case coalesce_should_join_its_payload_and_its_default_to_the_any_type [1: with an expected `any` type] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c: Circle? = None
+    let s: any Shape = Rect(w: 1.0)
+    let r: any Shape = c ?? s
+}
+=== expect clean ===
+=== case coalesce_should_join_its_payload_and_its_default_to_the_any_type [2: with an expected optional `any` type] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c: Circle? = None
+    let s: any Shape = Rect(w: 1.0)
+    let r: (any Shape)? = c ?? s
+}
+=== expect clean ===
+=== case coalesce_should_join_its_payload_and_its_default_to_the_any_type [3: an `any` payload and a class default] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let o: (any Shape)? = None
+    let r = o ?? Circle(r: 1.0)
+}
+=== expect clean ===
+=== case coalesce_should_join_its_payload_and_its_default_to_the_any_type [4: a class payload and an optional `any` default] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c: Circle? = None
+    let o: (any Shape)? = None
+    let r = c ?? o
+}
+=== expect clean ===
+=== case coalesce_should_join_its_payload_and_its_default_to_the_any_type [5: a narrower `any` payload and a wider `any` default] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let x: any Solid = Cube(s: 1.0)
+    let jo: (any Solid)? = x
+    let none: (any Solid)? = None
+    let n2: any Named = x
+    let r: any Named = jo ?? n2
+    let t: any Named = none ?? n2
+}
+=== expect clean ===
+=== case coalesce_should_join_its_payload_and_its_default_to_the_any_type [6: a chain, in either grouping] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c: Circle? = None
+    let d: Rect? = None
+    let s: any Shape = Rect(w: 1.0)
+    let r = c ?? d ?? s
+    let t = c ?? (d ?? s)
+}
+=== expect clean ===
+=== case coalesce_should_join_its_payload_and_its_default_to_the_any_type [7: two classes that both conform] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c: Circle? = None
+    let r = c ?? Rect(w: 1.0)
+}
+=== expect codes ===
+E0032 35:15
+=== case a_join_of_an_any_value_and_an_optional_should_stay_optional [0: `None` beside an `any` value, in an `if`] ===
+=== source ===
+fn main() {
+    let d: any Display = 1
+    let r = if true { d } else { None }
+    print(r ?? 9)
+}
+=== expect clean ===
+=== case a_join_of_an_any_value_and_an_optional_should_stay_optional [1: `??` of two optional `any` values] ===
+=== source ===
+fn main() {
+    let a: (any Display)? = None
+    let b: (any Display)? = None
+    let c = a ?? b
+    print(c ?? 9)
+}
+=== expect clean ===
+=== case a_join_of_an_any_value_and_an_optional_should_stay_optional [2: `Some` beside an `any` value, in an `if`] ===
+=== source ===
+fn main() {
+    let d: any Display = 1
+    let r = if false { d } else { Some(2) }
+    print(r ?? 9)
+}
+=== expect clean ===
+=== case a_join_of_an_any_value_and_an_optional_should_stay_optional [3: `None` beside an `any` value] ===
+=== source ===
+fn main() {
+    let d: any Display = 1
+    let r = if true { d } else { None }
+    print(r)
+}
+=== expect codes ===
+W0015 4:11
+=== case a_join_of_an_any_value_and_an_optional_should_stay_optional [4: `Some` beside an `any` value] ===
+=== source ===
+fn main() {
+    let d: any Display = 1
+    let r = if true { d } else { Some(2) }
+    print(r)
+}
+=== expect codes ===
+W0015 4:11
+=== case a_join_of_an_any_value_and_an_optional_should_stay_optional [5: `??` of an optional `any` value and `None`] ===
+=== source ===
+fn main() {
+    let o: (any Display)? = None
+    let k = o ?? None
+    print(k)
+}
+=== expect codes ===
+W0015 4:11
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [0: `Some` of a number after an `any` value] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let r = [d, Some(2)]
+}
+=== expect clean ===
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [1: `Some` of a string after an `any` value] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let r = [d, Some("a")]
+}
+=== expect clean ===
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [2: `Some` of a class after an `any` value] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let s: any Shape = Circle(r: 1.0)
+    let r = [s, Some(Circle(r: 2.0))]
+}
+=== expect clean ===
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [3: `Some` of a class before an `any` value] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let s: any Shape = Circle(r: 1.0)
+    let r = [Some(Circle(r: 2.0)), s]
+}
+=== expect clean ===
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [4: an `any` value that joins an `any` value of another interfac] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let s: any Shape = Circle(r: 1.0)
+    let d: any Display = 1
+    let r = [s, d, Some(2)]
+}
+=== expect clean ===
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [5: a `Some` of an `any` value before an `any` value] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let s: any Shape = Circle(r: 1.0)
+    let d: any Display = 1
+    let r = [Some(s), d]
+}
+=== expect clean ===
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [6: an array of an `any` value and a number beside an array of a] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let c = true
+    let r = if c { [d] } else { [d, 2] }
+}
+=== expect clean ===
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [7: an array of an `any` value beside an array of an optional `a] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let o: (any Display)? = None
+    let c = true
+    let r = if c { [o] } else { [d] }
+}
+=== expect clean ===
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [8: an array of a number beside an array of an optional `any` va] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let o: (any Display)? = None
+    let c = true
+    let r = if c { [o] } else { [2] }
+}
+=== expect clean ===
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [9: an empty array in an array beside an array of an array of an] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let c = true
+    let r = if c { [[d]] } else { [[]] }
+}
+=== expect clean ===
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [10: an empty array in an array beside an array that holds one] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let ys: [[any Display]] = [[]]
+    let c = true
+    let r = if c { ys } else { [[]] }
+}
+=== expect clean ===
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [11: an empty array beside an array of an `any` value] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let c = true
+    let r = if c { [d] } else { [] }
+}
+=== expect clean ===
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [12: an array of `Some` beside an array that holds a `Some` and a] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let c = true
+    let r = if c { [d, Some(2)] } else { [Some(2)] }
+}
+=== expect clean ===
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [13: `Some` of a number before an `any` value, as in an `if`] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let r = [Some(2), d]
+}
+=== expect codes ===
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [14: an optional number after an `any` value] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let x: i64? = Some(5)
+    let r = [d, x]
+}
+=== expect codes ===
+E0032 36:13
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [15: an array of an optional number beside an array of an `any` v] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let x: i64? = Some(5)
+    let c = true
+    let r = if c { [d] } else { [x] }
+}
+=== expect codes ===
+E0032 37:13
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [16: an array of an `any` value of another interface beside an ar] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let s: any Shape = Circle(r: 1.0)
+    let n: any Named = Cube(s: 1.0)
+    let c = true
+    let r = if c { [s] } else { [n] }
+}
+=== expect codes ===
+E0032 37:13
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [17: an `any` value of another interface after a `Some` of a clas] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let s: any Shape = Circle(r: 1.0)
+    let n: any Named = Cube(s: 1.0)
+    let r = [Some(Circle(r: 2.0)), s, n]
+}
+=== expect codes ===
+E0032 36:13
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [18: an array of an optional number beside an array of an optiona] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let o: (any Display)? = None
+    let x: i64? = Some(5)
+    let c = true
+    let r = if c { [o] } else { [x] }
+}
+=== expect codes ===
+E0032 37:13
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [19: a `None` in an array in an array beside an array of an array] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let c = true
+    let r = if c { [[d]] } else { [[None]] }
+}
+=== expect codes ===
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [20: an array of a `Some` beside an array of an `any` value, in a] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let c = true
+    let r = if c { [d] } else { [Some(2)] }
+}
+=== expect codes ===
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [21: an optional number after a `Some` of a class and an `any` va] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let s: any Shape = Circle(r: 1.0)
+    let x: i64? = Some(5)
+    let r = [Some(Circle(r: 2.0)), s, x]
+}
+=== expect codes ===
+E0032 36:13
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [22: a `Some` of a class that does not conform, after a `Some` of] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let s: any Shape = Circle(r: 1.0)
+    let r = [Some(Circle(r: 2.0)), Some(Kelvin(k: 1.0)), s]
+}
+=== expect codes ===
+E0032 35:13
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [23: a generic call that makes an optional number after an `any`] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn opt<T>(x: T) -> T? { Some(x) }
+fn main() {
+    let d: any Display = 1
+    let r = [d, opt(2)]
+}
+=== expect codes ===
+=== case an_array_literal_should_join_a_some_with_an_any_element_as_an_if_does [24: a `Some` of a class that does not conform before an `any` va] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let s: any Shape = Circle(r: 1.0)
+    let r = [Some(Kelvin(k: 1.0)), s]
+}
+=== expect codes ===
+E0032 35:13
+=== case an_optional_beside_an_any_value_should_stay_a_mistake_where_no_type_is_written [0: `break` of an optional after an `any` value] ===
+=== source ===
+fn main() {
+    let d: any Display = 1
+    let x: i64? = Some(5)
+    let c = true
+    let r = loop {
+        if c { break d }
+        break x
+    }
+    print(r)
+}
+=== expect codes ===
+E0032 5:13
+=== case an_optional_beside_an_any_value_should_stay_a_mistake_where_no_type_is_written [1: `??` of an optional `any` value and an optional number] ===
+=== source ===
+fn main() {
+    let x: i64? = Some(5)
+    let o: (any Display)? = None
+    let r = o ?? x
+    print(r)
+}
+=== expect codes ===
+E0032 4:15
+=== case an_optional_beside_an_any_value_should_stay_a_mistake_where_no_type_is_written [2: `==` of an `any` value and an optional number] ===
+=== source ===
+fn main() {
+    let d: any Display = 1
+    let x: i64? = Some(5)
+    let r = d == x
+    print(r)
+}
+=== expect codes ===
+E0047 4:13
+=== case an_optional_beside_an_any_value_should_stay_a_mistake_where_no_type_is_written [3: `??` of an optional default, under a written `any` type] ===
+=== source ===
+fn main() {
+    let x: i64? = Some(5)
+    let o: (any Display)? = None
+    let r: any Display = o ?? x
+    print(r)
+}
+=== expect codes ===
+E0032 4:31
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [0: an `any` value beside optional `any` values] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let r = if c { [o] } else { [d] }
+}
+=== expect codes ===
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [1: a number beside optional `any` values] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let r = if c { [o] } else { [2] }
+}
+=== expect codes ===
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [2: an optional number beside optional `any` values] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let r = if c { [o] } else { [x] }
+}
+=== expect codes ===
+E0032 39:13
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [3: an empty array beside arrays of `any` values] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let r = if c { [[d]] } else { [[]] }
+}
+=== expect codes ===
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [4: an empty array beside a local of arrays of `any` values] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let ys: [[any Display]] = [[d]]
+    let r = if c { ys } else { [[]] }
+}
+=== expect codes ===
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [5: a `None` beside arrays of `any` values] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let r = if c { [[d]] } else { [[None]] }
+}
+=== expect codes ===
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [6: an array of `any` values beside optional arrays of them] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let r = if c { [Some([d])] } else { [[d]] }
+}
+=== expect codes ===
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [7: an array of `any` values beside a local optional array of th] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let ys: [any Display]? = Some([d])
+    let r = if c { [ys] } else { [[d]] }
+}
+=== expect codes ===
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [8: a number after an empty array beside arrays of `any` values] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let r = if c { [[d]] } else { [[], 2] }
+}
+=== expect codes ===
+E0032 39:13
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [9: a number after two empty arrays beside arrays of `any` value] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let r = if c { [[d]] } else { [[], [], 2] }
+}
+=== expect codes ===
+E0032 39:13
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [10: an optional number beside `any` values] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let r = if c { [d] } else { [x] }
+}
+=== expect codes ===
+E0032 39:13
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [11: a `Some` of a number beside `any` values] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let r = if c { [d] } else { [Some(2)] }
+}
+=== expect codes ===
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [12: an optional number beside `any` values, under a written type] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let r: [any Display] = if c { [d] } else { [x] }
+}
+=== expect codes ===
+E0032 39:49
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [13: a `Some` of a number beside `any` values, under a written ty] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let r: [any Display] = if c { [d] } else { [Some(2)] }
+}
+=== expect codes ===
+E0032 39:54
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [14: a `None` beside `any` values, under a written optional type] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let r: [(any Display)?] = if c { [d] } else { [None] }
+}
+=== expect codes ===
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [15: an object beside `any` values, under a written type] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let r: [any Shape] = if c { [s] } else { [Circle(r: 2.0)] }
+}
+=== expect codes ===
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [16: a `None` beside `any` values] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let r = if c { [d] } else { [None] }
+}
+=== expect codes ===
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [17: a `Some` of an object beside `any` values] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let r = if c { [s] } else { [Some(Circle(r: 2.0))] }
+}
+=== expect codes ===
+=== case a_branch_array_should_report_the_element_that_leaves_the_earlier_elements [18: a number beside `any` values of an interface it does not con] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let s: any Shape = Circle(r: 1.0)
+    let r = if c { [s] } else { [2] }
+}
+=== expect codes ===
+E0032 39:13
+=== case a_some_beside_an_any_should_not_box_an_optional_argument_into_a_bare_any [0: an array of a `Some` of an optional beside optional `any` va] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let s: any Shape = Circle(r: 1.0)
+    let so: (any Shape)? = Some(Circle(r: 1.0))
+    let cx: Circle? = Some(Circle(r: 3.0))
+    let r = if c { [o] } else { [Some(x)] }
+}
+=== expect codes ===
+E0032 42:13
+=== case a_some_beside_an_any_should_not_box_an_optional_argument_into_a_bare_any [1: the same one level deeper] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let s: any Shape = Circle(r: 1.0)
+    let so: (any Shape)? = Some(Circle(r: 1.0))
+    let cx: Circle? = Some(Circle(r: 3.0))
+    let r = if c { [[o]] } else { [[Some(x)]] }
+}
+=== expect codes ===
+E0032 42:13
+=== case a_some_beside_an_any_should_not_box_an_optional_argument_into_a_bare_any [2: an array of a `Some` of an empty optional] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let s: any Shape = Circle(r: 1.0)
+    let so: (any Shape)? = Some(Circle(r: 1.0))
+    let cx: Circle? = Some(Circle(r: 3.0))
+    let r = if c { [o] } else { [Some(y)] }
+}
+=== expect codes ===
+E0032 42:13
+=== case a_some_beside_an_any_should_not_box_an_optional_argument_into_a_bare_any [3: an `if`] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let s: any Shape = Circle(r: 1.0)
+    let so: (any Shape)? = Some(Circle(r: 1.0))
+    let cx: Circle? = Some(Circle(r: 3.0))
+    let r = if c { o } else { Some(y) }
+}
+=== expect codes ===
+E0032 42:13
+=== case a_some_beside_an_any_should_not_box_an_optional_argument_into_a_bare_any [4: a `match`] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let s: any Shape = Circle(r: 1.0)
+    let so: (any Shape)? = Some(Circle(r: 1.0))
+    let cx: Circle? = Some(Circle(r: 3.0))
+    let r = match c { true => o; false => Some(y) }
+}
+=== expect codes ===
+E0032 42:13
+=== case a_some_beside_an_any_should_not_box_an_optional_argument_into_a_bare_any [5: the default of `??`] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let s: any Shape = Circle(r: 1.0)
+    let so: (any Shape)? = Some(Circle(r: 1.0))
+    let cx: Circle? = Some(Circle(r: 3.0))
+    let r = o ?? Some(y)
+}
+=== expect codes ===
+E0032 42:15
+=== case a_some_beside_an_any_should_not_box_an_optional_argument_into_a_bare_any [6: an array of a `Some` of a `Some`] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let s: any Shape = Circle(r: 1.0)
+    let so: (any Shape)? = Some(Circle(r: 1.0))
+    let cx: Circle? = Some(Circle(r: 3.0))
+    let r = if c { [o] } else { [Some(Some(2))] }
+}
+=== expect codes ===
+=== case a_some_beside_an_any_should_not_box_an_optional_argument_into_a_bare_any [7: a written optional `any` type, which the optional does not c] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let s: any Shape = Circle(r: 1.0)
+    let so: (any Shape)? = Some(Circle(r: 1.0))
+    let cx: Circle? = Some(Circle(r: 3.0))
+    let r: (any Display)? = if c { o } else { Some(y) }
+}
+=== expect codes ===
+E0032 42:52
+=== case a_some_beside_an_any_should_not_box_an_optional_argument_into_a_bare_any [8: a written array of an optional `any` type, which the optiona] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let s: any Shape = Circle(r: 1.0)
+    let so: (any Shape)? = Some(Circle(r: 1.0))
+    let cx: Circle? = Some(Circle(r: 3.0))
+    let r: [(any Display)?] = [Some(y)]
+}
+=== expect codes ===
+E0032 42:37
+=== case a_some_beside_an_any_should_not_box_an_optional_argument_into_a_bare_any [9: a `Some` of an optional beside a bare `any` value] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let s: any Shape = Circle(r: 1.0)
+    let so: (any Shape)? = Some(Circle(r: 1.0))
+    let cx: Circle? = Some(Circle(r: 3.0))
+    let r = if c { d } else { Some(x) }
+}
+=== expect codes ===
+E0032 42:13
+=== case a_some_beside_an_any_should_not_box_an_optional_argument_into_a_bare_any [10: the same in an array with no sibling] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let s: any Shape = Circle(r: 1.0)
+    let so: (any Shape)? = Some(Circle(r: 1.0))
+    let cx: Circle? = Some(Circle(r: 3.0))
+    let r = [d, Some(x)]
+}
+=== expect codes ===
+E0032 42:13
+=== case a_some_beside_an_any_should_not_box_an_optional_argument_into_a_bare_any [11: a `Some` of a number beside a bare `any` value, which conver] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(7)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let s: any Shape = Circle(r: 1.0)
+    let so: (any Shape)? = Some(Circle(r: 1.0))
+    let cx: Circle? = Some(Circle(r: 3.0))
+    let r = [d, Some(2)]
+}
+=== expect codes ===
+=== case an_optional_should_not_convert_to_a_bare_any [0: a written type] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let e: any Display = x
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+E0032 40:26
+=== case an_optional_should_not_convert_to_a_bare_any [1: a written type, from an optional `any` value] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let e: any Display = o
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+E0032 40:26
+=== case an_optional_should_not_convert_to_a_bare_any [2: a parameter] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    show(x)
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+E0032 40:10
+=== case an_optional_should_not_convert_to_a_bare_any [3: a field] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let b = B(v: x)
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+E0032 40:18
+=== case an_optional_should_not_convert_to_a_bare_any [4: an array of a written type] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let xs: [any Display] = [x]
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+E0032 40:30
+=== case an_optional_should_not_convert_to_a_bare_any [5: an optional class, where a class `any` type is written] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let k: any Shape = cx
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+E0032 40:24
+=== case an_optional_should_not_convert_to_a_bare_any [6: a `Some` of an optional after an optional `any` value, in a] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let r = pick(o, Some(y))
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+E0032 40:13
+=== case an_optional_should_not_convert_to_a_bare_any [7: the same in a generic class] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let r = P(a: o, b: Some(y))
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+E0032 40:13
+=== case an_optional_should_not_convert_to_a_bare_any [8: the same in a generic enum case] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let r = Cs.Two(o, Some(y))
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+E0032 40:13
+=== case an_optional_should_not_convert_to_a_bare_any [9: an optional after an `any` value, in a generic call] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let r = pick(d, x)
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+E0032 40:13
+=== case an_optional_should_not_convert_to_a_bare_any [10: the same in a generic class] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let r = P(a: d, b: x)
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+E0032 40:13
+=== case an_optional_should_not_convert_to_a_bare_any [11: a `Some` of a number after an `any` value, in a generic call] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let r = pick(d, Some(2))
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+=== case an_optional_should_not_convert_to_a_bare_any [12: a hint with no `any` type and an optional argument of anothe] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let k: i64?? = None
+    let z: f64? = 1.0
+    let r = if c { k } else { Some(z) }
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+E0032 42:13
+=== case an_optional_should_not_convert_to_a_bare_any [13: a `Some` of an `any` value] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let w: (any Display)? = Some(d)
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+=== case an_optional_should_not_convert_to_a_bare_any [14: a `None`] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let w: (any Display)? = None
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+=== case an_optional_should_not_convert_to_a_bare_any [15: a `Some` of a number beside an `any` value] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let r = [d, Some(2)]
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+=== case an_optional_should_not_convert_to_a_bare_any [16: the same in an `if`] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let r = if c { d } else { Some(2) }
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+=== case an_optional_should_not_convert_to_a_bare_any [17: a bound type parameter at an optional] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let r = wrap(x)
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+=== case an_optional_should_not_convert_to_a_bare_any [18: a `Some` of an `any` value after an optional `any` value, in] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let r = pick(o, Some(d))
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+=== case an_optional_should_not_convert_to_a_bare_any [19: a `None` after an optional `any` value, in a generic call] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let r = pick(o, None)
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+=== case an_optional_should_not_convert_to_a_bare_any [20: an unwrapped optional] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let c = true
+    let d: any Display = 1
+    let o: (any Display)? = Some(d)
+    let x: i64? = Some(5)
+    let y: i64? = None
+    let cx: Circle? = Some(Circle(r: 1.0))
+    let e: any Display = x ?? 0
+}
+fn pick<T>(a: T, b: T) -> T { b }
+struct P<T> {
+    a: T
+    b: T
+}
+enum Cs<T> {
+    Two(T, T)
+}
+fn wrap<T: Display>(v: T) -> any Display { v }
+fn show(v: any Display) {}
+struct B {
+    v: any Display
+}
+
+=== expect codes ===
+=== case an_optional_should_not_convert_to_a_bare_any [21: a return] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn give(v: i64?) -> any Display { v }
+fn main() {}
+=== expect codes ===
+E0032 33:35
+=== case equal_beside_an_any_value_should_need_the_eq_of_the_any_type [0: a number after] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let s: any Shape = Circle(r: 1.0)
+    let c = Circle(r: 2.0)
+    let o: (any Display)? = Some(d)
+    print(d == 1)
+}
+enum Slab: Shape {
+    Plain
+    fn area(self) -> f64 { 1.0 }
+}
+
+=== expect codes ===
+E0159 38:11
+=== case equal_beside_an_any_value_should_need_the_eq_of_the_any_type [1: a number before] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let s: any Shape = Circle(r: 1.0)
+    let c = Circle(r: 2.0)
+    let o: (any Display)? = Some(d)
+    print(1 == d)
+}
+enum Slab: Shape {
+    Plain
+    fn area(self) -> f64 { 1.0 }
+}
+
+=== expect codes ===
+E0159 38:16
+=== case equal_beside_an_any_value_should_need_the_eq_of_the_any_type [2: `!=`] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let s: any Shape = Circle(r: 1.0)
+    let c = Circle(r: 2.0)
+    let o: (any Display)? = Some(d)
+    print(d != 2)
+}
+enum Slab: Shape {
+    Plain
+    fn area(self) -> f64 { 1.0 }
+}
+
+=== expect codes ===
+E0159 38:11
+=== case equal_beside_an_any_value_should_need_the_eq_of_the_any_type [3: a string] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let s: any Shape = Circle(r: 1.0)
+    let c = Circle(r: 2.0)
+    let o: (any Display)? = Some(d)
+    print(d == "a")
+}
+enum Slab: Shape {
+    Plain
+    fn area(self) -> f64 { 1.0 }
+}
+
+=== expect codes ===
+E0159 38:11
+=== case equal_beside_an_any_value_should_need_the_eq_of_the_any_type [4: an `if`] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let s: any Shape = Circle(r: 1.0)
+    let c = Circle(r: 2.0)
+    let o: (any Display)? = Some(d)
+    if d == 1 { }
+}
+enum Slab: Shape {
+    Plain
+    fn area(self) -> f64 { 1.0 }
+}
+
+=== expect codes ===
+E0159 38:8
+=== case equal_beside_an_any_value_should_need_the_eq_of_the_any_type [5: an enum value] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let s: any Shape = Circle(r: 1.0)
+    let c = Circle(r: 2.0)
+    let o: (any Display)? = Some(d)
+    print(s == Slab.Plain)
+}
+enum Slab: Shape {
+    Plain
+    fn area(self) -> f64 { 1.0 }
+}
+
+=== expect codes ===
+E0159 38:11
+=== case equal_beside_an_any_value_should_need_the_eq_of_the_any_type [6: an enum value before] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let s: any Shape = Circle(r: 1.0)
+    let c = Circle(r: 2.0)
+    let o: (any Display)? = Some(d)
+    print(Slab.Plain == s)
+}
+enum Slab: Shape {
+    Plain
+    fn area(self) -> f64 { 1.0 }
+}
+
+=== expect codes ===
+E0159 38:25
+=== case equal_beside_an_any_value_should_need_the_eq_of_the_any_type [7: an object after] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let s: any Shape = Circle(r: 1.0)
+    let c = Circle(r: 2.0)
+    let o: (any Display)? = Some(d)
+    print(s == c)
+}
+enum Slab: Shape {
+    Plain
+    fn area(self) -> f64 { 1.0 }
+}
+
+=== expect codes ===
+E0159 38:11
+=== case equal_beside_an_any_value_should_need_the_eq_of_the_any_type [8: an object before] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let s: any Shape = Circle(r: 1.0)
+    let c = Circle(r: 2.0)
+    let o: (any Display)? = Some(d)
+    print(c == s)
+}
+enum Slab: Shape {
+    Plain
+    fn area(self) -> f64 { 1.0 }
+}
+
+=== expect codes ===
+E0159 38:16
+=== case equal_beside_an_any_value_should_need_the_eq_of_the_any_type [9: a `Some` beside an optional `any` value] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let s: any Shape = Circle(r: 1.0)
+    let c = Circle(r: 2.0)
+    let o: (any Display)? = Some(d)
+    print(o == Some(1))
+}
+enum Slab: Shape {
+    Plain
+    fn area(self) -> f64 { 1.0 }
+}
+
+=== expect codes ===
+E0159 38:11
+=== case equal_beside_an_any_value_should_need_the_eq_of_the_any_type [10: two `any` values] ===
+=== source ===
+interface Shape {
+    fn area(self) -> f64
+}
+interface Named {
+    fn name(self) -> string
+}
+interface Solid: Named {
+    fn volume(self) -> f64
+}
+interface Convert<T> {
+    fn convert(self) -> T
+}
+struct Circle: Shape {
+    r: f64
+    fn area(self) -> f64 { self.r }
+}
+struct Rect: Shape {
+    w: f64
+    fn area(self) -> f64 { self.w }
+}
+struct Cube: Solid {
+    s: f64
+    fn name(self) -> string { "cube" }
+    fn volume(self) -> f64 { self.s }
+}
+struct Kelvin {
+    k: f64
+}
+struct Celsius: Convert<Kelvin> {
+    c: f64
+    fn convert(self) -> Kelvin { Kelvin(k: self.c) }
+}
+fn main() {
+    let d: any Display = 1
+    let s: any Shape = Circle(r: 1.0)
+    let c = Circle(r: 2.0)
+    let o: (any Display)? = Some(d)
+    print(d == d)
+}
+enum Slab: Shape {
+    Plain
+    fn area(self) -> f64 { 1.0 }
+}
+
+=== expect codes ===
+E0159 38:11
+=== case equal_beside_an_any_value_should_need_the_eq_of_the_any_type [11] ===
+=== source ===
+fn main() {
+    let o: (any Display)? = None
+    print(o == None)
+}
+=== expect clean ===

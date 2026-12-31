@@ -1,4 +1,4 @@
-const r = 1..5
+const r = ..5
 
 fn main() {
     print(1)

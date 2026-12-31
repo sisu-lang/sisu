@@ -1,0 +1,24 @@
+// GIVEN an interface extension method called on a move-only receiver
+// WHEN `sisu check` runs on it
+// THEN it reports E0187 at 23:13 saying the method needs a copyable `Self`
+
+interface Named {
+    fn name(self) -> string
+}
+
+extend Named {
+    fn name_len(self) -> i64 {
+        self.name().len()
+    }
+}
+
+struct File: NoCopy, Named {
+    fn name(self) -> string {
+        "a"
+    }
+}
+
+fn main() {
+    let f = File()
+    let _ = f.name_len()
+}

@@ -167,3 +167,963 @@ fn a_prelude_block_of_a_built_in_type_should_be_plain_without_mut_self() {
         }
     }
 }
+
+#[test]
+fn extension_method_should_reject_move_only_receiver() {
+    let head = "\
+interface Named {
+    fn name(self) -> string
+}
+extend Named {
+    fn name_len(self) -> i64 {
+        self.name().len()
+    }
+}
+struct File: NoCopy, Named {
+    fn name(self) -> string { \"a\" }
+}
+struct Wrapper: Named {
+    f: File
+    fn name(self) -> string { self.f.name() }
+}
+";
+    let cases = [
+        (
+            "direct NoCopy struct receiver",
+            format!("{head}fn main() {{\n    let f = File()\n    let _ = f.name_len()\n}}"),
+            vec![(Code::MoveOnlyNeedsCopy, (18, 13))],
+        ),
+        (
+            "transitive move-only struct receiver",
+            format!(
+                "{head}fn main() {{\n    let w = Wrapper(f: File())\n    let _ = w.name_len()\n}}"
+            ),
+            vec![(Code::MoveOnlyNeedsCopy, (18, 13))],
+        ),
+        (
+            "bounded move-only type parameter receiver",
+            format!(
+                "{head}fn call<T: NoCopy & Named>(t: T) -> i64 {{\n    t.name_len()\n}}\nfn main() {{}}"
+            ),
+            vec![(Code::MoveOnlyNeedsCopy, (17, 5))],
+        ),
+    ];
+    for (row, src, want) in cases {
+        let got = codes_over(PRELUDE_SOURCE, &src);
+        assert_eq!(got, want, "row: {row}\nsrc:\n{src}");
+    }
+}
+
+#[test]
+fn extension_heads_should_allow_distinct_outer_types() {
+    let head = "\
+interface Source {
+    type Item
+}
+struct BoxA<T> { v: T }
+enum EnumA<T> { V(T) }
+interface Tag {}
+";
+    let pairs = [
+        ("i64 and f64", "Item = i64", "Item = f64", false),
+        ("i64 and u8", "Item = i64", "Item = u8", false),
+        ("bool and char", "Item = bool", "Item = char", false),
+        ("string and unit", "Item = string", "Item = unit", false),
+        (
+            "struct and enum",
+            "Item = BoxA<i64>",
+            "Item = EnumA<i64>",
+            false,
+        ),
+        ("array and optional", "Item = [T]", "Item = T?", true),
+        (
+            "function and any",
+            "Item = (i64) -> i64",
+            "Item = any Tag",
+            false,
+        ),
+    ];
+    for (row, first, second, generic) in pairs {
+        let kw = if generic { "extend<T>" } else { "extend" };
+        let src = format!(
+            "{head}\n{kw} Source<{first}> {{\n    fn f(self) {{}}\n}}\n{kw} Source<{second}> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+        );
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        let errors: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert!(errors.is_empty(), "row: {row}, got {errors:?}");
+    }
+}
+
+#[test]
+fn extension_heads_should_reject_clashing_extensions() {
+    let head = "\
+interface Source {
+    type Item
+    type Extra
+}
+interface Gen<T> {
+    type Item
+}
+struct BoxA<T> { v: T }
+";
+    let cases = [
+        (
+            "same struct head with different type arguments",
+            format!(
+                "{head}\nextend Source<Item = BoxA<i64>> {{\n    fn f(self) {{}}\n}}\nextend Source<Item = BoxA<string>> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+            ),
+        ),
+        (
+            "same array head",
+            format!(
+                "{head}\nextend<T> Source<Item = [T]> {{\n    fn f(self) {{}}\n}}\nextend Source<Item = [i64]> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+            ),
+        ),
+        (
+            "same optional head",
+            format!(
+                "{head}\nextend<T> Source<Item = T?> {{\n    fn f(self) {{}}\n}}\nextend Source<Item = i64?> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+            ),
+        ),
+        (
+            "same function head",
+            format!(
+                "{head}\nextend Source<Item = (i64) -> i64> {{\n    fn f(self) {{}}\n}}\nextend Source<Item = (string) -> bool> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+            ),
+        ),
+        (
+            "unheaded type parameter binding",
+            format!(
+                "{head}\nextend<T> Source<Item = T> {{\n    fn f(self) {{}}\n}}\nextend Source<Item = i64> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+            ),
+        ),
+        (
+            "mismatched interface arguments",
+            format!(
+                "{head}\nextend<T> Gen<T, Item = i64> {{\n    fn f(self) {{}}\n}}\nextend Gen<i64, Item = f64> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+            ),
+        ),
+        (
+            "zero versus one associated binding",
+            format!(
+                "{head}\nextend Source {{\n    fn f(self) {{}}\n}}\nextend Source<Item = i64> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+            ),
+        ),
+        (
+            "two versus one associated binding",
+            format!(
+                "{head}\nextend Source<Item = i64, Extra = bool> {{\n    fn f(self) {{}}\n}}\nextend Source<Item = f64> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+            ),
+        ),
+        (
+            "different associated types bound",
+            format!(
+                "{head}\nextend Source<Item = i64> {{\n    fn f(self) {{}}\n}}\nextend Source<Extra = f64> {{\n    fn f(self) {{}}\n}}\nfn main() {{}}"
+            ),
+        ),
+    ];
+    for (row, src) in cases {
+        let got: Vec<Code> = codes_over(PRELUDE_SOURCE, &src)
+            .into_iter()
+            .map(|(code, _)| code)
+            .collect();
+        assert_eq!(got, vec![Code::DefinedTwice], "row: {row}\nsrc:\n{src}");
+    }
+}
+
+#[test]
+fn interface_extension_should_reject_redefining_requirement() {
+    let src = "\
+interface R {
+    fn f(self)
+}
+extend R {
+    fn f(self) {}
+}
+fn main() {}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+    let [d] = &ds[..] else {
+        panic!("expected one diagnostic, got {ds:?}");
+    };
+    assert_eq!(d.code(), Code::DefinedTwice);
+    assert_eq!(at(src, d.span()), (5, 8));
+    let secondaries: Vec<_> = d.secondary().iter().map(|(s, _)| at(src, *s)).collect();
+    assert_eq!(secondaries, vec![(2, 8)]);
+}
+
+#[test]
+fn interface_extension_should_report_ambiguous_across_interfaces() {
+    let cases = [
+        (
+            "concrete type conforming to two unrelated interfaces",
+            "\
+interface I {}
+interface J {}
+extend I { fn tag(self) -> i64 { 1 } }
+extend J { fn tag(self) -> i64 { 2 } }
+struct S: I, J {}
+fn main() {
+    let s = S()
+    let _ = s.tag()
+}",
+            (8, 15),
+        ),
+        (
+            "bounded type parameter inheriting two extensions",
+            "\
+interface A {}
+interface B: A {}
+extend A { fn tag(self) -> i64 { 1 } }
+extend B { fn tag(self) -> i64 { 2 } }
+fn f<T: B>(t: T) -> i64 {
+    t.tag()
+}
+fn main() {}",
+            (6, 7),
+        ),
+        (
+            "any value inheriting two extensions",
+            "\
+interface A {}
+interface B: A {}
+extend A { fn tag(self) -> i64 { 1 } }
+extend B { fn tag(self) -> i64 { 2 } }
+fn f(a: any B) -> i64 {
+    a.tag()
+}
+fn main() {}",
+            (6, 7),
+        ),
+    ];
+    for (row, src, pos) in cases {
+        assert_eq!(
+            codes_over(PRELUDE_SOURCE, src),
+            vec![(Code::Ambiguous, pos)],
+            "row: {row}"
+        );
+    }
+}
+
+#[test]
+fn interface_extension_should_handle_open_receivers_without_cache_poisoning() {
+    let src = "\
+interface Source {
+    type Item
+    fn get(self) -> Item
+}
+extend Source<Item = i64> {
+    fn tag(self) -> i64 {
+        1
+    }
+}
+extend Source<Item = f64> {
+    fn tag(self) -> f64 {
+        2.0
+    }
+}
+struct Wrap<T>: Source {
+    type Item = T
+    value: T
+    fn get(self) -> T {
+        self.value
+    }
+}
+fn first() -> i64 {
+    let w = Wrap(value: 1)
+    let r: i64 = w.tag()
+    let _v: i64 = w.value
+    r
+}
+fn second() -> f64 {
+    let w = Wrap(value: 1.5)
+    let r: f64 = w.tag()
+    let _v: f64 = w.value
+    r
+}
+fn main() {
+    let _ = first()
+    let _ = second()
+}
+";
+    let program = parse_ok(src);
+    let prelude = prelude_program(PRELUDE_SOURCE);
+    let mut checker = Checker::new(&program, src, &prelude.text);
+    let items: Vec<&ast::Item> = program.items.iter().chain(&prelude.program.items).collect();
+    let declared = checker.declare_items(&items, program.items.len(), &program.broken);
+    (checker.lowered_enums, checker.lowered_structs) = checker.lower_types();
+    for (i, &(f, owner)) in declared.iter().enumerate() {
+        drop(checker.method_or_function(f, tir::FuncId(i), owner));
+    }
+    let diagnostics = checker.diagnostics.finish();
+    assert!(
+        diagnostics.is_empty(),
+        "expected clean check, got {diagnostics:?}"
+    );
+    assert!(
+        !checker.extension_index.has_open_key(),
+        "extension_index should never cache keys with holds_infer()"
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single table covering reordered, nested, Self, and alpha-renamed extension bindings"
+)]
+fn extension_matching_should_bind_reordered_nested_and_self_args() {
+    let cases = [
+        (
+            "extension parameter only in binding before interface arg param",
+            "\
+interface Base<A> {
+    type Item
+    fn get(self) -> Item
+}
+interface Sub<A>: Base<A> {}
+extend<X, Y> Sub<Y, Item = X> {
+    fn tag(self) -> i64 { 42 }
+}
+struct S: Sub<string> {
+    type Item = i64
+    fn get(self) -> i64 { 0 }
+}
+fn main() {
+    let _ = S().tag()
+}",
+        ),
+        (
+            "head-disjoint generic extensions with trailing binding param",
+            "\
+interface Gen<T> {
+    type Item
+    fn get(self) -> Item
+}
+extend<T, U> Gen<T, Item = U?> {
+    fn kind(self) -> i64 { 1 }
+}
+extend<T, U> Gen<T, Item = [U]> {
+    fn kind(self) -> i64 { 2 }
+}
+struct S1: Gen<i64> {
+    type Item = string?
+    fn get(self) -> string? { None }
+}
+struct S2: Gen<i64> {
+    type Item = [bool]
+    fn get(self) -> [bool] { [] }
+}
+fn main() {
+    let _ = S1().kind()
+    let _ = S2().kind()
+}",
+        ),
+        (
+            "reordered interface parameters on inherited associated type",
+            "\
+interface Base<A> {
+    type Item
+    fn get(self) -> Item
+}
+interface Sub<A, B>: Base<A> {}
+extend<T, U> Sub<U, T, Item = i64> {
+    fn kind(self) -> i64 { 1 }
+}
+extend<T, U> Sub<U, T, Item = f64> {
+    fn kind(self) -> i64 { 2 }
+}
+struct S: Sub<string, bool> {
+    type Item = i64
+    fn get(self) -> i64 { 0 }
+}
+fn main() {
+    let _ = S().kind()
+}",
+        ),
+        (
+            "nested interface argument on inherited associated type",
+            "\
+struct Wrap<T> { v: T }
+interface Base<A> {
+    type Item
+    fn get(self) -> Item
+}
+interface Sub<X>: Base<X> {}
+extend<T> Sub<Wrap<T>, Item = i64> {
+    fn kind(self) -> i64 { 1 }
+}
+extend<T> Sub<Wrap<T>, Item = f64> {
+    fn kind(self) -> i64 { 2 }
+}
+struct S: Sub<Wrap<string>> {
+    type Item = i64
+    fn get(self) -> i64 { 0 }
+}
+fn main() {
+    let _ = S().kind()
+}",
+        ),
+        (
+            "inherited Base<Self> with head-disjoint extensions",
+            "\
+interface Base<A> {
+    type Item
+    fn get(self) -> Item
+}
+interface Sub: Base<Self> {}
+extend Sub<Item = i64> {
+    fn kind(self) -> i64 { 1 }
+}
+extend Sub<Item = f64> {
+    fn kind(self) -> i64 { 2 }
+}
+struct S: Sub {
+    type Item = i64
+    fn get(self) -> i64 { 0 }
+}
+fn main() {
+    let _ = S().kind()
+}",
+        ),
+        (
+            "alpha-renamed extension parameters do not clash",
+            "\
+interface Gen<T> {
+    type Item
+    fn get(self) -> Item
+}
+extend<T, U> Gen<T, Item = U?> {
+    fn kind(self) -> i64 { 1 }
+}
+extend<U, T> Gen<T, Item = [U]> {
+    fn kind(self) -> i64 { 2 }
+}
+struct S1: Gen<i64> {
+    type Item = string?
+    fn get(self) -> string? { None }
+}
+struct S2: Gen<i64> {
+    type Item = [bool]
+    fn get(self) -> [bool] { [] }
+}
+fn main() {
+    let _ = S1().kind()
+    let _ = S2().kind()
+}",
+        ),
+    ];
+    for (row, src) in cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let errors: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert!(errors.is_empty(), "row: {row}, got {errors:?}");
+    }
+}
+
+#[test]
+fn generic_extension_method_should_infer_in_generic_calls() {
+    let head = "\
+interface I {}
+extend I {
+    fn make<U>(self) -> U? {
+        None
+    }
+}
+struct S: I {}
+fn pair<T>(a: T, b: T) -> [T] {
+    [a, b]
+}
+";
+    let cases = [
+        (
+            "concrete receiver",
+            format!("{head}fn main() {{\n    let s = S()\n    let _ = pair(s.make(), Some(1))\n}}"),
+        ),
+        (
+            "bounded type parameter receiver",
+            format!(
+                "{head}fn run<A: I>(a: A) -> i64 {{\n    pair(a.make(), Some(1)).len()\n}}\nfn main() {{\n    let _ = run(S())\n}}"
+            ),
+        ),
+        (
+            "any interface receiver",
+            format!(
+                "{head}fn run_any(a: any I) -> i64 {{\n    pair(a.make(), Some(1)).len()\n}}\nfn main() {{\n    let _ = run_any(S())\n}}"
+            ),
+        ),
+    ];
+    for (row, src) in cases {
+        let got = codes_over(PRELUDE_SOURCE, &src);
+        assert!(got.is_empty(), "row: {row}, got {got:?}");
+    }
+}
+
+#[test]
+fn conditional_conformance_on_open_receiver_should_still_report_any_and_eq_errors() {
+    let any_src = "\
+struct Box<T> {
+    v: T
+}
+interface Show {
+    fn show(self) -> string
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+extend<T: Show> Box<T>: Tag {
+    fn tag(self) -> i64 {
+        self.v.show().len()
+    }
+}
+fn take_any(x: any Tag) -> i64 {
+    x.tag()
+}
+fn main() {
+    let b = Box(v: 1)
+    print(take_any(b))
+}
+";
+    let (_, any_ds) = checked_with(PRELUDE_SOURCE, any_src);
+    let any_codes: Vec<Code> = any_ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(Diagnostic::code)
+        .collect();
+    assert_eq!(any_codes, vec![Code::NotConform], "any Tag: {any_ds:?}");
+
+    let eq_src = "\
+interface Marker {}
+struct Box<T> {
+    v: T
+}
+extend<T: Marker> Box<T>: Eq {
+    fn eq(self, other: Self) -> bool {
+        true
+    }
+}
+fn main() {
+    let b1 = Box(v: 1)
+    let b2 = Box(v: 2)
+    print(b1 == b2)
+}
+";
+    let (_, eq_ds) = checked_with(PRELUDE_SOURCE, eq_src);
+    let [d] = eq_ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("expected one error for conditional Eq, got {eq_ds:?}");
+    };
+    assert_eq!(d.code(), Code::NoOperator);
+    assert!(
+        !d.secondary().is_empty(),
+        "expected secondary span naming the failing conformance bound, got {d:?}"
+    );
+}
+
+#[test]
+fn extension_probes_should_stay_linear_across_generic_struct_instantiations() {
+    use std::fmt::Write as _;
+    let measure = |hit: bool| {
+        move |n: usize| {
+            let mut src = String::new();
+            let mut list = Vec::with_capacity(n);
+            for i in 0..n {
+                let _ = writeln!(src, "interface I{i} {{}}");
+                let _ = writeln!(src, "struct S{i} {{}}");
+                list.push(format!("I{i}"));
+            }
+            let target = if hit {
+                "I0"
+            } else {
+                let _ = writeln!(src, "interface Other {{}}");
+                "Other"
+            };
+            let _ = writeln!(src, "extend {target} {{ fn m(self) -> i64 {{ 0 }} }}");
+            let _ = writeln!(src, "struct Big<T>: {} {{\n    v: T\n}}", list.join(", "));
+            let _ = writeln!(src, "fn main() {{");
+            for i in 0..n {
+                let _ = writeln!(src, "    let _ = Big(v: S{i}()).m()");
+            }
+            let _ = writeln!(src, "}}");
+            EXTENSION_PROBES.set(0);
+            drop(checked_with(PRELUDE_SOURCE, &src));
+            EXTENSION_PROBES.get()
+        }
+    };
+    assert_near_linear_for_at("generic struct hits: ", 16, measure(true));
+    assert_near_linear_for_at("generic struct misses: ", 16, measure(false));
+}
+
+#[test]
+fn extension_probes_should_stay_linear_on_repeated_calls_across_many_interfaces() {
+    use std::fmt::Write as _;
+    crate::mir::tests::assert_near_linear_at(16, |n| {
+        let mut src = String::new();
+        let mut list = Vec::with_capacity(n);
+        for i in 0..n {
+            let _ = writeln!(src, "interface I{i} {{}}");
+            let _ = writeln!(src, "extend I{i} {{ fn tag(self) -> i64 {{ {i} }} }}");
+            list.push(format!("I{i}"));
+        }
+        let _ = writeln!(src, "struct Big: {} {{}}", list.join(", "));
+        let _ = writeln!(src, "fn main() {{\n    let b = Big()");
+        for _ in 0..n {
+            let _ = writeln!(src, "    let _ = b.tag()");
+        }
+        let _ = writeln!(src, "}}");
+        EXTENSION_PROBES.set(0);
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        let ambig = ds.iter().filter(|d| d.code() == Code::Ambiguous).count();
+        assert_eq!(ambig, n, "each call should report ambiguity once");
+        EXTENSION_PROBES.get()
+    });
+}
+
+#[test]
+fn extension_probes_should_stay_subquadratic_in_program_size() {
+    use std::fmt::Write as _;
+    let measure = |s_target: usize| {
+        let k = s_target.isqrt();
+        let mut src = String::new();
+        let mut ifaces = Vec::with_capacity(k);
+        for i in 0..k {
+            let _ = writeln!(src, "interface I{i} {{}}");
+            let _ = writeln!(src, "extend I{i} {{");
+            for m in 0..k {
+                let _ = writeln!(src, "    fn m{m}(self) -> i64 {{ {m} }}");
+            }
+            let _ = writeln!(src, "}}");
+            ifaces.push(format!("I{i}"));
+        }
+        let conform = ifaces.join(", ");
+        for t in 0..k {
+            let _ = writeln!(src, "struct T{t}: {conform} {{}}");
+        }
+        let _ = writeln!(src, "fn main() {{");
+        for t in 0..k {
+            let _ = writeln!(src, "    let v{t} = T{t}()");
+            for m in 0..k {
+                let _ = writeln!(src, "    let _ = v{t}.m{m}()");
+            }
+        }
+        let _ = writeln!(src, "}}");
+        EXTENSION_PROBES.set(0);
+        drop(checked_with(PRELUDE_SOURCE, &src));
+        EXTENSION_PROBES.get()
+    };
+    let s1 = 16 * 16;
+    let s2 = 2 * s1;
+    crate::mir::tests::assert_subquadratic(measure(s1), measure(s2));
+}
+
+#[test]
+fn extension_probes_should_stay_linear_across_distinct_methods_on_many_interfaces() {
+    use std::fmt::Write as _;
+    let measure = |hit: bool| {
+        move |n: usize| {
+            let mut src = String::new();
+            let mut list = Vec::with_capacity(n);
+            for i in 0..n {
+                let _ = writeln!(src, "interface I{i} {{}}");
+                list.push(format!("I{i}"));
+            }
+            let target = if hit {
+                "I0"
+            } else {
+                let _ = writeln!(src, "interface Other {{}}");
+                "Other"
+            };
+            let _ = writeln!(src, "extend {target} {{");
+            for i in 0..n {
+                let _ = writeln!(src, "    fn m{i}(self) -> i64 {{ {i} }}");
+            }
+            let _ = writeln!(src, "}}");
+            let _ = writeln!(src, "struct Big: {} {{}}", list.join(", "));
+            let _ = writeln!(src, "fn main() {{\n    let b = Big()");
+            for i in 0..n {
+                let _ = writeln!(src, "    let _ = b.m{i}()");
+            }
+            let _ = writeln!(src, "}}");
+            EXTENSION_PROBES.set(0);
+            drop(checked_with(PRELUDE_SOURCE, &src));
+            EXTENSION_PROBES.get()
+        }
+    };
+    assert_near_linear_for_at("distinct method hits: ", 16, measure(true));
+    assert_near_linear_for_at("distinct method misses: ", 16, measure(false));
+}
+
+#[test]
+fn extension_probes_should_stay_linear_across_single_interface_structs() {
+    use std::fmt::Write as _;
+    crate::mir::tests::assert_near_linear_at(16, |n| {
+        let mut src = String::new();
+        for i in 0..n {
+            let _ = writeln!(src, "interface I{i} {{}}");
+            let _ = writeln!(src, "extend I{i} {{ fn tag(self) -> i64 {{ {i} }} }}");
+            let _ = writeln!(src, "struct S{i}: I0 {{}}");
+        }
+        let _ = writeln!(src, "fn main() {{");
+        for i in 0..n {
+            let _ = writeln!(src, "    let _ = S{i}().tag()");
+        }
+        let _ = writeln!(src, "}}");
+        EXTENSION_PROBES.set(0);
+        drop(checked_with(PRELUDE_SOURCE, &src));
+        EXTENSION_PROBES.get()
+    });
+}
+
+#[test]
+fn interface_extension_should_reject_unsatisfied_bound_on_bound_and_concrete_receiver() {
+    let src = "\
+interface Marker {}
+interface Base {
+    type Item
+    fn id(self) -> Item
+}
+extend<T: Marker> Base<Item = T> {
+    fn tagged(self) -> T {
+        self.id()
+    }
+}
+struct Plain: Base {
+    type Item = i64
+    fn id(self) -> i64 {
+        0
+    }
+}
+fn call_bound<U: Base>(u: U) -> U.Item {
+    u.tagged()
+}
+fn main() {
+    let p = Plain()
+    let _ = p.tagged()
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+    let errors: Vec<_> = ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(Diagnostic::code)
+        .collect();
+    assert!(
+        errors.len() >= 2 && errors.iter().all(|&c| c == Code::NotConform),
+        "expected NotConform on bound and concrete receivers, got {ds:?}"
+    );
+}
+
+#[test]
+fn interface_extension_should_reject_unused_param_and_self_annotation() {
+    let unused = "interface I {}\nextend<T> I { fn m(self) -> i64 { 0 } }\nfn main() {}\n";
+    assert!(
+        codes_over(PRELUDE_SOURCE, unused)
+            .into_iter()
+            .any(|(c, _)| c == Code::CannotExtend)
+    );
+
+    let self_ann = "interface I {}\nextend I { fn m(mut self: I) -> i64 { 0 } }\nfn main() {}\n";
+    assert!(
+        codes_over(PRELUDE_SOURCE, self_ann)
+            .into_iter()
+            .any(|(c, _)| c == Code::Expected)
+    );
+}
+
+#[test]
+fn interface_extension_should_reject_spurious_type_arguments() {
+    let src = "\
+interface Shape {
+    fn area(self) -> i64
+}
+extend Shape {
+    fn label(self) -> string {
+        \"ext:{self.area()}\"
+    }
+}
+struct Box: Shape {
+    n: i64
+    fn area(self) -> i64 {
+        self.n
+    }
+}
+fn via_bound<T: Shape>(t: T) -> string {
+    t.label<i64>()
+}
+fn main() {
+    let b = Box(n: 5)
+    print(b.label<NonExistentType>())
+    print(via_bound(b))
+    let a: any Shape = b
+    print(a.label<i64>())
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+    let found: Vec<_> = ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(|d| (d.code(), at(src, d.span())))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (Code::TypeArguments, (16, 12)),
+            (Code::TypeArguments, (20, 18)),
+            (Code::TypeArguments, (23, 18)),
+        ]
+    );
+}
+
+#[test]
+fn assoc_bound_interface_extension_should_match_generic_receiver() {
+    let single = "\
+interface Source {
+    type Item
+    fn get(self) -> Item
+}
+extend Source<Item = i64> {
+    fn doubled(self) -> i64 {
+        self.get() * 2
+    }
+}
+struct Box<T> {
+    x: T
+}
+extend<T> Box<T>: Source {
+    type Item = i64
+    fn get(self) -> i64 {
+        21
+    }
+}
+fn call_it<T>(b: Box<T>) -> i64 {
+    b.doubled()
+}
+fn main() {
+    print(call_it(Box(x: \"hi\")))
+}
+";
+    let by_head = "\
+interface Source {
+    type Item
+    fn get(self) -> Item
+}
+extend Source<Item = i64> {
+    fn tag(self) -> i64 {
+        self.get()
+    }
+}
+extend Source<Item = string> {
+    fn tag(self) -> i64 {
+        0
+    }
+}
+struct Tagged<T>: Source {
+    type Item = i64
+    n: i64
+    v: T
+    fn get(self) -> i64 {
+        self.n
+    }
+    fn twice(self) -> i64 {
+        self.tag() * 2
+    }
+}
+fn call_tagged<T>(t: Tagged<T>) -> i64 {
+    t.twice()
+}
+fn main() {
+    print(call_tagged(Tagged(n: 4, v: \"a\")))
+}
+";
+    let parametric = "\
+interface Source {
+    type Item
+    fn get(self) -> Item
+}
+extend<U> Source<Item = [U]> {
+    fn count(self) -> i64 {
+        self.get().len()
+    }
+}
+struct Wrap<T>: Source {
+    type Item = [T]
+    items: [T]
+    fn get(self) -> [T] {
+        self.items
+    }
+}
+fn call_wrap<T>(w: Wrap<T>) -> i64 {
+    w.count()
+}
+fn main() {
+    print(call_wrap(Wrap(items: [1, 2])))
+}
+";
+    for (label, src) in [
+        ("single", single),
+        ("by_head", by_head),
+        ("parametric", parametric),
+    ] {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let errors: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .collect();
+        assert!(errors.is_empty(), "{label}: {errors:?}");
+    }
+}
+
+#[test]
+fn extension_probes_should_stay_linear_across_exact_conformance_specializations() {
+    use std::fmt::Write as _;
+    crate::mir::tests::assert_near_linear_at(16, |n| {
+        let mut src = String::from(
+            "interface I {}\nextend I { fn m(self) -> i64 { 0 } }\nstruct Box<T> {\n    v: T\n}\n",
+        );
+        for i in 0..n {
+            let _ = writeln!(src, "struct S{i} {{}}");
+            let _ = writeln!(src, "extend Box<S{i}>: I {{}}");
+        }
+        let _ = writeln!(src, "fn main() {{");
+        for i in 0..n {
+            let _ = writeln!(src, "    let _ = Box(v: S{i}()).m()");
+        }
+        let _ = writeln!(src, "}}");
+        EXTENSION_PROBES.set(0);
+        drop(checked_with(PRELUDE_SOURCE, &src));
+        EXTENSION_PROBES.get()
+    });
+}
+
+#[test]
+fn extension_probes_should_stay_linear_across_exact_sub_interfaces() {
+    use std::fmt::Write as _;
+    crate::mir::tests::assert_near_linear_at(16, |n| {
+        let mut src = String::from(
+            "interface Base {}\nextend Base { fn m(self) -> i64 { 0 } }\nstruct Box<T> {\n    v: T\n}\n",
+        );
+        for i in 0..n {
+            let _ = writeln!(src, "interface I{i}: Base {{}}");
+            let _ = writeln!(src, "struct S{i} {{}}");
+            let _ = writeln!(src, "extend Box<S{i}>: Base {{}}");
+            let _ = writeln!(src, "extend Box<S{i}>: I{i} {{}}");
+        }
+        let _ = writeln!(src, "fn main() {{");
+        for i in 0..n {
+            let _ = writeln!(src, "    let _ = Box(v: S{i}()).m()");
+        }
+        let _ = writeln!(src, "}}");
+        EXTENSION_PROBES.set(0);
+        drop(checked_with(PRELUDE_SOURCE, &src));
+        EXTENSION_PROBES.get()
+    });
+}

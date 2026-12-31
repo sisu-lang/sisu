@@ -1,0 +1,26 @@
+// GIVEN an earlier broken function containing a `for` loop over a move-only `Iterator`
+// WHEN a later function triggers E0183 on an unrelated `let` statement
+// THEN the earlier loop variable name does not leak into the later diagnostic
+
+struct Lines: NoCopy, Iterator {
+    type Item = string
+
+    fn next(mut self) -> string? {
+        None
+    }
+}
+
+fn broken() -> UnknownType {
+    let lines = Lines()
+    for ghost_loop_var in move lines {
+        print(ghost_loop_var)
+    }
+}
+
+fn innocent() {
+    let a = Lines()
+    let c1 = a
+    let _c2 = c1
+}
+
+fn main() {}

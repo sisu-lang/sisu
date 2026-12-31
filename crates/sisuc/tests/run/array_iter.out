@@ -1,0 +1,12 @@
+<iterator of i64>
+10
+20
+30
+[10, 9, 30]
+a
+b
+true
+4
+<iterator of <iterator of i64>>
+<iterator of <iterator of i64>?>
+<iterator of Box<<iterator of i64>>>

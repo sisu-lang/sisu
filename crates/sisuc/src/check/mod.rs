@@ -22,6 +22,7 @@ mod infer;
 #[cfg(test)]
 pub(crate) use infer::test_infer_type;
 mod interface;
+mod iterate;
 mod join;
 mod member;
 mod moves;
@@ -30,6 +31,7 @@ mod names;
 mod number;
 mod operator;
 mod optional;
+mod parts;
 mod pattern;
 mod place;
 mod prelude;
@@ -78,7 +80,9 @@ use infer::{WriteBack, Written};
 use interface::{
     AppliedBound, Bounds, InterfaceInfo, PendingBound, Required, Scope, Slot, Waiting,
 };
-use names::{ConstantId, ItemId, NameMaps, Position, Resolved};
+use names::{
+    ConstantId, ItemId, NameMaps, Position, Resolved, is_language_interface, is_language_struct,
+};
 use prelude::PRELUDE;
 use reports::{Diagnostics, Reported};
 pub(crate) use unused_names::is_judged;
@@ -241,6 +245,7 @@ type CheckedBlock = Result<tir::Block, Poisoned>;
 enum Holder {
     Struct(tir::StructId),
     Enum(tir::EnumId),
+    Interface(tir::InterfaceId),
     Array,
     Number(crate::number::NumberType),
 }
@@ -769,6 +774,8 @@ thread_local! {
     /// How many methods of the prelude's blocks of built-in types a report of an unknown method
     /// has read on this thread.
     pub(super) static PRELUDE_NAME_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many interface candidates `lookup_interface_extension` has probed on this thread.
+    pub(super) static EXTENSION_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many times `conforms` has looked for the conformance of a class or an enum, not
     /// counting an answer it kept.
     pub(super) static CONFORMS_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -885,6 +892,8 @@ struct Checker<'src> {
     /// The methods that the prelude's blocks give an array or an `i64`, each with its holder and
     /// block. A report of an unknown method reads these, not the methods of every block.
     builtin_methods: Vec<(Holder, Symbol, usize)>,
+    /// Interface-extension index, head-disjoint map, and concrete receiver caches.
+    extension_index: extend::ExtensionIndex,
     /// The names of the types that a broken `extend` block, or a block of a conformance that
     /// failed, may have given methods to. Each name holds the proof of its report. A method no one
     /// finds on them is poisoned.
@@ -1113,7 +1122,7 @@ struct TableState {
     pick_neutral: FxHashMap<Span, bool>,
 }
 
-/// Snapshot of `TableState` saved before a speculative check in `sibling_waits`.
+/// Snapshot of `TableState` saved before a speculative check.
 struct TableStateMark {
     obligations: usize,
     misfits: usize,
@@ -1165,7 +1174,9 @@ impl PickMode {
 }
 
 impl TableState {
-    fn save(&mut self) -> TableStateMark {
+    /// Saves the table state and resets `waits`, `labeled_waits`, `let_bindings`, `open_let_span`,
+    /// `dropped_held`, and `pick_guide` with `take` for a speculative check.
+    fn take_for_speculation(&mut self) -> TableStateMark {
         TableStateMark {
             obligations: self.obligations.len(),
             misfits: self.misfits.len(),
@@ -1346,6 +1357,12 @@ pub(super) struct TypeScope {
     /// The answers of `failing_leaf` for a type that holds a type parameter, as `conformed` keeps
     /// the answers of `conforms`: they change with the bounds, and are cleared with them.
     leaves: LeafAnswers,
+    /// Memoized `(receiver, method)` interface extension lookups for receivers holding a type
+    /// parameter. Never caches keys with `holds_infer()`.
+    extension_memo: FxHashMap<(Type, Symbol), extend::ExtensionLookup>,
+    /// Cached transitive conformances for receivers holding a type parameter.
+    /// Never caches keys with `holds_infer()`.
+    extension_receivers: FxHashMap<Type, Rc<extend::ReceiverInterfaces>>,
     /// Where in `Checker.scopes` the type parameters now in scope are, once a check waits.
     scope: Option<usize>,
     /// What `self` is in the code being checked (see `SelfType`); when known, `self` is local 0.
@@ -1413,6 +1430,8 @@ impl TypeScope {
         self.named.clear();
         self.conformed.clear();
         self.leaves.clear();
+        self.extension_memo.clear();
+        self.extension_receivers.clear();
         self.scope = None;
     }
 
@@ -1523,6 +1542,9 @@ pub(super) struct BodyState {
     todo: bool,
     /// Set by a `break` or `continue` outside a loop; `scoped_block` reads it per statement.
     invalid_jump: bool,
+    /// Hidden `let mut` locals produced by `for` over `Iterator` values, mapped to the loop
+    /// variable name for `check::moves` `MoveRequired` helps.
+    for_iter_sources: FxHashMap<tir::LocalId, Symbol>,
     /// The last string literal that is `never` because a part is: its span, and the span of the
     /// first such part, which E0043, E0138 and E0061 underline (see `Checker::never_at`).
     never_part: Option<(Span, Span)>,
@@ -1644,10 +1666,6 @@ pub(crate) fn check<'src>(
 /// `check`, applying `mode` to `main` presence requirements.
 // `scripts/scaling.py` reads this function's instruction count.
 #[inline(never)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "runs each check pass and gathers deferred diagnostics in one place"
-)]
 pub(crate) fn check_with_mode<'src>(
     program: &'src ast::Program,
     prelude: &'src PreludeProgram,
@@ -1663,15 +1681,11 @@ pub(crate) fn check_with_mode<'src>(
     let items: Vec<&ast::Item> = (program.items.iter())
         .chain(prelude.program.items.iter().filter(|item| !option(item)))
         .collect();
-    let (declared, normalized) =
-        checker.declare_items(&items, program.items.len(), &program.broken);
+    let declared = checker.declare_items(&items, program.items.len(), &program.broken);
     checker.fold_constants(&items);
     (checker.lowered_enums, checker.lowered_structs) = checker.lower_types();
     for d in payload_limit::diagnostics(&checker.lowered_enums, &checker.lowered_structs, &[]) {
         checker.diagnostics.error(d);
-    }
-    if normalized {
-        checker.holds_table = checker.holds_table();
     }
     checker.check_main(&declared, &program.broken, mode, has_broken_test_attr);
     // Every body is checked, so this collects into a `Vec` before it gives up on a `None`.
@@ -1897,6 +1911,7 @@ impl<'src> Checker<'src> {
             extensions: Vec::new(),
             extension_methods: FxHashMap::default(),
             builtin_methods: Vec::new(),
+            extension_index: extend::ExtensionIndex::default(),
             broken_extensions: FxHashMap::default(),
             broken_extension_methods: FxHashMap::default(),
             rejected_methods: FxHashMap::default(),
@@ -2255,9 +2270,11 @@ impl Checker<'_> {
         items: &[&'a ast::Item],
         user_items: usize,
         broken: &[ast::Broken],
-    ) -> (Vec<(&'a ast::Function, SelfType)>, bool) {
+    ) -> Vec<(&'a ast::Function, SelfType)> {
         self.collect_names(items, user_items, broken);
         self.lang = self.language_interfaces();
+        self.conformances
+            .set_iterator_iterable(self.lang.iterator, self.lang.iterable);
         self.mark_no_copy_structs(items, user_items);
         self.resolve_aliases();
         self.interface_signatures(items);
@@ -2271,10 +2288,12 @@ impl Checker<'_> {
         self.marked = self.unbuilt.clone();
         self.read_declared_bounds();
         self.holds_table = self.holds_table();
+        let (move_only_structs, move_only_enums) = self.holds_table.move_only_flags();
+        self.conformances
+            .set_move_only(move_only_structs, move_only_enums);
         self.conformances(items);
         self.collect_ambiguous_methods();
-        let normalized = self.normalize_declarations();
-        (declared, normalized)
+        declared
     }
 
     /// Collects every method name that two or more interfaces or conformances can answer.
@@ -2313,6 +2332,40 @@ impl Checker<'_> {
         result
     }
 
+    /// Runs `f` with `open_let_span` set to `span`, then restores the outer value.
+    pub(super) fn with_open_let<R>(
+        &mut self,
+        span: Option<Span>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let outer = self.table_state.open_let_span;
+        self.table_state.open_let_span = span;
+        let result = f(self);
+        self.table_state.open_let_span = outer;
+        result
+    }
+
+    /// Runs `f` inside a speculative checkpoint and rolls back `table`, `diagnostics`,
+    /// `body.state.locals`, `table_state`, `dbg_shown`, `read_shown`, and `pending`.
+    pub(super) fn speculate<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let snapshot = self.table.snapshot();
+        let reports = self.diagnostics.mark();
+        let locals = self.body.state.locals.len();
+        let state_mark = self.table_state.take_for_speculation();
+        let dbg_shown = self.dbg_shown.len();
+        let read_shown = self.read_shown.len();
+        let pending = self.pending.len();
+        let out = f(self);
+        self.table.rollback(snapshot);
+        self.diagnostics.drop_since(reports);
+        self.body.state.locals.truncate(locals);
+        self.table_state.restore(state_mark);
+        self.dbg_shown.truncate(dbg_shown);
+        self.read_shown.truncate(read_shown);
+        self.pending.truncate(pending);
+        out
+    }
+
     /// Records the pre-`default_open` type of an `Expectation::Member` join at `span`.
     pub(super) fn record_pick_join_ty(&mut self, span: Span, ty: Option<Type>) {
         if let Some(ty) = ty
@@ -2323,21 +2376,70 @@ impl Checker<'_> {
         }
     }
 
-    /// The language interfaces: the prelude's `Display`, `Eq`, `Ord` and `NoCopy`. A
-    /// prelude that lacks one is the compiler's fault: `prelude_program` puts them in every
-    /// prelude.
+    /// The language interfaces: the prelude's `Display`, `Eq`, `Ord`, `NoCopy`, `Iterator`,
+    /// `Iterable`, and `Range`. A prelude that lacks one is the compiler's fault:
+    /// `prelude_program` puts them in every prelude.
     fn language_interfaces(&self) -> tir::LangInterfaces {
         let find = |name: &str| {
             let at = (self.interfaces.iter())
                 .position(|info| info.name.span.in_prelude() && info.name.name.as_str() == name);
             tir::InterfaceId(at.expect("the prelude should declare the language interfaces"))
         };
+        let find_struct = |name: &str| {
+            let at = (self.structs.iter())
+                .position(|info| info.name.span.in_prelude() && info.name.name.as_str() == name);
+            tir::StructId(at.expect("the prelude should declare Range"))
+        };
         tir::LangInterfaces {
             display: find("Display"),
             eq: find("Eq"),
             ord: find("Ord"),
             no_copy: find("NoCopy"),
+            iterator: find("Iterator"),
+            iterable: find("Iterable"),
+            range: find_struct("Range"),
         }
+    }
+
+    /// Whether `interface` is the language interface `Iterator`.
+    pub(super) fn is_iterator(&self, interface: tir::InterfaceId) -> bool {
+        interface == self.lang.iterator
+            && self.interfaces.get(interface.0).is_some_and(|info| {
+                info.name.span.in_prelude() && info.name.name.as_str() == "Iterator"
+            })
+    }
+
+    /// Whether `interface` is the language interface `Iterable`.
+    pub(super) fn is_iterable(&self, interface: tir::InterfaceId) -> bool {
+        interface == self.lang.iterable
+            && self.interfaces.get(interface.0).is_some_and(|info| {
+                info.name.span.in_prelude() && info.name.name.as_str() == "Iterable"
+            })
+    }
+
+    /// Whether `ty` is `Range<i64>` from `lang.sisu`, or `Range` over an open integer inference
+    /// variable, unifying that variable with `i64` on match.
+    pub(super) fn match_range_i64(&mut self, ty: Type) -> bool {
+        let ty = self.table.resolve(ty);
+        let TypeKind::Struct(id, args) = ty.kind() else {
+            return false;
+        };
+        if id != self.lang.range
+            || !self
+                .structs
+                .get(id.0)
+                .is_some_and(|s| s.name.span.in_prelude() && s.name.name.as_str() == "Range")
+        {
+            return false;
+        }
+        let [arg] = args.get() else {
+            return false;
+        };
+        let arg = self.table.resolve(*arg);
+        if arg == Type::I64 {
+            return true;
+        }
+        self.table.is_open_int_ty(arg) && self.unify(arg, Type::I64)
     }
 
     /// Whether `interface` is the language interface `NoCopy`. Checks the declaration name and
@@ -2679,7 +2781,9 @@ impl Checker<'_> {
     /// it, so that its uses do not cascade. The prelude's own declarations take the language
     /// interfaces' names as well, in the interface names.
     fn built_in(&mut self, name: &ast::Ident) -> bool {
-        let kind = if built_in_type(name.name.as_str()).is_some() {
+        let kind = if built_in_type(name.name.as_str()).is_some()
+            || (!name.span.in_prelude() && is_language_struct(name.name.as_str()))
+        {
             Some(BuiltIn::Type)
         } else if !name.span.in_prelude() && is_language_interface(name.name.as_str()) {
             Some(BuiltIn::Interface)
@@ -2745,7 +2849,8 @@ impl Checker<'_> {
             // code reads. A built-in type never gets here: `built_in` keeps a user item of its
             // name out of `first`, as `first_callable` does for a prelude function.
             if name.span.in_prelude() && !span.in_prelude() {
-                return is_language_interface(name.name.as_str());
+                return is_language_interface(name.name.as_str())
+                    || is_language_struct(name.name.as_str());
             }
             self.report_redeclared(first, kind, owner, name);
             return false;
@@ -2836,7 +2941,7 @@ impl Checker<'_> {
         let owner = self.holder_info(holder).type_params.clone();
         let receiver = Type::intern(match holder {
             Holder::Struct(id) => TypeKind::Struct(id, own_args(&owner)),
-            Holder::Enum(_) | Holder::Array | Holder::Number(_) => {
+            Holder::Enum(_) | Holder::Interface(_) | Holder::Array | Holder::Number(_) => {
                 unreachable!("`collect_signatures` should pass only a struct")
             }
         });
@@ -2879,7 +2984,10 @@ impl Checker<'_> {
                         let at = self.holder_info(holder).fields.len();
                         let slot = match holder {
                             Holder::Struct(id) => Slot::StructField(id, at),
-                            Holder::Enum(_) | Holder::Array | Holder::Number(_) => {
+                            Holder::Enum(_)
+                            | Holder::Interface(_)
+                            | Holder::Array
+                            | Holder::Number(_) => {
                                 unreachable!("`collect_signatures` should pass only a struct")
                             }
                         };
@@ -2930,7 +3038,7 @@ impl Checker<'_> {
     pub(super) fn holder_info(&mut self, holder: Holder) -> &mut ClassInfo {
         match holder {
             Holder::Struct(id) => &mut self.structs[id.0],
-            Holder::Enum(_) | Holder::Array | Holder::Number(_) => {
+            Holder::Enum(_) | Holder::Interface(_) | Holder::Array | Holder::Number(_) => {
                 unreachable!("`collect_signatures` should pass only a struct")
             }
         }
@@ -2949,6 +3057,8 @@ impl Checker<'_> {
         let facts = self.attributes(&f.attrs, target, &f.name);
         let type_params = self.type_params(owner, &f.type_params);
         self.body.types.set_type_scope(&type_params, owner_bounds);
+        // Record `any` interfaces named in bounds as well as parameters and return type.
+        self.signature_anys = Some(Vec::new());
         let bounds = self.declare_bounds(
             owner.len(),
             Vec::new(),
@@ -2958,7 +3068,6 @@ impl Checker<'_> {
         let func = tir::FuncId(self.signatures.len());
         // A mismatch shows an alias as written only where the type is the declaration's own: it
         // names no type parameter, which a call can give another type.
-        self.signature_anys = Some(Vec::new());
         let (params, param_shown): (Vec<_>, Vec<_>) = (f.params.iter().enumerate())
             .map(|(i, p)| {
                 let from = self.queued();
@@ -3591,7 +3700,14 @@ impl Checker<'_> {
         };
         if func.needs_move_check {
             let saved_bounds = std::mem::replace(&mut self.body.types.bounds, state.types.bounds);
-            self.check_moves(id, &func, f, &param_modes, self_mode);
+            self.check_moves(
+                id,
+                &func,
+                f,
+                &param_modes,
+                self_mode,
+                &state.state.for_iter_sources,
+            );
             self.body.types.bounds = saved_bounds;
         }
         Some(func)
@@ -3748,9 +3864,21 @@ impl Checker<'_> {
     }
 
     fn type_name(&self, ty: Type) -> String {
-        let mut name = String::new();
-        write_type(&mut name, ty, |head| self.head(head));
-        name
+        let is_hidden = |id: tir::StructId| {
+            self.structs
+                .get(id.0)
+                .is_some_and(|s| s.name.span.in_prelude() && s.name.name.as_str().starts_with('$'))
+        };
+        crate::types::format_shown_type(ty, &|head| self.head(head), &is_hidden)
+    }
+
+    fn holds_hidden_name(&self, ty: Type) -> bool {
+        let is_hidden = |id: tir::StructId| {
+            self.structs
+                .get(id.0)
+                .is_some_and(|s| s.name.span.in_prelude() && s.name.name.as_str().starts_with('$'))
+        };
+        crate::types::holds_hidden_name(ty, &is_hidden)
     }
 
     /// Where the function `f` writes its return type, and the type as written, when it writes
@@ -3765,9 +3893,10 @@ impl Checker<'_> {
     }
 
     /// The name of `ty` as a program writes it, or `None` when a fix cannot write `ty`.
-    /// Returns `None` for open or hole types, `never`, cut names, and names over `NAME_LIMIT`.
+    /// Returns `None` for open or hole types, `never`, hidden `$` types, cut names, and names over
+    /// `NAME_LIMIT`.
     fn whole_type_name(&self, ty: Type) -> Option<String> {
-        if ty.holds_infer() || ty.holds_hole() || ty == Type::NEVER {
+        if ty.holds_infer() || ty.holds_hole() || ty == Type::NEVER || self.holds_hidden_name(ty) {
             return None;
         }
         let mut name = String::new();
@@ -3785,6 +3914,7 @@ impl Checker<'_> {
                 .name
                 .name
                 .as_str(),
+            Head::Array => "[]",
         }
     }
 
@@ -3860,12 +3990,6 @@ pub(crate) fn built_in_type(name: &str) -> Option<Type> {
         "unit" => Some(Type::UNIT),
         _ => None,
     }
-}
-
-/// Whether `name` is one of `lang.sisu`'s interfaces, which `Checker::language_interfaces` finds
-/// by name.
-fn is_language_interface(name: &str) -> bool {
-    matches!(name, "Display" | "Eq" | "Ord" | "NoCopy")
 }
 
 /// Whether `name` is the second top-level item of its name that the program writes. `first` holds
@@ -4008,11 +4132,22 @@ fn type_params_have_no_copy(params: &[ast::TypeParam]) -> bool {
 
 /// `kind` is the second definition's; `first` is the earlier one.
 fn defined_twice(kind: Definition, name: &ast::Ident, first: Earlier) -> DiagnosticKind {
+    defined_twice_help(kind, name, first, None)
+}
+
+/// `defined_twice` with optional rule-specific help.
+fn defined_twice_help(
+    kind: Definition,
+    name: &ast::Ident,
+    first: Earlier,
+    help: Option<crate::diagnostic::DefinedTwiceHelp>,
+) -> DiagnosticKind {
     DiagnosticKind::DefinedTwice {
         kind,
         name: name.name.to_string(),
         at: name.span,
         first,
+        help,
     }
 }
 

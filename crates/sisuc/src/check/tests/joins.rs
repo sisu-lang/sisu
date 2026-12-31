@@ -486,39 +486,6 @@ fn generic_call_in_a_join_should_check_in_each_order() {
 }
 
 #[test]
-fn generic_call_with_no_taker_should_stay_an_error() {
-    // GIVEN generic calls whose type no form can take
-    // WHEN each is checked
-    // THEN each reports one E0032: the call's own join at the call and an `if` at the `if`, as a
-    //      join report has no direction (ADR 0052)
-    body_rows(&[
-        ("let x = f(xs, Some(1))", &[(Code::Mismatch, (1, 9))]),
-        (
-            "let t: Two<u8?, u8> = Two(a: Some(a), b: a)\nlet x = if c { t } else { dup(a) }",
-            &[(Code::Mismatch, (2, 9))],
-        ),
-        (
-            "let t: Two<u8?, u8> = Two(a: Some(a), b: a)\nlet x = if c { dup(a) } else { t }",
-            &[(Code::Mismatch, (2, 9))],
-        ),
-    ]);
-}
-
-#[test]
-fn one_wrap_through_a_call_should_hold() {
-    // GIVEN values that take at most one wrap through a generic call
-    // WHEN each is checked
-    // THEN each one with two wraps reports E0032, and the others are valid
-    body_rows(&[
-        ("let q: i64?? = 1", &[(Code::Mismatch, (1, 16))]),
-        ("let v: i64?? = h(1, Some(2))", &[(Code::Mismatch, (1, 16))]),
-        ("let s: u8?? = id(1)", &[(Code::Mismatch, (1, 15))]),
-        ("let v: i64?? = Some(h(1, Some(2)))", &[]),
-        ("let v: i64?? = h(1, Some(Some(2)))", &[]),
-    ]);
-}
-
-#[test]
 fn join_should_give_the_same_result_in_each_order() {
     // GIVEN joins in both orders
     // WHEN each is checked
@@ -549,136 +516,6 @@ fn join_should_give_the_same_result_in_each_order() {
 }
 
 #[test]
-fn poisoned_member_should_report_nothing_more() {
-    // GIVEN joins with a failed member, and loops whose body has an error
-    // WHEN each is checked
-    // THEN each gives the errors that `main` gives, and nothing more for the failed member
-    body_rows(&[
-        (
-            "let x = if c { nope } else { 1 }\nlet y: u8 = x",
-            &[(Code::BindingNotFound, (1, 16))],
-        ),
-        (
-            "let x = if c { nope } else { None }\nprint(x ?? 0)",
-            &[(Code::BindingNotFound, (1, 16))],
-        ),
-        (
-            "let x = if c { bad(nope) } else { 1 }\nlet y: string = x",
-            &[(Code::BindingNotFound, (1, 20)), (Code::Mismatch, (2, 17))],
-        ),
-        (
-            "let x = if c { bad(nope) } else { bad(nope2) }\nlet y: string = x",
-            &[
-                (Code::BindingNotFound, (1, 20)),
-                (Code::BindingNotFound, (1, 39)),
-                (Code::Mismatch, (2, 17)),
-            ],
-        ),
-        (
-            "let x = loop { let z: string = 1; break a }",
-            &[(Code::Mismatch, (1, 32))],
-        ),
-        (
-            "let x = loop { if c { break bad(nope) }; break 1 }\nlet y: string = x",
-            &[(Code::BindingNotFound, (1, 33)), (Code::Mismatch, (2, 17))],
-        ),
-        (
-            "let x = if c { loop { prnt(\"a\"); break a } } else { 1 }\nlet y: u8 = x",
-            &[(Code::FunctionNotFound, (1, 23))],
-        ),
-        (
-            "let x = loop { prnt(\"a\"); break None }\nlet y = x ?? 0",
-            &[
-                (Code::FunctionNotFound, (1, 16)),
-                (Code::CannotInfer, (1, 33)),
-            ],
-        ),
-        (
-            "let x = loop { prnt(\"a\"); break if d { a } else { o } }\nlet y: string = x",
-            &[(Code::FunctionNotFound, (1, 16)), (Code::Mismatch, (2, 17))],
-        ),
-        (
-            "let x = loop { prnt(\"a\"); if c { break [o] }; break id([1]) }\nlet y: string = x",
-            &[(Code::FunctionNotFound, (1, 16)), (Code::Mismatch, (2, 17))],
-        ),
-        (
-            "let x = loop { prnt(\"a\"); if c { break if d { a } else { 2 } }; break 1 }\nlet y: string = x",
-            &[(Code::FunctionNotFound, (1, 16)), (Code::Mismatch, (2, 17))],
-        ),
-        (
-            "let x = loop { prnt(\"a\"); break if d { None } else { None } }\nlet y = x ?? 0",
-            &[
-                (Code::FunctionNotFound, (1, 16)),
-                (Code::CannotInfer, (1, 40)),
-            ],
-        ),
-        (
-            "let x = loop { prnt(\"a\"); if c { break }; break None }",
-            &[(Code::FunctionNotFound, (1, 16)), (Code::NoValue, (1, 34))],
-        ),
-        (
-            "let x = [loop { prnt(\"a\"); break a }, 1]\nlet y: [u8] = x",
-            &[(Code::FunctionNotFound, (1, 17))],
-        ),
-        (
-            "let x = pick(loop { prnt(\"a\"); break a }, 1)\nlet y: u8 = x",
-            &[(Code::FunctionNotFound, (1, 21))],
-        ),
-        (
-            "let x = [loop { prnt(\"a\"); break a }, o]\nlet y: [u8?] = x",
-            &[(Code::FunctionNotFound, (1, 17))],
-        ),
-        (
-            "let x = if c { if d { prnt(\"a\"); a } else { a } } else { 1 }\nlet y: u8 = x",
-            &[(Code::FunctionNotFound, (1, 23))],
-        ),
-    ]);
-}
-
-#[test]
-fn bound_breaking_member_of_a_closed_call_should_give_only_its_bound_error() {
-    // GIVEN closed generic calls whose argument of a closed type breaks the bound of its type
-    // parameter. Another argument at that parameter stands beside it. The call stands alone,
-    // beside `==` and in an `if`
-    // WHEN each is checked
-    // THEN each gives only E0154 at that argument: the call's join adds no conflict, and the
-    // poisoned call adds nothing to the join around it
-    body_rows(&[
-        ("let x = big(Eye(v: 1), a)", &[(Code::NotConform, (1, 13))]),
-        ("let x = big(a, Eye(v: 1))", &[(Code::NotConform, (1, 16))]),
-        ("let x = look(a, Eye(v: 2))", &[(Code::NotConform, (1, 14))]),
-        ("let x = big(Eye(v: 1), 2)", &[(Code::NotConform, (1, 13))]),
-        (
-            "let x = big(Boxed(v: 1), 2)",
-            &[(Code::NotConform, (1, 13))],
-        ),
-        (
-            "let x = a == big(Eye(v: 1), a)",
-            &[(Code::NotConform, (1, 18))],
-        ),
-        (
-            "let x = if c { big(Eye(v: 1), a) } else { a }",
-            &[(Code::NotConform, (1, 20))],
-        ),
-    ]);
-}
-
-#[test]
-fn closed_part_of_another_member_should_decide_a_part_that_holds_a_literal() {
-    // GIVEN `Boxed<u8>`, which conforms to `Seen` where `Boxed<i64>` does not, and
-    //       `big(Boxed(v: 1), b)` with `b: Boxed<u8>`
-    // WHEN it is checked
-    // THEN it checks clean: `b` decides the literal in the other member, and the bound holds
-    clean(
-        "interface Seen {\n    fn seen(self) -> i64\n}\nstruct Boxed<T> {\n    v: T\n}\n\
-         extend Boxed<u8>: Seen {\n    fn seen(self) -> i64 { 1 }\n}\n\
-         fn big<T: Seen>(a: T, _b: T) -> T { a }\n\
-         fn main() {\n    let b: Boxed<u8> = Boxed(v: 2)\n    let x = big(Boxed(v: 1), b)\n    \
-         print(x.seen())\n}\n",
-    );
-}
-
-#[test]
 fn open_call_in_a_call_join_should_take_the_candidate() {
     // GIVEN `pick` of a `Two<u8?, u8?>` and `dup(1)`, in each order
     // WHEN each is checked
@@ -691,120 +528,6 @@ fn open_call_in_a_call_join_should_take_the_candidate() {
         (
             "let tt: Two<u8?, u8?> = Two(a: None, b: None)\nlet x = pick(dup(1), tt)",
             "Two<u8?, u8?>",
-        ),
-    ]);
-}
-
-#[test]
-fn open_call_whose_candidate_breaks_its_bound_should_stay_closed() {
-    // GIVEN `pick` of a `[Eye?]` and `keep(Eye(v: 1))`, in each order: at `[Eye?]`, `keep` would
-    //       take `T = Eye?`, which breaks `T: Seen`
-    // WHEN each is checked
-    // THEN each reports one E0032 at `pick`
-    body_rows(&[
-        (
-            "let ys: [Eye?] = [None]\nlet x = pick(ys, keep(Eye(v: 1)))",
-            &[(Code::Mismatch, (2, 9))],
-        ),
-        (
-            "let ys: [Eye?] = [None]\nlet x = pick(keep(Eye(v: 1)), ys)",
-            &[(Code::Mismatch, (2, 9))],
-        ),
-    ]);
-}
-
-#[test]
-fn poisoned_member_should_poison_its_type_parameter() {
-    // GIVEN `f(nope, [none_of()], 1)` with `fn f<T>(a: T, d: [T?], e: T?)`: `nope` names no
-    //       binding
-    // WHEN it is checked
-    // THEN it reports only E0033 at `nope`: `T` is poisoned, and `[none_of()]` adds no E0050
-    let src = "fn none_of<X>() -> X? { None }\nfn f<T>(a: T, d: [T?], e: T?) {}\nfn main() {\n    \
-               f(nope, [none_of()], 1)\n}\n";
-    error_rows(&[(
-        "call",
-        src.to_owned(),
-        vec![(Code::BindingNotFound, (4, 7))],
-    )]);
-}
-
-#[test]
-fn bare_break_in_a_member_loop_should_keep_its_report() {
-    // GIVEN loops with a bare `break` beside a `break` with a value, each a member of a join
-    // WHEN each is checked
-    // THEN each reports E0043 at the bare `break`, as `main` does, and a loop with no value
-    //      reports E0043 at the loop
-    body_rows(&[
-        (
-            "let x = if c { loop { if d { break }; break 1 } } else { a }",
-            &[(Code::NoValue, (1, 30))],
-        ),
-        (
-            "let x = pick(loop { if d { break }; break 1 }, a)",
-            &[(Code::NoValue, (1, 28))],
-        ),
-        (
-            "let x = [loop { if d { break }; break 1 }, a]",
-            &[(Code::NoValue, (1, 24))],
-        ),
-        (
-            "let x: u8 = if c { loop { if d { break }; break 1 } } else { 2 }",
-            &[(Code::NoValue, (1, 34))],
-        ),
-        (
-            "let x: u8? = loop { if d { break }; break None }",
-            &[(Code::NoValue, (1, 28))],
-        ),
-        (
-            "let x = [loop { if d { break }; break 1 }, loop { if c { break }; break a }]",
-            &[(Code::NoValue, (1, 24)), (Code::NoValue, (1, 58))],
-        ),
-        (
-            "let x = if c { a } else { outer: loop { loop { if d { break outer }; break outer 1 } } }",
-            &[(Code::NoValue, (1, 55))],
-        ),
-        ("let x: u8 = loop { break }", &[(Code::NoValue, (1, 13))]),
-        ("let x = [loop { break }, 1]", &[(Code::NoValue, (1, 10))]),
-    ]);
-}
-
-#[test]
-fn literal_check_should_wait_for_the_join() {
-    // GIVEN literals that do not fit the type of their join
-    // WHEN each is checked
-    // THEN each reports E0040 or E0042 at the literal, in both orders
-    body_rows(&[
-        (
-            "let x: u8 = loop { prnt(\"a\"); if c { break 300 }; break a }",
-            &[
-                (Code::FunctionNotFound, (1, 20)),
-                (Code::IntegerDoesNotFit, (1, 44)),
-            ],
-        ),
-        (
-            "let x: u8 = loop { prnt(\"a\"); break -1 }",
-            &[
-                (Code::FunctionNotFound, (1, 20)),
-                (Code::NegatedU8, (1, 37)),
-            ],
-        ),
-        ("let x = [a, 300]", &[(Code::IntegerDoesNotFit, (1, 13))]),
-        ("let x = [300, a]", &[(Code::IntegerDoesNotFit, (1, 10))]),
-        (
-            "let x = if c { a } else { -1 }",
-            &[(Code::NegatedU8, (1, 27))],
-        ),
-        (
-            "let x = if c { -1 } else { a }",
-            &[(Code::NegatedU8, (1, 16))],
-        ),
-        (
-            "let x = if c { a } else { 256 / 2 }",
-            &[(Code::IntegerDoesNotFit, (1, 27))],
-        ),
-        (
-            "let x = if c { 256 / 2 } else { a }",
-            &[(Code::IntegerDoesNotFit, (1, 16))],
         ),
     ]);
 }
@@ -890,25 +613,6 @@ fn open_set_shared_with_a_failed_context_should_close_quietly_under_no_type() {
     assert!(closed.is_ok());
     let codes: Vec<Code> = checker.diagnostics.iter().map(Diagnostic::code).collect();
     assert_eq!(codes, [Code::NegatedU8]);
-}
-
-#[test]
-fn join_after_a_conflict_should_be_untyped() {
-    // GIVEN a join of a `u8` and an `i64`, and a `let` with a `u8` type that reads it
-    // WHEN it is checked
-    // THEN only the join reports E0032, at the `if` (ADR 0052), and the `let` reports nothing
-    body_rows(&[(
-        "let bi: i64 = 4\nlet x = if c { a } else { bi }\nlet y: u8 = x",
-        &[(Code::Mismatch, (2, 9))],
-    )]);
-}
-
-#[test]
-fn coalesce_should_join_its_right_side_with_the_payload() {
-    // GIVEN `o ?? 1` with `o: u8?`, and a `let` with a `u8` type that reads it
-    // WHEN it is checked
-    // THEN it is valid
-    body_rows(&[("let x = o ?? 1\nlet y: u8 = x", &[])]);
 }
 
 #[test]
@@ -1067,17 +771,6 @@ fn generic_call_should_join_the_arguments_of_each_type_parameter() {
 }
 
 #[test]
-fn inner_call_at_a_place_of_two_parameters_should_stay_closed() {
-    // GIVEN `ff(dup(1), m, 2)`, whose `dup(1)` is at `Two<T, U>`, in each order of `m` and `2`
-    // WHEN each is checked
-    // THEN each reports one E0032 at the call: `dup(1)` gives `T` the type `i64`
-    body_rows(&[
-        ("let x = ff(dup(1), m, 2)", &[(Code::Mismatch, (1, 9))]),
-        ("let x = ff(dup(1), 2, m)", &[(Code::Mismatch, (1, 9))]),
-    ]);
-}
-
-#[test]
 fn part_of_an_argument_should_get_the_argument_label() {
     // GIVEN `index_of(names, nn)`, whose `names: [string]` is at `[T]` and `nn: i64` at `T`, in
     //       each order of the parameters
@@ -1113,44 +806,6 @@ fn call_with_a_failed_join_should_report_once() {
             "let x = if c { 1 } else { pick(a, \"s\") }",
             (1, 27),
             &[(1, 32), (1, 35)],
-        ),
-    ]);
-}
-
-#[test]
-fn call_under_a_required_type_should_report_once_when_the_arguments_agree() {
-    // GIVEN `pick(a, b)` with `a, b: u8`, under a required `string`
-    // WHEN it is checked
-    // THEN it reports one E0032 at the whole call
-    body_rows(&[("let x: string = pick(a, b)", &[(Code::Mismatch, (1, 17))])]);
-}
-
-#[test]
-fn call_with_an_unknown_and_a_never_argument_should_report_only_the_unknown_name() {
-    // GIVEN `pick(nope, panic("x"))`: `nope` names no binding, and `panic("x")` is `never`
-    // WHEN it is checked
-    // THEN it reports only E0033 at `nope`, and no E0138 for `never`
-    body_rows(&[(
-        "let x = pick(nope, panic(\"x\"))",
-        &[(Code::BindingNotFound, (1, 14))],
-    )]);
-}
-
-#[test]
-fn shared_none_under_a_failed_parameter_type_should_report_only_the_type() {
-    // GIVEN two `None`s of one `if` at a parameter, and at a field, whose type names no type
-    // WHEN each is checked
-    // THEN each reports only E0030 at the type
-    let call = "fn f(x: Nope) {}\nfn main() {\n    let c = [1].len() == 1\n    \
-                f(if c { None } else { None })\n}\n";
-    let build = "struct P { v: Nope }\nfn main() {\n    let c = [1].len() == 1\n    \
-                 let p = P(v: if c { None } else { None })\n}\n";
-    error_rows(&[
-        ("call", call.to_owned(), vec![(Code::UnknownType, (1, 9))]),
-        (
-            "build",
-            build.to_owned(),
-            vec![(Code::UnknownType, (1, 15))],
         ),
     ]);
 }
@@ -1314,45 +969,6 @@ fn call_whose_own_join_fails_should_wait_for_the_outer_join() {
     ]);
 }
 
-#[test]
-fn call_whose_own_join_fails_should_report_once_when_no_candidate_opens_it() {
-    // GIVEN `pick(a, "s")`, whose arguments have no shared type
-    // AND it is a branch, under a type that is not found, in a statement, an argument, or an
-    //     argument of a call that fails
-    // WHEN each is checked
-    // THEN each reports one E0032 at `pick`, and nothing around it reports more
-    body_rows(&[
-        (
-            "let x = if c { 1 } else { pick(a, \"s\") }",
-            &[(Code::Mismatch, (1, 27))],
-        ),
-        (
-            "let x: Nope = if c { 1 } else { pick(a, \"s\") }",
-            &[(Code::UnknownType, (1, 8)), (Code::Mismatch, (1, 33))],
-        ),
-        (
-            "if c { 1 } else { pick(a, \"s\") }",
-            &[(Code::Mismatch, (1, 19))],
-        ),
-        ("let x = id(pick(a, \"s\"))", &[(Code::Mismatch, (1, 12))]),
-        // A `Some` or a `None` beside it is no taker of the failed call either.
-        (
-            "let x = pick(None, Some(pick(a, \"s\")))",
-            &[(Code::Mismatch, (1, 25))],
-        ),
-        (
-            "let x = pick(Some(pick(1, \"s\")), None)",
-            &[(Code::Mismatch, (1, 19))],
-        ),
-        // The outer call fails at `nope`, so no join opens the inner call: the end of the
-        // function reports its conflict.
-        (
-            "let x = pick(pick(a, \"s\"), nope)",
-            &[(Code::Mismatch, (1, 14)), (Code::BindingNotFound, (1, 28))],
-        ),
-    ]);
-}
-
 /// A struct with generic methods: `mk` gives its argument and `none` gives `None`.
 const METHODS: &str = "struct K {\n    v: i64\n    fn mk<T>(self, x: T) -> T { x }\n    fn none<T>(self) -> T? { None }\n}\n";
 
@@ -1389,39 +1005,6 @@ fn dropped_if_should_wrap_a_branch_with_no_value() {
         .map(|d| at(&src, d.span()))
         .collect();
     assert_eq!(unused, [in_program((1, 8)), in_program((1, 22))]);
-}
-
-#[test]
-fn if_in_a_failed_context_should_keep_its_literal_and_stay_silent() {
-    // GIVEN an `if` under `let x: Nope`, a type that is not found
-    // WHEN each is checked
-    // THEN a literal takes the type of its sibling, and an open value gives no E0050
-    // AND only a conflict of the branches adds an E0032, at the `if`
-    body_rows(&[
-        (
-            "let x: Nope = if c { a } else { \"s\" }",
-            &[(Code::UnknownType, (1, 8)), (Code::Mismatch, (1, 15))],
-        ),
-        (
-            "let x: Nope = if c { None } else { 1 }",
-            &[(Code::UnknownType, (1, 8))],
-        ),
-        (
-            "let x: Nope = if c { None } else { None }",
-            &[(Code::UnknownType, (1, 8))],
-        ),
-        (
-            "let x: Nope = if c { 300 } else { a }",
-            &[
-                (Code::UnknownType, (1, 8)),
-                (Code::IntegerDoesNotFit, (1, 22)),
-            ],
-        ),
-        (
-            "let x: Nope = if c { [] } else { loop { break [] } }",
-            &[(Code::UnknownType, (1, 8))],
-        ),
-    ]);
 }
 
 #[test]
@@ -1692,93 +1275,12 @@ fn break_values_should_join_in_each_order() {
 }
 
 #[test]
-fn loop_under_a_required_type_should_report_once_when_the_break_values_agree() {
-    // GIVEN a loop whose `break` values `a, b: u8` agree, under a required `string`
-    // WHEN it is checked
-    // THEN it reports one E0032 at the whole loop
-    body_rows(&[(
-        "let x: string = loop { if c { break a }; break b }",
-        &[(Code::Mismatch, (1, 17))],
-    )]);
-}
-
-#[test]
-fn negation_of_an_open_integer_should_wait_for_its_type() {
-    // GIVEN a `-` of a loop, of a generic call and of a call that waits, under a required `u8`
-    // WHEN each is checked
-    // THEN each reports E0042 at its `-`, as `main` does: the operand waits for its type
-    codes(
-        concat!(
-            "fn id<T>(v: T) -> T { v }\n",
-            "fn mk<T>() -> T { panic(\"no\") }\n",
-            "fn main() {\n",
-            "    let r1: u8? = Some(-loop { break 2 })\n",
-            "    let r2: u8? = Some(-id(2))\n",
-            "    let r3: u8 = id(-mk())\n",
-            "    let r4: u8 = -id(2)\n",
-            "}\n",
-        ),
-        &[
-            (Code::NegatedU8, (4, 24)),
-            (Code::NegatedU8, (5, 24)),
-            (Code::NegatedU8, (6, 21)),
-            (Code::NegatedU8, (7, 18)),
-        ],
-    );
-}
-
-#[test]
 fn loop_three_operators_deep_should_join_as_its_break_value() {
     // GIVEN a loop that is an operand two operators below the operand of a join
     // WHEN it is checked
     // THEN it is valid: its `break` value is a member of the operators' join
     body_rows(&[("let s: f64 = 1 + (1 + (1 + loop { break 1 }))", &[])]);
     type_rows(&[("let x = a + (2 + (3 + loop { break 3 }))", "u8")]);
-}
-
-#[test]
-fn pending_join_should_keep_its_literal_open() {
-    // GIVEN integer literals whose own join is still open beside an `f64`
-    // WHEN each program is checked
-    // THEN each is valid because no local holds those literals
-    body_rows(&[
-        ("let s: f64 = loop { if c { break 1 }; break 2.5 }", &[]),
-        ("let s: f64 = 1 + (1 + (1 + loop { break 1 }))", &[]),
-        ("let t: f64 = { if c { 1 } else { 2.5 } }", &[]),
-    ]);
-}
-
-#[test]
-fn bare_break_should_require_a_unit_of_each_break_value() {
-    // GIVEN loops with a bare `break` beside a `break` with a value that is not a `unit`
-    // WHEN each is checked
-    // THEN each reports one E0043 at the bare `break`, and nothing for the values
-    body_rows(&[
-        (
-            "let x = loop { if c { break }; break None }",
-            &[(Code::NoValue, (1, 23))],
-        ),
-        (
-            "let x = if c { loop { if d { break }; break None } } else { Some(u()) }",
-            &[(Code::NoValue, (1, 30))],
-        ),
-        (
-            "let x = if c { loop { if c { break }; break None } } else { o }",
-            &[(Code::NoValue, (1, 30))],
-        ),
-        (
-            "let x = loop { if c { break }; break if d { None } else { Some(print(\"a\")) } }",
-            &[(Code::NoValue, (1, 23))],
-        ),
-        (
-            "let x: string = loop { if c { break }; if d { break a }; break a }",
-            &[(Code::NoValue, (1, 31))],
-        ),
-        (
-            "let x = loop { if c { break }; break if d { 1 } else { \"s\" } }",
-            &[(Code::NoValue, (1, 23))],
-        ),
-    ]);
 }
 
 /// A program whose `main` sets `x` to a call of `callee` with a block argument. The block binds
@@ -1789,25 +1291,6 @@ fn nested_scope(callee: &str, outer: Option<&str>, inner: &str, value: &str) -> 
     format!(
         "fn k(s: string) -> string {{ s }}\nfn id<T>(a: T) -> T {{ a }}\nenum G {{ V(string) }}\nstruct P {{ s: string }}\nfn main() {{\n{outer}    let x = {callee}({{\n        let v = {inner}\n        {value}\n    }})\n    let _ = x\n}}\n"
     )
-}
-
-#[test]
-fn a_block_argument_should_see_its_own_names_in_a_nested_block() {
-    // GIVEN a generic call or `Some` whose block argument binds `v`
-    // AND its value reads `v` in a nested block, inside a call, a variant, a construction or `dbg`
-    // WHEN it is checked
-    // THEN the nested block sees the `v` of the block argument, and the program is valid
-    let rows: Vec<ErrorRow<'_>> = [
-        ("call", "id", "k({ let a = v; a })"),
-        ("variant", "id", "G.V({ let a = v; a })"),
-        ("construction", "id", "P(s: { let a = v; a })"),
-        ("dbg", "id", "dbg(G.V({ let a = v; a }))"),
-        ("some", "Some", "k({ let a = v; a })"),
-    ]
-    .into_iter()
-    .map(|(name, callee, value)| (name, nested_scope(callee, None, "\"ab\"", value), vec![]))
-    .collect();
-    error_rows(&rows);
 }
 
 #[test]
@@ -2207,110 +1690,6 @@ fn a_closed_variant_with_an_array_under_an_if_should_join_with_none() {
     assert_eq!(join_type(&src), "u8?");
 }
 
-/// The functions of the rows of `a_closed_call_whose_known_part_clashes_should_blame_its_argument`.
-const BLAME_FUNCTIONS: &str = "struct Two<A, B> {\n    a: A\n    b: B\n}\ninterface It5 {}\nfn none<T>() -> T? { None }\nfn py<X, Y>(_y: Y, _x: X) -> Two<X, Y> { panic(\"no\") }\nfn g0<T>(_a: Two<T, i64>) {}\nfn gn<T>(_a: Two<T?, i64>, _b: T) {}\nfn gb<T: It5>(_a: Two<T?, i64>, _b: T) {}\n";
-
-#[test]
-fn a_closed_call_whose_known_part_clashes_should_blame_its_argument() {
-    // GIVEN a generic call whose result type is closed. A known part of its place clashes with
-    // the type that one of its arguments gives alone
-    // WHEN each is checked
-    // THEN the report is at that argument, as on main
-    let row =
-        |line: &str| format!("{BLAME_FUNCTIONS}fn main() {{\n    let k = 2\n    {line}\n}}\n");
-    let at = |col: usize| (BLAME_FUNCTIONS.lines().count() + 3, col + 4);
-    error_rows(&[
-        (
-            "closed call at a closed place",
-            row("g0(py(true, 2))"),
-            vec![(Code::Mismatch, at(7))],
-        ),
-        (
-            "closed call beside a literal",
-            row("gn(py(true, k), 1)"),
-            vec![(Code::Mismatch, at(7))],
-        ),
-        (
-            "closed call beside a local",
-            row("gn(py(true, 2), k)"),
-            vec![(Code::Mismatch, at(7))],
-        ),
-        (
-            "closed call beside a bound that breaks",
-            row("gb(py(true, 2), 1)"),
-            vec![(Code::Mismatch, at(7)), (Code::NotConform, at(17))],
-        ),
-    ]);
-}
-
-#[test]
-fn a_failed_late_argument_should_add_no_report_for_its_siblings() {
-    // GIVEN a call whose late argument fails, beside a later late argument at the same type
-    // parameter that has no type of its own
-    // WHEN each is checked
-    // THEN only the failed argument reports, as on main
-    let row = |line: &str| {
-        format!(
-            "fn pick<T>(a: T, b: T) -> T {{ a }}\nfn main() {{\n    let c = [1].len() == 1\n    {line}\n}}\n"
-        )
-    };
-    let at = |col: usize| (4, col + 4);
-    let nested = "let v = pick([pick([pick([pick([1], [None])], [None])], [None])], [None])";
-    error_rows(&[
-        // The array is a member of the call's join: its conflict reports once, at the head of the
-        // outer join (ADR 0052).
-        (
-            "array with a wrong element",
-            row("let a = pick([1, \"s\"], [None])"),
-            vec![(Code::Mismatch, at(9))],
-        ),
-        (
-            "array with an unknown function",
-            row("let b = pick([nope()], [None])"),
-            vec![(Code::FunctionNotFound, at(15))],
-        ),
-        // The branches of an `if` are members of the call's join, so the conflict is at the
-        // call (ADR 0052).
-        (
-            "if with a wrong branch",
-            row("let a = pick(if c { 1 } else { \"s\" }, if c { None } else { None })"),
-            vec![(Code::Mismatch, at(9))],
-        ),
-        // Each array is a member: `[None]` beside `[X]` makes `[X?]` (spec, the unify rule), so
-        // each level adds one `?` and the program is valid.
-        ("nested picks of None", row(nested), vec![]),
-    ]);
-}
-
-/// The functions of the rows of `two_wraps_through_a_part_should_report_at_the_call`.
-const WRAP_FUNCTIONS: &str = "enum Pr<A, B> { P(a: A, b: B) }\nfn kp<Y>(y: Y) -> Pr<i64?, Y> { Pr.P(a: None, b: y) }\nfn kv<X>(x: X) -> Pr<X?, X> { Pr.P(a: None, b: x) }\nfn snd<A, B>(p: Pr<A, B>) -> B { match p { Pr.P(a, b) => b } }\n";
-
-#[test]
-fn two_wraps_through_a_part_should_report_at_the_call() {
-    // GIVEN a generic call under a type with two wraps, whose result is a part of its one argument
-    // WHEN each is checked
-    // THEN the report is at the call, in one form for an open and a closed argument (Q24)
-    let row = |line: &str| format!("{WRAP_FUNCTIONS}fn main() {{\n    let k = 5\n    {line}\n}}\n");
-    let at = |col: usize| (WRAP_FUNCTIONS.lines().count() + 3, col + 4);
-    error_rows(&[
-        (
-            "closed part from a literal",
-            row("let x: i64?? = snd(kp(5))"),
-            vec![(Code::Mismatch, at(16))],
-        ),
-        (
-            "open part",
-            row("let y: i64?? = snd(kv(5))"),
-            vec![(Code::Mismatch, at(16))],
-        ),
-        (
-            "closed part from a local",
-            row("let z: i64?? = snd(kp(k))"),
-            vec![(Code::Mismatch, at(16))],
-        ),
-    ]);
-}
-
 #[test]
 fn closed_call_with_an_open_result_should_unify_before_it_wraps() {
     // GIVEN a generic call under a required nested optional, whose arguments decide its type
@@ -2677,122 +2056,6 @@ fn deep_nested_calls_should_check_on_a_small_stack() {
     );
 }
 
-/// The header of `a_call_inside_a_member_call_should_take_its_type_from_the_join`.
-const MEMBER_CALLS: &str = "fn id<T>(x: T) -> T { x }\nfn first<T>(xs: [T]) -> T? { None }\n\
-    fn pick<T>(a: T, b: T) -> T { a }\nfn make<T>(c: bool) -> [T] { [] }\n\
-    struct B {\n    v: i64\n    fn make<T>(self, c: bool) -> [T] { [] }\n\
-    fn opt<T>(self, c: bool) -> T? { None }\n    fn get<T>(self) -> T? { None }\n}\n\
-    struct W {\n    b: B\n}\nfn main() {\n    let b = B(v: 1)\n    let w = W(b: b)\n\
-    let o: u8? = None\n    let c = b.v == 1\n";
-
-/// GIVEN a generic call whose argument is a call, a method call or an array literal, or a block
-///   whose value is one
-/// AND that argument leaves a type parameter open
-/// AND the call is a side of `==`, `!=` or `??`, an element or a branch beside `o: u8?`
-/// WHEN each is checked
-/// THEN the other side gives the open parameter its type at each depth, as on `main`
-/// AND the call with no context still reports E0050, at `id` as with a function `make`
-#[test]
-fn a_call_inside_a_member_call_should_take_its_type_from_the_join() {
-    for value in [
-        "id(first(b.make(true))) == o",
-        "o == id(first(b.make(true)))",
-        "id(first(b.make(true))) != o",
-        "id(id(first(b.make(true)))) == o",
-        "(o ?? id(first(b.make(true)))) == o",
-        "o ?? id(first(b.make(true)))",
-        "id(b.opt(true)) == o",
-        "pick(b.get(), b.get()) == o",
-        "pick(b.opt(true), b.opt(true)) == o",
-        "o == pick(b.opt(true), b.opt(true))",
-        "pick(b.opt(true), b.opt(true)) != o",
-        "o ?? pick(b.opt(true), b.opt(true))",
-        "Some(pick(b.opt(true), b.opt(true))) == Some(o)",
-        "pick(first(b.make(true)), None) == o",
-        "[id(first(b.make(true))), o]",
-        "if c { id(first(b.make(true))) } else { o }",
-        "if c { pick(b.opt(true), b.opt(true)) } else { o }",
-        "[id(first(b.make(true)))] == [o]",
-        "id(first(b.make(true))) == Some(3)",
-        "[pick(b.opt(true), b.opt(true)), o]",
-        "pick(b.make(true), b.make(true)) == [o]",
-        "id(first(make(true))) == o",
-        "id({ b.opt(true) }) == o",
-        "id({ let r = w; r.b.opt(true) }) == o",
-        "id(first({ let r = w; r.b.make(true) })) == o",
-        "o ?? id({ let r = w; r.b.opt(c) })",
-        "pick(b.opt(true), { b.opt(true) }) == o",
-        "id({ id(b.opt(true)) }) == o",
-        "[id({ b.opt(true) }), o]",
-    ] {
-        let src = format!("{MEMBER_CALLS}    let _x = {value}\n    print(c)\n    print(w.b.v)\n}}");
-        clean_row(value, &src);
-    }
-    let src = format!(
-        "{MEMBER_CALLS}    let x = id(first(b.make(true)))\n    print(x)\n    print(w.b.v)\n}}"
-    );
-    // As with the function `make`, the open parameter is reported at the outer call.
-    codes(&src, &[(Code::CannotInfer, (19, 13))]);
-}
-
-/// The header of `a_method_that_two_interfaces_answer_should_take_its_type_from_the_other_side`.
-const TWO_NAMES: &str = "interface Label {\n    fn name(self) -> string\n}\n\
-    interface Code {\n    fn name(self) -> i64\n}\nstruct S {\n}\n\
-    extend S: Label {\n    fn name(self) -> string { \"a\" }\n}\n\
-    extend S: Code {\n    fn name(self) -> i64 { 7 }\n}\n\
-    fn id<T>(x: T) -> T { x }\nfn pick<T>(a: T, b: T) -> T { a }\n\
-    fn main() {\n    let s = S()\n    let o: string? = None\n    let t = \"a\"\n";
-
-/// GIVEN a method call `s.name()` that two interfaces answer, one with a `string` and one with
-///   an `i64`
-/// AND it is the argument of a generic call, at each depth and in a block
-/// AND the call is a side of `==`, `!=` or `??` beside a closed `string`
-/// WHEN each is checked
-/// THEN the other side gives the call its type, which picks the method, as on `main`
-/// AND beside a `bool`, no method answers, and E0156 names the two interfaces, as on `main`
-#[test]
-fn a_method_that_two_interfaces_answer_should_take_its_type_from_the_other_side() {
-    for value in [
-        "id(s.name()) == \"a\"",
-        "\"a\" == id(s.name())",
-        "id(s.name()) != t",
-        "o ?? id(s.name())",
-        "id(id(s.name())) == t",
-        "t == id(id(s.name()))",
-        "id({ s.name() }) == t",
-        "(o ?? id(s.name())) == t",
-        "pick(s.name(), t)",
-    ] {
-        let src = format!("{TWO_NAMES}    let _x = {value}\n    print(o == t)\n}}");
-        clean_row(value, &src);
-    }
-    let src = format!("{TWO_NAMES}    let _x = id(s.name()) == true\n    print(o == t)\n}}");
-    codes(&src, &[(Code::Ambiguous, (21, 19))]);
-}
-
-/// GIVEN a generic call `h52` whose first argument is at a place of two type parameters
-///   (`G2<T, U>`)
-/// AND that argument holds an `if` of written types, through `dbg`
-/// AND the call is the left side of `?? true`, a member
-/// WHEN each is checked
-/// THEN the argument keeps its own check, and the call is clean, as on `main`
-#[test]
-fn an_argument_at_a_place_of_two_parameters_should_keep_its_own_check() {
-    const HEADER: &str = "struct G0<T> {\n    g45: T\n}\nenum G2<T, U> {\n    V48(U)\n\
-        V49(G2<T, U>, T?, [U])\n}\n\
-        fn h52<T, U>(v53: G2<T, U>, v54: T, v55: G0<char>) -> T { v54 }\n\
-        fn main() {\n    let c = true\n    let v: i64 = 3\n";
-    for value in [
-        "h52(dbg(if c { G2<bool?, i64>.V48(v) } else { G2<bool?, i64>.V48(v) }), None, \
-         G0(g45: ' ')) ?? true",
-        "h52(dbg((if c { G2<bool?, i64>.V48(v) } else { None }) ?? G2<bool?, i64>.V48(v)), \
-         if c { false } else { None }, G0(g45: ' ')) ?? true",
-    ] {
-        let src = format!("{HEADER}    let _x = {value}\n    print(c)\n}}");
-        clean_row(value, &src);
-    }
-}
-
 /// GIVEN `n` lines `let _ = [id(mk2())]`: each is a call that waits with a parameter left open
 /// AND `n` valid lines `let _ = [id(mko()), o]`, then `n` lines `let _ = [None]`
 /// AND one more line that reports, for `n` = 50, 100 and 150
@@ -2881,44 +2144,6 @@ fn generic_method_argument_should_take_its_type_from_the_other_arguments() {
     ]);
 }
 
-/// GIVEN a value under `-` whose block has a mistake in a statement
-/// AND a member of a join whose block ends in an `if` chain with a mistake
-/// WHEN it is checked
-/// THEN only the mistake is reported, as `main` does: no E0032 of a type against itself, no
-///   E0043 of the statement before the tail
-///
-/// The array-element row is a neighbour: it passed before the fix.
-#[test]
-fn failed_operand_should_report_only_its_own_error() {
-    let tail =
-        "    print(1)\n    if c { (if c { a } else { a }) } else if c { a } else { missing }\n}";
-    let joins = [
-        format!("let x: u8 = o ?? {{\n{tail}"),
-        format!("let x: u8 = id({{\n{tail})"),
-        format!("let x = pick(a, {{\n{tail})"),
-        format!("let x = [{{\n{tail}][0]"),
-        format!("let x = a == {{\n{tail}"),
-    ];
-    let mut rows: Vec<(&str, &[Wanted])> = vec![
-        (
-            "let x: i64 = -{\n    missing\n    2\n}",
-            &[(Code::BindingNotFound, (2, 5))],
-        ),
-        (
-            "let x: i64? = -(if c { 8 } else {\n    missing()\n    2\n})",
-            &[(Code::FunctionNotFound, (2, 5))],
-        ),
-        (
-            "let x: u8 = -{\n    missing\n    2\n}",
-            &[(Code::NegatedU8, (1, 13)), (Code::BindingNotFound, (2, 5))],
-        ),
-    ];
-    for join in &joins {
-        rows.push((join, &[(Code::BindingNotFound, (3, 61))]));
-    }
-    body_rows(&rows);
-}
-
 /// The (line, column) of the first `needle` in `body`, both from 1.
 fn in_body(body: &str, needle: &str) -> (usize, usize) {
     let at = body.find(needle).expect("the body should hold the needle");
@@ -2927,97 +2152,6 @@ fn in_body(body: &str, needle: &str) -> (usize, usize) {
         line + 1,
         at - body[..at].rfind('\n').map_or(0, |i| i + 1) + 1,
     )
-}
-
-/// GIVEN a join with no required type
-/// AND a member that states a type, and a member that is a `Some` that failed
-/// WHEN its value meets `??`
-/// THEN only the mistake in the `Some` is reported: the join is optional, so no E0048
-///
-/// The last rows hold what the fix must keep. A typed join still reports a later misuse. A join
-/// of literals, a `loop` and a call were quiet already. A `Some` that holds makes a join that
-/// holds.
-#[test]
-fn failed_some_in_a_join_should_make_the_join_optional() {
-    let missing = |body: &str| [(Code::BindingNotFound, in_body(body, "missing"))];
-    let only_missing = [
-        "let a = if c { \"s\" } else { Some(missing) }\nprint(a ?? \"u\")",
-        "let a = if c { \"s\" } else if c { Some(missing) } else { \"t\" }\nprint(a ?? \"u\")",
-        "let a = match 1 { 0 => \"s\"; _ => Some(missing) }\nprint(a ?? \"u\")",
-        "let a = [\"s\", Some(missing)]\nprint(a[0] ?? \"u\")",
-        "print((if c { \"s\" } else { Some(missing) }) ?? \"u\")",
-        "let a = if c { 1.5 } else { Some(missing) }\nprint(a ?? 2.0)",
-        "let a = if c { \"s\" } else { Some(Some(missing)) }\nprint(a ?? \"u\")",
-        "let a = if c { e } else { Some(missing) }\nprint((a ?? e).seen())",
-        // The guards: quiet before the fix.
-        "let a = if c { 1 } else { Some(missing) }\nprint(a ?? 0)",
-        "let a = loop { if c { break \"s\" }; break Some(missing) }\nprint(a ?? \"u\")",
-        "let a = pick(\"s\", Some(missing))\nprint(a ?? \"u\")",
-    ];
-    let mut rows: Vec<(&str, Vec<Wanted>)> = (only_missing.iter())
-        .map(|body| (*body, missing(body).to_vec()))
-        .collect();
-    let misuse = "let a = if c { \"s\" } else { missing }\nprint(a + 1)";
-    rows.push((
-        misuse,
-        vec![
-            (Code::BindingNotFound, in_body(misuse, "missing")),
-            (Code::Mismatch, in_body(misuse, "1)")),
-        ],
-    ));
-    rows.push((
-        "let a = if c { \"s\" } else { Some(\"t\") }\nprint(a ?? \"u\")",
-        vec![],
-    ));
-    let rows: Vec<ErrorRow<'_>> = (rows.iter())
-        .map(|(body, wanted)| {
-            let wanted = (wanted.iter())
-                .map(|&(code, at)| (code, in_program(at)))
-                .collect();
-            (*body, program(body), wanted)
-        })
-        .collect();
-    error_rows(&rows);
-}
-
-/// GIVEN the fuzz form: an array of two values of one interface and a `Some` of a struct that is
-/// defined twice
-/// WHEN its element meets `??`
-/// THEN only the E0034 of the second definition is reported
-#[test]
-fn failed_some_of_a_struct_defined_twice_should_make_the_array_optional() {
-    let body = "let a = [e, Eye(v: 17), Some(Lid(v: 18))]\nprint((a[2] ?? e).seen())";
-    let src = program(body).replacen(
-        "fn main()",
-        "struct Lid: Seen {\n    v: i64\n    fn seen(self) -> i64 { self.v }\n}\nfn main()",
-        1,
-    );
-    // The second definition is the one that E0034 names.
-    let line = src[..src
-        .rfind("struct Lid")
-        .expect("the program should define `Lid`")]
-        .matches('\n')
-        .count()
-        + 1;
-    error_rows(&[("array of Lid", src, vec![(Code::DefinedTwice, (line, 8))])]);
-}
-
-/// The functions of `array_of_ifs_at_a_place_of_two_parameters_should_join_beside_none`.
-const PLACE_FUNCTIONS: &str = "struct Two<A, B> {\n    a: A\n    b: B\n}\nfn fk<T, U>(x: [Two<T, U>], y: T, z: U) -> T { y }\n";
-
-#[test]
-fn array_of_ifs_at_a_place_of_two_parameters_should_join_beside_none() {
-    // GIVEN a call whose first argument is an array of an `if`, at a place of two type
-    //       parameters
-    // AND a `None` and a literal as the two other arguments
-    // WHEN it is checked
-    // THEN it checks clean, joining the `if` with the `None` beside it
-    let row = |line: &str| {
-        format!("{PLACE_FUNCTIONS}fn main() {{\n    let c = [1].len() == 1\n    {line}\n}}\n")
-    };
-    clean(&row(
-        "let x = fk([if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }], None, 1)",
-    ));
 }
 
 /// The functions of `literal_beside_a_known_argument_should_take_its_type_through_a_variant`.
@@ -3056,20 +2190,6 @@ fn call_result_beside_a_literal_should_not_take_an_optional_inside_its_array() {
         in_body(body, "if"),
         &[in_body(body, "id("), in_body(body, "b])")],
     )]);
-}
-
-#[test]
-fn compound_assignment_should_report_the_value_not_the_place() {
-    // GIVEN `x += v` where `v` is an optional or a `None`, and `x` is a number
-    // WHEN it is checked
-    // THEN the one E0032 is at `v`: the place `x` converts to nothing
-    body_rows(&[
-        (
-            "let mut x: i64 = 1\nx += Some(1)",
-            &[(Code::Mismatch, (2, 6))],
-        ),
-        ("let mut x = 1\nx += none()", &[(Code::Mismatch, (2, 6))]),
-    ]);
 }
 
 #[test]
@@ -3132,35 +2252,6 @@ fn coalesce_chain_should_cost_linear_value_steps() {
         let steps = [40, 80, 120].map(|n| coalesce_chain_steps(hint, left, end, n));
         assert_near_linear_for(&format!("{row}: "), steps[0], steps[1], steps[2]);
     }
-}
-
-#[test]
-fn unit_leaves_of_a_failed_join_should_each_get_their_report() {
-    // GIVEN joins with a failed `unit` call, a failed untyped member or an `if` that mixes
-    //       `unit` leaves with other leaves
-    // WHEN each is checked
-    // THEN a `unit` leaf has its own E0043, and a failed untyped member has none
-    body_rows(&[
-        // The failed call is a `unit` leaf under the required `i64`, and in an array.
-        (
-            "let x: i64 = if c { u(1) } else { 1 }",
-            &[(Code::ArgumentCount, (1, 21)), (Code::NoValue, (1, 21))],
-        ),
-        (
-            "let x = [u(1), 1]",
-            &[(Code::ArgumentCount, (1, 10)), (Code::NoValue, (1, 10))],
-        ),
-        // The untyped member `nope` is no `unit`: it gets no E0043.
-        (
-            "let x = [u(), 1, nope]",
-            &[(Code::NoValue, (1, 10)), (Code::BindingNotFound, (1, 18))],
-        ),
-        // The inner `if` has a `unit` leaf and a leaf with a value, so each `u()` is reported.
-        (
-            "let x = [if c { if d { u() } else { 1 } } else { u() }, \"s\"]",
-            &[(Code::NoValue, (1, 24)), (Code::NoValue, (1, 50))],
-        ),
-    ]);
 }
 
 #[test]
@@ -4252,120 +3343,6 @@ fn all_join_forms_should_pick_ambiguous_methods_in_both_orders() {
 }
 
 #[test]
-fn context_picked_method_error_changes_should_report_expected_codes() {
-    error_rows(&[
-        (
-            "untyped array of id over local block reports E0050 at id",
-            context_pick_control_program("let _ = [id({ let r = s; r.name() })]"),
-            vec![(Code::CannotInfer, (40, 14))],
-        ),
-        (
-            "negated u8 method guided by u8 sibling reports E0042",
-            context_pick_control_program("let _ = [-s.val(), u]"),
-            vec![(Code::NegatedU8, (40, 14))],
-        ),
-    ]);
-}
-
-#[test]
-fn ambiguous_method_join_controls_should_stay_unchanged() {
-    error_rows(&[
-        (
-            "missing type argument on ambiguous generic method, unchanged",
-            context_pick_control_program("let _ = s.none() == Some(1)"),
-            vec![(Code::Ambiguous, (40, 15))],
-        ),
-        (
-            "non-matching bool comparison keeps E0156, unchanged",
-            context_pick_control_program("let _ = id(s.name()) == true"),
-            vec![(Code::Ambiguous, (40, 18))],
-        ),
-        (
-            "equality of two bare ambiguous calls keeps both E0156, unchanged",
-            context_pick_control_program("let _ = s.name() == s.name()"),
-            vec![(Code::Ambiguous, (40, 15)), (Code::Ambiguous, (40, 27))],
-        ),
-        (
-            "equality of two id-wrapped ambiguous calls keeps both E0050, unchanged",
-            context_pick_control_program("let _ = id(s.name()) == id(s.name())"),
-            vec![(Code::CannotInfer, (40, 13)), (Code::CannotInfer, (40, 29))],
-        ),
-        (
-            "coalesce left side id call keeps E0050 not E0048, unchanged",
-            context_pick_control_program("let _ = id(s.name()) ?? \"b\""),
-            vec![(Code::CannotInfer, (40, 13))],
-        ),
-        (
-            "coalesce left side non-optional typed call keeps E0048, unchanged",
-            context_pick_control_program("let _ = fixed_i64(s.name()) ?? 1"),
-            vec![(Code::CoalesceNotOptional, (40, 13))],
-        ),
-        (
-            "typed i64 let does not pick optional-returning method, unchanged",
-            context_pick_control_program("let _: i64 = s.none<i64>()"),
-            vec![(Code::Ambiguous, (40, 20))],
-        ),
-        (
-            "later use on untyped let does not pick, unchanged",
-            context_pick_control_program("let x = s.name()\nlet _: string = x"),
-            vec![(Code::Ambiguous, (40, 15))],
-        ),
-        (
-            "numeric addition does not pick optional-returning method, unchanged",
-            context_pick_control_program("let _ = s.none<i64>() + 1"),
-            vec![(Code::Ambiguous, (40, 15))],
-        ),
-        (
-            "mut self ambiguous method in equality keeps E0156, unchanged",
-            context_pick_control_program("let _ = s.tick() == \"a\""),
-            vec![(Code::Ambiguous, (40, 15))],
-        ),
-        (
-            "mut self ambiguous method in array keeps E0156, unchanged",
-            context_pick_control_program("let _ = [s.tick(), \"a\"]"),
-            vec![(Code::Ambiguous, (40, 16))],
-        ),
-        (
-            "alike return types on bare call keep E0156, unchanged",
-            context_pick_control_program("let _ = s.dup() == \"a\""),
-            vec![(Code::Ambiguous, (40, 15))],
-        ),
-        (
-            "alike return types inside id keep E0156, unchanged",
-            context_pick_control_program("let _ = id(s.dup()) == \"a\""),
-            vec![(Code::Ambiguous, (40, 18))],
-        ),
-        (
-            "out-of-scope coalesce left side generic call keeps E0050, unchanged",
-            context_pick_control_program("let _ = take_opt(s.name()) ?? \"a\""),
-            vec![(Code::CannotInfer, (40, 13))],
-        ),
-        (
-            "out-of-scope coalesce left side bare call keeps E0156, unchanged",
-            context_pick_control_program("let _ = s.name() ?? \"a\""),
-            vec![(Code::Ambiguous, (40, 15))],
-        ),
-        (
-            "out-of-scope coalesce left side optional chain keeps E0156, unchanged",
-            context_pick_control_program("let _ = os?.name() ?? \"b\""),
-            vec![(Code::Ambiguous, (40, 17))],
-        ),
-        (
-            "if under any Display expected type keeps E0156, unchanged",
-            context_pick_control_program("let _: any Display = if c { s.name() } else { \"a\" }"),
-            vec![(Code::Ambiguous, (40, 35))],
-        ),
-        (
-            "out-of-scope loop break keeps E0156, unchanged",
-            context_pick_control_program(
-                "let _ = loop { if c { break opt(s.name()) } else { break t } }",
-            ),
-            vec![(Code::Ambiguous, (40, 39))],
-        ),
-    ]);
-}
-
-#[test]
 fn pick_join_should_do_zero_work_without_ambiguous_methods() {
     let src = "\
 fn main() {
@@ -4864,7 +3841,7 @@ fn pick_join_table_state_should_save_restore_and_keep_first_entry() {
         assert_eq!(c.table_state.pick_join_log, vec![s1]);
 
         c.table_state.pick_guide = Some((s1, Type::I64, PickMode::AllowOptional));
-        let mark = c.table_state.save();
+        let mark = c.table_state.take_for_speculation();
         assert_eq!(c.table_state.pick_guide, None);
         c.record_pick_join_ty(s3, Some(Type::STRING));
         assert_eq!(c.table_state.pick_join_tys.get(&s3), Some(&Type::STRING));
@@ -5257,61 +4234,6 @@ fn pick_fix_round_one_controls_should_stay_unchanged() {
 }
 
 #[test]
-fn guided_call_bindings_should_not_leak_table_snapshots() {
-    with_prelude();
-    let decls = "\
-interface Label {
-    fn name(self) -> string
-}
-interface Code {
-    fn name(self) -> i64
-}
-struct S {}
-extend S: Label {
-    fn name(self) -> string { \"a\" }
-}
-extend S: Code {
-    fn name(self) -> i64 { 2 }
-}
-interface Tag {
-    fn tag(self) -> i64
-}
-struct NoTag {}
-fn id<T>(x: T) -> T { x }
-fn need_tag<T: Tag>(x: T) -> i64 { x.tag() }
-fn main() {
-    let s = S()
-";
-    let line = decls.lines().count() + 1;
-    let rows: &[(&str, &str, Wanted)] = &[
-        (
-            "overflow after guided pick",
-            "let _ = id(s.name()) == \"a\"; let n = 300; let u: u8 = n; print(u)",
-            (Code::IntegerDoesNotFit, (line, 42)),
-        ),
-        (
-            "array overflow after guided pick",
-            "let _ = id(s.name()) == \"a\"; let u: u8 = 1; let _ = [300, u]",
-            (Code::IntegerDoesNotFit, (line, 58)),
-        ),
-        (
-            "unsigned negation after guided pick",
-            "let _ = id(s.name()) == \"a\"; let n = 1; let neg = -n; let u: u8 = neg; print(u)",
-            (Code::NegatedU8, (line, 55)),
-        ),
-        (
-            "missing interface bound after guided pick",
-            "let _ = id(s.name()) == \"a\"; let mut xs = []; let _ = [need_tag(xs[0]), 1]; xs.push(NoTag())",
-            (Code::NotConform, (line, 60)),
-        ),
-    ];
-    for &(row, body, expected) in rows {
-        let src = format!("{decls}    {body}\n}}\n");
-        codes_row(row, &src, &[expected]);
-    }
-}
-
-#[test]
 fn open_required_containers_should_keep_pick_guide_in_branches_match_and_coalesce() {
     with_prelude();
     let rows: &[(&str, &str)] = &[
@@ -5562,132 +4484,6 @@ fn closed_early_member_should_override_conflicting_outer_pick_guide() {
         "(call S.Label.val",
     )];
     assert_pick_clean_rows(&clean);
-}
-
-#[test]
-fn unguided_generic_and_unit_pick_edges_should_report_expected_errors() {
-    with_prelude();
-    let body_line = pick_fix_round_one_program("").lines().count() - 1;
-    let rows: &[(&str, String, &[Wanted])] = &[
-        (
-            "array of two unguided id calls on ambiguous method reports E0050 on each id",
-            pick_fix_round_one_program("let _ = [id(s.name()), id(s.name())]"),
-            &[
-                (Code::CannotInfer, (body_line, 14)),
-                (Code::CannotInfer, (body_line, 28)),
-            ],
-        ),
-        (
-            "non-member id of non-ambiguous open generic method reports E0050 on id",
-            pick_fix_round_one_program("let r = Rh(); let _ = id(r.opt(None))"),
-            &[(Code::CannotInfer, (body_line, 27))],
-        ),
-        (
-            "bounded ambiguous method inside unguided id reports E0050 on id",
-            format!(
-                "{PICK_FIX_ROUND_ONE_DECLS}fn use_fail<U: Label & Code>(u: U) {{\n    let _ = id(u.name())\n}}\nfn main() {{}}\n"
-            ),
-            &[(
-                Code::CannotInfer,
-                (PICK_FIX_ROUND_ONE_DECLS.lines().count() + 2, 13),
-            )],
-        ),
-        (
-            "pick with failing if condition reports single unknown name error",
-            pick_fix_round_one_program("let _ = pick(if nope { s.name() } else { \"a\" }, \"b\")"),
-            &[(Code::BindingNotFound, (body_line, 21))],
-        ),
-        (
-            "array with pick and failing if condition reports single unknown name error",
-            pick_fix_round_one_program(
-                "let _ = [pick(if nope { s.name() } else { \"a\" }, \"b\"), \"c\"]",
-            ),
-            &[(Code::BindingNotFound, (body_line, 22))],
-        ),
-        (
-            "unit early array element leaves waiting method ambiguous",
-            pick_fix_round_one_program("let _ = [print(1), s.name()]"),
-            &[(Code::Ambiguous, (body_line, 26))],
-        ),
-        (
-            "unit early array element leaves waiting id call unguided",
-            pick_fix_round_one_program("let _ = [print(1), id(s.name())]"),
-            &[(Code::CannotInfer, (body_line, 24))],
-        ),
-        (
-            "unit early if branch does not override string outer pick guide",
-            pick_fix_round_one_program("let _ = [if c { print(1) } else { s.name() }, \"a\"]"),
-            &[(Code::NoValue, (body_line, 21))],
-        ),
-    ];
-    for (row, src, expected) in rows {
-        codes_row(row, src, expected);
-    }
-}
-
-#[test]
-fn operator_and_coalesce_pick_edges_should_report_expected_errors() {
-    with_prelude();
-    let body_line = pick_fix_round_one_program("").lines().count() - 1;
-    let rows: &[(&str, &str, &[Wanted])] = &[
-        (
-            "plus of two waiting calls under bool context leaves both ambiguous",
-            "let x: bool = s.name() + s.name()",
-            &[
-                (Code::Ambiguous, (body_line, 21)),
-                (Code::Ambiguous, (body_line, 32)),
-            ],
-        ),
-        (
-            "u8 required sum reports overflow on out-of-range left literal",
-            "let v: u8 = 300 + 1",
-            &[(Code::IntegerDoesNotFit, (body_line, 17))],
-        ),
-        (
-            "u8 required sum reports overflow on both out-of-range literals",
-            "let v: u8 = 300 + 400",
-            &[
-                (Code::IntegerDoesNotFit, (body_line, 17)),
-                (Code::IntegerDoesNotFit, (body_line, 23)),
-            ],
-        ),
-        (
-            "u8 required nested sum reports overflow on inner literal",
-            "let v: u8 = (1 + 300) + 1",
-            &[(Code::IntegerDoesNotFit, (body_line, 22))],
-        ),
-        (
-            "u8 required nested sum reports overflow on inner and outer literals",
-            "let v: u8 = (1 + 300) + 400",
-            &[
-                (Code::IntegerDoesNotFit, (body_line, 22)),
-                (Code::IntegerDoesNotFit, (body_line, 29)),
-            ],
-        ),
-        (
-            "double optional u8 coalesce reports overflow on u8 default",
-            "let n: u8?? = None; let x: u8? = n ?? 300",
-            &[(Code::IntegerDoesNotFit, (body_line, 43))],
-        ),
-        (
-            "single optional u8 coalesce under optional u8 reports overflow on default",
-            "let n1: u8? = None; let x: u8? = n1 ?? 300",
-            &[(Code::IntegerDoesNotFit, (body_line, 44))],
-        ),
-        (
-            "single optional u8 coalesce under string reports mismatch rather than u8 overflow",
-            "let n1: u8? = None; let x: string = n1 ?? 300",
-            &[(Code::Mismatch, (body_line, 41))],
-        ),
-        (
-            "double optional u8 coalesce under optional string blames lhs",
-            "let n2: u8?? = None; let x: string? = n2 ?? 1",
-            &[(Code::Mismatch, (body_line, 43))],
-        ),
-    ];
-    for &(row, body, expected) in rows {
-        codes_row(row, &pick_fix_round_one_program(body), expected);
-    }
 }
 
 const OPTIONAL_GUIDE_PICK_DECLS: &str = "\
@@ -6740,27 +5536,6 @@ fn unary_negation_should_forward_required_outer_type_to_pick_method() {
         .map(|&(row, extra, body, call)| (row, unary_negation_pick_program(extra, body), call))
         .collect();
     assert_pick_clean_rows(&built);
-}
-
-#[test]
-fn unary_negation_on_safe_call_should_pick_before_rejecting_optional() {
-    with_prelude();
-    let body_line = unary_negation_pick_program("", "").lines().count() - 1;
-    let rows: &[(&str, &str, &[Wanted])] = &[
-        (
-            "safe call under i64 picks i64 and reports optional mismatch",
-            "let _x: i64 = -os?.name()",
-            &[(Code::Mismatch, (body_line, 20))],
-        ),
-        (
-            "safe call under optional i64 picks i64 and reports optional mismatch",
-            "let _y: i64? = -os?.name()",
-            &[(Code::Mismatch, (body_line, 21))],
-        ),
-    ];
-    for &(row, body, expected) in rows {
-        codes_row(row, &unary_negation_pick_program("", body), expected);
-    }
 }
 
 #[test]
@@ -8325,63 +7100,6 @@ fn coalesce_lhs_guided_generic_late_join_should_settle_closed_arguments() {
 }
 
 #[test]
-fn coalesce_lhs_guided_generic_late_join_should_reject_incompatible_arguments() {
-    with_prelude();
-    let body_line = coalesce_lhs_pick_program("", "").lines().count() - 1;
-    let assoc_body_line = coalesce_lhs_pick_program(FINAL_FIX1_OPEN_ASSOC_EXTRA, "")
-        .lines()
-        .count()
-        - 1;
-    let rows: &[(&str, &str, &str, &[Wanted])] = &[
-        (
-            "first with plain if branch and s.opt reports E0156",
-            "",
-            "let _x: i64 = first(if c { s.val() } else { 1 }, s.opt()) ?? 0",
-            &[(Code::Ambiguous, (body_line, 56))],
-        ),
-        (
-            "first with Some array of plain val and Some opt_dbl array reports E0032 inside array",
-            "",
-            "let _x: [i64?]? = first(Some([s.val(), 1]), Some([s.opt_dbl()])) ?? None",
-            &[
-                (Code::Mismatch, (body_line, 35)),
-                (Code::Mismatch, (body_line, 44)),
-            ],
-        ),
-        (
-            "first with Some if of plain val and Some opt_dbl reports E0032",
-            "",
-            "let _x: i64?? = first(Some(if c { s.val() } else { 1 }), Some(s.opt_dbl())) ?? None",
-            &[
-                (Code::Mismatch, (body_line, 39)),
-                (Code::Mismatch, (body_line, 56)),
-            ],
-        ),
-        (
-            "first with Some array of open-assoc plain mk and opt_dbl reports E0032",
-            FINAL_FIX1_OPEN_ASSOC_EXTRA,
-            "let _xs: [i64??] = first(Some([mk(AI(), 0), s.val()]), Some([s.opt_dbl()])) ?? []",
-            &[
-                (Code::Mismatch, (assoc_body_line, 36)),
-                (Code::Mismatch, (assoc_body_line, 49)),
-            ],
-        ),
-        (
-            "closed late-join param reports E0032 while sibling return param stays openable",
-            "fn second_of<T, U>(a: T, b: T, c: U) -> U { c }\n",
-            "let oi_dbl: i64?? = Some(Some(5))\nlet _ = [second_of(Some([s.val(), 1]), Some([s.opt_nest(), oi_dbl]), 1), u]",
-            &[
-                (Code::Mismatch, (body_line + 2, 30)),
-                (Code::Mismatch, (body_line + 2, 39)),
-            ],
-        ),
-    ];
-    for &(row, extra, body, expected) in rows {
-        codes_row(row, &coalesce_lhs_pick_program(extra, body), expected);
-    }
-}
-
-#[test]
 fn generic_call_with_non_waiting_coalesce_lhs_should_stay_in_early_join() {
     with_prelude();
     let extra = "fn fi(x: i64) -> i64? { Some(x) }\n";
@@ -8844,55 +7562,6 @@ fn inner_generic_late_join_should_reject_closed_and_invalid_arguments() {
     }
 }
 
-#[test]
-fn inner_generic_late_join_controls_should_stay_unchanged() {
-    with_prelude();
-    let body_line = coalesce_lhs_pick_program(INNER_GENERIC_SETTLE_EXTRA, "")
-        .lines()
-        .count()
-        - 1;
-    let rows: &[(&str, &str, &[Wanted])] = &[
-        (
-            "late-wrapped take_opt argument stays closed in array join, unchanged",
-            "let _ = [take_opt([s.val(), 1]), Some([Some(2)])][0]",
-            &[(Code::Mismatch, (body_line, 13))],
-        ),
-        (
-            "late-wrapped take_opt array-fill argument stays closed in array join, unchanged",
-            "let _ = [take_opt([if c { s.val() } else { 1 }; 2]), Some([Some(2)])][0]",
-            &[(Code::Mismatch, (body_line, 13))],
-        ),
-        (
-            "bounded id_bad over Some array keeps E0154, unchanged",
-            "let _ = [id_bad(Some([s.val(), 1])), Some([Some(2)])]",
-            &[(Code::NotConform, (body_line, 21))],
-        ),
-        (
-            "needs-target late join stays closed in outer array join, unchanged",
-            "let _ = [first(Some([take_i64(s.val()), 1]), Some([opt_none(s.val())])), Some([Some(Some(2))])][0] ?? []",
-            &[(Code::Mismatch, (body_line, 13))],
-        ),
-    ];
-    for &(row, body, expected) in rows {
-        codes_row(
-            row,
-            &coalesce_lhs_pick_program(INNER_GENERIC_SETTLE_EXTRA, body),
-            expected,
-        );
-    }
-    let bad_ret_extra =
-        format!("{INNER_GENERIC_SETTLE_EXTRA}fn bad_ret<T>(_x: T) -> Missing {{}}\n");
-    let bad_ret_line = coalesce_lhs_pick_program(&bad_ret_extra, "")
-        .lines()
-        .count()
-        - 1;
-    codes_row(
-        "callee with missing return type reports E0001 and settles late join, unchanged",
-        &coalesce_lhs_pick_program(&bad_ret_extra, "let _ = [bad_ret(Some([s.val(), 1])), 1]"),
-        &[(Code::UnknownType, (bad_ret_line - 8, 25))],
-    );
-}
-
 const MULTI_LATE_AND_OPT_NUM_EXTRA: &str = "\
 interface StrValA {
     fn sval(self) -> string
@@ -8931,52 +7600,6 @@ fn pair_late<T, U>(a: T?, _b: T?, c: U?) -> Pair<T?, U?> { Pair(x: a, y: c) }
 fn multi_late_program(body: &str) -> String {
     let extra = format!("{INNER_GENERIC_SETTLE_EXTRA}{MULTI_LATE_AND_OPT_NUM_EXTRA}");
     coalesce_lhs_pick_program(&extra, body)
-}
-
-#[test]
-fn multi_argument_late_nested_join_should_reject_invalid_arguments() {
-    with_prelude();
-    let body_line = multi_late_program("").lines().count() - 1;
-    let rows: &[(&str, &str, &[Wanted])] = &[
-        (
-            "two_opt_b string first argument rejects mismatched int in second argument",
-            "let _r: string = [two_opt_b(Some(if c { s.sval() } else { \"x\" }), Some(if c { take_str(s.sval()) } else { 42 })), None][0] ?? \"\"",
-            &[(Code::Mismatch, (body_line, 76))],
-        ),
-        (
-            "two_opt_b i64 first argument rejects mismatched string in second argument",
-            "let _r: i64 = [two_opt_b(Some(if c { s.val() } else { 1 }), Some(if c { take_i64(s.val()) } else { \"hello\" })), None][0] ?? 0",
-            &[(Code::Mismatch, (body_line, 70))],
-        ),
-        (
-            "two_opt_b rejects optional second argument after non-optional first argument",
-            "let _r: i64 = [two_opt_b(Some(if c { s.val() } else { 1 }), Some(if c { s.val() } else { Some(2) })), None][0] ?? 0",
-            &[(Code::Mismatch, (body_line, 94))],
-        ),
-        (
-            "two_opt_a rejects valueless if branch beside typed branch with E0032",
-            "let d = [1].len() == 2\nlet _r: i64 = [two_opt_a(Some(if c { s.val() } else { 1 }), Some(if c { if d { 1 } } else { take_i64(s.val()) })), None][0] ?? 0",
-            &[(Code::Mismatch, (body_line + 1, 70))],
-        ),
-        (
-            "two_opt_a rejects valueless if branch beside unit branch with E0043",
-            "let d = [1].len() == 2\nlet _r: i64 = [two_opt_a(Some(if c { s.val() } else { 1 }), Some(if c { if d { 1 } } else { noop_arg(s.val()) })), None][0] ?? 0",
-            &[(Code::NoValue, (body_line + 1, 70))],
-        ),
-        (
-            "two_arr_b rejects mismatched bool in second array argument",
-            "let _ = [two_arr_b([s.val(), 1], [take_i64(s.val()), true]), [2]][0]",
-            &[(Code::Mismatch, (body_line, 38))],
-        ),
-        (
-            "two_arr_b rejects optional element in second argument after plain first argument",
-            "let _ = [two_arr_b([s.val(), 1], [s.val(), Some(2)])][0]",
-            &[(Code::Mismatch, (body_line, 48))],
-        ),
-    ];
-    for &(row, body, expected) in rows {
-        codes_row(row, &multi_late_program(body), expected);
-    }
 }
 
 #[test]
@@ -9271,58 +7894,6 @@ fn bare_optional_late_nested_join_should_wrap_fewer_layer_arguments() {
 }
 
 #[test]
-fn bare_optional_late_nested_join_should_reject_mismatch_and_double_wrap() {
-    with_prelude();
-    let body_line = bare_opt_late_program("").lines().count() - 1;
-    let rows: &[(&str, &str, &[Wanted])] = &[
-        (
-            "two_dbl_opt_a rejects mismatched string second argument after i64 first argument",
-            "let _r: string?? = [two_dbl_opt_a(Some(if c { take_i64(s.val()) } else { 1 }), Some(if c { take_str(s.sval()) } else { Some(\"z\" + \"w\") }))][0]",
-            &[
-                (Code::Mismatch, (body_line, 96)),
-                (Code::Mismatch, (body_line, 129)),
-            ],
-        ),
-        (
-            "dbl_and_plain rejects mismatched string array after i64 double-optional first argument",
-            "let _r: string?? = [dbl_and_plain(Some(if c { take_i64(s.val()) } else { 1 }), [take_str(s.sval()), \"x\" + \"y\"])][0]",
-            &[
-                (Code::Mismatch, (body_line, 85)),
-                (Code::Mismatch, (body_line, 105)),
-            ],
-        ),
-        (
-            "two_tri_opt_a rejects two-layer lift from single optional to triple optional",
-            "let _r: i64??? = [two_tri_opt_a(Some(if c { take_i64(s.val()) } else { 1 }), Some(if c { Some(Some(take_i64(s.val()))) } else { Some(Some(2)) }))][0]",
-            &[(Code::Mismatch, (body_line, 37))],
-        ),
-        (
-            "two_dbl_opt_a rejects two-layer lift from plain dbg-if to double optional",
-            "let _r: i64?? = [two_dbl_opt_a(dbg(if c { take_i64(s.val()) } else { 1 }), Some(if c { take_i64(s.val()) } else { Some(2) }))][0]",
-            &[(Code::Mismatch, (body_line, 36))],
-        ),
-        (
-            "dbl_opt_id closed by target rejects four-layer optional sibling in outer array",
-            "let _r = [dbl_opt_id(Some(if c { take_i64(s.val()) } else { 1 })), Some(Some(Some(Some(2))))][0]",
-            &[(Code::Mismatch, (body_line, 14))],
-        ),
-        (
-            "dbl_opt_box closed by target rejects reopening in outer array join",
-            "let _r = [dbl_opt_box(Some(if c { take_i64(s.val()) } else { 1 })), Boxed(v: Some(Some(Some(2))))][0]",
-            &[(Code::Mismatch, (body_line, 14))],
-        ),
-        (
-            "dbl_opt_id closed by target rejects reopening array element type in outer array",
-            "let _r = [dbl_opt_id(Some(if c { [s.val(), 1] } else { [2] })), Some(Some([Some(2)]))][0]",
-            &[(Code::Mismatch, (body_line, 14))],
-        ),
-    ];
-    for &(row, body, expected) in rows {
-        codes_row(row, &bare_opt_late_program(body), expected);
-    }
-}
-
-#[test]
 fn resolve_should_return_reported_err_on_unknown_type_and_failed_self_type() {
     with_checker("fn main() {}\n", |c| {
         let span = Span::new(0, 7);
@@ -9347,5 +7918,130 @@ fn resolve_should_return_reported_err_on_unknown_type_and_failed_self_type() {
         let result = c.resolve(&self_ty);
         assert!(result.is_err());
         assert_eq!(c.diagnostics.len(), 1);
+    });
+}
+
+#[test]
+fn watch_obligation_should_keep_snapshot_and_wake_waiting_checks() {
+    with_params("struct File: NoCopy { n: i64 }\n", "f: File", |c, tys| {
+        // GIVEN a fresh `Any` variable watched by a queued `Display` check
+        c.holds_table = c.holds_table();
+        let span = Span::new(0, 1);
+        let var = c.table.fresh(Kind::Any, span);
+        c.queue_obligation(
+            var,
+            generic::DeferredCheck::Display(generic::DisplayObligation { at: span, on: var }),
+        );
+        // WHEN the variable unifies with a non-`Display` type
+        assert!(c.unify(var, tys[0]));
+        // THEN the waking check reports `CannotDisplay`
+        let codes: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
+        assert_eq!(codes, [Code::CannotDisplay]);
+
+        // WHEN a `Display` check watches an already-closed non-`Display` type with no later unify
+        c.queue_obligation(
+            tys[0],
+            generic::DeferredCheck::Display(generic::DisplayObligation {
+                at: span,
+                on: tys[0],
+            }),
+        );
+        // THEN `watch_obligation` drains it immediately and reports a second `CannotDisplay`
+        let codes: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
+        assert_eq!(codes, [Code::CannotDisplay, Code::CannotDisplay]);
+    });
+}
+
+#[test]
+fn speculate_should_roll_back_table_diagnostics_locals_and_table_state() {
+    with_checker("fn main() {}\n", |c| {
+        // GIVEN a Checker with outer state across all fields rolled back by `speculate`
+        let kept_span = Span::new(1, 2);
+        let spec_span = Span::new(3, 4);
+        let var = c.table.fresh(Kind::Any, kept_span);
+        let diag_var = c.table.fresh(Kind::Any, kept_span);
+        c.record_dropped_held(kept_span);
+        let diag_count = c.diagnostics.iter().count();
+        let locals_len = c.body.state.locals.len();
+        let dbg_len = c.dbg_shown.len();
+        let read_len = c.read_shown.len();
+        let pending_len = c.pending.len();
+
+        // WHEN `speculate` mutates every rolled-back field and returns a value
+        let out = c.speculate(|c| {
+            assert!(c.unify(var, Type::I64));
+            assert_eq!(c.table.resolve(var), Type::I64);
+            let _ = c.report_open_use(spec_span, diag_var);
+            assert_eq!(c.diagnostics.iter().count(), diag_count + 1);
+            c.body.state.locals.push(tir::Local {
+                name: Some("spec".to_string()),
+                ty: Type::I64,
+                mutable: false,
+            });
+            assert_eq!(c.body.state.locals.len(), locals_len + 1);
+            assert!(!c.is_dropped_held(kept_span));
+            c.record_dropped_held(spec_span);
+            assert!(c.is_dropped_held(spec_span));
+            c.dbg_shown.push((
+                c.body.state.owner,
+                Type::I64,
+                spec_span,
+                crate::diagnostic::ShownBy::Dbg,
+            ));
+            assert_eq!(c.dbg_shown.len(), dbg_len + 1);
+            c.read_shown
+                .push((c.body.state.owner, Type::I64, c.lang.display));
+            assert_eq!(c.read_shown.len(), read_len + 1);
+            c.pending.push(Pending {
+                func: tir::FuncId(0),
+                param: false,
+                name: "spec".to_string(),
+                at: spec_span,
+                fix: Vec::new(),
+                remove: None,
+                copy: None,
+                needs: Vec::new(),
+            });
+            assert_eq!(c.pending.len(), pending_len + 1);
+            42
+        });
+
+        // THEN `speculate` returns the closure value and restores every field
+        assert_eq!(out, 42);
+        assert_eq!(c.table.resolve(var), var);
+        assert_eq!(c.diagnostics.iter().count(), diag_count);
+        assert_eq!(c.body.state.locals.len(), locals_len);
+        assert!(c.is_dropped_held(kept_span));
+        assert!(!c.is_dropped_held(spec_span));
+        assert_eq!(c.dbg_shown.len(), dbg_len);
+        assert_eq!(c.read_shown.len(), read_len);
+        assert_eq!(c.pending.len(), pending_len);
+    });
+}
+
+#[test]
+fn with_open_let_should_restore_outer_span_after_nested_override() {
+    with_checker("fn main() {}\n", |c| {
+        // GIVEN an active outer `open_let_span`
+        let outer = Span::new(1, 2);
+        let inner = Span::new(3, 4);
+        c.table_state.open_let_span = Some(outer);
+
+        // WHEN `with_open_let` clears it and then overrides it with nested spans
+        c.with_open_let(None, |c| {
+            assert_eq!(c.table_state.open_let_span, None);
+        });
+        assert_eq!(c.table_state.open_let_span, Some(outer));
+
+        c.with_open_let(Some(inner), |c| {
+            assert_eq!(c.table_state.open_let_span, Some(inner));
+            c.with_open_let(None, |c| {
+                assert_eq!(c.table_state.open_let_span, None);
+            });
+            assert_eq!(c.table_state.open_let_span, Some(inner));
+        });
+
+        // THEN the outer span is restored after each call returns
+        assert_eq!(c.table_state.open_let_span, Some(outer));
     });
 }

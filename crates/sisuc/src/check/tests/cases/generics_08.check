@@ -1,0 +1,2911 @@
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [24: 499] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T {
+    xs[0]
+}
+fn main() {
+    let b: u8 = 1
+    let ys: [i64] = [1]
+    print(b == first(ys))
+}
+
+=== expect errors ===
+E0032 7:13
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [25: 499if] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let b: u8 = 1
+    let c = true
+    let ys: [i64] = [1]
+    print(if c { b } else { first(ys) })
+}
+
+=== expect errors ===
+E0032 6:11
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [26: 499q] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let o: u8? = None
+    let ys: [i64] = [1]
+    print(o ?? first(ys))
+}
+
+=== expect errors ===
+E0032 5:13
+=== case hint_blame_should_keep_its_code_and_position_before_and_after [27: 499mut] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(mut xs: [T]) -> T { xs[0] }
+fn main() {
+    let b: u8 = 1
+    let mut ys: [i64] = [1]
+    print(b == first(mut ys))
+}
+
+=== expect errors ===
+E0032 5:13
+=== case hint_report_should_keep_its_code_and_position_before_and_after [0: n538_1] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = 1
+    let q: i64 = 5
+    let v: u8 = 7
+    let o: i64? = None
+    let x = if c == 1 { q } else { loop { break v } }
+    print(x)
+}
+
+=== expect errors ===
+E0032 7:13
+=== case hint_report_should_keep_its_code_and_position_before_and_after [1: n538_2] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = 1
+    let q: i64 = 5
+    let v: u8 = 7
+    let o: i64? = None
+    let x = if c == 1 { q } else { v }
+    print(x)
+}
+
+=== expect errors ===
+E0032 7:13
+=== case hint_report_should_keep_its_code_and_position_before_and_after [2: n538_3] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = 1
+    let q: i64 = 5
+    let v: u8 = 7
+    let o: i64? = None
+    let x = if c == 1 { q } else { { v } }
+    print(x)
+}
+
+=== expect errors ===
+E0081 7:36
+=== case hint_report_should_keep_its_code_and_position_before_and_after [3: n538_4] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = 1
+    let q: i64 = 5
+    let v: u8 = 7
+    let o: i64? = None
+    let x = if c == 1 { q } else { if c == 2 { v } else { q } }
+    print(x)
+}
+
+=== expect errors ===
+E0032 7:13
+=== case hint_report_should_keep_its_code_and_position_before_and_after [4: n538_5] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = 1
+    let q: i64 = 5
+    let v: u8 = 7
+    let o: i64? = None
+    let x = match c { 1 => q; _ => loop { break v } }
+    print(x)
+}
+
+=== expect errors ===
+E0032 7:13
+=== case hint_report_should_keep_its_code_and_position_before_and_after [5: n538_6] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = 1
+    let q: i64 = 5
+    let v: u8 = 7
+    let o: i64? = None
+    let x = if c == 1 { q } else { loop { if c == 2 { break q }; break v } }
+    print(x)
+}
+
+=== expect errors ===
+E0032 7:13
+=== case hint_report_should_keep_its_code_and_position_before_and_after [6: n538_7] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = 1
+    let q: i64 = 5
+    let v: u8 = 7
+    let o: i64? = None
+    let x = q == loop { break v }
+    print(x)
+}
+
+=== expect errors ===
+E0032 7:15
+=== case hint_report_should_keep_its_code_and_position_before_and_after [7: n538_8] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = 1
+    let q: i64 = 5
+    let v: u8 = 7
+    let o: i64? = None
+    let x = o ?? loop { break v }
+    print(x)
+}
+
+=== expect errors ===
+E0032 7:15
+=== case hint_report_should_keep_its_code_and_position_before_and_after [8: n538_9] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = 1
+    let q: i64 = 5
+    let v: u8 = 7
+    let o: i64? = None
+    let x = [q, loop { break v }]
+    print(x)
+}
+
+=== expect errors ===
+E0032 7:13
+=== case hint_report_should_keep_its_code_and_position_before_and_after [9: n538_10] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = 1
+    let q: i64 = 5
+    let v: u8 = 7
+    let o: i64? = None
+    let x = loop { if c == 1 { break q }; break loop { break v } }
+    print(x)
+}
+
+=== expect errors ===
+E0032 7:13
+=== case hint_report_should_keep_its_code_and_position_before_and_after [10: n538_11] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = 1
+    let q: i64 = 5
+    let v: u8 = 7
+    let o: i64? = None
+    let x = if c == 1 { o } else { loop { break v } }
+    print(x)
+}
+
+=== expect errors ===
+E0032 7:13
+=== case hint_report_should_keep_its_code_and_position_before_and_after [11: n538_12] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = 1
+    let q: i64 = 5
+    let v: u8 = 7
+    let o: i64? = None
+    let x = if c == 1 { q } else { id(v) }
+    print(x)
+}
+
+=== expect errors ===
+E0032 7:13
+=== case hint_report_should_keep_its_code_and_position_before_and_after [12: b10] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let k = 1
+    let q: i64 = 5
+    let ys: [i64] = [1]
+    let x = q < loop { break v }
+    print(x)
+}
+
+=== expect errors ===
+E0032 10:15
+=== case hint_report_should_keep_its_code_and_position_before_and_after [13: b12] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let k = 1
+    let q: i64 = 5
+    let ys: [i64] = [1]
+    let x = q < id(v)
+    print(x)
+}
+
+=== expect errors ===
+E0032 10:15
+=== case hint_report_should_keep_its_code_and_position_before_and_after [14: b13] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let k = 1
+    let q: i64 = 5
+    let ys: [i64] = [1]
+    let x: i64? = v
+    print(x)
+}
+
+=== expect errors ===
+E0032 10:19
+=== case hint_report_should_keep_its_code_and_position_before_and_after [15: b14] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let k = 1
+    let q: i64 = 5
+    let ys: [i64] = [1]
+    let x: i64? = loop { break v }
+    print(x)
+}
+
+=== expect errors ===
+E0032 10:19
+=== case hint_report_should_keep_its_code_and_position_before_and_after [16: b16] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let v: u8 = 7
+    let o: u8? = None
+    let c = true
+    let k = 1
+    let q: i64 = 5
+    let ys: [i64] = [1]
+    let x: i64?? = id(v)
+    print(x)
+}
+
+=== expect errors ===
+E0032 10:23
+=== case hint_report_should_keep_its_code_and_position_before_and_after [17: 538a] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let v: u8 = 7
+    let x = v == id(loop { break 1 })
+    print(x)
+}
+
+=== expect errors ===
+=== case hint_report_should_keep_its_code_and_position_before_and_after [18: 538b] ===
+mode: checked_with_prelude
+=== source ===
+fn main() {
+    let c = 1
+    let q: i64 = 5
+    let v: u8 = 7
+    let x = if c == 1 { q } else { loop { break v } }
+    print(x)
+}
+
+=== expect errors ===
+E0032 5:13
+=== case a_callee_parameter_printed_as_a_hole_should_report_the_code_and_place_it_did_before [0: 405a1e] ===
+mode: checked_with_prelude
+=== source ===
+enum Two<A, B> { P(a: A, b: B) }
+fn mkp<X>() -> Two<X, bool>? { None }
+fn f<X>() -> X? { mkp() }
+fn main() {}
+=== expect errors ===
+E0032 3:19
+=== case a_callee_parameter_printed_as_a_hole_should_report_the_code_and_place_it_did_before [1: 405a2] ===
+mode: checked_with_prelude
+=== source ===
+fn none<X>() -> X? { None }
+fn f<T>() -> [T] { none() }
+fn main() {}
+=== expect errors ===
+E0032 2:20
+=== case a_callee_parameter_printed_as_a_hole_should_report_the_code_and_place_it_did_before [2: 405a3] ===
+mode: checked_with_prelude
+=== source ===
+fn take<T>(xs: [T]) -> i64 { 0 }
+fn main() { print(take(Err("x"))) }
+=== expect errors ===
+E0032 2:24
+=== case a_callee_parameter_printed_as_a_hole_should_report_the_code_and_place_it_did_before [3: 405a4] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn h<U>(a: U, b: [[U]]) {}
+fn main() { h(5, id([true])) }
+=== expect errors ===
+E0032 3:18
+=== case a_callee_parameter_printed_as_a_hole_should_report_the_code_and_place_it_did_before [4: 405a5] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn g<U>(a: U, b: [U]?) {}
+fn main() { g(5, id(true)) }
+=== expect errors ===
+E0032 3:18
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [0: 512 f] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T) -> bool { 5 < a }
+fn main() {}
+=== expect errors ===
+E0047 1:30
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [1: 512 g] ===
+mode: checked_with_prelude
+=== source ===
+fn g<T: Ord>(a: T) -> bool { a < 5 }
+fn main() {}
+=== expect errors ===
+E0047 1:30
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [2: n512_21] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T>(a: T) -> bool { 5 < a }
+fn main() {}
+=== expect errors ===
+E0047 1:25
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [3: n512_22] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T) -> bool { 0 <= a < 5 }
+fn main() {}
+=== expect errors ===
+E0047 1:30
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [4: n512_23] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord, U: Ord>(a: T, b: U) -> bool { a < b }
+fn main() {}
+=== expect errors ===
+E0047 1:44
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [5: n512_25] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T, b: i64) -> bool { a < b }
+fn main() {}
+=== expect errors ===
+E0047 1:38
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [6: n512_26] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T) -> bool { a < "s" }
+fn main() {}
+=== expect errors ===
+E0047 1:30
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [7: n512_27] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T, b: u8) -> bool { b < a }
+fn main() {}
+=== expect errors ===
+E0047 1:37
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [8: n512_5] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T) -> bool { true < a }
+fn main() {}
+=== expect errors ===
+E0047 1:30
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [9: n512_6] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T, b: i64) -> bool { b < a }
+fn main() {}
+=== expect errors ===
+E0047 1:38
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [10: greater] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T) -> bool { a > 5 }
+fn main() {}
+=== expect errors ===
+E0047 1:30
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [11: at least, literal first] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T) -> bool { 5 >= a }
+fn main() {}
+=== expect errors ===
+E0047 1:30
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [12: a float] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T) -> bool { a < 1.5 }
+fn main() {}
+=== expect errors ===
+E0047 1:30
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [13: a char] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T) -> bool { a < 'c' }
+fn main() {}
+=== expect errors ===
+E0047 1:30
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [14: a bool] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T) -> bool { a < true }
+fn main() {}
+=== expect errors ===
+E0047 1:30
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [15: an array of parameters] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: [T]) -> bool { 5 < a }
+fn main() {}
+=== expect errors ===
+E0047 1:32
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [16: an optional parameter] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T?) -> bool { a < 5 }
+fn main() {}
+=== expect errors ===
+E0047 1:31
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [17: an array of a literal] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T) -> bool { [5] < a }
+fn main() {}
+=== expect errors ===
+E0047 1:30
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [18: a chain that ends with a literal] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T, b: T) -> bool { a < b < 5 }
+fn main() {}
+=== expect errors ===
+E0047 1:36
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [19: a chain of literals before a parameter] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T) -> bool { 5 < 6 < a }
+fn main() {}
+=== expect errors ===
+E0047 1:30
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [20: a generic call of a literal] ===
+mode: checked_with_prelude
+=== source ===
+fn id<X>(x: X) -> X { x }
+fn f<T: Ord>(a: T) -> bool { a < id(5) }
+fn main() {}
+=== expect errors ===
+E0047 2:30
+=== case an_ordering_with_a_type_parameter_should_report_that_the_operands_cannot_be_compared [21: 512] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T) -> bool { 5 < a }
+fn g<T: Ord>(a: T) -> bool { a < 5 }
+fn main() {
+    print(f(1))
+    print(g(1))
+}
+=== expect errors ===
+E0047 1:30
+E0047 2:30
+=== case comparisons_that_the_ordering_rule_leaves_should_keep_their_code [0: n512_4] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T) -> bool { 5 == a }
+fn main() {}
+=== expect errors ===
+E0047 1:30
+=== case comparisons_that_the_ordering_rule_leaves_should_keep_their_code [1: n512_24] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T) -> bool { a < Some(a) }
+fn main() {}
+=== expect errors ===
+E0159 1:34
+=== case comparisons_that_the_ordering_rule_leaves_should_keep_their_code [2: n512_7] ===
+mode: checked_with_prelude
+=== source ===
+fn f<T: Ord>(a: T) -> bool { 5 + a < 3 }
+fn main() {}
+=== expect errors ===
+E0139 1:34
+=== case comparisons_that_the_ordering_rule_leaves_should_keep_their_code [3: n512_1] ===
+mode: checked_with_prelude
+=== source ===
+fn f(s: string) -> bool { 5 < s }
+fn main() {}
+=== expect errors ===
+E0032 1:29
+=== case comparisons_that_the_ordering_rule_leaves_should_keep_their_code [4: n512_2] ===
+mode: checked_with_prelude
+=== source ===
+fn f(s: string) -> bool { s < 5 }
+fn main() {}
+=== expect errors ===
+E0032 1:29
+=== case comparisons_that_the_ordering_rule_leaves_should_keep_their_code [5: n512_3] ===
+mode: checked_with_prelude
+=== source ===
+fn f(s: string) -> bool { 5 == s }
+fn main() {}
+=== expect errors ===
+E0047 1:27
+=== case comparisons_that_the_ordering_rule_leaves_should_keep_their_code [6: n512_8] ===
+mode: checked_with_prelude
+=== source ===
+fn f(s: string) -> bool { 'a' < s }
+fn main() {}
+=== expect errors ===
+E0032 1:31
+=== case comparisons_that_the_ordering_rule_leaves_should_keep_their_code [7: n512_9] ===
+mode: checked_with_prelude
+=== source ===
+fn mk<X>() -> [X] { [] }
+fn f() -> bool { mk() == 5 }
+fn main() {}
+=== expect errors ===
+E0047 2:18
+=== case comparisons_that_the_ordering_rule_leaves_should_keep_their_code [8: n512_10] ===
+mode: checked_with_prelude
+=== source ===
+fn mk<X>() -> [X] { [] }
+fn f() -> bool { 5 < mk() }
+fn main() {}
+=== expect errors ===
+E0032 2:20
+=== case comparisons_that_the_ordering_rule_leaves_should_keep_their_code [9: n512_11] ===
+mode: checked_with_prelude
+=== source ===
+fn mk<X>() -> X { panic("x") }
+fn f() -> bool { mk() < 5 }
+fn main() {}
+=== expect errors ===
+=== case comparisons_that_the_ordering_rule_leaves_should_keep_their_code [10: a waiting generic operand does not lead] ===
+mode: checked_with_prelude
+=== source ===
+fn mk<X>() -> [X] { [] }
+fn f<T: Ord>(a: T) -> bool { a < mk() }
+fn main() {}
+=== expect errors ===
+E0047 2:30
+=== case an_open_call_against_a_known_type_should_report_the_mismatch_not_its_parameter ===
+=== source ===
+struct Box<A, B> {
+    a: A
+    b: B
+}
+fn mk2<X>() -> Box<X, bool> { panic("no") }
+fn fi(_x: i64) -> i64 { 0 }
+fn main() {
+    let x: i64 = mk2()
+    print(fi(mk2()))
+    print(1 == mk2())
+    print(x)
+}
+=== expect codes ===
+E0032 8:18
+E0032 9:14
+E0047 10:11
+=== case a_safe_call_against_a_known_context_should_report_the_mismatch ===
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct D {
+    fn m2<E, F>(self, x: E) -> Two<E, F> { panic("e") }
+    fn make<E>(self) -> Two<E, string> { panic("e") }
+}
+fn h<U, V>(a: U, b: Two<U, V>?) {}
+fn f<T>(r: Two<T, string>) {}
+fn main() {
+    let d: D? = D()
+    h(true, d?.m2("s"))
+    f(d?.make())
+}
+=== expect codes ===
+E0032 12:5
+E0032 13:7
+=== case a_true_error_of_a_signature_should_decide_the_cannot_infer_of_a_call [0] ===
+=== source ===
+fn f<T>(x: Nope<T>) -> T { panic("x") }
+fn main() {
+    let y = f(1)
+}
+=== expect codes ===
+E0030 1:12
+=== case a_true_error_of_a_signature_should_decide_the_cannot_infer_of_a_call [1] ===
+=== source ===
+fn f<i64, T>() -> [T] { [] }
+fn main() {
+    print(f().len())
+}
+=== expect codes ===
+E0026 1:6
+E0050 3:11
+=== case a_unit_argument_of_a_generic_place_should_report_no_value ===
+prelude: std
+=== source ===
+fn mk<E>(x: E?) {}
+fn f<T>(r: [T]) {}
+fn main() {
+    f(mk(Some(1)))
+}
+=== expect codes ===
+E0043 4:7
+=== case a_waiting_call_inside_a_member_should_take_the_decided_part_of_the_context [0: h(true, id(d?.m2("s")))] ===
+prelude: std
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+struct D {
+    n: i64
+}
+extend D {
+    fn m2<E, F>(self, x: E) -> Two<E, F> { panic("e") }
+}
+fn id<T>(x: T) -> T { x }
+fn h<U, V>(_a: U, _b: Two<U, V>?) {}
+fn ha<U, V>(_a: U, _b: [Two<U, V>?]) {}
+fn hs<U, V>(_a: U, _b: Two<U, V>??) {}
+fn main() {
+    let d: D? = D(n: 1)
+    h(true, id(d?.m2("s")))
+}
+=== expect codes ===
+E0032 17:5
+=== case a_waiting_call_inside_a_member_should_take_the_decided_part_of_the_context [1: ha(true, [d?.m2("s")])] ===
+prelude: std
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+struct D {
+    n: i64
+}
+extend D {
+    fn m2<E, F>(self, x: E) -> Two<E, F> { panic("e") }
+}
+fn id<T>(x: T) -> T { x }
+fn h<U, V>(_a: U, _b: Two<U, V>?) {}
+fn ha<U, V>(_a: U, _b: [Two<U, V>?]) {}
+fn hs<U, V>(_a: U, _b: Two<U, V>??) {}
+fn main() {
+    let d: D? = D(n: 1)
+    ha(true, [d?.m2("s")])
+}
+=== expect codes ===
+E0032 17:5
+=== case a_waiting_call_inside_a_member_should_take_the_decided_part_of_the_context [2: hs(true, Some(d?.m2("s")))] ===
+prelude: std
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+struct D {
+    n: i64
+}
+extend D {
+    fn m2<E, F>(self, x: E) -> Two<E, F> { panic("e") }
+}
+fn id<T>(x: T) -> T { x }
+fn h<U, V>(_a: U, _b: Two<U, V>?) {}
+fn ha<U, V>(_a: U, _b: [Two<U, V>?]) {}
+fn hs<U, V>(_a: U, _b: Two<U, V>??) {}
+fn main() {
+    let d: D? = D(n: 1)
+    hs(true, Some(d?.m2("s")))
+}
+=== expect codes ===
+E0032 17:5
+=== case option_some_of_none_should_leave_the_parameter_uninferred_as_some_does ===
+prelude: std
+=== source ===
+fn f<T>(x: T?) -> T { panic("e") }
+fn main() {
+    let y = f(Option.Some(None))
+    print(y)
+}
+=== expect codes ===
+E0050 3:13
+=== case a_member_call_whose_result_does_not_name_its_parameter_should_report_cannot_infer ===
+prelude: std
+=== source ===
+fn mk<E>(x: E?) {}
+fn f<T>(r: [T]) {}
+fn main() {
+    f(mk(None))
+}
+=== expect codes ===
+E0050 4:7
+E0043 4:7
+=== case a_waiting_call_inside_id_should_still_take_the_type_of_the_let ===
+prelude: std
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn id<T>(x: T) -> T { x }
+fn k2<X>() -> Two<X, bool> { panic("e") }
+fn main() {
+    let x: Two<i64, bool> = id(k2())
+    print(x.a)
+}
+=== expect clean ===
+=== case a_literal_beside_a_waiting_member_should_break_the_bound ===
+prelude: std
+=== source ===
+interface I {
+}
+interface J {
+}
+struct W: I {
+}
+enum Two<A, B> {
+    P(A, B)
+}
+fn none<T>() -> T? { None }
+fn arr<X>() -> [X] { panic("e") }
+fn h<T: I>(_p: T, _a: T) {}
+fn main() {
+    h(5, arr())
+}
+=== expect codes ===
+E0154 14:7
+=== case a_member_that_breaks_two_bounds_should_report_each_bound ===
+prelude: std
+=== source ===
+interface I {
+}
+interface J {
+}
+struct W: I {
+}
+enum Two<A, B> {
+    P(A, B)
+}
+fn none<T>() -> T? { None }
+fn arr<X>() -> [X] { panic("e") }
+fn h<T: I & J>(_p: Two<T, i64>, _a: T) {}
+fn main() {
+    let n: i64 = 5
+    h(Two.P(n, 7), W())
+}
+=== expect codes ===
+E0154 15:7
+E0154 15:7
+=== case a_waiting_call_after_a_broken_bound_should_report_cannot_infer ===
+prelude: std
+=== source ===
+interface I {
+}
+interface J {
+}
+struct W: I {
+}
+enum Two<A, B> {
+    P(A, B)
+}
+fn none<T>() -> T? { None }
+fn arr<X>() -> [X] { panic("e") }
+fn h<T: I, U>(_p: Two<T, i64>, _a: U?) {}
+fn main() {
+    let n: i64 = 5
+    h(Two.P(n, 7), none())
+}
+=== expect codes ===
+E0050 15:5
+E0154 15:7
+=== case a_plain_none_after_a_broken_bound_should_add_no_report ===
+prelude: std
+=== source ===
+interface I {
+}
+interface J {
+}
+struct W: I {
+}
+enum Two<A, B> {
+    P(A, B)
+}
+fn none<T>() -> T? { None }
+fn arr<X>() -> [X] { panic("e") }
+fn h<T: I, U>(_p: Two<T, i64>, _a: U?) {}
+fn main() {
+    let n: i64 = 5
+    h(Two.P(n, 7), None)
+}
+=== expect codes ===
+E0154 15:7
+=== case an_array_argument_should_wrap_each_element_into_its_optional_part [0: fn g1<T>(xs: [T?]) {} g1([1, 2])] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn g1<T>(xs: [T?]) {}
+fn main() {
+    g1([1, 2])
+}
+=== expect codes ===
+=== case an_array_argument_should_wrap_each_element_into_its_optional_part [1: fn g4<T>(xs: [[T?]]) {} g4([[None], [1]])] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn g4<T>(xs: [[T?]]) {}
+fn main() {
+    g4([[None], [1]])
+}
+=== expect codes ===
+=== case an_array_argument_should_wrap_each_element_into_its_optional_part [2: fn g1<T>(xs: [T?]) {} g1([None, []])] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+fn g1<T>(xs: [T?]) {}
+fn main() {
+    g1([None, []])
+}
+=== expect codes ===
+E0050 37:5
+=== case a_method_that_waits_at_a_bare_parameter_should_report_cannot_infer [0: interface Label { fn name(self) -> string } interface Code {] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {
+}
+extend S: Label {
+    fn name(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn main() {
+    let s = S()
+    let x = id(s.name())
+}
+=== expect codes ===
+E0050 51:13
+=== case a_method_that_waits_at_a_bare_parameter_should_report_cannot_infer [1: interface Label { fn name(self) -> string } interface Code {] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {
+}
+extend S: Label {
+    fn name(self) -> string { "a" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 7 }
+}
+fn main() {
+    let s = S()
+    let x: string = id(s.name())
+}
+=== expect codes ===
+=== case a_bound_that_names_a_later_parameter_should_be_checked_with_its_type [0: interface K<X> { } struct V: K<i64> { } struct Plain { } fn] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+}
+fn h<T: K<U>, U>(_a: T, _b: U, _c: Two<T, U>) {}
+fn main() {
+    h(5, "s", Two.P(V(), "t"))
+}
+=== expect codes ===
+E0154 43:15
+=== case a_broken_bound_should_hide_the_bounds_that_name_its_parameter [0: interface K<X> { } struct V: K<i64> { } struct Plain { } fn] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+}
+fn hi<T: I, U: K<T.Item>>(_p: Two<T, U>) {}
+fn main() {
+    hi(Two.P(Plain(), V()))
+}
+=== expect codes ===
+E0154 43:8
+=== case a_broken_bound_should_hide_the_bounds_that_name_its_parameter [1: interface K<X> { } struct V: K<i64> { } struct Plain { } fn] ===
+prelude: std
+=== source ===
+enum Two<A, B> {
+    P(A, B)
+}
+struct Box<A, B> {
+    a: A
+    b: B
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Other<A, B> {
+    Q(A, B)
+}
+struct C {
+    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {
+        Two.P(a, b)
+    }
+}
+struct G<T> {
+    fn pair<B>(self, a: T, b: B) -> Two<T, B> {
+        Two.P(a, b)
+    }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
+fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn id<T>(x: T) -> T { x }
+fn pr<E, F>(x: E) -> Two<E, F>? { None }
+interface I {
+    type Item
+}
+struct W: I {
+    type Item = i64
+}
+interface K<X> {
+}
+struct V: K<i64> {
+}
+struct Plain {
+}
+fn h2<T: I & K<U>, U>(_a: T, _b: U) {}
+fn main() {
+    let a = 5
+    let b = "s"
+    h2(a, b)
+}
+=== expect codes ===
+E0154 45:8
+=== case each_waiting_call_of_a_generic_call_should_report_its_own_mistake [0: print(g(mk2(), mk2()))] ===
+prelude: std
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn mk<E>() -> Result<i64, E> { Ok(1) }
+fn mk2<X>() -> Two<X, bool> { panic("e") }
+fn g<T>(_c: Two<T, bool>, _d: Result<T, string>) -> i64 { 0 }
+fn main() {
+    print(g(mk2(), mk2()))
+}
+=== expect codes ===
+E0050 9:13
+E0032 9:20
+=== case each_waiting_call_of_a_generic_call_should_report_its_own_mistake [1: print(g(mk2(), Err("e")))] ===
+prelude: std
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn mk<E>() -> Result<i64, E> { Ok(1) }
+fn mk2<X>() -> Two<X, bool> { panic("e") }
+fn g<T>(_c: Two<T, bool>, _d: Result<T, string>) -> i64 { 0 }
+fn main() {
+    print(g(mk2(), Err("e")))
+}
+=== expect codes ===
+E0050 9:13
+E0050 9:20
+=== case each_waiting_call_of_a_generic_call_should_report_its_own_mistake [2: print(g(mk(), mk2()))] ===
+prelude: std
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn mk<E>() -> Result<i64, E> { Ok(1) }
+fn mk2<X>() -> Two<X, bool> { panic("e") }
+fn g<T>(_c: Two<T, bool>, _d: Result<T, string>) -> i64 { 0 }
+fn main() {
+    print(g(mk(), mk2()))
+}
+=== expect codes ===
+E0032 9:13
+E0032 9:19
+=== case a_bound_with_an_open_number_should_check_the_associated_type_part [0: h(P(), Two.P(5, 4))] ===
+=== source ===
+interface Holds<Y> {
+    type Item
+}
+enum Two<A, B> {
+    P(A, B)
+}
+struct P: Holds<i64> {
+    type Item = string
+}
+fn h<S: Holds<U>, U>(_s: S, _p: Two<S.Item, U>) {}
+fn k<S: Holds<U>, U>(_p: Two<S.Item, U>, _s: S) {}
+fn main() {
+    h(P(), Two.P(5, 4))
+}
+=== expect codes ===
+E0032 13:12
+=== case a_bound_with_an_open_number_should_check_the_associated_type_part [1: h(P(), Two.P(true, 4))] ===
+=== source ===
+interface Holds<Y> {
+    type Item
+}
+enum Two<A, B> {
+    P(A, B)
+}
+struct P: Holds<i64> {
+    type Item = string
+}
+fn h<S: Holds<U>, U>(_s: S, _p: Two<S.Item, U>) {}
+fn k<S: Holds<U>, U>(_p: Two<S.Item, U>, _s: S) {}
+fn main() {
+    h(P(), Two.P(true, 4))
+}
+=== expect codes ===
+E0032 13:12
+=== case a_bound_with_an_open_number_should_check_the_associated_type_part [2: k(Two.P(5, 4), P())] ===
+=== source ===
+interface Holds<Y> {
+    type Item
+}
+enum Two<A, B> {
+    P(A, B)
+}
+struct P: Holds<i64> {
+    type Item = string
+}
+fn h<S: Holds<U>, U>(_s: S, _p: Two<S.Item, U>) {}
+fn k<S: Holds<U>, U>(_p: Two<S.Item, U>, _s: S) {}
+fn main() {
+    k(Two.P(5, 4), P())
+}
+=== expect codes ===
+E0032 13:7
+=== case a_bound_with_an_open_number_should_check_the_associated_type_part [3: h(P(), Two.P("s", 4))] ===
+=== source ===
+interface Holds<Y> {
+    type Item
+}
+enum Two<A, B> {
+    P(A, B)
+}
+struct P: Holds<i64> {
+    type Item = string
+}
+fn h<S: Holds<U>, U>(_s: S, _p: Two<S.Item, U>) {}
+fn k<S: Holds<U>, U>(_p: Two<S.Item, U>, _s: S) {}
+fn main() {
+    h(P(), Two.P("s", 4))
+}
+=== expect codes ===
+=== case an_open_call_should_check_each_bound_that_its_open_form_changes [0: print(pick(eo(), part(Eye(v: 1))).len())] ===
+prelude: std
+=== source ===
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(eo(), part(Eye(v: 1))).len())
+}
+=== expect codes ===
+E0032 31:11
+=== case an_open_call_should_check_each_bound_that_its_open_form_changes [1: print(pick(part(Eye(v: 1)), eo()).len())] ===
+prelude: std
+=== source ===
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(part(Eye(v: 1)), eo()).len())
+}
+=== expect codes ===
+E0032 31:11
+=== case an_open_call_should_check_each_bound_that_its_open_form_changes [2: let x: [Eye?] = pick(eo(), part(Eye(v: 1))) print(x.len())] ===
+prelude: std
+=== source ===
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    let x: [Eye?] = pick(eo(), part(Eye(v: 1)))
+    print(x.len())
+}
+=== expect codes ===
+E0032 31:32
+=== case an_open_call_should_check_each_bound_that_its_open_form_changes [3: print(pick(ep(), f3(X(), 3)).a.len())] ===
+prelude: std
+=== source ===
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(ep(), f3(X(), 3)).a.len())
+}
+=== expect codes ===
+E0154 31:25
+=== case an_open_call_should_check_each_bound_that_its_open_form_changes [4: print(pick(f3(X(), 3), ep()).a.len())] ===
+prelude: std
+=== source ===
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(f3(X(), 3), ep()).a.len())
+}
+=== expect codes ===
+E0154 31:19
+=== case an_open_call_should_check_each_bound_that_its_open_form_changes [5: print(pick(f(X(), 3), Box<i64?>(v: None)).v ?? 0)] ===
+prelude: std
+=== source ===
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(f(X(), 3), Box<i64?>(v: None)).v ?? 0)
+}
+=== expect codes ===
+E0032 31:11
+=== case an_open_call_should_check_each_bound_that_its_open_form_changes [6: print(pick(Box<i64?>(v: None), f(X(), 3)).v ?? 0)] ===
+prelude: std
+=== source ===
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(Box<i64?>(v: None), f(X(), 3)).v ?? 0)
+}
+=== expect codes ===
+E0032 31:11
+=== case an_open_call_should_check_each_bound_that_its_open_form_changes [7: print(pick(g(3, X()), Box<i64?>(v: None)).v ?? 0)] ===
+prelude: std
+=== source ===
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(g(3, X()), Box<i64?>(v: None)).v ?? 0)
+}
+=== expect codes ===
+E0032 31:11
+=== case an_open_call_should_check_each_bound_that_its_open_form_changes [8: print(pick(f(X(), 3), Box(v: None)).v ?? 0)] ===
+prelude: std
+=== source ===
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(f(X(), 3), Box(v: None)).v ?? 0)
+}
+=== expect codes ===
+E0032 31:11
+=== case an_open_call_should_check_each_bound_that_its_open_form_changes [9: print(pick(f(X(), 3), eb()).v ?? 0)] ===
+prelude: std
+=== source ===
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(f(X(), 3), eb()).v ?? 0)
+}
+=== expect codes ===
+E0032 31:11
+=== case an_open_call_should_check_each_bound_that_its_open_form_changes [10: print(pick(eb(), f(X(), 3)).v ?? 0)] ===
+prelude: std
+=== source ===
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(eb(), f(X(), 3)).v ?? 0)
+}
+=== expect codes ===
+E0032 31:11
+=== case an_open_call_should_check_each_bound_that_its_open_form_changes [11: let ys: [Eye?] = [] print(pick(ys, part(Eye(v: 1))).len())] ===
+prelude: std
+=== source ===
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    let ys: [Eye?] = []
+    print(pick(ys, part(Eye(v: 1))).len())
+}
+=== expect codes ===
+E0032 32:11
+=== case an_open_call_should_check_each_bound_that_its_open_form_changes [12: print(pick(f(X(), 3), Box<i64>(v: 4)).v)] ===
+prelude: std
+=== source ===
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(f(X(), 3), Box<i64>(v: 4)).v)
+}
+=== expect codes ===
+=== case an_open_call_should_check_each_bound_that_its_open_form_changes [13: print(pick(whole(Eye(v: 1)), Eye(v: 2)).v)] ===
+prelude: std
+=== source ===
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(whole(Eye(v: 1)), Eye(v: 2)).v)
+}
+=== expect codes ===
+=== case a_bound_should_wait_for_an_interface_argument_that_closes_after_its_subject [0: print(pick(f(X(), 3), Box<u8>(v: 1)).v)] ===
+prelude: std
+=== source ===
+struct Y: K<u8> {
+    fn k(self, u: u8) -> i64 { 7 }
+}
+struct Z: K<u8?> {
+    fn k(self, u: u8?) -> i64 { 5 }
+}
+fn pick3<T>(_a: T, _b: T, c: T) -> T { c }
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(f(X(), 3), Box<u8>(v: 1)).v)
+}
+=== expect codes ===
+E0154 38:18
+=== case a_bound_should_wait_for_an_interface_argument_that_closes_after_its_subject [1: print(pick(Box<u8>(v: 1), f(X(), 3)).v)] ===
+prelude: std
+=== source ===
+struct Y: K<u8> {
+    fn k(self, u: u8) -> i64 { 7 }
+}
+struct Z: K<u8?> {
+    fn k(self, u: u8?) -> i64 { 5 }
+}
+fn pick3<T>(_a: T, _b: T, c: T) -> T { c }
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(Box<u8>(v: 1), f(X(), 3)).v)
+}
+=== expect codes ===
+E0154 38:33
+=== case a_bound_should_wait_for_an_interface_argument_that_closes_after_its_subject [2: print(pick(g(3, X()), Box<u8>(v: 1)).v)] ===
+prelude: std
+=== source ===
+struct Y: K<u8> {
+    fn k(self, u: u8) -> i64 { 7 }
+}
+struct Z: K<u8?> {
+    fn k(self, u: u8?) -> i64 { 5 }
+}
+fn pick3<T>(_a: T, _b: T, c: T) -> T { c }
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(g(3, X()), Box<u8>(v: 1)).v)
+}
+=== expect codes ===
+E0154 38:21
+=== case a_bound_should_wait_for_an_interface_argument_that_closes_after_its_subject [3: print(pick(f(X(), None), Box<string?>(v: None)).v ?? "")] ===
+prelude: std
+=== source ===
+struct Y: K<u8> {
+    fn k(self, u: u8) -> i64 { 7 }
+}
+struct Z: K<u8?> {
+    fn k(self, u: u8?) -> i64 { 5 }
+}
+fn pick3<T>(_a: T, _b: T, c: T) -> T { c }
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(f(X(), None), Box<string?>(v: None)).v ?? "")
+}
+=== expect codes ===
+E0154 38:18
+=== case a_bound_should_wait_for_an_interface_argument_that_closes_after_its_subject [4: print(pick(Box<string?>(v: None), f(X(), None)).v ?? "")] ===
+prelude: std
+=== source ===
+struct Y: K<u8> {
+    fn k(self, u: u8) -> i64 { 7 }
+}
+struct Z: K<u8?> {
+    fn k(self, u: u8?) -> i64 { 5 }
+}
+fn pick3<T>(_a: T, _b: T, c: T) -> T { c }
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(Box<string?>(v: None), f(X(), None)).v ?? "")
+}
+=== expect codes ===
+E0154 38:41
+=== case a_bound_should_wait_for_an_interface_argument_that_closes_after_its_subject [5: print(pick(f(X(), []), Box<[string]>(v: [])).v.len())] ===
+prelude: std
+=== source ===
+struct Y: K<u8> {
+    fn k(self, u: u8) -> i64 { 7 }
+}
+struct Z: K<u8?> {
+    fn k(self, u: u8?) -> i64 { 5 }
+}
+fn pick3<T>(_a: T, _b: T, c: T) -> T { c }
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(f(X(), []), Box<[string]>(v: [])).v.len())
+}
+=== expect codes ===
+E0154 38:18
+=== case a_bound_should_wait_for_an_interface_argument_that_closes_after_its_subject [6: print(pick(f(Y(), 3), Box<u8>(v: 1)).v)] ===
+prelude: std
+=== source ===
+struct Y: K<u8> {
+    fn k(self, u: u8) -> i64 { 7 }
+}
+struct Z: K<u8?> {
+    fn k(self, u: u8?) -> i64 { 5 }
+}
+fn pick3<T>(_a: T, _b: T, c: T) -> T { c }
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(f(Y(), 3), Box<u8>(v: 1)).v)
+}
+=== expect codes ===
+=== case a_bound_should_wait_for_an_interface_argument_that_closes_after_its_subject [7: print(pick(f(X(), 3), Box<i64>(v: 1)).v)] ===
+prelude: std
+=== source ===
+struct Y: K<u8> {
+    fn k(self, u: u8) -> i64 { 7 }
+}
+struct Z: K<u8?> {
+    fn k(self, u: u8?) -> i64 { 5 }
+}
+fn pick3<T>(_a: T, _b: T, c: T) -> T { c }
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(f(X(), 3), Box<i64>(v: 1)).v)
+}
+=== expect codes ===
+=== case a_bound_should_wait_for_an_interface_argument_that_closes_after_its_subject [8: print(pick(f(Z(), 3), Box<u8?>(v: None)).v ?? 0)] ===
+prelude: std
+=== source ===
+struct Y: K<u8> {
+    fn k(self, u: u8) -> i64 { 7 }
+}
+struct Z: K<u8?> {
+    fn k(self, u: u8?) -> i64 { 5 }
+}
+fn pick3<T>(_a: T, _b: T, c: T) -> T { c }
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(f(Z(), 3), Box<u8?>(v: None)).v ?? 0)
+}
+=== expect codes ===
+=== case a_bound_should_wait_for_an_interface_argument_that_closes_after_its_subject [9: print(pick(Box<u8?>(v: None), f(Z(), 3)).v ?? 0)] ===
+prelude: std
+=== source ===
+struct Y: K<u8> {
+    fn k(self, u: u8) -> i64 { 7 }
+}
+struct Z: K<u8?> {
+    fn k(self, u: u8?) -> i64 { 5 }
+}
+fn pick3<T>(_a: T, _b: T, c: T) -> T { c }
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick(Box<u8?>(v: None), f(Z(), 3)).v ?? 0)
+}
+=== expect codes ===
+=== case a_bound_should_wait_for_an_interface_argument_that_closes_after_its_subject [10: print(pick3(ep(), f3(X(), 3), P2<[X?], [u8?]>(a: [], b: []))] ===
+prelude: std
+=== source ===
+struct Y: K<u8> {
+    fn k(self, u: u8) -> i64 { 7 }
+}
+struct Z: K<u8?> {
+    fn k(self, u: u8?) -> i64 { 5 }
+}
+fn pick3<T>(_a: T, _b: T, c: T) -> T { c }
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    v: i64
+    fn seen(self) -> i64 { self.v }
+}
+interface K<U> {
+    fn k(self, u: U) -> i64
+}
+struct X: K<i64> {
+    fn k(self, u: i64) -> i64 { u }
+}
+struct Box<U> {
+    v: U
+}
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn pick<T>(_a: T, b: T) -> T { b }
+fn eo<T>() -> [T?] { [] }
+fn eb<U>() -> Box<U?> { Box(v: None) }
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn part<T: Seen>(x: T) -> [T] { print(x.seen()); [x] }
+fn whole<T: Seen>(x: T) -> T { print(x.seen()); x }
+fn f<T: K<U>, U>(x: T, u: U) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn g<U, T: K<U>>(u: U, x: T) -> Box<U> { print(x.k(u)); Box(v: u) }
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> { print(x.k(u)); P2(a: [x], b: [u]) }
+fn main() {
+    print(pick3(ep(), f3(X(), 3), P2<[X?], [u8?]>(a: [], b: [])).a.len())
+}
+=== expect codes ===
+E0032 38:11
+=== case a_late_argument_under_a_hint_should_meet_the_siblings_without_the_added_optional [0: coalesce-if-none] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn last<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let c = [1].len() == 2
+    let k = [1].len()
+    let s = "b"
+    let mi: i64? = Some(3)
+    let o: [i64?]? = None
+    let oi: i64? = None
+    let x = oi ?? id(if c { k } else { None })
+    print(x ?? 0)
+}
+=== expect errors ===
+=== case a_late_argument_under_a_hint_should_meet_the_siblings_without_the_added_optional [1: if-int] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn last<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let c = [1].len() == 2
+    let k = [1].len()
+    let s = "b"
+    let mi: i64? = Some(3)
+    let o: [i64?]? = None
+    let oi: i64? = None
+    let x = if c { 1 } else { id(2 * 3) }
+    print(x + 1)
+}
+=== expect errors ===
+=== case a_late_argument_under_a_hint_should_meet_the_siblings_without_the_added_optional [2: if-str] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn last<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let c = [1].len() == 2
+    let k = [1].len()
+    let s = "b"
+    let mi: i64? = Some(3)
+    let o: [i64?]? = None
+    let oi: i64? = None
+    let x = if c { s } else { id("a" + s) }
+    print(x.len())
+}
+=== expect errors ===
+=== case a_late_argument_under_a_hint_should_meet_the_siblings_without_the_added_optional [3: if-arr] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn last<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let c = [1].len() == 2
+    let k = [1].len()
+    let s = "b"
+    let mi: i64? = Some(3)
+    let o: [i64?]? = None
+    let oi: i64? = None
+    let x = if c { [mi] } else { id([1]) }
+    print(x == None)
+}
+=== expect errors ===
+E0044 11:11
+=== case a_late_argument_under_a_hint_should_meet_the_siblings_without_the_added_optional [4: match-int] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn last<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let c = [1].len() == 2
+    let k = [1].len()
+    let s = "b"
+    let mi: i64? = Some(3)
+    let o: [i64?]? = None
+    let oi: i64? = None
+    let x = match k { 1 => 1; _ => id(2 * 3) }
+    print(x + 1)
+}
+=== expect errors ===
+=== case a_late_argument_under_a_hint_should_meet_the_siblings_without_the_added_optional [5: match-arr] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn last<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let c = [1].len() == 2
+    let k = [1].len()
+    let s = "b"
+    let mi: i64? = Some(3)
+    let o: [i64?]? = None
+    let oi: i64? = None
+    let x = match k { 1 => [mi]; _ => id([1]) }
+    print(x == None)
+}
+=== expect errors ===
+E0044 11:11
+=== case a_late_argument_under_a_hint_should_meet_the_siblings_without_the_added_optional [6: coalesce] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn last<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let c = [1].len() == 2
+    let k = [1].len()
+    let s = "b"
+    let mi: i64? = Some(3)
+    let o: [i64?]? = None
+    let oi: i64? = None
+    let x = o ?? id([1])
+    print(x.len())
+}
+=== expect errors ===
+=== case a_late_argument_under_a_hint_should_meet_the_siblings_without_the_added_optional [7: coalesce-last] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn last<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let c = [1].len() == 2
+    let k = [1].len()
+    let s = "b"
+    let mi: i64? = Some(3)
+    let o: [i64?]? = None
+    let oi: i64? = None
+    let x = oi ?? last([1, 2])
+    print(x + 1)
+}
+=== expect errors ===
+=== case a_late_argument_under_a_hint_should_meet_the_siblings_without_the_added_optional [8: if-last] ===
+mode: checked_with_prelude
+=== source ===
+fn id<T>(x: T) -> T { x }
+fn last<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let c = [1].len() == 2
+    let k = [1].len()
+    let s = "b"
+    let mi: i64? = Some(3)
+    let o: [i64?]? = None
+    let oi: i64? = None
+    let x = if c { [mi] } else { last([[1], [2]]) }
+    print(x == None)
+}
+=== expect errors ===
+E0044 11:11
+=== case an_inner_call_through_dbg_should_stay_closed_at_a_place_of_two_parameters [0: let t = outer(pair(1, true), a, b)] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn pair<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn outer<T, U>(p: Two<T, U>, _a: T, _b: U) -> Two<T, U> { p }
+fn main() {
+    let a: i64? = None
+    let b: bool? = None
+    let t = outer(pair(1, true), a, b)
+    print(t.a ?? 0)
+}
+=== expect errors ===
+E0032 10:13
+E0032 10:13
+=== case an_inner_call_through_dbg_should_stay_closed_at_a_place_of_two_parameters [1: let t = outer(dbg(pair(1, true)), a, b)] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn pair<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn outer<T, U>(p: Two<T, U>, _a: T, _b: U) -> Two<T, U> { p }
+fn main() {
+    let a: i64? = None
+    let b: bool? = None
+    let t = outer(dbg(pair(1, true)), a, b)
+    print(t.a ?? 0)
+}
+=== expect errors ===
+E0032 10:13
+E0032 10:13
+=== case an_inner_call_through_dbg_should_stay_closed_at_a_place_of_two_parameters [2: let t = outer(dbg(dbg(pair(1, true))), a, b)] ===
+mode: checked_with_prelude
+=== source ===
+struct Two<A, B> {
+    a: A
+    b: B
+}
+fn pair<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn outer<T, U>(p: Two<T, U>, _a: T, _b: U) -> Two<T, U> { p }
+fn main() {
+    let a: i64? = None
+    let b: bool? = None
+    let t = outer(dbg(dbg(pair(1, true))), a, b)
+    print(t.a ?? 0)
+}
+=== expect errors ===
+E0032 10:13
+E0032 10:13
+=== case a_mut_argument_should_be_checked_before_the_result_of_its_call [0: typed let] ===
+mode: checked_with_prelude
+=== source ===
+fn first<T>(mut xs: [T]) -> T { xs = xs; xs[0] }
+fn main() {
+    let mut names = ["a"]
+    let x: i64 = first(mut names)
+    print(x)
+}
+=== expect errors ===
+E0170 4:28
+=== case a_mut_argument_should_be_checked_before_the_result_of_its_call [1: unbound chain] ===
+mode: checked_with_prelude
+=== source ===
+struct Board {
+    cells: [i64]
+}
+fn g<T>(mut x: T) {
+    let y = x
+    x = y
+}
+fn main() {
+    let mut b: Board? = Board(cells: [1])
+    g(mut b?.cells)
+    print(b == None)
+}
+=== expect errors ===
+E0170 10:11
+=== case a_required_type_should_name_the_argument_that_fails_beside_an_open_one [0: let a: [i64?] = pair(s, None)] ===
+mode: checked_with_prelude
+=== source ===
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn main() {
+    let s = "x"
+    let a: [i64?] = pair(s, None)
+    print(a.len())
+}
+=== expect errors ===
+E0032 4:26
+=== case a_required_type_should_name_the_argument_that_fails_beside_an_open_one [1: let a: [i64?] = pair(None, s)] ===
+mode: checked_with_prelude
+=== source ===
+fn pair<T>(a: T, b: T) -> [T] { [a, b] }
+fn main() {
+    let s = "x"
+    let a: [i64?] = pair(None, s)
+    print(a.len())
+}
+=== expect errors ===
+E0032 4:32
+=== case a_mut_argument_should_not_decide_its_parameter_under_a_required_type [0: let x: i64 = put(mut names, 1) print(x)] ===
+mode: checked_with_prelude
+=== source ===
+fn put<T>(mut xs: [T], x: T) -> T {
+    xs = [x]
+    xs[0]
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let mut names = ["a"]
+    let x: i64 = put(mut names, 1)
+    print(x)
+}
+=== expect errors ===
+E0170 8:26
+=== case a_mut_argument_should_not_decide_its_parameter_under_a_required_type [1: let x: i64 = put(mut names, "s") print(x)] ===
+mode: checked_with_prelude
+=== source ===
+fn put<T>(mut xs: [T], x: T) -> T {
+    xs = [x]
+    xs[0]
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let mut names = ["a"]
+    let x: i64 = put(mut names, "s")
+    print(x)
+}
+=== expect errors ===
+E0170 8:26
+E0032 8:33
+=== case a_mut_argument_should_not_decide_its_parameter_under_a_required_type [2: let x: i64? = put(mut names, 1) print(x ?? 0)] ===
+mode: checked_with_prelude
+=== source ===
+fn put<T>(mut xs: [T], x: T) -> T {
+    xs = [x]
+    xs[0]
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let mut names = ["a"]
+    let x: i64? = put(mut names, 1)
+    print(x ?? 0)
+}
+=== expect errors ===
+E0170 8:27
+=== case a_mut_argument_should_not_decide_its_parameter_under_a_required_type [3: let x: string = put(mut names, "s") print(x)] ===
+mode: checked_with_prelude
+=== source ===
+fn put<T>(mut xs: [T], x: T) -> T {
+    xs = [x]
+    xs[0]
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let mut names = ["a"]
+    let x: string = put(mut names, "s")
+    print(x)
+}
+=== expect errors ===
+=== case a_mut_argument_should_not_decide_its_parameter_under_a_required_type [4: let x = pick(1, put(mut names, 2)) print(x)] ===
+mode: checked_with_prelude
+=== source ===
+fn put<T>(mut xs: [T], x: T) -> T {
+    xs = [x]
+    xs[0]
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let mut names = ["a"]
+    let x = pick(1, put(mut names, 2))
+    print(x)
+}
+=== expect errors ===
+E0032 8:36
+=== case a_generic_method_call_with_arguments_should_take_part_in_the_join [0: let x: i64? = pick(1, b?.get(1)) print(x ?? 0)] ===
+mode: checked_with_prelude
+=== source ===
+struct B {
+    k: i64
+    fn get<T>(self, x: T) -> T { x }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let b: B? = Some(B(k: 1))
+    let bx = B(k: 2)
+    let x: i64? = pick(1, b?.get(1))
+    print(x ?? 0)
+}
+=== expect errors ===
+=== case a_generic_method_call_with_arguments_should_take_part_in_the_join [1: let x: i64? = pick(b?.get(1), 1) print(x ?? 0)] ===
+mode: checked_with_prelude
+=== source ===
+struct B {
+    k: i64
+    fn get<T>(self, x: T) -> T { x }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let b: B? = Some(B(k: 1))
+    let bx = B(k: 2)
+    let x: i64? = pick(b?.get(1), 1)
+    print(x ?? 0)
+}
+=== expect errors ===
+=== case a_generic_method_call_with_arguments_should_take_part_in_the_join [2: let x = pick(1, b?.get(1)) print(x ?? 0)] ===
+mode: checked_with_prelude
+=== source ===
+struct B {
+    k: i64
+    fn get<T>(self, x: T) -> T { x }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let b: B? = Some(B(k: 1))
+    let bx = B(k: 2)
+    let x = pick(1, b?.get(1))
+    print(x ?? 0)
+}
+=== expect errors ===
+=== case a_generic_method_call_with_arguments_should_take_part_in_the_join [3: let x: i64? = pick(1, bx.get(Some(2))) print(x ?? 0)] ===
+mode: checked_with_prelude
+=== source ===
+struct B {
+    k: i64
+    fn get<T>(self, x: T) -> T { x }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let b: B? = Some(B(k: 1))
+    let bx = B(k: 2)
+    let x: i64? = pick(1, bx.get(Some(2)))
+    print(x ?? 0)
+}
+=== expect errors ===
+=== case a_generic_method_call_with_arguments_should_take_part_in_the_join [4: let x: u8? = pick(bx.get(1), 2) print(x ?? 0) print(b?.k ??] ===
+mode: checked_with_prelude
+=== source ===
+struct B {
+    k: i64
+    fn get<T>(self, x: T) -> T { x }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let b: B? = Some(B(k: 1))
+    let bx = B(k: 2)
+    let x: u8? = pick(bx.get(1), 2)
+    print(x ?? 0)
+    print(b?.k ?? 0)
+}
+=== expect errors ===
+=== case a_generic_method_call_with_arguments_should_take_part_in_the_join [5: let x: u8 = pick(bx.get(1), "s") print(x) print(b?.k ?? 0)] ===
+mode: checked_with_prelude
+=== source ===
+struct B {
+    k: i64
+    fn get<T>(self, x: T) -> T { x }
+}
+fn pick<T>(a: T, _b: T) -> T { a }
+fn main() {
+    let b: B? = Some(B(k: 1))
+    let bx = B(k: 2)
+    let x: u8 = pick(bx.get(1), "s")
+    print(x)
+    print(b?.k ?? 0)
+}
+=== expect errors ===
+E0032 9:33
+=== case a_generic_method_call_with_arguments_should_take_part_in_the_join [6: let u: u8 = id(b.m(1)) print(u)] ===
+mode: checked_with_prelude
+=== source ===
+struct Bx {
+    v: i64
+    fn m<U>(self, u: U) -> U { u }
+}
+struct A {
+    n: i64
+    fn m(mut self) { self.n = 1 }
+}
+fn id<T>(t: T) -> T { t }
+fn main() {
+    let b = Bx(v: 1)
+    let u: u8 = id(b.m(1))
+    print(u)
+}
+=== expect errors ===
+E0032 12:20
+=== case a_block_with_statements_should_take_part_in_the_join [0: let x: i64? = pick(1, { let y = 2; Some(y) }) print(x ?? 0)] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = [1].len() == 1
+    let x: i64? = pick(1, { let y = 2; Some(y) })
+    print(x ?? 0)
+    print(c)
+}
+=== expect errors ===
+=== case a_block_with_statements_should_take_part_in_the_join [1: let x: i64? = pick({ let y = 2; Some(y) }, 1) print(x ?? 0)] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = [1].len() == 1
+    let x: i64? = pick({ let y = 2; Some(y) }, 1)
+    print(x ?? 0)
+    print(c)
+}
+=== expect errors ===
+=== case a_block_with_statements_should_take_part_in_the_join [2: let x = pick(1, { let y = 2; Some(y) }) print(x ?? 0) print(] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = [1].len() == 1
+    let x = pick(1, { let y = 2; Some(y) })
+    print(x ?? 0)
+    print(c)
+}
+=== expect errors ===
+=== case a_block_with_statements_should_take_part_in_the_join [3: let x = id({ if c { break }; return 1 })] ===
+mode: checked_with_prelude
+=== source ===
+fn pick<T>(a: T, _b: T) -> T { a }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let c = [1].len() == 1
+    let x = id({ if c { break }; return 1 })
+}
+=== expect errors ===
+E0138 5:16
+E0038 5:25
+E0037 5:41
+=== case a_broken_bound_of_an_open_form_should_fail_the_candidate_in_each_order [0: print(pick3(ep(), f3(X(), 3), P2<[X?], [u8?]>(a: [], b: []))] ===
+mode: checked_with_prelude
+=== source ===
+interface K<U> { fn k(self, u: U) -> i64 }
+struct X: K<i64> { fn k(self, u: i64) -> i64 { u } }
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> {
+    print(x.k(u))
+    P2(a: [x], b: [u])
+}
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn pick3<T>(a: T, _b: T, _c: T) -> T { a }
+fn main() {
+    print(pick3(ep(), f3(X(), 3), P2<[X?], [u8?]>(a: [], b: [])).a.len())
+}
+=== expect errors ===
+E0032 14:11
+=== case a_broken_bound_of_an_open_form_should_fail_the_candidate_in_each_order [1: print(pick3(f3(X(), 3), ep(), P2<[X?], [u8?]>(a: [], b: []))] ===
+mode: checked_with_prelude
+=== source ===
+interface K<U> { fn k(self, u: U) -> i64 }
+struct X: K<i64> { fn k(self, u: i64) -> i64 { u } }
+struct P2<A, B> {
+    a: A
+    b: B
+}
+fn f3<T: K<U>, U>(x: T, u: U) -> P2<[T], [U]> {
+    print(x.k(u))
+    P2(a: [x], b: [u])
+}
+fn ep<A, B>() -> P2<[A?], [B?]> { P2(a: [], b: []) }
+fn pick3<T>(a: T, _b: T, _c: T) -> T { a }
+fn main() {
+    print(pick3(f3(X(), 3), ep(), P2<[X?], [u8?]>(a: [], b: [])).a.len())
+}
+=== expect errors ===
+E0032 14:11

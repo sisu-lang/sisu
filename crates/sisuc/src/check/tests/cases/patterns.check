@@ -1,0 +1,2311 @@
+=== case let_underscore_ends_a_block_without_a_value [0] ===
+=== source ===
+fn make() -> [i64] { [1] }
+fn main() {
+    let _ = make()
+}
+=== expect clean ===
+=== case let_underscore_ends_a_block_without_a_value [1] ===
+=== source ===
+fn make() -> [i64] { [1] }
+fn f() -> i64 {
+    let _ = make()
+    1
+}
+fn main() {}
+=== expect clean ===
+=== case let_underscore_ends_a_block_without_a_value [2] ===
+=== source ===
+fn make() -> [i64] { [1] }
+fn f() -> [i64] {
+    let _ = make()
+}
+fn main() {}
+=== expect codes ===
+E0031 4:1
+=== case let_underscore_checks_its_type_and_value [0] ===
+=== source ===
+fn main() {
+    let _: i64 = 1
+}
+=== expect clean ===
+=== case let_underscore_checks_its_type_and_value [1] ===
+=== source ===
+fn main() {
+    let _: bool = 1
+}
+=== expect codes ===
+E0032 2:19
+=== case let_underscore_checks_its_type_and_value [2] ===
+=== source ===
+fn main() {
+    let _ = nope
+}
+=== expect codes ===
+E0033 2:13
+=== case let_underscore_declares_no_name ===
+=== source ===
+fn main() {
+    let _ = 1
+    let _ = 2
+    print(1)
+}
+=== expect codes ===
+=== case if_let_and_while_let_take_underscore [0] ===
+=== source ===
+fn f(n: i64?) {
+    if let _ = n {}
+    while let _ = n {}
+}
+fn main() {}
+=== expect clean ===
+=== case if_let_and_while_let_take_underscore [1] ===
+=== source ===
+fn main() {
+    if let _ = 5 {}
+}
+=== expect codes ===
+E0051 2:16
+=== case match_lowers [0] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn f(e: Expr) -> i64 {
+    match e {
+        Num(n) => n
+        Add(a, b) => 0
+    }
+}
+=== expect tir ===
+"(match e#0 (arm (Num n#1) (block n#1)) (arm (Add a#2 b#3) (block 0)))"
+=== case match_lowers [1] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn f(e: Expr) -> i64 {
+    match e {
+        Expr.Num(n) => n
+        Add(_, _) => 1
+    }
+}
+=== expect tir ===
+"(match e#0 (arm (Num n#1) (block n#1)) (arm (Add _ _) (block 1)))"
+=== case match_lowers [2] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn f(s: State) -> i64 {
+    match s {
+        Idle => 0
+        Running(c) => c.count
+    }
+}
+=== expect tir ===
+"(match s#0 (arm Idle (block 0)) (arm (Running c#1) (block (. c#1 count))))"
+=== case match_lowers [3] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn f(s: State) -> i64 {
+    if let Running(c) = s { c.count } else { 0 }
+}
+=== expect tir ===
+"(match s#0 (arm (Running c#1) (block (. c#1 count))) (arm _ (block 0)))"
+=== case match_lowers [4] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn f(s: State) {
+    if let Running(c) = s {
+        print(c.count)
+    }
+}
+=== expect tir ===
+"(match s#0 (arm (Running c#1) (block (print (. c#1 count)))) (arm _ (block)))"
+=== case match_lowers [5] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+enum L {
+    Nil
+    Cons(i64, L)
+}
+fn f(start: L) -> i64 {
+    let mut l = start
+    let mut total = 0
+    while let Cons(h, t) = l {
+        total += h
+        l = t
+    }
+    total
+}
+=== expect tir ===
+"(loop (block (match l#1 (arm (Cons h#3 t#4) (block (= total#2 (+ total#2 h#3)) (= l#1 t#4))) (arm _ (block (break))))))"
+=== case pattern_names [0] ===
+=== source ===
+const Idle = 0
+const LIMIT = 9
+const limit = 9
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match s {
+        Stopped => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0118 18:9
+=== case pattern_names [1] ===
+=== source ===
+const Idle = 0
+const LIMIT = 9
+const limit = 9
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match n {
+        Stopped => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0125 18:9
+=== case pattern_names [2] ===
+=== source ===
+const Idle = 0
+const LIMIT = 9
+const limit = 9
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match n {
+        Count => Count + 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0125 18:9
+=== case pattern_names [3] ===
+=== source ===
+const Idle = 0
+const LIMIT = 9
+const limit = 9
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match n {
+        State => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0125 18:9
+=== case pattern_names [4] ===
+=== source ===
+const Idle = 0
+const LIMIT = 9
+const limit = 9
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match n {
+        LIMIT => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0126 18:9
+=== case pattern_names [5] ===
+=== source ===
+const Idle = 0
+const LIMIT = 9
+const limit = 9
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match n {
+        limit => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0126 18:9
+=== case pattern_names [6] ===
+=== source ===
+const Idle = 0
+const LIMIT = 9
+const limit = 9
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match s {
+        Idle => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+=== case pattern_names [7] ===
+=== source ===
+const Idle = 0
+const LIMIT = 9
+const limit = 9
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match s {
+        State.Idle => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+=== case pattern_names [8] ===
+=== source ===
+const Idle = 0
+const LIMIT = 9
+const limit = 9
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match s {
+        Idle => 1
+        _ => 0
+    }
+}
+=== expect tir ===
+"(arm Idle (block 1))"
+=== case a_bad_pattern_should_report_its_code_at_its_position [0] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match e {
+        Shape.Circle(r) => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0032 15:9
+=== case a_bad_pattern_should_report_its_code_at_its_position [1] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match e {
+        Num(Num(m)) => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0032 15:13
+=== case a_bad_pattern_should_report_its_code_at_its_position [2] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match n {
+        Num(m) => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0032 15:9
+=== case a_bad_pattern_should_report_its_code_at_its_position [3] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match n {
+        None => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0032 15:9
+=== case a_bad_pattern_should_report_its_code_at_its_position [4] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match e {
+        Add(x) => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0128 15:9
+=== case a_bad_pattern_should_report_its_code_at_its_position [5] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match e {
+        Add(x, x) => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0129 15:16
+=== case a_bad_pattern_should_report_its_code_at_its_position [6] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match s {
+        Running(Idle) => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0125 15:17
+=== case a_bad_pattern_should_report_its_code_at_its_position [7] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match s {
+        Running(Num(m)) => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0127 15:17
+=== case a_bad_pattern_should_report_its_code_at_its_position [8] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match o {
+        V(Num(m)) => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0032 15:11
+=== case a_bad_pattern_should_report_its_code_at_its_position [9] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match maybe {
+        Some => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0119 15:9
+=== case a_bad_pattern_should_report_its_code_at_its_position [10] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match maybe {
+        Option.Some => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0119 15:16
+=== case a_bad_pattern_should_report_its_code_at_its_position [11] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match maybe {
+        Some(x, y) => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0128 15:9
+=== case a_bad_pattern_should_report_its_code_at_its_position [12] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match maybe {
+        Option.None() => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0119 15:20
+=== case a_bad_pattern_should_report_its_code_at_its_position [13] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match maybe {
+        Option.Sone(x) => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0118 15:16
+=== case a_bad_pattern_should_report_its_code_at_its_position [14] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match s {
+        Idle() => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0119 15:13
+=== case a_bad_pattern_should_report_its_code_at_its_position [15] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match e {
+        Expr.Num => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0119 15:14
+=== case a_bad_pattern_should_report_its_code_at_its_position [16] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match e {
+        Num => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0119 15:9
+=== case a_bad_pattern_should_report_its_code_at_its_position [17] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match e {
+        Nmu(m) => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0118 15:9
+=== case a_bad_pattern_should_report_its_code_at_its_position [18] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match e {
+        Exr.Num(m) => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0030 15:9
+=== case a_bad_pattern_should_report_its_code_at_its_position [19] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match e {
+        Num(x, y) => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0128 15:9
+=== case a_bad_pattern_should_report_its_code_at_its_position [20] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match e {
+        Mul(x, x) => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0118 15:9
+=== case a_bad_pattern_should_report_its_code_at_its_position [21] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match e {
+        Mul(Num(x) | Add(x, _)) => x
+        _ => 0
+    }
+}
+=== expect codes ===
+E0118 15:9
+=== case a_bad_pattern_should_report_its_code_at_its_position [22] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match e {
+        Num(m) => nope
+        _ => 0
+    }
+}
+=== expect codes ===
+E0033 15:19
+=== case a_bad_pattern_should_report_its_code_at_its_position [23] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match e {
+        Add(Nmu, b) => b
+        _ => 0
+    }
+}
+=== expect codes ===
+E0125 15:13
+=== case a_bad_pattern_should_report_its_code_at_its_position [24] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match e {
+        Add(Num(x, y), m) => m
+        _ => 0
+    }
+}
+=== expect codes ===
+E0032 15:13
+=== case a_bad_pattern_should_report_its_code_at_its_position [25] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match e {
+        Add(None, y) => y
+        _ => 0
+    }
+}
+=== expect codes ===
+E0032 15:13
+=== case a_bad_pattern_should_report_its_code_at_its_position [26] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match n {
+        Ok => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0026 15:9
+W0006 16:9
+=== case a_bad_pattern_should_report_its_code_at_its_position [27] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match p {}
+}
+=== expect codes ===
+E0124 14:19
+=== case a_bad_pattern_should_report_its_code_at_its_position [28] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    if let m = 5 {}
+}
+=== expect codes ===
+E0051 14:16
+=== case a_bad_pattern_should_report_its_code_at_its_position [29] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    while let Num(m) = 5 {}
+}
+=== expect codes ===
+E0051 14:24
+=== case a_bad_pattern_should_report_its_code_at_its_position [30] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    if let m = p {}
+}
+=== expect codes ===
+E0051 14:16
+=== case a_bad_pattern_should_report_its_code_at_its_position [31] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    while let Nmu(m) = e {}
+}
+=== expect codes ===
+E0118 14:15
+=== case a_bad_pattern_should_report_its_code_at_its_position [32] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    while let Add(Q, y) = e { print(y) }
+}
+=== expect codes ===
+E0125 14:19
+=== case a_bad_pattern_should_report_its_code_at_its_position [33] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match e {
+        Add(Q, Q) => 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0125 15:13
+E0125 15:16
+=== case a_bad_pattern_should_report_its_code_at_its_position [34] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+enum W { Wrap(Nope) }
+fn f(w: W) -> i64 {
+    match w {
+        Wrap(Num(m)) => m + 1
+    }
+}
+=== expect codes ===
+E0030 13:15
+=== case a_bad_pattern_should_report_its_code_at_its_position [35] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match e {
+        Add(x) => x + 1
+        _ => 0
+    }
+}
+=== expect codes ===
+E0128 15:9
+=== case pattern_spans ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let _ = match e {
+        Shape.Circle(r) => 1
+        _ => 0
+    }
+}
+=== expect diagnostic ===
+E0032 15:9 "Shape.Circle(r)"
+=== case pattern_bindings_are_immutable ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr) {
+    match e {
+        Add(w, h) => w = 5
+        _ => {}
+    }
+}
+=== expect diagnostic ===
+E0001 15:22 "w = 5"
+secondary: 15:13
+=== case match_spills ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn g(xs: [i64], k: i64) -> i64 { k }
+fn f(xs: [i64], e: Expr) -> i64 {
+    let _ = g(xs, match e {
+        Num(_) => return 1
+        _ => 2
+    })
+    0
+}
+=== expect tir ===
+"(let #3 xs#0) (let #4 (match e#1 (arm (Num _) (block (return 1))) (arm _ (block 2)))) (call g #3 #4)"
+=== case failed_scrutinee_keeps_never [0] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn f(p: C) -> i64 {
+    match p {
+        _ => return 1
+    }
+    print(3)
+}
+=== expect codes ===
+E0124 14:11
+W0001 17:5
+=== case failed_scrutinee_keeps_never [1] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    let x = match p {
+        _ => 1
+    }
+    let _: string = x
+}
+=== expect codes ===
+E0124 14:19
+=== case failed_scrutinee_keeps_never [2] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    match n {}
+    print(3)
+}
+=== expect codes ===
+E0130 14:5
+W0001 15:5
+=== case failed_scrutinee_keeps_never [3] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    match nope {}
+    print(3)
+}
+=== expect codes ===
+E0033 14:11
+=== case match_coverage [0] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    Mul(Expr, Expr)
+}
+enum AB {
+    A
+    B
+}
+fn main() {}
+fn t(e: Expr, ab: AB, i: i64, flag: bool) -> i64 {
+    match e {
+        Num(_) => 0
+        Add(_, _) => 1
+    }
+}
+=== expect codes ===
+E0130 12:5
+=== case match_coverage [1] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    Mul(Expr, Expr)
+}
+enum AB {
+    A
+    B
+}
+fn main() {}
+fn t(e: Expr, ab: AB, i: i64, flag: bool) -> i64 {
+    match e {
+        Num(_) => 0
+        Add(Num(_), _) => 1
+        Mul(_, _) => 2
+    }
+}
+=== expect codes ===
+E0130 12:5
+=== case match_coverage [2] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    Mul(Expr, Expr)
+}
+enum AB {
+    A
+    B
+}
+fn main() {}
+fn t(e: Expr, ab: AB, i: i64, flag: bool) -> i64 {
+    match i {
+    }
+}
+=== expect codes ===
+E0130 12:5
+=== case match_coverage [3] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    Mul(Expr, Expr)
+}
+enum AB {
+    A
+    B
+}
+fn main() {}
+fn t(e: Expr, ab: AB, i: i64, flag: bool) -> i64 {
+    match flag {
+        b => 0
+    }
+}
+=== expect codes ===
+=== case match_coverage [4] ===
+=== source ===
+enum E {}
+enum Bit {
+    X
+    Y
+}
+enum F { G(E, Bit) }
+fn t(f: F) -> i64 {
+    match f {
+        G(_, X) => 1
+    }
+}
+fn main() {}
+=== expect codes ===
+E0115 1:6
+E0130 8:5
+=== case let_always_matches [0] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    if let V(x) = o {}
+}
+=== expect codes ===
+E0131 14:12
+=== case let_always_matches [1] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    while let V(x) = o {}
+}
+=== expect codes ===
+E0131 14:15
+=== case let_always_matches [2] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    if let Running(c) = s {}
+}
+=== expect codes ===
+=== case let_always_matches [3] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn t(e: Expr, s: State, p: C, maybe: Expr?, o: Opt, n: i64) {
+    if let x = maybe {}
+}
+=== expect codes ===
+=== case broken_pattern_skips_coverage [0] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    Mul(Expr, Expr)
+}
+enum AB {
+    A
+    B
+}
+fn main() {}
+fn t(e: Expr, ab: AB, i: i64, flag: bool) -> i64 {
+    match e {
+        Nmu(n) => n
+        Add(_, _) => 1
+    }
+}
+=== expect codes ===
+E0118 13:9
+=== case broken_pattern_skips_coverage [1] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    Mul(Expr, Expr)
+}
+enum AB {
+    A
+    B
+}
+fn main() {}
+enum W {
+    Wrap(Nope)
+    Other
+}
+fn f(w: W) -> i64 {
+    match w {
+        Wrap(_) => 1
+    }
+}
+=== expect codes ===
+E0030 12:10
+=== case literal_patterns [0] ===
+=== source ===
+const LIMIT = 9
+fn t(v: u8, hi: i64) -> i64 {
+    match v {
+        0 => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect codes ===
+=== case literal_patterns [1] ===
+=== source ===
+const LIMIT = 9
+fn t(v: u8, hi: i64) -> i64 {
+    match v {
+        255 => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect codes ===
+=== case literal_patterns [2] ===
+=== source ===
+const LIMIT = 9
+fn t(v: u8, hi: i64) -> i64 {
+    match v {
+        256 => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect codes ===
+E0040 4:9
+=== case literal_patterns [3] ===
+=== source ===
+const LIMIT = 9
+fn t(v: u8, hi: i64) -> i64 {
+    match v {
+        -0 => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect codes ===
+E0042 4:9
+=== case literal_patterns [4] ===
+=== source ===
+const LIMIT = 9
+fn t(v: u8, hi: i64) -> i64 {
+    match v {
+        -1 => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect codes ===
+E0042 4:9
+=== case literal_patterns [5] ===
+=== source ===
+const LIMIT = 9
+fn t(v: i64, hi: i64) -> i64 {
+    match v {
+        -9223372036854775808 => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect codes ===
+=== case literal_patterns [6] ===
+=== source ===
+const LIMIT = 9
+fn t(v: i64, hi: i64) -> i64 {
+    match v {
+        9223372036854775807 => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect codes ===
+=== case literal_patterns [7] ===
+=== source ===
+const LIMIT = 9
+fn t(v: i64, hi: i64) -> i64 {
+    match v {
+        'a' => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect codes ===
+E0032 4:9
+=== case literal_patterns [8] ===
+=== source ===
+const LIMIT = 9
+fn t(v: bool, hi: i64) -> i64 {
+    match v {
+        1 => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect codes ===
+E0032 4:9
+=== case literal_patterns [9] ===
+=== source ===
+const LIMIT = 9
+fn t(v: char, hi: i64) -> i64 {
+    match v {
+        'a' => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect codes ===
+=== case literal_patterns [10] ===
+=== source ===
+const LIMIT = 9
+fn t(v: string, hi: i64) -> i64 {
+    match v {
+        "a" => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect codes ===
+=== case literal_patterns [11] ===
+=== source ===
+const LIMIT = 9
+fn t(v: bool, hi: i64) -> i64 {
+    match v {
+        true => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect codes ===
+=== case literal_patterns [12] ===
+=== source ===
+const LIMIT = 9
+fn t(v: string, hi: i64) -> i64 {
+    match v {
+        'a' => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect codes ===
+E0032 4:9
+=== case literal_patterns [13] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn f(s: State) {
+    if let Running(0) = s {}
+}
+=== expect codes ===
+E0127 14:20
+=== case literal_patterns [14] ===
+=== source ===
+const LIMIT = 9
+fn t(v: char, hi: i64) -> i64 {
+    match v {
+        'a' => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect tir ===
+"(arm 'a' (block 1))"
+=== case literal_patterns [15] ===
+=== source ===
+const LIMIT = 9
+fn t(v: u8, hi: i64) -> i64 {
+    match v {
+        7 => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect tir ===
+"(arm 7 (block 1))"
+=== case literal_patterns [16] ===
+=== source ===
+const LIMIT = 9
+fn t(v: bool, hi: i64) -> i64 {
+    match v {
+        true => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect tir ===
+"(arm true (block 1))"
+=== case literal_patterns [17] ===
+=== source ===
+const LIMIT = 9
+fn t(v: string, hi: i64) -> i64 {
+    match v {
+        "a" => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect tir ===
+"(arm \"a\" (block 1))"
+=== case exclusive_char_range_should_end_below_the_surrogates_when_it_leaves_out_e000 ===
+=== source ===
+const LIMIT = 9
+fn t(v: char, hi: i64) -> i64 {
+    match v {
+        'a'..'\u{E000}' => 1
+        _ => 0
+    }
+}
+fn main() {}
+=== expect tir ===
+"(arm 'a'..='\\u{d7ff}' (block 1))"
+=== case alternatives_bind [0] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+enum P {
+    Pair(i64, string)
+    Two(i64, i64)
+}
+fn main() {}
+fn t(e: Expr, p: P) -> i64 {
+    let _ = match e {
+        Add(Num(0), x) | Add(x, Num(0)) => 0
+        _ => 0
+    }
+    0
+}
+=== expect clean ===
+=== case alternatives_bind [1] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+enum P {
+    Pair(i64, string)
+    Two(i64, i64)
+}
+fn main() {}
+fn t(e: Expr, p: P) -> i64 {
+    let _ = match e {
+        Add(x, _) | Add(_, y) => 0
+        _ => 0
+    }
+    0
+}
+=== expect codes ===
+E0136 12:21
+=== case alternatives_bind [2] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+enum P {
+    Pair(i64, string)
+    Two(i64, i64)
+}
+fn main() {}
+fn t(e: Expr, p: P) -> i64 {
+    let _ = match e {
+        Add(x, _) | Add(_, y) => 0
+        _ => 0
+    }
+    0
+}
+=== expect diagnostic ===
+E0136 12:21 "Add(_, y)"
+=== case alternatives_bind [3] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+enum P {
+    Pair(i64, string)
+    Two(i64, i64)
+}
+fn main() {}
+fn t(e: Expr, p: P) -> i64 {
+    let _ = match e {
+        Add(_, _) | Add(_, y) => 0
+        _ => 0
+    }
+    0
+}
+=== expect diagnostic ===
+E0136 12:9 "Add(_, _)"
+=== case alternatives_bind [4] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+enum P {
+    Pair(i64, string)
+    Two(i64, i64)
+}
+fn main() {}
+fn t(e: Expr, p: P) -> i64 {
+    let _ = match e {
+        Num(_) | Add(x, _) | Add(_, x) => x
+        _ => 0
+    }
+    0
+}
+=== expect codes ===
+E0136 12:9
+=== case alternatives_bind [5] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+enum P {
+    Pair(i64, string)
+    Two(i64, i64)
+}
+fn main() {}
+fn t(e: Expr, p: P) -> i64 {
+    let _ = match p {
+        Pair(x, _) | Pair(_, x) => 0
+        _ => 0
+    }
+    0
+}
+=== expect codes ===
+E0032 12:30
+=== case alternatives_bind [6] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+enum P {
+    Pair(i64, string)
+    Two(i64, i64)
+}
+fn main() {}
+fn t(e: Expr, p: P) -> i64 {
+    let _ = match p {
+        Two(x, _) | Two(x, x) => 0
+        _ => 0
+    }
+    0
+}
+=== expect codes ===
+E0129 12:28
+=== case alternatives_bind [7] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+enum P {
+    Pair(i64, string)
+    Two(i64, i64)
+}
+fn main() {}
+fn t(e: Expr, p: P) -> i64 {
+    let _ = match p {
+        Two(x, 0) | Two(0, x) => x
+        _ => 0
+    }
+    0
+}
+=== expect tir ===
+"(arm (| (Two x#2 0) (Two 0 x#2)) (block x#2))"
+=== case alternatives_bind [8] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+}
+enum P {
+    Pair(i64, string)
+    Two(i64, i64)
+}
+fn main() {}
+fn t(e: Expr, p: P) -> i64 {
+    let _ = match e {
+        Add(Num(x) | Add(Num(x), _), _) | Add(_, Num(x)) => x
+        _ => 0
+    }
+    0
+}
+=== expect clean ===
+=== case alternatives_bind [9] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(i64, i64)
+}
+struct C { count: i64 }
+enum State {
+    Idle
+    Running(C)
+}
+enum Shape { Circle(i64) }
+enum Opt { V(i64?) }
+fn main() {}
+fn f(s: State) {
+    if let Running(a | b) = s {}
+}
+=== expect codes ===
+E0127 14:20
+=== case coverage_finite [0] ===
+=== source ===
+const LIMIT = 9
+fn t(v: u8, hi: i64) -> i64 {
+    match v {
+        0..=127 => 1
+        128..=255 => 2
+    }
+}
+fn main() {}
+=== expect codes ===
+=== case coverage_finite [1] ===
+=== source ===
+const LIMIT = 9
+fn t(v: u8, hi: i64) -> i64 {
+    match v {
+        0..=127 => 1
+        128..=255 => 2
+        _ => 3
+    }
+}
+fn main() {}
+=== expect codes ===
+W0006 6:9
+=== case coverage_finite [2] ===
+=== source ===
+const LIMIT = 9
+fn t(v: u8, hi: i64) -> i64 {
+    match v {
+        0..=127 | 128..=255 => 1
+    }
+}
+fn main() {}
+=== expect codes ===
+=== case coverage_finite [3] ===
+=== source ===
+const LIMIT = 9
+fn t(v: u8, hi: i64) -> i64 {
+    match v {
+        0..=127 | 128..=255 => 1
+        _ => 3
+    }
+}
+fn main() {}
+=== expect codes ===
+W0006 5:9
+=== case coverage_finite [4] ===
+=== source ===
+const LIMIT = 9
+fn t(v: u8, hi: i64) -> i64 {
+    match v {
+        0..=9 => 1
+    }
+}
+fn main() {}
+=== expect codes ===
+E0130 3:5
+=== case coverage_finite [5] ===
+=== source ===
+const LIMIT = 9
+fn t(v: i64, hi: i64) -> i64 {
+    match v {
+        -9223372036854775808..=-1 => 1
+        0 => 2
+        1..=9223372036854775807 => 3
+    }
+}
+fn main() {}
+=== expect codes ===
+=== case coverage_finite [6] ===
+=== source ===
+const LIMIT = 9
+fn t(v: char, hi: i64) -> i64 {
+    match v {
+        '\u{0}'..='\u{D7FF}' | '\u{E000}'..='\u{10FFFF}' => 1
+    }
+}
+fn main() {}
+=== expect codes ===
+=== case coverage_finite [7] ===
+=== source ===
+const LIMIT = 9
+fn t(v: char, hi: i64) -> i64 {
+    match v {
+        '\u{0}'..='\u{D7FF}' => 1
+    }
+}
+fn main() {}
+=== expect codes ===
+E0130 3:5
+=== case coverage_finite [8] ===
+=== source ===
+const LIMIT = 9
+fn t(v: bool, hi: i64) -> i64 {
+    match v {
+        true => 1
+    }
+}
+fn main() {}
+=== expect codes ===
+E0130 3:5
+=== case coverage_finite [9] ===
+=== source ===
+const LIMIT = 9
+fn t(v: string, hi: i64) -> i64 {
+    match v {
+        "a" => 1
+    }
+}
+fn main() {}
+=== expect codes ===
+E0130 3:5
+=== case cut_should_take_unexpanded_alternatives [0] ===
+=== source ===
+enum P { V(bool, bool) }
+const LIMIT = 9
+fn t(v: P, hi: i64) -> i64 {
+    match v {
+        V(true, _) => 0
+        V(false, true) => 1
+        V(_, true | false) => 2
+    }
+}
+fn main() {}
+=== expect found ===
+W0006 7:14
+=== case cut_should_take_unexpanded_alternatives [1] ===
+=== source ===
+enum P { V(bool, bool) }
+const LIMIT = 9
+fn t(v: P, hi: i64) -> i64 {
+    match v {
+        V(true, _) | V(false, false) => 0
+        V(_, false | true) => 1
+    }
+}
+fn main() {}
+=== expect found ===
+W0006 6:14 | 5:9
+=== case cut_should_take_unexpanded_alternatives [2] ===
+=== source ===
+enum P { V(bool, i64?) }
+const LIMIT = 9
+fn t(v: P, hi: i64) -> i64 {
+    match v {
+        V(true, _) => 0
+        V(false, Some(1)) => 1
+        V(_, Some(1 | 2)) => 2
+        _ => 3
+    }
+}
+fn main() {}
+=== expect found ===
+W0006 7:19
+=== case cut_should_take_unexpanded_alternatives [3] ===
+=== source ===
+const LIMIT = 9
+fn t(v: bool, hi: i64) -> i64 {
+    match v {
+        _ => 0
+        true | false => 1
+    }
+}
+fn main() {}
+=== expect found ===
+W0006 5:9 | 4:9
+=== case cut_should_take_unexpanded_alternatives [4] ===
+=== source ===
+enum C {
+    R
+    S
+    T
+}
+enum P {
+    W(C)
+    Z
+}
+enum K { K(bool, P) }
+const LIMIT = 9
+fn t(v: K, hi: i64) -> i64 {
+    match v {
+        K(true, _) => 0
+        K(false, W(R)) => 1
+        K(_, W(R | S)) => 2
+        _ => 3
+    }
+}
+fn main() {}
+=== expect found ===
+W0006 16:16
+=== case cut_should_take_unexpanded_alternatives [5] ===
+=== source ===
+enum C {
+    R
+    S
+    T
+}
+enum P {
+    W(C)
+    Z
+}
+enum K { K(bool, P) }
+const LIMIT = 9
+fn t(v: K, hi: i64) -> i64 {
+    match v {
+        K(true, _) => 0
+        K(false, W(R)) => 1
+        K(_, W(R | S) | Z) => 2
+        _ => 3
+    }
+}
+fn main() {}
+=== expect found ===
+W0006 16:16
+=== case guards_cover_nothing [0] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    Mul(Expr, Expr)
+}
+enum AB {
+    A
+    B
+}
+fn main() {}
+fn t(e: Expr, ab: AB, i: i64, flag: bool) -> i64 {
+    match e {
+        Num(n) if n > 0 => n
+        Add(_, _) => 1
+        Mul(_, _) => 2
+    }
+}
+=== expect codes ===
+E0130 12:5
+=== case guards_cover_nothing [1] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    Mul(Expr, Expr)
+}
+enum AB {
+    A
+    B
+}
+fn main() {}
+fn t(e: Expr, ab: AB, i: i64, flag: bool) -> i64 {
+    match e {
+        Num(0) => 0
+        Add(_, _) => 1
+        Mul(_, _) => 2
+    }
+}
+=== expect codes ===
+E0130 12:5
+=== case guards_cover_nothing [2] ===
+=== source ===
+enum Expr {
+    Num(i64)
+    Add(Expr, Expr)
+    Mul(Expr, Expr)
+}
+enum AB {
+    A
+    B
+}
+fn main() {}
+fn t(e: Expr, ab: AB, i: i64, flag: bool) -> i64 {
+    match e {
+        Num(n) if n > 0 => n
+        Num(0) => 0
+        Add(_, _) => 1
+        Mul(_, _) => 2
+    }
+}
+=== expect codes ===
+E0130 12:5
+=== case guards_cover_nothing [3] ===
+=== source ===
+enum AB {
+    A
+    B
+}
+enum P { P(AB, i64) }
+const LIMIT = 9
+fn t(v: P, hi: i64) -> i64 {
+    match v {
+        P(B, _) => 2
+        P(A, x) if x > 0 => 1
+    }
+}
+fn main() {}
+=== expect diagnostic ===
+E0130 8:5 "match"
+secondary: 9:9
+=== case match_exhaustiveness_should_cover_each_integer_width [0] ===
+=== source ===
+fn f(b: i8) -> string {
+    match b { -128..=-1 => "neg"; 0..=127 => "non-neg" }
+}
+fn main() { print(f(0)) }
+=== expect clean ===
+=== case match_exhaustiveness_should_cover_each_integer_width [1] ===
+=== source ===
+fn f(b: u16) -> string {
+    match b { 0..=65534 => "low" }
+}
+fn main() { print(f(0)) }
+=== expect codes ===
+E0130 2:5
+=== case match_exhaustiveness_should_cover_each_integer_width [2] ===
+=== source ===
+fn f(b: u64) -> string {
+    match b { 0..=18446744073709551615 => "all" }
+}
+fn main() { print(f(0)) }
+=== expect clean ===

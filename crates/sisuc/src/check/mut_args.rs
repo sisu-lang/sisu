@@ -750,13 +750,7 @@ impl Checker<'_> {
 
     /// Queues a deferred `mut` argument check watching `watch`.
     pub(super) fn defer_mut_arg(&mut self, watch: Type, entry: DeferredMutArg) {
-        let id = super::infer::ObligationId(self.table_state.obligations.len());
-        self.table_state
-            .obligations
-            .push(super::generic::DeferredCheck::MutArg(entry));
-        let snapshot = self.table.snapshot();
-        self.table.obligation(watch, id);
-        self.keep_snapshot(snapshot);
+        self.queue_obligation(watch, super::generic::DeferredCheck::MutArg(entry));
     }
 
     /// Re-checks a deferred `mut` argument once its watched open associated type settles.
@@ -788,29 +782,20 @@ impl Checker<'_> {
                 )
                 | None => return,
             };
-        let Some(want) = self.normalize_for_deferred(entry_want) else {
+        let Some((want, write)) = self.settled_pair(
+            id,
+            entry_want,
+            entry_write,
+            |stored, want, write, pending| {
+                if let super::generic::DeferredCheck::MutArg(entry) = stored {
+                    entry.tys = [want, write];
+                    entry.read = write;
+                    entry.pending = pending;
+                }
+            },
+        ) else {
             return;
         };
-        let Some(write) = self.normalize_for_deferred(entry_write) else {
-            return;
-        };
-        let mut pending = self.table.open_assocs_to_watch(want, write);
-        if let Some(watch) = pending.take_next(&self.table) {
-            if self.table.pair_reported_open(want, write) {
-                return;
-            }
-            if let Some(super::generic::DeferredCheck::MutArg(stored)) =
-                self.table_state.obligations.get_mut(id.0)
-            {
-                stored.tys = [want, write];
-                stored.read = write;
-                stored.pending = pending;
-            }
-            let snapshot = self.table.snapshot();
-            self.table.obligation(watch, id);
-            self.keep_snapshot(snapshot);
-            return;
-        }
         if write == want
             || ((write.holds_infer() || want.holds_infer())
                 && self.unify_use(write, want, arg_span).is_ok())
@@ -1598,7 +1583,7 @@ impl Checker<'_> {
         let mut pre_lets = Vec::new();
         let mut lets = Vec::new();
         let mut safe_place: Option<tir::Place> = None;
-        let mut safe_cover: Option<Box<tir::BranchCover>> = None;
+        let mut safe_cover: Vec<tir::BranchCover> = Vec::new();
         let mut root_parts: FxHashMap<LocalId, Vec<usize>> = FxHashMap::default();
         let mut root_order: Vec<LocalId> = Vec::new();
         let mut root_ok: FxHashMap<LocalId, bool> = FxHashMap::default();
@@ -1678,8 +1663,9 @@ impl Checker<'_> {
                     bound.push(self.hide_index(index, &mut pre_lets, hide_locals));
                 }
                 safe_cover = shape
-                    .first_some_span()
-                    .map(|op| Box::new(super::place::optional_chain_cover(at, span, op)));
+                    .some_spans()
+                    .map(|op| super::place::optional_chain_cover(at, span, op))
+                    .collect();
                 let place = build(shape.path(bound));
                 let read = local(temp, part_ty, at);
                 safe_place = Some(place);
@@ -1736,7 +1722,7 @@ impl Checker<'_> {
                 place,
                 value: local(temp, part_ty, at),
                 span: at,
-                cover: None,
+                cover: Vec::new(),
             };
             back.push(match in_range {
                 None => store,

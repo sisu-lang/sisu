@@ -2282,7 +2282,13 @@ fn sanitized_build_should_behave_as_the_plain_build() {
     .expect("writes");
     let out = sanitized_command(env!("CARGO_BIN_EXE_sisu"))
         .current_dir(dir)
-        .args(["run", "--sanitize", "address", "sanitized_behaves_run.sisu"])
+        .args([
+            "run",
+            "--no-cache",
+            "--sanitize",
+            "address",
+            "sanitized_behaves_run.sisu",
+        ])
         .output()
         .expect("sisu starts");
     assert_eq!(out.status.code(), Some(0), "run: {out:?}");
@@ -2314,6 +2320,7 @@ fn sanitized_run_should_accept_the_system_allocator() {
         .current_dir(env!("CARGO_TARGET_TMPDIR"))
         .args([
             "run",
+            "--no-cache",
             "--sanitize",
             "address",
             "--allocator",
@@ -2404,6 +2411,7 @@ fn sanitized_run_should_pass_on_the_arguments_of_an_inline_program() {
         sanitized_command(env!("CARGO_BIN_EXE_sisu"))
             .current_dir(env!("CARGO_TARGET_TMPDIR"))
             .arg("run")
+            .arg("--no-cache")
             .args(flags)
             .args(["-e", ECHO_ARGS, "--", "a", "b"])
             .output()
@@ -3813,7 +3821,7 @@ fn sanitized_run_should_pass_on_the_report_and_the_exit_code() {
     let out = sanitized_command(env!("CARGO_BIN_EXE_sisu"))
         .current_dir(env!("CARGO_TARGET_TMPDIR"))
         .env("TMPDIR", &tmp)
-        .args(["run", "--sanitize", "address", "-e", RECURSES])
+        .args(["run", "--no-cache", "--sanitize", "address", "-e", RECURSES])
         .output()
         .expect("sisu starts");
     let stderr = String::from_utf8_lossy(&out.stderr);

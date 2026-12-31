@@ -70,6 +70,8 @@ pub(super) type FoundField = (FieldOwner, usize, Option<Type>);
 pub(super) enum Found {
     /// A method that the program writes.
     Func(tir::FuncId),
+    /// An interface extension method matched via `lookup_interface_extension`.
+    Extension(super::extend::ExtensionHit),
     /// A struct field holding a function value.
     FuncField {
         owner: FieldOwner,
@@ -82,6 +84,8 @@ pub(super) enum Found {
     /// No written `to_string` answers the call, so the `Display` that the compiler writes does.
     /// `listed` is true when the check of the type arguments has reported the call's list of them.
     GeneratedDisplay { listed: bool },
+    /// Copyable `Iterator` implies `Iterable.iter(self) -> Self`, returning a copy of `self`.
+    GeneratedIter,
 }
 
 /// Outcome of checking a member under `?.` so `member_of` knows whether to wrap the result.
@@ -568,9 +572,15 @@ impl Checker<'_> {
             Some(Declared::Known(_)) | None => {}
         }
         self.conforming_methods(ty, name);
-        !self.candidates.is_empty()
-            && (self.candidates.iter())
-                .all(|&(func, ..)| self.signatures[func.0].self_mode.is_mut())
+        if !self.candidates.is_empty() {
+            return (self.candidates.iter())
+                .all(|&(func, ..)| self.signatures[func.0].self_mode.is_mut());
+        }
+        matches!(
+            self.lookup_interface_extension(ty, name),
+            super::extend::ExtensionLookup::One(hit)
+                if self.signatures[hit.func.0].self_mode.is_mut()
+        )
     }
 
     /// Whether `method` on `ty` takes `mut self` or mutates an array (`push`). Also true for a
@@ -618,7 +628,7 @@ impl Checker<'_> {
         let body = match holder {
             Holder::Struct(s) => self.structs[s.0].methods.get(&name),
             Holder::Enum(e) => self.enums[e.0].methods.get(&name),
-            Holder::Array | Holder::Number(_) => None,
+            Holder::Array | Holder::Number(_) | Holder::Interface(_) => None,
         };
         if let Some(&body) = body {
             return Some(body);
@@ -654,18 +664,16 @@ impl Checker<'_> {
             let (at, func) = self.extension_methods[&key][k];
             let ext = &self.extensions[at];
             // A plain block has no interface, and so no conformance.
-            let Some((bound, _)) = ext.interface.filter(|_| !ext.duplicate) else {
+            let Some((bound, _)) = ext.interface.as_ref().filter(|_| !ext.duplicate) else {
                 continue;
             };
+            let (interface, args) = (bound.interface, bound.args);
             let Some(stands) = self.covers(at, ty) else {
                 continue;
             };
             if self.block_holds(at, stands) {
-                self.candidates.push((
-                    func,
-                    bound.interface,
-                    self.subst_args(bound.args, stands.get()),
-                ));
+                self.candidates
+                    .push((func, interface, self.subst_args(args, stands.get())));
             } else {
                 self.failed_block.get_or_insert((at, func));
             }
@@ -693,7 +701,12 @@ impl Checker<'_> {
         let (owner, index, Some(field_ty)) = self.field_hit(ty, name)? else {
             return None;
         };
-        matches!(field_ty.kind(), TypeKind::Function(..)).then_some((owner, index, field_ty))
+        if !matches!(field_ty.kind(), TypeKind::Function(..)) {
+            return None;
+        }
+        #[cfg(test)]
+        super::reached("function_field");
+        Some((owner, index, field_ty))
     }
 
     /// Whether `ty` is one or more `Optional` layers around a function type.
@@ -712,6 +725,10 @@ impl Checker<'_> {
     /// that has one, or the one that the call's context picks (`pick_conforming`). `Err` with
     /// the proof when there is none, reported unless the type is `Error`. The type is no
     /// optional: `method_of_payload` takes the method from the payload.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "enforces own, conformance, interface extension, Display, and field lookup order in one place"
+    )]
     pub(super) fn find_method(
         &mut self,
         value: &Checked,
@@ -736,6 +753,61 @@ impl Checker<'_> {
         self.conforming_methods(ty, name.name);
         match self.candidates[..] {
             [] => {
+                // Static precedence: own method and conformance methods already beat interface
+                // extensions. Try interface extensions before generated Display and missing-method
+                // fallbacks.
+                if masked.is_none() && self.failed_block.is_none() {
+                    match self.lookup_interface_extension(ty, name.name) {
+                        super::extend::ExtensionLookup::None => {}
+                        super::extend::ExtensionLookup::One(hit) => {
+                            if !ty.holds_infer() && self.is_move_only(ty) {
+                                return Err((
+                                    self.error(DiagnosticKind::MoveOnlyNeedsCopy {
+                                        ty: self.type_name(ty),
+                                        at: span,
+                                        reason:
+                                            crate::diagnostic::MoveOnlyReason::ExtendNeedsCopy {
+                                                param: "Self".to_string(),
+                                            },
+                                    }),
+                                    None,
+                                ));
+                            }
+                            if !self.block_holds(hit.at, hit.stands) {
+                                return Err((
+                                    self.report_extension_bound(
+                                        hit.at,
+                                        hit.stands,
+                                        span,
+                                        name.name.as_str(),
+                                    ),
+                                    None,
+                                ));
+                            }
+                            self.deprecated_use(
+                                name.span,
+                                super::attribute::DeprecatedDecl::Func(hit.func),
+                            );
+                            return Ok(Found::Extension(hit));
+                        }
+                        super::extend::ExtensionLookup::Ambiguous(hits) => {
+                            let interfaces = hits
+                                .iter()
+                                .map(|hit| self.bound_text(hit.interface, hit.iargs))
+                                .collect();
+                            return Err((
+                                self.error(DiagnosticKind::Ambiguous {
+                                    method: name.name.to_string(),
+                                    receiver: self.type_name(ty),
+                                    interfaces,
+                                    at: name.span,
+                                    help: None,
+                                }),
+                                None,
+                            ));
+                        }
+                    }
+                }
                 // Every type has a `Display`: when no method `to_string` answers the call, because
                 // there is none or its bounds fail for the receiver, the generated one does. No
                 // other method has a fallback. A written method whose bounds fail keeps its report
@@ -754,6 +826,25 @@ impl Checker<'_> {
                     // A masked method with no type parameter took the list in `method_args`.
                     let listed = masked.is_some_and(|func| self.signatures[func.0].own == 0);
                     return Ok(Found::GeneratedDisplay { listed });
+                }
+                if name.name.as_str() == "iter"
+                    && self.broken_block(ty).is_none()
+                    && self.is_iterator(self.lang.iterator)
+                    && self.conforms(ty, self.lang.iterator, TypeArgs::NONE)
+                {
+                    if !ty.holds_infer() && self.is_move_only(ty) {
+                        return Err((
+                            self.error(DiagnosticKind::MoveOnlyNeedsCopy {
+                                ty: self.type_name(ty),
+                                at: span,
+                                reason: crate::diagnostic::MoveOnlyReason::ExtendNeedsCopy {
+                                    param: "Self".to_string(),
+                                },
+                            }),
+                            None,
+                        ));
+                    }
+                    return Ok(Found::GeneratedIter);
                 }
                 // No conformance answers, and the bounds of the plain block fail for the receiver.
                 if let Some(func) = masked {
@@ -951,22 +1042,22 @@ impl Checker<'_> {
         let checked = Err(Poisoned::typed(inner, held));
         // The call reports its own mistakes, and its type waits for the fix. Clear `open_let_span`
         // because this call's value is discarded and will not bind an open local.
-        let outer_open = self.table_state.open_let_span.take();
         let dot = Dot::Payload {
             failed: value.is_err(),
         };
         let mut safe_method = SafeMethod::Pending;
-        drop(self.method_call(
-            span,
-            dot,
-            checked,
-            receiver,
-            site,
-            args,
-            None,
-            &mut safe_method,
-        ));
-        self.table_state.open_let_span = outer_open;
+        self.with_open_let(None, |c| {
+            drop(c.method_call(
+                span,
+                dot,
+                checked,
+                receiver,
+                site,
+                args,
+                None,
+                &mut safe_method,
+            ));
+        });
         let name = site.name;
         if self.body.memos.failed_lookups.contains(&name.span) {
             return Err(Poisoned::untyped(held));
