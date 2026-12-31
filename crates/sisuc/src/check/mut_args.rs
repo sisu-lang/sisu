@@ -1402,6 +1402,7 @@ impl Checker<'_> {
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::None => true,
             ExprKind::Local(id) => !self.body.state.locals[id.0].mutable,
             _ => false,

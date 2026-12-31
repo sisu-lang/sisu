@@ -1,0 +1,10 @@
+error[E0093]: byte string literal is not closed
+ --> E0093-byte-unclosed.sisu:5:13
+  |
+5 |     let _ = b"unclosed
+  |             ^^
+  |
+  = help: write `\n` for a line break
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0093

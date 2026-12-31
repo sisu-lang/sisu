@@ -1,6 +1,7 @@
 //! The syntax tree, and its S-expression printer used by `--emit ast` and the parser tests.
 
 use std::fmt;
+use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
@@ -591,6 +592,10 @@ pub(crate) enum ExprKind {
     Bool(bool),
     /// A `char` literal, decoded.
     Char(char),
+    /// A byte literal (`b'a'`), decoded.
+    Byte(u8),
+    /// A byte string literal (`b"..."`, `br"..."`, `br#"..."#`), decoded.
+    ByteStr(Arc<[u8]>),
     /// A string literal, or a text piece of an interpolation, decoded.
     Str(String),
     /// A string literal with interpolations: its text pieces as `Str` parts, without empty ones,
@@ -786,6 +791,7 @@ pub(crate) enum Literal {
         negative: Option<Span>,
     },
     Char(char),
+    Byte(u8),
     Str(String),
     Bool(bool),
 }
@@ -1372,6 +1378,7 @@ impl fmt::Display for Literal {
                 }
             }
             Literal::Char(c) => write!(f, "{c:?}"),
+            Literal::Byte(b) => write!(f, "b'\\x{b:02x}'"),
             Literal::Str(s) => write!(f, "{s:?}"),
             Literal::Bool(b) => write!(f, "{b}"),
         }
@@ -1595,6 +1602,8 @@ impl fmt::Display for Expr {
             ExprKind::Float(x) => write!(f, "{x}"),
             ExprKind::Bool(b) => write!(f, "{b}"),
             ExprKind::Char(c) => write!(f, "{c:?}"),
+            ExprKind::Byte(b) => write!(f, "b'\\x{b:02x}'"),
+            ExprKind::ByteStr(bs) => write!(f, "b{:?}", String::from_utf8_lossy(bs)),
             ExprKind::Str(s) => write!(f, "{s:?}"),
             ExprKind::Interpolate(parts) => {
                 f.write_str("(interp")?;

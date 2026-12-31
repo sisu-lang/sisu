@@ -1,0 +1,8 @@
+// GIVEN an unsupported multiline byte string literal
+// WHEN checked
+// THEN it reports one E0200 with zero cascade errors
+fn main() {
+    let _ = b"""
+    hi
+    """
+}

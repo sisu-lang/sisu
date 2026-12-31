@@ -1,0 +1,10 @@
+error[E0198]: malformed `\x` escape
+ --> E0198.sisu:2:15
+  |
+2 |     let _ = b"\xGG"
+  |               ^^^^
+  |
+  = help: write `\x` and two ASCII hex digits
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0198

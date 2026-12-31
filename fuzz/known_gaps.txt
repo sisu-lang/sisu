@@ -180,9 +180,5 @@ check/mut_args.rs	<sisuc::check::mut_args::Step as core::cmp::PartialEq>::eq
 ## Only an open generic type alias constructing a struct, enum variant, or `Option` reaches `use_checks_in_call`. Random generic aliases cover `[T]`, `T?`, and `[[T]]` in type positions, and `GapLists<i64>.Some([4])` is closed. No seed emits an open generic alias in a value position. `aliases.sisu` reaches it.
 check/alias.rs	<sisuc::check::Checker>::use_checks_in_call
 ## No fixed seed reaches these pre-existing functions after numeric-op and byte-conversion generator rules shifted the seeds. Zero new functions from those rules are gaps.
-check/generic.rs	<sisuc::check::Checker>::first_binder
-codegen/enums.rs	<sisuc::codegen::Codegen>::take_boxed
-codegen/enums.rs	<sisuc::codegen::Codegen>::take_boxed_token
-codegen/enums.rs	<sisuc::codegen::Codegen>::take_layers_token
 codegen/layout.rs	<sisuc::codegen::Codegen>::copy_memory
 codegen/layout.rs	<sisuc::codegen::Codegen>::in_memory

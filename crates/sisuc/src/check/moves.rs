@@ -2126,6 +2126,7 @@ impl MoveWalker<'_, '_> {
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::Local(_)
@@ -2904,6 +2905,7 @@ impl MoveWalker<'_, '_> {
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::FuncRef { .. }
@@ -4797,6 +4799,7 @@ impl UseIndexBuilder<'_> {
                 | ExprKind::Bool(_)
                 | ExprKind::Char(_)
                 | ExprKind::Str(_)
+                | ExprKind::ByteStr(_)
                 | ExprKind::None
                 | ExprKind::Unit
                 | ExprKind::ReadLine

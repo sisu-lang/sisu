@@ -1,0 +1,6 @@
+// GIVEN a byte string literal with an unsupported \{ escape
+// WHEN checked
+// THEN it reports E0089 with byte escape help and a backslash fix
+fn main() {
+    let _ = b"\{a}"
+}

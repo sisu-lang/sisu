@@ -472,6 +472,7 @@ fn panics(span: Span, labeled: Option<Reported>, message: Checked) -> Checked {
 enum ScanMode {
     Code,
     String,
+    ByteStr,
     MultilineString,
     Char,
     FormatSpec,
@@ -510,7 +511,7 @@ impl AssertTextScan {
             .is_some_and(|&base| base + 1 == self.open.len())
     }
 
-    /// Attempts to start or skip a raw string or multiline string at `s[i..]`.
+    /// Attempts to start or skip a raw string, byte string, or multiline string at `s[i..]`.
     /// Returns the number of bytes consumed when handled.
     fn start_special_string(&mut self, s: &str, i: usize) -> Option<usize> {
         if !self.in_code() {
@@ -518,11 +519,21 @@ impl AssertTextScan {
         }
         let bytes = s.as_bytes();
         let b = bytes[i];
-        if b == b'r' {
-            let prev_is_ident =
-                i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
-            if !prev_is_ident && let Some((hashes, is_multiline)) = crate::lexer::raw_prefix(s, i) {
-                return Some(skip_raw_string(s, i, hashes, is_multiline) - i);
+        let prev_is_ident = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+        if !prev_is_ident {
+            if b == b'r'
+                && let Some((hashes, is_multiline)) = crate::lexer::raw_prefix(s, i)
+            {
+                return Some(skip_raw_string(s, i, 1, hashes, is_multiline) - i);
+            }
+            if b == b'b' {
+                if let Some((hashes, _)) = crate::lexer::raw_byte_prefix(s, i) {
+                    return Some(skip_raw_string(s, i, 2, hashes, false) - i);
+                }
+                if bytes.get(i + 1) == Some(&b'"') && bytes.get(i..i + 4) != Some(b"b\"\"\"") {
+                    self.mode = ScanMode::ByteStr;
+                    return Some(2);
+                }
             }
         }
         if b == b'"' && bytes.get(i..i + 3) == Some(b"\"\"\"") {
@@ -565,6 +576,15 @@ impl AssertTextScan {
                     self.interp_multiline
                         .push(self.mode == ScanMode::MultilineString);
                     self.open.push(b'{');
+                    self.mode = ScanMode::Code;
+                }
+            }
+            ScanMode::ByteStr => {
+                if self.escaped {
+                    self.escaped = false;
+                } else if b == b'\\' {
+                    self.escaped = true;
+                } else if b == b'"' {
                     self.mode = ScanMode::Code;
                 }
             }
@@ -631,11 +651,18 @@ impl AssertTextScan {
     }
 }
 
-/// Returns the byte offset immediately after a raw string starting at `start` (or `s.len()`).
-fn skip_raw_string(s: &str, start: usize, hashes: usize, is_multiline: bool) -> usize {
+/// Returns the byte offset immediately after a raw string or raw byte string starting at `start`
+/// (or `s.len()`). `prefix_len` is 1 for `r` and 2 for `br`.
+fn skip_raw_string(
+    s: &str,
+    start: usize,
+    prefix_len: usize,
+    hashes: usize,
+    is_multiline: bool,
+) -> usize {
     let bytes = s.as_bytes();
     let quote_len = if is_multiline { 3 } else { 1 };
-    let mut i = start + 1 + hashes + quote_len;
+    let mut i = start + prefix_len + hashes + quote_len;
     while i < bytes.len() {
         if bytes[i] == b'"'
             && bytes.get(i..i + quote_len + hashes).is_some_and(|tail| {
@@ -794,6 +821,22 @@ mod tests {
                 &[]
             ),
             "s == \"\"\"\n    {x:.2}\n    say \"b\n    c\n    \"\"\" && t"
+        );
+        assert_eq!(
+            &*normalize_assert_text("bs == b\"{\" && x == 1\n    && y == 2", 0, &[]),
+            "bs == b\"{\" && x == 1 && y == 2"
+        );
+        assert_eq!(
+            &*normalize_assert_text("(bs == b\"{\")", 0, &[]),
+            "bs == b\"{\""
+        );
+        assert_eq!(
+            &*normalize_assert_text("bs == br\"C:\\\"\n    && ok", 0, &[]),
+            "bs == br\"C:\\\" && ok"
+        );
+        assert_eq!(
+            &*normalize_assert_text("bs == br#\"\"\"# && x == 1\n    && y == 2", 0, &[]),
+            "bs == br#\"\"\"# && x == 1 && y == 2"
         );
     }
 

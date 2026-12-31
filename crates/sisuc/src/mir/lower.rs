@@ -1466,6 +1466,7 @@ impl<'a> Lowering<'a> {
                 | ExprKind::Bool(_)
                 | ExprKind::Char(_)
                 | ExprKind::Str(_)
+                | ExprKind::ByteStr(_)
                 | ExprKind::None
                 | ExprKind::Unit
         ) {
@@ -1508,6 +1509,7 @@ impl<'a> Lowering<'a> {
                 | ExprKind::Bool(_)
                 | ExprKind::Char(_)
                 | ExprKind::Str(_)
+                | ExprKind::ByteStr(_)
                 | ExprKind::None
                 | ExprKind::Unit
         ) {
@@ -2313,6 +2315,7 @@ impl<'a> Lowering<'a> {
                     .expect("a constant or a local should be a leaf operand"),
             ),
             ExprKind::Str(text) => Rvalue::CopyStr(Arc::clone(text)),
+            ExprKind::ByteStr(bytes) => Rvalue::ByteStr(Arc::clone(bytes)),
             ExprKind::Call { func, args, .. } => {
                 let is_move_self = self.program.functions[func.0].owner.is_some()
                     && self.program.functions[func.0].is_move_param(0);
@@ -4366,6 +4369,7 @@ fn reset_expr_let_scopes(locals: &mut [Local], expr: &Expr, scope: BlockId) {
         | ExprKind::Bool(_)
         | ExprKind::Char(_)
         | ExprKind::Str(_)
+        | ExprKind::ByteStr(_)
         | ExprKind::None
         | ExprKind::Unit
         | ExprKind::Local(_)
@@ -4432,6 +4436,7 @@ fn leaves_locals(expr: &Expr) -> bool {
         | ExprKind::Move { .. }
         | ExprKind::Char(_)
         | ExprKind::Str(_)
+        | ExprKind::ByteStr(_)
         | ExprKind::None
         | ExprKind::Unit
         | ExprKind::FuncRef { .. }
@@ -4642,6 +4647,7 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
         | ExprKind::Bool(_)
         | ExprKind::Char(_)
         | ExprKind::Str(_)
+        | ExprKind::ByteStr(_)
         | ExprKind::None
         | ExprKind::Unit
         | ExprKind::ReadLine

@@ -71,6 +71,11 @@ fn literals() {
     r"a\nb\{x}"
     r#"say "hi""#
     r#"""#
+    // Byte literals and byte string literals, including `br#"""#` lookahead disambiguation.
+    b'a'
+    b"hi"
+    br"a\b"
+    br#"""#
     // Multiline strings: plain, raw, hashed raw, and interpolated.
     """
     hello

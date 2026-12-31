@@ -523,6 +523,8 @@ mod tests {
                                 | TokenKind::False
                                 | TokenKind::Int(_)
                                 | TokenKind::Char(_)
+                                | TokenKind::Byte(_)
+                                | TokenKind::ByteStr(_)
                                 | TokenKind::Str(_)
                         )
                     }) || negative_number(&tokens, &m.at)

@@ -1062,6 +1062,9 @@ pub(crate) enum ExprKind {
     Char(char),
     /// A string literal, decoded and shared across instantiations.
     Str(Arc<str>),
+    /// A byte string literal (`b"..."`, `br"..."`, `br#"..."#`), decoded and shared across
+    /// instantiations.
+    ByteStr(Arc<[u8]>),
     None,
     /// The value of type `unit` of a block with no tail, and of a `loop` that a bare `break` ends,
     /// where its value is used.
@@ -1721,6 +1724,7 @@ impl ExprKind {
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::ReadLine
@@ -1845,6 +1849,7 @@ impl ExprKind {
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::ReadLine
@@ -2012,6 +2017,7 @@ impl Expr {
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::ReadLine
@@ -2350,6 +2356,7 @@ impl Expr {
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::Local(_)
@@ -2512,6 +2519,7 @@ impl Expr {
             | K::Bool(_)
             | K::Char(_)
             | K::Str(_)
+            | K::ByteStr(_)
             | K::None
             | K::Unit
             | K::Local(_)
@@ -2909,6 +2917,7 @@ impl Printer<'_> {
             ExprKind::Bool(b) => write!(f, "{b}"),
             ExprKind::Char(c) => write!(f, "{c:?}"),
             ExprKind::Str(s) => write!(f, "{s:?}"),
+            ExprKind::ByteStr(bs) => write!(f, "b{:?}", String::from_utf8_lossy(bs)),
             ExprKind::None => f.write_str("None"),
             ExprKind::Unit => f.write_str("()"),
             ExprKind::Local(id) => self.local(f, *id),
@@ -5126,7 +5135,7 @@ mod tests {
         reason = "exhaustive table covering every ExprKind variant"
     )]
     fn all_expr_kind_samples() -> Vec<(&'static str, ExprKind, usize)> {
-        const VARIANT_COUNT: usize = 54;
+        const VARIANT_COUNT: usize = 55;
         fn classify(kind: &ExprKind) -> usize {
             match kind {
                 ExprKind::Int(_) => 0,
@@ -5183,6 +5192,7 @@ mod tests {
                 ExprKind::Block(_) => 51,
                 ExprKind::Pop { .. } => 52,
                 ExprKind::MutCall { .. } => 53,
+                ExprKind::ByteStr(_) => 54,
             }
         }
 
@@ -5269,6 +5279,7 @@ mod tests {
             ("Bool", ExprKind::Bool(true), 0),
             ("Char", ExprKind::Char('a'), 0),
             ("Str", ExprKind::Str("a".into()), 0),
+            ("ByteStr", ExprKind::ByteStr(vec![b'a'].into()), 0),
             ("None", ExprKind::None, 0),
             ("Unit", ExprKind::Unit, 0),
             ("Local", ExprKind::Local(LocalId(0)), 0),

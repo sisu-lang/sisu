@@ -1,0 +1,6 @@
+// GIVEN a byte literal with two ASCII bytes
+// WHEN checked
+// THEN it reports E0092 with a fix turning it into a byte string
+fn main() {
+    let _ = b'ab'
+}

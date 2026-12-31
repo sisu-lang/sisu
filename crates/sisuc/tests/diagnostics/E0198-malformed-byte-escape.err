@@ -1,0 +1,10 @@
+error[E0198]: malformed `\x` escape
+ --> E0198-malformed-byte-escape.sisu:5:15
+  |
+5 |     let _ = b"\xGGabc"
+  |               ^^^^
+  |
+  = help: write `\x` and two ASCII hex digits
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0198

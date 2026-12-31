@@ -298,6 +298,7 @@ impl Walk {
             }
             Rvalue::Copy(_)
             | Rvalue::CopyStr(_)
+            | Rvalue::ByteStr(_)
             | Rvalue::FuncRef { .. }
             | Rvalue::Borrow(_)
             | Rvalue::ReadLine

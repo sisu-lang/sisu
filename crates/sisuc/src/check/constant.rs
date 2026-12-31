@@ -314,6 +314,7 @@ impl Checker<'_> {
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
+            | ExprKind::Byte(_)
             | ExprKind::Str(_) => true,
             ExprKind::Unary { operand, .. } => self.gate(operand, user, order),
             ExprKind::Binary { lhs, rhs, .. } => all(self, &mut [&**lhs, &**rhs].into_iter()),

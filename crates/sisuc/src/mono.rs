@@ -1947,6 +1947,7 @@ impl Mono {
             | K::Float(_)
             | K::Bool(_)
             | K::Char(_)
+            | K::ByteStr(_)
             | K::Str(_)
             | K::None
             | K::Unit

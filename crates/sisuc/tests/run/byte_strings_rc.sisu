@@ -1,0 +1,24 @@
+// GIVEN byte string literals seeded alongside runtime input from `read_line() ?? "ok"`
+// WHEN aliases are copied and mutated with element writes and `push`
+// THEN copy-on-write keeps aliases independent and exits 0 with balanced reference counts
+fn main() {
+    let seed = read_line() ?? "ok"
+    let a = b"hi"
+    let mut b = a
+    b[0] = b'X'
+    print(a)
+    print(b)
+    let r = br"hi"
+    let mut r2 = r
+    r2[1] = b'Z'
+    print(r)
+    print(r2)
+    let mut e = b""
+    e.push(b'z')
+    print(e)
+    let mut mixed = b"ab"
+    mixed.push(u8(seed.len()) ?? 0)
+    print(mixed)
+    let fresh = b"hi"
+    print(fresh)
+}

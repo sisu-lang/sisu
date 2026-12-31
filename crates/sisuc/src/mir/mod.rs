@@ -374,6 +374,8 @@ pub(crate) enum Rvalue {
     Copy(Place),
     /// An owned value backed by a read-only string literal global, with no count write.
     CopyStr(Arc<str>),
+    /// An independent RC=1 `[u8]` array initialized by copying a private read-only global.
+    ByteStr(Arc<[u8]>),
     /// A named function value `{ @sisu.<thunk>, null }`. `adapt::build` rewrites `func` to its
     /// thunk and uses `span` for per-site prelude thunks.
     FuncRef {
@@ -579,6 +581,7 @@ impl Rvalue {
             Rvalue::Use(_)
             | Rvalue::Copy(_)
             | Rvalue::CopyStr(_)
+            | Rvalue::ByteStr(_)
             | Rvalue::FuncRef { .. }
             | Rvalue::Borrow(_)
             | Rvalue::Unwrap(_)

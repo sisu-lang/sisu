@@ -1108,6 +1108,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 value
             }
             Rvalue::CopyStr(text) => self.string_const(text),
+            Rvalue::ByteStr(bytes) => self.bytes_lit(bytes),
             Rvalue::FuncRef { func, .. } => self.func_ref(*func),
             Rvalue::CallValue {
                 callee,

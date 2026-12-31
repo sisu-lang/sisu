@@ -288,6 +288,7 @@ fn char_literal(
         _ => Err(DiagnosticKind::NotOneCodePoint {
             at: Span::new(start, end),
             string: !source[start..end].contains(['"', '{', '}']),
+            byte: false,
         }
         .into()),
     }
@@ -303,19 +304,17 @@ pub(super) enum End {
     Open,
 }
 
-/// Checks whether `source[start..]` starts a raw string literal (`r` + `k` `#` + `"`).
-/// Returns `Some((hashes, is_multiline))` when matched. For `k >= 1`, `r#"""` is multiline only
-/// when optional `' '` or `'\t'` precede `\n`, `\r\n`, or EOF.
-pub(crate) fn raw_prefix(source: &str, start: usize) -> Option<(usize, bool)> {
+/// Checks whether `source[after_prefix..]` is `k` `#` bytes followed by `"` and returns
+/// `(hashes, is_multiline)`. For `k >= 1`, `"""` is multiline only when optional `' '` or `'\t'`
+/// precede `\n`, `\r\n`, or EOF.
+fn raw_after_prefix(source: &str, after_prefix: usize) -> Option<(usize, bool)> {
     let bytes = source.as_bytes();
-    if bytes.get(start) != Some(&b'r') {
-        return None;
-    }
-    let hashes = bytes[start + 1..]
+    let hashes = bytes
+        .get(after_prefix..)?
         .iter()
         .take_while(|&&b| b == b'#')
         .count();
-    let quote = start + 1 + hashes;
+    let quote = after_prefix + hashes;
     if bytes.get(quote) != Some(&b'"') {
         return None;
     }
@@ -325,6 +324,266 @@ pub(crate) fn raw_prefix(source: &str, start: usize) -> Option<(usize, bool)> {
             rest.is_empty() || rest.starts_with('\n') || rest.starts_with("\r\n")
         });
     Some((hashes, is_multiline))
+}
+
+/// Checks whether `source[start..]` starts a raw string literal (`r` + `k` `#` + `"`).
+/// Returns `Some((hashes, is_multiline))` when matched. For `k >= 1`, `r#"""` is multiline only
+/// when optional `' '` or `'\t'` precede `\n`, `\r\n`, or EOF.
+pub(crate) fn raw_prefix(source: &str, start: usize) -> Option<(usize, bool)> {
+    if source.as_bytes().get(start) != Some(&b'r') {
+        return None;
+    }
+    raw_after_prefix(source, start + 1)
+}
+
+/// Checks whether `source[start..]` starts a raw byte string literal (`br` + `k` `#` + `"`).
+/// Returns `Some((hashes, is_multiline))` when matched. Uses the same opening-line lookahead as
+/// `raw_prefix`, so `br#"""#` stays single-line.
+pub(crate) fn raw_byte_prefix(source: &str, start: usize) -> Option<(usize, bool)> {
+    if !source.get(start..).is_some_and(|s| s.starts_with("br")) {
+        return None;
+    }
+    raw_after_prefix(source, start + 2)
+}
+
+/// A recognized `b`-prefixed literal starting at the `b` byte.
+pub(super) enum BytePrefix {
+    /// `b'...'`
+    Byte,
+    /// `b"..."`
+    ByteStr,
+    /// `b"""..."""` or `br"""..."""` (unsupported)
+    MultilineByteStr { hashes: usize, open_len: usize },
+    /// `br"..."` / `br#"..."#`
+    RawByteStr { hashes: usize },
+}
+
+/// Classifies a `b`-prefixed literal starting at `source[start..]`.
+pub(super) fn byte_prefix(source: &str, start: usize) -> Option<BytePrefix> {
+    let rest = source.get(start..)?;
+    if rest.starts_with("b'") {
+        Some(BytePrefix::Byte)
+    } else if rest.starts_with("b\"\"\"") {
+        Some(BytePrefix::MultilineByteStr {
+            hashes: 0,
+            open_len: 4,
+        })
+    } else if rest.starts_with("b\"") {
+        Some(BytePrefix::ByteStr)
+    } else if let Some((hashes, is_multiline)) = raw_byte_prefix(source, start) {
+        if is_multiline {
+            Some(BytePrefix::MultilineByteStr {
+                hashes,
+                open_len: 2 + hashes + 3,
+            })
+        } else {
+            Some(BytePrefix::RawByteStr { hashes })
+        }
+    } else {
+        None
+    }
+}
+
+/// Reads a single-line byte literal after its opening `b'` (already consumed).
+pub(super) fn byte_literal(
+    source: &str,
+    start: usize,
+    chars: &mut Chars<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> TokenKind {
+    let mut error = None;
+    let mut bytes = Vec::new();
+    let end = loop {
+        let Some((i, c)) = chars.next_if(|&(_, c)| c != '\n') else {
+            diagnostics.push(error.unwrap_or_else(|| {
+                not_closed(
+                    Span::new(start, start + 2),
+                    LiteralKind::Byte,
+                    false,
+                    chars.peek().is_none(),
+                )
+            }));
+            return TokenKind::Byte(0);
+        };
+        match c {
+            '\'' => break i + 1,
+            '\\' if line_ends(source, chars) => {}
+            '\\' => match byte_escape(source, i, chars, LiteralKind::Byte, '\'') {
+                Ok(b) => bytes.push(b),
+                Err(d) => {
+                    error.get_or_insert(d);
+                }
+            },
+            c if !c.is_ascii() => {
+                error.get_or_insert_with(|| {
+                    DiagnosticKind::NonAsciiInByteLiteral {
+                        at: Span::new(i, i + c.len_utf8()),
+                    }
+                    .into()
+                });
+            }
+            c => bytes.push(c as u8),
+        }
+    };
+    if let Some(d) = error {
+        diagnostics.push(d);
+        return TokenKind::Byte(0);
+    }
+    if bytes.len() == 1 {
+        TokenKind::Byte(bytes[0])
+    } else {
+        diagnostics.push(
+            DiagnosticKind::NotOneCodePoint {
+                at: Span::new(start, end),
+                string: !source[start..end].contains('"'),
+                byte: true,
+            }
+            .into(),
+        );
+        TokenKind::Byte(0)
+    }
+}
+
+/// Reads a single-line byte string literal after its opening `b"` (already consumed).
+pub(super) fn byte_string(
+    source: &str,
+    open: Span,
+    chars: &mut Chars<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> TokenKind {
+    let mut error = None;
+    let mut bytes = Vec::new();
+    loop {
+        let Some((i, c)) = chars.next_if(|&(_, c)| c != '\n') else {
+            diagnostics.push(error.unwrap_or_else(|| {
+                not_closed(open, LiteralKind::ByteStr, false, chars.peek().is_none())
+            }));
+            return TokenKind::ByteStr(Vec::new());
+        };
+        match c {
+            '"' => break,
+            '\\' if line_ends(source, chars) => {}
+            '\\' => match byte_escape(source, i, chars, LiteralKind::ByteStr, '"') {
+                Ok(b) => bytes.push(b),
+                Err(d) => {
+                    error.get_or_insert(d);
+                }
+            },
+            c if !c.is_ascii() => {
+                error.get_or_insert_with(|| {
+                    DiagnosticKind::NonAsciiInByteLiteral {
+                        at: Span::new(i, i + c.len_utf8()),
+                    }
+                    .into()
+                });
+            }
+            c => bytes.push(c as u8),
+        }
+    }
+    if let Some(d) = error {
+        diagnostics.push(d);
+        TokenKind::ByteStr(Vec::new())
+    } else {
+        TokenKind::ByteStr(bytes)
+    }
+}
+
+/// Reads a single-line raw byte string literal after its opening `br` + `hashes` `#` + `"`.
+pub(super) fn raw_byte_string(
+    source: &str,
+    open: Span,
+    chars: &mut Chars<'_>,
+    hashes: usize,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> TokenKind {
+    let mut error = None;
+    let mut bytes = Vec::new();
+    while let Some((i, c)) = chars.next_if(|&(_, c)| c != '\n') {
+        if c == '"'
+            && source
+                .as_bytes()
+                .get(i + 1..i + 1 + hashes)
+                .is_some_and(|tail| tail.iter().all(|&b| b == b'#'))
+        {
+            for _ in 0..hashes {
+                chars.next();
+            }
+            if let Some(d) = error {
+                diagnostics.push(d);
+                return TokenKind::ByteStr(Vec::new());
+            }
+            return TokenKind::ByteStr(bytes);
+        }
+        if c.is_ascii() {
+            bytes.push(c as u8);
+        } else {
+            error.get_or_insert_with(|| {
+                DiagnosticKind::NonAsciiInByteLiteral {
+                    at: Span::new(i, i + c.len_utf8()),
+                }
+                .into()
+            });
+        }
+    }
+    diagnostics.push(error.unwrap_or_else(|| {
+        not_closed(open, LiteralKind::RawByteStr, false, chars.peek().is_none())
+    }));
+    TokenKind::ByteStr(Vec::new())
+}
+
+/// Decodes a byte escape after the `\` at `backslash`. `quote` is `'` for `b'...'` and `"` for
+/// `b"..."`.
+fn byte_escape(
+    source: &str,
+    backslash: usize,
+    chars: &mut Chars<'_>,
+    literal: LiteralKind,
+    quote: char,
+) -> Result<u8, Diagnostic> {
+    let Some((at, c)) = chars.next() else {
+        unreachable!("the caller checked that a char follows the backslash")
+    };
+    match c {
+        'n' => Ok(b'\n'),
+        't' => Ok(b'\t'),
+        'r' => Ok(b'\r'),
+        '0' => Ok(b'\0'),
+        '\\' => Ok(b'\\'),
+        '"' => Ok(b'"'),
+        '\'' => Ok(b'\''),
+        'x' => {
+            let digits_at = at + 1;
+            let mut end = digits_at;
+            for _ in 0..2 {
+                let Some((i, ch)) =
+                    chars.next_if(|&(_, ch)| ch != quote && ch != '\\' && ch != '\n' && ch != '\r')
+                else {
+                    break;
+                };
+                end = i + ch.len_utf8();
+            }
+            let digits = &source[digits_at..end];
+            if digits.len() == 2 && digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+                u8::from_str_radix(digits, 16).map_err(|_| {
+                    DiagnosticKind::MalformedByteEscape {
+                        at: Span::new(backslash, end),
+                    }
+                    .into()
+                })
+            } else {
+                Err(DiagnosticKind::MalformedByteEscape {
+                    at: Span::new(backslash, end),
+                }
+                .into())
+            }
+        }
+        _ => Err(DiagnosticKind::UnknownEscape {
+            found: c,
+            at: Span::new(backslash, at + c.len_utf8()),
+            literal,
+        }
+        .into()),
+    }
 }
 
 /// Whether `source[at..]` starts `"""` followed by `hashes` consecutive `#` bytes.

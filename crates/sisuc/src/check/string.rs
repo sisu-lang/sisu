@@ -855,6 +855,8 @@ pub(super) fn single_term(e: &ast::Expr) -> bool {
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
         | ExprKind::Char(_)
+        | ExprKind::Byte(_)
+        | ExprKind::ByteStr(_)
         | ExprKind::Str(_)
         | ExprKind::Interpolate(_)
         | ExprKind::Name(_)

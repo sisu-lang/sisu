@@ -5274,6 +5274,7 @@ impl Checker<'_> {
             | tir::ExprKind::Bool(_)
             | tir::ExprKind::Char(_)
             | tir::ExprKind::Str(_)
+            | tir::ExprKind::ByteStr(_)
             | tir::ExprKind::None
             | tir::ExprKind::Unit
             | tir::ExprKind::Local(_)
@@ -5490,6 +5491,10 @@ impl Checker<'_> {
 
     /// Pure syntactic check of whether `e` can reach a method name in `self.ambiguous_methods`.
     #[deny(clippy::wildcard_enum_match_arm)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive match over ast::ExprKind keeps every node form in one dispatch"
+    )]
     fn mentions_ambiguous_method(&mut self, e: &ast::Expr) -> bool {
         use ast::ExprKind as K;
         if self.ambiguous_methods.is_empty() {
@@ -5586,7 +5591,9 @@ impl Checker<'_> {
             | K::Return { .. }
             | K::Break { .. }
             | K::Continue { .. }
-            | K::Todo { .. } => false,
+            | K::Todo { .. }
+            | K::Byte(_)
+            | K::ByteStr(_) => false,
         });
         self.table_state.mentions_ambiguous.insert(e.span, found);
         found
@@ -5833,7 +5840,9 @@ impl Checker<'_> {
                 }
                 | K::IfLet {
                     else_block: None, ..
-                } => false,
+                }
+                | K::Byte(_)
+                | K::ByteStr(_) => false,
             }
         });
         self.table_state.pick_neutral.insert(e.span, neutral);
@@ -5997,7 +6006,9 @@ impl Checker<'_> {
             | K::Return { .. }
             | K::Break { .. }
             | K::Continue { .. }
-            | K::Todo { .. } => false,
+            | K::Todo { .. }
+            | K::Byte(_)
+            | K::ByteStr(_) => false,
         });
         self.table_state.pure_pick_wait.insert(e.span, pure);
         pure
@@ -6345,7 +6356,9 @@ impl Checker<'_> {
             | K::Return { .. }
             | K::Break { .. }
             | K::Continue { .. }
-            | K::Todo { .. } => Some(Expectation::Member),
+            | K::Todo { .. }
+            | K::Byte(_)
+            | K::ByteStr(_) => Some(Expectation::Member),
         })
     }
 
@@ -6406,6 +6419,7 @@ impl Checker<'_> {
             | tir::ExprKind::Bool(_)
             | tir::ExprKind::Char(_)
             | tir::ExprKind::Str(_)
+            | tir::ExprKind::ByteStr(_)
             | tir::ExprKind::None
             | tir::ExprKind::Unit
             | tir::ExprKind::Local(_)
@@ -8110,7 +8124,9 @@ impl Checker<'_> {
             }
             | K::Return { .. }
             | K::Break { .. }
-            | K::Continue { .. } => Ranked::CONCRETE,
+            | K::Continue { .. }
+            | K::Byte(_)
+            | K::ByteStr(_) => Ranked::CONCRETE,
         }
     }
 

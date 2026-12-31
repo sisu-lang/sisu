@@ -102,6 +102,7 @@ impl Parser<'_> {
             TokenKind::Minus
                 | TokenKind::Int(_)
                 | TokenKind::Char(_)
+                | TokenKind::Byte(_)
                 | TokenKind::Str(_)
                 | TokenKind::StrHead(_)
                 | TokenKind::True
@@ -125,6 +126,7 @@ impl Parser<'_> {
             TokenKind::Minus
             | TokenKind::Int(_)
             | TokenKind::Char(_)
+            | TokenKind::Byte(_)
             | TokenKind::Str(_)
             | TokenKind::True
             | TokenKind::False => return self.literal_pattern(),
@@ -491,6 +493,7 @@ impl Parser<'_> {
             },
             (_, Some(_)) => return Err(self.expected("an integer literal")),
             (&TokenKind::Char(c), None) => Literal::Char(c),
+            (&TokenKind::Byte(b), None) => Literal::Byte(b),
             (TokenKind::Str(s), None) => Literal::Str(s.clone()),
             (&TokenKind::True | &TokenKind::False, None) => {
                 Literal::Bool(token.kind == TokenKind::True)

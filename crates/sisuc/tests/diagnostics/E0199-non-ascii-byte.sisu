@@ -1,0 +1,6 @@
+// GIVEN a byte literal holding a non-ASCII character
+// WHEN checked
+// THEN it reports E0199 at that character
+fn main() {
+    let _ = b'ä'
+}

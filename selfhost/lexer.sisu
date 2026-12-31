@@ -15,6 +15,8 @@ enum Kind {
     Int
     Float
     Char
+    Byte
+    ByteStr
     Str
     StrHead
     StrMiddle
@@ -389,7 +391,7 @@ fn opener(kind: Kind) -> char? {
 // Whether a line break after a token of this kind ends a statement (Go's rule).
 fn can_end_statement(kind: Kind) -> bool {
     match kind {
-        Ident | Underscore | Int | Float | Char | Str | StrTail | True | False | Return | Todo |
+        Ident | Underscore | Int | Float | Char | Byte | ByteStr | Str | StrTail | True | False | Return | Todo |
         Break | Continue | NoneKw | SelfKw | SelfType | Question | RParen | RBracket |
         RBrace => true
         _ => false
@@ -721,6 +723,21 @@ fn is_raw_start(text: Text) -> bool {
     text.peek(1 + hashes) == '"'
 }
 
+fn is_byte_start(text: Text) -> bool {
+    if text.peek(0) != 'b' {
+        return false
+    }
+    let next = text.peek(1)
+    if next == '\'' || next == '"' {
+        return true
+    }
+    if next == 'r' {
+        let hashes = count_hashes(text, 2)
+        return text.peek(2 + hashes) == '"'
+    }
+    false
+}
+
 // The first pass. It reads the lines and keeps their tokens, with the `Newline`s that line breaks
 // leave.
 struct Lexer {
@@ -885,6 +902,8 @@ struct Lexer {
                 text.at = text.cs.len()
             } else if is_raw_start(text) {
                 self.raw_string(mut text)
+            } else if is_byte_start(text) {
+                self.byte_token(mut text)
             } else if is_alpha(c) || c == '_' {
                 self.name(mut text)
             } else if is_digit(c) {
@@ -916,6 +935,57 @@ struct Lexer {
             }
         }
         self.line_break(text)
+    }
+
+    fn byte_token(mut self, mut text: Text) {
+        let start = text.at
+        let second = text.peek(1)
+        if second == '\'' {
+            let _ = text.next()
+            let _ = text.next()
+            loop {
+                let c = text.next() ?? panic(unexpected(text, start))
+                if c == '\'' {
+                    break
+                }
+                if c == '\\' {
+                    skip_escape(mut text, start)
+                }
+            }
+            self.push(Kind.Byte, text, start, text.slice(start, text.at))
+        } else if second == '"' {
+            let _ = text.next()
+            let _ = text.next()
+            loop {
+                let c = text.next() ?? panic(unexpected(text, start))
+                if c == '"' {
+                    break
+                }
+                if c == '\\' {
+                    skip_escape(mut text, start)
+                }
+            }
+            self.push(Kind.ByteStr, text, start, text.slice(start, text.at))
+        } else {
+            let hashes = count_hashes(text, 2)
+            let mut i = 0
+            while i < 2 + hashes + 1 {
+                let _ = text.next()
+                i += 1
+            }
+            loop {
+                let c = text.next() ?? panic(unexpected(text, start))
+                if c == '"' && has_hashes(text, 0, hashes) {
+                    let mut k = 0
+                    while k < hashes {
+                        let _ = text.next()
+                        k += 1
+                    }
+                    break
+                }
+            }
+            self.push(Kind.ByteStr, text, start, text.slice(start, text.at))
+        }
     }
 
     fn raw_string(mut self, mut text: Text) {
