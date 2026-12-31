@@ -1,0 +1,161 @@
+// GIVEN arrays, ranges, `Fib`, `Gap`, `OptGap`, and a polling iterator
+// WHEN `map`, `filter`, `take`, `take_while`, and `filter_some` run
+// THEN poll counts, gap fusing, bounds, labelled `for`, and `<iterator of T>` printing match
+
+struct Fib: Iterator {
+    type Item = i64
+    a: i64
+    b: i64
+    fn next(mut self) -> i64? {
+        let out = self.a
+        let next = self.a + self.b
+        self.a = self.b
+        self.b = next
+        out
+    }
+}
+
+struct Spy: Iterator {
+    type Item = i64
+    cur: i64
+    end: i64
+    fn next(mut self) -> i64? {
+        if self.cur >= self.end {
+            print("spy end")
+            return None
+        }
+        let v = self.cur
+        self.cur += 1
+        print("spy {v}")
+        v
+    }
+}
+
+struct Gap: Iterator {
+    type Item = i64
+    step: i64
+    fn next(mut self) -> i64? {
+        let s = self.step
+        self.step += 1
+        print("gap {s}")
+        match s {
+            0 => Some(1)
+            1 => None
+            2 => Some(2)
+            _ => None
+        }
+    }
+}
+
+struct OptGap: Iterator {
+    type Item = i64?
+    step: i64
+    fn next(mut self) -> i64?? {
+        let s = self.step
+        self.step += 1
+        print("optgap {s}")
+        match s {
+            0 => Some(Some(1))
+            1 => None
+            2 => Some(Some(2))
+            _ => None
+        }
+    }
+}
+
+fn show_opt(o: i64?) -> string {
+    match o {
+        Some(v) => "Some({v})"
+        None => "None"
+    }
+}
+
+fn main() {
+    let xs = [1, 2, 3, 4]
+    print(xs.map(x => x * 2).to_array())
+    print(xs.filter(x => x % 2 == 0).to_array())
+    print(xs.take(2).to_array())
+    print(xs.take(-5).to_array())
+    print(xs.take(9223372036854775807).to_array())
+    print(xs.take_while(x => x < 3).to_array())
+    let opts: [i64?] = [Some(10), None, Some(20), None]
+    print(opts.filter_some().to_array())
+
+    // Labelled `for` over `Fib(a: 0, b: 1).take(3)`.
+    outer: for x in Fib(a: 0, b: 1).take(3) {
+        for j in 0..2 {
+            if j == 1 {
+                continue outer
+            }
+            print("fib {x}")
+        }
+    }
+
+    // Exact poll counts for `take(0)`, `take(1)`, and `take_while`.
+    print("take0")
+    let mut t0 = Spy(cur: 0, end: 5).take(0)
+    print(show_opt(t0.next()))
+    print(show_opt(t0.next()))
+
+    print("take1")
+    let mut t1 = Spy(cur: 0, end: 5).take(1)
+    print(show_opt(t1.next()))
+    print(show_opt(t1.next()))
+    print(show_opt(t1.next()))
+
+    print("take_while")
+    let mut tw = Spy(cur: 0, end: 5).take_while(x => x < 2)
+    print(show_opt(tw.next()))
+    print(show_opt(tw.next()))
+    print(show_opt(tw.next()))
+    print(show_opt(tw.next()))
+
+    // Early exit inside `for`.
+    print("early")
+    for x in Spy(cur: 0, end: 5).map(x => x * 10) {
+        if x == 10 {
+            break
+        }
+        print("got {x}")
+    }
+
+    // `Gap` polled 3 times through all 5 adapters.
+    print("gap map")
+    let mut gm = Gap(step: 0).map(x => x * 10)
+    print(show_opt(gm.next()))
+    print(show_opt(gm.next()))
+    print(show_opt(gm.next()))
+
+    print("gap filter")
+    let mut gf = Gap(step: 0).filter(x => x > 0)
+    print(show_opt(gf.next()))
+    print(show_opt(gf.next()))
+    print(show_opt(gf.next()))
+
+    print("gap take")
+    let mut gt = Gap(step: 0).take(5)
+    print(show_opt(gt.next()))
+    print(show_opt(gt.next()))
+    print(show_opt(gt.next()))
+
+    print("gap take_while")
+    let mut gtw = Gap(step: 0).take_while(x => x > 0)
+    print(show_opt(gtw.next()))
+    print(show_opt(gtw.next()))
+    print(show_opt(gtw.next()))
+
+    print("gap filter_some")
+    let mut gfs = OptGap(step: 0).filter_some()
+    print(show_opt(gfs.next()))
+    print(show_opt(gfs.next()))
+    print(show_opt(gfs.next()))
+
+    // Printing shown types.
+    print(xs.map(x => x > 1))
+    print(xs.filter(x => x > 1))
+    print(xs.take(2))
+    print(xs.take_while(x => x > 1))
+    print(opts.filter_some())
+    print([xs.iter()])
+    print(0..3)
+}

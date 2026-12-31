@@ -956,3 +956,187 @@ fn main() {}
     assert_eq!(found, [Code::DefinedTwice]);
     assert!(ds.iter().all(|d| !d.span().in_prelude()));
 }
+
+#[test]
+fn prelude_iterable_method_on_move_only_iterator_should_report_move_only_needs_copy() {
+    let cases = [
+        (
+            "let mut local",
+            "fn main() {\n    let mut lines = open_lines()\n    let _ = lines.count()\n}",
+            (move_iter_line(3), 13),
+            true,
+        ),
+        (
+            "let local",
+            "fn main() {\n    let lines = open_lines()\n    let _ = lines.count()\n}",
+            (move_iter_line(3), 13),
+            true,
+        ),
+        (
+            "mut parameter",
+            "fn read(mut lines: Lines) {\n    let _ = lines.count()\n}\nfn main() {}",
+            (move_iter_line(2), 13),
+            true,
+        ),
+        (
+            "plain parameter",
+            "fn read(lines: Lines) {\n    let _ = lines.count()\n}\nfn main() {}",
+            (move_iter_line(2), 13),
+            false,
+        ),
+        (
+            "temporary",
+            "fn main() {\n    let _ = open_lines().count()\n}",
+            (move_iter_line(2), 13),
+            true,
+        ),
+    ];
+    for (name, body, want_pos, want_help) in cases {
+        let src = format!("{MOVE_ONLY_ITER_PRELUDE}\n{body}\n");
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        let got: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(|d| (d.code(), line_col(&src, d.span().start())))
+            .collect();
+        assert_eq!(
+            got,
+            vec![(Code::MoveOnlyNeedsCopy, want_pos)],
+            "row: {name}; diags: {ds:?}"
+        );
+        assert_eq!(
+            ds[0].help().is_some(),
+            want_help,
+            "row: {name}; help presence mismatch: {:?}",
+            ds[0]
+        );
+        assert!(ds.iter().all(|d| !d.span().in_prelude()), "row: {name}");
+    }
+}
+
+#[test]
+fn implied_iterable_should_resolve_count_on_iterator_bound() {
+    let src = "\
+fn total<I: Iterator>(it: I) -> i64 {
+    it.count()
+}
+
+fn main() {
+    print(total(0..3))
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+    assert!(ds.is_empty(), "{ds:?}");
+}
+
+#[test]
+fn sum_should_cover_all_active_numbers_and_leave_non_sum_open() {
+    for num in crate::number::NumberType::ACTIVE {
+        let name = num.name();
+        let src =
+            format!("fn main() {{\n    let xs: [{name}] = []\n    let _: {name} = xs.sum()\n}}\n");
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        assert!(ds.is_empty(), "{name}: {ds:?}");
+    }
+
+    for (name, call) in [
+        ("count", "xs.count()"),
+        ("map", "xs.map(x => x).to_array()"),
+        ("filter", "xs.filter(x => x == 1).to_array()"),
+        ("take", "xs.take(1).to_array()"),
+        ("take_while", "xs.take_while(x => x == 1).to_array()"),
+        ("any", "xs.any(x => x == 1)"),
+        ("all", "xs.all(x => x == 1)"),
+        ("find", "xs.find(x => x == 1)"),
+        ("fold", "xs.fold(0, (a, x) => a + x)"),
+        ("to_array", "xs.to_array()"),
+    ] {
+        let src = format!(
+            "fn main() {{\n    let xs = [1, 2]\n    let _ = {call}\n    let b: u8 = xs[0]\n    print(b)\n}}\n"
+        );
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        assert!(ds.is_empty(), "{name}: {ds:?}");
+    }
+
+    let filter_some_open = "\
+fn main() {
+    let xs: [i64?] = [Some(1), None]
+    let _ = xs.filter_some().to_array()
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, filter_some_open);
+    assert!(ds.is_empty(), "{ds:?}");
+
+    let filter_some_infer_open = "\
+fn main() {
+    let xs = [Some(1), None]
+    let _ = xs.filter_some().to_array()
+    let b: u8 = xs[0] ?? 0
+    print(b)
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, filter_some_infer_open);
+    assert!(ds.is_empty(), "{ds:?}");
+
+    let sum_defaults_int = "\
+fn main() {
+    let xs = [1, 2]
+    let _ = xs.sum()
+    let b: u8 = xs[0]
+    print(b)
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, sum_defaults_int);
+    assert_eq!(
+        ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+        vec![Code::Mismatch],
+        "{ds:?}"
+    );
+
+    let sum_defaults_float = "\
+fn main() {
+    let xs = [1.0, 2.0]
+    let _ = xs.sum()
+    let b: f32 = xs[0]
+    print(b)
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, sum_defaults_float);
+    assert_eq!(
+        ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+        vec![Code::Mismatch],
+        "{ds:?}"
+    );
+}
+
+#[test]
+fn filter_some_on_non_optional_elements_should_report_no_member() {
+    for (name, call) in [
+        ("array", "[1, 2].filter_some()"),
+        ("array iter", "[1, 2].iter().filter_some()"),
+    ] {
+        let src = format!("fn main() {{\n    let _ = {call}\n}}\n");
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        assert_eq!(
+            ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+            vec![Code::NoMember],
+            "{name}: {ds:?}"
+        );
+    }
+}
+
+#[test]
+fn sum_function_form_on_numeric_array_should_report_method_as_function() {
+    let src = "\
+fn main() {
+    let xs: [i64] = [1, 2]
+    let _ = sum(xs)
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+    assert_eq!(
+        ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+        vec![Code::MethodAsFunction],
+        "{ds:?}"
+    );
+}
