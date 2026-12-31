@@ -576,9 +576,7 @@ fn static_method_names(ty: Type) -> Vec<&'static str> {
         .filter(|(_, class, ..)| class.matches(ty))
         .map(|(op, ..)| op.name())
         .collect();
-    if ty.is_number() {
-        names.extend_from_slice(FROM_BYTES_NAMES);
-    }
+    names.extend_from_slice(FROM_BYTES_NAMES);
     names
 }
 
@@ -731,14 +729,17 @@ impl Checker<'_> {
         }
         let ty = self.built_in_of(name)?;
         if let Some((args, _)) = call {
+            enum StaticCall {
+                Math(MathOp),
+                FromBytes(NumberType, tir::Endian),
+            }
             let static_call = static_method(ty, member.name.as_str())
                 .map(|(op, params, param_ty, result_ty)| {
                     (
                         params,
                         param_ty.resolve(ty),
                         result_ty.resolve(ty),
-                        Some(op),
-                        None,
+                        StaticCall::Math(op),
                     )
                 })
                 .or_else(|| {
@@ -748,11 +749,10 @@ impl Checker<'_> {
                         1,
                         Type::array(Type::U8),
                         Type::optional(ty),
-                        None,
-                        Some((target, endian)),
+                        StaticCall::FromBytes(target, endian),
                     ))
                 });
-            if let Some((params, want, result, math_op, from_bytes)) = static_call {
+            if let Some((params, want, result, target)) = static_call {
                 if let Some(id) = alias {
                     self.deprecated_use(ident.span, super::attribute::DeprecatedDecl::Alias(id));
                 }
@@ -777,18 +777,13 @@ impl Checker<'_> {
                     })
                     .collect();
                 let operands: Result<Vec<_>, Poisoned> = checked.into_iter().collect();
-                let kind = unlabeled(operands, labeled).map(|mut operands| {
-                    if let Some(op) = math_op {
-                        tir::ExprKind::Math { op, operands }
-                    } else {
-                        let (target, endian) = from_bytes
-                            .expect("static numeric call without MathOp should be FromBytes");
-                        tir::ExprKind::FromBytes {
-                            bytes: Box::new(operands.remove(0)),
-                            target,
-                            endian,
-                        }
-                    }
+                let kind = unlabeled(operands, labeled).map(|mut operands| match target {
+                    StaticCall::Math(op) => tir::ExprKind::Math { op, operands },
+                    StaticCall::FromBytes(target, endian) => tir::ExprKind::FromBytes {
+                        bytes: Box::new(operands.remove(0)),
+                        target,
+                        endian,
+                    },
                 });
                 let checked = super::expr::typed(span, result, false, kind);
                 if checked.is_ok()

@@ -17,6 +17,7 @@ fn main() {
     let c: u16 = 0x0102
     print(c.to_le_bytes()) // [2, 1]
     print(c.to_be_bytes()) // [1, 2]
+    print(c.to_ne_bytes()) // [2, 1]
     print(u16.from_le_bytes(c.to_le_bytes()).to_string()) // 258
     print(u16.from_be_bytes(c.to_be_bytes()).to_string()) // 258
     print(u16.from_ne_bytes(c.to_ne_bytes()).to_string()) // 258

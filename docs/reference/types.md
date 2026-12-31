@@ -189,7 +189,7 @@ Write them after the type name, such as `i32.min` or `u64.max`. They work in con
 
 ## Methods on numbers
 
-Every integer type, `f32` and `f64` have methods. Each parameter has the type of the receiver, except the amount `n` of shifts and rotations, which is `i64`.
+Every integer type, `f32` and `f64` have methods. Each parameter has the receiver's type, except shift and rotation amounts (`i64`), `from_bits` (`u32` on `f32`, `u64` on `f64`), and `from_*_bytes` (`[u8]`).
 
 | Method | Receivers | Result |
 | --- | --- | --- |
@@ -252,7 +252,7 @@ Every integer type, `f32` and `f64` have methods. Each parameter has the type of
 | `x.is_finite()` | `f32`, `f64` | `true` when `x` is not an infinity and not NaN |
 | `x.is_infinite()` | `f32`, `f64` | `true` when `x` is an infinity |
 
-The `f32` and `f64` math methods return the receiver's type, except the three `is_` methods, which return a `bool`. `min`, `max`, `clamp`, `abs`, rotations, saturating methods, wrapping methods, `swap_bytes`, `reverse_bits` and `shift_right_zero` return the receiver's type. Checked methods return `T?`. `count_ones`, `count_zeros`, `leading_zeros`, `leading_ones`, `trailing_zeros` and `trailing_ones` return `i64`. `to_bits` returns `u32` on `f32` and `u64` on `f64`. `to_le_bytes`, `to_be_bytes` and `to_ne_bytes` return `[u8]`. `from_le_bytes`, `from_be_bytes` and `from_ne_bytes` return `T?`.
+The `f32` and `f64` math methods return the receiver's type, except the three `is_` methods, which return a `bool`. `min`, `max`, `clamp`, `abs`, rotations, saturating methods, wrapping methods, `swap_bytes`, `reverse_bits` and `shift_right_zero` return the receiver's type. Checked methods return `T?`. `count_ones`, `count_zeros`, `leading_zeros`, `leading_ones`, `trailing_zeros` and `trailing_ones` return `i64`. `to_bits` returns `u32` on `f32` and `u64` on `f64`. `from_bits` returns the type `T`. `to_le_bytes`, `to_be_bytes` and `to_ne_bytes` return `[u8]`. `from_le_bytes`, `from_be_bytes` and `from_ne_bytes` return `T?`.
 
 The prelude writes `min`, `max`, `clamp` and signed `abs` in Sisu. Calling `abs()`, `checked_neg`, `checked_abs`, `saturating_neg`, `saturating_abs`, `wrapping_abs` or `shift_right_zero` on an unsigned integer is an error ([E0063](../diagnostics/E0063.md)). Unsigned types use `>>` for logical right shift. Calling `abs()` on a signed type's minimum value panics with `integer overflow` at the caller's line. The compiler provides all other numeric methods. A program cannot write an `extend` block for a built-in number type.
 
@@ -307,7 +307,7 @@ fn main() {
 - On `f32` and `f64`, `min`, `max` and `clamp` order `-0.0` below `0.0`.
 - On `f32` and `f64`, when one operand of `min` or `max` is NaN, they give the other operand.
 - Checked, saturating and wrapping methods never panic.
-- `checked_shl` and `checked_shr` return `None` when `n < 0` or `n >= width`. An out-of-range shift amount is not a compile-time error.
+- `checked_shl` and `checked_shr` return `None` when `n < 0` or `n` is at or above the bit width. An out-of-range shift amount is not a compile-time error.
 - `wrapping_shl` and `wrapping_shr` match `rotate_left` and `rotate_right`: they take `n` modulo the bit width, rounded down.
 - `checked_shr` and `wrapping_shr` fill with the sign bit on signed integers and with zeros on unsigned integers.
 - `rotate_left` and `rotate_right` take `n` modulo the bit width, rounded down, and never panic.
@@ -318,6 +318,7 @@ fn main() {
 - `from_le_bytes`, `from_be_bytes` and `from_ne_bytes` return `None` unless the array length equals the type's byte width.
 - `to_bits` and `from_bits` reinterpret raw IEEE 754 bits. `T.from_bits(b).to_bits() == b` holds for every bit pattern `b`, including `-0.0` and NaN payloads.
 - For `to_bits` and float `to_*_bytes`, the sign bit and payload of a computed NaN or `T.nan` are unspecified.
+- The result of `pow` with a signaling NaN operand is unspecified between NaN and `1.0`.
 - Calling an integer method on an open integer literal or untyped local settles it to `i64`. Calling `to_bits` or `to_*_bytes` on an open float literal settles it to `f64`.
 - Built-in numeric methods, including bit, checked, saturating, wrapping, float-bit and byte-conversion methods, are not allowed in [constants](statements.md#constants). [E0086](../diagnostics/E0086.md)
 - Call instance math methods on values, not as `Math.sqrt(x)` or `f64.sqrt(x)`. [E0106](../diagnostics/E0106.md)
