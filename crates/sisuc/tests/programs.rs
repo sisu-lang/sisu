@@ -378,6 +378,29 @@ allocation_counts! {
     (slice_trim_string_literal, "4\n", "0\n", 0),
     // `words()` returns slices of the receiver's block: 1 `[string]` array per call, 0 per word.
     (words_alloc, "9000\n", "0\n", 1000),
+    // A capture-free lazy iterator chain allocates nothing at either -O0 or -O2.
+    (pipeline_chain_alloc, "126000\n", "0\n", 0),
+}
+
+/// GIVEN `pipeline_capture_alloc`, a lazy chain whose `filter` closure captures `step`
+/// WHEN it runs `iterations()` times under Valgrind, built without and with `-O2`
+/// THEN it makes 1000 extra allocations at `-O0` and 0 at `-O2`
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "reads Valgrind's output, and Valgrind runs only on Linux"
+)]
+fn pipeline_capture_alloc_should_elide_at_o2() {
+    assert_eq!(
+        extra_allocs("pipeline_capture_alloc", false),
+        ("126000\n".to_string(), "0\n".to_string(), 1000),
+        "o2: false"
+    );
+    assert_eq!(
+        extra_allocs("pipeline_capture_alloc", true),
+        ("126000\n".to_string(), "0\n".to_string(), 0),
+        "o2: true"
+    );
 }
 
 /// Checks that `program` and its `reference` make the same number of extra allocations under
