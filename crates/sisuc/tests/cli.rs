@@ -2378,6 +2378,7 @@ fn build_should_report_an_output_directory_it_cannot_write_before_it_compiles() 
     let locked = dir.join("ro");
     fs::create_dir(&locked).expect("creates");
     fs::write(dir.join("one.sisu"), "fn main() {\n    print(1)\n}\n").expect("writes");
+    let _guard = ModeGuard::restore(locked.clone(), 0o700);
     if !make_unwritable(&locked) {
         eprintln!("skipped: the user can write in a directory with mode 0o555");
         return;
@@ -2442,6 +2443,7 @@ fn build_should_report_a_temporary_directory_it_cannot_write_before_it_compiles(
     let locked = dir.join("ro");
     fs::create_dir(&locked).expect("creates");
     fs::write(dir.join("one.sisu"), "fn main() {\n    print(1)\n}\n").expect("writes");
+    let _guard = ModeGuard::restore(locked.clone(), 0o700);
     if !make_unwritable(&locked) {
         eprintln!("skipped: the user can write in a directory with mode 0o555");
         return;
@@ -3161,6 +3163,7 @@ fn run_should_find_a_bad_temporary_directory_before_the_front_end() {
             absent.display()
         ),
     )];
+    let _guard = ModeGuard::restore(locked.clone(), 0o700);
     if make_unwritable(&locked) {
         rows.push((
             locked.clone(),

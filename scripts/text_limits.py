@@ -575,16 +575,18 @@ def has_escaped_backtick_in_code_span(line: str) -> bool:
     return unclosed and escaped_or_odd
 
 
-def _prose_pattern_findings(
+def _prose_pattern_findings(  # noqa: PLR0913  shared helper for banned phrases and glossary terms
     path: str,
     numbered: list[tuple[int, str]],
     changed: set[int],
     patterns: tuple[tuple[re.Pattern[str], str], ...],
     label: str,
+    *,
+    allow_not_prose: bool = False,
 ) -> list[str]:
     """Return one finding per matching pattern on a changed prose line."""
     out: list[str] = []
-    for _, paragraph in prose_paragraphs(numbered):
+    for _, paragraph in prose_paragraphs(numbered, allow_not_prose=allow_not_prose):
         masked, _, _ = mask_code_spans(paragraph)
         for (n, _), text in zip(paragraph, masked.split("\n"), strict=True):
             if n not in changed:
@@ -598,16 +600,40 @@ def _prose_pattern_findings(
     return out
 
 
-def banned_phrases(path: str, numbered: list[tuple[int, str]], changed: set[int]) -> list[str]:
+def banned_phrases(
+    path: str,
+    numbered: list[tuple[int, str]],
+    changed: set[int],
+    *,
+    allow_not_prose: bool = False,
+) -> list[str]:
     """Return one finding per banned non-STE phrase on a changed prose line."""
-    return _prose_pattern_findings(path, numbered, changed, BANNED_PHRASES, "non-STE phrase")
+    return _prose_pattern_findings(
+        path,
+        numbered,
+        changed,
+        BANNED_PHRASES,
+        "non-STE phrase",
+        allow_not_prose=allow_not_prose,
+    )
 
 
 def pr_glossary_findings(
-    path: str, numbered: list[tuple[int, str]], changed: set[int]
+    path: str,
+    numbered: list[tuple[int, str]],
+    changed: set[int],
+    *,
+    allow_not_prose: bool = False,
 ) -> list[str]:
     """Return one finding per banned PR glossary term on a changed prose line."""
-    return _prose_pattern_findings(path, numbered, changed, PR_GLOSSARY_TERMS, "glossary term")
+    return _prose_pattern_findings(
+        path,
+        numbered,
+        changed,
+        PR_GLOSSARY_TERMS,
+        "glossary term",
+        allow_not_prose=allow_not_prose,
+    )
 
 
 def findings(path: str, lines: list[str], changed: set[int]) -> list[str]:
@@ -684,8 +710,8 @@ def pr_title_findings(title: str) -> list[str]:
         f"title:{n}: a sentence has {words} words; the limit is {SENTENCE}: split it"
         for n, words in long_sentences(numbered, changed, allow_not_prose=True)
     ]
-    out.extend(banned_phrases("title", numbered, changed))
-    out.extend(pr_glossary_findings("title", numbered, changed))
+    out.extend(banned_phrases("title", numbered, changed, allow_not_prose=True))
+    out.extend(pr_glossary_findings("title", numbered, changed, allow_not_prose=True))
     for n, line in numbered:
         if has_escaped_backtick_in_code_span(line):
             out.append(

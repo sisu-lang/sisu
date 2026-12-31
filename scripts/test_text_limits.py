@@ -805,10 +805,20 @@ class MainTests(unittest.TestCase):
                     )
                 ],
             ),
+            ("Fix `a\n# MIR`", []),
+            ("Fix mir\nFix MIR", ["title:2: glossary term 'MIR'; use lowercase \"mir\""]),
         ]
         for title, expected in cases:
             with self.subTest(title=title):
                 self.assertEqual(text_limits.pr_title_findings(title), expected)
+
+    def test_pr_body_should_keep_heading_separate_from_body_code_span(self) -> None:
+        """GIVEN an unclosed backtick in a heading WHEN checked THEN body terms still fail."""
+        lines = ["# Heading with `unclosed\n", "Body with MIR and `closed\n"]
+        self.assertEqual(
+            text_limits.pr_body_findings("b.md", lines, Path.cwd()),
+            ["b.md:2: glossary term 'MIR'; use lowercase \"mir\""],
+        )
 
     def test_title_flag_with_paths_should_fail(self) -> None:
         """GIVEN --title with extra file paths WHEN parsed THEN argparse exits non-zero."""

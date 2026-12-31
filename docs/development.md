@@ -455,11 +455,12 @@ another number.
 a `Coverage:` line, then two lists, or three when it measures branches.
 First, "Uncovered regions touching changed code" names regions that a changed
 line touches. When it measures branches, "Missed branches on changed lines"
-comes next. Last, "Other uncovered regions in changed files (advisory)" names
+comes next. Then, "Other uncovered regions in changed files (advisory)" names
 the rest of those files. It also names any region on an `unreachable!` or
 `panic!` line, whose message states an invariant no test should reach. It also
 names a region on an `assert!`, `assert_eq!` or `assert_ne!` line that ran (or a
-`debug_` one): such a region is the message, which runs only when the assert fails. Test code is left out:
+`debug_` one): such a region is the message, which runs only when the assert fails.
+When a changed line has a gap, `Lines to justify (path:line):` comes last. Test code is left out:
 `crates/*/tests/`, and unit-test modules in their own file, `src/**/tests.rs`
 or under `src/**/tests/`. With the nightly toolchain, the `#[cfg(test)]`
 modules and functions are left out too (see below). The `Coverage:` line comes again as the last line,

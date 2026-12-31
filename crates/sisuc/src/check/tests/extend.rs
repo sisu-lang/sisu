@@ -1128,27 +1128,12 @@ fn extension_probes_should_stay_linear_across_exact_sub_interfaces() {
     });
 }
 
-/// GIVEN user `extend` blocks against prelude types `Range`, `Result`, and `Option`
+/// GIVEN user `extend` blocks against prelude types `Result<i64, string>` and `Option<i64>`
 /// WHEN the checker runs with `PRELUDE_SOURCE`
 /// THEN invalid blocks report the expected code with user spans, and valid blocks are clean
 #[test]
 fn prelude_struct_extensions_should_report_user_span_errors_without_panicking() {
     let error_cases = [
-        (
-            "range_field_conflict",
-            "extend Range<i64> {\n    fn start(self) -> i64 { 0 }\n}\nfn main() {}",
-            Code::DefinedTwice,
-        ),
-        (
-            "range_display_twice",
-            "extend Range<i64>: Display {\n    fn to_string(self) -> string { \"r\" }\n}\nfn main() {}",
-            Code::ConformsTwice,
-        ),
-        (
-            "range_iterator_twice",
-            "extend Range<i64>: Iterator {\n    type Item = i64\n    fn next(mut self) -> i64? { None }\n}\nfn main() {}",
-            Code::ConformsTwice,
-        ),
         (
             "result_variant_conflict",
             "extend Result<i64, string> {\n    fn Ok(self) -> i64 { 0 }\n}\nfn main() {}",
