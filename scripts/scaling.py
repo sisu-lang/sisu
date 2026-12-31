@@ -91,6 +91,7 @@ O2_SHAPES = (
     "shift chain",
     "shift bitset",
     "from_le_bytes chain",
+    "filter count chain",
 )
 # The shapes whose programs are errors, so that nothing after `check` runs for them. The value
 # is the error code that each of their programs above size 0 must give.
@@ -167,6 +168,12 @@ KNOWN: list[tuple[str, str, int | str]] = [
     # LLVM 23's `Machine InstCombiner` and `Two-Address instruction pass` grow superlinearly.
     # Plain C `x = x | f(n ^ i)` and `x = x + f(n ^ i)` do the same at -O2.
     ("shift bitset -O2", "object", 612),
+    # Nested `filter` adapters wrap each prior adapter type, so `mono` walks quadratic type trees.
+    # Sizes 4/8/16/32 give r1=2.16, r2=2.29, r3=2.39.
+    ("filter count chain", "mono", "docs/register.md"),
+    # Deeply nested inlined `filter` loops trigger superlinear LLVM `-O2` optimization growth.
+    # Sizes 4/8/16/32 give r1=2.86, r2=3.64, r3=4.42 (2.90G Ir at 8n).
+    ("filter count chain -O2", "optimize", "docs/register.md"),
 ]
 ANNOTATE = ["callgrind_annotate", "--inclusive=yes", "--threshold=100", "--show=Ir", "--auto=no"]
 DIAGNOSTIC = re.compile(r"^(error|warning)\[([EW]\d{4})\]")
@@ -1298,6 +1305,19 @@ def inline_chain(k: int) -> str:
     return "\n".join(parts)
 
 
+def filter_count_chain(k: int) -> str:
+    """Return a program that chains `k + 1` `filter` adapters ending in `count()`."""
+    # Size 0 keeps one `filter(...).count()` call so `n` and `total` are used cleanly.
+    chain = ".filter(x => x % 2 == 0)" * (k + 1)
+    return (
+        "fn main(args: [string]) {\n"
+        "    let n = args.len() + 10\n"
+        f"    let total = (0..n){chain}.count()\n"
+        '    print("{total}")\n'
+        "}\n"
+    )
+
+
 def asserts(k: int) -> str:
     """Return a program whose `main` runs `k` comparison `assert` statements side by side."""
     # Exercises comparison `assert` branches and cold failure formatting at -O2.
@@ -1403,6 +1423,8 @@ SHAPES = {
     "shift chain": (100, shift_chain),
     "shift bitset": (100, shift_bitset),
     "from_le_bytes chain": (100, from_le_bytes_chain),
+    # n = 4: 8n = 32 chained `filter` adapters.
+    "filter count chain": (4, filter_count_chain),
     "asserts": (250, asserts),
 }
 

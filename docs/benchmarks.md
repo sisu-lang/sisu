@@ -714,7 +714,10 @@ prints each known case on stdout. It exits with code 1 when:
 
 The pull request that fixes a known case removes its row. The gaps between
 the numbers keep a row from changing between known and fixed when a change
-moves a ratio a little. `KNOWN` has 25 rows. Eight are for mut take width,
+moves a ratio a little. `KNOWN` has 27 rows. Two rows are for
+`filter count chain` (`mono` and `-O2` `optimize`,
+[docs/register.md](register.md)), where nested `filter` adapters grow both
+the monomorphized type tree and LLVM's optimization work. Eight are for mut take width,
 mut take pairs, safe chain writes, field move and boxed optional reuse
 (#502, #612, #687, #999). `field move -O2` (#999) is a dominator-tree cost in
 LLVM `GVNPass` after `drop_box` inlining (linear through 400 overwrites, `+12%`
