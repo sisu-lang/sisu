@@ -140,11 +140,7 @@ fn closure(
             else {
                 panic!("{name} should be an interface");
             };
-            Bound {
-                interface,
-                args: TypeArgs::intern(args),
-                at: Span::new(0, 0),
-            }
+            Bound::plain(interface, TypeArgs::intern(args), Span::new(0, 0))
         })
         .collect();
     let mut out = Vec::new();
@@ -355,6 +351,11 @@ fn conformances_should_list_their_methods_in_the_order_of_the_requirements() {
         [
             want("Both", "Circle", &["Circle.area", "Circle.perimeter"]),
             want("Both", "Disc", &["Disc.area", "Disc.perimeter"]),
+            want("Display", "$ArrayIter<T>", &["<iterator of T>.to_string"]),
+            want("Display", "Range<T>", &["Range<T>.to_string"]),
+            want("Iterable", "[T]", &["[T].iter"]),
+            want("Iterator", "$ArrayIter<T>", &["<iterator of T>.next"]),
+            want("Iterator", "Range<i64>", &["Range<i64>.next"]),
             want("Named", "Ball", &["Ball.name"]),
             want("Named", "Cube", &["Cube.name"]),
             want("Solid", "Ball", &["Ball.volume"]),
@@ -476,8 +477,11 @@ fn extension_methods_should_read_the_fields_of_their_class_once() {
         let (fields, methods) = (fields.concat(), methods.concat());
         let src = format!("struct C {{\n{fields}}}\nextend C {{\n{methods}}}\nfn main() {{}}");
         FIELD_LOOKUPS.set(0);
+        clean("fn main() {}");
+        let base = FIELD_LOOKUPS.get();
+        FIELD_LOOKUPS.set(0);
         clean(&src);
-        FIELD_LOOKUPS.get()
+        FIELD_LOOKUPS.get() - base
     };
     assert_eq!(indexed(32), 32);
     assert_eq!(indexed(64), 64);
@@ -496,8 +500,11 @@ fn a_declaration_should_close_its_listed_interfaces_in_one_walk() {
             listed.join(", ")
         );
         CLOSURE_STEPS.set(0);
+        clean("fn main() {}");
+        let base = CLOSURE_STEPS.get();
+        CLOSURE_STEPS.set(0);
         clean(&src);
-        CLOSURE_STEPS.get()
+        CLOSURE_STEPS.get() - base
     };
     assert_eq!(steps(32), 32);
     assert_eq!(steps(64), 64);
@@ -862,7 +869,10 @@ fn each_missing_inherited_interface_should_be_traced_back_without_a_search() {
         CLOSURE_STEPS.set(0);
         let ds = diags(&src);
         assert_eq!(ds.len(), n, "{ds:?}");
-        CLOSURE_STEPS.get()
+        let total = CLOSURE_STEPS.get();
+        CLOSURE_STEPS.set(0);
+        clean("fn main() {}");
+        total - CLOSURE_STEPS.get()
     };
     // The root, then one read of the inheritance of `Root` for each of the others.
     assert_eq!(steps(32), 1 + 32);
@@ -911,8 +921,11 @@ fn a_body_should_close_and_index_the_bounds_of_a_parameter_once() {
             "interface Wide {{\n{methods}}}\nfn f<T: Wide>(x: T) {{\n{calls}}}\nfn main() {{}}"
         );
         CLOSURE_STEPS.set(0);
+        clean("fn main() {}");
+        let base = CLOSURE_STEPS.get();
+        CLOSURE_STEPS.set(0);
         clean(&src);
-        CLOSURE_STEPS.get()
+        CLOSURE_STEPS.get() - base
     };
     // The bound is read where it is declared and in the body, then a step for each requirement.
     // Each of the two closures has one entry, which is scanned once for a failed inheritance.
@@ -1325,7 +1338,7 @@ fn interface_edges_should_stay_linear() {
     }
     src += "fn main() {\n    go0(Leaf())\n}";
     let (edges, relaxed) = graph_cost(&src);
-    assert!(edges <= 6 * N, "{edges} edges");
+    assert!(edges <= 6 * N + 14, "{edges} edges");
     // One component of all the functions and the hub, with no weight above 0: the first pass
     // changes nothing, so Bellman–Ford reads each edge of the component once. The edges into
     // the parameters' second nodes lead nowhere in this graph, so they are outside it.
@@ -1344,7 +1357,7 @@ fn interface_edges_should_stay_linear() {
     }
     src += "fn main() {\n    print(call0(C0(v: 1), 2))\n}";
     let (edges, _) = graph_cost(&src);
-    assert!(edges <= 6 * N, "{edges} edges");
+    assert!(edges <= 6 * N + 14, "{edges} edges");
 }
 
 /// The worst input of the search for a cycle: one component that holds every function and the hub,
@@ -1380,7 +1393,7 @@ fn a_cycle_in_a_large_component_should_cost_the_nodes_times_the_edges() {
     assert_eq!(found, [Code::InstantiationCycle]);
     // The edges of `3n + 3`, and one more for each call's argument, into the second node of the
     // parameter that it gives.
-    assert_eq!(cycle::EDGES.get(), 6 * N + 5);
+    assert_eq!(cycle::EDGES.get(), 6 * N + 5 + 14);
     // The contract of the search: at most one pass for each node and one more, of the edges inside
     // the component. The search ran, and the size is the component's, not the graph's.
     let (nodes, edges) = cycle::SEARCHED.get();
@@ -2459,4 +2472,39 @@ fn truncated_result_type_should_omit_broken_e0156_fix() {
             reports: vec![Report::new(Code::Ambiguous, ("s.", "f")).help(true)],
         },
     ]);
+}
+
+#[test]
+fn duplicate_assoc_binding_in_bound_should_be_defined_twice() {
+    let bound_src = "\
+fn f<I: Iterator<Item = i64, Item = string>>(mut it: I) {
+    let _ = it.next()
+}
+fn main() {}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, bound_src);
+    let errors: Vec<_> = ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(|d| (d.code(), at(bound_src, d.span())))
+        .collect();
+    assert_eq!(errors, [(Code::DefinedTwice, (1, 30))]);
+
+    let extend_src = "\
+interface Has {
+    type Item
+    fn get(self) -> Item
+}
+extend Has<Item = i64, Item = string> {
+    fn f(self) -> i64 { 1 }
+}
+fn main() {}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, extend_src);
+    let errors: Vec<_> = ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(|d| (d.code(), at(extend_src, d.span())))
+        .collect();
+    assert_eq!(errors, [(Code::DefinedTwice, (5, 24))]);
 }

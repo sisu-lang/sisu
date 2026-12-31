@@ -1,0 +1,37 @@
+// GIVEN a concrete user `Iterator` and `Iterable` with no `Range<i64>` and no generics
+// WHEN `main` loops over both with `for`
+// THEN `mono` lowers both interface calls and the program prints all elements
+
+struct Counter: Iterator {
+    type Item = i64
+    n: i64
+    max: i64
+
+    fn next(mut self) -> i64? {
+        if self.n >= self.max {
+            return None
+        }
+        let v = self.n
+        self.n += 1
+        Some(v)
+    }
+}
+
+struct Bag: Iterable {
+    type Item = i64
+    type Iter = Counter
+    max: i64
+
+    fn iter(self) -> Counter {
+        Counter(n: 0, max: self.max)
+    }
+}
+
+fn main() {
+    for x in Counter(n: 0, max: 3) {
+        print(x)
+    }
+    for x in Bag(max: 2) {
+        print(x)
+    }
+}

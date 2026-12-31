@@ -2,7 +2,6 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::array::must_unwrap;
 use super::branch::{branch_expectation, whole_members};
 use super::expectation::own_name;
 use super::expr::local;
@@ -12,7 +11,6 @@ use super::pattern::LetPattern;
 use super::prelude::PRELUDE;
 use super::reports::Reported;
 use super::unused_names::{Owner, Pending};
-use super::use_kind::Use;
 use super::{
     Binding, BindingKind, BreakNode, BreakSlot, Checked, CheckedBlock, Checker, Declared,
     Expectation, LoopContext, LoopFrame, LoopKind, Origin, Poisoned, SelfType, block_expr,
@@ -21,7 +19,7 @@ use super::{
 use crate::ast::{self, StmtKind};
 use crate::diagnostic::{
     ClashForm, ClashKind, Diagnostic, DiagnosticKind, NeverReassignedForm, NoReturn, RangePlace,
-    Unwrap, UnwrapHelp, closest,
+    Unwrap, closest,
 };
 use crate::lexer::{Token, TokenKind};
 use crate::source::{Span, removal_end};
@@ -925,7 +923,7 @@ impl Checker<'_> {
     /// the fresh ones, then the loop variable.
     #[expect(
         clippy::too_many_lines,
-        reason = "handles preserved array loops, range loops, and coverage metadata in one place"
+        reason = "lowers range loops with inclusive overflow guard and loop coverage metadata"
     )]
     fn for_loop(
         &mut self,
@@ -937,82 +935,7 @@ impl Checker<'_> {
     ) -> Result<tir::Stmt, Poisoned> {
         let expr = |kind, ty| tir::Expr::new(kind, ty, span);
         if let ast::ForSource::Array(e) = source {
-            let (checked, bound) = self.in_header(keyword, label.cloned(), |c| {
-                let checked =
-                    c.with_expr_flags(|f| f.indexed = true, |c| c.value_as(e, Use::Receiver));
-                let (element, reported) = match type_of(&checked).map(|ty| (ty, ty.kind())) {
-                    Some((_, TypeKind::Array(element))) => (Some(element), None),
-                    Some((_, TypeKind::Optional(payload)))
-                        if matches!(payload.kind(), TypeKind::Array(_)) =>
-                    {
-                        (
-                            None,
-                            Some(c.diagnostics.error(must_unwrap(e, UnwrapHelp::It))),
-                        )
-                    }
-                    Some((ty, TypeKind::Optional(payload))) if c.table.is_open_any(payload) => {
-                        c.table.poison(ty);
-                        (
-                            None,
-                            Some(c.diagnostics.error(must_unwrap(e, UnwrapHelp::It))),
-                        )
-                    }
-                    Some((ty, _)) if c.table.is_open_any(ty) => {
-                        (None, Some(c.report_open_use(e.span, ty)))
-                    }
-                    Some((ty, _)) => {
-                        let shown = c.table.default_open(ty);
-                        if ty.holds_infer() {
-                            c.table.poison(ty);
-                        }
-                        let found = c.type_name(shown);
-                        let from_zero =
-                            shown == Type::I64 && !c.source.text(e.span).starts_with('{');
-                        let d = DiagnosticKind::ForNeedsArray {
-                            found,
-                            at: e.span,
-                            from_zero,
-                        };
-                        (None, Some(c.error(d)))
-                    }
-                    None => (None, None),
-                };
-                let checked = match checked {
-                    Ok(expr) if element.is_some() => Ok(expr),
-                    Ok(_) => Err(reported.expect("a `for` over no array should report it")),
-                    Err(failed) => Err(failed.reported),
-                };
-                (checked, element)
-            });
-            let frame = LoopFrame::new(LoopKind::For, keyword, label.cloned(), Expectation::None);
-            let ((x, body_checked), _) = self.loop_body(frame, |c| {
-                c.body.hints.flags.dropped = Some(body.span);
-                c.unwrapping_block("for", name, bound, body, Expectation::None)
-            });
-            if let Ok(body_checked) = &body_checked {
-                self.discard_tail(body, body_checked);
-            }
-            let ast_body_span = body.span;
-            let (iterable, body) = match (checked, body_checked) {
-                (Ok(iterable), Ok(body)) => (iterable, body),
-                (Err(reported), _) | (_, Err(Poisoned { reported, .. })) => {
-                    return Err(Poisoned::typed(Type::UNIT, reported));
-                }
-            };
-            let cover = Some(Box::new(tir::LoopCover {
-                span: keyword,
-                body_span: ast_body_span,
-                header_span: keyword.to(e.span),
-                body_id: None,
-                exit_id: None,
-            }));
-            return Ok(tir::Stmt::ForArray {
-                item: x,
-                iterable,
-                body,
-                span,
-                cover,
-            });
+            return self.for_iterable(span, (keyword, label), name, e, body);
         }
         let ast::ForSource::Range(range) = source else {
             unreachable!("array `for` loops return `Stmt::ForArray` above");
@@ -1307,7 +1230,7 @@ impl Checker<'_> {
     }
 
     /// `f`, inside the header of the loop whose keyword is `keyword` and loop label `label`.
-    fn in_header<T>(
+    pub(super) fn in_header<T>(
         &mut self,
         keyword: Span,
         label: Option<ast::Ident>,
@@ -1325,7 +1248,11 @@ impl Checker<'_> {
     /// `f`, inside the body of `frame`'s loop, and the frame as the `break`s left it. The loop's
     /// loop label opens for the body even when an enclosing loop has it already, which is an
     /// error, and is reported when no jump names it.
-    fn loop_body<T>(&mut self, frame: LoopFrame, f: impl FnOnce(&mut Self) -> T) -> (T, LoopFrame) {
+    pub(super) fn loop_body<T>(
+        &mut self,
+        frame: LoopFrame,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> (T, LoopFrame) {
         let outer = frame.label.as_ref().and_then(|l| self.open_label(l.name));
         let mut frame = frame;
         if let (Some(label), Some((at, outer))) = (&frame.label, outer) {
@@ -2140,7 +2067,7 @@ impl Checker<'_> {
     }
 
     /// `fresh`, mutable: a counter the lowering steps.
-    fn fresh_var(&mut self, ty: Type) -> tir::LocalId {
+    pub(super) fn fresh_var(&mut self, ty: Type) -> tir::LocalId {
         self.fresh_local(ty, true)
     }
 
@@ -2711,7 +2638,7 @@ fn stmt_type(stmt: &tir::Stmt) -> Type {
 
 /// `while c { b }` is `Loop { If c { b } else { Break } }`, and `while let` the same with an
 /// `IfSome`: `branch` makes that node of the body and the `Break` block.
-fn lower_loop(
+pub(super) fn lower_loop(
     body: tir::Block,
     span: Span,
     cover: Option<Box<tir::LoopCover>>,

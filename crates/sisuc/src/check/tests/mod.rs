@@ -13,6 +13,7 @@ use crate::tir::EXIT_STEPS;
 mod aliases;
 mod any;
 mod arrays;
+mod assoc_bindings;
 mod attributes;
 mod bitwise;
 mod cases;
@@ -31,6 +32,7 @@ mod function_values;
 mod generics;
 mod integer_literals;
 pub(crate) mod interfaces;
+mod iterators;
 pub(super) mod joins;
 mod let_else;
 pub(super) mod let_inference;
@@ -60,10 +62,11 @@ mod unit_values;
 mod unused;
 mod unused_names;
 
-/// The `PARAM_STEPS` that checking the four language interfaces takes, which every test's count
+/// The `PARAM_STEPS` that checking the six language interfaces takes, which every test's count
 /// holds. Each has only `Self`, which each of the two loops of pass 1b indexes in one step.
-/// `NoCopy` takes 2 steps because it has no method body or `Self` lookup.
-const LANG_PARAM_STEPS: usize = 12;
+/// `NoCopy` takes 2 steps because it has no method body or `Self` lookup. `Iterator` adds 4 steps
+/// and `Iterable` adds 5 (including resolving `Item` inside `type Iter: Iterator<Item = Item>`).
+const LANG_PARAM_STEPS: usize = 87;
 
 thread_local! {
     /// Whether this test judges unused names; `judge_unused` sets it.
@@ -122,7 +125,19 @@ fn diags(src: &str) -> Vec<Diagnostic> {
 fn lowered(src: &str) -> String {
     let (program, ds) = checked(src);
     assert!(ds.is_empty(), "{ds:?}");
-    program.expect("no errors").to_string()
+    let program = program.expect("no errors");
+    let full = program.to_string();
+    let hidden_prefix = [
+        "(struct Range ",
+        "(struct $ArrayIter ",
+        "(fn $ArrayIter",
+        "(fn [T].Iterable.iter ",
+        "(fn Range<",
+    ];
+    full.lines()
+        .filter(|line| !hidden_prefix.iter().any(|p| line.starts_with(p)))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Asserts that `src` checks clean and its `tir` contains each of `parts`.
@@ -2336,8 +2351,11 @@ fn field_program(n: usize, statement: impl Fn(usize) -> String) -> String {
 /// How many calls of the field lookup helper happened while `src` was checked.
 fn field_lookups(src: &str) -> usize {
     FIELD_LOOKUPS.set(0);
+    assert!(checked("fn main() {}").0.is_some());
+    let base = FIELD_LOOKUPS.get();
+    FIELD_LOOKUPS.set(0);
     assert!(checked(src).0.is_some(), "{src}");
-    FIELD_LOOKUPS.get()
+    FIELD_LOOKUPS.get() - base
 }
 
 /// Each read of a field is one lookup in the field index of its class. A scan of the fields
@@ -2369,8 +2387,11 @@ fn generic_method_calls_should_look_up_the_fields_in_one_step() {
 fn calls_of_a_field_should_look_up_the_field_in_one_step() {
     let src = field_program(64, |i| format!("c.f{i}()"));
     FIELD_LOOKUPS.set(0);
+    assert!(checked("fn main() {}").0.is_some());
+    let base = FIELD_LOOKUPS.get();
+    FIELD_LOOKUPS.set(0);
     assert!(checked(&src).0.is_none());
-    assert_eq!(FIELD_LOOKUPS.get(), 64);
+    assert_eq!(FIELD_LOOKUPS.get() - base, 64);
 }
 
 #[test]

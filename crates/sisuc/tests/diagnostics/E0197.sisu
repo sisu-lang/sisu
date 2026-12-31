@@ -1,0 +1,5 @@
+// GIVEN a type parameter bound that names `S.Item` inside `Item = [S.Item]`
+// WHEN checked
+// THEN it reports E0197 at 4:41
+fn bad<S: Iterator, T: Iterator<Item = [S.Item]>>(s: S, t: T) {}
+fn main() {}

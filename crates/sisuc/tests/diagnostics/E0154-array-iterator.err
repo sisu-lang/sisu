@@ -1,0 +1,15 @@
+error[E0154]: `[i64]` does not conform to `Iterator`
+  --> E0154-array-iterator.sisu:11:16
+   |
+11 |     print(take(xs))
+   |                ^^
+   |
+  ::: E0154-array-iterator.sisu:4:12
+   |
+ 4 | fn take<I: Iterator<Item = i64>>(it: I) -> i64 {
+   |            -------------------- required by this bound
+   |
+   = help: bound it by `Iterable` instead
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0154

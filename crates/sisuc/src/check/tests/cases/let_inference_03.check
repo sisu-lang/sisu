@@ -1120,8 +1120,6 @@ E0069 2:22
 E0053 4:14
 E0032 4:21
 E0023 5:18
-E0023 6:15
-E0023 9:15
 E0063 11:16
 === case place_member_conform_assoc_and_enum_edges_should_report_expected_diagnostics [0: duplicate inherent extend method, self outside method, assoc] ===
 mode: checked_with_prelude

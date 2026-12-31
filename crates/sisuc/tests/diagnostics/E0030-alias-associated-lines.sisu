@@ -1,7 +1,7 @@
 interface Iter {
-    type Item
-    fn first(self) -> Item
+    type Part
+    fn first(self) -> Part
 }
-type X<T> = T.Item
-  .Item
+type X<T> = T.Part
+  .Part
 fn main() {}

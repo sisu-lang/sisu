@@ -1,0 +1,13 @@
+// GIVEN a struct `Point` that does not conform to `Iterable`
+// WHEN `for` loops over `Point(x: 1)`
+// THEN it reports E0035 saying `Point` is not iterable with help listing array, range, and `Iterable`
+
+struct Point {
+    x: i64
+}
+
+fn main() {
+    for p in Point(x: 1) {
+        print(p)
+    }
+}

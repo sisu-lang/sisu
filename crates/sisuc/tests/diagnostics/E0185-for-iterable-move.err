@@ -1,0 +1,10 @@
+error[E0185]: `bag` cannot give up its value
+  --> E0185-for-iterable-move.sisu:17:14
+   |
+17 |     for x in move bag {
+   |              ^^^^^^^^ `for` only reads
+   |
+   = help: delete `move`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0185

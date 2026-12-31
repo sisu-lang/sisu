@@ -1068,7 +1068,7 @@ fn infer_matches_should_not_grow() {
         ("conformance.rs", 4),
         ("payload_limit.rs", 1),
         ("tir.rs", 2),
-        ("types.rs", 5),
+        ("types.rs", 6),
     ];
     let found = infer_matches();
     let wrong = check_infer_matches(&found, ALLOWED);
@@ -2735,7 +2735,7 @@ const ALLOWED_TYPE_KIND_WILDCARDS: &[(&str, &str, usize)] = &[
     ("check/infer/shape.rs", "can_fill_clash", 2),
     ("check/infer/unify.rs", "Table::conflict_pair", 1),
     ("check/infer/unify.rs", "Table::unify_work_item", 1),
-    ("check/interface.rs", "Checker::add_bound", 1),
+    ("check/interface.rs", "Checker::add_bound_with", 1),
     ("check/interface.rs", "Checker::bound", 1),
     ("check/interface.rs", "Checker::conforms", 1),
     ("check/interface.rs", "Checker::leaf", 1),

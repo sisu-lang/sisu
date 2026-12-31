@@ -103,13 +103,16 @@ pub(super) struct Neighbours {
 
 /// Which `rows`, the arms of a `match` on `ty` in order, no value reaches, and a value that
 /// none matches. `enums` and `conformances` are the program's.
+/// The solver uses `self.enums` and `self.conformances` to inspect payloads.
 pub(super) fn check(
     enums: &[tir::Enum],
     conformances: &tir::Conformances,
+    interfaces: &[super::interface::InterfaceInfo],
+    scope_bounds: &[super::interface::Bounds],
     ty: Type,
     rows: &[Row<'_>],
 ) -> Report {
-    let mut solver = Solver::new(enums, conformances, true);
+    let mut solver = Solver::new(enums, conformances, interfaces, scope_bounds, true);
     let col = column(ty);
     let (pats, result) = solver.run(col, rows);
     let takers = solver.takers(result.taken, rows.len() + 1);
@@ -173,11 +176,13 @@ pub(super) fn check(
 pub(super) fn covers(
     enums: &[tir::Enum],
     conformances: &tir::Conformances,
+    interfaces: &[super::interface::InterfaceInfo],
+    scope_bounds: &[super::interface::Bounds],
     ty: Type,
     rows: &[Row<'_>],
 ) -> bool {
     // A solver of its own: its memo holds matrices solved with no witness.
-    let mut solver = Solver::new(enums, conformances, false);
+    let mut solver = Solver::new(enums, conformances, interfaces, scope_bounds, false);
     solver.run(column(ty), rows).1.witness.is_none()
 }
 
@@ -456,6 +461,8 @@ impl Frame {
 struct Solver<'a> {
     enums: &'a [tir::Enum],
     conformances: &'a tir::Conformances,
+    interfaces: &'a [super::interface::InterfaceInfo],
+    scope_bounds: &'a [super::interface::Bounds],
     /// Whether `finish` builds the witness: its head and its stack. Off, the best child's witness
     /// goes up as it is, and only whether a matrix has one is true. Fixed for the whole solve,
     /// since the memo holds matrices solved the one way.
@@ -499,10 +506,18 @@ fn join(
 }
 
 impl<'a> Solver<'a> {
-    fn new(enums: &'a [tir::Enum], conformances: &'a tir::Conformances, witness: bool) -> Self {
+    fn new(
+        enums: &'a [tir::Enum],
+        conformances: &'a tir::Conformances,
+        interfaces: &'a [super::interface::InterfaceInfo],
+        scope_bounds: &'a [super::interface::Bounds],
+        witness: bool,
+    ) -> Self {
         Solver {
             enums,
             conformances,
+            interfaces,
+            scope_bounds,
             witness,
             pats: vec![Pat::Wild],
             ors: vec![false],
@@ -552,8 +567,20 @@ impl Solver<'_> {
     /// `ty` with `args` for its type parameters and each associated type of a known type
     /// replaced (see `Checker::subst`). A type that does not normalize keeps its form.
     fn subst(&self, ty: Type, args: &[Type]) -> Type {
-        let ty = ty.subst(args);
-        crate::conformance::normalize(self.conformances, ty).unwrap_or(ty)
+        let mut cur = ty.subst(args);
+        if !cur.has_assoc() {
+            return cur;
+        }
+        for _ in 0..super::assoc::REDUCE_CHAIN_LIMIT {
+            let reduced = super::assoc::reduce_assoc_with(self.interfaces, self.scope_bounds, cur);
+            let normal =
+                crate::conformance::normalize(self.conformances, reduced).unwrap_or(reduced);
+            if normal == reduced || !normal.has_assoc() {
+                return normal;
+            }
+            cur = normal;
+        }
+        cur
     }
 
     fn pat(&mut self, pat: Pat) -> PatId {
@@ -1220,7 +1247,14 @@ mod tests {
                 guarded: arm.guard.is_some(),
             })
             .collect();
-        check(&program.enums, &program.conformances, scrutinee.ty, &rows)
+        check(
+            &program.enums,
+            &program.conformances,
+            &[],
+            &[],
+            scrutinee.ty,
+            &rows,
+        )
     }
 
     /// The texts of `Missing.partly`: the arm's pattern and its payload.
@@ -1469,7 +1503,7 @@ mod tests {
         let u64_max = i128::from(u64::MAX);
 
         // WHEN intervals are computed for u64, i8, and i64 ranges
-        let mut solver = Solver::new(&[], &conformances, true);
+        let mut solver = Solver::new(&[], &conformances, &[], &[], true);
         let u64_full_rows = make_rows(&mut solver, &[(0, u64_max)]);
         let u64_full = solver.intervals(Col::Int(IntType::U64), &u64_full_rows);
         let u64_split_rows = make_rows(&mut solver, &[(0, u64_max - 1)]);

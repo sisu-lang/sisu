@@ -248,6 +248,7 @@ codes! {
     CallToTest = "E0194",
     NeedsParentheses = "E0195",
     ShiftOutOfRange = "E0196",
+    ProjectionInBinding = "E0197",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -629,6 +630,7 @@ pub(crate) enum DiagnosticKind {
         at: Span,
         mut_param: bool,
         safe_fix: bool,
+        for_loop: Option<ForMoveHelp>,
     },
     /// A use of a place that may be empty after a `move`.
     UseAfterMove {
@@ -689,6 +691,12 @@ pub(crate) enum DiagnosticKind {
         amount: i128,
         ty: &'static str,
         max: u8,
+    },
+    /// Disallowed associated type projection inside a bound binding (`ProjectionInBinding`).
+    ProjectionInBinding {
+        written: String,
+        at: Span,
+        form: ProjectionInBindingForm,
     },
     /// An attribute at `at` written in another way (`AttributeForm`).
     AttributeForm { at: Span, kind: AttributeFormKind },
@@ -980,6 +988,7 @@ pub(crate) enum DiagnosticKind {
         name: String,
         at: Span,
         first: Earlier,
+        help: Option<DefinedTwiceHelp>,
     },
     /// A `for` over the value at `at`, of type `found`, which is no array or range. `from_zero`
     /// when `0..` before the value makes a range: the value is an `i64`, and its text does not
@@ -2474,6 +2483,8 @@ pub(crate) enum Earlier {
     },
     /// In the language: a prelude function, such as `print`.
     BuiltIn,
+    /// In the prelude's source, which no diagnostic points into.
+    Prelude,
 }
 
 /// What a mismatch expected.
@@ -2937,9 +2948,6 @@ pub(crate) enum ColonBound {
 
 /// How a range is wrong where the checker finds it.
 pub(crate) enum RangeForm {
-    /// A range with both bounds, where only a `for` source, a pattern, an index or a string's
-    /// `get` argument can be one.
-    Anywhere,
     /// A range with a missing bound, where only an index or a string's `get` can have one.
     MissingBound {
         missing: MissingBound,
@@ -3009,11 +3017,6 @@ impl RangeForm {
         const MISSING: &str =
             "a range with a missing bound can only be an index or a string's `get` argument";
         match self {
-            Self::Anywhere => Diagnostic::coded(
-                code,
-                at,
-                "a range can only be a `for` source, a pattern, an index or a string's `get` argument",
-            ),
             Self::MissingBound { missing, place } => {
                 let label = match missing {
                     MissingBound::Start => "this range has no start",
@@ -3125,6 +3128,10 @@ pub(crate) enum RangeWrite {
     Append { value: String, grouped: String },
     /// Any other compound assignment to a range of a string.
     Other,
+    /// `xs[r]` with a stored `Range<i64>` value.
+    ArrayValue,
+    /// `s[r]` with a stored `Range<i64>` value.
+    StringValue,
     /// Any of these on a base that is no place, such as a call: no write to it is allowed.
     Temporary,
 }
@@ -3175,6 +3182,8 @@ impl RangeTarget {
                 ),
                 None => format!("write `{base} += {value}`"),
             },
+            RangeWrite::ArrayValue => "assign each element in a loop".to_string(),
+            RangeWrite::StringValue => format!("build the new string from slices of {base}"),
             RangeWrite::Other => return None,
             RangeWrite::Temporary => format!("store `{base}` in a `let mut` variable first"),
         })
@@ -3236,6 +3245,13 @@ pub(crate) enum EmptyReason {
     Take,
 }
 
+/// Loop context for `MoveRequired` when a `for` loop uses a bare move-only `Iterator` variable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ForMoveHelp {
+    pub(crate) item: String,
+    pub(crate) is_mut_local: bool,
+}
+
 /// Why a place or temporary cannot give up its value (`CannotMove`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CannotMoveCause {
@@ -3267,6 +3283,7 @@ pub(crate) enum CannotMoveCause {
     ForIterable {
         place: Option<String>,
     },
+    ForIterableOnly,
 }
 
 /// What earlier access `Overlap` conflicts with.
@@ -3518,11 +3535,20 @@ pub(crate) enum AttributeArgumentKind {
     },
 }
 
+/// Additional help attached to `DefinedTwice` for specific collision rules.
+#[derive(Clone, Copy)]
+pub(crate) enum DefinedTwiceHelp {
+    /// Two extensions of an interface with associated types fail the head-disjoint rule.
+    ExtensionHeadClash,
+}
+
 /// Why an `extend` block cannot extend.
 #[derive(Clone)]
 pub(crate) enum CannotExtendForm {
     /// The target is a built-in type.
     BuiltIn,
+    /// The target is a prelude or language interface extended outside the prelude.
+    PreludeInterface { method: Option<String> },
     /// The target is a type parameter.
     TypeParam,
     /// A type parameter of the block that `target`, as written, does not name. `remove` is the
@@ -3573,9 +3599,18 @@ pub(crate) enum NotConformForm {
         label: Option<BoundLabel>,
         make: Option<Make>,
         add: Option<AddBound>,
+        array_iterator_help: bool,
         /// A conformance the type has already, whose bound fails: the bound as written there,
         /// and where it is.
         needs: Option<(String, Span)>,
+    },
+    /// A conformance meets the interface, but its associated type differs from the bound's
+    /// required type.
+    BindingMismatch {
+        assoc: String,
+        expected: String,
+        found: String,
+        bound: Option<Span>,
     },
 }
 
@@ -3708,6 +3743,15 @@ pub(crate) enum NeedsParenthesesForm {
         right_cmp: Span,
         detail: Option<(String, String)>,
     },
+}
+
+/// Where a disallowed projection appears in an associated type binding (`E0197`).
+#[derive(Clone, Copy)]
+pub(crate) enum ProjectionInBindingForm {
+    /// Inside a type parameter's bound, such as `T: Iterator<Item = [S.Item]>`.
+    TypeParam,
+    /// Inside an associated type's bound, such as `type Iter: Iterator<Item = Iter.Item>`.
+    AssocType,
 }
 
 /// Where a missing bound goes.
@@ -4426,8 +4470,13 @@ impl From<DiagnosticKind> for Diagnostic {
                 first,
                 generic,
             } => {
-                let d = Diagnostic::coded(code, at, format!("`{ty}` conforms to `{interface}` twice"))
-                    .with_secondary(first, "first conformance here");
+                let d =
+                    Diagnostic::coded(code, at, format!("`{ty}` conforms to `{interface}` twice"));
+                let d = if first.in_prelude() {
+                    d
+                } else {
+                    d.with_secondary(first, "first conformance here")
+                };
                 if generic {
                     d.with_help(
                         "a type conforms to an interface once for each list of the interface's type arguments",
@@ -4491,6 +4540,7 @@ impl From<DiagnosticKind> for Diagnostic {
                         make,
                         add,
                         needs,
+                        array_iterator_help,
                     } => {
                         let d = match label {
                             Some(label) => d.with_label(label.text(&ty, &interface)),
@@ -4511,34 +4561,67 @@ impl From<DiagnosticKind> for Diagnostic {
                             }
                             None => d,
                         };
-                        match conform_help(add.as_ref(), make.as_ref()) {
-                            Some(help) => d.with_help(help),
-                            None => d,
+                        if array_iterator_help {
+                            d.with_help("bound it by `Iterable` instead")
+                        } else {
+                            match conform_help(add.as_ref(), make.as_ref()) {
+                                Some(help) => d.with_help(help),
+                                None => d,
+                            }
+                        }
+                    }
+                    NotConformForm::BindingMismatch {
+                        assoc,
+                        expected,
+                        found,
+                        bound,
+                    } => {
+                        let d = d.with_label(format!(
+                            "`{ty}.{assoc}` is `{found}`, expected `{expected}`"
+                        ));
+                        match bound {
+                            Some(bound) if !bound.in_prelude() => {
+                                d.with_secondary(bound, "required by this bound")
+                            }
+                            _ => d,
                         }
                     }
                 }
             }
             DiagnosticKind::CannotExtend { written, at, form } => {
-                let (message, remove) = match form {
+                let (message, remove, help) = match form {
                     CannotExtendForm::BuiltIn => (
                         format!("`{written}` is a built-in type; only the prelude extends it"),
                         None,
+                        None,
+                    ),
+                    CannotExtendForm::PreludeInterface { method } => (
+                        format!("only the prelude can extend `{written}`"),
+                        None,
+                        method.map(|method| {
+                            format!("write a function: `fn {method}<S: {written}>(s: S)`")
+                        }),
                     ),
                     CannotExtendForm::TypeParam => (
                         format!(
                             "`extend` takes a struct or enum, and `{written}` is a type parameter"
                         ),
                         None,
+                        None,
                     ),
-                    CannotExtendForm::Unused { target, remove } => {
-                        (format!("`{written}` does not appear in `{target}`"), remove)
-                    }
+                    CannotExtendForm::Unused { target, remove } => (
+                        format!("`{written}` does not appear in `{target}`"),
+                        remove,
+                        None,
+                    ),
                     CannotExtendForm::Associated => (
                         format!("an `extend` block cannot name an associated type in `{written}`"),
+                        None,
                         None,
                     ),
                     CannotExtendForm::ListedAssociated => (
                         format!("a conformance cannot name an associated type in `{written}`"),
+                        None,
                         None,
                     ),
                     CannotExtendForm::Any => (
@@ -4546,9 +4629,14 @@ impl From<DiagnosticKind> for Diagnostic {
                             "`extend` takes a struct or enum, and `{written}` is an interface value"
                         ),
                         None,
+                        None,
                     ),
                 };
                 let d = Diagnostic::coded(code, at, message);
+                let d = match help {
+                    Some(help) => d.with_help(help),
+                    None => d,
+                };
                 match remove {
                     Some(span) => d.with_fix(Fix {
                         message: "remove the type parameters".to_string(),
@@ -5164,13 +5252,34 @@ impl From<DiagnosticKind> for Diagnostic {
                 at,
                 mut_param,
                 safe_fix,
+                for_loop,
             } => {
                 let d = Diagnostic::coded(
                     code,
                     at,
                     format!("`{name}` is move-only, so this needs `move`"),
                 );
-                if mut_param {
+                if let Some(ForMoveHelp { item, is_mut_local }) = for_loop {
+                    let (label, help) = if mut_param {
+                        (
+                            format!("`{name}` is a `mut` parameter, so it does not own its value"),
+                            format!("write `while let {item} = {name}.next()`"),
+                        )
+                    } else if is_mut_local {
+                        (
+                            format!("this would copy `{name}`, and `{name}` has no copy"),
+                            format!(
+                                "write `for {item} in move {name}` to consume it, or `while let {item} = {name}.next()` to keep it"
+                            ),
+                        )
+                    } else {
+                        (
+                            format!("this would copy `{name}`, and `{name}` has no copy"),
+                            format!("write `for {item} in move {name}` to consume it"),
+                        )
+                    };
+                    d.with_label(label).with_help(help)
+                } else if mut_param {
                     d.with_label(format!(
                         "`{name}` is a `mut` parameter, so it does not own its value"
                     ))
@@ -5298,6 +5407,9 @@ impl From<DiagnosticKind> for Diagnostic {
                             }
                             None => d,
                         }
+                    }
+                    CannotMoveCause::ForIterableOnly => {
+                        d.with_label("`for` only reads").with_help("delete `move`")
                     }
                 }
             }
@@ -5519,6 +5631,25 @@ impl From<DiagnosticKind> for Diagnostic {
                 format!("shift amount {amount} is out of range for `{ty}`"),
             )
             .with_label(format!("the amount must be from 0 to {max}")),
+            DiagnosticKind::ProjectionInBinding { written, at, form } => {
+                let (label, help) = match form {
+                    ProjectionInBindingForm::TypeParam => (
+                        "an associated type",
+                        "a binding names a type or a type parameter, such as `T` in `<T, S: Iterator<Item = T>>`",
+                    ),
+                    ProjectionInBindingForm::AssocType => (
+                        "an associated type of an associated type",
+                        "a binding here names a type or one of this interface's associated types, such as `Item`",
+                    ),
+                };
+                Diagnostic::coded(
+                    code,
+                    at,
+                    format!("`{written}` cannot be used in a bound here"),
+                )
+                .with_label(label)
+                .with_help(help)
+            }
             DiagnosticKind::AttributeForm { at, kind } => match kind {
                 AttributeFormKind::SameLine { next, gap, indent } => {
                     Diagnostic::coded(code, at, "attribute on the same line as what follows it")
@@ -6352,6 +6483,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 name,
                 at,
                 first,
+                help,
             } => {
                 let (message, span) = match first {
                     Earlier::At {
@@ -6367,10 +6499,20 @@ impl From<DiagnosticKind> for Diagnostic {
                         (format!("{} `{name}` is defined twice", kind.word()), Some(span))
                     }
                     Earlier::BuiltIn => (format!("`{name}` is a built-in function"), None),
+                    Earlier::Prelude => (
+                        format!("{} `{name}` is already defined in the prelude", kind.word()),
+                        None,
+                    ),
                 };
                 let d = Diagnostic::coded(code, at, message);
-                match span {
+                let d = match span {
                     Some(span) => d.with_secondary(span, "first defined here"),
+                    None => d,
+                };
+                match help {
+                    Some(DefinedTwiceHelp::ExtensionHeadClash) => d.with_help(
+                        "shared extension names must match interface arguments and bind one associated type to distinct outer types",
+                    ),
                     None => d,
                 }
             }
@@ -6379,10 +6521,8 @@ impl From<DiagnosticKind> for Diagnostic {
                 at,
                 from_zero,
             } => {
-                let d = Diagnostic::coded(
-                    code,
-                    at,
-                    format!("`for` needs an array or a range; this is `{found}`"),
+                let d = Diagnostic::coded(code, at, format!("`{found}` is not iterable")).with_help(
+                    "`for` takes an array, a range, or a value that conforms to `Iterable`",
                 );
                 if from_zero {
                     d.with_fix(Fix {

@@ -1,8 +1,8 @@
 interface Iter {
-    type Item
-    fn first(self) -> Item
+    type Part
+    fn first(self) -> Part
 }
 type X<T> = T // the base
-  .Item
+  .Part
 fn item(x: X<string>) {}
 fn main() {}

@@ -29,6 +29,27 @@ impl Checker<'_> {
         self.names.function(name).is_some() || PRELUDE.contains(&name.as_str())
     }
 
+    /// Prelude-only `$type_name<T>() -> string`, folded to a string literal in `mono`.
+    pub(super) fn prelude_type_name(
+        &mut self,
+        span: Span,
+        written: &[ast::TypeExpr],
+        args: &[ast::Arg],
+    ) -> Checked {
+        debug_assert!(
+            span.in_prelude(),
+            "$type_name is only callable from prelude"
+        );
+        debug_assert!(args.is_empty(), "$type_name takes no value arguments");
+        let [ty_expr] = written else {
+            panic!("internal compiler error: $type_name expects one type argument");
+        };
+        let ty = self
+            .resolve(ty_expr)
+            .expect("internal compiler error: $type_name type argument should resolve");
+        typed(span, Type::STRING, false, Ok(tir::ExprKind::TypeName(ty)))
+    }
+
     /// A call of the prelude function `callee`; `None` when `callee` names none.
     pub(super) fn prelude_call(
         &mut self,

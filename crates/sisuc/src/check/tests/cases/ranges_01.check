@@ -3,29 +3,25 @@
 fn main() {
     let r = 0..3
 }
-=== expect codes ===
-E0023 2:13
+=== expect clean ===
 === case range_outside_a_place_should_be_e0023_at_the_whole_range [1: inclusive value] ===
 === source ===
 fn main() {
     let r = 0..=3
 }
-=== expect codes ===
-E0023 2:13
+=== expect clean ===
 === case range_outside_a_place_should_be_e0023_at_the_whole_range [2: argument] ===
 === source ===
 fn main() {
     print(0..3)
 }
-=== expect codes ===
-E0023 2:11
+=== expect clean ===
 === case range_outside_a_place_should_be_e0023_at_the_whole_range [3: operand] ===
 === source ===
 fn main() {
     print(1 + 0..3)
 }
-=== expect codes ===
-E0023 2:11
+=== expect clean ===
 === case range_with_a_missing_bound_should_be_e0023_at_the_whole_range [0: for source, no end] ===
 === source ===
 fn main() {
@@ -101,7 +97,7 @@ E0032 1:24
 const r = 1..5
 fn main() {}
 === expect codes ===
-E0023 1:11
+E0086 1:11
 === case range_as_a_constant_value_should_be_e0023 [1: missing end] ===
 === source ===
 const r = 1..
@@ -794,7 +790,7 @@ fn main() {
 }
 === expect codes ===
 E0062 3:11
-E0023 3:22
+E0032 3:22
 === case optional_array_get_with_a_range_should_be_e0062_then_e0032 [12: generic optional] ===
 prelude: std
 === source ===
@@ -823,7 +819,7 @@ fn main() {
     print(xs)
 }
 === expect codes ===
-E0023 3:13
+E0032 3:13
 === case method_range_argument_should_not_hide_the_error_of_the_call [0: unknown method] ===
 prelude: std
 === source ===
@@ -834,7 +830,6 @@ fn main() {
 }
 === expect codes ===
 E0063 4:14
-E0023 4:19
 === case method_range_argument_should_not_hide_the_error_of_the_call [1: too many arguments] ===
 prelude: std
 === source ===
@@ -845,7 +840,6 @@ fn main() {
 }
 === expect codes ===
 E0053 4:11
-E0023 4:26
 === case method_range_argument_should_not_hide_the_error_of_the_call [2: unknown string method] ===
 prelude: std
 === source ===
@@ -867,7 +861,7 @@ fn main() {
 }
 === expect codes ===
 E0049 4:11
-E0023 4:24
+E0032 4:24
 === case push_onto_a_range_index_should_report_e0021_alone [0: array] ===
 unused: keep
 === source ===

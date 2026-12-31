@@ -1260,7 +1260,7 @@ impl Parser<'_> {
             open.to(self.last_span())
         };
         self.depth = Height::default();
-        let target = self.parse_type()?;
+        let target = self.parse_bound_type()?;
         let interface = match self.eat(&TokenKind::Colon) {
             Some(_) => {
                 self.depth = Height::default();

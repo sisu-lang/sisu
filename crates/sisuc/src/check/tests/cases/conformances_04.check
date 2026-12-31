@@ -804,11 +804,11 @@ E0155 7:22
 mode: checked_with_prelude
 === source ===
 interface Has {
-    type Item
+    type Part
 }
 interface I<U> {}
-type ItemOf<X> = X.Item
-struct NodeAlias<U: Has>: I<ItemOf<U>> {
+type PartOf<X> = X.Part
+struct NodeAlias<U: Has>: I<PartOf<U>> {
     u: U
 }
 fn main() {}

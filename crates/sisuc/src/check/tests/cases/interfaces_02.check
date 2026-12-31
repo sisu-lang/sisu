@@ -856,7 +856,7 @@ interface Keep {
 E0155 1:8
 === case an_extend_target_that_is_no_class_or_enum_should_be_reported [4] ===
 === source ===
-extend Shape {
+extend Shape: Shape {
 }
 fn main() {}
 interface Shape {
@@ -984,7 +984,7 @@ E0148 4:16
 interface Convert<T> {
     fn convert(self) -> T
 }
-extend Convert<i64> {
+extend Convert<i64>: Convert<i64> {
 }
 fn main() {}
 interface Shape {

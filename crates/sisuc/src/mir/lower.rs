@@ -2689,6 +2689,7 @@ impl<'a> Lowering<'a> {
                 return self.assert_expr(*at, text, kind, message.as_deref());
             }
             ExprKind::ReadLine => Rvalue::ReadLine,
+            ExprKind::TypeName(_) => unreachable!("mono should fold TypeName"),
             ExprKind::ArrayLit(elements) => {
                 Rvalue::ArrayLit(self.placed_operands(&elements.iter().collect::<Vec<_>>())?)
             }
@@ -4528,6 +4529,7 @@ fn reset_expr_let_scopes(locals: &mut [Local], expr: &Expr, scope: BlockId) {
         | ExprKind::Panic(_)
         | ExprKind::Assert { .. }
         | ExprKind::ReadLine
+        | ExprKind::TypeName(_)
         | ExprKind::ArrayLit(_)
         | ExprKind::ArrayFill { .. }
         | ExprKind::Index { .. }
@@ -4587,6 +4589,7 @@ fn leaves_locals(expr: &Expr) -> bool {
         | ExprKind::Panic(_)
         | ExprKind::Assert { .. }
         | ExprKind::ReadLine
+        | ExprKind::TypeName(_)
         | ExprKind::ArrayLit(_)
         | ExprKind::ArrayFill { .. }
         | ExprKind::Index { .. }
@@ -4782,6 +4785,7 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
         | ExprKind::None
         | ExprKind::Unit
         | ExprKind::ReadLine
+        | ExprKind::TypeName(_)
         | ExprKind::Break { value: None, .. }
         | ExprKind::Continue { .. }
         | ExprKind::Return(None)

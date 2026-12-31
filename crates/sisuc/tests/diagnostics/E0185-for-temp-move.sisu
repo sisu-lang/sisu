@@ -1,0 +1,21 @@
+// GIVEN a temporary move-only `Iterator`
+// WHEN `for` uses `move open_lines()`
+// THEN it reports E0185 saying a temporary needs no `move`
+
+struct Lines: NoCopy, Iterator {
+    type Item = string
+
+    fn next(mut self) -> string? {
+        None
+    }
+}
+
+fn open_lines() -> Lines {
+    Lines()
+}
+
+fn main() {
+    for s in move open_lines() {
+        print(s)
+    }
+}

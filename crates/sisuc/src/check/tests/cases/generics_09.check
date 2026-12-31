@@ -298,13 +298,13 @@ prelude: std
 === source ===
 
 interface Source {
-    type Item
-    fn next(self) -> Item?
+    type Part
+    fn next(self) -> Part?
 }
 
 struct Count: Source {
     n: i64
-    type Item = i64
+    type Part = i64
     fn next(self) -> i64? { self.n }
 }
 
@@ -325,9 +325,9 @@ struct M {
     fn two(self, n: i64) -> Two<i64, bool> { Two(a: n, b: true) }
 }
 
-fn f<S: Source, U>(t: Tri<S, U, S.Item>, u: U) -> i64 { 0 }
-fn fopt<S: Source, U>(t: Tri<S, U, S.Item>?, u: U) -> i64 { 0 }
-fn fa<S: Source, U>(t: [Tri<S, U, S.Item>], u: U) -> i64 { 0 }
+fn f<S: Source, U>(t: Tri<S, U, S.Part>, u: U) -> i64 { 0 }
+fn fopt<S: Source, U>(t: Tri<S, U, S.Part>?, u: U) -> i64 { 0 }
+fn fa<S: Source, U>(t: [Tri<S, U, S.Part>], u: U) -> i64 { 0 }
 fn g<A, B>(xs: [Two<A, B>]) -> i64 { 0 }
 
 fn main() {
@@ -392,8 +392,8 @@ interface Holds<X> {
 }
 
 interface Source {
-    type Item
-    fn next(self) -> Item?
+    type Part
+    fn next(self) -> Part?
 }
 
 struct H: Holds<H> {
@@ -403,11 +403,11 @@ struct H: Holds<H> {
 
 struct Count: Source {
     n: i64
-    type Item = H
+    type Part = H
     fn next(self) -> H? { None }
 }
 
-fn kk2<T: Source, U: Holds<T.Item>>(a: T, b: U) -> T { a }
+fn kk2<T: Source, U: Holds<T.Part>>(a: T, b: U) -> T { a }
 
 fn main() {
     let h = H(v: 1)
@@ -494,18 +494,18 @@ E0032 14:5
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
-    fn item(self) -> Self.Item
+    type Part
+    fn item(self) -> Self.Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
     fn item(self) -> i64 { 1 }
 }
 struct Pair<X, Y> {
     _a: X
     _b: Y
 }
-fn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Item> {
+fn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Part> {
     Pair(_a: a, _b: a.item())
 }
 fn main() {
@@ -518,18 +518,18 @@ fn main() {
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
-    fn item(self) -> Self.Item
+    type Part
+    fn item(self) -> Self.Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
     fn item(self) -> i64 { 1 }
 }
 struct Pair<X, Y> {
     _a: X
     _b: Y
 }
-fn make_pair<U, T: Has<U>>(_b: U, a: T) -> Pair<T, T.Item> {
+fn make_pair<U, T: Has<U>>(_b: U, a: T) -> Pair<T, T.Part> {
     Pair(_a: a, _b: a.item())
 }
 fn main() {
@@ -542,18 +542,18 @@ fn main() {
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
-    fn item(self) -> Self.Item
+    type Part
+    fn item(self) -> Self.Part
 }
 struct A: Has<i64> {
-    type Item = string
+    type Part = string
     fn item(self) -> string { "ok" }
 }
 struct Pair<X, Y> {
     _a: X
     _b: Y
 }
-fn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Item> {
+fn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Part> {
     Pair(_a: a, _b: a.item())
 }
 fn main() {
@@ -565,18 +565,18 @@ fn main() {
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
-    fn item(self) -> Self.Item
+    type Part
+    fn item(self) -> Self.Part
 }
 struct A: Has<f64?> {
-    type Item = i64
+    type Part = i64
     fn item(self) -> i64 { 7 }
 }
 struct Pair<X, Y> {
     _a: X
     _b: Y
 }
-fn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Item> {
+fn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Part> {
     Pair(_a: a, _b: a.item())
 }
 fn main() {
@@ -589,14 +589,14 @@ fn main() {
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
-    fn item(self) -> Self.Item
+    type Part
+    fn item(self) -> Self.Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
     fn item(self) -> i64 { 5 }
 }
-fn get_item<T: Has<U>, U>(a: T, _b: U) -> T.Item {
+fn get_item<T: Has<U>, U>(a: T, _b: U) -> T.Part {
     a.item()
 }
 fn main() {
@@ -609,15 +609,15 @@ fn main() {
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
-    fn item(self) -> Self.Item
+    type Part
+    fn item(self) -> Self.Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
     fn item(self) -> i64 { 9 }
 }
 struct W {
-    fn get<T: Has<U>, U>(self, a: T, _b: U) -> T.Item {
+    fn get<T: Has<U>, U>(self, a: T, _b: U) -> T.Part {
         a.item()
     }
 }
@@ -659,18 +659,18 @@ fn main() {
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
-    fn item(self) -> Self.Item
+    type Part
+    fn item(self) -> Self.Part
 }
 struct A: Has<u8> {
-    type Item = i64
+    type Part = i64
     fn item(self) -> i64 { 42 }
 }
 extend A: Has<i64> {
-    type Item = string
+    type Part = string
     fn item(self) -> string { "wrong" }
 }
-fn get_item<T: Has<U>, U>(a: T, _b: U) -> T.Item {
+fn get_item<T: Has<U>, U>(a: T, _b: U) -> T.Part {
     a.item()
 }
 fn main() {
@@ -684,15 +684,15 @@ fn main() {
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct Boxed<T: Has<U>, U> {
     _a: T
     _b: U
-    c: T.Item
+    c: T.Part
 }
 fn main() {
     let n = None
@@ -705,17 +705,17 @@ fn main() {
 prelude: std
 === source ===
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<U> {
     _v: U
 }
 extend Wrap<i64?>: Has {
-    type Item = i64
+    type Part = i64
 }
 struct Boxed<T: Has> {
     _a: T
-    c: T.Item
+    c: T.Part
 }
 fn main() {
     let n = None
@@ -728,15 +728,15 @@ fn main() {
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct Boxed<T: Has<U>, U> {
     _a: T
     _b: U
-    c: T.Item?
+    c: T.Part?
 }
 fn main() {
     let n = None
@@ -749,13 +749,13 @@ fn main() {
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 enum Boxed<T: Has<U>, U> {
-    One(T, U, T.Item)
+    One(T, U, T.Part)
 }
 fn main() {
     let n = None
@@ -770,16 +770,16 @@ fn main() {
 prelude: std
 === source ===
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<U> {
     _v: U
 }
 extend Wrap<i64?>: Has {
-    type Item = i64
+    type Part = i64
 }
 enum Boxed<T: Has> {
-    One(T, T.Item)
+    One(T, T.Part)
 }
 fn main() {
     let n = None
@@ -794,13 +794,13 @@ fn main() {
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 enum Boxed<T: Has<U>, U> {
-    One(T.Item, T, U)
+    One(T.Part, T, U)
 }
 fn main() {
     let n = None
@@ -815,16 +815,16 @@ fn main() {
 prelude: std
 === source ===
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<U> {
     _v: U
 }
 extend Wrap<i64?>: Has {
-    type Item = bool
+    type Part = bool
 }
 enum Boxed<T: Has> {
-    One(T, T.Item)
+    One(T, T.Part)
 }
 fn main() {
     let n = None
@@ -841,14 +841,14 @@ E0127 17:22
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
-    fn item(self) -> Self.Item
+    type Part
+    fn item(self) -> Self.Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
     fn item(self) -> i64 { 1 }
 }
-fn get_item<T: Has<U>, U>(a: T, _b: U) -> T.Item {
+fn get_item<T: Has<U>, U>(a: T, _b: U) -> T.Part {
     a.item()
 }
 fn main() {
@@ -1006,12 +1006,12 @@ E0154 13:19
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
-fn take<T: Has<U>, U>(_a: T, _b: U, c: T.Item) -> T.Item {
+fn take<T: Has<U>, U>(_a: T, _b: U, c: T.Part) -> T.Part {
     c
 }
 fn main() {
@@ -1024,15 +1024,15 @@ fn main() {
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct B: Has<string?> {
-    type Item = i64
+    type Part = i64
 }
-fn take<T: Has<U>, U>(_a: T, _b: U, c: T.Item) -> T.Item {
+fn take<T: Has<U>, U>(_a: T, _b: U, c: T.Part) -> T.Part {
     c
 }
 fn main() {
@@ -1047,15 +1047,15 @@ fn main() {
 prelude: std
 === source ===
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<U> {
     _v: U
 }
 extend Wrap<i64>: Has {
-    type Item = string
+    type Part = string
 }
-fn take_wrap<T: Has>(_x: T, _y: T.Item) {}
+fn take_wrap<T: Has>(_x: T, _y: T.Part) {}
 fn main() {
     let n = 1
     take_wrap(Wrap(_v: n), 999)
@@ -1066,15 +1066,15 @@ E0032 13:28
 prelude: std
 === source ===
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<U> {
     _v: U
 }
 extend Wrap<i64>: Has {
-    type Item = string
+    type Part = string
 }
-fn take_wrap<T: Has>(_x: T, _y: T.Item) {}
+fn take_wrap<T: Has>(_x: T, _y: T.Part) {}
 fn main() {
     take_wrap(Wrap(_v: 1), 999)
 }
@@ -1084,15 +1084,15 @@ E0032 12:28
 prelude: std
 === source ===
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<U> {
     _v: U
 }
 extend Wrap<i64>: Has {
-    type Item = string
+    type Part = string
 }
-fn take_wrap<T: Has>(_y: T.Item, _x: T) {}
+fn take_wrap<T: Has>(_y: T.Part, _x: T) {}
 fn main() {
     take_wrap(999, Wrap(_v: 1))
 }
@@ -1102,18 +1102,18 @@ E0032 12:15
 prelude: std
 === source ===
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<U> {
     _v: U
 }
 extend Wrap<u8>: Has {
-    type Item = string
+    type Part = string
 }
 extend Wrap<i64>: Has {
-    type Item = i64
+    type Part = i64
 }
-fn take_wrap<T: Has>(_x: T, _y: T.Item) {}
+fn take_wrap<T: Has>(_x: T, _y: T.Part) {}
 fn main() {
     let n = 1
     take_wrap(Wrap(_v: n), 999)
@@ -1125,15 +1125,15 @@ E0032 16:28
 prelude: std
 === source ===
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<U> {
     _v: U
 }
 extend Wrap<i64>: Has {
-    type Item = i64
+    type Part = i64
 }
-fn make<T: Has>(x: T?, _y: T.Item) -> T? {
+fn make<T: Has>(x: T?, _y: T.Part) -> T? {
     x
 }
 fn main() {
@@ -1147,15 +1147,15 @@ E0032 15:24
 prelude: std
 === source ===
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<U> {
     _v: U
 }
 extend Wrap<i64>: Has {
-    type Item = i64
+    type Part = i64
 }
-fn make<T: Has>(_y: T.Item, x: T?) -> T? {
+fn make<T: Has>(_y: T.Part, x: T?) -> T? {
     x
 }
 fn main() {
@@ -1169,15 +1169,15 @@ E0032 15:18
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct Boxed<T: Has<U>, U> {
     _a: T
     _b: U
-    fn take_c(self, _c: T.Item) {}
+    fn take_c(self, _c: T.Part) {}
 }
 fn main() {
     let n = None
@@ -1191,17 +1191,17 @@ E0032 15:14
 prelude: std
 === source ===
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<U> {
     _v: U
 }
 extend Wrap<i64?>: Has {
-    type Item = i64
+    type Part = i64
 }
 struct Boxed<T: Has> {
     _a: T
-    fn take_c(self, _c: T.Item) {}
+    fn take_c(self, _c: T.Part) {}
 }
 fn main() {
     let n = None
@@ -1215,18 +1215,18 @@ E0032 17:14
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
-    fn item(self) -> Self.Item
+    type Part
+    fn item(self) -> Self.Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
     fn item(self) -> i64 { 1 }
 }
 struct Pair<X, Y> {
     _a: X
     _b: Y
 }
-fn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Item> {
+fn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Part> {
     Pair(_a: a, _b: a.item())
 }
 fn main() {
@@ -1240,15 +1240,15 @@ E0154 18:24
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
-    fn item(self) -> Self.Item
+    type Part
+    fn item(self) -> Self.Part
 }
 struct Bad {}
 struct Pair<X, Y> {
     _a: X
     _b: Y
 }
-fn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Item> {
+fn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Part> {
     Pair(_a: a, _b: a.item())
 }
 fn main() {
@@ -1262,18 +1262,18 @@ E0154 15:24
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
-    fn item(self) -> Self.Item
+    type Part
+    fn item(self) -> Self.Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
     fn item(self) -> i64 { 1 }
 }
 struct Pair<X, Y> {
     _a: X
     _b: Y
 }
-fn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Item> {
+fn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Part> {
     Pair(_a: a, _b: a.item())
 }
 fn main() {
@@ -1286,10 +1286,10 @@ E0050 17:13
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = Self.Item
+    type Part = Self.Part
 }
 fn main() {
     let _a = A()
@@ -1300,9 +1300,9 @@ E0030 5:17
 prelude: std
 === source ===
 interface Has {
-    type Item
+    type Part
 }
-fn take<T: Has>(_x: T, _y: T.Item) {}
+fn take<T: Has>(_x: T, _y: T.Part) {}
 fn bad_generic<Z>() -> Z {
     panic("x")
 }
@@ -1315,12 +1315,12 @@ E0033 9:10
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<f64> {
-    type Item = i64
+    type Part = i64
 }
-fn take<T: Has<U>, U>(_a: T, _b: U) -> T.Item {
+fn take<T: Has<U>, U>(_a: T, _b: U) -> T.Part {
     panic("x")
 }
 fn main() {
@@ -1332,10 +1332,10 @@ fn main() {
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<u8> {
-    type Item = string
+    type Part = string
 }
 struct Triple<X, Y, Z> {
     _x: X
@@ -1347,7 +1347,7 @@ struct M {
         Triple(_x: x, _y: y, _z: z)
     }
 }
-fn take<T: Has<U>, U>(_a: T, _b: U, _c: Triple<T, U, T.Item>) {}
+fn take<T: Has<U>, U>(_a: T, _b: U, _c: Triple<T, U, T.Part>) {}
 fn main() {
     let n = 1
     let m = M()
@@ -1359,10 +1359,10 @@ fn main() {
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64> {
-    type Item = string
+    type Part = string
 }
 struct Triple<X, Y, Z> {
     _x: X
@@ -1374,7 +1374,7 @@ struct M {
         Triple(_x: x, _y: y, _z: z)
     }
 }
-fn take<T: Has<U>, U>(_a: T, _b: U, _c: Triple<T, U, T.Item>) {}
+fn take<T: Has<U>, U>(_a: T, _b: U, _c: Triple<T, U, T.Part>) {}
 fn main() {
     let n = 1
     let m = M()
@@ -1385,7 +1385,7 @@ fn main() {
 prelude: std
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct Bad {}
 struct Triple<X, Y, Z> {
@@ -1398,7 +1398,7 @@ struct M {
         Triple(_x: x, _y: y, _z: z)
     }
 }
-fn take<T: Has<U>, U>(_a: T, _b: U, _c: Triple<T, U, T.Item>) {}
+fn take<T: Has<U>, U>(_a: T, _b: U, _c: Triple<T, U, T.Part>) {}
 fn main() {
     let n = 1
     let m = M()
@@ -1409,13 +1409,13 @@ E0154 19:10
 === case failed_call_held_cleanup_should_keep_sibling_held_arguments_and_drop_owned_ones [0: early close_call mismatch keeps earlier call held argument,] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
-fn take<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) {}
-fn mk<T: Has<U>, U, R>(_a: T, _b: U, _c: T.Item) -> [R] { [] }
+fn take<T: Has<U>, U>(_a: T, _b: U, _c: T.Part) {}
+fn mk<T: Has<U>, U, R>(_a: T, _b: U, _c: T.Part) -> [R] { [] }
 fn main() {
     let n = None
     take(A(), n, "bad_first")
@@ -1428,17 +1428,17 @@ E0032 12:24
 === case failed_call_held_cleanup_should_keep_sibling_held_arguments_and_drop_owned_ones [1: late tail call inside failing call keeps its held argument,] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct Pair<X, Y> {
     _x: X
     _y: Y
 }
-fn take_u<T: Has<U>, U>(_a: T, b: U, _c: T.Item) -> U { b }
-fn outer<T: Has<U>, U, R, W>(_a: T, _b: U, _c: T.Item, _d: Pair<U, R>, _e: W) {}
+fn take_u<T: Has<U>, U>(_a: T, b: U, _c: T.Part) -> U { b }
+fn outer<T: Has<U>, U, R, W>(_a: T, _b: U, _c: T.Part, _d: Pair<U, R>, _e: W) {}
 fn main() {
     let n = None
     outer(A(), n, "outer_held", if true {
@@ -1454,17 +1454,17 @@ E0032 16:33
 === case failed_call_held_cleanup_should_keep_sibling_held_arguments_and_drop_owned_ones [2: late tail call before dropped held span keeps its held argum] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct Pair<X, Y> {
     _x: X
     _y: Y
 }
-fn take_u<T: Has<U>, U>(_a: T, b: U, _c: T.Item) -> U { b }
-fn outer<T: Has<U>, U, R, W>(_a: T, _b: U, _d: Pair<U, R>, _c: T.Item, _e: W) {}
+fn take_u<T: Has<U>, U>(_a: T, b: U, _c: T.Part) -> U { b }
+fn outer<T: Has<U>, U, R, W>(_a: T, _b: U, _d: Pair<U, R>, _c: T.Part, _e: W) {}
 fn main() {
     let n = None
     outer(A(), n, if true {
@@ -1480,12 +1480,12 @@ E0032 16:33
 === case failed_call_held_cleanup_should_keep_sibling_held_arguments_and_drop_owned_ones [3: failed call with errored held argument reports both without] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
-fn mk<T: Has<U>, U, R>(_a: T, _b: U, _c: T.Item) -> [R] { [] }
+fn mk<T: Has<U>, U, R>(_a: T, _b: U, _c: T.Part) -> [R] { [] }
 fn main() {
     let n = None
     let _bad: string = mk(A(), n, unknown_name)
@@ -1497,17 +1497,17 @@ E0033 10:35
 === case failed_call_held_cleanup_should_keep_sibling_held_arguments_and_drop_owned_ones [4: interleaved nested join between two dropped held arguments o] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct Pair<X, Y> {
     _x: X
     _y: Y
 }
-fn take_u<T: Has<U>, U>(_a: T, b: U, _c: T.Item) -> U { b }
-fn outer<T: Has<U>, U, R, W>(_a: T, _b: U, _c1: T.Item, _d: Pair<U, R>, _c2: T.Item, _w: W) {}
+fn take_u<T: Has<U>, U>(_a: T, b: U, _c: T.Part) -> U { b }
+fn outer<T: Has<U>, U, R, W>(_a: T, _b: U, _c1: T.Part, _d: Pair<U, R>, _c2: T.Part, _w: W) {}
 fn main() {
     let n = None
     outer(A(), n, "held1", if true {
@@ -1523,17 +1523,17 @@ E0032 16:33
 === case failed_call_held_cleanup_should_keep_sibling_held_arguments_and_drop_owned_ones [5: interleaved nested join between two dropped held arguments o] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct Pair<X, Y> {
     _x: X
     _y: Y
 }
-fn take_u<T: Has<U>, U>(_a: T, b: U, _c: T.Item) -> U { b }
-fn outer_ret<T: Has<U>, U, R, W>(_a: T, _b: U, _c1: T.Item, _d: Pair<U, R>, _c2: T.Item) -> [W] { [] }
+fn take_u<T: Has<U>, U>(_a: T, b: U, _c: T.Part) -> U { b }
+fn outer_ret<T: Has<U>, U, R, W>(_a: T, _b: U, _c1: T.Part, _d: Pair<U, R>, _c2: T.Part) -> [W] { [] }
 fn main() {
     let n = None
     let _bad: string = outer_ret(A(), n, "held1", if true {
@@ -1549,13 +1549,13 @@ E0032 16:33
 === case failed_call_held_cleanup_should_keep_sibling_held_arguments_and_drop_owned_ones [6: nested succeeding hold inside dropped held argument drops bo] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
-fn take_val<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) -> i64 { 1 }
-fn fail_outer<T: Has<U>, U, W>(_a: T, _b: U, _c: T.Item, _w: W) {}
+fn take_val<T: Has<U>, U>(_a: T, _b: U, _c: T.Part) -> i64 { 1 }
+fn fail_outer<T: Has<U>, U, W>(_a: T, _b: U, _c: T.Part, _w: W) {}
 fn main() {
     let n = None
     fail_outer(A(), n, take_val(A(), n, "nested_in_held"), None)
@@ -1566,13 +1566,13 @@ E0050 11:5
 === case failed_call_held_cleanup_should_keep_sibling_held_arguments_and_drop_owned_ones [7: nested failing call inside dropped held argument drops both,] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
-fn fail_inner<T: Has<U>, U, W>(_a: T, _b: U, _c: T.Item, _w: W) -> i64 { 1 }
-fn fail_outer<T: Has<U>, U, W>(_a: T, _b: U, _c1: T.Item, _c2: T.Item, _w: W) {}
+fn fail_inner<T: Has<U>, U, W>(_a: T, _b: U, _c: T.Part, _w: W) -> i64 { 1 }
+fn fail_outer<T: Has<U>, U, W>(_a: T, _b: U, _c1: T.Part, _c2: T.Part, _w: W) {}
 fn main() {
     let n = None
     fail_outer(A(), n, fail_inner(A(), n, "inner_held", None), "outer_held2", None)
@@ -1584,14 +1584,14 @@ E0050 11:24
 === case failed_call_held_cleanup_should_keep_sibling_held_arguments_and_drop_owned_ones [8: speculative join rollback between two dropped held arguments] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
-fn take_u<T: Has<U>, U>(_a: T, b: U, _c: T.Item) -> U { b }
+fn take_u<T: Has<U>, U>(_a: T, b: U, _c: T.Part) -> U { b }
 fn wrap_open<X>(x: X) -> X? { Some(x) }
-fn outer<T: Has<U>, U, W>(_a: T, _b: U, _c1: T.Item, _d: U, _c2: T.Item, _w: W) {}
+fn outer<T: Has<U>, U, W>(_a: T, _b: U, _c1: T.Part, _d: U, _c2: T.Part, _w: W) {}
 fn main() {
     let n = None
     outer(A(), n, "held1", if true { wrap_open(1) } else { let _x = take_u(A(), n, "bad_inner"); Some(2) }, "held2", None)
@@ -1603,15 +1603,15 @@ E0032 12:84
 === case type_alias_with_concrete_base_and_param_interface_arg_should_check_assoc_fields [0: struct alias with open interface arg rejects mismatched asso] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct Boxed<T: Has<U>, U> {
     _a: T
     _b: U
-    c: T.Item
+    c: T.Part
 }
 type BoxA<U> = Boxed<A, U>
 fn main() {
@@ -1624,15 +1624,15 @@ E0032 15:38
 === case type_alias_with_concrete_base_and_param_interface_arg_should_check_assoc_fields [1: struct alias with concrete interface arg rejects mismatched] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct Boxed<T: Has<U>, U> {
     _a: T
     _b: U
-    c: T.Item
+    c: T.Part
 }
 type BoxA<U> = Boxed<A, U>
 fn main() {
@@ -1643,13 +1643,13 @@ E0032 14:44
 === case type_alias_with_concrete_base_and_param_interface_arg_should_check_assoc_fields [2: enum alias with open interface arg rejects mismatched associ] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 enum EBox<T: Has<U>, U> {
-    One(T, U, T.Item)
+    One(T, U, T.Part)
 }
 type EnumA<U> = EBox<A, U>
 fn main() {
@@ -1662,15 +1662,15 @@ E0032 13:32
 === case type_alias_with_concrete_base_and_param_interface_arg_controls_should_keep_existing_behavior [0: valid struct alias with concrete base and param interface ar] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct Boxed<T: Has<U>, U> {
     _a: T
     _b: U
-    c: T.Item
+    c: T.Part
 }
 type BoxA<U> = Boxed<A, U>
 fn main() {
@@ -1682,13 +1682,13 @@ fn main() {
 === case type_alias_with_concrete_base_and_param_interface_arg_controls_should_keep_existing_behavior [1: valid enum alias with concrete base and param interface arg,] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 enum EBox<T: Has<U>, U> {
-    One(T, U, T.Item)
+    One(T, U, T.Part)
 }
 type EnumA<U> = EBox<A, U>
 fn main() {
@@ -1700,13 +1700,13 @@ fn main() {
 === case type_alias_with_concrete_base_and_param_interface_arg_controls_should_keep_existing_behavior [2: non-conforming struct alias reports E0154, unchanged] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct Bad {}
 struct Boxed<T: Has<U>, U> {
     _a: T
     _b: U
-    c: T.Item
+    c: T.Part
 }
 type BadAlias<U> = Boxed<Bad, U>
 fn main() {
@@ -1718,15 +1718,15 @@ fn main() {
 E0154 13:14
 === case expected_type_should_infer_generic_param_for_assoc_return [0: issue 871 repro forms infer T from expected type] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -1741,20 +1741,20 @@ fn main() {
 === expect codes ===
 === case expected_type_should_infer_generic_param_for_assoc_return [1: reversed assoc return Rev<T.Item, T> infers T] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 struct Rev<B, A: Has> { b: B?; a: A? }
-type RevItem<T> = Rev<T.Item, T>
-fn rev<T: Has>(b: T.Item?, a: T?) -> Rev<T.Item, T> { Rev(b: b, a: a) }
+type RevItem<T> = Rev<T.Part, T>
+fn rev<T: Has>(b: T.Part?, a: T?) -> Rev<T.Part, T> { Rev(b: b, a: a) }
 fn main() {
     let _r1: Rev<i64, Wrap<i64>> = rev(Some(5), None)
     let _r2: Rev<i64, Wrap<i64>> = RevItem(b: Some(5), a: None)
@@ -1762,15 +1762,15 @@ fn main() {
 === expect codes ===
 === case expected_type_should_infer_generic_param_for_assoc_return [2: optional wrap around assoc return infers T] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -1780,15 +1780,15 @@ fn main() {
 === expect codes ===
 === case expected_type_should_infer_generic_param_for_assoc_return [3: if branches under expected assoc return infer T] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -1801,15 +1801,15 @@ fn main() {
 === expect codes ===
 === case expected_type_should_infer_generic_param_for_assoc_return [4: return tail under expected assoc return infers T] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn make_alias() -> Two<Wrap<i64>, i64> {
@@ -1825,15 +1825,15 @@ fn main() {
 === expect codes ===
 === case expected_type_should_infer_generic_param_for_assoc_return [5: function argument under expected assoc return infers T] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn consume(_x: Two<Wrap<i64>, i64>) {}
@@ -1844,34 +1844,34 @@ fn main() {
 === expect codes ===
 === case expected_type_should_infer_generic_param_for_assoc_return [6: generic enum variant alias with assoc return infers T] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 enum Box2<A: Has, B> { Pair(A?, B?) }
-type Box2Item<T> = Box2<T, T.Item>
+type Box2Item<T> = Box2<T, T.Part>
 fn main() {
     let _e: Box2<Wrap<i64>, i64> = Box2Item.Pair(None, Some(5))
 }
 === expect codes ===
 === case expected_type_should_infer_generic_param_for_assoc_return [7: non-default u8 literal settles through expected assoc return] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -1881,18 +1881,18 @@ fn main() {
 === expect codes ===
 === case expected_type_should_infer_generic_param_for_assoc_return [8: generic relay returns Two<T, T.Item> from open alias call] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
-fn relay<T: Has>() -> Two<T, T.Item> {
+fn relay<T: Has>() -> Two<T, T.Part> {
     TwoItem(a: None, b: None)
 }
 fn main() {
@@ -1901,13 +1901,13 @@ fn main() {
 === expect codes ===
 === case expected_type_should_infer_generic_param_for_assoc_return [9: parameterized bound Has<U> infers T and U in all slot orders] ===
 === source ===
-interface Has<U> { type Item }
+interface Has<U> { type Part }
 struct A {}
-extend A: Has<i64?> { type Item = i64 }
+extend A: Has<i64?> { type Part = i64 }
 struct P3<X, Y, Z> { x: X?; y: Y?; z: Z? }
-fn mk_t_u_item<T: Has<U>, U>(x: T?, y: U?, z: T.Item?) -> P3<T, U, T.Item> { P3(x: x, y: y, z: z) }
-fn mk_t_item_u<T: Has<U>, U>(x: T?, y: T.Item?, z: U?) -> P3<T, T.Item, U> { P3(x: x, y: y, z: z) }
-fn mk_item_u_t<T: Has<U>, U>(x: T.Item?, y: U?, z: T?) -> P3<T.Item, U, T> { P3(x: x, y: y, z: z) }
+fn mk_t_u_item<T: Has<U>, U>(x: T?, y: U?, z: T.Part?) -> P3<T, U, T.Part> { P3(x: x, y: y, z: z) }
+fn mk_t_item_u<T: Has<U>, U>(x: T?, y: T.Part?, z: U?) -> P3<T, T.Part, U> { P3(x: x, y: y, z: z) }
+fn mk_item_u_t<T: Has<U>, U>(x: T.Part?, y: U?, z: T?) -> P3<T.Part, U, T> { P3(x: x, y: y, z: z) }
 fn main() {
     let _p1: P3<A, i64?, i64> = mk_t_u_item(None, None, Some(5))
     let _p2: P3<A, i64, i64?> = mk_t_item_u(None, Some(5), None)
@@ -1933,20 +1933,20 @@ fn main() {
 === expect codes ===
 === case expected_type_should_infer_generic_param_for_assoc_return [11: safe call with assoc return infers T under optional expected] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 struct Holder {}
 extend Holder {
-    fn make<T: Has>(self, a: T?, b: T.Item?) -> Two<T, T.Item> { Two(a: a, b: b) }
+    fn make<T: Has>(self, a: T?, b: T.Part?) -> Two<T, T.Part> { Two(a: a, b: b) }
 }
 fn main() {
     let h: Holder? = Some(Holder())
@@ -1955,15 +1955,15 @@ fn main() {
 === expect codes ===
 === case expected_type_should_infer_generic_param_for_assoc_return [12: double optional accepts explicit Some around assoc return] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -1972,15 +1972,15 @@ fn main() {
 === expect codes ===
 === case expected_type_should_infer_generic_param_for_assoc_return [13: mismatched expected assoc type reports E0032 at call] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -1990,15 +1990,15 @@ fn main() {
 E0032 13:38
 === case expected_type_should_infer_generic_param_for_assoc_return [14: mismatched argument against inferred T.Item reports E0032 at] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -2008,15 +2008,15 @@ fn main() {
 E0032 13:60
 === case expected_type_should_infer_generic_param_for_assoc_return [15: optional-wrap expected assoc mismatch reports E0032 at call] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -2026,15 +2026,15 @@ fn main() {
 E0032 13:39
 === case expected_type_should_infer_generic_param_for_assoc_return [16: optional-wrap argument mismatch reports E0032 at argument] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -2044,15 +2044,15 @@ fn main() {
 E0032 13:61
 === case expected_type_should_infer_generic_param_for_assoc_return [17: double optional rejects unwrapped assoc return with E0032] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -2062,20 +2062,20 @@ fn main() {
 E0032 13:39
 === case expected_type_should_infer_generic_param_for_assoc_return [18: safe call with mismatched expected assoc reports E0032 at ca] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 struct Holder {}
 extend Holder {
-    fn make<T: Has>(self, a: T?, b: T.Item?) -> Two<T, T.Item> { Two(a: a, b: b) }
+    fn make<T: Has>(self, a: T?, b: T.Part?) -> Two<T, T.Part> { Two(a: a, b: b) }
 }
 fn main() {
     let h: Holder? = Some(Holder())
@@ -2085,20 +2085,20 @@ fn main() {
 E0032 18:41
 === case expected_type_should_infer_generic_param_for_assoc_return [19: safe call with mismatched argument reports E0032 at argument] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 struct Holder {}
 extend Holder {
-    fn make<T: Has>(self, a: T?, b: T.Item?) -> Two<T, T.Item> { Two(a: a, b: b) }
+    fn make<T: Has>(self, a: T?, b: T.Part?) -> Two<T, T.Part> { Two(a: a, b: b) }
 }
 fn main() {
     let h: Holder? = Some(Holder())
@@ -2138,11 +2138,11 @@ fn main() {
 E0032 10:53
 === case expected_type_should_infer_generic_param_for_assoc_return [22: parameterized P3 assoc mismatch reports E0032 at call] ===
 === source ===
-interface Has<U> { type Item }
+interface Has<U> { type Part }
 struct A {}
-extend A: Has<i64?> { type Item = i64 }
+extend A: Has<i64?> { type Part = i64 }
 struct P3<X, Y, Z> { x: X?; y: Y?; z: Z? }
-fn mk_t_u_item<T: Has<U>, U>(x: T?, y: U?, z: T.Item?) -> P3<T, U, T.Item> { P3(x: x, y: y, z: z) }
+fn mk_t_u_item<T: Has<U>, U>(x: T?, y: U?, z: T.Part?) -> P3<T, U, T.Part> { P3(x: x, y: y, z: z) }
 fn main() {
     let _bad: P3<A, i64?, string> = mk_t_u_item(None, None, Some(5))
 }
@@ -2150,18 +2150,18 @@ fn main() {
 E0032 7:37
 === case expected_type_should_infer_generic_param_for_assoc_return [23: generic relay with distinct assoc param reports E0032] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
-fn relay_bad<T: Has, U: Has>() -> Two<T, U.Item> {
+fn relay_bad<T: Has, U: Has>() -> Two<T, U.Part> {
     two(None, None)
 }
 fn main() {}
@@ -2169,15 +2169,15 @@ fn main() {}
 E0032 13:5
 === case expected_type_should_infer_generic_param_for_assoc_return [24: u8 literal overflow under expected assoc return reports E004] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -2187,9 +2187,9 @@ fn main() {
 E0040 13:58
 === case expected_type_should_infer_generic_param_for_assoc_return [25: unbounded RawTwo<Bad, i64> rejects non-conforming assoc retu] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct RawTwo<A, B> { a: A?; b: B? }
-fn raw_two<T: Has>(a: T?, b: T.Item?) -> RawTwo<T, T.Item> { RawTwo(a: a, b: b) }
+fn raw_two<T: Has>(a: T?, b: T.Part?) -> RawTwo<T, T.Part> { RawTwo(a: a, b: b) }
 struct Bad { v: i64 }
 fn main() {
     let _b: RawTwo<Bad, i64> = raw_two(None, Some(5))
@@ -2198,9 +2198,9 @@ fn main() {
 E0032 6:32
 === case expected_type_should_infer_generic_param_for_assoc_return [26: unbounded RawTwo<Bad, i64>? rejects non-conforming assoc ret] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct RawTwo<A, B> { a: A?; b: B? }
-fn raw_two<T: Has>(a: T?, b: T.Item?) -> RawTwo<T, T.Item> { RawTwo(a: a, b: b) }
+fn raw_two<T: Has>(a: T?, b: T.Part?) -> RawTwo<T, T.Part> { RawTwo(a: a, b: b) }
 struct Bad { v: i64 }
 fn main() {
     let _c: RawTwo<Bad, i64>? = raw_two(None, Some(5))
@@ -2209,19 +2209,19 @@ fn main() {
 E0032 6:33
 === case expected_type_should_infer_generic_param_for_assoc_return [27: unbound sibling U.Item in expected Triple reports E0032] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem<T> = Two<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 struct Triple<A, B, C> { a: A?; b: B?; c: C? }
-fn mk3<T: Has, U: Has>(a: T?, b: T.Item?, c: U.Item?) -> Triple<T, T.Item, U.Item> {
+fn mk3<T: Has, U: Has>(a: T?, b: T.Part?, c: U.Part?) -> Triple<T, T.Part, U.Part> {
     Triple(a: a, b: b, c: c)
 }
 fn main() {
@@ -2231,14 +2231,14 @@ fn main() {
 E0032 17:44
 === case expected_type_assoc_return_controls_should_keep_existing_errors [0: unannotated assoc alias reports E0050, unchanged] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn main() {
     let _p = TwoItem(a: None, b: Some(5))
 }
@@ -2246,15 +2246,15 @@ fn main() {
 E0050 10:14
 === case expected_type_assoc_return_controls_should_keep_existing_errors [1: un-invertible direct T.Item return reports E0050, unchanged] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-fn lone_item<T: Has>(_x: T?) -> T.Item {
+type TwoItem<T> = Two<T, T.Part>
+fn lone_item<T: Has>(_x: T?) -> T.Part {
     panic("unused")
 }
 fn main() {
@@ -2264,14 +2264,14 @@ fn main() {
 E0050 13:19
 === case expected_type_assoc_return_controls_should_keep_existing_errors [2: non-conforming Two<Bad, i64>? annotation reports E0154, unch] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 struct Bad { v: i64 }
 fn main() {
     let _a: Two<Bad, i64>? = TwoItem(a: None, b: Some(5))
@@ -2280,17 +2280,17 @@ fn main() {
 E0154 11:17
 === case expected_type_assoc_return_controls_should_keep_existing_errors [3: non-optional safe call reports E0032, unchanged] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<T> Wrap<T>: Has { type Item = T }
+extend<T> Wrap<T>: Has { type Part = T }
 struct Two<A: Has, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 struct Holder {}
 extend Holder {
-    fn make<T: Has>(self, a: T?, b: T.Item?) -> Two<T, T.Item> { Two(a: a, b: b) }
+    fn make<T: Has>(self, a: T?, b: T.Part?) -> Two<T, T.Part> { Two(a: a, b: b) }
 }
 fn main() {
     let h: Holder? = Some(Holder())
@@ -2300,145 +2300,145 @@ fn main() {
 E0032 15:35
 === case expected_type_should_reject_symbolic_assoc_without_non_assoc_binding [0: relay return U.Item? rejects bare Assoc inference with E0050] ===
 === source ===
-interface Has { type Item }
-fn lone<T: Has>(_t: T?) -> T.Item? { None }
+interface Has { type Part }
+fn lone<T: Has>(_t: T?) -> T.Part? { None }
 struct Box<X> { v: X? }
-fn box_lone<T: Has>(_t: T?) -> Box<T.Item> { Box(v: None) }
+fn box_lone<T: Has>(_t: T?) -> Box<T.Part> { Box(v: None) }
 struct Two<X, Y> { a: X?; b: Y? }
-fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Item> { Two(a: a, b: None) }
-fn relay<U: Has>() -> U.Item? { lone(None) }
+fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Part> { Two(a: a, b: None) }
+fn relay<U: Has>() -> U.Part? { lone(None) }
 fn main() {}
 === expect codes ===
 E0050 7:33
 === case expected_type_should_reject_symbolic_assoc_without_non_assoc_binding [1: relay_let binding U.Item? rejects bare Assoc inference with] ===
 === source ===
-interface Has { type Item }
-fn lone<T: Has>(_t: T?) -> T.Item? { None }
+interface Has { type Part }
+fn lone<T: Has>(_t: T?) -> T.Part? { None }
 struct Box<X> { v: X? }
-fn box_lone<T: Has>(_t: T?) -> Box<T.Item> { Box(v: None) }
+fn box_lone<T: Has>(_t: T?) -> Box<T.Part> { Box(v: None) }
 struct Two<X, Y> { a: X?; b: Y? }
-fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Item> { Two(a: a, b: None) }
-fn relay_let<U: Has>() { let _x: U.Item? = lone(None) }
+fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Part> { Two(a: a, b: None) }
+fn relay_let<U: Has>() { let _x: U.Part? = lone(None) }
 fn main() {}
 === expect codes ===
 E0050 7:44
 === case expected_type_should_reject_symbolic_assoc_without_non_assoc_binding [2: relay_box return Box<U.Item> rejects bare Assoc inference wi] ===
 === source ===
-interface Has { type Item }
-fn lone<T: Has>(_t: T?) -> T.Item? { None }
+interface Has { type Part }
+fn lone<T: Has>(_t: T?) -> T.Part? { None }
 struct Box<X> { v: X? }
-fn box_lone<T: Has>(_t: T?) -> Box<T.Item> { Box(v: None) }
+fn box_lone<T: Has>(_t: T?) -> Box<T.Part> { Box(v: None) }
 struct Two<X, Y> { a: X?; b: Y? }
-fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Item> { Two(a: a, b: None) }
-fn relay_box<U: Has>() -> Box<U.Item> { box_lone(None) }
+fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Part> { Two(a: a, b: None) }
+fn relay_box<U: Has>() -> Box<U.Part> { box_lone(None) }
 fn main() {}
 === expect codes ===
 E0050 7:41
 === case expected_type_should_reject_symbolic_assoc_without_non_assoc_binding [3: partial return Two<i64, U.Item> reports E0032 when A comes f] ===
 === source ===
-interface Has { type Item }
-fn lone<T: Has>(_t: T?) -> T.Item? { None }
+interface Has { type Part }
+fn lone<T: Has>(_t: T?) -> T.Part? { None }
 struct Box<X> { v: X? }
-fn box_lone<T: Has>(_t: T?) -> Box<T.Item> { Box(v: None) }
+fn box_lone<T: Has>(_t: T?) -> Box<T.Part> { Box(v: None) }
 struct Two<X, Y> { a: X?; b: Y? }
-fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Item> { Two(a: a, b: None) }
-fn partial<U: Has>() -> Two<i64, U.Item> { two_u(None, None) }
+fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Part> { Two(a: a, b: None) }
+fn partial<U: Has>() -> Two<i64, U.Part> { two_u(None, None) }
 fn main() {}
 === expect codes ===
 E0032 7:44
 === case expected_type_should_reject_symbolic_assoc_without_non_assoc_binding [4: partial_let Two<i64, U.Item> reports E0032 when A comes from] ===
 === source ===
-interface Has { type Item }
-fn lone<T: Has>(_t: T?) -> T.Item? { None }
+interface Has { type Part }
+fn lone<T: Has>(_t: T?) -> T.Part? { None }
 struct Box<X> { v: X? }
-fn box_lone<T: Has>(_t: T?) -> Box<T.Item> { Box(v: None) }
+fn box_lone<T: Has>(_t: T?) -> Box<T.Part> { Box(v: None) }
 struct Two<X, Y> { a: X?; b: Y? }
-fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Item> { Two(a: a, b: None) }
-fn partial_let<U: Has>() { let _x: Two<i64, U.Item> = two_u(None, None) }
+fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Part> { Two(a: a, b: None) }
+fn partial_let<U: Has>() { let _x: Two<i64, U.Part> = two_u(None, None) }
 fn main() {}
 === expect codes ===
 E0032 7:55
 === case expected_type_should_reject_symbolic_assoc_without_non_assoc_binding [5: partial_direct Two<i64, U.Item> reports E0050 for B when A b] ===
 === source ===
-interface Has { type Item }
-fn lone<T: Has>(_t: T?) -> T.Item? { None }
+interface Has { type Part }
+fn lone<T: Has>(_t: T?) -> T.Part? { None }
 struct Box<X> { v: X? }
-fn box_lone<T: Has>(_t: T?) -> Box<T.Item> { Box(v: None) }
+fn box_lone<T: Has>(_t: T?) -> Box<T.Part> { Box(v: None) }
 struct Two<X, Y> { a: X?; b: Y? }
-fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Item> { Two(a: a, b: None) }
-fn partial_direct<U: Has>() -> Two<i64, U.Item> { two_u(1, None) }
+fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Part> { Two(a: a, b: None) }
+fn partial_direct<U: Has>() -> Two<i64, U.Part> { two_u(1, None) }
 fn main() {}
 === expect codes ===
 E0050 7:51
 === case expected_type_should_reject_symbolic_assoc_without_non_assoc_binding [6: relay_call_arg rejects bare Assoc inference with E0050] ===
 === source ===
-interface Has { type Item }
-fn lone<T: Has>(_t: T?) -> T.Item? { None }
+interface Has { type Part }
+fn lone<T: Has>(_t: T?) -> T.Part? { None }
 struct Box<X> { v: X? }
-fn box_lone<T: Has>(_t: T?) -> Box<T.Item> { Box(v: None) }
+fn box_lone<T: Has>(_t: T?) -> Box<T.Part> { Box(v: None) }
 struct Two<X, Y> { a: X?; b: Y? }
-fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Item> { Two(a: a, b: None) }
-fn take<U: Has>(_v: U.Item?) {}
+fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Part> { Two(a: a, b: None) }
+fn take<U: Has>(_v: U.Part?) {}
 fn relay_call_arg<U: Has>() { take<U>(lone(None)) }
 fn main() {}
 === expect codes ===
 E0050 8:39
 === case expected_type_should_reject_symbolic_assoc_without_non_assoc_binding [7: relay_array_elem rejects bare Assoc inference with E0050] ===
 === source ===
-interface Has { type Item }
-fn lone<T: Has>(_t: T?) -> T.Item? { None }
+interface Has { type Part }
+fn lone<T: Has>(_t: T?) -> T.Part? { None }
 struct Box<X> { v: X? }
-fn box_lone<T: Has>(_t: T?) -> Box<T.Item> { Box(v: None) }
+fn box_lone<T: Has>(_t: T?) -> Box<T.Part> { Box(v: None) }
 struct Two<X, Y> { a: X?; b: Y? }
-fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Item> { Two(a: a, b: None) }
-fn relay_array_elem<U: Has>() -> [U.Item?] { [lone(None)] }
+fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Part> { Two(a: a, b: None) }
+fn relay_array_elem<U: Has>() -> [U.Part?] { [lone(None)] }
 fn main() {}
 === expect codes ===
 E0050 7:47
 === case expected_type_should_accept_forwarding_assoc_conformance [0: forward Two<Wrap<U>, U.Item> infers T = Wrap<U>] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<U: Has> Wrap<U>: Has { type Item = U.Item }
+extend<U: Has> Wrap<U>: Has { type Part = U.Part }
 struct Two<A: Has, B> { a: A?; b: B? }
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> { Two(a: a, b: b) }
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> { Two(a: a, b: b) }
 struct Rev<B, A: Has> { b: B?; a: A? }
-fn rev<T: Has>(b: T.Item?, a: T?) -> Rev<T.Item, T> { Rev(b: b, a: a) }
-fn forward<U: Has>() -> Two<Wrap<U>, U.Item> {
+fn rev<T: Has>(b: T.Part?, a: T?) -> Rev<T.Part, T> { Rev(b: b, a: a) }
+fn forward<U: Has>() -> Two<Wrap<U>, U.Part> {
     two(None, None)
 }
 fn main() {}
 === expect codes ===
 === case expected_type_should_accept_forwarding_assoc_conformance [1: forward_wrap_nested Two<Wrap<Wrap<U>>, U.Item> and Rev infer] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<U: Has> Wrap<U>: Has { type Item = U.Item }
+extend<U: Has> Wrap<U>: Has { type Part = U.Part }
 struct Two<A: Has, B> { a: A?; b: B? }
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> { Two(a: a, b: b) }
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> { Two(a: a, b: b) }
 struct Rev<B, A: Has> { b: B?; a: A? }
-fn rev<T: Has>(b: T.Item?, a: T?) -> Rev<T.Item, T> { Rev(b: b, a: a) }
-fn forward_nested<U: Has>() -> Two<Wrap<Wrap<U>>, U.Item> {
+fn rev<T: Has>(b: T.Part?, a: T?) -> Rev<T.Part, T> { Rev(b: b, a: a) }
+fn forward_nested<U: Has>() -> Two<Wrap<Wrap<U>>, U.Part> {
     two(None, None)
 }
-fn forward_nested_rev<U: Has>() -> Rev<U.Item, Wrap<Wrap<U>>> {
+fn forward_nested_rev<U: Has>() -> Rev<U.Part, Wrap<Wrap<U>>> {
     rev(None, None)
 }
 fn main() {}
 === expect codes ===
 === case expected_type_should_accept_forwarding_assoc_conformance [2: forward and forward_rev instantiate with concrete conforming] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<U: Has> Wrap<U>: Has { type Item = U.Item }
+extend<U: Has> Wrap<U>: Has { type Part = U.Part }
 struct Two<A: Has, B> { a: A?; b: B? }
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> { Two(a: a, b: b) }
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> { Two(a: a, b: b) }
 struct Rev<B, A: Has> { b: B?; a: A? }
-fn rev<T: Has>(b: T.Item?, a: T?) -> Rev<T.Item, T> { Rev(b: b, a: a) }
+fn rev<T: Has>(b: T.Part?, a: T?) -> Rev<T.Part, T> { Rev(b: b, a: a) }
 struct A {}
-extend A: Has { type Item = i64 }
-fn forward<U: Has>() -> Two<Wrap<U>, U.Item> { two(None, None) }
-fn forward_rev<U: Has>() -> Rev<U.Item, Wrap<U>> { rev(None, None) }
+extend A: Has { type Part = i64 }
+fn forward<U: Has>() -> Two<Wrap<U>, U.Part> { two(None, None) }
+fn forward_rev<U: Has>() -> Rev<U.Part, Wrap<U>> { rev(None, None) }
 fn main() {
     let _x = forward<A>()
     let _y = forward_rev<A>()
@@ -2446,21 +2446,21 @@ fn main() {
 === expect codes ===
 === case expected_type_assoc_controls_should_keep_open_and_reversed_behavior [0: forward_rev Rev<U.Item, Wrap<U>> infers T = Wrap<U>, unchang] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Wrap<T> { v: T }
-extend<U: Has> Wrap<U>: Has { type Item = U.Item }
+extend<U: Has> Wrap<U>: Has { type Part = U.Part }
 struct Rev<B, A: Has> { b: B?; a: A? }
-fn rev<T: Has>(b: T.Item?, a: T?) -> Rev<T.Item, T> { Rev(b: b, a: a) }
-fn forward_rev<U: Has>() -> Rev<U.Item, Wrap<U>> { rev(None, None) }
+fn rev<T: Has>(b: T.Part?, a: T?) -> Rev<T.Part, T> { Rev(b: b, a: a) }
+fn forward_rev<U: Has>() -> Rev<U.Part, Wrap<U>> { rev(None, None) }
 fn main() {}
 === expect codes ===
 === case expected_type_assoc_controls_should_keep_open_and_reversed_behavior [1: rev_eq_open unifies two open Rev locals before target settle] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Rev<B, A: Has> { b: B?; a: A? }
-fn rev<T: Has>(b: T.Item?, a: T?) -> Rev<T.Item, T> { Rev(b: b, a: a) }
+fn rev<T: Has>(b: T.Part?, a: T?) -> Rev<T.Part, T> { Rev(b: b, a: a) }
 fn same<X>(_x: X, _y: X) {}
-fn pair_rev_eq<U: Has>(target: Rev<U.Item, U>) {
+fn pair_rev_eq<U: Has>(target: Rev<U.Part, U>) {
     let a = rev(None, None)
     let b = rev(None, None)
     same(a, b)
@@ -2470,9 +2470,9 @@ fn main() {}
 === expect codes ===
 === case expected_type_assoc_controls_should_keep_open_and_reversed_behavior [2: partial_concrete Two<i64, i64> reports E0032 at call, unchan] ===
 === source ===
-interface Has { type Item }
+interface Has { type Part }
 struct Two<X, Y> { a: X?; b: Y? }
-fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Item> { Two(a: a, b: None) }
+fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Part> { Two(a: a, b: None) }
 fn partial_concrete() -> Two<i64, i64> { two_u(None, None) }
 fn main() {}
 === expect codes ===
@@ -2480,12 +2480,12 @@ E0032 4:42
 === case a_call_should_not_hold_an_associated_type_arg_after_its_local_var_was_reported ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Good: Source {
-    type Item = i64
+    type Part = i64
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f() {
@@ -2504,15 +2504,15 @@ E0050
 === case owner_method_arg_settling_open_receiver_should_check_assoc_arg [0: plain associated type argument after receiver settlement] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct Boxed<T: Has<U>, U> {
     _a: T
     _b: U
-    fn take(self, _b: U, c: T.Item) -> T.Item {
+    fn take(self, _b: U, c: T.Part) -> T.Part {
         c
     }
 }
@@ -2526,15 +2526,15 @@ fn main() {
 === case owner_method_arg_settling_open_receiver_should_check_assoc_arg [1: optional associated type argument with bare literal after re] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct Boxed<T: Has<U>, U> {
     _a: T
     _b: U
-    fn take_opt(self, _b: U, c: T.Item?) -> T.Item? {
+    fn take_opt(self, _b: U, c: T.Part?) -> T.Part? {
         c
     }
 }
@@ -2548,15 +2548,15 @@ fn main() {
 === case owner_method_arg_settling_open_receiver_should_check_assoc_arg [2: optional associated type argument with Some after receiver s] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct Boxed<T: Has<U>, U> {
     _a: T
     _b: U
-    fn take_opt(self, _b: U, c: T.Item?) -> T.Item? {
+    fn take_opt(self, _b: U, c: T.Part?) -> T.Part? {
         c
     }
 }
@@ -2570,15 +2570,15 @@ fn main() {
 === case owner_method_arg_settling_open_receiver_should_check_assoc_arg [3: mismatched associated type argument after receiver settlemen] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct Boxed<T: Has<U>, U> {
     _a: T
     _b: U
-    fn take(self, _b: U, c: T.Item) -> T.Item {
+    fn take(self, _b: U, c: T.Part) -> T.Part {
         c
     }
 }
@@ -2593,15 +2593,15 @@ E0032 18:24
 === case owner_method_arg_settling_open_receiver_should_check_assoc_arg [4: reversed argument order with matching associated type argume] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct Boxed<T: Has<U>, U> {
     _a: T
     _b: U
-    fn take(self, c: T.Item, _b: U) -> T.Item {
+    fn take(self, c: T.Part, _b: U) -> T.Part {
         c
     }
 }
@@ -2615,15 +2615,15 @@ fn main() {
 === case owner_method_arg_settling_open_receiver_should_check_assoc_arg [5: reversed argument order with mismatched associated type argu] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct Boxed<T: Has<U>, U> {
     _a: T
     _b: U
-    fn take(self, c: T.Item, _b: U) -> T.Item {
+    fn take(self, c: T.Part, _b: U) -> T.Part {
         c
     }
 }
@@ -2638,14 +2638,14 @@ E0032 18:21
 === case owner_method_arg_settling_open_receiver_should_check_assoc_arg [6: open receiver type parameter settled by method argument] ===
 === source ===
 interface Has {
-    type Item
+    type Part
 }
 struct A: Has {
-    type Item = i64
+    type Part = i64
 }
 struct Boxed<T: Has> {
     _a: T?
-    fn take(self, _a: T, c: T.Item) -> T.Item {
+    fn take(self, _a: T, c: T.Part) -> T.Part {
         c
     }
 }
@@ -2657,15 +2657,15 @@ fn main() {
 === case owner_method_arg_settling_open_receiver_should_check_assoc_arg [7: open integer receiver argument settled to u8 by method argum] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<u8> {
-    type Item = string
+    type Part = string
 }
 struct Boxed<T: Has<U>, U> {
     _a: T
     _b: U
-    fn take(self, _b: U, c: T.Item) -> T.Item {
+    fn take(self, _b: U, c: T.Part) -> T.Part {
         c
     }
 }
@@ -2679,15 +2679,15 @@ fn main() {
 === case owner_method_arg_settling_open_receiver_should_check_assoc_arg [8: failed generic method reports return mismatch using resolved] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct Boxed<T: Has<U>, U> {
     _a: T
     _b: U
-    fn take<V>(self, _b: U, c: T.Item, _v: V) -> T.Item {
+    fn take<V>(self, _b: U, c: T.Part, _v: V) -> T.Part {
         c
     }
 }
@@ -2703,15 +2703,15 @@ E0050 18:24
 === case owner_method_arg_settling_open_receiver_controls_should_keep_existing_behavior [0: non-conforming receiver settlement reports E0154 without pan] ===
 === source ===
 interface Has<U> {
-    type Item
+    type Part
 }
 struct A: Has<i64?> {
-    type Item = i64
+    type Part = i64
 }
 struct Boxed<T: Has<U>, U> {
     _a: T
     _b: U
-    fn take(self, _b: U, c: T.Item) -> T.Item {
+    fn take(self, _b: U, c: T.Part) -> T.Part {
         c
     }
 }
@@ -2808,14 +2808,14 @@ E0154 14:9
 === case open_wait_bound_controls_should_keep_existing_behavior [4: open join with associated type interface argument checks cle] ===
 === source ===
 interface Has {
-    type Item
+    type Part
 }
 interface Needs<X> {}
 struct A: Has {
-    type Item = i64
+    type Part = i64
 }
 struct B: Needs<i64> {}
-struct Guard<T0: Has, T1: Needs<T0.Item>, U> {
+struct Guard<T0: Has, T1: Needs<T0.Part>, U> {
     _a: T0
     _b: T1
     _u: U
@@ -2852,10 +2852,10 @@ E0154 11:9
 E0154 13:9
 === case tied_assoc_arg_should_defer_and_report_mismatch_once_settled [0] ===
 === source ===
-interface Has<U> { type Item }
-struct A: Has<i64?> { type Item = string }
+interface Has<U> { type Part }
+struct A: Has<i64?> { type Part = string }
 struct Two<X, Y> { a: X; b: Y }
-fn take<T: Has<U>, U, V>(_a: T, _u: U, t: Two<V, T.Item>) { print(t.b) }
+fn take<T: Has<U>, U, V>(_a: T, _u: U, t: Two<V, T.Part>) { print(t.b) }
 fn main() {
 let n = None
 take(A(), n, Two(a: true, b: false))
@@ -2866,10 +2866,10 @@ let _k: i64? = n
 E0032 7:14
 === case tied_assoc_arg_should_defer_and_report_mismatch_once_settled [1] ===
 === source ===
-interface Has<U> { type Item }
-struct A: Has<i64?> { type Item = string }
+interface Has<U> { type Part }
+struct A: Has<i64?> { type Part = string }
 struct Two<X, Y> { a: X; b: Y }
-fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>?) {}
+fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Part>?) {}
 fn main() {
 let n = None
 take(A(), n, Two(a: true, b: false))
@@ -2880,10 +2880,10 @@ let _k: i64? = n
 E0032 7:14
 === case tied_assoc_arg_should_defer_and_report_mismatch_once_settled [2] ===
 === source ===
-interface Has<U> { type Item }
-struct A: Has<i64?> { type Item = string }
+interface Has<U> { type Part }
+struct A: Has<i64?> { type Part = string }
 struct Two<X, Y> { a: X; b: Y }
-fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: [Two<V, T.Item>?]) {}
+fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: [Two<V, T.Part>?]) {}
 fn main() {
 let n = None
 take(A(), n, [Two(a: true, b: false)])
@@ -2894,11 +2894,11 @@ let _k: i64? = n
 E0032 7:14
 === case tied_assoc_arg_should_defer_and_report_mismatch_once_settled [3] ===
 === source ===
-interface Has<U> { type Item }
-struct A: Has<i64> { type Item = string }
-extend A: Has<u8> { type Item = bool }
+interface Has<U> { type Part }
+struct A: Has<i64> { type Part = string }
+extend A: Has<u8> { type Part = bool }
 struct Two<X, Y> { a: X; b: Y }
-fn take<T: Has<U>, U, V>(_a: T, _u: U, t: Two<V, T.Item>) { print(t.b) }
+fn take<T: Has<U>, U, V>(_a: T, _u: U, t: Two<V, T.Part>) { print(t.b) }
 fn main() {
 let m = 1
 take(A(), m, Two(a: true, b: false))
@@ -2908,12 +2908,12 @@ let _k: u8 = m
 === expect codes ===
 === case tied_assoc_arg_should_defer_and_report_mismatch_once_settled [4] ===
 === source ===
-interface Has { type Item }
-struct A: Has { type Item = string? }
-struct B: Has { type Item = string }
+interface Has { type Part }
+struct A: Has { type Part = string? }
+struct B: Has { type Part = string }
 struct Two<X, Y> { a: X; b: Y }
-fn get_item<T: Has>(_a: T?) -> T.Item? { None }
-fn take<T: Has, V>(_a: T, _t: Two<V, T.Item>) {}
+fn get_item<T: Has>(_a: T?) -> T.Part? { None }
+fn take<T: Has, V>(_a: T, _t: Two<V, T.Part>) {}
 fn main() {
 let a = None
 take(A(), Two(a: true, b: get_item(a)))
@@ -2923,10 +2923,10 @@ let _k: B? = a
 === expect codes ===
 === case tied_assoc_arg_should_defer_and_report_mismatch_once_settled [5] ===
 === source ===
-interface Has<U> { type Item }
-struct A: Has<i64> { type Item = i64? }
+interface Has<U> { type Part }
+struct A: Has<i64> { type Part = i64? }
 struct Two<X, Y> { a: X; b: Y }
-fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}
+fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Part>) {}
 fn main() {
 let m = 1
 let x = None
@@ -2936,11 +2936,11 @@ take(A(), m, Two(a: x, b: x))
 === expect codes ===
 === case tied_assoc_arg_should_defer_and_report_mismatch_once_settled [6] ===
 === source ===
-interface Has<U> { type Item }
-struct A: Has<i64?> { type Item = string }
+interface Has<U> { type Part }
+struct A: Has<i64?> { type Part = string }
 struct Two<X, Y> { a: X; b: Y }
 struct Box<W> { v: W }
-fn make3<T: Has<U>, U, V, W>(_a: T, _u: U, _t: Two<V, T.Item>, w: W) -> Box<W> { Box(v: w) }
+fn make3<T: Has<U>, U, V, W>(_a: T, _u: U, _t: Two<V, T.Part>, w: W) -> Box<W> { Box(v: w) }
 fn main() {
 let n = None
 let _xs = [make3(A(), n, Two(a: true, b: false), 1), Box(v: Some(2))]
@@ -2951,10 +2951,10 @@ let _k: i64? = n
 E0032 8:26
 === case tied_assoc_arg_controls_should_stay_unchanged [0] ===
 === source ===
-interface Has<U> { type Item }
-struct A: Has<i64?> { type Item = string }
+interface Has<U> { type Part }
+struct A: Has<i64?> { type Part = string }
 struct Two<X, Y> { a: X; b: Y }
-fn take<T: Has<U>, U, V>(_a: T, _u: U, t: Two<V, T.Item>) { print(t.b) }
+fn take<T: Has<U>, U, V>(_a: T, _u: U, t: Two<V, T.Part>) { print(t.b) }
 fn main() {
 let n = None
 take(A(), n, Two(a: true, b: "ok"))

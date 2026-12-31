@@ -1,0 +1,10 @@
+error[E0185]: this needs no `move`
+  --> E0185-for-temp-move.sisu:18:19
+   |
+18 |     for s in move open_lines() {
+   |                   ^^^^^^^^^^^^ a temporary needs no `move`
+   |
+   = help: delete `move`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0185

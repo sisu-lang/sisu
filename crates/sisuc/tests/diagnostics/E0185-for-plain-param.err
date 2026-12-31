@@ -1,0 +1,10 @@
+error[E0185]: `ls` cannot give up its value
+  --> E0185-for-plain-param.sisu:14:14
+   |
+14 |     for s in ls {
+   |              ^^ `ls` is a plain parameter, so it only reads
+   |
+   = help: take it as `move ls: Lines`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0185

@@ -1,7 +1,7 @@
 error[E0032]: expected `Val`, found `i64`
   --> assoc_alias_body_bare_item_label.sisu:16:23
    |
-16 |         let y: Item = 1
+16 |         let y: Part = 1
    |                ----   ^
    |                |
    |                declared as `Val` here

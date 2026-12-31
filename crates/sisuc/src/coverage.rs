@@ -654,6 +654,7 @@ fn walk_loop_header(map: &mut CoverageMap, cover: &mut tir::LoopCover, body: &mu
         | tir::ExprKind::Panic(_)
         | tir::ExprKind::Assert { .. }
         | tir::ExprKind::ReadLine
+        | tir::ExprKind::TypeName(_)
         | tir::ExprKind::ArrayLit(_)
         | tir::ExprKind::ArrayFill { .. }
         | tir::ExprKind::Index { .. }
@@ -702,6 +703,7 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
         | tir::ExprKind::None
         | tir::ExprKind::Unit
         | tir::ExprKind::ReadLine
+        | tir::ExprKind::TypeName(_)
         | tir::ExprKind::Local(_)
         | tir::ExprKind::FuncRef { func: _, types: _ }
         | tir::ExprKind::Continue { depth: _ }

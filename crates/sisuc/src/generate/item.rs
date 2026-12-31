@@ -1864,6 +1864,7 @@ impl Gen<'_> {
         self.safe_chain_values(&mut calls);
         self.move_only_values(&mut calls);
         self.function_values(&mut calls);
+        self.iterators_and_extensions(&mut calls);
         self.any_values(&mut calls);
         self.gap_forms(&mut calls);
         calls.extend(self.associated_cycle());
@@ -2753,6 +2754,202 @@ fn fv_call_str(cb: (string) -> i64, s: string) -> i64 {
             ("let fv_str_a = fv_call_str(fv_borrow_cb, fv_str)", None),
             ("let fv_str_b = fv_call_str(fv_own_cb, fv_str)", None),
             ("{fv_str_a} {fv_str_b} {fv_str}", Some("2 2 cy")),
+        ] {
+            match printed {
+                Some(value) => {
+                    let n = take(&mut calls.marks);
+                    calls.push(format!("print(\"@d{n} {line}\")"));
+                    calls.expected.push(format!("@d{n} {value}"));
+                }
+                None => calls.push(line),
+            }
+        }
+    }
+
+    /// Declares interface extensions, head-disjoint associated-type bindings, copyable and
+    /// move-only iterators, an `Iterable`, and `Range<i64>` uses.
+    /// Exercises `ast::AssocBinding`, `extend I`, `Iterator`/`Iterable`, `$ArrayIter<T>`,
+    /// `Range<T>`, `$type_name<T>()`, and `for` over iterators. Draws no byte.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each statement of the iterator and extension shape list stays in one place"
+    )]
+    fn iterators_and_extensions(&mut self, calls: &mut Calls) {
+        self.w.text(
+            r#"interface ItGreet {
+    fn tag(self) -> string
+}
+extend ItGreet {
+    fn loud(self) -> string {
+        self.tag() + "!"
+    }
+}
+struct ItA: ItGreet {
+    name: string
+    fn tag(self) -> string {
+        self.name
+    }
+}
+struct ItShow: Display {
+    name: string
+    fn to_string(self) -> string {
+        let mut xs: [ItShow] = [self]
+        xs.push(self)
+        xs[0].name
+    }
+}
+struct ItShowWrap {
+    s: ItShow
+}
+struct ItWrap<T>: Iterable {
+    type Item = i64
+    type Iter = ItCount
+    items: [T]
+    fn iter(self) -> ItCount {
+        ItCount(cur: 0, end: self.items.len())
+    }
+}
+interface ItBox {
+    type Item
+    fn get(self) -> Item
+}
+extend ItBox<Item = i64> {
+    fn doubled(self) -> i64 {
+        self.get() * 2
+    }
+}
+extend ItBox<Item = string> {
+    fn doubled(self) -> i64 {
+        self.get().len()
+    }
+}
+struct ItNumBox: ItBox {
+    type Item = i64
+    v: i64
+    fn get(self) -> i64 {
+        self.v
+    }
+}
+struct ItStrBox: ItBox {
+    type Item = string
+    s: string
+    fn get(self) -> string {
+        self.s
+    }
+}
+fn it_box_read<B: ItBox<Item = i64>>(b: B) -> i64 {
+    b.get()
+}
+struct ItCount: Iterator {
+    type Item = i64
+    cur: i64
+    end: i64
+    fn next(mut self) -> i64? {
+        if self.cur >= self.end {
+            return None
+        }
+        let v = self.cur
+        self.cur += 1
+        v
+    }
+}
+struct ItBag: Iterable {
+    type Item = i64
+    type Iter = ItCount
+    n: i64
+    fn iter(self) -> ItCount {
+        ItCount(cur: 0, end: self.n)
+    }
+}
+struct ItOnce: NoCopy, Iterator {
+    type Item = i64
+    v: i64
+    used: bool
+    fn next(mut self) -> i64? {
+        if self.used {
+            return None
+        }
+        self.used = true
+        self.v
+    }
+}
+fn it_total<I: Iterator<Item = i64>>(it: I) -> i64 {
+    let mut cur = it
+    let mut s = 0
+    while let x = cur.next() {
+        s += x
+    }
+    s
+}
+fn it_first<S: Iterable<Item = i64>>(s: S) -> i64? {
+    let mut it = s.iter()
+    it.next()
+}"#,
+        );
+        self.w.line();
+        for (line, printed) in [
+            ("let it_a = ItA(name: \"hi\")", None),
+            ("let it_any: any ItGreet = it_a", None),
+            (
+                "{it_a.loud()} {it_any.loud()} {ItShowWrap(s: ItShow(name: \"ok\"))}",
+                Some("hi! hi! ItShowWrap(s: ok)"),
+            ),
+            ("let it_nb = ItNumBox(v: 6)", None),
+            ("let it_sb = ItStrBox(s: \"abc\")", None),
+            (
+                "{it_nb.doubled()} {it_sb.doubled()} {it_box_read(it_nb)}",
+                Some("12 3 6"),
+            ),
+            ("let it_r = 0..3", None),
+            ("let mut it_rm = 1..=3", None),
+            ("let it_rm_first = it_rm.next() ?? -1", None),
+            (
+                "{it_r.to_string()} {it_rm_first} {it_rm}",
+                Some("0..3 1 2..=3"),
+            ),
+            ("let it_xs = [10, 20, 30, 40]", None),
+            ("let it_s = \"abcdef\"", None),
+            ("let mut it_one = 2..=2", None),
+            ("let _ = it_one.next()", None),
+            (
+                "{it_xs[it_r]} {it_s[it_r]} {it_s.get(it_r) ?? \"none\"} {it_xs[it_one]} {it_s.get(it_one) ?? \"none\"}",
+                Some("[10, 20, 30] abc abc [] "),
+            ),
+            ("let mut it_ai = it_xs.iter()", None),
+            ("let it_ai_first = it_ai.next() ?? -1", None),
+            (
+                "{it_ai.to_string()} {it_ai_first}",
+                Some("<iterator of i64> 10"),
+            ),
+            ("let it_c = ItCount(cur: 1, end: 4)", None),
+            ("let mut it_sum1 = 0", None),
+            ("for it_v in it_c { it_sum1 += it_v }", None),
+            ("let mut it_sum2 = 0", None),
+            ("for it_v in it_c { it_sum2 += it_v }", None),
+            ("let mut it_rsum = 0", None),
+            (
+                "it_lbl: for it_v in it_r { if it_v == 1 { continue it_lbl }; it_rsum += it_v }",
+                None,
+            ),
+            ("let mut it_bsum = 0", None),
+            ("for it_v in ItBag(n: 4) { it_bsum += it_v }", None),
+            ("let mut it_open = []", None),
+            (
+                "for it_v in ItWrap(items: it_open) { it_bsum += it_v }",
+                None,
+            ),
+            ("it_open.push(1)", None),
+            ("let mut it_osum = 0", None),
+            (
+                "for it_v in ItOnce(v: 7, used: false) { it_osum += it_v }",
+                None,
+            ),
+            ("let it_once = ItOnce(v: 8, used: false)", None),
+            ("for it_v in move it_once { it_osum += it_v }", None),
+            (
+                "{it_sum1} {it_sum2} {it_rsum} {it_bsum} {it_osum} {it_total(it_c)} {it_first(it_c) ?? -1}",
+                Some("6 6 2 6 15 6 1"),
+            ),
         ] {
             match printed {
                 Some(value) => {

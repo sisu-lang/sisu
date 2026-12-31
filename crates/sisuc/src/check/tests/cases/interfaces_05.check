@@ -4233,10 +4233,10 @@ E0154 4:19
 === case the_checks_that_an_inheritance_list_queues_should_take_the_bounds_of_its_interface [1: q1, an alias that reads a member] ===
 === source ===
 interface Has {
-    type Item
+    type Part
 }
 interface G<X> {}
-type Al<T> = T.Item
+type Al<T> = T.Part
 interface J<T: Has>: G<Al<T>> {}
 fn main() {}
 === expect codes ===

@@ -31,7 +31,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0017](E0017.md) | error | method without `self` |
 | [E0020](E0020.md) | error | `self` that is not the first parameter |
 | [E0021](E0021.md) | error | assignment to something that is not a place |
-| [E0023](E0023.md) | error | range outside a `for`, a pattern, an index or a string's `get` |
+| [E0023](E0023.md) | error | range with a missing bound outside an index or a string's `get` |
 | [E0024](E0024.md) | error | chained `==` or `!=` |
 | [E0025](E0025.md) | error | comparison chain that turns around |
 | [E0026](E0026.md) | error | name taken by a built-in |
@@ -43,7 +43,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0032](E0032.md) | error | value of the wrong type |
 | [E0033](E0033.md) | error | name that is not in scope |
 | [E0034](E0034.md) | error | name defined twice |
-| [E0035](E0035.md) | error | `for` over something that is not an array or a range |
+| [E0035](E0035.md) | error | `for` over a value that is not iterable |
 | [E0036](E0036.md) | error | `return` without a value |
 | [E0037](E0037.md) | error | `return` with a non-`unit` value in a `unit` function |
 | [E0038](E0038.md) | error | `break` or `continue` outside a loop |
@@ -158,7 +158,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0152](E0152.md) | error | conformance that a type does not meet |
 | [E0153](E0153.md) | error | second conformance to an interface |
 | [E0154](E0154.md) | error | type that does not conform to an interface that is needed |
-| [E0155](E0155.md) | error | `extend` of a type that is not a struct or an enum |
+| [E0155](E0155.md) | error | `extend` of a type that is not a struct, an enum, or a user-defined interface |
 | [E0156](E0156.md) | error | call or type that more than one conformance answers |
 | [E0157](E0157.md) | error | bound that gives too many interfaces |
 | [E0159](E0159.md) | error | operator on a type that has none |
@@ -199,6 +199,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0194](E0194.md) | error | direct call to a `@test` function |
 | [E0195](E0195.md) | error | bitwise operator needs parentheses |
 | [E0196](E0196.md) | error | shift amount out of range |
+| [E0197](E0197.md) | error | projection in associated type binding |
 | [W0001](W0001.md) | warning | unreachable code |
 | [W0002](W0002.md) | warning | variable that is never reassigned |
 | [W0003](W0003.md) | warning | `todo` left in the program |

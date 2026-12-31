@@ -21,7 +21,7 @@ pub(crate) struct LocalId(pub(crate) usize);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct FuncId(pub(crate) usize);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct StructId(pub(crate) usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -100,14 +100,17 @@ pub(crate) enum Inlining {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct InterfaceId(pub(crate) usize);
 
-/// The prelude's four language interfaces, which the compiler maps operators, `print`,
-/// interpolation and move-only structs to by name. Only the checker sets them.
+/// The prelude's language interfaces and `Range<T>`, which the compiler maps operators, `print`,
+/// interpolation, move-only structs, and iteration to by name. Only the checker sets them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LangInterfaces {
     pub(crate) display: InterfaceId,
     pub(crate) eq: InterfaceId,
     pub(crate) ord: InterfaceId,
     pub(crate) no_copy: InterfaceId,
+    pub(crate) iterator: InterfaceId,
+    pub(crate) iterable: InterfaceId,
+    pub(crate) range: StructId,
 }
 
 /// `==` and `!=` are `ExprKind::Equal`, comparisons are `ExprKind::Compare`.
@@ -317,12 +320,22 @@ pub(crate) struct Conformance {
     pub(crate) no_copy: Vec<bool>,
 }
 
+/// An associated type equality binding `Assoc = Type` attached to a [`ParamBound`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AssocEq {
+    pub(crate) declarer: InterfaceId,
+    pub(crate) iargs: TypeArgs,
+    pub(crate) k: u32,
+    pub(crate) ty: Type,
+}
+
 /// A bound of a type parameter of a conformance block: the interface and its arguments (without
 /// `Self`), over the same type parameters as the block's target.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ParamBound {
     pub(crate) interface: InterfaceId,
     pub(crate) args: TypeArgs,
+    pub(crate) bindings: Vec<AssocEq>,
 }
 
 /// The conformances of a program, by interface. A target without parameters is indexed by its
@@ -337,9 +350,66 @@ pub(crate) struct Conformances {
     exact: FxHashMap<(InterfaceId, Type, TypeArgs), Vec<usize>>,
     exact_heads: FxHashMap<(InterfaceId, Head), Vec<usize>>,
     generic: FxHashMap<(InterfaceId, Head), Vec<usize>>,
+    heads: FxHashMap<Head, Vec<InterfaceId>>,
+    /// Prelude `(Iterator, Iterable)` pair for rule 3 during normalization, set by the checker.
+    iterator_iterable: Option<(InterfaceId, InterfaceId)>,
+    /// Move-only flags for structs and enums so normalization checks rule 3 copyability.
+    move_only_structs: Vec<bool>,
+    move_only_enums: Vec<bool>,
 }
 
 impl Conformances {
+    /// Records the prelude `(Iterator, Iterable)` interfaces so normalization applies rule 3.
+    pub(crate) fn set_iterator_iterable(&mut self, iterator: InterfaceId, iterable: InterfaceId) {
+        self.iterator_iterable = Some((iterator, iterable));
+    }
+
+    /// Returns the prelude `(Iterator, Iterable)` interfaces when set.
+    pub(crate) fn iterator_iterable(&self) -> Option<(InterfaceId, InterfaceId)> {
+        self.iterator_iterable
+    }
+
+    /// Records move-only flags for structs and enums so rule 3 skips move-only types.
+    pub(crate) fn set_move_only(&mut self, structs: Vec<bool>, enums: Vec<bool>) {
+        self.move_only_structs = structs;
+        self.move_only_enums = enums;
+    }
+
+    /// Whether `id` is move-only as recorded by `set_move_only`.
+    pub(crate) fn is_move_only_struct(&self, id: StructId) -> bool {
+        self.move_only_structs.get(id.0).copied().unwrap_or(false)
+    }
+
+    /// Whether `id` is move-only as recorded by `set_move_only`.
+    pub(crate) fn is_move_only_enum(&self, id: EnumId) -> bool {
+        self.move_only_enums.get(id.0).copied().unwrap_or(false)
+    }
+
+    /// Drops conformances that reference functions at or above `func_limit` (used by `mono`'s fast
+    /// path after truncating unused prelude functions).
+    pub(crate) fn prune_above(&mut self, func_limit: usize) {
+        let kept: Vec<_> = self
+            .list
+            .iter()
+            .enumerate()
+            .flat_map(|(i, list)| {
+                list.iter()
+                    .filter(|c| c.methods.iter().all(|f| f.0 < func_limit))
+                    .cloned()
+                    .map(move |c| (InterfaceId(i), c))
+            })
+            .collect();
+        let iterator_iterable = self.iterator_iterable;
+        let move_only_structs = std::mem::take(&mut self.move_only_structs);
+        let move_only_enums = std::mem::take(&mut self.move_only_enums);
+        *self = Self::default();
+        self.iterator_iterable = iterator_iterable;
+        self.move_only_structs = move_only_structs;
+        self.move_only_enums = move_only_enums;
+        for (interface, conformance) in kept {
+            self.add(interface, conformance);
+        }
+    }
     /// Adds `conformance` to those of `interface`, and gives its index among them. Its target is
     /// a class, a struct or an enum type.
     pub(crate) fn add(&mut self, interface: InterfaceId, conformance: Conformance) -> usize {
@@ -366,6 +436,10 @@ impl Conformances {
                 .push(index);
         }
         list.push(conformance);
+        let interfaces = self.heads.entry(head).or_default();
+        if !interfaces.contains(&interface) {
+            interfaces.push(interface);
+        }
         index
     }
 
@@ -400,13 +474,19 @@ impl Conformances {
     pub(crate) fn generic(&self, interface: InterfaceId, head: Head) -> &[usize] {
         (self.generic.get(&(interface, head))).map_or(&[], Vec::as_slice)
     }
+
+    /// The interfaces that have at least one conformance targeting `head`.
+    pub(crate) fn interfaces_of(&self, head: Head) -> &[InterfaceId] {
+        self.heads.get(&head).map_or(&[], Vec::as_slice)
+    }
 }
 
-/// The struct or enum that `ty` is, if it is one.
+/// The struct, enum, or array constructor that `ty` is, if it is one.
 pub(crate) fn head_of(ty: Type) -> Option<Head> {
     match ty.kind() {
         TypeKind::Struct(id, _) => Some(Head::Struct(id)),
         TypeKind::Enum(id, _) => Some(Head::Enum(id)),
+        TypeKind::Array(_) => Some(Head::Array),
         _ => None,
     }
 }
@@ -1013,6 +1093,8 @@ pub(crate) enum ExprKind {
     },
     /// `read_line()`, of type `string?`.
     ReadLine,
+    /// Prelude-only `$type_name<T>()`, folded to a string literal in `mono`.
+    TypeName(Type),
     /// `[a, b]`.
     ArrayLit(Vec<Expr>),
     /// `[value; len]`.
@@ -1483,7 +1565,7 @@ pub(crate) fn propagate_move_only(
             p.ty.for_each_value_holder(&mut seen, &mut stack, |head| match head {
                 Head::Enum(id) => holders[id.0].push(node),
                 Head::Struct(id) => holders[count + id.0].push(node),
-                Head::Interface(_) | Head::Assoc(..) => {}
+                Head::Interface(_) | Head::Assoc(..) | Head::Array => {}
             });
         }
     }
@@ -1563,6 +1645,7 @@ impl ExprKind {
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::ReadLine
+            | ExprKind::TypeName(_)
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. } => false,
             ExprKind::Break { .. } | ExprKind::Continue { .. } | ExprKind::Return(_) => true,
@@ -1685,6 +1768,7 @@ impl ExprKind {
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::ReadLine
+            | ExprKind::TypeName(_)
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. }
             | ExprKind::Continue { .. } => false,
@@ -1849,6 +1933,7 @@ impl Expr {
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::ReadLine
+            | ExprKind::TypeName(_)
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. }
             | ExprKind::Continue { .. }
@@ -2194,6 +2279,7 @@ impl Expr {
             | ExprKind::Dbg { .. }
             | ExprKind::Panic(_)
             | ExprKind::ReadLine
+            | ExprKind::TypeName(_)
             | ExprKind::ArrayLit(_)
             | ExprKind::ArrayFill { .. }
             | ExprKind::Index { .. }
@@ -2345,6 +2431,7 @@ impl Expr {
             | K::Local(_)
             | K::FuncRef { .. }
             | K::ReadLine
+            | K::TypeName(_)
             | K::Break { value: None, .. }
             | K::Continue { .. }
             | K::Return(None) => {}
@@ -2844,6 +2931,7 @@ impl Printer<'_> {
                 f.write_str(")")
             }
             ExprKind::ReadLine => f.write_str("(read_line)"),
+            ExprKind::TypeName(ty) => write!(f, "(type_name {ty})"),
             ExprKind::ArrayLit(elements) => self.list(f, format_args!("array"), elements),
             ExprKind::ArrayFill { value, len } => self.binary(f, "array-fill", value, len),
             ExprKind::Index { base, index } => self.binary(f, "index", base, index),
@@ -3243,6 +3331,7 @@ impl Program {
             Head::Enum(id) => &self.enums[id.0].name,
             Head::Interface(id) => &self.interfaces[id.0].name,
             Head::Assoc(interface, k) => &self.interfaces[interface.0].assoc[k as usize],
+            Head::Array => "[]",
         }
     }
 }

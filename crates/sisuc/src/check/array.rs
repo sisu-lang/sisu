@@ -459,7 +459,12 @@ impl Checker<'_> {
         }
     }
 
-    /// `base[index]`: `base` is an array, not an optional one, and `index` an `i64`.
+    /// `base[index]`: `base` is an array (taking `i64` or `Range<i64>`) or a string (taking
+    /// `Range<i64>`).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles range literals, stored range values, element indexing, and error paths in one place"
+    )]
     pub(super) fn index(&mut self, span: Span, base: &ast::Expr, index: &ast::Expr) -> Checked {
         if let ast::ExprKind::Range(range) = &index.kind {
             return self.range_index(span, base, range);
@@ -474,11 +479,74 @@ impl Checker<'_> {
                 (checked, optional)
             },
         );
-        let (element, report) = self.element(
-            base,
-            (type_of(&checked), checked.is_err()),
-            IndexUsage::Read,
-        );
+        let base_ty = type_of(&checked);
+        let is_indexable_for_range =
+            base_ty.is_some_and(|ty| ty == Type::STRING || matches!(ty.kind(), TypeKind::Array(_)));
+        if is_indexable_for_range {
+            let close_mark = self.table.enter_close();
+            let (raw_index, raw_failed) = self.with_expr_flags(
+                |f| {
+                    f.indexed = false;
+                    f.write_chain = None;
+                },
+                |c| {
+                    let guide = (!matches!(index.kind, ast::ExprKind::Range(_))).then_some((
+                        index.span,
+                        Type::I64,
+                        super::PickMode::Exact,
+                    ));
+                    let c_idx = c.with_pick_guide(guide, |c| c.value(index, Expectation::Member));
+                    let mismatched = matches!(c_idx, Err(Poisoned { mismatch: true, .. }));
+                    (c_idx, mismatched)
+                },
+            );
+            if let Ok(idx_expr) = &raw_index
+                && self.match_range_i64(idx_expr.ty)
+                && let Some(ty) = base_ty
+            {
+                self.table.close_held(close_mark);
+                return self.slice_by_range_value(span, (checked, ty), raw_index, false);
+            }
+            let (element, report) =
+                self.element(base, (base_ty, checked.is_err()), IndexUsage::Read);
+            let origin = if element.is_some() {
+                Origin::Index
+            } else {
+                Origin::None
+            };
+            let (index, mismatched) = if raw_failed {
+                self.table.close_held(close_mark);
+                (raw_index, true)
+            } else {
+                let settled = self.with_expr_flags(
+                    |f| {
+                        f.indexed = false;
+                        f.write_chain = None;
+                    },
+                    |c| {
+                        let want = Expectation::Required(Type::I64, origin);
+                        c.settled(index, raw_index, want)
+                    },
+                );
+                self.table.close_held(close_mark);
+                settled
+            };
+            return match (checked, index, element) {
+                (Ok(base), Ok(index), Some(element)) if !optional => {
+                    Ok(self.index_expr(span, element, base, index))
+                }
+                (base, index, element) => {
+                    let ty = element.filter(|_| !mismatched && type_of(&index).is_some());
+                    let reported = match (base, index) {
+                        (Err(part), _) | (_, Err(part)) => part.reported(),
+                        (Ok(_), Ok(_)) => report
+                            .expect("an index whose parts check should fail by its base's report"),
+                    };
+                    Err(Poisoned::new(ty, reported))
+                }
+            };
+        }
+        let (element, report) = self.element(base, (base_ty, checked.is_err()), IndexUsage::Read);
         // A base with no element, such as a string, takes no `i64` index either.
         let origin = if element.is_some() {
             Origin::Index

@@ -1,0 +1,6 @@
+// GIVEN an interface `B<T>` with a required method whose bound uses `Item = T`
+// WHEN `Impl` conforms to `B<i64>` without implementing `first`
+// THEN E0152 substitutes `T` with `i64` in the required bound help text
+interface B<T> { fn first<I: Iterator<Item = T>>(self, mut it: I) -> i64? }
+struct Impl: B<i64> {}
+fn main() {}

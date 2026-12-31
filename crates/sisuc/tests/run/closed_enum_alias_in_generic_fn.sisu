@@ -3,11 +3,11 @@
 // THEN each matched variant prints its expected value
 
 interface Has {
-    type Item: Display
+    type Part: Display
 }
 
 struct Boxed<T: Display>: Has {
-    type Item = T
+    type Part = T
     v: T
 }
 
@@ -23,7 +23,7 @@ enum Pair<A, B> {
 
 type MW<T> = Wrap<T>
 type MP<A, B> = Pair<A, B>
-type MA<T> = Wrap<T.Item>
+type MA<T> = Wrap<T.Part>
 
 fn build_one<U>(x: U) -> Wrap<U> {
     MW<U>.One(x)
@@ -41,7 +41,7 @@ fn build_pair<U, V>(x: U, y: V) -> Pair<U, V> {
     MP<U, V>.Both(x, y)
 }
 
-fn build_assoc<U: Has>(_b: U, x: U.Item) -> Wrap<U.Item> {
+fn build_assoc<U: Has>(_b: U, x: U.Part) -> Wrap<U.Part> {
     MA<U>.One(x)
 }
 

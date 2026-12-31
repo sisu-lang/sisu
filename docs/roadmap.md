@@ -145,7 +145,13 @@ before milestone 9.
   conform in an `extend` block, one interface for each block
   (`extend Celsius: Convert<Fahrenheit> { ... }`); `extend<T> Stack<T>` and `extend Stack<i64>` add methods to some
   instantiations, and a plain `extend T { ... }` adds methods that follow no
-  interface. Generic code calls the methods of its bounds, and `S.Item` names
+  interface. `extend I { ... }` adds static methods to every type that conforms
+  to a user-defined interface `I` (including `any I`). Bounds and `extend`
+  targets accept associated type bindings such as `I: Iterator<Item = i64>`.
+  `E0197` rejects disallowed projections. Extensions of one interface may share
+  a method name when they bind the same associated type to different outer type
+  constructors
+  ([ADR 0065](adr/0065-interface-extensions-and-iterators.md)). Generic code calls the methods of its bounds, and `S.Item` names
   an associated type through a bound. A call through a bound is static: `mono`
   replaces it with a call of the conformance's method. A type that does not
   meet its conformance, a conformance twice, an interface used as a type and a
@@ -229,6 +235,14 @@ before milestone 9.
   Number types have direct conversions, wrapping conversions (`T(wrapping: x)`),
   and typed literal arguments (`u32(5)`, `f32(0.1)`)
   ([ADR 0056](adr/0056-number-types-convert-only-when-written.md))
+- `Iterator`, `Iterable`, `Range<T>` values and `for` over iterators: `a..b`
+  and `a..=b` build a `Range<i64>` struct value that conforms to
+  `Iterator<Item = i64>`. Every copyable `Iterator` conforms to `Iterable`, and
+  arrays of copyable elements conform to `Iterable`. `for` walks any
+  `Iterable` or `Iterator` (with explicit `move` for move-only iterators, and
+  `E0035` for non-iterables); `string` and `[File]` are not iterable. Lazy and
+  eager iterator methods (`map`, `filter`, `count`, and the rest) are not built
+  yet ([ADR 0065](adr/0065-interface-extensions-and-iterators.md))
 - arrays such as `[i64]` and `[[bool]]`, built with `[1, 2, 3]` or `[0; n]`,
   read and written by index, compared with `==`, and walked with `for x in xs`
   or `for i in 0..n` (`..=` includes the end); `len`, `sum`, `contains`, `push`,
@@ -990,7 +1004,7 @@ settle before work starts.
 | Slices: range indexes, `first`, `last`, `get` | 8 | `mut` parameters (step 1), milestone 9 |
 | Milestone 12: `Result` and `?` | 7, 8 | File I/O, the standard library (11), concurrency |
 | Milestone 9: closures and function types | Slices, structs and `NoCopy` ([ADR 0046](adr/0046-structs-replace-classes.md), [ADR 0057](adr/0057-move-only-structs.md)). Decided in [ADR 0061](adr/0061-closures-capture-by-copy.md) | Iterator methods (9), concurrency |
-| Milestone 9: lazy iterator methods | 8, slices, closures, speed gate | The standard library (11) |
+| Milestone 9: lazy iterator methods | 8, slices, closures, speed gate. Decided in [ADR 0065](adr/0065-interface-extensions-and-iterators.md) | The standard library (11) |
 | Milestone 10: named arguments, default parameters | Decision: argument labels | Tuple/newtype work |
 | Milestone 10: tuples, newtypes | 4 for `print`. Decisions: argument labels (structs landed in ADR 0046) | Generated conformances on request, tuple patterns in closure parameters (9) |
 | Milestone 10: generated conformances on request | 7, 8, structs. Decision: equality and hashing | `Map` keys of user types (11) |
@@ -1085,13 +1099,13 @@ Each is small once its milestone's main feature exists:
   designed on it once.
 - Milestone 9: `for` over any iterator. Milestone 3's `for` lowers to a loop
   over an array or a range. An iterator `for` lowers to a loop that calls
-  `next()` until it returns `None`, before `mir` is built, so a
-  `break` or `return` inside it still releases what the loop holds. A range
-  then becomes a value that can be passed and stored, so the glossary's
-  "range" entry changes with it.
-- Milestone 9: iterator `sum` over `i64` items needs a
-  `where Item == i64`-style constraint or a per-type built-in, since
-  milestone 8 has no `where` clauses.
+  `next()` until it returns `None`. That lowering runs before `mir`, so a
+  `break` or `return` inside the loop still releases what the loop holds.
+  `Range<T>` is a struct value that can be passed and stored
+  ([ADR 0065](adr/0065-interface-extensions-and-iterators.md)).
+- Milestone 9: iterator `sum` uses one `extend Iterable<Item = N>` block per
+  active number type. This needs no `where` clause
+  ([ADR 0065](adr/0065-interface-extensions-and-iterators.md)).
 - Milestone 9: function types, written `(i64, i64) -> i64` as in Swift and
   Kotlin. A named function and a closure have the same type, so a function
   can take, return and store either. A closure that captures nothing is a

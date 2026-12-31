@@ -18,7 +18,8 @@ use crate::ast;
 use crate::conformance::{CHOICE_DEPTH_LIMIT, Entered, Generated, ensure_stack, find, generated};
 use crate::diagnostic::{
     AddBound, BlockNeed, BoundLabel, BoundSite, Definition as Kind, DiagnosticKind, Implied, Make,
-    NoCopyReason, NoOperatorForm, NotConformForm, NotInterface, UnknownForm, WideKind,
+    NoCopyReason, NoOperatorForm, NotConformForm, NotInterface, ProjectionInBindingForm,
+    UnknownForm, WideKind,
 };
 use crate::graph::{components, cycle_through};
 use crate::lang::Dispatch;
@@ -240,6 +241,7 @@ pub(super) struct AssocInfo {
 }
 
 /// A requirement's signature, over the interface's parameters (`Self` first) and then its own.
+#[derive(Clone)]
 pub(super) struct RequirementInfo {
     pub(super) name: ast::Ident,
     /// `fn` through the return type.
@@ -269,13 +271,38 @@ pub(super) struct RequirementInfo {
 }
 
 /// A bound `T: I<A, ...>`, a conformance or an inheritance: the interface and its arguments,
-/// without `Self`.
-#[derive(Clone, Copy)]
+/// without `Self`, plus any associated type bindings `Assoc = Type`.
+#[derive(Clone)]
 pub(super) struct Bound {
     pub(super) interface: InterfaceId,
     pub(super) args: TypeArgs,
+    pub(super) bindings: Option<Rc<[BoundBinding]>>,
     /// Where the bound is written.
     pub(super) at: Span,
+}
+
+impl Bound {
+    pub(super) fn plain(interface: InterfaceId, args: TypeArgs, at: Span) -> Self {
+        Bound {
+            interface,
+            args,
+            bindings: None,
+            at,
+        }
+    }
+
+    pub(super) fn bindings_iter(&self) -> impl Iterator<Item = &BoundBinding> {
+        self.bindings.as_deref().into_iter().flatten()
+    }
+
+    pub(super) fn binding_types(&self) -> impl Iterator<Item = Type> + '_ {
+        self.bindings_iter()
+            .flat_map(|eq| std::iter::once(eq.ty).chain(eq.iargs.get().iter().copied()))
+    }
+
+    pub(super) fn all_types(&self) -> impl Iterator<Item = Type> + '_ {
+        self.args.get().iter().copied().chain(self.binding_types())
+    }
 }
 
 #[cfg(test)]
@@ -283,14 +310,45 @@ thread_local! {
     pub(super) static BOUND_OBLIGATION_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
-/// A bound whose interface arguments are already substituted into the caller's scope.
+/// A bound whose interface arguments and bindings are already substituted into the caller's scope.
 /// Private `args` prevents callers from passing this bound through `subst_args` again.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct AppliedBound {
     pub(super) interface: InterfaceId,
     args: TypeArgs,
+    bindings: Option<Rc<[BoundBinding]>>,
     /// Where the bound is written.
     pub(super) at: Span,
+}
+
+impl AppliedBound {
+    pub(super) fn plain(interface: InterfaceId, at: Span) -> Self {
+        Self {
+            interface,
+            args: TypeArgs::NONE,
+            bindings: None,
+            at,
+        }
+    }
+
+    pub(super) fn binding_types(&self) -> impl Iterator<Item = Type> + '_ {
+        self.bindings
+            .as_deref()
+            .into_iter()
+            .flatten()
+            .flat_map(|eq| std::iter::once(eq.ty).chain(eq.iargs.get().iter().copied()))
+    }
+
+    pub(super) fn all_types(&self) -> impl Iterator<Item = Type> + '_ {
+        self.args.get().iter().copied().chain(self.binding_types())
+    }
+
+    pub(super) fn watch_len(&self) -> usize {
+        self.args.get().len()
+            + self.bindings.as_deref().map_or(0, |list| {
+                list.iter().map(|eq| 1 + eq.iargs.get().len()).sum()
+            })
+    }
 }
 
 /// Whether `NoCopy` is accepted in a bound position.
@@ -299,6 +357,66 @@ pub(super) enum NoCopySite {
     Allowed,
     Interface,
     Assoc,
+}
+
+/// An equality binding `Assoc = Type` written on a bound `T: I<..., Assoc = Type>`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct BoundBinding {
+    /// The interface that declares the associated type (the bound's interface or an inherited one).
+    pub(super) declarer: InterfaceId,
+    /// Arguments of `declarer` in the enclosing scope's terms (without `Self`).
+    pub(super) iargs: TypeArgs,
+    /// Index of the associated type in `self.interfaces[declarer.0].assoc`.
+    pub(super) k: usize,
+    /// The type that `declarer.assoc[k]` is bound to (over the enclosing scope's params).
+    pub(super) ty: Type,
+    /// Span of `Assoc = Type`.
+    pub(super) at: Span,
+}
+
+type BindingList = Option<Rc<[BoundBinding]>>;
+
+fn same_bindings(a: Option<&[BoundBinding]>, b: Option<&[BoundBinding]>) -> bool {
+    let (a, b) = (a.unwrap_or(&[]), b.unwrap_or(&[]));
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| {
+            x.declarer == y.declarer && x.iargs == y.iargs && x.k == y.k && x.ty == y.ty
+        })
+}
+
+fn reduce_bound_list(reducer: &mut super::assoc::AssocReducer<'_, '_>, list: &mut [Bound]) -> bool {
+    let mut changed = false;
+    for bound in list {
+        let (next_args, _) = reducer.reduce_args(bound.args);
+        if next_args != bound.args {
+            bound.args = next_args;
+            changed = true;
+        }
+        if let Some(bindings) = &bound.bindings {
+            let mut b_changed = false;
+            let updated: Vec<BoundBinding> = bindings
+                .iter()
+                .map(|eq| {
+                    let (iargs, _) = reducer.reduce_args(eq.iargs);
+                    let ty = reducer.reduce(eq.ty);
+                    b_changed |= iargs != eq.iargs || ty != eq.ty;
+                    BoundBinding { iargs, ty, ..*eq }
+                })
+                .collect();
+            if b_changed {
+                bound.bindings = Some(updated.into());
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// Whether a binding lives on a type parameter bound or an associated type bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AssocBindingSite {
+    TypeParam,
+    AssocType(InterfaceId),
 }
 
 /// The bounds of one type parameter or associated type, as the checker stores them.
@@ -476,6 +594,36 @@ struct Head {
     queued: std::ops::Range<usize>,
 }
 
+fn has_disallowed_resolved_assoc(ty: Type, site: AssocBindingSite) -> bool {
+    fn visit(ty: Type, owner_iface: InterfaceId, seen: &mut FxHashSet<Type>) -> bool {
+        if !ty.has_assoc() || !seen.insert(ty) {
+            return false;
+        }
+        if let TypeKind::Assoc(base, iface, ..) = ty.kind()
+            && !(matches!(base.kind(), TypeKind::Param(_, 0)) && iface == owner_iface)
+        {
+            return true;
+        }
+        let mut bad = false;
+        let _ = ty.map_children(|child| {
+            if !bad && visit(child, owner_iface, seen) {
+                bad = true;
+            }
+            child
+        });
+        bad
+    }
+    if !ty.has_assoc() {
+        return false;
+    }
+    let owner_iface = match site {
+        AssocBindingSite::TypeParam => return true,
+        AssocBindingSite::AssocType(iface) => iface,
+    };
+    let mut seen = FxHashSet::default();
+    visit(ty, owner_iface, &mut seen)
+}
+
 impl Checker<'_> {
     /// Pass 1b, after every name is known: resolves each interface's inheritance, bounds and
     /// requirement signatures, then reports its inheritance cycles and the requirements that it
@@ -610,6 +758,7 @@ impl Checker<'_> {
         Bound {
             interface: id,
             args: TypeArgs::intern(&own),
+            bindings: None,
             at: interface.name.span,
         }
     }
@@ -632,7 +781,7 @@ impl Checker<'_> {
         self.body.types.set_bounds(
             0,
             vec![Bounds {
-                list: vec![this],
+                list: vec![this.clone()],
                 failed: false,
                 no_copy: false,
                 poisoned_no_copy: false,
@@ -668,7 +817,7 @@ impl Checker<'_> {
             let mut failed = false;
             let mut list = Vec::new();
             for (slot, ty) in row.iter_mut().zip(&param.bounds) {
-                match *slot {
+                match slot {
                     Some(bound)
                         if self.take_no_copy(
                             bound,
@@ -679,7 +828,7 @@ impl Checker<'_> {
                     {
                         *slot = None;
                     }
-                    Some(bound) => list.push(bound),
+                    Some(bound) => list.push(bound.clone()),
                     None if !ty.names_member() => failed = true,
                     None => {}
                 }
@@ -713,7 +862,7 @@ impl Checker<'_> {
             let mut no_copy = false;
             let mut poisoned_no_copy = false;
             let mut list = Vec::new();
-            non_member.retain(|&(_, bound)| {
+            non_member.retain(|(_, bound)| {
                 if self.take_no_copy(
                     bound,
                     NoCopySite::Assoc,
@@ -722,7 +871,7 @@ impl Checker<'_> {
                 ) {
                     false
                 } else {
-                    list.push(bound);
+                    list.push(bound.clone());
                     true
                 }
             });
@@ -871,6 +1020,11 @@ impl Checker<'_> {
         let this = self.enter_interface(interface, id);
         let bounds = self.interfaces[id.0].bounds.clone();
         self.body.types.set_bounds(0, bounds);
+        self.put_assoc_in_scope(id, this.args);
+        if self.resolve_interface_bound_bindings(interface, id) {
+            let bounds = self.interfaces[id.0].bounds.clone();
+            self.body.types.set_bounds(0, bounds);
+        }
         // Checks queued in Loop 1 or during on-demand resolution waited without final bounds.
         self.rescope(head.queued);
         let pending_queued = self
@@ -919,7 +1073,9 @@ impl Checker<'_> {
             let mut queued = Vec::new();
             for param in &requirement.params {
                 let from = self.queued();
-                let ty = self.resolve(&param.ty).ok();
+                let ty = self.resolve(&param.ty).ok().map(|ty| {
+                    super::assoc::reduce_assoc_with(&self.interfaces, &self.body.types.bounds, ty)
+                });
                 queued.push(from..self.queued());
                 params.push(ty);
                 self.declare(&param.name, ty, BindingKind::Param, None);
@@ -929,7 +1085,10 @@ impl Checker<'_> {
             let ret = requirement
                 .ret
                 .as_ref()
-                .map_or(Some(Type::UNIT), |ret| self.resolve(ret).ok());
+                .map_or(Some(Type::UNIT), |ret| self.resolve(ret).ok())
+                .map(|ty| {
+                    super::assoc::reduce_assoc_with(&self.interfaces, &self.body.types.bounds, ty)
+                });
             let ret_queued = from..self.queued();
             self.body.types.truncate_type_params(scope);
             if requirement.mut_self.is_some() {
@@ -1233,8 +1392,8 @@ impl Checker<'_> {
             for entry in &pending.entries {
                 match entry.state {
                     AssocEntryState::Done => {
-                        if let Some(bound) = entry.resolved {
-                            ordered.push((entry.order, bound));
+                        if let Some(bound) = &entry.resolved {
+                            ordered.push((entry.order, bound.clone()));
                         } else {
                             failed = true;
                         }
@@ -1259,7 +1418,7 @@ impl Checker<'_> {
         let mut list = Vec::with_capacity(raw_list.len());
         for bound in raw_list {
             if !self.take_no_copy(
-                bound,
+                &bound,
                 NoCopySite::Assoc,
                 &mut no_copy,
                 &mut poisoned_no_copy,
@@ -1338,7 +1497,7 @@ impl Checker<'_> {
                         let AssocBoundState::Active(pending) = &mut pass1b.assocs[id.0][k] else {
                             unreachable!("completing entry should find Active state");
                         };
-                        pending.entries[entry_idx].resolved = bound;
+                        pending.entries[entry_idx].resolved.clone_from(&bound);
                         pending.entries[entry_idx].state = AssocEntryState::Done;
                     }
                     if bound.is_none() {
@@ -1411,12 +1570,13 @@ impl Checker<'_> {
                     checker.claim_assoc_checks(id, from);
                     let mut member_failed = vec![false; pending.found.len()];
                     for &(i, j) in &pending.members {
-                        match pending.found[i][j] {
+                        match &pending.found[i][j] {
                             Some(bound) if checker.is_no_copy(bound.interface) => {
+                                let bound = bound.clone();
                                 let mut no_copy = false;
                                 let mut poisoned = false;
                                 let _ = checker.take_no_copy(
-                                    bound,
+                                    &bound,
                                     NoCopySite::Interface,
                                     &mut no_copy,
                                     &mut poisoned,
@@ -1459,8 +1619,9 @@ impl Checker<'_> {
 
     /// Records `bound` (or failure) for parameter `place` on interface `id` and drops stale caches.
     fn push_interface_param_bound(&mut self, id: InterfaceId, place: usize, bound: Option<Bound>) {
+        let is_some = bound.is_some();
         if let Some(bound) = bound {
-            self.interfaces[id.0].bounds[place].list.push(bound);
+            self.interfaces[id.0].bounds[place].list.push(bound.clone());
             self.body.types.bounds[place].list.push(bound);
         } else {
             self.interfaces[id.0].bounds[place].failed = true;
@@ -1476,7 +1637,7 @@ impl Checker<'_> {
             u32::try_from(place).expect("an interface should have fewer than 2^32 parameters");
         let param_ty = Type::intern(TypeKind::Param(self.body.types.type_params[place], place32));
         self.body.types.named.remove(&param_ty);
-        if bound.is_some() && !self.body.types.bounds[place].failed {
+        if is_some && !self.body.types.bounds[place].failed {
             self.body.types.unknown.retain(|&u| u != place);
         }
         self.body.types.required.clear();
@@ -1536,7 +1697,7 @@ impl Checker<'_> {
                     #[cfg(test)]
                     super::BOUND_STEPS.set(super::BOUND_STEPS.get() + 1);
                     let bound = checker.bound(&written, this);
-                    checker.push_interface_param_bound(id, place, bound);
+                    checker.push_interface_param_bound(id, place, bound.clone());
                     let res = checker.resolving_params_mut(id);
                     res.pending_ifaces[idx].retain(|&(bj, _)| bj != j);
                     res.resolved_on_demand.push((idx, j, bound));
@@ -1567,7 +1728,7 @@ impl Checker<'_> {
     /// returns `true` when the bound should be stripped from `Bounds::list`.
     fn take_no_copy(
         &mut self,
-        bound: Bound,
+        bound: &Bound,
         site: NoCopySite,
         no_copy: &mut bool,
         poisoned_no_copy: &mut bool,
@@ -1603,7 +1764,8 @@ impl Checker<'_> {
         site: NoCopySite,
     ) -> Vec<Bounds> {
         let queued = self.queued();
-        let at = first + head.len();
+        let head_len = head.len();
+        let at = first + head_len;
         let mut found: Vec<Vec<Option<Bound>>> = (params.iter())
             .map(|param| vec![None; param.bounds.len()])
             .collect();
@@ -1622,7 +1784,7 @@ impl Checker<'_> {
         let mut failed_flags = vec![false; params.len()];
         for (i, (row, param)) in found.iter_mut().zip(params).enumerate() {
             for (slot, ty) in row.iter_mut().zip(&param.bounds) {
-                match *slot {
+                match slot {
                     Some(bound)
                         if self.take_no_copy(
                             bound,
@@ -1645,7 +1807,7 @@ impl Checker<'_> {
                 .iter()
                 .cloned()
                 .chain(found.iter().enumerate().map(|(i, row)| Bounds {
-                    list: row.iter().flatten().copied().collect(),
+                    list: row.iter().flatten().cloned().collect(),
                     failed: failed_flags[i],
                     no_copy: no_copy_flags[i],
                     poisoned_no_copy: poisoned_flags[i],
@@ -1653,7 +1815,7 @@ impl Checker<'_> {
             self.body.types.set_bounds(first, so_far.collect());
             self.resolve_member_bounds(at, params, &mut found, &members);
             for &(i, j) in &members {
-                match found[i][j] {
+                match &found[i][j] {
                     Some(bound)
                         if self.take_no_copy(
                             bound,
@@ -1677,8 +1839,97 @@ impl Checker<'_> {
             poisoned_no_copy: poisoned_flags[i],
         }));
         self.body.types.set_bounds(first, bounds.clone());
+        self.resolve_param_bound_bindings(at, head_len, params, &mut bounds);
+        self.body.types.set_bounds(first, bounds.clone());
         self.rescope(queued..self.queued());
         bounds
+    }
+
+    fn resolve_param_bound_bindings(
+        &mut self,
+        at: usize,
+        head_len: usize,
+        params: &[ast::TypeParam],
+        bounds: &mut [Bounds],
+    ) {
+        let mut any_bindings = false;
+        for (i, param) in params.iter().enumerate() {
+            let place = u32::try_from(at + i)
+                .expect("a declaration should have fewer than 2^32 parameters");
+            let this = Type::intern(TypeKind::Param(param.name.name, place));
+            any_bindings |= self.resolve_bindings_on_bounds(
+                this,
+                &param.bounds,
+                &mut bounds[head_len + i],
+                AssocBindingSite::TypeParam,
+            );
+        }
+        if any_bindings {
+            self.reduce_sibling_bounds(bounds, head_len);
+        }
+    }
+
+    /// Attaches resolved `Assoc = Type` bindings directly onto each matching `Bound` in `target`,
+    /// rejecting bindings on `NoCopy` bounds. Returns whether any binding or error was recorded.
+    fn resolve_bindings_on_bounds(
+        &mut self,
+        this: Type,
+        written_bounds: &[ast::TypeExpr],
+        target: &mut Bounds,
+        site: AssocBindingSite,
+    ) -> bool {
+        let mut changed = false;
+        for ty in written_bounds {
+            let ast::TypeKind::Applied(applied) = &ty.kind else {
+                continue;
+            };
+            if applied.bindings.is_empty() {
+                continue;
+            }
+            if let Some(pos) = target.list.iter().position(|b| b.at == ty.bare) {
+                let bound = target.list[pos].clone();
+                let (resolved, b_failed) =
+                    self.resolve_bound_bindings(&bound, this, &applied.bindings, site);
+                if !resolved.is_empty() {
+                    target.list[pos].bindings = Some(resolved.into());
+                }
+                target.failed |= b_failed;
+                changed = true;
+            } else if matches!(
+                self.meaning(applied.name, names::Site::new(Position::Bound, false)),
+                Resolved::Item(ItemId::Interface(id)) if self.is_no_copy(id)
+            ) {
+                for binding in &applied.bindings {
+                    self.error(DiagnosticKind::UnknownType {
+                        name: binding.name.name.to_string(),
+                        at: binding.name.span,
+                        form: UnknownForm::NoAssociated {
+                            base: applied.name.to_string(),
+                            add: None,
+                        },
+                    });
+                }
+                target.failed = true;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Reduces `bound.args`, `eq.iargs`, and `eq.ty` across sibling parameters to a fixpoint after
+    /// every sibling's bindings are populated so chains in any order produce canonical bounds.
+    fn reduce_sibling_bounds(&self, bounds: &mut [Bounds], head_len: usize) {
+        for _ in 0..super::assoc::REDUCE_CHAIN_LIMIT {
+            let snapshot = bounds.to_vec();
+            let mut reducer = super::assoc::AssocReducer::new(&self.interfaces, &snapshot);
+            let mut changed = false;
+            for param_bounds in &mut bounds[head_len..] {
+                changed |= reduce_bound_list(&mut reducer, &mut param_bounds.list);
+            }
+            if !changed {
+                break;
+            }
+        }
     }
 
     /// Puts the checks `queued` in the scope now in place, which has the bounds that were not in
@@ -1775,7 +2026,7 @@ impl Checker<'_> {
         let res = self.resolving_params_mut(id);
         res.active_param[i] = false;
         res.pending_ifaces[i].retain(|&(bj, _)| bj != j);
-        self.push_interface_param_bound(id, place, bound);
+        self.push_interface_param_bound(id, place, bound.clone());
         bound
     }
 
@@ -1831,8 +2082,8 @@ impl Checker<'_> {
                 res.active_param[i] = false;
                 res.pending_ifaces[i].retain(|&(bj, _)| bj != j);
             }
-            if let Some(bound) = found[i][j] {
-                wave.push((at + i, bound));
+            if let Some(bound) = &found[i][j] {
+                wave.push((at + i, bound.clone()));
             } else {
                 // At once: a later bound of this wave can read the parameter.
                 self.body.types.bounds[at + i].failed = true;
@@ -2081,10 +2332,13 @@ impl Checker<'_> {
             let active_id = pass1b.active?;
             matches!(pass1b.params[active_id.0], ParamsState::Resolving(_)).then_some(active_id)
         });
-        for &(place, bound) in added {
-            self.body.types.bounds[place].list.push(bound);
+        for (place, bound) in added {
+            let place = *place;
+            self.body.types.bounds[place].list.push(bound.clone());
             if let Some(active_id) = active_interface {
-                self.interfaces[active_id.0].bounds[place].list.push(bound);
+                self.interfaces[active_id.0].bounds[place]
+                    .list
+                    .push(bound.clone());
             }
             let Some(mut out) = self
                 .body
@@ -2107,7 +2361,13 @@ impl Checker<'_> {
             // for the bound that is past the limit too (see `Waits`), so none reads the closure
             // before it is made again.
             let before = out.len();
-            let _ = self.extend_closure(receiver, &[bound], &mut out, seen, |_, _| {});
+            let _ = self.extend_closure(
+                receiver,
+                std::slice::from_ref(bound),
+                &mut out,
+                seen,
+                |_, _| {},
+            );
             // Only the added entries are new: the scan follows them, not the whole closure.
             if self.closure_inherits_failed(&out[before..])
                 && !self.body.types.unknown.contains(&place)
@@ -2211,7 +2471,7 @@ impl Checker<'_> {
 
     /// What `build_names` finds for `interface`: built once for the program, as soon as every
     /// interface has its inheritance.
-    fn names_of(&self, interface: InterfaceId) -> Rc<Names> {
+    pub(super) fn names_of(&self, interface: InterfaceId) -> Rc<Names> {
         if let Some(names) = self.declared.borrow().get(&interface) {
             return Rc::clone(names);
         }
@@ -2252,14 +2512,10 @@ impl Checker<'_> {
                     let written = args;
                     let args =
                         (self.type_args_of(&ident, &declared, written, angles, false)).ok()?;
-                    let bound = Bound {
-                        interface: id,
-                        args,
-                        at: ty.bare,
-                    };
+                    let bound = Bound::plain(id, args, ty.bare);
                     if let (Some(this), false) = (this, written.is_empty()) {
                         let ats = written.iter().map(|arg| arg.span).collect();
-                        self.check_arguments(bound, this, ats);
+                        self.check_arguments(bound.clone(), this, ats);
                     }
                     return Some(bound);
                 }
@@ -2520,9 +2776,30 @@ impl Checker<'_> {
                 .map(|b| (b.interface, self.subst_args(b.args, &with)))
                 .collect();
             let found_list: Vec<_> = (found.list.iter()).map(|b| (b.interface, b.args)).collect();
+            let want_bindings: Vec<_> = want
+                .list
+                .iter()
+                .flat_map(Bound::bindings_iter)
+                .map(|b| {
+                    (
+                        b.declarer,
+                        self.subst_args(b.iargs, &with),
+                        b.k,
+                        self.subst(b.ty, &with),
+                    )
+                })
+                .collect();
+            let found_bindings: Vec<_> = found
+                .list
+                .iter()
+                .flat_map(Bound::bindings_iter)
+                .map(|b| (b.declarer, b.iargs, b.k, Some(b.ty)))
+                .collect();
             want.no_copy == found.no_copy
                 && want_list.iter().all(|b| found_list.contains(b))
                 && found_list.iter().all(|b| want_list.contains(b))
+                && want_bindings.iter().all(|b| found_bindings.contains(b))
+                && found_bindings.iter().all(|b| want_bindings.contains(b))
         })
     }
 
@@ -2590,6 +2867,19 @@ impl Checker<'_> {
             if let Err(k) = wide {
                 self.too_wide(place, k);
             }
+            let copyable = self
+                .body
+                .types
+                .bounds
+                .get(place)
+                .is_none_or(|b| !b.no_copy && !b.poisoned_no_copy);
+            if copyable
+                && self.is_iterator(self.lang.iterator)
+                && out.contains(&(self.lang.iterator, TypeArgs::NONE))
+                && !out.contains(&(self.lang.iterable, TypeArgs::NONE))
+            {
+                out.push((self.lang.iterable, TypeArgs::NONE));
+            }
             // The flag is final once its interface signature is done.
             if self.closure_inherits_failed(&out) && !self.body.types.unknown.contains(&place) {
                 self.body.types.unknown.push(place);
@@ -2626,7 +2916,7 @@ impl Checker<'_> {
     /// find draws no report.
     fn too_wide(&mut self, place: usize, k: usize) {
         self.body.types.unknown.push(place);
-        let bound = self.body.types.bounds[place].list[k];
+        let bound = &self.body.types.bounds[place].list[k];
         if self.wide_reported.insert(bound.at) {
             let text = self.source.type_text(bound.at);
             self.error(DiagnosticKind::BoundTooWide {
@@ -2664,7 +2954,7 @@ impl Checker<'_> {
         let name = match holder {
             Holder::Enum(id) => &self.enums[id.0].name,
             Holder::Struct(id) => &self.structs[id.0].name,
-            Holder::Array | Holder::Number(_) => {
+            Holder::Array | Holder::Number(_) | Holder::Interface(_) => {
                 unreachable!("a conforms query keys a struct or an enum")
             }
         };
@@ -2760,6 +3050,9 @@ impl Checker<'_> {
             TypeKind::Assoc(..) => self.assoc_conforms(ty, interface, args),
             TypeKind::Any(..) => self.any_conforms(ty, interface, args),
             TypeKind::Enum(..) | TypeKind::Struct(..) => self.conforms_holder(ty, interface, args),
+            TypeKind::Array(_) if self.is_iterable(interface) => {
+                self.conforms_holder(ty, interface, args)
+            }
             _ => match generated(self.lang, ty, interface) {
                 Generated::Holds => true,
                 Generated::Element(part) => {
@@ -2869,12 +3162,14 @@ impl Checker<'_> {
         // conformance checks the types of its parameters, and with none it holds with no part
         // query. A class has no generated rule: only a written conformance reads its parts. A
         // marked struct is as a marked enum.
-        let holder = holder_of(ty).expect("a key of this walk should be a class, enum or struct");
+        let holder = super::extend::method_holder(ty)
+            .expect("a key of this walk should be a class, enum, struct, or array");
         let own = match holder {
             Holder::Enum(id) => self.marked[id.0],
             Holder::Struct(id) => self.marked[self.enums.len() + id.0],
-            Holder::Array | Holder::Number(_) => {
-                unreachable!("a conforms query keys a struct or an enum")
+            Holder::Array => false,
+            Holder::Number(_) | Holder::Interface(_) => {
+                unreachable!("a conforms query keys a struct, enum, or array")
             }
         };
         let answer = if self.open.depth() > depth_limit() && !own {
@@ -2910,6 +3205,12 @@ impl Checker<'_> {
         if let Some((k, stands)) = find(&self.conformances, interface, ty, args) {
             return self.record_holds(interface, k, stands);
         }
+        if self.is_iterable(interface)
+            && !self.is_move_only(ty)
+            && self.conforms_holder(ty, self.lang.iterator, TypeArgs::NONE)
+        {
+            return true;
+        }
         if interface == self.lang.eq && self.is_move_only(ty) {
             return false;
         }
@@ -2938,18 +3239,43 @@ impl Checker<'_> {
 
     /// Whether the conformance `k` of `interface` holds when its parameters stand for `stands`:
     /// each bound of each parameter holds for the type that stands for it.
-    fn record_holds(&mut self, interface: InterfaceId, k: usize, stands: TypeArgs) -> bool {
+    pub(super) fn record_holds(
+        &mut self,
+        interface: InterfaceId,
+        k: usize,
+        stands: TypeArgs,
+    ) -> bool {
+        self.record_holds_with(interface, k, stands, false)
+    }
+
+    /// `record_holds`, deferring parameters with open inference variables when `allow_open` is
+    /// true. Only interface-extension discovery passes `allow_open = true`.
+    pub(super) fn record_holds_with(
+        &mut self,
+        interface: InterfaceId,
+        k: usize,
+        stands: TypeArgs,
+        allow_open: bool,
+    ) -> bool {
         let Some((_, bounds)) = self.conformance_bounds.get(&(interface, k)) else {
             return true;
         };
         let bounds = bounds.clone();
         for (i, bounds) in bounds.iter().enumerate() {
-            if !bounds.no_copy && !bounds.poisoned_no_copy && self.is_move_only(stands.get()[i]) {
+            let on = if allow_open {
+                self.table.resolve(stands.get()[i])
+            } else {
+                stands.get()[i]
+            };
+            if allow_open && on.holds_infer() {
+                continue;
+            }
+            if !bounds.no_copy && !bounds.poisoned_no_copy && self.is_move_only(on) {
                 return false;
             }
             for b in &bounds.list {
-                let args = self.subst_args(b.args, stands.get());
-                if !self.conforms(stands.get()[i], b.interface, args) {
+                let applied = self.apply_bound(b, stands.get());
+                if !self.conforms_applied(on, &applied) {
                     return false;
                 }
             }
@@ -3092,9 +3418,10 @@ impl Checker<'_> {
         leaf: Type,
         interface: InterfaceId,
         args: TypeArgs,
-    ) -> Option<(Type, InterfaceId, TypeArgs)> {
+    ) -> Option<(Type, InterfaceId, TypeArgs, BindingList)> {
         let mut seen = FxHashSet::default();
         let mut part = (leaf, interface, args);
+        let mut bindings = None;
         let mut blocked = false;
         while let Some((k, stands)) = find(&self.conformances, part.1, part.0, part.2)
             .filter(|&(k, stands)| !self.record_holds(part.1, k, stands))
@@ -3107,30 +3434,36 @@ impl Checker<'_> {
             let (_, bounds) = (self.conformance_bounds.get(&(part.1, k)))
                 .expect("a conformance that a type does not meet should have bounds")
                 .clone();
-            let mut next = None;
+            let mut next: Option<((Type, InterfaceId, TypeArgs), BindingList)> = None;
             for (i, bound) in
-                (bounds.iter().enumerate()).flat_map(|(i, b)| b.list.iter().map(move |&b| (i, b)))
+                (bounds.iter().enumerate()).flat_map(|(i, b)| b.list.iter().map(move |b| (i, b)))
             {
-                let args = self.subst_args(bound.args, stands.get());
-                if self.conforms(stands.get()[i], bound.interface, args) {
+                let applied = self.apply_bound(bound, stands.get());
+                if self.conforms_applied(stands.get()[i], &applied) {
                     continue;
                 }
+                let args = self.resolve_applied_args(&applied);
                 let step = (
                     self.failing_leaf(stands.get()[i], bound.interface, args),
                     bound.interface,
                     args,
                 );
-                if next.is_some_and(|next| next != step) {
+                let step_bindings = applied.bindings.clone();
+                if next.as_ref().is_some_and(|(prev, prev_b)| {
+                    *prev != step || !same_bindings(prev_b.as_deref(), step_bindings.as_deref())
+                }) {
                     return None;
                 }
-                next = Some(step);
+                next = Some((step, step_bindings));
             }
             // A plain generic conformance that fails because a parameter lacks `NoCopy` has no
             // failing interface bound to walk.
-            part = next?;
+            let (step, step_bindings) = next?;
+            part = step;
+            bindings = step_bindings;
             blocked = true;
         }
-        blocked.then_some(part)
+        blocked.then_some((part.0, part.1, part.2, bindings))
     }
 
     /// Closes the strongly connected component that is on `walk.stack` from `from`: each of its
@@ -3162,8 +3495,11 @@ impl Checker<'_> {
         let leaf = self.failing_leaf(ty, interface, TypeArgs::NONE);
         // A part behind the bound of a written conformance is the part to change.
         let blocked = self.blocked_part(leaf, interface, TypeArgs::NONE);
-        let (fix, wants, wants_args) = blocked.unwrap_or((leaf, interface, TypeArgs::NONE));
-        let add = self.add_bound(fix, wants);
+        let (fix, wants, wants_args, wants_bindings) =
+            blocked
+                .clone()
+                .unwrap_or((leaf, interface, TypeArgs::NONE, None));
+        let add = self.add_bound_with(fix, wants, wants_bindings.as_deref());
         // A blocked parameter with no help to write keeps the `needs` label of E0159, which is
         // the only text that names the bound.
         if is_parameter(fix) && (blocked.is_none() || add.is_some()) {
@@ -3381,12 +3717,26 @@ impl Checker<'_> {
 
     /// `interface` with `args`, as a program writes a bound.
     pub(super) fn bound_text(&self, interface: InterfaceId, args: TypeArgs) -> String {
+        self.bound_with_bindings_text(interface, args, None)
+    }
+
+    /// `interface` with `args` and associated type `bindings`, as a program writes a bound.
+    pub(super) fn bound_with_bindings_text(
+        &self,
+        interface: InterfaceId,
+        args: TypeArgs,
+        bindings: Option<&[BoundBinding]>,
+    ) -> String {
         let name = self.interfaces[interface.0].name.name.as_str();
-        let args: Vec<String> = args.get().iter().map(|&ty| self.type_name(ty)).collect();
-        if args.is_empty() {
+        let mut parts: Vec<String> = args.get().iter().map(|&ty| self.type_name(ty)).collect();
+        for eq in bindings.into_iter().flatten() {
+            let assoc = self.interfaces[eq.declarer.0].assoc[eq.k].name.name;
+            parts.push(format!("{assoc} = {}", self.type_name(eq.ty)));
+        }
+        if parts.is_empty() {
             name.to_string()
         } else {
-            format!("{name}<{}>", args.join(", "))
+            format!("{name}<{}>", parts.join(", "))
         }
     }
 
@@ -3414,8 +3764,9 @@ impl Checker<'_> {
         resolved.map_or(args, |out| TypeArgs::intern(&out))
     }
 
-    /// Substitutes `bound.args` once with `with` and resolves or normalizes each argument.
-    pub(super) fn apply_bound(&self, bound: Bound, with: &[Type]) -> AppliedBound {
+    /// Substitutes `bound.args` and `bound.bindings` once with `with` and resolves or normalizes
+    /// each type.
+    pub(super) fn apply_bound(&self, bound: &Bound, with: &[Type]) -> AppliedBound {
         #[cfg(test)]
         BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + 1);
         let substituted = bound.args.subst(with);
@@ -3424,15 +3775,41 @@ impl Checker<'_> {
         } else {
             substituted
         };
+        let bindings = bound.bindings.as_ref().map(|list| {
+            list.iter()
+                .map(|eq| {
+                    let iargs = eq.iargs.subst(with);
+                    let iargs = if iargs.holds_infer() || iargs.has_assoc() {
+                        self.resolve_applied_type_args(iargs)
+                    } else {
+                        iargs
+                    };
+                    let ty = eq.ty.subst(with);
+                    let ty = if ty.holds_infer() || ty.has_assoc() {
+                        self.resolve_applied_arg(ty)
+                    } else {
+                        ty
+                    };
+                    BoundBinding {
+                        declarer: eq.declarer,
+                        iargs,
+                        k: eq.k,
+                        ty,
+                        at: eq.at,
+                    }
+                })
+                .collect()
+        });
         AppliedBound {
             interface: bound.interface,
             args,
+            bindings,
             at: bound.at,
         }
     }
 
     /// Resolves and normalizes open arguments on `bound`, reusing closed arguments directly.
-    pub(super) fn resolve_applied_args(&self, bound: AppliedBound) -> TypeArgs {
+    pub(super) fn resolve_applied_args(&self, bound: &AppliedBound) -> TypeArgs {
         #[cfg(test)]
         BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + 1);
         if !bound.args.holds_infer() {
@@ -3441,45 +3818,77 @@ impl Checker<'_> {
         self.resolve_applied_type_args(bound.args)
     }
 
-    /// Defaults open `Int` arguments on `bound` at the end of a body.
-    /// Returns `None` if an open argument remains.
-    pub(super) fn default_applied_bound(&self, bound: AppliedBound) -> Option<AppliedBound> {
+    /// Defaults open `Int` arguments and bindings on `bound` at the end of a body.
+    /// Returns `None` if an open argument or binding remains.
+    pub(super) fn default_applied_bound(&self, bound: &AppliedBound) -> Option<AppliedBound> {
         #[cfg(test)]
         BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + 1);
-        if !bound.args.holds_infer() {
-            return Some(bound);
-        }
-        let slice = bound.args.get();
-        #[cfg(test)]
-        BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + slice.len());
-        let mut out = Vec::with_capacity(slice.len());
-        for &arg in slice {
-            let arg = self.normalize_concrete(self.table.default_open(arg));
-            if arg.holds_infer() {
-                return None;
+        let args = if bound.args.holds_infer() {
+            let slice = bound.args.get();
+            #[cfg(test)]
+            BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + slice.len());
+            let mut out = Vec::with_capacity(slice.len());
+            for &arg in slice {
+                let arg = self.normalize_concrete(self.table.default_open(arg));
+                if arg.holds_infer() {
+                    return None;
+                }
+                out.push(arg);
             }
-            out.push(arg);
-        }
+            TypeArgs::intern(&out)
+        } else {
+            bound.args
+        };
+        let bindings = match &bound.bindings {
+            None => None,
+            Some(list) => {
+                let mut out = Vec::with_capacity(list.len());
+                for eq in list.iter() {
+                    let ty = self.normalize_concrete(self.table.default_open(eq.ty));
+                    if ty.holds_infer() {
+                        return None;
+                    }
+                    let mut iargs = Vec::with_capacity(eq.iargs.get().len());
+                    for &arg in eq.iargs.get() {
+                        let arg = self.normalize_concrete(self.table.default_open(arg));
+                        if arg.holds_infer() {
+                            return None;
+                        }
+                        iargs.push(arg);
+                    }
+                    out.push(BoundBinding {
+                        declarer: eq.declarer,
+                        iargs: TypeArgs::intern(&iargs),
+                        k: eq.k,
+                        ty,
+                        at: eq.at,
+                    });
+                }
+                Some(out.into())
+            }
+        };
         Some(AppliedBound {
-            args: TypeArgs::intern(&out),
-            ..bound
+            interface: bound.interface,
+            args,
+            bindings,
+            at: bound.at,
         })
     }
 
-    /// Finds the first argument in `bound.args[from..]` that still holds an open variable.
+    /// Finds the first type in `bound.all_types()` at or after `from` that still holds an open
+    /// variable.
     pub(super) fn first_open_applied_arg(
         &self,
-        bound: AppliedBound,
+        bound: &AppliedBound,
         from: usize,
     ) -> Option<(usize, Type)> {
-        if !bound.args.holds_infer() {
+        if !bound.args.holds_infer() && !bound.binding_types().any(Type::holds_infer) {
             return None;
         }
-        let slice = bound.args.get();
-        for (offset, &arg) in slice[from..].iter().enumerate() {
+        for (offset, ty) in bound.all_types().skip(from).enumerate() {
             #[cfg(test)]
             BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + 1);
-            let resolved = self.resolve_applied_arg(arg);
+            let resolved = self.resolve_applied_arg(ty);
             if resolved.holds_infer() {
                 return Some((from + offset, resolved));
             }
@@ -3487,23 +3896,23 @@ impl Checker<'_> {
         None
     }
 
-    /// Returns whether any argument of `bound` holds a local inference variable.
-    pub(super) fn applied_bound_has_local_arg(&self, bound: AppliedBound) -> bool {
-        if !bound.args.holds_infer() {
+    /// Returns whether any argument or binding type of `bound` holds a local inference variable.
+    pub(super) fn applied_bound_has_local_arg(&self, bound: &AppliedBound) -> bool {
+        if !bound.args.holds_infer() && !bound.binding_types().any(Type::holds_infer) {
             return false;
         }
-        for &arg in bound.args.get() {
+        for ty in bound.all_types() {
             #[cfg(test)]
             BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + 1);
-            if self.table.holds_local(arg) {
+            if self.table.holds_local(ty) {
                 return true;
             }
         }
         false
     }
 
-    /// Returns the first open subject or argument to watch and its starting argument cursor.
-    pub(super) fn open_bound_watch(&self, on: Type, bound: AppliedBound) -> Option<(Type, usize)> {
+    /// Returns the first open subject, argument, or binding type to watch and its cursor.
+    pub(super) fn open_bound_watch(&self, on: Type, bound: &AppliedBound) -> Option<(Type, usize)> {
         if on.holds_infer() {
             return Some((on, 0));
         }
@@ -3511,11 +3920,11 @@ impl Checker<'_> {
             .map(|(idx, arg)| (arg, idx))
     }
 
-    /// Returns the open watch target, or `(on, bound.args.get().len())` when `on` and `bound` are
+    /// Returns the open watch target, or `(on, bound.watch_len())` when `on` and `bound` are
     /// closed.
-    pub(super) fn bound_watch_or_closed(&self, on: Type, bound: AppliedBound) -> (Type, usize) {
+    pub(super) fn bound_watch_or_closed(&self, on: Type, bound: &AppliedBound) -> (Type, usize) {
         self.open_bound_watch(on, bound)
-            .unwrap_or_else(|| (on, bound.args.get().len()))
+            .unwrap_or_else(|| (on, bound.watch_len()))
     }
 
     /// Registers `obligation` on `wait_on` inside a kept snapshot.
@@ -3627,17 +4036,42 @@ impl Checker<'_> {
         self.check_copy_param(at, on, bounds, param, &owner, help)
     }
 
-    /// Returns whether `ty` conforms to the pre-substituted `bound`.
-    pub(super) fn conforms_applied(&mut self, ty: Type, bound: AppliedBound) -> bool {
+    fn first_binding_mismatch(
+        &mut self,
+        ty: Type,
+        bound: &AppliedBound,
+    ) -> Option<(BoundBinding, Type, Type)> {
+        let bindings = bound.bindings.as_ref()?;
+        if self.is_unknown(ty) {
+            return None;
+        }
+        for &eq in bindings.iter() {
+            let expected = self.resolve_applied_arg(eq.ty);
+            let iargs = self.resolve_applied_type_args(eq.iargs);
+            let k = u32::try_from(eq.k).expect("an interface should have fewer than 2^32 types");
+            let actual_assoc = Type::intern(TypeKind::Assoc(ty, eq.declarer, iargs, k));
+            let Some(actual) = self.normalize(actual_assoc) else {
+                continue;
+            };
+            if !actual.holds_infer() && !expected.holds_infer() && actual != expected {
+                return Some((eq, actual, expected));
+            }
+        }
+        None
+    }
+
+    /// Returns whether `ty` conforms to the pre-substituted `bound`, including any associated type
+    /// bindings on `bound`.
+    pub(super) fn conforms_applied(&mut self, ty: Type, bound: &AppliedBound) -> bool {
         let args = self.resolve_applied_args(bound);
-        self.conforms(ty, bound.interface, args)
+        self.conforms(ty, bound.interface, args) && self.first_binding_mismatch(ty, bound).is_none()
     }
 
     /// Returns whether `bound` on `on` is closed and fails conformance without reporting.
     pub(super) fn bound_breaks_applied(
         &mut self,
         on: Type,
-        bound: AppliedBound,
+        bound: &AppliedBound,
         arg_cursor: usize,
     ) -> bool {
         #[cfg(test)]
@@ -3646,17 +4080,252 @@ impl Checker<'_> {
         if on.holds_infer() || self.first_open_applied_arg(bound, arg_cursor).is_some() {
             return false;
         }
-        let args = self.resolve_applied_args(bound);
-        !self.conforms(on, bound.interface, args)
+        !self.conforms_applied(on, bound)
     }
 
-    /// Checks that `ty` meets `bound`, whose arguments are already substituted.
+    /// Resolves associated type bindings on `interface`'s type parameters and associated types
+    /// after Pass 1b Loop 1 has filled every interface's `assoc` and `inherits`. Returns whether
+    /// any parameter bound changed.
+    fn resolve_interface_bound_bindings(
+        &mut self,
+        interface: &ast::Interface,
+        id: InterfaceId,
+    ) -> bool {
+        let mut param_changed = false;
+        for (i, param) in interface.type_params.iter().enumerate() {
+            let place = 1 + i;
+            let place32 =
+                u32::try_from(place).expect("an interface should have fewer than 2^32 parameters");
+            let this = Type::intern(TypeKind::Param(param.name.name, place32));
+            let mut target = self.interfaces[id.0].bounds[place].clone();
+            if self.resolve_bindings_on_bounds(
+                this,
+                &param.bounds,
+                &mut target,
+                AssocBindingSite::TypeParam,
+            ) {
+                self.interfaces[id.0].bounds[place] = target;
+                param_changed = true;
+            }
+        }
+        let own_assoc = self.body.types.assoc.clone();
+        let mut assoc_changed = false;
+        for assoc in &interface.assoc {
+            let Some(k) = self.interfaces[id.0]
+                .assoc
+                .iter()
+                .position(|a| a.name.span == assoc.name.span)
+            else {
+                continue;
+            };
+            let Some(this) = own_assoc.at(k).ty else {
+                continue;
+            };
+            let mut target = self.interfaces[id.0].assoc[k].bounds.clone();
+            if self.resolve_bindings_on_bounds(
+                this,
+                &assoc.bounds,
+                &mut target,
+                AssocBindingSite::AssocType(id),
+            ) {
+                self.interfaces[id.0].assoc[k].bounds = target;
+                assoc_changed = true;
+            }
+        }
+        if param_changed || assoc_changed {
+            let assoc_len = self.interfaces[id.0].assoc.len();
+            for _ in 0..super::assoc::REDUCE_CHAIN_LIMIT {
+                let scope_bounds = self.interfaces[id.0].bounds.clone();
+                let mut bounds = scope_bounds.clone();
+                let mut assoc_lists: Vec<Vec<Bound>> = (0..assoc_len)
+                    .map(|k| self.interfaces[id.0].assoc[k].bounds.list.clone())
+                    .collect();
+                let mut head_changed = false;
+                let mut changed_assoc = Vec::new();
+                {
+                    let mut reducer =
+                        super::assoc::AssocReducer::new(&self.interfaces, &scope_bounds);
+                    for param_bounds in &mut bounds[1..] {
+                        head_changed |= reduce_bound_list(&mut reducer, &mut param_bounds.list);
+                    }
+                    for (k, list) in assoc_lists.iter_mut().enumerate() {
+                        if reduce_bound_list(&mut reducer, list) {
+                            changed_assoc.push(k);
+                        }
+                    }
+                }
+                if !head_changed && changed_assoc.is_empty() {
+                    break;
+                }
+                if head_changed {
+                    self.interfaces[id.0].bounds = bounds;
+                    param_changed = true;
+                }
+                for k in changed_assoc {
+                    self.interfaces[id.0].assoc[k].bounds.list =
+                        std::mem::take(&mut assoc_lists[k]);
+                }
+            }
+        }
+        param_changed
+    }
+
+    /// Resolves `written` bindings on `bound` for `this` at `site`, rejecting disallowed
+    /// projections (`E0197`) before and after resolving their types.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps lookup, duplicate check, projection validation, and resolution in one loop"
+    )]
+    pub(super) fn resolve_bound_bindings(
+        &mut self,
+        bound: &Bound,
+        this: Type,
+        written: &[ast::AssocBinding],
+        site: AssocBindingSite,
+    ) -> (Vec<BoundBinding>, bool) {
+        let names = self.names_of(bound.interface);
+        let mut with = Vec::with_capacity(1 + bound.args.get().len());
+        with.push(this);
+        with.extend_from_slice(bound.args.get());
+        let mut out = Vec::with_capacity(written.len());
+        let mut seen: FxHashMap<(InterfaceId, TypeArgs, usize), Span> = FxHashMap::default();
+        let mut failed = false;
+        for binding in written {
+            let found = names
+                .by_name
+                .get(&binding.name.name)
+                .map_or(&[][..], Vec::as_slice);
+            let declaration = match found {
+                &[at] => names.list[at],
+                [] => {
+                    self.error(DiagnosticKind::UnknownType {
+                        name: binding.name.name.to_string(),
+                        at: binding.name.span,
+                        form: UnknownForm::NoAssociated {
+                            base: self.interfaces[bound.interface.0].name.name.to_string(),
+                            add: None,
+                        },
+                    });
+                    failed = true;
+                    continue;
+                }
+                _ => {
+                    self.error(DiagnosticKind::Ambiguous {
+                        method: binding.name.name.to_string(),
+                        receiver: self.interfaces[bound.interface.0].name.name.to_string(),
+                        interfaces: found
+                            .iter()
+                            .map(|&at| {
+                                let d = names.list[at];
+                                self.bound_text(d.declarer, d.args.subst(&with))
+                            })
+                            .collect(),
+                        at: binding.name.span,
+                        help: None,
+                    });
+                    failed = true;
+                    continue;
+                }
+            };
+            let declarer = declaration.declarer;
+            let iargs = declaration.args.subst(&with);
+            let k = declaration.k as usize;
+            if let Some(&first) = seen.get(&(declarer, iargs, k)) {
+                let owner = Some(self.interfaces[declarer.0].name.name.to_string());
+                self.error(super::defined_twice(
+                    Definition::Type,
+                    &binding.name,
+                    crate::diagnostic::Earlier::At {
+                        span: first,
+                        kind: Definition::Type,
+                        owner,
+                    },
+                ));
+                failed = true;
+                continue;
+            }
+            seen.insert((declarer, iargs, k), binding.name.span);
+            if let Some(proj) = self.first_disallowed_projection(&binding.ty, site) {
+                let form = match site {
+                    AssocBindingSite::TypeParam => ProjectionInBindingForm::TypeParam,
+                    AssocBindingSite::AssocType(_) => ProjectionInBindingForm::AssocType,
+                };
+                self.error(DiagnosticKind::ProjectionInBinding {
+                    written: self.source.type_text(proj).into_owned(),
+                    at: proj,
+                    form,
+                });
+                failed = true;
+                continue;
+            }
+            let Ok(ty) = self.resolve(&binding.ty) else {
+                failed = true;
+                continue;
+            };
+            if has_disallowed_resolved_assoc(ty, site) {
+                let form = match site {
+                    AssocBindingSite::TypeParam => ProjectionInBindingForm::TypeParam,
+                    AssocBindingSite::AssocType(_) => ProjectionInBindingForm::AssocType,
+                };
+                self.error(DiagnosticKind::ProjectionInBinding {
+                    written: self.source.type_text(binding.ty.span).into_owned(),
+                    at: binding.ty.span,
+                    form,
+                });
+                failed = true;
+                continue;
+            }
+            out.push(BoundBinding {
+                declarer,
+                iargs,
+                k,
+                ty,
+                at: binding.span,
+            });
+        }
+        (out, failed)
+    }
+
+    fn first_disallowed_projection(
+        &self,
+        ty: &ast::TypeExpr,
+        site: AssocBindingSite,
+    ) -> Option<Span> {
+        match &ty.kind {
+            ast::TypeKind::Member { base, name } => {
+                if let AssocBindingSite::AssocType(iface) = site
+                    && matches!(base.kind, ast::TypeKind::SelfType)
+                    && self.interfaces[iface.0]
+                        .assoc
+                        .iter()
+                        .any(|a| a.name.name == name.name)
+                {
+                    return None;
+                }
+                Some(ty.bare)
+            }
+            ast::TypeKind::Array(element) | ast::TypeKind::Any(element) => {
+                self.first_disallowed_projection(element, site)
+            }
+            ast::TypeKind::Applied(applied) => applied
+                .args
+                .iter()
+                .find_map(|arg| self.first_disallowed_projection(arg, site)),
+            ast::TypeKind::Function { params, ret } => params
+                .iter()
+                .find_map(|p| self.first_disallowed_projection(&p.ty, site))
+                .or_else(|| self.first_disallowed_projection(ret, site)),
+            ast::TypeKind::Name(_) | ast::TypeKind::SelfType => None,
+        }
+    }
+
+    /// Checks that `ty` meets `bound`, whose arguments and bindings are already substituted.
     /// Reports it at `at` when not, and gives the token of the report.
     pub(super) fn check_applied_bound(
         &mut self,
         at: Span,
         ty: Type,
-        bound: AppliedBound,
+        bound: &AppliedBound,
         need: Option<BlockNeed>,
         implied: Option<Span>,
     ) -> Result<(), Reported> {
@@ -3664,6 +4333,28 @@ impl Checker<'_> {
         if self.conforms(ty, bound.interface, args) {
             self.probe_associated(ty, bound.interface, args);
             self.record_shown(ty, bound.interface);
+            if let Some((eq, actual, expected)) = self.first_binding_mismatch(ty, bound) {
+                let assoc_name = self.interfaces[eq.declarer.0].assoc[eq.k]
+                    .name
+                    .name
+                    .to_string();
+                let expected_name = self.type_name(expected);
+                let found_name = self.type_name(actual);
+                let failing = BoundBinding { ty: expected, ..eq };
+                let interface =
+                    self.bound_with_bindings_text(bound.interface, args, Some(&[failing]));
+                return Err(self.error(DiagnosticKind::NotConform {
+                    ty: self.type_name(ty),
+                    interface,
+                    at,
+                    form: NotConformForm::BindingMismatch {
+                        assoc: assoc_name,
+                        expected: expected_name,
+                        found: found_name,
+                        bound: (!eq.at.in_prelude()).then_some(eq.at),
+                    },
+                }));
+            }
             return Ok(());
         }
         let prelude = bound.at.in_prelude();
@@ -3675,6 +4366,8 @@ impl Checker<'_> {
         let owner = if prelude { leaf } else { ty };
         let needs = find(&self.conformances, bound.interface, owner, args)
             .and_then(|(k, stands)| self.failed_bound(bound.interface, k, stands));
+        let array_iterator_help =
+            matches!(ty.kind(), TypeKind::Array(_)) && self.is_iterator(bound.interface);
         Err(self.error(DiagnosticKind::NotConform {
             ty: self.type_name(ty),
             interface: self.bound_text(bound.interface, args),
@@ -3689,6 +4382,7 @@ impl Checker<'_> {
                 make: advice.make,
                 add: advice.add,
                 needs,
+                array_iterator_help,
             },
         }))
     }
@@ -3699,7 +4393,7 @@ impl Checker<'_> {
         &mut self,
         at: Span,
         ty: Type,
-        bound: Bound,
+        bound: &Bound,
         with: &[Type],
     ) -> Result<(), Reported> {
         self.check_bound_of(at, ty, bound, with, None, None)
@@ -3713,13 +4407,13 @@ impl Checker<'_> {
         &mut self,
         at: Span,
         ty: Type,
-        bound: Bound,
+        bound: &Bound,
         with: &[Type],
         need: Option<BlockNeed>,
         implied: Option<Span>,
     ) -> Result<(), Reported> {
         let applied = self.apply_bound(bound, with);
-        self.check_applied_bound(at, ty, applied, need, implied)
+        self.check_applied_bound(at, ty, &applied, need, implied)
     }
 
     /// The help to make `part` conform to `interface` with `args`: a class or an enum with no
@@ -3756,9 +4450,9 @@ impl Checker<'_> {
         let leaf = self.failing_leaf(ty, interface, args);
         // A class or an enum that writes a conformance whose bound fails is not the part to
         // change: the help is for the part behind that bound.
-        let (fix, wants, wants_args) =
-            (self.blocked_part(leaf, interface, args)).unwrap_or((leaf, interface, args));
-        let add = self.add_bound(fix, wants);
+        let (fix, wants, wants_args, wants_bindings) =
+            (self.blocked_part(leaf, interface, args)).unwrap_or((leaf, interface, args, None));
+        let add = self.add_bound_with(fix, wants, wants_bindings.as_deref());
         // `none` is for the label: `make_for` decides the help to write a conformance.
         let none = matches!(leaf.kind(), TypeKind::Struct(..) | TypeKind::Enum(..))
             && find(&self.conformances, interface, leaf, args).is_none();
@@ -3856,6 +4550,18 @@ impl Checker<'_> {
     /// `None` unless `ty` is a type parameter in scope, or an associated type that the user's
     /// program declares, and `interface` takes no type parameters.
     pub(super) fn add_bound(&self, ty: Type, interface: InterfaceId) -> Option<AddBound> {
+        self.add_bound_with(ty, interface, None)
+    }
+
+    /// `add_bound`, carrying associated type `bindings` when a conditional conformance needs them.
+    /// Merges into an existing bound for `interface` instead of duplicating it. Returns `None`
+    /// when `ty` already carries that bound without missing bindings or with a conflict.
+    pub(super) fn add_bound_with(
+        &self,
+        ty: Type,
+        interface: InterfaceId,
+        wants_bindings: Option<&[BoundBinding]>,
+    ) -> Option<AddBound> {
         if self.interfaces[interface.0].type_params.len() != 1 {
             return None;
         }
@@ -3888,9 +4594,37 @@ impl Checker<'_> {
         };
         let mut bounds: Vec<String> = have
             .iter()
-            .map(|b| self.bound_text(b.interface, b.args))
+            .map(|b| self.bound_with_bindings_text(b.interface, b.args, b.bindings.as_deref()))
             .collect();
-        bounds.push(self.bound_text(interface, TypeArgs::NONE));
+        if let Some(pos) = have
+            .iter()
+            .position(|b| b.interface == interface && b.args == TypeArgs::NONE)
+        {
+            let existing = have[pos].bindings.as_deref().unwrap_or(&[]);
+            let wanted = wants_bindings.unwrap_or(&[]);
+            if wanted.is_empty() {
+                return None;
+            }
+            let mut merged = existing.to_vec();
+            for &w in wanted {
+                if let Some(e) = merged
+                    .iter()
+                    .find(|e| e.declarer == w.declarer && e.iargs == w.iargs && e.k == w.k)
+                {
+                    if e.ty != w.ty {
+                        return None;
+                    }
+                } else {
+                    merged.push(w);
+                }
+            }
+            if merged.len() == existing.len() {
+                return None;
+            }
+            bounds[pos] = self.bound_with_bindings_text(interface, TypeArgs::NONE, Some(&merged));
+        } else {
+            bounds.push(self.bound_with_bindings_text(interface, TypeArgs::NONE, wants_bindings));
+        }
         Some(AddBound { site, bounds })
     }
 
@@ -3939,14 +4673,14 @@ impl Checker<'_> {
         &mut self,
         at: Span,
         on: Type,
-        bound: Bound,
+        bound: &Bound,
         with: &[Type],
         call: Option<Span>,
         implied: Option<Span>,
     ) -> Result<(), Reported> {
         let on = self.table.resolve(on);
         let applied = self.apply_bound(bound, with);
-        if let Some((wait_on, arg_cursor)) = self.open_bound_watch(on, applied) {
+        if let Some((wait_on, arg_cursor)) = self.open_bound_watch(on, &applied) {
             self.record_bound_obligation(
                 super::generic::BoundObligation {
                     at,
@@ -3961,7 +4695,7 @@ impl Checker<'_> {
             );
             return Ok(());
         }
-        self.check_applied_bound(at, on, applied, None, implied)
+        self.check_applied_bound(at, on, &applied, None, implied)
     }
 
     /// Runs `check`. `Ok` when it holds, else the token of a report: a failed check of arguments
@@ -3991,7 +4725,7 @@ impl Checker<'_> {
                             call,
                         );
                     }
-                    for &b in &bounds.list {
+                    for b in &bounds.list {
                         let _ =
                             self.check_or_defer_bound(ats[k - 1], with[k], b, &with, call, None);
                     }
@@ -4003,10 +4737,10 @@ impl Checker<'_> {
                 bound,
                 at,
                 base,
-            } => self.check_or_defer_bound(*at, *ty, *bound, &[], call, Some(*base)),
+            } => self.check_or_defer_bound(*at, *ty, bound, &[], call, Some(*base)),
             Check::Any { bound } => match self.why_not_any(bound.interface) {
                 None => Ok(()),
-                Some(reason) => Err(self.cannot_be_any(*bound, reason)),
+                Some(reason) => Err(self.cannot_be_any(bound, reason)),
             },
         }
     }
@@ -4015,7 +4749,7 @@ impl Checker<'_> {
         &mut self,
         ty: Type,
         scope: AppliedScope,
-        mut visit: impl FnMut(&mut Self, usize, Type, Bound, &[Type]) -> bool,
+        mut visit: impl FnMut(&mut Self, usize, Type, &Bound, &[Type]) -> bool,
     ) -> bool {
         let allow_any = matches!(scope, AppliedScope::NominalOrAny);
         let (owner, args, skip, any_head) = match nominal(ty) {
@@ -4043,8 +4777,8 @@ impl Checker<'_> {
             let n_bounds = applied_bounds(self, owner)[k].list.len();
             let on = bound_with[k];
             for j in 0..n_bounds {
-                let bound = applied_bounds(self, owner)[k].list[j];
-                if !visit(self, k, on, bound, bound_with) {
+                let bound = applied_bounds(self, owner)[k].list[j].clone();
+                if !visit(self, k, on, &bound, bound_with) {
                     return false;
                 }
             }
@@ -4451,9 +5185,9 @@ impl Checker<'_> {
 /// The associated types that a bound of an interface declares, in the order of the closure and
 /// by name, and whether the walk stopped at the closure limit.
 pub(super) struct Names {
-    list: Vec<Declaration>,
+    pub(super) list: Vec<Declaration>,
     /// The places in `list` of the declarations of each name.
-    by_name: FxHashMap<Symbol, Vec<usize>>,
+    pub(super) by_name: FxHashMap<Symbol, Vec<usize>>,
     wide: bool,
 }
 
@@ -4512,10 +5246,10 @@ pub(super) struct Declaration {
     name: Symbol,
     /// The interface that declares it, and its arguments over the parameters of the interface
     /// that a bound names.
-    declarer: InterfaceId,
-    args: TypeArgs,
+    pub(super) declarer: InterfaceId,
+    pub(super) args: TypeArgs,
     /// Its place among the types that the declarer declares.
-    k: u32,
+    pub(super) k: u32,
 }
 
 /// What the bounds that write associated types wait for, as `resolve_member_bounds` reads it.

@@ -1,0 +1,10 @@
+error[E0035]: `Point` is not iterable
+  --> E0035-not-iterable-struct.sisu:10:14
+   |
+10 |     for p in Point(x: 1) {
+   |              ^^^^^^^^^^^
+   |
+   = help: `for` takes an array, a range, or a value that conforms to `Iterable`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0035

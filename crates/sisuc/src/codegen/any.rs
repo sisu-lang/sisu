@@ -333,10 +333,6 @@ impl<'ctx> Codegen<'ctx, '_> {
         if let Some(glue) = self.module.get_function(&name) {
             return glue;
         }
-        assert!(
-            !function.prelude,
-            "no table entry should call a method of the prelude"
-        );
         // The receiver is the data, a pointer, whatever the method's `self` is.
         let method_tys: Vec<Type> = std::iter::once(ty)
             .chain(
@@ -390,6 +386,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         }
         // The out pointers of the entry go on to the method, in the order they came.
         forwarded.extend(entry.out_ptrs.into_iter().flatten());
+        let site = function.prelude.then(|| self.text("<prelude>"));
         // The caller borrows a plain move-only argument (`DynArgMode::MoveOnlyRead`), so the entry
         // retains it when the concrete method expects an owned parameter.
         for (i, local) in function.locals[..function.params]
@@ -413,7 +410,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 None,
                 &method_args,
                 OutArgs::Forward(&forwarded),
-                None,
+                site,
             )
             .value;
         // An argument that the method borrows is the entry's to release, after the call.

@@ -1,0 +1,10 @@
+error[E0037]: this function returns `unit`
+ --> E0037-array-iter.sisu:5:12
+  |
+4 | fn f(xs: [i64]) {
+  |    - `f` declares no return type
+5 |     return xs.iter()
+  |            ^^^^^^^^^
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0037

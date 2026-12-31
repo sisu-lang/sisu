@@ -671,7 +671,7 @@ fn a_plus_that_is_checked_again_should_report_the_limit_at_the_use_of_the_alias(
     reason = "table test keeps failing-at-base and must-pass rows together"
 )]
 fn an_associated_type_alias_in_a_struct_field_should_normalize_after_conformances() {
-    const SEQ_INTS: &str = "interface Seq {\n    type Item\n    fn head(self) -> Self.Item\n}\nstruct Ints: Seq {\n    type Item = i64\n    v: i64\n    fn head(self) -> i64 { self.v }\n}\ntype Elem<T> = T.Item\n";
+    const SEQ_INTS: &str = "interface Seq {\n    type Part\n    fn head(self) -> Self.Part\n}\nstruct Ints: Seq {\n    type Part = i64\n    v: i64\n    fn head(self) -> i64 { self.v }\n}\ntype Elem<T> = T.Part\n";
 
     // Must-pass rows that hold before and after the fix.
     for (row, src, expected) in [
@@ -684,7 +684,7 @@ fn an_associated_type_alias_in_a_struct_field_should_normalize_after_conformance
         ),
         (
             "cyclic associated type in struct field alias, unchanged",
-            "interface Seq {\n    type Item\n}\nstruct Loop: Seq {\n    type Item = Elem<Loop>\n}\ntype Elem<T> = T.Item\nstruct Holder {\n    x: Elem<Loop>\n}\nfn main() {}"
+            "interface Seq {\n    type Part\n}\nstruct Loop: Seq {\n    type Part = Elem<Loop>\n}\ntype Elem<T> = T.Part\nstruct Holder {\n    x: Elem<Loop>\n}\nfn main() {}"
                 .to_string(),
             vec![(Code::UnknownType, (5, 17))],
         ),
@@ -751,13 +751,13 @@ fn an_associated_type_alias_in_a_struct_field_should_normalize_after_conformance
         ),
         (
             "struct method returning Leaf through alias",
-            "interface Seq {\n    type Item\n}\nstruct Leaf {\n    n: i64\n}\nstruct Boxed: Seq {\n    type Item = Leaf\n}\ntype Elem<T> = T.Item\nstruct Holder {\n    x: Elem<Boxed>\n    fn get(self) -> Leaf { self.x }\n}\nfn main() {\n    let h = Holder(x: Leaf(n: 7))\n    print(h.get().n)\n}"
+            "interface Seq {\n    type Part\n}\nstruct Leaf {\n    n: i64\n}\nstruct Boxed: Seq {\n    type Part = Leaf\n}\ntype Elem<T> = T.Part\nstruct Holder {\n    x: Elem<Boxed>\n    fn get(self) -> Leaf { self.x }\n}\nfn main() {\n    let h = Holder(x: Leaf(n: 7))\n    print(h.get().n)\n}"
                 .to_string(),
             vec![],
         ),
         (
-            "generated Eq with non-Eq Item",
-            "interface Seq {\n    type Item\n}\nstruct Plain { d: any Display }\nstruct Ints: Seq {\n    type Item = Plain\n}\ntype Elem<T> = T.Item\nstruct Holder: Eq {\n    x: Elem<Ints>\n}\nfn main() {\n    let a = Holder(x: Plain(d: 1))\n    let b = Holder(x: Plain(d: 1))\n    print(a == b)\n}"
+            "generated Eq with non-Eq Part",
+            "interface Seq {\n    type Part\n}\nstruct Plain { d: any Display }\nstruct Ints: Seq {\n    type Part = Plain\n}\ntype Elem<T> = T.Part\nstruct Holder: Eq {\n    x: Elem<Ints>\n}\nfn main() {\n    let a = Holder(x: Plain(d: 1))\n    let b = Holder(x: Plain(d: 1))\n    print(a == b)\n}"
                 .to_string(),
             vec![(Code::ConformanceBody, (9, 16)), (Code::NoOperator, (15, 11))],
         ),
@@ -773,7 +773,7 @@ fn an_associated_type_alias_in_a_struct_field_should_normalize_after_conformance
     }
 
     // Unused struct still normalizes its field type in TIR.
-    let unused_src = "interface Seq {\n    type Item\n    fn head(self) -> Self.Item\n}\nstruct _Ints: Seq {\n    type Item = i64\n    v: i64\n    fn head(self) -> i64 { self.v }\n}\ntype Elem<T> = T.Item\nstruct _Holder {\n    x: Elem<_Ints>\n}\nfn main() {\n    print(1)\n}";
+    let unused_src = "interface Seq {\n    type Part\n    fn head(self) -> Self.Part\n}\nstruct _Ints: Seq {\n    type Part = i64\n    v: i64\n    fn head(self) -> i64 { self.v }\n}\ntype Elem<T> = T.Part\nstruct _Holder {\n    x: Elem<_Ints>\n}\nfn main() {\n    print(1)\n}";
     let (program, ds) = checked(unused_src);
     if !ds.is_empty() {
         red.push(format!("row `unused struct`: unexpected {ds:?}"));
@@ -859,46 +859,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic(\"unreachable\")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -1045,9 +1045,9 @@ fn open_form_bounded_alias_joins_should_succeed() {
 
 #[test]
 fn assoc_alias_joins_should_normalize_and_preserve_bounds() {
-    // GIVEN associated-type aliases joined with concrete or generic `U.Item` peers
+    // GIVEN associated-type aliases joined with concrete or generic `U.Part` peers
     // WHEN checked in either order
-    // THEN concrete `Assoc` types normalize and generic `U.Item` joins preserve bounds
+    // THEN concrete `Assoc` types normalize and generic `U.Part` joins preserve bounds
     let mut red = Vec::new();
     for (row, body, wanted) in [
         (
@@ -1098,16 +1098,16 @@ fn assoc_alias_joins_should_normalize_and_preserve_bounds() {
 
     for (row, body) in [
         (
-            "TwoItem before generic U.Item",
+            "TwoItem before generic U.Part",
             "let x = [TwoItem(a: None, b: None), v]",
         ),
         (
-            "generic U.Item before TwoItem",
+            "generic U.Part before TwoItem",
             "let x = [v, TwoItem(a: None, b: None)]",
         ),
     ] {
         let src = format!(
-            "{BOUNDED_ALIAS_JOIN_DECLS}fn f<U: Has>(v: Two<U, U.Item>) -> [Two<U, U.Item>] {{\n    {body}\n    x\n}}\nfn main() {{}}\n"
+            "{BOUNDED_ALIAS_JOIN_DECLS}fn f<U: Has>(v: Two<U, U.Part>) -> [Two<U, U.Part>] {{\n    {body}\n    x\n}}\nfn main() {{}}\n"
         );
         let (_, ds) = checked(&src);
         let found = errors(&src, &ds);
@@ -1116,9 +1116,9 @@ fn assoc_alias_joins_should_normalize_and_preserve_bounds() {
             continue;
         }
         let ty = alias_join_local_type(&src, "x");
-        if ty != "[Two<U, U.Item>]" {
+        if ty != "[Two<U, U.Part>]" {
             red.push(format!(
-                "row `{row}`: type `{ty}`, wanted `[Two<U, U.Item>]`"
+                "row `{row}`: type `{ty}`, wanted `[Two<U, U.Part>]`"
             ));
         }
     }
@@ -1136,7 +1136,7 @@ fn bounded_generic_alias_open_form_should_report_mismatch_and_implied_bound() {
     // GIVEN bounded generic aliases that reject invalid widening or fail an associated-type bound
     // WHEN checked in joins
     // THEN invalid widening reports E0032 (matching direct Box) and associated-type failure keeps
-    //      its secondary implied-bound span on `T.Item`
+    //      its secondary implied-bound span on `T.Part`
     let mut red = Vec::new();
     for (row, body) in [
         (
@@ -1160,7 +1160,7 @@ fn bounded_generic_alias_open_form_should_report_mismatch_and_implied_bound() {
         }
     }
 
-    // `let _ = [TwoItem(a: Some(1), b: None)]` reports E0154 with secondary span at `T.Item`.
+    // `let _ = [TwoItem(a: Some(1), b: None)]` reports E0154 with secondary span at `T.Part`.
     let implied_src = format!(
         "{BOUNDED_ALIAS_JOIN_DECLS}fn main() {{\n    let _ = [TwoItem(a: Some(1), b: None)]\n}}\n"
     );
@@ -1168,10 +1168,10 @@ fn bounded_generic_alias_open_form_should_report_mismatch_and_implied_bound() {
     let found = errors(&implied_src, &ds);
     let alias_line = "type TwoItem<T> = Two<T, ";
     let item_start = implied_src
-        .find("type TwoItem<T> = Two<T, T.Item>")
+        .find("type TwoItem<T> = Two<T, T.Part>")
         .expect("`TwoItem` alias should exist")
         + alias_line.len();
-    let want_span = Span::new(item_start, item_start + "T.Item".len());
+    let want_span = Span::new(item_start, item_start + "T.Part".len());
     if found.len() != 1 || found[0].0 != Code::NotConform {
         red.push(format!(
             "row `TwoItem implied bound`: found {found:?}, wanted single E0154"
@@ -1307,7 +1307,7 @@ fn bounded_generic_alias_open_form_should_reject_enum_any_and_assoc_widening() {
             vec![Code::Mismatch],
         ),
         (
-            "associated-type alias with failing defaulted Int bound on Item",
+            "associated-type alias with failing defaulted Int bound on Part",
             "let _ = [TwoMarkItem(a: Some(Wrap(v: 1)), b: None)]",
             vec![Code::NotConform],
         ),
@@ -1465,19 +1465,19 @@ fn assoc_alias_joins_and_deferred_uses_should_normalize() {
 
     for (row, body) in [
         (
-            "deferred format precision on settled Wrap<f64>.Item",
+            "deferred format precision on settled Wrap<f64>.Part",
             "let x = Some(Wrap(v: 1.5))\n    let y = None\n    let ps = [TwoItem(a: y, b: None)]\n    if let Some(f) = ps[0].b {\n        print(\"{f:.2}\")\n    }\n    let _s = if true { x } else { y }",
         ),
         (
-            "deferred array fill on settled Wrap<i64>.Item",
+            "deferred array fill on settled Wrap<i64>.Part",
             "let x = Some(Wrap(v: 42))\n    let y = None\n    let ps = [TwoItem(a: y, b: None)]\n    if let Some(item) = ps[0].b {\n        let _arr = [item; 3]\n    }\n    let _s = if true { x } else { y }",
         ),
         (
-            "coalesce on settled Wrap<i64>.Item",
+            "coalesce on settled Wrap<i64>.Part",
             "let x = None\n    let ps = [TwoItem(a: x, b: None)]\n    let _s: Wrap<i64>? = x\n    print(ps[0].b ?? 7)",
         ),
         (
-            "arithmetic and negation on settled Wrap<i64>.Item",
+            "arithmetic and negation on settled Wrap<i64>.Part",
             "let x = None\n    let p = TwoItem(a: x, b: Some(7))\n    let _s: Wrap<i64>? = x\n    let n = -(p.b ?? 0)\n    print((p.b ?? 0) + n)",
         ),
     ] {
@@ -1497,23 +1497,23 @@ fn assoc_alias_joins_and_deferred_uses_should_normalize() {
 #[test]
 fn dbg_and_print_of_assoc_alias_should_normalize_shown_types() {
     // GIVEN `dbg(x)` or `print(x)` on `TwoItem` before a settling annotation, where `Shown` lives
-    //       only inside `Wrap<Shown>.Item`
+    //       only inside `Wrap<Shown>.Part`
     // WHEN unused-name analysis checks `Shown.field`
     // THEN `dbg` attaches its secondary label and `print` marks `Shown.field` read
     judge_unused();
     let decls = "\
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     _v: i64
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     _a: A?
     _b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 struct Shown {
     field: i64
 }
@@ -1544,23 +1544,23 @@ struct Shown {
 fn specialized_conformance_assoc_alias_join_should_succeed() {
     // GIVEN a specialized conformance `extend Wrap<i64>: Has` and an open `TwoItem` call with `1`
     // WHEN joined with `TwoItem(a: None, b: None)`
-    // THEN `Wrap<?int>.Item` stays open until `1` defaults to `i64` and settles
+    // THEN `Wrap<?int>.Part` stays open until `1` defaults to `i64` and settles
     //      `[Two<Wrap<i64>, i64>]`
     let src = "\
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T> {
     v: T
 }
 extend Wrap<i64>: Has {
-    type Item = i64
+    type Part = i64
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn main() {
     let x = [TwoItem(a: Some(Wrap(v: 1)), b: None), TwoItem(a: None, b: None)]
 }
@@ -1570,19 +1570,19 @@ fn main() {
 
     let ret_src = "\
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T> {
     v: T
 }
 extend Wrap<i64>: Has {
-    type Item = i64
+    type Part = i64
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn make_twos() -> [Two<Wrap<i64>, i64>] {
     let x = [TwoItem(a: Some(Wrap(v: 1)), b: None), TwoItem(a: None, b: None)]
     x
@@ -1597,14 +1597,14 @@ fn main() {
 
 #[test]
 fn assoc_type_parameter_operators_should_reject_invalid_uses() {
-    // GIVEN a generic function taking a type parameter's associated type `x: T.Item`
+    // GIVEN a generic function taking a type parameter's associated type `x: T.Part`
     // WHEN used in unary negation or binary addition
     // THEN each invalid use reports its expected error instead of staying deferred
     let neg_src = "\
 interface Has {
-    type Item
+    type Part
 }
-fn bad_neg<T: Has>(x: T.Item) {
+fn bad_neg<T: Has>(x: T.Part) {
     let _ = -x
 }
 fn main() {}
@@ -1612,14 +1612,14 @@ fn main() {}
     let (_, neg_ds) = checked(neg_src);
     assert!(
         !neg_ds.is_empty(),
-        "negation of T.Item should report an error"
+        "negation of T.Part should report an error"
     );
 
     let add_src = "\
 interface Has {
-    type Item
+    type Part
 }
-fn bad_add<T: Has>(x: T.Item) {
+fn bad_add<T: Has>(x: T.Part) {
     let _ = x + x
 }
 fn main() {}
@@ -1628,7 +1628,7 @@ fn main() {}
     assert_eq!(
         add_ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
         [Code::ParamLacks],
-        "addition of T.Item should report E0152, got {add_ds:?}"
+        "addition of T.Part should report E0152, got {add_ds:?}"
     );
 }
 
@@ -1657,19 +1657,19 @@ fn main() {
 
     let cmp_settled_src = "\
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T> {
     v: T
 }
 extend<T> Wrap<T>: Has {
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn main() {
     let x = None
     let ps = [TwoItem(a: x, b: None)]
@@ -1683,13 +1683,13 @@ fn main() {
 
     let cmp_unsettled_src = "\
 interface Has {
-    type Item
+    type Part
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn main() {
     let x = None
     let ps = [TwoItem(a: x, b: None)]
@@ -1766,19 +1766,19 @@ fn open_local_assoc_argument_mismatch_should_report_e0032_without_panicking() {
 
 #[test]
 fn subst_args_should_normalize_concrete_sibling_beside_unresolved_assoc() {
-    // GIVEN an interface `Has` with `type Item`, `Wrap<T>: Has { type Item = T }`, and `Bad`
+    // GIVEN an interface `Has` with `type Part`, `Wrap<T>: Has { type Part = T }`, and `Bad`
     //       with no `Has` conformance
-    // WHEN `subst_args` substitutes `[Wrap<i64>, Bad]` into `[A.Item, B.Item]`
-    // THEN `Wrap<i64>.Item` normalizes to `i64` while `Bad.Item` stays unchanged
+    // WHEN `subst_args` substitutes `[Wrap<i64>, Bad]` into `[A.Part, B.Part]`
+    // THEN `Wrap<i64>.Part` normalizes to `i64` while `Bad.Part` stays unchanged
     let decls = "\
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T> {
     v: T
 }
 extend<T> Wrap<T>: Has {
-    type Item = T
+    type Part = T
 }
 struct Bad {}
 ";
@@ -1803,21 +1803,21 @@ struct Bad {}
 fn nested_held_assoc_arguments_should_settle_outer_before_inner() {
     let base = "\
 interface Source {
-    type Item
+    type Part
 }
 struct Good: Source {
-    type Item = i64
+    type Part = i64
 }
 struct Pair: Source {
-    type Item = bool
+    type Part = bool
 }
 struct Str: Source {
-    type Item = string
+    type Part = string
 }
 struct Wrap<T> {
     v: T
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 ";
@@ -1831,7 +1831,7 @@ fn put<S: Source>(_v: S.Item) -> S? {
         (
             "valid nested defaulted-int outer and open-local inner",
             format!(
-                "{base}extend Wrap<i64>: Source {{\n    type Item = i64\n}}\nfn f(p: Pair?) {{ let mut y = None; let _a = [put({{ y = put(true); 1 }}), Some(Wrap(v: 1))]; y = p }}\nfn main() {{}}\n"
+                "{base}extend Wrap<i64>: Source {{\n    type Part = i64\n}}\nfn f(p: Pair?) {{ let mut y = None; let _a = [put({{ y = put(true); 1 }}), Some(Wrap(v: 1))]; y = p }}\nfn main() {{}}\n"
             ),
         ),
         (
@@ -1844,15 +1844,15 @@ fn put<S: Source>(_v: S.Item) -> S? {
             "valid nested inner-unlocks-outer open-local",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct Good: Source {
-    type Item = i64
+    type Part = i64
 }
 struct Pair: Source {
-    type Item = Good?
+    type Part = Good?
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f(p: Pair?) {
@@ -1869,18 +1869,18 @@ fn main() {}
             "valid nested inner-unlocks-outer int wrap",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct Pair: Source {
-    type Item = u8
+    type Part = u8
 }
 struct Wrap<T> {
     v: T
 }
 extend Wrap<u8>: Source {
-    type Item = i64
+    type Part = i64
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f(p: Pair?) {
@@ -1897,18 +1897,18 @@ fn main() {}
             "valid 3-level inner-unlocks-middle-unlocks-outer",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct Good: Source {
-    type Item = i64
+    type Part = i64
 }
 struct Mid: Source {
-    type Item = Good?
+    type Part = Good?
 }
 struct Outer: Source {
-    type Item = Mid?
+    type Part = Mid?
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f(o: Outer?) {
@@ -1964,18 +1964,18 @@ fn final_held_assoc_settlement_should_not_default_before_concrete_or_defaulted_u
             "non-nested invalid argument beside ByteWrap unlocked by concrete sibling",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct BytePair: Source {
-    type Item = u8
+    type Part = u8
 }
 struct ByteWrap<T> {
     v: T
 }
 extend ByteWrap<u8>: Source {
-    type Item = i64
+    type Part = i64
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f(p: BytePair?) {
@@ -1993,21 +1993,21 @@ fn main() {}
             "2-hop int chain invalid argument beside HopA unlocked by HopB",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct HopA<T> {
     v: T
 }
 extend HopA<u8>: Source {
-    type Item = i64
+    type Part = i64
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f() {
@@ -2024,18 +2024,18 @@ fn main() {}
             "f64 unlocker via non-local Kind::Int invalid argument",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct FloatPair: Source {
-    type Item = f64
+    type Part = f64
 }
 struct FloatWrap<T> {
     v: T
 }
 extend FloatWrap<f64>: Source {
-    type Item = i64
+    type Part = i64
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn tie<T>(_w: [FloatWrap<T>?], v: T) -> T {
@@ -2054,15 +2054,15 @@ fn main() {}
             "reported_open unlocked by concrete sibling still checks argument",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct Good: Source {
-    type Item = i64
+    type Part = i64
 }
 struct Pair: Source {
-    type Item = Good?
+    type Part = Good?
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f(p: Pair?) {
@@ -2092,21 +2092,21 @@ fn main() {}
             "nested distinct Wrap<i64> vs Wrap<u8>",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct BytePair: Source {
-    type Item = u8
+    type Part = u8
 }
 struct Wrap<T> {
     v: T
 }
 extend Wrap<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Wrap<u8>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f(p: BytePair?) {
@@ -2123,21 +2123,21 @@ fn main() {}
             "2-hop int chain valid argument places 42 into HopA<u8>",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct HopA<T> {
     v: T
 }
 extend HopA<u8>: Source {
-    type Item = i64
+    type Part = i64
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f() {
@@ -2154,31 +2154,31 @@ fn main() {}
             "3-stage Pair + HopA + HopB resets to Concrete before defaulting Pair",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct Pair<A, B> {
     a: A
     b: B
 }
 extend Pair<u8, i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Pair<u8, u8>: Source {
-    type Item = u8
+    type Part = u8
 }
 struct HopA<T> {
     v: T
 }
 extend HopA<u8>: Source {
-    type Item = u8
+    type Part = u8
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f() {
@@ -2197,18 +2197,18 @@ fn main() {}
             "f64 unlocker via non-local Kind::Int places 42 into FloatWrap<f64>",
             "\
 interface Source {
-    type Item
+    type Part
 }
 struct FloatPair: Source {
-    type Item = f64
+    type Part = f64
 }
 struct FloatWrap<T> {
     v: T
 }
 extend FloatWrap<f64>: Source {
-    type Item = i64
+    type Part = i64
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn tie<T>(_w: [FloatWrap<T>?], v: T) -> T {
@@ -2251,8 +2251,8 @@ interface Boxed<T> {
     fn get(self) -> T
 }
 interface Source {
-    type Item
-    fn show_item(self, v: Self.Item)
+    type Part
+    fn show_item(self, v: Self.Part)
 }
 struct S {}
 extend S: Boxed<i64> {
@@ -2262,7 +2262,7 @@ struct Wrap<T> {
     v: T
 }
 extend<T: Display> Wrap<T>: Source {
-    type Item = any Boxed<T>
+    type Part = any Boxed<T>
     fn show_item(self, v: any Boxed<T>) {
         print(v.get())
     }
@@ -2271,14 +2271,14 @@ struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
     fn show_item(self, v: u8) { print(v) }
 }
 struct Carrier<X: Source> {
-    item: X.Item?
+    item: X.Part?
     host: X?
 }
-fn put<X: Source>(v: X.Item) -> Carrier<X> {
+fn put<X: Source>(v: X.Part) -> Carrier<X> {
     Carrier(item: Some(v), host: None)
 }
 fn main() {
@@ -2303,7 +2303,7 @@ interface Boxed<T> {
     fn get(self) -> T
 }
 interface Source {
-    type Item
+    type Part
 }
 struct S {}
 extend S: Boxed<i64> {
@@ -2313,15 +2313,15 @@ struct Wrap<T> {
     v: T
 }
 extend<T: Display> Wrap<T>: Source {
-    type Item = (any Boxed<T>)?
+    type Part = (any Boxed<T>)?
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<X: Source>(_v: X.Item) -> X? {
+fn put<X: Source>(_v: X.Part) -> X? {
     None
 }
 fn main() {
@@ -2372,24 +2372,24 @@ fn final_held_default_should_preserve_pre_existing_conflicting_later_u8_rejectio
     // Control rows that pass both before and after `#905`.
     let base = "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -2414,25 +2414,25 @@ fn main() {{
             "two_open_int_assoc",
             "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Pair<A, B> {
     a: A
     b: B
 }
 extend Pair<i64, i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Pair<i64, u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -2455,7 +2455,7 @@ interface Inner {
     type Out: Display
 }
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Box1<T> {
     v: T
@@ -2470,15 +2470,15 @@ struct Outer<T> {
     v: T
 }
 extend<T: Inner> Outer<T>: Source {
-    type Item = T.Out
+    type Part = T.Out
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -2561,24 +2561,24 @@ fn main() {{
 fn final_held_default_should_accept_chained_and_ordered_settlement() {
     let base = "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -2605,7 +2605,7 @@ struct OnlyU8<T> {{
     v: T
 }}
 extend OnlyU8<u8>: Source {{
-    type Item = u8
+    type Part = u8
 }}
 fn main() {{
     let n1 = 5
@@ -2625,8 +2625,8 @@ interface Boxed<T> {
     fn get(self) -> T
 }
 interface Source {
-    type Item
-    fn show_item(self, v: Self.Item)
+    type Part
+    fn show_item(self, v: Self.Part)
 }
 struct S {}
 extend S: Boxed<u8> {
@@ -2636,7 +2636,7 @@ struct Wrap<T> {
     v: T
 }
 extend<T: Display> Wrap<T>: Source {
-    type Item = any Boxed<T>
+    type Part = any Boxed<T>
     fn show_item(self, v: any Boxed<T>) {
         print(v.get())
     }
@@ -2645,14 +2645,14 @@ struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
     fn show_item(self, v: u8) { print(v) }
 }
 struct Carrier<X: Source> {
-    item: X.Item?
+    item: X.Part?
     host: X?
 }
-fn put<X: Source>(v: X.Item) -> Carrier<X> {
+fn put<X: Source>(v: X.Part) -> Carrier<X> {
     Carrier(item: Some(v), host: None)
 }
 fn main() {
@@ -2678,7 +2678,7 @@ struct Pair<A, B> {{
     b: B
 }}
 extend Pair<u8, i64>: Source {{
-    type Item = u8
+    type Part = u8
 }}
 fn main() {{
     let x = 1
@@ -2711,7 +2711,7 @@ struct Outer<T> {{
     v: T
 }}
 extend<T: Inner> Outer<T>: Source {{
-    type Item = T.Out
+    type Part = T.Out
 }}
 fn main() {{
     let x = 1
@@ -2735,7 +2735,7 @@ struct Pair<A, B> {{
     b: B
 }}
 extend<T: Display> Pair<T, T>: Source {{
-    type Item = T
+    type Part = T
 }}
 fn main() {{
     let x: u8 = 1
@@ -2754,28 +2754,28 @@ fn main() {{
             "generic_interface_arg_retry_priority",
             "\
 interface Source<T> {
-    type Item: Display
+    type Part: Display
 }
 struct Tag {}
 extend Tag: Source<u8> {
-    type Item = u8
+    type Part = u8
 }
 struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Source<i64> {
-    type Item = u8
+    type Part = u8
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source<i64> {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source<i64> {
-    type Item = string
+    type Part = string
 }
-fn put<T, S: Source<T>>(_t: T, _v: S.Item) -> S? {
+fn put<T, S: Source<T>>(_t: T, _v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -2813,7 +2813,7 @@ struct Wrap<T> {{
     v: T
 }}
 extend<T: Display> Wrap<T>: Source {{
-    type Item = T
+    type Part = T
 }}
 fn main() {{
     let n1 = 5
@@ -2828,21 +2828,21 @@ fn main() {{
             "non_assoc_literal_beside_final_concrete_u8",
             "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Wrap<T> {
     v: T
 }
 extend<T: Display> Wrap<T>: Source {
-    type Item = T
+    type Part = T
 }
 struct ConstU8<T> {
     v: T
 }
 extend ConstU8<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -2940,24 +2940,24 @@ fn main() {{
 fn final_held_default_should_settle_unconstrained_roots_before_constrained() {
     let base = "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -2970,24 +2970,24 @@ fn text<T>(_x: T) -> string {
             "3a_astra2_order1",
             "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = string
+    type Part = string
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -3009,24 +3009,24 @@ fn main() {
             "3b_astra2_order2",
             "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = string
+    type Part = string
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -3083,7 +3083,7 @@ struct Pair<A, B> {{
     b: B
 }}
 extend Pair<u8, i64>: Source {{
-    type Item = u8
+    type Part = u8
 }}
 fn main() {{
     let x = 1
@@ -3197,7 +3197,7 @@ interface Boxed<T> {
     fn get(self) -> T
 }
 interface Source {
-    type Item
+    type Part
 }
 struct S {}
 extend S: Boxed<i64> {
@@ -3207,15 +3207,15 @@ struct Wrap<T> {
     v: T
 }
 extend<T: Display> Wrap<T>: Source {
-    type Item = any Boxed<T>
+    type Part = any Boxed<T>
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<X: Source>(_v: X.Item) -> X? {
+fn put<X: Source>(_v: X.Part) -> X? {
     None
 }
 fn main() {
@@ -3252,22 +3252,22 @@ interface Boxed<T> {
     fn get(self) -> T
 }
 interface Has<U> {
-    type Item
+    type Part
 }
 struct Wrap<T> {
     v: T
 }
 extend<T: Display> Wrap<T>: Has<i64> {
-    type Item = any Boxed<T>
+    type Part = any Boxed<T>
 }
 struct GiveU8 {}
 extend GiveU8: Has<i64> {
-    type Item = u8
+    type Part = u8
 }
-fn put<X: Has<i64>>(_v: X.Item) -> X? {
+fn put<X: Has<i64>>(_v: X.Part) -> X? {
     None
 }
-fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) {
+fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Part) {
     c = c
 }
 ";
@@ -3316,28 +3316,28 @@ fn main() {{
             "cycle_clash_default_i64_before_deferred_mut_u8",
             "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 interface Has<U> {
-    type Item
+    type Part
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct GiveU8 {}
 extend GiveU8: Has<i64> {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
-fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) {
+fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Part) {
     c = c
 }
 fn main() {
@@ -3412,21 +3412,21 @@ fn main() {
         "generic_param_preserved_on_default should check clean: {ds:?}"
     );
 
-    // Self-referential `Clash<?n1>.Item` binds `n1 = i64`, so passing `n1` to `Item = u8` fails.
+    // Self-referential `Clash<?n1>.Part` binds `n1 = i64`, so passing `n1` to `Part = u8` fails.
     let self_ref_src = "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -3451,10 +3451,10 @@ fn final_held_default_should_accept_shared_same_pair_dag_and_exact_box_retry() {
 
     // 5_same_pair_dag_26: 26-deep shared Pair DAG checks in milliseconds via `seen_eq`.
     let mut dag = String::from(
-        "interface Source {\n    type Item\n}\n\
+        "interface Source {\n    type Part\n}\n\
          struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
-         extend<T> Pair<T, T>: Source {\n    type Item = i64\n}\n\
-         fn put<S: Source>(_v: S.Item) -> S? {\n    None\n}\n\
+         extend<T> Pair<T, T>: Source {\n    type Part = i64\n}\n\
+         fn put<S: Source>(_v: S.Part) -> S? {\n    None\n}\n\
          fn dup<T>(x: T) -> Pair<T, T> {\n    Pair(a: x, b: x)\n}\n\
          fn main() {\n    let a0 = 1\n    let b0 = 2\n",
     );
@@ -3477,7 +3477,7 @@ fn final_held_default_should_accept_shared_same_pair_dag_and_exact_box_retry() {
     // Retries held target when `Box<?x>` binds to `Box<u8>` while `y` stays open.
     let retry_box = "\
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Box<T> {
     v: T
@@ -3487,24 +3487,24 @@ struct Pair<A, B> {
     b: B
 }
 extend Pair<Box<u8>, i64>: Source {
-    type Item = u8
+    type Part = u8
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -3537,7 +3537,7 @@ interface Into<U> {
     type Out
 }
 interface Source {
-    type Item
+    type Part
 }
 struct Box<T> {
     v: T
@@ -3549,12 +3549,12 @@ struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
 fn put_into<U, S: Into<U>>(_u: U, _v: S.Out) -> S? {
     None
 }
-fn puts<S: Source>(_v: S.Item) -> S? {
+fn puts<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -3578,10 +3578,10 @@ interface Inner {
     type Out
 }
 interface Outer {
-    type Item
+    type Part
 }
 interface Source {
-    type Item
+    type Part
 }
 struct InnerBox<A, B> {
     a: A
@@ -3595,21 +3595,21 @@ struct OuterBox<A, B> {
     b: B
 }
 extend<U> OuterBox<i64, U>: Outer {
-    type Item = u8
+    type Part = u8
 }
 struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Source {
-    type Item = u8?
+    type Part = u8?
 }
 fn mk_outer<T: Inner, Z>(_t: T, _z: Z) -> OuterBox<T.Out, Z>? {
     None
 }
-fn put_outer<S: Outer>(_v: S.Item) -> S? {
+fn put_outer<S: Outer>(_v: S.Part) -> S? {
     None
 }
-fn puts<S: Source>(_v: S.Item) -> S? {
+fn puts<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -3630,15 +3630,15 @@ fn main() {
     // Poisoned held argument with a `DefaultAssoc` target reports only the argument error.
     let errored_default_assoc_src = "\
 interface Source {
-    type Item
+    type Part
 }
 struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -3666,15 +3666,15 @@ fn an_associated_type_alias_in_a_generic_choice_should_normalize() {
             "generic struct choice applies alias to generic struct",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good<T>: Source {\n",
-                "    type Item = T\n",
+                "    type Part = T\n",
                 "    n: T\n",
                 "}\n",
                 "struct W<T>: Source {\n",
-                "    type Item = It<Good<T>>\n",
+                "    type Part = It<Good<T>>\n",
                 "    n: T\n",
                 "}\n",
                 "fn main() {\n",
@@ -3686,15 +3686,15 @@ fn an_associated_type_alias_in_a_generic_choice_should_normalize() {
             "generic enum choice applies alias to generic enum",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "enum E<T>: Source {\n",
-                "    type Item = T\n",
+                "    type Part = T\n",
                 "    One(T)\n",
                 "}\n",
                 "enum W<T>: Source {\n",
-                "    type Item = It<E<T>>\n",
+                "    type Part = It<E<T>>\n",
                 "    One(T)\n",
                 "}\n",
                 "fn main() {}\n",
@@ -3704,20 +3704,20 @@ fn an_associated_type_alias_in_a_generic_choice_should_normalize() {
             "generic extend choice applies alias to generic struct",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good<T> {\n",
                 "    n: T\n",
                 "}\n",
                 "extend<T> Good<T>: Source {\n",
-                "    type Item = T\n",
+                "    type Part = T\n",
                 "}\n",
                 "struct W<T> {\n",
                 "    n: T\n",
                 "}\n",
                 "extend<T> W<T>: Source {\n",
-                "    type Item = It<Good<T>>\n",
+                "    type Part = It<Good<T>>\n",
                 "}\n",
                 "fn main() {}\n",
             ),
@@ -3726,28 +3726,28 @@ fn an_associated_type_alias_in_a_generic_choice_should_normalize() {
             "multi-hop generic choice chain and swapped two-parameter choice",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct A<T>: Source {\n",
-                "    type Item = T\n",
+                "    type Part = T\n",
                 "    n: T\n",
                 "}\n",
                 "struct B<T>: Source {\n",
-                "    type Item = It<A<T>>\n",
+                "    type Part = It<A<T>>\n",
                 "    n: T\n",
                 "}\n",
                 "struct C<T>: Source {\n",
-                "    type Item = It<B<T>>\n",
+                "    type Part = It<B<T>>\n",
                 "    n: T\n",
                 "}\n",
                 "struct Pair<X, Y>: Source {\n",
-                "    type Item = Y\n",
+                "    type Part = Y\n",
                 "    x: X\n",
                 "    y: Y\n",
                 "}\n",
                 "struct Swap<X, Y>: Source {\n",
-                "    type Item = It<Pair<Y, X>>\n",
+                "    type Part = It<Pair<Y, X>>\n",
                 "    x: X\n",
                 "    y: Y\n",
                 "}\n",
@@ -3755,22 +3755,22 @@ fn an_associated_type_alias_in_a_generic_choice_should_normalize() {
             ),
         ),
         (
-            "nested associated-type alias choice without extra bound on Item",
+            "nested associated-type alias choice without extra bound on Part",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Inner<T>: Source {\n",
-                "    type Item = T\n",
+                "    type Part = T\n",
                 "    n: T\n",
                 "}\n",
                 "struct Outer<T>: Source {\n",
-                "    type Item = Inner<T>\n",
+                "    type Part = Inner<T>\n",
                 "    n: T\n",
                 "}\n",
                 "struct W<T>: Source {\n",
-                "    type Item = It<It<Outer<T>>>\n",
+                "    type Part = It<It<Outer<T>>>\n",
                 "    n: T\n",
                 "}\n",
                 "fn main() {}\n",
@@ -3781,17 +3781,17 @@ fn an_associated_type_alias_in_a_generic_choice_should_normalize() {
             concat!(
                 "interface Tag {}\n",
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good<T> {\n",
                 "    n: T\n",
                 "}\n",
                 "extend<T: Tag> Good<T>: Source {\n",
-                "    type Item = T\n",
+                "    type Part = T\n",
                 "}\n",
                 "struct W<T: Tag>: Source {\n",
-                "    type Item = It<Good<T>>\n",
+                "    type Part = It<Good<T>>\n",
                 "    n: T\n",
                 "}\n",
                 "fn main() {}\n",
@@ -3845,15 +3845,15 @@ fn an_associated_type_alias_in_a_generic_choice_should_normalize() {
             concat!(
                 "interface Tag {}\n",
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
                 "interface TB {\n",
                 "    type Out: Tag\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Tagged: Tag {}\n",
                 "struct GT: Source {\n",
-                "    type Item = Tagged\n",
+                "    type Part = Tagged\n",
                 "}\n",
                 "enum W: TB {\n",
                 "    type Out = It<GT>\n",
@@ -3867,15 +3867,15 @@ fn an_associated_type_alias_in_a_generic_choice_should_normalize() {
             concat!(
                 "interface Tag {}\n",
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
                 "interface TB {\n",
                 "    type Out: Tag\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Tagged: Tag {}\n",
                 "struct GT: Source {\n",
-                "    type Item = Tagged\n",
+                "    type Part = Tagged\n",
                 "}\n",
                 "struct W {}\n",
                 "extend W: TB {\n",
@@ -3900,23 +3900,23 @@ fn an_associated_type_alias_choice_should_preserve_growth_and_cycle_checks() {
             "non-growing wrapped alias choice stays clean",
             concat!(
                 "interface Source {\n",
-                "    type Item: Source\n",
+                "    type Part: Source\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Box<T>: Source {\n",
-                "    type Item = Box<T>\n",
+                "    type Part = Box<T>\n",
                 "    v: T\n",
                 "}\n",
                 "struct Good<T: Source>: Source {\n",
-                "    type Item = T\n",
+                "    type Part = T\n",
                 "    v: T\n",
                 "}\n",
                 "struct W<T: Source>: Source {\n",
-                "    type Item = Box<It<Good<T>>>\n",
+                "    type Part = Box<It<Good<T>>>\n",
                 "    v: T\n",
                 "}\n",
                 "struct E<T: Source> {\n",
-                "    x: [E<T.Item>]\n",
+                "    x: [E<T.Part>]\n",
                 "}\n",
                 "fn main() {}\n",
             ),
@@ -3926,20 +3926,20 @@ fn an_associated_type_alias_choice_should_preserve_growth_and_cycle_checks() {
             "array-wrapped alias choice stays clean",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good<T>: Source {\n",
-                "    type Item = T\n",
+                "    type Part = T\n",
                 "    v: T\n",
                 "}\n",
                 "struct W<T>: Source {\n",
-                "    type Item = [It<Good<T>>]\n",
+                "    type Part = [It<Good<T>>]\n",
                 "    v: T\n",
                 "}\n",
                 "struct E<T: Source> {\n",
                 "    x: [E<T>]\n",
-                "    y: [T.Item]\n",
+                "    y: [T.Part]\n",
                 "}\n",
                 "fn main() {}\n",
             ),
@@ -3954,11 +3954,11 @@ fn an_associated_type_alias_choice_should_preserve_growth_and_cycle_checks() {
                 "    type Elem\n",
                 "}\n",
                 "interface Source {\n",
-                "    type Item: Source\n",
+                "    type Part: Source\n",
                 "}\n",
                 "type It<T> = T.Elem\n",
                 "struct Box<T>: Source {\n",
-                "    type Item = Box<T>\n",
+                "    type Part = Box<T>\n",
                 "    v: T\n",
                 "}\n",
                 "struct Grow<T>: Helper {\n",
@@ -3966,11 +3966,11 @@ fn an_associated_type_alias_choice_should_preserve_growth_and_cycle_checks() {
                 "    v: T\n",
                 "}\n",
                 "struct W<T>: Source {\n",
-                "    type Item = It<Grow<T>>\n",
+                "    type Part = It<Grow<T>>\n",
                 "    v: T\n",
                 "}\n",
                 "struct E<T: Source> {\n",
-                "    x: [E<T.Item>]\n",
+                "    x: [E<T.Part>]\n",
                 "}\n",
                 "fn main() {}\n",
             ),
@@ -3980,9 +3980,9 @@ fn an_associated_type_alias_choice_should_preserve_growth_and_cycle_checks() {
             "unnormalizable alias choice beside growing sibling reports both errors",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Bad<T> {\n",
                 "    v: T\n",
                 "}\n",
@@ -3991,11 +3991,11 @@ fn an_associated_type_alias_choice_should_preserve_growth_and_cycle_checks() {
                 "    b: B\n",
                 "}\n",
                 "struct W<T>: Source {\n",
-                "    type Item = Pair<It<Bad<T>>, [T]>\n",
+                "    type Part = Pair<It<Bad<T>>, [T]>\n",
                 "    v: T\n",
                 "}\n",
                 "struct E<T: Source> {\n",
-                "    x: [E<W<T.Item>>]\n",
+                "    x: [E<W<T.Part>>]\n",
                 "}\n",
                 "fn main() {}\n",
             ),
@@ -4008,11 +4008,11 @@ fn an_associated_type_alias_choice_should_preserve_growth_and_cycle_checks() {
             "enum payload alias normalizes before instantiation cycle check",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct G<T>: Source {\n",
-                "    type Item = T\n",
+                "    type Part = T\n",
                 "    n: T\n",
                 "}\n",
                 "enum E<T> {\n",
@@ -4040,17 +4040,17 @@ fn an_invalid_or_looping_associated_type_alias_choice_should_report_without_pani
             concat!(
                 "interface Tag {}\n",
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good<T> {\n",
                 "    n: T\n",
                 "}\n",
                 "extend<T: Tag> Good<T>: Source {\n",
-                "    type Item = T\n",
+                "    type Part = T\n",
                 "}\n",
                 "struct W<T>: Source {\n",
-                "    type Item = It<Good<T>>\n",
+                "    type Part = It<Good<T>>\n",
                 "    n: T\n",
                 "}\n",
                 "fn main() {}\n",
@@ -4061,14 +4061,14 @@ fn an_invalid_or_looping_associated_type_alias_choice_should_report_without_pani
             "non-conforming generic struct in alias choice",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Bad<T> {\n",
                 "    n: T\n",
                 "}\n",
                 "struct W<T>: Source {\n",
-                "    type Item = It<Bad<T>>\n",
+                "    type Part = It<Bad<T>>\n",
                 "    n: T\n",
                 "}\n",
                 "fn main() {}\n",
@@ -4079,17 +4079,17 @@ fn an_invalid_or_looping_associated_type_alias_choice_should_report_without_pani
             "specialized-only generic struct in alias choice",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Spec<T> {\n",
                 "    n: T\n",
                 "}\n",
                 "extend Spec<i64>: Source {\n",
-                "    type Item = i64\n",
+                "    type Part = i64\n",
                 "}\n",
                 "struct W<T>: Source {\n",
-                "    type Item = It<Spec<T>>\n",
+                "    type Part = It<Spec<T>>\n",
                 "    n: T\n",
                 "}\n",
                 "fn main() {}\n",
@@ -4100,11 +4100,11 @@ fn an_invalid_or_looping_associated_type_alias_choice_should_report_without_pani
             "non-nominal array argument in alias choice",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct W<T>: Source {\n",
-                "    type Item = It<[T]>\n",
+                "    type Part = It<[T]>\n",
                 "    n: T\n",
                 "}\n",
                 "fn main() {}\n",
@@ -4115,11 +4115,11 @@ fn an_invalid_or_looping_associated_type_alias_choice_should_report_without_pani
             "non-nominal optional argument in alias choice",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct W<T>: Source {\n",
-                "    type Item = It<T?>\n",
+                "    type Part = It<T?>\n",
                 "    n: T\n",
                 "}\n",
                 "fn main() {}\n",
@@ -4130,11 +4130,11 @@ fn an_invalid_or_looping_associated_type_alias_choice_should_report_without_pani
             "non-nominal function argument in alias choice",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct W<T>: Source {\n",
-                "    type Item = It<((T) -> T)>\n",
+                "    type Part = It<((T) -> T)>\n",
                 "    n: T\n",
                 "}\n",
                 "fn main() {}\n",
@@ -4142,17 +4142,17 @@ fn an_invalid_or_looping_associated_type_alias_choice_should_report_without_pani
             vec![(Code::NotConform, (6, 17))],
         ),
         (
-            "generic alias choice referencing struct with missing Item",
+            "generic alias choice referencing struct with missing Part",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good<T>: Source {\n",
                 "    n: T\n",
                 "}\n",
                 "struct W<T>: Source {\n",
-                "    type Item = It<Good<T>>\n",
+                "    type Part = It<Good<T>>\n",
                 "    n: T\n",
                 "}\n",
                 "fn main() {}\n",
@@ -4163,19 +4163,19 @@ fn an_invalid_or_looping_associated_type_alias_choice_should_report_without_pani
             "duplicate conformance carrying generic alias choice",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good<T>: Source {\n",
-                "    type Item = T\n",
+                "    type Part = T\n",
                 "    n: T\n",
                 "}\n",
                 "struct W<T>: Source {\n",
-                "    type Item = It<Good<T>>\n",
+                "    type Part = It<Good<T>>\n",
                 "    n: T\n",
                 "}\n",
                 "extend<T> W<T>: Source {\n",
-                "    type Item = It<Good<T>>\n",
+                "    type Part = It<Good<T>>\n",
                 "}\n",
                 "fn main() {}\n",
             ),
@@ -4185,11 +4185,11 @@ fn an_invalid_or_looping_associated_type_alias_choice_should_report_without_pani
             "generic choice self-loop in struct",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct W<T>: Source {\n",
-                "    type Item = It<W<T>>\n",
+                "    type Part = It<W<T>>\n",
                 "    n: T\n",
                 "}\n",
                 "fn main() {}\n",
@@ -4200,14 +4200,14 @@ fn an_invalid_or_looping_associated_type_alias_choice_should_report_without_pani
             "generic choice self-loop in extend block",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct W<T> {\n",
                 "    n: T\n",
                 "}\n",
                 "extend<T> W<T>: Source {\n",
-                "    type Item = It<W<T>>\n",
+                "    type Part = It<W<T>>\n",
                 "}\n",
                 "fn main() {}\n",
             ),
@@ -4217,15 +4217,15 @@ fn an_invalid_or_looping_associated_type_alias_choice_should_report_without_pani
             "generic choice mutual loop between two structs",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct A<T>: Source {\n",
-                "    type Item = It<B<T>>\n",
+                "    type Part = It<B<T>>\n",
                 "    n: T\n",
                 "}\n",
                 "struct B<T>: Source {\n",
-                "    type Item = It<A<T>>\n",
+                "    type Part = It<A<T>>\n",
                 "    n: T\n",
                 "}\n",
                 "fn main() {}\n",
@@ -4241,22 +4241,22 @@ fn an_invalid_or_looping_associated_type_alias_choice_should_report_without_pani
 fn an_associated_type_alias_in_a_method_signature_should_meet_requirements() {
     for (row, src) in [
         (
-            "method returning bare Item defined with alias",
+            "method returning bare Part defined with alias",
             concat!(
                 "interface Source {\n",
                 "    type Elem\n",
                 "}\n",
                 "interface Consumer {\n",
-                "    type Item\n",
-                "    fn get(self) -> Self.Item\n",
+                "    type Part\n",
+                "    fn get(self) -> Self.Part\n",
                 "}\n",
                 "type It<T> = T.Elem\n",
                 "struct Good: Source {\n",
                 "    type Elem = i64\n",
                 "}\n",
                 "struct W: Consumer {\n",
-                "    type Item = It<Good>\n",
-                "    fn get(self) -> Item { 1 }\n",
+                "    type Part = It<Good>\n",
+                "    fn get(self) -> Part { 1 }\n",
                 "}\n",
                 "fn main() {}\n",
             ),
@@ -4268,15 +4268,15 @@ fn an_associated_type_alias_in_a_method_signature_should_meet_requirements() {
                 "    type Elem\n",
                 "}\n",
                 "interface Consumer {\n",
-                "    type Item\n",
-                "    fn get(self) -> Self.Item\n",
+                "    type Part\n",
+                "    fn get(self) -> Self.Part\n",
                 "}\n",
                 "type It<T> = T.Elem\n",
                 "struct Good: Source {\n",
                 "    type Elem = i64\n",
                 "}\n",
                 "struct W: Consumer {\n",
-                "    type Item = i64\n",
+                "    type Part = i64\n",
                 "    fn get(self) -> It<Good> { 1 }\n",
                 "}\n",
                 "fn main() {}\n",
@@ -4286,15 +4286,15 @@ fn an_associated_type_alias_in_a_method_signature_should_meet_requirements() {
             "generic method bound using associated-type alias",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
                 "interface Has<X> {}\n",
                 "interface Runner {\n",
                 "    fn run<U: Has<i64>>(self, u: U)\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good: Source {\n",
-                "    type Item = i64\n",
+                "    type Part = i64\n",
                 "}\n",
                 "struct W: Runner {\n",
                 "    fn run<U: Has<It<Good>>>(self, _u: U) {}\n",
@@ -4306,14 +4306,14 @@ fn an_associated_type_alias_in_a_method_signature_should_meet_requirements() {
             "method parameter using associated-type alias",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
                 "interface C {\n",
                 "    fn put(self, x: i64)\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good: Source {\n",
-                "    type Item = i64\n",
+                "    type Part = i64\n",
                 "}\n",
                 "struct W: C {\n",
                 "    fn put(self, x: It<Good>) {\n",
@@ -4335,11 +4335,11 @@ fn an_associated_type_alias_in_an_enum_payload_should_normalize_before_derived_e
             "derived Eq on enum payload alias holding i64 stays clean",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good: Source {\n",
-                "    type Item = i64\n",
+                "    type Part = i64\n",
                 "}\n",
                 "enum E: Eq {\n",
                 "    A(It<Good>)\n",
@@ -4353,14 +4353,14 @@ fn an_associated_type_alias_in_an_enum_payload_should_normalize_before_derived_e
             concat!(
                 "interface Tag {}\n",
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct NoEq {\n",
                 "    t: any Tag\n",
                 "}\n",
                 "struct Good: Source {\n",
-                "    type Item = NoEq\n",
+                "    type Part = NoEq\n",
                 "}\n",
                 "enum E: Eq {\n",
                 "    A(It<Good>)\n",
@@ -4385,12 +4385,12 @@ fn an_associated_type_alias_in_bounds_and_pending_checks_should_normalize() {
             "function generic bound with associated-type alias",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
                 "interface Has<X> {}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good: Source {\n",
-                "    type Item = i64\n",
+                "    type Part = i64\n",
                 "}\n",
                 "fn needs_i64<T: Has<i64>>(_x: T) {}\n",
                 "fn f<T: Has<It<Good>>>(x: T) {\n",
@@ -4403,12 +4403,12 @@ fn an_associated_type_alias_in_bounds_and_pending_checks_should_normalize() {
             "struct generic bound with associated-type alias",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
                 "interface Has<X> {}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good: Source {\n",
-                "    type Item = i64\n",
+                "    type Part = i64\n",
                 "}\n",
                 "fn needs_i64<T: Has<i64>>(_x: T) {}\n",
                 "struct S<T: Has<It<Good>>> {\n",
@@ -4424,12 +4424,12 @@ fn an_associated_type_alias_in_bounds_and_pending_checks_should_normalize() {
             "enum generic bound with associated-type alias",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
                 "interface Has<X> {}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good: Source {\n",
-                "    type Item = i64\n",
+                "    type Part = i64\n",
                 "}\n",
                 "fn needs_i64<T: Has<i64>>(_x: T) {}\n",
                 "enum E<T: Has<It<Good>>> {\n",
@@ -4447,12 +4447,12 @@ fn an_associated_type_alias_in_bounds_and_pending_checks_should_normalize() {
             "extend generic bound with associated-type alias",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
                 "interface Has<X> {}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good: Source {\n",
-                "    type Item = i64\n",
+                "    type Part = i64\n",
                 "}\n",
                 "fn needs_i64<T: Has<i64>>(_x: T) {}\n",
                 "struct Box<T> {\n",
@@ -4470,12 +4470,12 @@ fn an_associated_type_alias_in_bounds_and_pending_checks_should_normalize() {
             "interface associated type bound with associated-type alias",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
                 "interface Has<X> {}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good: Source {\n",
-                "    type Item = i64\n",
+                "    type Part = i64\n",
                 "}\n",
                 "interface Maker {\n",
                 "    type Out: Has<It<Good>>\n",
@@ -4492,14 +4492,14 @@ fn an_associated_type_alias_in_bounds_and_pending_checks_should_normalize() {
             "inherited conformance check on extend bound with alias",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
                 "interface Has<X> {}\n",
                 "interface Base {}\n",
                 "interface Sub: Base {}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good: Source {\n",
-                "    type Item = i64\n",
+                "    type Part = i64\n",
                 "}\n",
                 "struct Box<T> {\n",
                 "    v: T\n",
@@ -4513,14 +4513,14 @@ fn an_associated_type_alias_in_bounds_and_pending_checks_should_normalize() {
             "listed inheritance check on struct bound with alias",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
                 "interface Has<X> {}\n",
                 "interface Base {}\n",
                 "interface Sub: Base {}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good: Source {\n",
-                "    type Item = i64\n",
+                "    type Part = i64\n",
                 "}\n",
                 "struct Box<T: Has<It<Good>>>: Sub {\n",
                 "    v: T\n",
@@ -4533,12 +4533,12 @@ fn an_associated_type_alias_in_bounds_and_pending_checks_should_normalize() {
             "pending bound check on function parameter using scope bound",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
                 "interface Has<X> {}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good: Source {\n",
-                "    type Item = i64\n",
+                "    type Part = i64\n",
                 "}\n",
                 "struct Box<T: Has<i64>> {\n",
                 "    v: T\n",
@@ -4551,12 +4551,12 @@ fn an_associated_type_alias_in_bounds_and_pending_checks_should_normalize() {
             "pending bound check on struct field using scope bound",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
                 "interface Has<X> {}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good: Source {\n",
-                "    type Item = i64\n",
+                "    type Part = i64\n",
                 "}\n",
                 "struct Box<T: Has<i64>> {\n",
                 "    v: T\n",
@@ -4571,13 +4571,13 @@ fn an_associated_type_alias_in_bounds_and_pending_checks_should_normalize() {
             "pending applied check on alias argument to bounded struct",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
                 "interface Tag {}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Tagged: Tag {}\n",
                 "struct Good: Source {\n",
-                "    type Item = Tagged\n",
+                "    type Part = Tagged\n",
                 "}\n",
                 "struct Box<T: Tag> {\n",
                 "    v: T\n",
@@ -4590,14 +4590,14 @@ fn an_associated_type_alias_in_bounds_and_pending_checks_should_normalize() {
             "pending interface argument check on alias in bound",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
                 "interface Tag {}\n",
                 "interface Uses<U: Tag> {}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Tagged: Tag {}\n",
                 "struct Good: Source {\n",
-                "    type Item = Tagged\n",
+                "    type Part = Tagged\n",
                 "}\n",
                 "fn f<T: Uses<It<Good>>>(_x: T) {}\n",
                 "fn main() {}\n",
@@ -4615,14 +4615,14 @@ fn concrete_associated_type_alias_choices_should_stay_unchanged() {
             "concrete mutual choice loop, unchanged",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct A: Source {\n",
-                "    type Item = It<B>\n",
+                "    type Part = It<B>\n",
                 "}\n",
                 "struct B: Source {\n",
-                "    type Item = It<A>\n",
+                "    type Part = It<A>\n",
                 "}\n",
                 "fn main() {}\n",
             ),
@@ -4632,14 +4632,14 @@ fn concrete_associated_type_alias_choices_should_stay_unchanged() {
             "generic choice naming concrete alias, unchanged",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Good: Source {\n",
-                "    type Item = i64\n",
+                "    type Part = i64\n",
                 "}\n",
                 "struct W<T>: Source {\n",
-                "    type Item = It<Good>\n",
+                "    type Part = It<Good>\n",
                 "    n: T\n",
                 "}\n",
                 "fn main() {}\n",
@@ -4658,9 +4658,9 @@ fn non_conforming_associated_type_alias_fields_should_stay_unchanged() {
             "non-conforming struct in field alias, unchanged",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct Bad<T> {\n",
                 "    n: T\n",
                 "}\n",
@@ -4675,9 +4675,9 @@ fn non_conforming_associated_type_alias_fields_should_stay_unchanged() {
             "non-conforming array in field alias, unchanged",
             concat!(
                 "interface Source {\n",
-                "    type Item\n",
+                "    type Part\n",
                 "}\n",
-                "type It<T> = T.Item\n",
+                "type It<T> = T.Part\n",
                 "struct W<T> {\n",
                 "    x: It<[T]>\n",
                 "}\n",
@@ -4707,7 +4707,7 @@ fn normalize_declarations_should_scale_near_linearly_across_choices_and_dags() {
 
     let shared_tree_src = |n: usize, generic: bool| {
         let mut src = String::from(
-            "interface Source {\n    type Item\n}\ntype It<T> = T.Item\nstruct Good: Source {\n    type Item = i64\n}\nstruct Pair<A, B> {\n    a: A\n    b: B\n}\n",
+            "interface Source {\n    type Part\n}\ntype It<T> = T.Part\nstruct Good: Source {\n    type Part = i64\n}\nstruct Pair<A, B> {\n    a: A\n    b: B\n}\n",
         );
         for i in 0..n {
             let _ = writeln!(src, "struct T{i} {{}}");
@@ -4737,12 +4737,12 @@ fn normalize_declarations_should_scale_near_linearly_across_choices_and_dags() {
             if generic {
                 let _ = writeln!(
                     src,
-                    "struct W{i}<U>: Source {{\n    type Item = Pair<U, Pair<T{i}, {root}>>\n    u: U\n}}"
+                    "struct W{i}<U>: Source {{\n    type Part = Pair<U, Pair<T{i}, {root}>>\n    u: U\n}}"
                 );
             } else {
                 let _ = writeln!(
                     src,
-                    "struct W{i}: Source {{\n    type Item = Pair<T{i}, {root}>\n}}"
+                    "struct W{i}: Source {{\n    type Part = Pair<T{i}, {root}>\n}}"
                 );
             }
         }
@@ -4752,15 +4752,15 @@ fn normalize_declarations_should_scale_near_linearly_across_choices_and_dags() {
 
     // Base 16 checks 16..256 (~16x the smallest size `n = 1` that runs the loop).
     assert_near_linear_for_at("wide distinct", 16, |n| {
-        let mut src = String::from("interface Source {\n    type Item\n}\ntype It<T> = T.Item\n");
+        let mut src = String::from("interface Source {\n    type Part\n}\ntype It<T> = T.Part\n");
         for i in 0..n {
             let _ = writeln!(
                 src,
-                "struct Good{i}<T>: Source {{\n    type Item = T\n    n: T\n}}"
+                "struct Good{i}<T>: Source {{\n    type Part = T\n    n: T\n}}"
             );
             let _ = writeln!(
                 src,
-                "struct W{i}<T>: Source {{\n    type Item = It<Good{i}<T>>\n    n: T\n}}"
+                "struct W{i}<T>: Source {{\n    type Part = It<Good{i}<T>>\n    n: T\n}}"
             );
         }
         src.push_str("fn main() {}\n");
@@ -4770,12 +4770,12 @@ fn normalize_declarations_should_scale_near_linearly_across_choices_and_dags() {
     // Identical interned types hit the snapshot cache, so steps stay constant from 16 to 64.
     let repeated = |n: usize| {
         let mut src = String::from(
-            "interface Source {\n    type Item\n}\ntype It<T> = T.Item\nstruct Good<T>: Source {\n    type Item = T\n    n: T\n}\n",
+            "interface Source {\n    type Part\n}\ntype It<T> = T.Part\nstruct Good<T>: Source {\n    type Part = T\n    n: T\n}\n",
         );
         for i in 0..n {
             let _ = writeln!(
                 src,
-                "struct W{i}<T>: Source {{\n    type Item = It<Good<T>>\n    n: T\n}}"
+                "struct W{i}<T>: Source {{\n    type Part = It<Good<T>>\n    n: T\n}}"
             );
         }
         src.push_str("fn main() {}\n");
@@ -4786,14 +4786,14 @@ fn normalize_declarations_should_scale_near_linearly_across_choices_and_dags() {
     // Base 8 checks 8..128 (well under `MAX_DEPTH = 256`; exponential without `Normalizer.memo`).
     assert_near_linear_for_at("concrete dag", 8, |depth| {
         let mut src = String::from(
-            "interface Source {\n    type Item\n}\ntype It<T> = T.Item\nstruct Good: Source {\n    type Item = i64\n}\nstruct Pair<A, B> {\n    a: A\n    b: B\n}\ntype D0 = It<Good>\n",
+            "interface Source {\n    type Part\n}\ntype It<T> = T.Part\nstruct Good: Source {\n    type Part = i64\n}\nstruct Pair<A, B> {\n    a: A\n    b: B\n}\ntype D0 = It<Good>\n",
         );
         for k in 0..depth {
             let _ = writeln!(src, "type D{} = Pair<D{k}, D{k}>", k + 1);
         }
         let _ = writeln!(
             src,
-            "struct W: Source {{\n    type Item = D{depth}\n}}\nfn main() {{}}"
+            "struct W: Source {{\n    type Part = D{depth}\n}}\nfn main() {{}}"
         );
         measure(&src)
     });
@@ -4811,7 +4811,7 @@ fn normalize_declarations_should_scale_near_linearly_across_choices_and_dags() {
     // Base 8 checks 8..128 (well under `MAX_DEPTH = 256`; quadratic without shared failure cache).
     assert_near_linear_for_at("multi-root failing shared chain: ", 8, |n| {
         let mut src = String::from(
-            "interface Source {\n    type Item\n}\ntype It<T> = T.Item\nstruct Bad {}\nstruct Box<T> {\n    v: T\n}\nstruct Pair<A, B> {\n    a: A\n    b: B\n}\n",
+            "interface Source {\n    type Part\n}\ntype It<T> = T.Part\nstruct Bad {}\nstruct Box<T> {\n    v: T\n}\nstruct Pair<A, B> {\n    a: A\n    b: B\n}\n",
         );
         for i in 0..n {
             let _ = writeln!(src, "struct T{i} {{}}");
@@ -4823,7 +4823,7 @@ fn normalize_declarations_should_scale_near_linearly_across_choices_and_dags() {
         for i in 0..n {
             let _ = writeln!(
                 src,
-                "struct W{i}: Source {{\n    type Item = Pair<T{i}, C{n}>\n}}"
+                "struct W{i}: Source {{\n    type Part = Pair<T{i}, C{n}>\n}}"
             );
         }
         src.push_str("fn main() {}\n");
@@ -4836,7 +4836,7 @@ fn normalize_declarations_should_scale_near_linearly_across_choices_and_dags() {
 }
 
 fn choice_chain_src(len: usize, descending: bool, generic: bool) -> String {
-    let mut src = String::from("interface Source {\n    type Item\n}\ntype It<T> = T.Item\n");
+    let mut src = String::from("interface Source {\n    type Part\n}\ntype It<T> = T.Part\n");
     let order: Box<dyn Iterator<Item = usize>> = if descending {
         Box::new((0..=len).rev())
     } else {
@@ -4845,20 +4845,20 @@ fn choice_chain_src(len: usize, descending: bool, generic: bool) -> String {
     for i in order {
         if generic {
             if i == 0 {
-                src.push_str("struct C0<T>: Source {\n    type Item = T\n    v: T\n}\n");
+                src.push_str("struct C0<T>: Source {\n    type Part = T\n    v: T\n}\n");
             } else {
                 let _ = writeln!(
                     src,
-                    "struct C{i}<T>: Source {{\n    type Item = It<C{}<T>>\n    v: T\n}}",
+                    "struct C{i}<T>: Source {{\n    type Part = It<C{}<T>>\n    v: T\n}}",
                     i - 1,
                 );
             }
         } else if i == 0 {
-            src.push_str("struct C0: Source {\n    type Item = i64\n}\n");
+            src.push_str("struct C0: Source {\n    type Part = i64\n}\n");
         } else {
             let _ = writeln!(
                 src,
-                "struct C{i}: Source {{\n    type Item = It<C{}>\n}}",
+                "struct C{i}: Source {{\n    type Part = It<C{}>\n}}",
                 i - 1,
             );
         }
@@ -4912,16 +4912,16 @@ fn an_associated_type_alias_choice_past_the_limit_should_not_cascade_bound_error
     let limit = conformance::CHOICE_DEPTH_LIMIT;
     let mut src = String::from(
         "interface Tag {}\n\
-         interface Source {\n    type Item\n}\n\
+         interface Source {\n    type Part\n}\n\
          interface Bounded {\n    type Out: Tag\n}\n\
-         type It<T> = T.Item\n\
+         type It<T> = T.Part\n\
          struct Bad {}\n\
-         struct C0: Source {\n    type Item = Bad\n}\n",
+         struct C0: Source {\n    type Part = Bad\n}\n",
     );
     for i in 1..=limit {
         let _ = writeln!(
             src,
-            "struct C{i}: Source {{\n    type Item = It<C{}>\n}}",
+            "struct C{i}: Source {{\n    type Part = It<C{}>\n}}",
             i - 1,
         );
     }
@@ -5024,16 +5024,16 @@ fn main() {}
             "associated-type closed alias",
             "\
 interface Has {
-    type Item
+    type Part
 }
 enum Wrap<T> {
     One(T)
     Empty
 }
-type MA<T> = Wrap<T.Item>
-fn f<U: Has>(x: U.Item) {
-    let _a: Wrap<U.Item> = MA<U>.One(x)
-    let _b: Wrap<U.Item> = MA<U>.Empty
+type MA<T> = Wrap<T.Part>
+fn f<U: Has>(x: U.Part) {
+    let _a: Wrap<U.Part> = MA<U>.One(x)
+    let _b: Wrap<U.Part> = MA<U>.Empty
 }
 fn main() {}
 ",
@@ -5383,17 +5383,17 @@ fn main() {}
             "concrete associated-type closed enum alias, unchanged",
             "\
 interface Has {
-    type Item
+    type Part
 }
 struct S: Has {
-    type Item = i64
+    type Part = i64
 }
 enum Wrap<T> {
     One(T)
     Empty
 }
 type IntWrap = Wrap<i64>
-type MA<T> = Wrap<T.Item>
+type MA<T> = Wrap<T.Part>
 fn main() {
     let _a = IntWrap.One(1)
     let _b = MA<S>.One(42)

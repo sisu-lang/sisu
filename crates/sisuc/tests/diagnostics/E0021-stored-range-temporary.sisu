@@ -1,0 +1,15 @@
+// GIVEN a temporary struct field array indexed with a stored `Range<i64>` as an assignment target
+// WHEN checking the program
+// THEN E0021 reports that a range index gives a new value and advises storing the base first
+struct Holder {
+    xs: [i64]
+}
+
+fn make() -> Holder {
+    Holder(xs: [1, 2, 3])
+}
+
+fn main() {
+    let r = 0..2
+    make().xs[r] = [9]
+}

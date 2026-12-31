@@ -1296,3 +1296,57 @@ fn units_should_reject_internal_or_private_hidden_headers() {
         .expect("plain internal and private headers should pass");
     assert_eq!(parsed.len(), 1);
 }
+
+/// GIVEN `interface_extensions.sisu` and a struct `S: I, J` calling `tag` from both `extend I`
+///   and `extend J`
+/// WHEN each program is built with `--codegen-units 2` and run
+/// THEN both builds succeed and print the expected output
+#[test]
+fn interface_extensions_should_link_across_codegen_units() {
+    let ext_dir = fixture(
+        "interface_extensions_own_wins_cgu2",
+        &[(
+            "interface_extensions.sisu",
+            include_str!("run/interface_extensions.sisu"),
+        )],
+    );
+    let (ext_exe, _) = build(
+        &ext_dir,
+        "interface_extensions",
+        "2",
+        &["--codegen-units", "2"],
+    );
+    let ext_out = run(&ext_exe);
+    assert_eq!(ext_out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&ext_out.stdout),
+        include_str!("run/interface_extensions.out")
+    );
+
+    let both_src = "\
+interface I {}
+interface J {}
+extend I {
+    fn tag(self) -> i64 { 1 }
+}
+extend J {
+    fn tag(self) -> i64 { 2 }
+}
+struct S: I, J {}
+fn via_i<T: I>(t: T) -> i64 { t.tag() }
+fn via_j<T: J>(t: T) -> i64 { t.tag() }
+fn main() {
+    let s = S()
+    print(via_i(s))
+    print(via_j(s))
+}
+";
+    let both_dir = fixture(
+        "interface_extensions_two_ifaces_cgu2",
+        &[("two_ifaces.sisu", both_src)],
+    );
+    let (both_exe, _) = build(&both_dir, "two_ifaces", "2", &["--codegen-units", "2"]);
+    let both_out = run(&both_exe);
+    assert_eq!(both_out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&both_out.stdout), "1\n2\n");
+}

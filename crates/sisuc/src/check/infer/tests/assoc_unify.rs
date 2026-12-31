@@ -109,11 +109,7 @@ fn keep_candidate_should_keep_bindings_and_drop_candidate_bounds() {
         c.table.literal(var, literal(span, 300));
         let mark = c.candidate_snapshot();
         let bound = c.apply_bound(
-            crate::check::interface::Bound {
-                interface: tir::InterfaceId(0),
-                args: TypeArgs::NONE,
-                at: span,
-            },
+            &crate::check::interface::Bound::plain(tir::InterfaceId(0), TypeArgs::NONE, span),
             &[],
         );
         c.body.hints.candidate_bounds.push((var, bound));

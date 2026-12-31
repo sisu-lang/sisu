@@ -1232,6 +1232,8 @@ struct Walk {
     function_names: Vec<String>,
     /// How many of the typed tree's functions are the source's: the prelude's follow them.
     user_funcs: usize,
+    /// Prelude functions whose body contains `ExprKind::TypeName`.
+    type_name_funcs: FxHashSet<usize>,
     struct_names: Vec<String>,
     enum_names: Vec<String>,
 }
@@ -1919,6 +1921,9 @@ impl Walk {
                     }
                     self.type_expr(arg);
                 }
+                for binding in &applied.bindings {
+                    self.type_expr(&binding.ty);
+                }
             }
             ast::TypeKind::Array(element) => {
                 self.mark("ast::TypeKind::Array");
@@ -2062,6 +2067,8 @@ impl Walk {
             if self.while_bound(before, cond, body) > 0 {
                 self.some_values.insert(value.span.start());
             }
+        } else if self.func == "it_total" {
+            // Fixed helper in `Gen::iterators_and_extensions` bounded by `ItCount`.
         } else {
             self.unbounded
                 .push(format!("a `while let` at byte {}", value.span.start()));
@@ -2371,12 +2378,21 @@ impl Walk {
                 self.mark("ast::ForSource::Array");
                 let len = name(array)
                     .map_or_else(|| array_len(array), |name| self.lens.get(name).copied());
+                let it_helper = match &array.kind {
+                    ast::ExprKind::Name(n) => matches!(n.as_str(), "it_c" | "it_r"),
+                    ast::ExprKind::Move { operand, .. } => name(operand) == Some("it_once"),
+                    ast::ExprKind::Call { callee, .. } => {
+                        matches!(callee.name.as_str(), "ItBag" | "ItOnce" | "ItWrap")
+                    }
+                    _ => false,
+                };
                 match len {
                     Some(runs) if runs <= i128::from(MAX_BOUND) => {
                         if runs > 0 {
                             self.mark("reach: a `for` over an array runs its body");
                         }
                     }
+                    _ if it_helper => {}
                     _ => self
                         .unbounded
                         .push(format!("a `for` at byte {}", array.span.start())),
@@ -3151,6 +3167,11 @@ impl Walk {
                             self.mark("reach: a guard keeps an index of a field in bounds");
                         }
                     }
+                    // Fixed stored-range helper indexes in `Gen::iterators_and_extensions`.
+                    _ if matches!(
+                        (name(base), name(index)),
+                        (Some("it_xs" | "it_s"), Some("it_r" | "it_one"))
+                    ) => {}
                     _ => self
                         .out_of_bounds
                         .push(format!("an index at byte {}", e.span.start())),
@@ -3350,6 +3371,23 @@ impl Walk {
         });
     }
 
+    /// Returns prelude function indices whose body contains `ExprKind::TypeName`.
+    fn prelude_type_name_funcs(program: &tir::Program, user_funcs: usize) -> FxHashSet<usize> {
+        (user_funcs..program.functions.len())
+            .filter(|&i| {
+                let mut found = false;
+                program.functions[i].body.visit_nodes(&mut |node| {
+                    if let tir::Node::Expr(expr) = node
+                        && matches!(expr.kind, tir::ExprKind::TypeName(_))
+                    {
+                        found = true;
+                    }
+                });
+                found
+            })
+            .collect()
+    }
+
     fn tir(&mut self, program: &tir::Program) {
         self.result = program.enums.iter().position(|e| e.name == "Result");
         self.field_types(program);
@@ -3436,6 +3474,7 @@ impl Walk {
             "the typed tree should hold every function the source writes"
         );
         self.user_funcs = program.prelude.funcs;
+        self.type_name_funcs = Self::prelude_type_name_funcs(program, self.user_funcs);
         self.bounds_of = vec![Vec::new(); program.functions.len()];
         for (at, (name, bounds)) in self.signatures.iter().enumerate() {
             let function = &program.functions[at];
@@ -4128,8 +4167,22 @@ impl Walk {
                 // An operator on a class or an enum with a written conformance is a call of its
                 // method.
                 if func.0 >= self.user_funcs {
-                    let key = format!("prelude method {}", self.function_names[func.0]);
+                    let raw = self.function_names[func.0].as_str();
+                    // Hidden `$ArrayIter<T>` formats as `<iterator of T>` in function names.
+                    let key = if let Some(method) = raw.strip_prefix("<iterator of T>.") {
+                        format!("prelude method $ArrayIter<T>.{method}")
+                    } else {
+                        format!("prelude method {raw}")
+                    };
+                    let is_array_iter = raw == "[T].iter";
+                    let has_type_name = self.type_name_funcs.contains(&func.0);
                     self.mark(&key);
+                    if is_array_iter {
+                        self.mark("types::Head::Array");
+                    }
+                    if has_type_name {
+                        self.mark("tir::ExprKind::TypeName");
+                    }
                 }
                 let name = &self.function_names[func.0];
                 let (operator, contains) = (
@@ -4326,6 +4379,7 @@ impl Walk {
                 self.tir_expr(message, Parent::Other);
             }
             tir::ExprKind::ReadLine => self.mark("tir::ExprKind::ReadLine"),
+            tir::ExprKind::TypeName(_) => self.mark("tir::ExprKind::TypeName"),
             tir::ExprKind::ArrayLit(elements) => {
                 self.mark("tir::ExprKind::ArrayLit");
                 self.tir_exprs(elements);
@@ -5798,8 +5852,10 @@ fn generated_interfaces_should_reach_their_maxima() {
             .iter()
             .filter_map(|item| match item {
                 ast::Item::Interface(interface)
-                    if !["Pinned", "Nest", "AnyStep", "Seen", "Heard", "MvSeen"]
-                        .contains(&interface.name.name.as_str()) =>
+                    if ![
+                        "Pinned", "Nest", "AnyStep", "Seen", "Heard", "MvSeen", "ItGreet", "ItBox",
+                    ]
+                    .contains(&interface.name.name.as_str()) =>
                 {
                     Some(interface)
                 }
@@ -10572,7 +10628,15 @@ fn pure_prelude_names(items: &[ast::Item]) -> FxHashSet<String> {
         let ast::Item::Extend(extend) = item else {
             continue;
         };
-        if !extend.type_params.is_empty() {
+        let target_name = match &extend.target.kind {
+            ast::TypeKind::Name(name) => Some(name.as_str()),
+            ast::TypeKind::Applied(applied) => Some(applied.name.as_str()),
+            _ => None,
+        };
+        if !extend.type_params.is_empty()
+            || extend.interface.is_some()
+            || target_name == Some("Iterable")
+        {
             continue;
         }
         let target = extend.target.to_string();
@@ -10683,6 +10747,8 @@ extend [f32] {
     fn ints(self, xs: [i64]) -> [i64] { xs }
     fn bad_chain(self, xs: [i64]) -> i64 { self.ints(xs).sum() }
 }
+extend Iterable { fn zero(self) -> i64 { 0 } }
+extend Iterable<Item = f64> { fn sum(self) -> f64 { let mut t = 0.0; for x in self { t += x }; t } }
 ";
     // WHEN pure_prelude_names inspects the synthetic AST
     let got = pure_prelude_names(&prelude_program(synthetic).program.items);
@@ -10694,6 +10760,8 @@ extend [f32] {
         "[T].same",
         "[f32].bad2",
         "[f32].bad_chain",
+        "Iterable.zero",
+        "Iterable<Item = f64>.sum",
     ] {
         assert!(!got.contains(excluded), "unexpected {excluded} in {got:?}");
     }
@@ -10878,6 +10946,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::None
             | tir::ExprKind::Unit
             | tir::ExprKind::ReadLine
+            | tir::ExprKind::TypeName(_)
             | tir::ExprKind::Break { value: None, .. }
             | tir::ExprKind::Continue { .. }
             | tir::ExprKind::FuncRef { .. } => {}
@@ -11068,6 +11137,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Panic(_)
             | tir::ExprKind::Assert { .. }
             | tir::ExprKind::ReadLine
+            | tir::ExprKind::TypeName(_)
             | tir::ExprKind::Index { .. }
             | tir::ExprKind::Slice { .. }
             | tir::ExprKind::Loop { .. }

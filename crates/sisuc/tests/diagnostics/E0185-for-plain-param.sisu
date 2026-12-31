@@ -1,0 +1,19 @@
+// GIVEN a plain parameter holding a move-only `Iterator`
+// WHEN `for` uses it without `move`
+// THEN it reports E0185 with `move ls: Lines` help and no `while let`
+
+struct Lines: NoCopy, Iterator {
+    type Item = string
+
+    fn next(mut self) -> string? {
+        None
+    }
+}
+
+fn show(ls: Lines) {
+    for s in ls {
+        print(s)
+    }
+}
+
+fn main() {}

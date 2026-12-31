@@ -50,12 +50,14 @@ fn a_for_over_an_integer_should_offer_a_range() {
     let range = |subject: &'static str, from, to| {
         vec![
             Report::new(Code::ForNeedsArray, ("for i in ", subject))
+                .help(true)
                 .fix(false, 1, (from, to))
                 .after(After::Clean),
         ]
     };
-    let none =
-        |subject: &'static str| vec![Report::new(Code::ForNeedsArray, ("for i in ", subject))];
+    let none = |subject: &'static str| {
+        vec![Report::new(Code::ForNeedsArray, ("for i in ", subject)).help(true)]
+    };
     fix_rows(&[
         row("L1", "", "n", range("n", "in n", "in 0..n")),
         row("L2", "", "n + 1", range("n + 1", "in n + 1", "in 0..n + 1")),

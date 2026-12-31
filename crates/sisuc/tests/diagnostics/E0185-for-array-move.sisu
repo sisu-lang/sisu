@@ -1,0 +1,14 @@
+// GIVEN an array of move-only elements
+// WHEN `for` uses `move files`
+// THEN it reports E0185 with `while let Some(f) = files.pop()` help
+
+struct File: NoCopy {
+    fd: i64
+}
+
+fn main() {
+    let files = [File(fd: 1)]
+    for f in move files {
+        print(f.fd)
+    }
+}

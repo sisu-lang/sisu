@@ -42,8 +42,9 @@ use defaulting::{DefaultMatchState, GenericPatTrie, MAX_PAT_TRIE_NODES};
 use sets::{Root, Sets};
 use shape::push_outside_roots;
 pub(super) use shape::{
-    LiveAnyDag, PendingWatches, can_fill_clash, has_multiple_hole_places, leaf_fits, leaf_part,
-    open_infer_mask, outside_roots, strip_optionals, subst_sparse,
+    AlphaMap, BindingHead, LiveAnyDag, PendingWatches, alpha_eq_args, binding_head, can_fill_clash,
+    has_multiple_hole_places, leaf_fits, leaf_part, open_infer_mask, outside_roots,
+    strip_optionals, subst_partial_args, subst_sparse,
 };
 #[cfg(test)]
 use shape::{leaf_fits_exact, subst_sparse_in};

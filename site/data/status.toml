@@ -132,6 +132,11 @@ state = "works"
 notes = [["ADR 0023", "docs/adr/0023-generics-are-monomorphized-and-checked-at-the-definition.md"], ["Roadmap: what works today", "docs/roadmap.md#what-works-today"]]
 
 [[area.feature]]
+text = "Interface extensions (<code>extend I</code>), associated type bindings, <code>Iterator</code>, <code>Iterable</code>, <code>Range&lt;T&gt;</code> values and <code>for</code> over iterators"
+state = "works"
+notes = [["ADR 0065", "docs/adr/0065-interface-extensions-and-iterators.md"], ["Reference: generics", "docs/reference/generics.md"], ["Reference: statements", "docs/reference/statements.md"]]
+
+[[area.feature]]
 text = "<code>Display</code>, <code>Eq</code>, <code>Ord</code> and <code>NoCopy</code>"
 state = "works"
 notes = [["ADR 0036", "docs/adr/0036-every-type-prints-and-printing-an-optional-warns.md"], ["ADR 0057", "docs/adr/0057-move-only-structs.md"], ["Roadmap: what works today", "docs/roadmap.md#what-works-today"]]
@@ -181,7 +186,7 @@ notes = [["ADR 0061", "docs/adr/0061-closures-capture-by-copy.md"], ["Roadmap: H
 text = "Lazy iterator methods, such as <code>map</code> and <code>filter</code>"
 state = "planned"
 horizon = "horizon-1"
-notes = [["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]
+notes = [["ADR 0065", "docs/adr/0065-interface-extensions-and-iterators.md"], ["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]
 
 [[area.feature]]
 text = "Errors with <code>T | E</code> (<code>Result</code>) and <code>?</code>"

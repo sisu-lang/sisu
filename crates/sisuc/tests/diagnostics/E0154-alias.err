@@ -17,8 +17,8 @@ error[E0154]: `string` does not conform to `Iter`
    |
   ::: E0154-alias.sisu:11:13
    |
-11 | type X<T> = T.Item
-   |             ------ `T.Item` needs `T: Iter`
+11 | type X<T> = T.Part
+   |             ------ `T.Part` needs `T: Iter`
 
 sisu: 2 errors
 sisu: for more on a code, run `sisu explain <code>`: E0154

@@ -5,8 +5,11 @@ use super::*;
 /// How many times `binding` walks the open scopes while `src` is checked.
 fn walks(src: &str) -> usize {
     BINDING_STEPS.set(0);
+    diags("fn main() {}");
+    let base = BINDING_STEPS.get();
+    BINDING_STEPS.set(0);
     diags(src);
-    BINDING_STEPS.get()
+    BINDING_STEPS.get() - base
 }
 
 /// Walking the scopes for a local costs the depth of the scopes, so a path that no local can

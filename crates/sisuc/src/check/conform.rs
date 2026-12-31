@@ -4,7 +4,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::extend::holder_of;
-use super::interface::{Bound, Bounds, RequirementInfo};
+use super::interface::{Bound, BoundBinding, Bounds, RequirementInfo};
 use super::{Body, Checker, Choice, Choices, Declared, Holder, SelfType, own_args};
 use crate::ast;
 use crate::conformance::{self, find, find_with};
@@ -88,20 +88,22 @@ impl Checker<'_> {
     /// each meets its requirements and, for an `extend` block, the conformances it needs.
     pub(super) fn conformances(&mut self, items: &[&ast::Item]) {
         self.extension_clashes();
+        self.interface_extension_index();
         let mut added = Added::default();
         let mut pending = Vec::new();
         let lists = self.listed_conformances(items);
         for (holder, receiver, roots) in &lists {
-            for &(bound, at) in roots {
+            for (bound, at) in roots {
                 let source = Source::Body(*holder);
-                let one = self.add_listed(bound, *receiver, at, source, (&mut added, None));
+                let one =
+                    self.add_listed(bound.clone(), *receiver, *at, source, (&mut added, None));
                 pending.extend(one);
             }
         }
         let blocks: Vec<_> = (self.extensions.iter().enumerate())
             .filter_map(|(i, ext)| {
-                let (bound, at) = ext.interface?;
-                Some((i, bound, at, ext.target))
+                let (bound, at) = ext.interface.as_ref()?;
+                Some((i, bound.clone(), *at, ext.target))
             })
             .collect();
         for (block, bound, at, target) in blocks {
@@ -124,7 +126,7 @@ impl Checker<'_> {
             let clash = conformance::clash(&self.conformances, interface, d.target, params, args);
             if let Some((k, common)) = clash {
                 let earlier = added.ats[&(interface, k)];
-                self.conforms_twice(d.interface, &common, (earlier, d.at));
+                self.conforms_twice(&d.interface, &common, (earlier, d.at));
                 // A clash on some instances leaves the listing in force for the others, where
                 // its rule can still fail. So does a clash with blocks that all have bounds:
                 // `find` does not check them, and they can fail.
@@ -166,6 +168,7 @@ impl Checker<'_> {
         for p in &pending {
             self.check_choices(p);
         }
+        self.check_iterator_iterable_conflicts(&pending, &added);
         self.stray_choices(&lists, &pending);
         for p in pending
             .iter()
@@ -215,11 +218,11 @@ impl Checker<'_> {
             let mut parents: Vec<Option<(usize, Span)>> = Vec::new();
             let mut seen = FxHashSet::default();
             let mut wide = false;
-            for &(bound, at) in roots {
+            for (bound, at) in roots {
                 let mut reached = Vec::new();
                 let walked = self.extend_closure(
                     *receiver,
-                    &[bound],
+                    std::slice::from_ref(bound),
                     &mut closure,
                     &mut seen,
                     |parent, written| reached.push(Some((parent, written))),
@@ -229,11 +232,11 @@ impl Checker<'_> {
                     reached.insert(0, None);
                 }
                 parents.extend(reached);
-                via.resize(closure.len(), at);
+                via.resize(closure.len(), *at);
                 if walked.is_err() {
                     // The conformances of the list are unknown now: what the walk reached before
                     // the limit is no part of them.
-                    self.too_wide_at(*receiver, at);
+                    self.too_wide_at(*receiver, *at);
                     wide = true;
                     break;
                 }
@@ -263,11 +266,7 @@ impl Checker<'_> {
                 if parents[k].is_none() {
                     continue;
                 }
-                let bound = Bound {
-                    interface,
-                    args,
-                    at,
-                };
+                let bound = Bound::plain(interface, args, at);
                 let source = Source::Body(*holder);
                 let from = parents[k].map(|(parent, written)| (closure[parent].0, written));
                 let one = self.add_listed(bound, *receiver, at, source, (added, from));
@@ -316,7 +315,7 @@ impl Checker<'_> {
                         Type::intern(TypeKind::Enum(id, own_args(&info.type_params))),
                     )
                 }
-                Holder::Array | Holder::Number(_) => {
+                Holder::Array | Holder::Number(_) | Holder::Interface(_) => {
                     unreachable!("only the body of a class, a struct or an enum lists conformances")
                 }
             };
@@ -352,7 +351,7 @@ impl Checker<'_> {
                                     reason: NoCopyReason::Enum,
                                 });
                             }
-                            Holder::Array | Holder::Number(_) => {
+                            Holder::Array | Holder::Number(_) | Holder::Interface(_) => {
                                 unreachable!("only a struct or an enum lists conformances")
                             }
                         }
@@ -385,7 +384,7 @@ impl Checker<'_> {
                 let info = &self.enums[e.0];
                 (info.type_params.clone(), info.bounds.clone())
             }
-            Source::Body(Holder::Array | Holder::Number(_)) => {
+            Source::Body(Holder::Array | Holder::Number(_) | Holder::Interface(_)) => {
                 unreachable!("only the body of a class, a struct or an enum lists conformances")
             }
             Source::Block(b) => {
@@ -422,7 +421,7 @@ impl Checker<'_> {
         );
         if let Some((k, common)) = clash {
             let earlier = added.ats[&(bound.interface, k)];
-            self.conforms_twice(bound, &common, (earlier, at));
+            self.conforms_twice(&bound, &common, (earlier, at));
             // A bounded conformance can fail for an instance, so it covers none.
             let c = self.conformances.get(bound.interface, k);
             if bounds.iter().all(|b| b.list.is_empty())
@@ -458,6 +457,17 @@ impl Checker<'_> {
                                 .map(|b| tir::ParamBound {
                                     interface: b.interface,
                                     args: b.args,
+                                    bindings: b
+                                        .bindings_iter()
+                                        .map(|eq| tir::AssocEq {
+                                            declarer: eq.declarer,
+                                            iargs: eq.iargs,
+                                            k: u32::try_from(eq.k).expect(
+                                                "an interface should have fewer than 2^32 types",
+                                            ),
+                                            ty: eq.ty,
+                                        })
+                                        .collect(),
                                 })
                                 .collect()
                         })
@@ -489,11 +499,12 @@ impl Checker<'_> {
     /// Reports that the type `common[0]` conforms to the interface of `bound` with the arguments
     /// `common[1..]` twice: at the one of the two places that starts last, with the other as the
     /// first.
-    fn conforms_twice(&mut self, bound: Bound, common: &[Type], places: (Span, Span)) {
-        let (first, second) = if places.0.start() <= places.1.start() {
-            places
-        } else {
-            (places.1, places.0)
+    fn conforms_twice(&mut self, bound: &Bound, common: &[Type], places: (Span, Span)) {
+        let (first, second) = match (places.0.in_prelude(), places.1.in_prelude()) {
+            (true, false) => places,
+            (false, true) => (places.1, places.0),
+            _ if places.0.start() <= places.1.start() => places,
+            _ => (places.1, places.0),
         };
         self.error(DiagnosticKind::ConformsTwice {
             ty: self.type_name(common[0]),
@@ -526,7 +537,7 @@ impl Checker<'_> {
                 // An interface that another listed one inherits is no second listing.
                 if via.is_none() {
                     let earlier = added.seen_ats[&(bound.interface, k)];
-                    self.conforms_twice(bound, &common, (earlier, at));
+                    self.conforms_twice(&bound, &common, (earlier, at));
                 }
                 return None;
             }
@@ -575,7 +586,7 @@ impl Checker<'_> {
                 let methods = match holder {
                     Holder::Struct(s) => &self.structs[s.0].methods,
                     Holder::Enum(e) => &self.enums[e.0].methods,
-                    Holder::Array | Holder::Number(_) => {
+                    Holder::Array | Holder::Number(_) | Holder::Interface(_) => {
                         unreachable!(
                             "only the body of a class, a struct or an enum lists conformances"
                         )
@@ -622,7 +633,7 @@ impl Checker<'_> {
             if !matches!(ext.holder, Holder::Struct(_) | Holder::Enum(_)) {
                 continue;
             }
-            if let (None, Some(&func)) = (ext.interface, ext.methods.get(&name)) {
+            if let (None, Some(&func)) = (&ext.interface, ext.methods.get(&name)) {
                 named.push((ext.holder, ext.target, Source::Block(block), func));
             }
         }
@@ -635,11 +646,7 @@ impl Checker<'_> {
                 continue;
             }
             let at = self.signatures[func.0].span;
-            let bound = Bound {
-                interface: self.lang.display,
-                args: tir::TypeArgs::NONE,
-                at,
-            };
+            let bound = Bound::plain(self.lang.display, tir::TypeArgs::NONE, at);
             if let Some(mut one) = self.add_conformance(bound, target, at, source, added) {
                 one.by_name = true;
                 pending.push(one);
@@ -658,7 +665,10 @@ impl Checker<'_> {
             target,
             at,
             source,
-        } = *derived;
+        } = derived;
+        let target = *target;
+        let at = *at;
+        let source = *source;
         if interface.interface != self.lang.eq {
             return;
         }
@@ -682,12 +692,12 @@ impl Checker<'_> {
     /// The part that makes the rule that the compiler writes for `interface` fail for `target`, as
     /// Rust's `derive` is checked: each parameter of `source` is taken to conform, besides its own
     /// bounds. `None` when the rule holds.
-    fn derive_failure(&mut self, interface: Bound, target: Type, source: Source) -> Option<Type> {
+    fn derive_failure(&mut self, interface: &Bound, target: Type, source: Source) -> Option<Type> {
         let (params, declared) = self.source_params(source);
         let bounds: Vec<Bounds> = (0..params.len())
             .map(|i| {
                 let mut bounds = declared.get(i).cloned().unwrap_or_default();
-                bounds.list.push(interface);
+                bounds.list.push(interface.clone());
                 bounds
             })
             .collect();
@@ -703,7 +713,7 @@ impl Checker<'_> {
         match source {
             Source::Body(Holder::Struct(s)) => self.structs[s.0].methods.get(&name).copied(),
             Source::Body(Holder::Enum(e)) => self.enums[e.0].methods.get(&name).copied(),
-            Source::Body(Holder::Array | Holder::Number(_)) => {
+            Source::Body(Holder::Array | Holder::Number(_) | Holder::Interface(_)) => {
                 unreachable!("only the body of a class, a struct or an enum lists conformances")
             }
             Source::Block(b) => {
@@ -730,76 +740,86 @@ impl Checker<'_> {
     fn meet_requirements(&mut self, p: &Pending, others: &[Source]) {
         let info = &self.interfaces[p.interface.interface.0];
         let (ty, interface) = (self.type_name(p.target), info.name.name.to_string());
+        let (params, bounds) = self.source_params(p.source);
         let mut base = vec![p.target];
         base.extend_from_slice(p.interface.args.get());
         let mut methods = Vec::new();
         let mut missing = Vec::new();
         let mut reports = Vec::new();
-        for requirement in &info.requirements {
-            let name = requirement.name.name;
-            let found = self.written_method(p.source, name);
-            record_requirement_method(
-                &mut self.named_for_requirement,
-                &mut self.plain_self_requirement,
-                found,
-                requirement.self_mut.is_none(),
-            );
-            let elsewhere = others
-                .iter()
-                .any(|&o| self.written_method(o, name).is_some());
-            match found {
-                None if elsewhere => {}
-                None => missing.push(self.required_text(p.source, p.interface, requirement)),
-                // Its own error is reported.
-                Some(Declared::Poisoned(_)) => {}
-                Some(Declared::Known(f)) if self.meets(requirement, f, &base) => methods.push(f),
-                Some(Declared::Known(_)) if elsewhere => {}
-                Some(Declared::Known(f)) => {
-                    let sig = &self.signatures[f.0];
-                    // The first parameter whose `mut` the requirement does not share: its own
-                    // note on the requirement. With another count the parameters do not
-                    // correspond, so there is no note.
-                    let differs = (requirement.modes.len() == sig.modes.len())
-                        .then(|| {
-                            (requirement.modes.iter().zip(&sig.modes))
-                                .position(|(want, found)| want != found)
-                        })
-                        .flatten()
-                        .map(|i| {
-                            (
-                                requirement.param_names[i].clone(),
-                                requirement.modes[i],
-                                sig.modes[i],
-                            )
+        let requirements = info.requirements.clone();
+        self.with_body(Body::default(), |checker| {
+            checker.body.types.set_type_scope(&params, bounds);
+            for requirement in &requirements {
+                let name = requirement.name.name;
+                let found = checker.written_method(p.source, name);
+                record_requirement_method(
+                    &mut checker.named_for_requirement,
+                    &mut checker.plain_self_requirement,
+                    found,
+                    requirement.self_mut.is_none(),
+                );
+                let elsewhere = others
+                    .iter()
+                    .any(|&o| checker.written_method(o, name).is_some());
+                match found {
+                    None if elsewhere => {}
+                    None => {
+                        missing.push(checker.required_text(p.source, &p.interface, requirement));
+                    }
+                    // Its own error is reported.
+                    Some(Declared::Poisoned(_)) => {}
+                    Some(Declared::Known(f)) if checker.meets(requirement, f, &base) => {
+                        methods.push(f);
+                    }
+                    Some(Declared::Known(_)) if elsewhere => {}
+                    Some(Declared::Known(f)) => {
+                        let sig = &checker.signatures[f.0];
+                        // The first parameter whose `mut` the requirement does not share: its own
+                        // note on the requirement. With another count the parameters do not
+                        // correspond, so there is no note.
+                        let differs = (requirement.modes.len() == sig.modes.len())
+                            .then(|| {
+                                (requirement.modes.iter().zip(&sig.modes))
+                                    .position(|(want, found)| want != found)
+                            })
+                            .flatten()
+                            .map(|i| {
+                                (
+                                    requirement.param_names[i].clone(),
+                                    requirement.modes[i],
+                                    sig.modes[i],
+                                )
+                            });
+                        reports.push(DiagnosticKind::ConformanceBody {
+                            ty: ty.clone(),
+                            interface: interface.clone(),
+                            at: sig.span,
+                            form: ConformanceForm::Wrong {
+                                method: name.to_string(),
+                                found: checker.source_text(sig.header).trim_end().to_string(),
+                                want: checker.required_text(p.source, &p.interface, requirement),
+                                mut_self: sig.self_mode.is_mut() && requirement.self_mut.is_none(),
+                                self_move: sig.self_mode.is_move(),
+                                mut_differs: differs.map(|(param, want, found)| {
+                                    let kind = |m| match m {
+                                        ast::ParamMode::Plain => ParamKind::Plain,
+                                        ast::ParamMode::Mut => ParamKind::Mut,
+                                        ast::ParamMode::Move => ParamKind::Move,
+                                    };
+                                    MutDiffers {
+                                        at: param.span,
+                                        name: param.name.to_string(),
+                                        want: kind(want),
+                                        found: kind(found),
+                                    }
+                                }),
+                            },
                         });
-                    reports.push(DiagnosticKind::ConformanceBody {
-                        ty: ty.clone(),
-                        interface: interface.clone(),
-                        at: sig.span,
-                        form: ConformanceForm::Wrong {
-                            method: name.to_string(),
-                            found: self.source_text(sig.header).trim_end().to_string(),
-                            want: self.required_text(p.source, p.interface, requirement),
-                            mut_self: sig.self_mode.is_mut() && requirement.self_mut.is_none(),
-                            self_move: sig.self_mode.is_move(),
-                            mut_differs: differs.map(|(param, want, found)| {
-                                let kind = |m| match m {
-                                    ast::ParamMode::Plain => ParamKind::Plain,
-                                    ast::ParamMode::Mut => ParamKind::Mut,
-                                    ast::ParamMode::Move => ParamKind::Move,
-                                };
-                                MutDiffers {
-                                    at: param.span,
-                                    name: param.name.to_string(),
-                                    want: kind(want),
-                                    found: kind(found),
-                                }
-                            }),
-                        },
-                    });
+                    }
                 }
             }
-        }
+        });
+        let info = &self.interfaces[p.interface.interface.0];
         // The choices come after the methods in the help, as the interface's types do in its text.
         for declared in &info.assoc {
             let name = declared.name.name;
@@ -861,7 +881,7 @@ impl Checker<'_> {
         if !matches!(p.target.kind(), TypeKind::Enum(..) | TypeKind::Struct(..)) {
             return Some(Ungenerated::Never);
         }
-        let leaf = self.derive_failure(p.interface, p.target, p.source)?;
+        let leaf = self.derive_failure(&p.interface, p.target, p.source)?;
         Some(Ungenerated::Since(self.type_name(leaf)))
     }
 
@@ -883,7 +903,7 @@ impl Checker<'_> {
         match source {
             Source::Body(Holder::Struct(s)) => &self.structs[s.0].assoc,
             Source::Body(Holder::Enum(e)) => &self.enums[e.0].assoc,
-            Source::Body(Holder::Array | Holder::Number(_)) => {
+            Source::Body(Holder::Array | Holder::Number(_) | Holder::Interface(_)) => {
                 unreachable!("only the body of a class, a struct or an enum lists conformances")
             }
             Source::Block(b) => &self.extensions[b].assoc,
@@ -920,10 +940,124 @@ impl Checker<'_> {
                     });
                 }
                 for bound in bounds {
-                    let _ = checker.check_bound(at, ty, bound, &with);
+                    let _ = checker.check_bound(at, ty, &bound, &with);
                 }
             }
         });
+    }
+
+    /// Rejects conforming to both `Iterator` and `Iterable` (copyable or move-only) and rejects
+    /// a copyable `Iterator` that defines its own `iter` method.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps Iterator/Iterable clash and iter-method conflict checks in one pass"
+    )]
+    fn check_iterator_iterable_conflicts(&mut self, pending: &[Pending], added: &Added) {
+        if !self.is_iterator(self.lang.iterator) || !self.is_iterable(self.lang.iterable) {
+            return;
+        }
+        let iter_sym = Symbol::intern("iter");
+        for p in pending {
+            let interface = p.interface.interface;
+            if interface != self.lang.iterator && interface != self.lang.iterable {
+                continue;
+            }
+            let other = if interface == self.lang.iterator {
+                self.lang.iterable
+            } else {
+                self.lang.iterator
+            };
+            let params = self.source_params(p.source).0.len();
+            let mut clashed = false;
+            if !p.at.in_prelude()
+                && let Some((k, _)) = conformance::clash(
+                    &self.conformances,
+                    other,
+                    p.target,
+                    params,
+                    tir::TypeArgs::NONE,
+                )
+            {
+                clashed = true;
+                let earlier = added.ats.get(&(other, k)).copied().unwrap_or(p.at);
+                let report_here = earlier.in_prelude()
+                    || p.at.start() > earlier.start()
+                    || (p.at.start() == earlier.start() && interface == self.lang.iterable);
+                if report_here {
+                    let name = self.interfaces[interface.0].name.name.to_string();
+                    let first = if earlier.in_prelude() {
+                        crate::diagnostic::Earlier::Prelude
+                    } else {
+                        let owner = Some(self.type_name(p.target));
+                        crate::diagnostic::Earlier::At {
+                            span: earlier,
+                            kind: crate::diagnostic::Definition::Interface,
+                            owner,
+                        }
+                    };
+                    self.error(DiagnosticKind::DefinedTwice {
+                        name,
+                        kind: crate::diagnostic::Definition::Interface,
+                        at: p.at,
+                        first,
+                        help: None,
+                    });
+                }
+            }
+            if interface == self.lang.iterator
+                && !clashed
+                && !self.is_move_only(p.target)
+                && let Some(holder) = super::extend::method_holder(p.target)
+            {
+                let mut conflicts = Vec::new();
+                let body = match holder {
+                    Holder::Struct(s) => self.structs[s.0].methods.get(&iter_sym).copied(),
+                    Holder::Enum(e) => self.enums[e.0].methods.get(&iter_sym).copied(),
+                    Holder::Array | Holder::Number(_) | Holder::Interface(_) => None,
+                };
+                if let Some(Declared::Known(func)) = body {
+                    conflicts.push(self.signatures[func.0].span);
+                }
+                if let Some(blocks) = self.extension_methods.get(&(holder, iter_sym)) {
+                    for &(at, func) in blocks {
+                        let ext = &self.extensions[at];
+                        if ext.interface.is_some() {
+                            continue;
+                        }
+                        if let Some(shared) = conformance::overlap(
+                            &[p.target],
+                            params,
+                            &[ext.target],
+                            ext.type_params.len(),
+                        ) && shared.iter().all(|&t| !self.is_move_only(t))
+                        {
+                            conflicts.push(self.signatures[func.0].span);
+                        }
+                    }
+                }
+                let owner = Some(self.type_name(p.target));
+                for at in conflicts {
+                    if !at.in_prelude() {
+                        let first = if p.at.in_prelude() {
+                            crate::diagnostic::Earlier::Prelude
+                        } else {
+                            crate::diagnostic::Earlier::At {
+                                span: p.at,
+                                kind: crate::diagnostic::Definition::Method,
+                                owner: owner.clone(),
+                            }
+                        };
+                        self.error(DiagnosticKind::DefinedTwice {
+                            name: "iter".to_string(),
+                            kind: crate::diagnostic::Definition::Method,
+                            at,
+                            first,
+                            help: None,
+                        });
+                    }
+                }
+            }
+        }
     }
 
     /// Reports each choice of a class, an enum or an `extend` block that no interface it
@@ -964,7 +1098,7 @@ impl Checker<'_> {
             }
         }
         for (b, ext) in self.extensions.iter().enumerate() {
-            let Some((bound, _)) = ext.interface else {
+            let Some((bound, _)) = &ext.interface else {
                 continue;
             };
             let info = &self.interfaces[bound.interface.0];
@@ -1008,6 +1142,9 @@ impl Checker<'_> {
     /// the type may need, and each missing one is its own report. The closure records which entry
     /// inherits each other, so a report reads that and does not search.
     fn inherited_conformances(&mut self, p: &Pending) {
+        if matches!(p.target.kind(), TypeKind::Array(_)) {
+            return;
+        }
         let holder =
             holder_of(p.target).expect("a conformance's target should be a class or an enum");
         // A broken block may have written the conformance.
@@ -1022,7 +1159,7 @@ impl Checker<'_> {
         // and where that one writes the inheritance.
         let mut reached = Vec::new();
         let mut seen = FxHashSet::default();
-        let bounds = [p.interface];
+        let bounds = [p.interface.clone()];
         let walked = self.extend_closure(
             p.target,
             &bounds,
@@ -1100,9 +1237,11 @@ impl Checker<'_> {
             Some((k, bound)) => {
                 needs = self.failed_bound(interface, k, bound);
                 let blocked = self.blocked_part(target, interface, args);
-                add = blocked.and_then(|(part, interface, _)| self.add_bound(part, interface));
+                add = blocked.as_ref().and_then(|(part, interface, _, bindings)| {
+                    self.add_bound_with(*part, *interface, bindings.as_deref())
+                });
                 make = blocked
-                    .and_then(|(part, interface, args)| self.make_for(part, interface, args));
+                    .and_then(|(part, interface, args, _)| self.make_for(part, interface, args));
             }
             None => extend = block.map(|b| self.extend_help(b, &ty, &inherited)),
         }
@@ -1135,10 +1274,11 @@ impl Checker<'_> {
             .expect("a conformance that a type does not meet should have bounds")
             .clone();
         (bounds.iter().enumerate())
-            .flat_map(|(i, bounds)| bounds.list.iter().map(move |&b| (i, b)))
+            .flat_map(|(i, bounds)| bounds.list.iter().map(move |b| (i, b.clone())))
             .find_map(|(i, b)| {
-                let args = self.subst_args(b.args, bound.get());
-                (!self.conforms(bound.get()[i], b.interface, args)).then_some((i, b, args))
+                let applied = self.apply_bound(&b, bound.get());
+                let args = self.resolve_applied_args(&applied);
+                (!self.conforms_applied(bound.get()[i], &applied)).then_some((i, b, args))
             })
     }
 
@@ -1154,7 +1294,10 @@ impl Checker<'_> {
         let (i, b, _) = self.first_failing_bound(interface, index, bound)?;
         let param = self.conformance_bounds[&(interface, index)].0[i];
         Some((
-            format!("{param}: {}", self.bound_text(b.interface, b.args)),
+            format!(
+                "{param}: {}",
+                self.bound_with_bindings_text(b.interface, b.args, b.bindings.as_deref())
+            ),
             b.at,
         ))
     }
@@ -1166,7 +1309,9 @@ impl Checker<'_> {
         let params: Vec<String> = (ext.type_params.iter().zip(&ext.bounds))
             .map(|(name, bounds)| {
                 let bounds: Vec<String> = (bounds.list.iter())
-                    .map(|b| self.bound_text(b.interface, b.args))
+                    .map(|b| {
+                        self.bound_with_bindings_text(b.interface, b.args, b.bindings.as_deref())
+                    })
                     .collect();
                 if bounds.is_empty() {
                     name.to_string()
@@ -1188,7 +1333,12 @@ impl Checker<'_> {
     /// of the requirement's own type parameters. `Self` stays. A requirement's type
     /// parameter is renamed when it has the name of a parameter of `source` or of a type that an
     /// argument writes. The argument would take its place. A class writes `self` for `mut self`.
-    fn required_text(&self, source: Source, bound: Bound, requirement: &RequirementInfo) -> String {
+    fn required_text(
+        &self,
+        source: Source,
+        bound: &Bound,
+        requirement: &RequirementInfo,
+    ) -> String {
         let params = &self.interfaces[bound.interface.0].type_params;
         let mut with = vec![Type::intern(TypeKind::Param(params[0], 0))];
         with.extend_from_slice(bound.args.get());
@@ -1232,8 +1382,22 @@ impl Checker<'_> {
         let mut changed = renamed;
         for b in requirement.bounds.iter().flat_map(|b| &b.list) {
             let args = b.args.subst(&with);
-            if args != b.args {
-                changed.push((b.at, self.bound_text(b.interface, args)));
+            let mut bindings_changed = false;
+            let bindings = b.bindings.as_deref().map(|list| {
+                list.iter()
+                    .map(|eq| {
+                        let iargs = eq.iargs.subst(&with);
+                        let ty = eq.ty.subst(&with);
+                        bindings_changed |= iargs != eq.iargs || ty != eq.ty;
+                        BoundBinding { iargs, ty, ..*eq }
+                    })
+                    .collect::<Vec<_>>()
+            });
+            if args != b.args || bindings_changed {
+                changed.push((
+                    b.at,
+                    self.bound_with_bindings_text(b.interface, args, bindings.as_deref()),
+                ));
             }
         }
         for (at, ty) in written {
@@ -1292,7 +1456,7 @@ impl Checker<'_> {
             if !self.extensions[block].duplicate {
                 continue;
             }
-            let Some((bound, _)) = self.extensions[block].interface else {
+            let Some((bound, _)) = &self.extensions[block].interface else {
                 continue;
             };
             let count = self.interfaces[bound.interface.0].requirements.len();

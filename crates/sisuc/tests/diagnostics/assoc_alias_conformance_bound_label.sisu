@@ -3,13 +3,13 @@
 // THEN it reports E0154 at 21:17 with the normalized bound label
 
 interface Source {
-    type Item
+    type Part
 }
 interface Has<X> {}
 interface Marker {}
-type It<T> = T.Item
+type It<T> = T.Part
 struct Good: Source {
-    type Item = i64
+    type Part = i64
 }
 struct Box<T> {
     v: T

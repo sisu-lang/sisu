@@ -1,0 +1,10 @@
+error[E0021]: cannot assign to this expression
+  --> E0021-stored-range-temporary.sisu:14:5
+   |
+14 |     make().xs[r] = [9]
+   |     ^^^^^^^^^^^^ a range index gives a new value
+   |
+   = help: store `make().xs` in a `let mut` variable first
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0021

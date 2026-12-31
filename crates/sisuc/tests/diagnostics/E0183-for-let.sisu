@@ -1,0 +1,18 @@
+// GIVEN an immutable `let` variable holding a move-only `Iterator`
+// WHEN `for` uses it without `move`
+// THEN it reports E0183 suggesting only `move`
+
+struct Lines: NoCopy, Iterator {
+    type Item = string
+
+    fn next(mut self) -> string? {
+        None
+    }
+}
+
+fn main() {
+    let lines = Lines()
+    for s in lines {
+        print(s)
+    }
+}

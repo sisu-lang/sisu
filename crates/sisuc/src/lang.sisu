@@ -19,3 +19,24 @@ interface Ord: Eq {
 
 // What marks a struct as move-only, and lets a generic parameter accept move-only types.
 interface NoCopy {}
+
+// What produces a sequence of values.
+interface Iterator {
+    type Item
+    fn next(mut self) -> Item?
+}
+
+// What produces an `Iterator`.
+interface Iterable {
+    type Item
+    type Iter: Iterator<Item = Item>
+    fn iter(self) -> Iter
+}
+
+// A range value built by `..` and `..=`.
+struct Range<T> {
+    start: T
+    end: T
+    inclusive: bool
+    done: bool
+}

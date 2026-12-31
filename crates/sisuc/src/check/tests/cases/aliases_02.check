@@ -39,28 +39,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -124,28 +124,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -205,28 +205,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -286,28 +286,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -368,28 +368,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -411,9 +411,9 @@ fn main() {
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [0] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -423,7 +423,7 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(os: Named?) { let _a = [put(1), os] }
 fn main() {}
@@ -433,9 +433,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [1] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -445,7 +445,7 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(os: Named?) { let _a = [os, put(1)] }
 fn main() {}
@@ -455,9 +455,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [2] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -467,7 +467,7 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(c: bool, os: Named?) { let _a = if c { put(1) } else { os } }
 fn main() {}
@@ -477,9 +477,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [3] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -489,7 +489,7 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(k: i64, os: Named?) { let _a = match k { 0 => put(1); _ => os } }
 fn main() {}
@@ -499,9 +499,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [4] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -511,7 +511,7 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(c: bool, os: Named?) { let _a = loop { if c { break put(1) }; break os } }
 fn main() {}
@@ -521,9 +521,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [5] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -533,7 +533,7 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(os: Named?) { let _a = put(1) == os }
 fn main() {}
@@ -543,9 +543,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [6] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -555,7 +555,7 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(os: Named?) { let _a = os ?? put(1) }
 fn main() {}
@@ -565,9 +565,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [7] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -577,7 +577,7 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(os: Named?) { let _a = pick(put(1), os) }
 fn main() {}
@@ -587,9 +587,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [8] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -599,7 +599,7 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(os: Named?) { let mut x = None; x = put(1); x = os }
 fn main() {}
@@ -609,9 +609,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [9] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -621,7 +621,7 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(os: Named?) { let mut a = []; a.push(put(1)); a.push(os) }
 fn main() {}
@@ -631,9 +631,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [10] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -643,11 +643,11 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 struct Caller {}
 extend Caller {
-    fn put<S: Source>(self, _v: S.Item) -> S? { None }
+    fn put<S: Source>(self, _v: S.Part) -> S? { None }
 }
 fn f(os: Named?) { let _a = [Caller().put(1), os] }
 fn main() {}
@@ -657,9 +657,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [11] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -669,10 +669,10 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 struct Box<S: Source> {
-    v: S.Item?
+    v: S.Part?
 }
 fn f(b: Box<Named>) { let _a = [Box(v: Some(1)), b] }
 fn main() {}
@@ -682,9 +682,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [12] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -694,10 +694,10 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 enum E<S: Source> {
-    A(S.Item)
+    A(S.Part)
     B
 }
 fn f(e: E<Named>) { let _a = [E.A(1), e] }
@@ -708,9 +708,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [13] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -720,10 +720,10 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 struct CBox<S: Source> {
-    v: S.Item?
+    v: S.Part?
 }
 fn f(b: CBox<Named>) { let _a = [CBox(v: Some(1)), b] }
 fn main() {}
@@ -733,9 +733,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [14] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -745,7 +745,7 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source {
-    type Item = [ctring]
+    type Part = [ctring]
 }
 fn f(os: Named?) { let _a = [put(1), os] }
 fn main() {}
@@ -755,9 +755,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [15] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -767,7 +767,7 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source {
-    type Item = ctring?
+    type Part = ctring?
 }
 fn f(os: Named?) { let _a = [put(1), os] }
 fn main() {}
@@ -797,9 +797,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [17] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -817,9 +817,9 @@ E0152
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [18] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -840,15 +840,15 @@ interface HasVal {
     type Val
 }
 interface Outer {
-    type Item: HasVal
+    type Part: HasVal
 }
 struct BadInner: HasVal {
     type Val = missing
 }
 struct WrapBad: Outer {
-    type Item = BadInner
+    type Part = BadInner
 }
-fn put_val<S: Outer>(_v: S.Item.Val) -> S? {
+fn put_val<S: Outer>(_v: S.Part.Val) -> S? {
     None
 }
 fn f(x: WrapBad?) {
@@ -962,9 +962,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [24] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -977,7 +977,7 @@ struct Wrap<T> {
     v: T
 }
 extend Wrap<i64>: Source {
-    type Item = ctring
+    type Part = ctring
 }
 fn f() { let _a = [put(1), Some(Wrap(v: 1))] }
 fn main() {}
@@ -987,9 +987,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [25] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -1002,7 +1002,7 @@ struct Wrap<T> {
     v: T
 }
 extend Wrap<u8>: Source {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(u: u8) { let _a = [put(1), Some(Wrap(v: u))] }
 fn main() {}
@@ -1012,9 +1012,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [26] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -1024,7 +1024,7 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(os: Named?) { let _a = [put(None), os] }
 fn main() {}
@@ -1034,9 +1034,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [27] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -1046,7 +1046,7 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(os: Named?) { let _a = [put([]), os] }
 fn main() {}
@@ -1056,9 +1056,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [28] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -1068,7 +1068,7 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(os: Named?) { let _a = [put(id(None)), os] }
 fn main() {}
@@ -1078,9 +1078,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [29] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -1090,7 +1090,7 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(os: Named?) { let y = None; let _a = [put(y), os] }
 fn main() {}
@@ -1100,9 +1100,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [30] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -1112,7 +1112,7 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(os: Named?) { let _a = [put(put(1)), os] }
 fn main() {}
@@ -1122,9 +1122,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [31] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -1134,7 +1134,7 @@ fn id<T>(v: T) -> T {
     v
 }
 struct Named: Source, Eq {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(os: Named?) { let _a = [put(put(None)), os] }
 fn main() {}
@@ -1144,9 +1144,9 @@ E0030
 === case held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking [32] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn pick<T>(a: T, _b: T) -> T {
@@ -1164,19 +1164,19 @@ E0154
 === case nested_held_argument_inside_a_dropped_outer_should_report_only_the_source_error [0] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Pair: Source {
-    type Item = bool
+    type Part = bool
 }
 struct Wrap<T> {
     v: T
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 struct Named: Source {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(p: Pair?, os: Named?) { let mut y = None; let _a = [put({ y = put(true); 1 }), { y = p; os }] }
 fn main() {}
@@ -1186,19 +1186,19 @@ E0030
 === case nested_held_argument_inside_a_dropped_outer_should_report_only_the_source_error [1] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Pair: Source {
-    type Item = bool
+    type Part = bool
 }
 struct Wrap<T> {
     v: T
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 struct Named: Source {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(p: Pair?, os: Named?) { let mut y = None; let _a = [put({ y = put(true); 1 }), os]; y = p }
 fn main() {}
@@ -1208,15 +1208,15 @@ E0030
 === case nested_held_argument_inside_a_dropped_outer_should_report_only_the_source_error [2] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Pair: Source {
-    type Item = bool
+    type Part = bool
 }
 struct Wrap<T> {
     v: T
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 interface I {
@@ -1242,15 +1242,15 @@ E0030
 === case nested_held_argument_inside_a_dropped_outer_should_report_only_the_source_error [3] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Pair: Source {
-    type Item = bool
+    type Part = bool
 }
 struct Wrap<T> {
     v: T
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 interface Base {
@@ -1282,15 +1282,15 @@ E0030
 === case nested_held_argument_inside_a_dropped_outer_should_report_only_the_source_error [4] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Pair: Source {
-    type Item = bool
+    type Part = bool
 }
 struct Wrap<T> {
     v: T
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f(p: Pair?) { let mut y = None; let _a = [put({ y = put(true); 1 }), Some(Wrap(v: 1))]; y = p }
@@ -1301,15 +1301,15 @@ E0154
 === case nested_held_argument_inside_a_dropped_outer_should_report_only_the_source_error [5] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Pair: Source {
-    type Item = bool
+    type Part = bool
 }
 struct Wrap<T> {
     v: T
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f(p: Pair?) { let z = None; let mut y = None; let _a = [put({ y = put(true); z }), Some(Wrap(v: 1))]; y = p }
@@ -1320,15 +1320,15 @@ E0154
 === case nested_held_argument_inside_a_dropped_outer_should_report_only_the_source_error [6] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Pair: Source {
-    type Item = bool
+    type Part = bool
 }
 struct Wrap<T> {
     v: T
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f(p: Pair?) { let mut x = None; let mut y = None; x = put({ y = put(true); 1 }); y = p }
@@ -1339,20 +1339,20 @@ E0050
 === case held_assoc_argument_should_keep_its_report_when_the_target_normalizes [0] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Pair: Source {
-    type Item = bool
+    type Part = bool
 }
 struct IntPair: Source {
-    type Item = i64
+    type Part = i64
 }
 struct Plain {}
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 struct Named: Source {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(p: Pair?, os: Named?) { let mut y = None; let _a = [put({ y = put("wrong"); 1 }), os]; y = p }
 fn main() {}
@@ -1363,20 +1363,20 @@ E0032
 === case held_assoc_argument_should_keep_its_report_when_the_target_normalizes [1] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Pair: Source {
-    type Item = bool
+    type Part = bool
 }
 struct IntPair: Source {
-    type Item = i64
+    type Part = i64
 }
 struct Plain {}
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 struct Named: Source {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(os: Named?) { let mut x = None; x = os; x = put(1) }
 fn main() {}
@@ -1386,20 +1386,20 @@ E0030
 === case held_assoc_argument_should_keep_its_report_when_the_target_normalizes [2] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Pair: Source {
-    type Item = bool
+    type Part = bool
 }
 struct IntPair: Source {
-    type Item = i64
+    type Part = i64
 }
 struct Plain {}
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 struct Named: Source {
-    type Item = ctring
+    type Part = ctring
 }
 fn f(os: Named?) { let mut a = []; a.push(os); a.push(put(1)) }
 fn main() {}
@@ -1409,35 +1409,35 @@ E0030
 === case held_assoc_argument_should_keep_its_report_when_the_target_normalizes [3] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Pair: Source {
-    type Item = bool
+    type Part = bool
 }
 struct IntPair: Source {
-    type Item = i64
+    type Part = i64
 }
 struct Plain {}
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
-fn f<T: Source>(v: T.Item, x: T?) { let _a = [put(v), x] }
+fn f<T: Source>(v: T.Part, x: T?) { let _a = [put(v), x] }
 fn main() {}
 
 === expect diag-codes ===
 === case held_assoc_argument_should_keep_its_report_when_the_target_normalizes [4] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Pair: Source {
-    type Item = bool
+    type Part = bool
 }
 struct IntPair: Source {
-    type Item = i64
+    type Part = i64
 }
 struct Plain {}
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f(x: IntPair?) { let _a = [put("bad"), x] }
@@ -1448,20 +1448,20 @@ E0032
 === case held_assoc_argument_should_keep_its_report_when_the_target_normalizes [5] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Pair: Source {
-    type Item = bool
+    type Part = bool
 }
 struct IntPair: Source {
-    type Item = i64
+    type Part = i64
 }
 struct Plain {}
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 struct Named: Source {
-    type Item = ctring
+    type Part = ctring
 }
 fn f() -> Named? { put(1) }
 fn main() {}
@@ -1471,16 +1471,16 @@ E0030
 === case held_assoc_argument_should_keep_its_report_when_the_target_normalizes [6] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Pair: Source {
-    type Item = bool
+    type Part = bool
 }
 struct IntPair: Source {
-    type Item = i64
+    type Part = i64
 }
 struct Plain {}
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn f() -> Plain? { let y = None; put(y) }
@@ -1491,24 +1491,24 @@ E0154
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [0] ===
 === source ===
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -1516,7 +1516,7 @@ struct OnlyU8<T> {
     v: T
 }
 extend OnlyU8<u8>: Source {
-    type Item = string
+    type Part = string
 }
 fn main() {
     let n1 = 5
@@ -1529,24 +1529,24 @@ fn main() {
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [1] ===
 === source ===
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -1561,7 +1561,7 @@ fn main() {
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [2] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Pair<A, B> {
     a: A
@@ -1572,21 +1572,21 @@ struct Gate<K, V> {
     v: V
 }
 extend<V> Gate<u8, V>: Source {
-    type Item = V
+    type Part = V
 }
 struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
 struct OnlyU8<T> {
     v: T
 }
 extend OnlyU8<u8>: Source {
-    type Item = string
+    type Part = string
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -1606,24 +1606,24 @@ fn main() {
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [3] ===
 === source ===
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -1644,24 +1644,24 @@ E0154
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [4] ===
 === source ===
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -1677,24 +1677,24 @@ E0033
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [5] ===
 === source ===
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -1702,7 +1702,7 @@ struct Wrap<T> {
     v: T
 }
 extend<T: Display> Wrap<T>: Source {
-    type Item = T
+    type Part = T
 }
 fn main() {
     let n1 = 5
@@ -1716,24 +1716,24 @@ E0033
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [6] ===
 === source ===
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -1741,7 +1741,7 @@ struct OnlyU8<T> {
     v: T
 }
 extend OnlyU8<u8>: Source {
-    type Item = string
+    type Part = string
 }
 fn main() {
     let n1 = 5
@@ -1754,24 +1754,24 @@ E0154
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [7] ===
 === source ===
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -1787,26 +1787,26 @@ E0032
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [8] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct ConstU8 {}
 extend ConstU8: Source {
-    type Item = u8
+    type Part = u8
 }
 struct ConstF64 {}
 extend ConstF64: Source {
-    type Item = f64
+    type Part = f64
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64?
+    type Part = i64?
 }
 extend Clash<u8>: Source {
-    type Item = string?
+    type Part = string?
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -1826,24 +1826,24 @@ E0032
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [9] ===
 === source ===
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Clash<T> {
     v: T
 }
 extend Clash<i64>: Source {
-    type Item = i64
+    type Part = i64
 }
 extend Clash<u8>: Source {
-    type Item = string
+    type Part = string
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -1851,7 +1851,7 @@ struct Wrap<T> {
     v: T
 }
 extend<T: Display> Wrap<T>: Source {
-    type Item = T
+    type Part = T
 }
 fn main() {
     let n1 = 5
@@ -1866,20 +1866,20 @@ fn main() {
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [10] ===
 === source ===
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Pair<A, B> {
     a: A
     b: B
 }
 extend Pair<i64?, i64>: Source {
-    type Item = string
+    type Part = string
 }
 struct ConstOpt {}
 extend ConstOpt: Source {
-    type Item = i64?
+    type Part = i64?
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -1896,22 +1896,22 @@ fn main() {
 === case final_held_default_should_preserve_existing_valid_and_waiting_cases [11] ===
 === source ===
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Pair<A, B> {
     a: A
     b: B
 }
 extend<T> Pair<u8, T>: Source {
-    type Item = i64?
+    type Part = i64?
 }
 struct HopB<T> {
     v: T
 }
 extend HopB<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(v: S.Item) -> S? {
+fn put<S: Source>(v: S.Part) -> S? {
     print(v)
     None
 }
@@ -1927,20 +1927,20 @@ fn main() {
 === case final_held_default_should_wake_on_closed_children_and_union_bind_batches [0] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Pair<A, B> {
     a: A
     b: B
 }
 extend<A, B> Pair<A, B>: Source {
-    type Item = Pair<A, B>
+    type Part = Pair<A, B>
 }
 struct ConstOpt {}
 extend ConstOpt: Source {
-    type Item = i64?
+    type Part = i64?
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -1956,20 +1956,20 @@ fn main() {
 === case final_held_default_should_wake_on_closed_children_and_union_bind_batches [1] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Pair<A, B> {
     a: A
     b: B
 }
 extend<A, B> Pair<A, B>: Source {
-    type Item = Pair<A, B>
+    type Part = Pair<A, B>
 }
 struct ConstArr {}
 extend ConstArr: Source {
-    type Item = [i64]
+    type Part = [i64]
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -1985,20 +1985,20 @@ fn main() {
 === case final_held_default_should_wake_on_closed_children_and_union_bind_batches [2] ===
 === source ===
 interface Source {
-    type Item
+    type Part
 }
 struct Pair<A, B> {
     a: A
     b: B
 }
 extend<A, B> Pair<A, B>: Source {
-    type Item = Pair<A, B>
+    type Part = Pair<A, B>
 }
 struct ConstNested {}
 extend ConstNested: Source {
-    type Item = [[i64]?]
+    type Part = [[i64]?]
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -2017,7 +2017,7 @@ interface Inner {
     type Out
 }
 interface Source {
-    type Item
+    type Part
 }
 struct Box<T> {
     v: T
@@ -2033,15 +2033,15 @@ struct Pair<A, B> {
     b: B
 }
 extend<T: Inner, N> Pair<T, N>: Source {
-    type Item = Pair<T.Out, N>
+    type Part = Pair<T.Out, N>
 }
 struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Source>(_v: S.Item) -> S? {
+fn put<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -2056,7 +2056,7 @@ fn main() {
 === case final_held_default_should_wake_on_closed_children_and_union_bind_batches [4] ===
 === source ===
 interface Plain {
-    type Item
+    type Part
 }
 struct Box<T> {
     v: T
@@ -2073,7 +2073,7 @@ struct BoxWrap<T> {
     v: T
 }
 extend<T> BoxWrap<T>: Plain {
-    type Item = Box<T>
+    type Part = Box<T>
 }
 struct GiveTwo<G, N, M> {
     g: G
@@ -2081,15 +2081,15 @@ struct GiveTwo<G, N, M> {
     m: M
 }
 extend<N, M> GiveTwo<u8, N, M>: Plain {
-    type Item = Two<Pair<N, M>, N>
+    type Part = Two<Pair<N, M>, N>
 }
 struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Plain {
-    type Item = u8
+    type Part = u8
 }
-fn put<S: Plain>(_v: S.Item) -> S? {
+fn put<S: Plain>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -2119,10 +2119,10 @@ interface I0 {
     type Out
 }
 interface I1 {
-    type Item: Display
+    type Part: Display
 }
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Box2<A, B> {
     a: A
@@ -2136,21 +2136,21 @@ struct Box1<A, B> {
     b: B
 }
 extend Box1<u8, u8>: I1 {
-    type Item = u8
+    type Part = u8
 }
 struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
 fn mk_box1<T: I0, Z>(_t: T, _z: Z) -> Box1<T.Out, Z>? {
     None
 }
-fn put1<S: I1>(_v: S.Item) -> S? {
+fn put1<S: I1>(_v: S.Part) -> S? {
     None
 }
-fn puts<S: Source>(_v: S.Item) -> S? {
+fn puts<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -2169,10 +2169,10 @@ interface I0 {
     type Out
 }
 interface I1<A, B> {
-    type Item: Display
+    type Part: Display
 }
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Box2<A, B> {
     a: A
@@ -2183,18 +2183,18 @@ extend Box2<u8, i64>: I0 {
 }
 struct Tag {}
 extend Tag: I1<u8, u8> {
-    type Item = u8
+    type Part = u8
 }
 struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
-fn put1<T: I0, Z, S: I1<T.Out, Z>>(_t: T, _z: Z, _v: S.Item) -> S? {
+fn put1<T: I0, Z, S: I1<T.Out, Z>>(_t: T, _z: Z, _v: S.Part) -> S? {
     None
 }
-fn puts<S: Source>(_v: S.Item) -> S? {
+fn puts<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -2213,10 +2213,10 @@ interface I0 {
     type Out
 }
 interface I1 {
-    type Item: Display
+    type Part: Display
 }
 interface Source {
-    type Item: Display
+    type Part: Display
 }
 struct Box<T> {
     v: T
@@ -2233,21 +2233,21 @@ struct Box1<A, B> {
     b: B
 }
 extend Box1<u8, Box<u8>>: I1 {
-    type Item = u8
+    type Part = u8
 }
 struct Hop<T> {
     v: T
 }
 extend Hop<i64>: Source {
-    type Item = u8
+    type Part = u8
 }
 fn mk_box1<T: I0, Z>(_t: T, _z: Z) -> Box1<T.Out, Box<Z>>? {
     None
 }
-fn put1<S: I1>(_v: S.Item) -> S? {
+fn put1<S: I1>(_v: S.Part) -> S? {
     None
 }
-fn puts<S: Source>(_v: S.Item) -> S? {
+fn puts<S: Source>(_v: S.Part) -> S? {
     None
 }
 fn main() {
@@ -2263,12 +2263,12 @@ fn main() {
 === case final_held_default_should_preserve_generic_int_params_in_nested_default_assoc [0] ===
 === source ===
 interface I0 { type Out }
-interface I1 { type Item }
+interface I1 { type Part }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 struct Outer<T> { v: T }
-extend<T: I0> Outer<T>: I1 { type Item = T.Out }
-fn put<S: I1>(_v: S.Item) -> S? { None }
+extend<T: I0> Outer<T>: I1 { type Part = T.Out }
+fn put<S: I1>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let y = 1
@@ -2280,17 +2280,17 @@ fn main() {
 === case final_held_default_should_preserve_generic_int_params_in_nested_default_assoc [1] ===
 === source ===
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 struct Outer<A, B> { a: A; b: B }
-extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+extend<Z> Outer<u8, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let y = 1
@@ -2304,17 +2304,17 @@ fn main() {
 === case final_held_default_should_preserve_generic_int_params_in_nested_default_assoc [2] ===
 === source ===
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<u8, i64>: I1 { type Item = u8 }
+extend Outer<u8, i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let y = 1
@@ -2328,18 +2328,18 @@ fn main() {
 === case final_held_default_should_preserve_generic_int_params_in_nested_default_assoc [3] ===
 === source ===
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 struct Box<T> { v: T }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<Box<u8>, i64>: I1 { type Item = u8 }
+extend Outer<Box<u8>, i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<Box<T.Out>, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let y = 1
@@ -2354,20 +2354,20 @@ fn main() {
 === source ===
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = i64 }
 extend<B> Wrap<u8, B>: I0 { type Out = u8 }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, B> { a: A; b: B }
-extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+extend<Z> Outer<u8, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let g = 1
     let k = 1
@@ -2383,20 +2383,20 @@ fn main() {
 === source ===
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = i64 }
 extend<B> Wrap<u8, B>: I0 { type Out = u8 }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<u8, i64>: I1 { type Item = u8 }
+extend Outer<u8, i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let g = 1
     let k = 1
@@ -2412,20 +2412,20 @@ fn main() {
 === source ===
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, B> { a: A; b: B }
-extend<Z> Outer<string, Z>: I1 { type Item = u8 }
+extend<Z> Outer<string, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let g = 1
     let k = 1
@@ -2441,20 +2441,20 @@ fn main() {
 === source ===
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<string, i64>: I1 { type Item = u8 }
+extend Outer<string, i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let g = 1
     let k = 1
@@ -2469,17 +2469,17 @@ fn main() {
 === case final_held_default_should_preserve_generic_int_params_in_nested_default_assoc [8] ===
 === source ===
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<u8, string>: I1 { type Item = u8 }
+extend Outer<u8, string>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0>(_t: T) -> Outer<T.Out, string>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let y = 1
@@ -2492,17 +2492,17 @@ fn main() {
 === case final_held_default_should_preserve_generic_int_params_in_nested_default_assoc [9] ===
 === source ===
 interface I0 { type Out }
-interface I1<Arg> { type Item: Display }
-interface Source { type Item: Display }
+interface I1<Arg> { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 struct Tag<T> { v: T }
-extend Tag<u8>: I1<i64> { type Item = u8 }
+extend Tag<u8>: I1<i64> { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_tag<T: I0>(_t: T) -> Tag<T.Out>? { None }
-fn put1<A, S: I1<A>>(_v: S.Item, _a: A) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<A, S: I1<A>>(_v: S.Part, _a: A) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let y = 1
@@ -2516,17 +2516,17 @@ fn main() {
 === case final_held_default_should_preserve_generic_int_params_in_nested_default_assoc [10] ===
 === source ===
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Same3<K, A, B> { k: K; a: A; b: B }
 extend<T> Same3<i64, T, T>: I0 { type Out = T }
 struct Outer<A, B> { a: A; b: B }
-extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+extend<Z> Outer<u8, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let x = 1
@@ -2543,17 +2543,17 @@ fn main() {
 === case final_held_default_should_preserve_generic_int_params_in_nested_default_assoc [11] ===
 === source ===
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Same3<K, A, B> { k: K; a: A; b: B }
 extend<T> Same3<i64, T, T>: I0 { type Out = T }
 struct Outer<A, B> { a: A; b: B }
-extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+extend<Z> Outer<u8, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let x = 1
@@ -2570,17 +2570,17 @@ fn main() {
 === case final_held_default_should_preserve_generic_int_params_in_nested_default_assoc [12] ===
 === source ===
 interface I0<Arg> { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Box2<K, T> { k: K; v: T }
 extend<T> Box2<i64, T>: I0<T> { type Out = T }
 struct Outer<A, B> { a: A; b: B }
-extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+extend<Z> Outer<u8, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<A, T: I0<A>, Z>(_t: T, _a: A, _z: Z) -> Outer<T.Out, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let x = 1
@@ -2598,20 +2598,20 @@ fn main() {
 === source ===
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend Wrap<i64, i64>: I0 { type Out = string }
 extend<B> Wrap<u8, B>: I0 { type Out = u8 }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<u8, i64>: I1 { type Item = u8 }
+extend Outer<u8, i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let g = 1
     let k = 1
@@ -2627,20 +2627,20 @@ fn main() {
 === source ===
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend Wrap<i64, i64>: I0 { type Out = string }
 extend<B> Wrap<u8, B>: I0 { type Out = u8 }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<u8, i64>: I1 { type Item = u8 }
+extend Outer<u8, i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let g = 1
     let k = 1
@@ -2657,17 +2657,17 @@ fn main() {
 === case final_held_default_should_preserve_generic_int_params_in_nested_default_assoc [15] ===
 === source ===
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<[u8], i64>: I1 { type Item = u8 }
+extend Outer<[u8], i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<[T.Out], Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let y = 1
@@ -2681,17 +2681,17 @@ fn main() {
 === case final_held_default_should_preserve_generic_int_params_in_nested_default_assoc [16] ===
 === source ===
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<u8?, i64>: I1 { type Item = u8 }
+extend Outer<u8?, i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out?, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let y = 1
@@ -2705,19 +2705,19 @@ fn main() {
 === case final_held_default_should_preserve_generic_int_params_in_nested_default_assoc [17] ===
 === source ===
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 interface Tag<T> {}
 enum BoxE<T> { One(T) }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<BoxE<any Tag<u8>>, i64>: I1 { type Item = u8 }
+extend Outer<BoxE<any Tag<u8>>, i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<BoxE<any Tag<T.Out>>, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let k = 1
     let y = 1
@@ -2731,17 +2731,17 @@ fn main() {
 === case final_held_default_should_accept_competing_exact_conformance_and_same_param_controls [0] ===
 === source ===
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Same<A, B> { a: A; b: B }
 extend<T> Same<T, T>: I0 { type Out = T }
 struct Outer<A, B> { a: A; b: B }
-extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+extend<Z> Outer<u8, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let x = 1
     let y = 1
@@ -2757,17 +2757,17 @@ fn main() {
 === case final_held_default_should_accept_competing_exact_conformance_and_same_param_controls [1] ===
 === source ===
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Same<A, B> { a: A; b: B }
 extend<T> Same<T, T>: I0 { type Out = T }
 struct Outer<A, B> { a: A; b: B }
-extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+extend<Z> Outer<u8, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let x = 1
     let y = 1
@@ -2783,17 +2783,17 @@ fn main() {
 === case final_held_default_should_accept_competing_exact_conformance_and_same_param_controls [2] ===
 === source ===
 interface I0 { type Out }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Same<A, B> { a: A; b: B }
 extend<T> Same<T, T>: I0 { type Out = T }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<i64, u8>: I1 { type Item = u8 }
+extend Outer<i64, u8>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let x = 1
     let y = 1
@@ -2806,15 +2806,15 @@ fn main() {
 === expect errors ===
 === case final_held_default_should_accept_competing_exact_conformance_and_same_param_controls [3] ===
 === source ===
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<i64, string>: I1 { type Item = u8 }
-extend Outer<u8, i64>: I1 { type Item = string }
+extend Outer<i64, string>: I1 { type Part = u8 }
+extend Outer<u8, i64>: I1 { type Part = string }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = string }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+extend Hop<i64>: Source { type Part = string }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let x = 1
     let z = None
@@ -2828,15 +2828,15 @@ fn main() {
 === expect errors ===
 === case final_held_default_should_accept_competing_exact_conformance_and_same_param_controls [4] ===
 === source ===
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<i64, string>: I1 { type Item = string }
-extend Outer<u8, i64>: I1 { type Item = u8 }
+extend Outer<i64, string>: I1 { type Part = string }
+extend Outer<u8, i64>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+extend Hop<i64>: Source { type Part = u8 }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let x = 1
     let z = 1
@@ -2848,15 +2848,15 @@ fn main() {
 === expect errors ===
 === case final_held_default_should_accept_competing_exact_conformance_and_same_param_controls [5] ===
 === source ===
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<i64, u8>: I1 { type Item = u8 }
-extend Outer<u8, i64>: I1 { type Item = string }
+extend Outer<i64, u8>: I1 { type Part = u8 }
+extend Outer<u8, i64>: I1 { type Part = string }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+extend Hop<i64>: Source { type Part = u8 }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let x = 1
     let z = 1
@@ -2868,15 +2868,15 @@ fn main() {
 === expect errors ===
 === case final_held_default_should_accept_competing_exact_conformance_and_same_param_controls [6] ===
 === source ===
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<i64, u8>: I1 { type Item = string }
-extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+extend Outer<i64, u8>: I1 { type Part = string }
+extend<Z> Outer<u8, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+extend Hop<i64>: Source { type Part = u8 }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let x = 1
     let z = 1
@@ -2890,20 +2890,20 @@ fn main() {
 === source ===
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
 extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, B> { a: A; b: B }
-extend<Z> Outer<string, Z>: I1 { type Item = u8 }
+extend<Z> Outer<string, Z>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let g = 1
     let k1 = 1
@@ -2921,8 +2921,8 @@ fn main() {
 === source ===
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Pair<A, B> { a: A; b: B }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = bool }
@@ -2930,13 +2930,13 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, B> { a: A; c: C; b: B }
-extend Outer<Pair<i64, i64>, bool, i64>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, string>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, i64>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, string>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<A, X, T: IMid>(_p: Pair<A, X>, _c: u8, _t: T) -> Outer<Pair<A, X>, u8, T.Mid>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let a = 1
     let x = 1
@@ -2955,8 +2955,8 @@ fn main() {
 === source ===
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Pair<A, B> { a: A; b: B }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = B }
@@ -2964,13 +2964,13 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, B> { a: A; c: C; b: B }
-extend Outer<Pair<i64, i64>, bool, i64>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, string>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, i64>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, string>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<A, X, T: IMid>(_p: Pair<A, X>, _c: u8, _t: T) -> Outer<Pair<A, X>, u8, T.Mid>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let a = 1
     let x = 1
@@ -2989,8 +2989,8 @@ fn main() {
 === source ===
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Pair<A, B> { a: A; b: B }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = bool }
@@ -2998,13 +2998,13 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, D, E> { a: A; c: C; d: D; e: E }
-extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, string, string>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, string, string>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<A, X, T1: IMid, T2: IMid>(_p: Pair<A, X>, _c: u8, _t1: T1, _t2: T2) -> Outer<Pair<A, X>, u8, T1.Mid, T2.Mid>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let a = 1
     let x = 1
@@ -3028,8 +3028,8 @@ fn main() {
 === source ===
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Pair<A, B> { a: A; b: B }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = bool }
@@ -3037,13 +3037,13 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, D, E> { a: A; c: C; d: D; e: E }
-extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, string, string>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, string, string>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<A, X, T1: IMid, T2: IMid>(_p: Pair<A, X>, _c: u8, _t1: T1, _t2: T2) -> Outer<Pair<A, X>, u8, T1.Mid, T2.Mid>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let a = 1
     let x = 1
@@ -3067,8 +3067,8 @@ fn main() {
 === source ===
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Pair<A, B> { a: A; b: B }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = bool }
@@ -3076,13 +3076,13 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, D, E> { a: A; c: C; d: D; e: E }
-extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, bool, string>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, bool, string>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<A, X, T1: IMid, T2: IMid>(_p: Pair<A, X>, _c: u8, _t1: T1, _t2: T2) -> Outer<Pair<A, X>, u8, T1.Mid, T2.Mid>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let a = 1
     let x = 1
@@ -3104,8 +3104,8 @@ fn main() {
 === source ===
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Pair<A, B> { a: A; b: B }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = bool }
@@ -3113,14 +3113,14 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, D, B, C2, E> { a: A; c: C; d: D; b: B; c2: C2; e: E }
-extend Outer<Pair<i64, i64>, bool, bool, Pair<i64, i64>, bool, char>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, bool, Pair<i64, i64>, bool, char>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, bool, Pair<u8, i64>, u8, string>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, bool, Pair<i64, i64>, bool, char>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, bool, Pair<i64, i64>, bool, char>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, bool, Pair<u8, i64>, u8, string>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<A, X, T1: IMid, B, Y, T2: IMid>(_p: Pair<A, X>, _c: u8, _t1: T1, _q: Pair<B, Y>, _c2: u8, _t2: T2) -> Outer<Pair<A, X>, u8, T1.Mid, Pair<B, Y>, u8, T2.Mid>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let a = 1
     let x = 1
@@ -3146,8 +3146,8 @@ fn main() {
 === source ===
 interface I0 { type Out }
 interface IMid { type Mid }
-interface I1 { type Item: Display }
-interface Source { type Item: Display }
+interface I1 { type Part: Display }
+interface Source { type Part: Display }
 struct Pair<A, B> { a: A; b: B }
 struct Wrap<A, B> { a: A; b: B }
 extend<B> Wrap<i64, B>: I0 { type Out = bool }
@@ -3155,15 +3155,15 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, D, B, E> { a: A; c: C; d: D; b: B; e: E }
-extend Outer<Pair<i64, i64>, bool, bool, Pair<i64, i64>, char>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, bool, Pair<i64, i64>, char>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, bool, Pair<u8, i64>, char>: I1 { type Item = string }
-extend Outer<Pair<u8, i64>, u8, string, Pair<u8, i64>, string>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, bool, Pair<i64, i64>, char>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, bool, Pair<i64, i64>, char>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, bool, Pair<u8, i64>, char>: I1 { type Part = string }
+extend Outer<Pair<u8, i64>, u8, string, Pair<u8, i64>, string>: I1 { type Part = u8 }
 struct Hop<T> { v: T }
-extend Hop<i64>: Source { type Item = u8 }
+extend Hop<i64>: Source { type Part = u8 }
 fn mk_outer<A, X, T1: IMid, B, Y, T2: IMid>(_p: Pair<A, X>, _c: u8, _t1: T1, _q: Pair<B, Y>, _t2: T2) -> Outer<Pair<A, X>, u8, T1.Mid, Pair<B, Y>, T2.Mid>? { None }
-fn put1<S: I1>(_v: S.Item) -> S? { None }
-fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn put1<S: I1>(_v: S.Part) -> S? { None }
+fn puts<S: Source>(_v: S.Part) -> S? { None }
 fn main() {
     let a = 1
     let x = 1
@@ -3189,7 +3189,7 @@ fn main() {
 === expect errors ===
 === case final_held_default_should_accept_depth_26_shared_dag_exact_conformances [0] ===
 === source ===
-interface Source { type Item: Display }
+interface Source { type Part: Display }
 interface Feed { type Out }
 struct Pair<A, B> { a: A; b: B }
 struct Hop<T> { v: T }
@@ -3220,9 +3220,9 @@ type P23 = Pair<P22, P22>
 type P24 = Pair<P23, P23>
 type P25 = Pair<P24, P24>
 type P26 = Pair<P25, P25>
-extend P26: Source { type Item = u8 }
+extend P26: Source { type Part = u8 }
 extend Hop<i64>: Feed { type Out = P25 }
-fn put<S: Source>(_v: S.Item) -> S? { None }
+fn put<S: Source>(_v: S.Part) -> S? { None }
 fn feed<F: Feed>(_v: F.Out) -> F? { None }
 fn mk<T>(_x: T) -> Pair<P25, T>? { None }
 fn main() {
@@ -3237,7 +3237,7 @@ let _b = [feed(v), Some(Hop(v: w))]
 === expect errors ===
 === case final_held_default_should_accept_depth_26_shared_dag_exact_conformances [1] ===
 === source ===
-interface Source { type Item: Display }
+interface Source { type Part: Display }
 interface Feed { type Out }
 struct Pair<A, B> { a: A; b: B }
 struct Hop<T> { v: T }
@@ -3268,9 +3268,9 @@ type P23 = Pair<P22, P22>
 type P24 = Pair<P23, P23>
 type P25 = Pair<P24, P24>
 type P26 = Pair<P25, P25>
-extend P26: Source { type Item = u8 }
+extend P26: Source { type Part = u8 }
 extend Hop<i64>: Feed { type Out = P25 }
-fn put<S: Source>(_v: S.Item) -> S? { None }
+fn put<S: Source>(_v: S.Part) -> S? { None }
 fn feed<F: Feed>(_v: F.Out) -> F? { None }
 fn mk<T>(_x: T) -> Pair<P25, T>? { None }
 fn main() {
@@ -3285,7 +3285,7 @@ let _b = [feed(v), Some(Hop(v: w))]
 === expect errors ===
 === case final_held_default_should_accept_depth_26_shared_dag_exact_conformances [2] ===
 === source ===
-interface Source { type Item: Display }
+interface Source { type Part: Display }
 interface Feed { type Out }
 struct Pair<A, B> { a: A; b: B }
 struct Hop<T> { v: T }
@@ -3343,10 +3343,10 @@ type Q23 = Pair<Q22, Q22>
 type Q24 = Pair<Q23, Q23>
 type Q25 = Pair<Q24, Q24>
 type Q26 = Pair<Q25, Q25>
-extend P26: Source { type Item = string }
-extend Q26: Source { type Item = u8 }
+extend P26: Source { type Part = string }
+extend Q26: Source { type Part = u8 }
 extend Hop<i64>: Feed { type Out = Q25 }
-fn put<S: Source>(_v: S.Item) -> S? { None }
+fn put<S: Source>(_v: S.Part) -> S? { None }
 fn feed<F: Feed>(_v: F.Out) -> F? { None }
 fn mk<T>(_x: T) -> Pair<Q25, T>? { None }
 fn main() {
@@ -3361,7 +3361,7 @@ let _b = [feed(v), Some(Hop(v: w))]
 === expect errors ===
 === case final_held_default_should_accept_depth_26_shared_dag_exact_conformances [3] ===
 === source ===
-interface Source { type Item: Display }
+interface Source { type Part: Display }
 struct Pair<A, B> { a: A; b: B }
 type P0 = i64
 type P1 = Pair<P0, P0>
@@ -3390,8 +3390,8 @@ type P23 = Pair<P22, P22>
 type P24 = Pair<P23, P23>
 type P25 = Pair<P24, P24>
 type P26 = Pair<P25, P25>
-extend P26: Source { type Item = u8 }
-fn put<S: Source>(_v: S.Item) -> S? { None }
+extend P26: Source { type Part = u8 }
+fn put<S: Source>(_v: S.Part) -> S? { None }
 fn dup<T>(x: T) -> Pair<T, T> { Pair(a: x, b: x) }
 fn main() {
     let g0 = 1
@@ -3427,7 +3427,7 @@ let _a = [put(1), Some(g26)]
 === expect errors ===
 === case final_held_default_should_accept_depth_26_shared_dag_exact_conformances [4] ===
 === source ===
-interface Source { type Item: Display }
+interface Source { type Part: Display }
 interface Feed { type Out }
 struct Pair<A, B> { a: A; b: B }
 struct Hop<T> { v: T }
@@ -3485,10 +3485,10 @@ type Q23 = Pair<Q22, Q22>
 type Q24 = Pair<Q23, Q23>
 type Q25 = Pair<Q24, Q24>
 type Q26 = Pair<Q25, Q25>
-extend Pair<P26, P26>: Source { type Item = string }
-extend Pair<P26, Q26>: Source { type Item = u8 }
+extend Pair<P26, P26>: Source { type Part = string }
+extend Pair<P26, Q26>: Source { type Part = u8 }
 extend Hop<i64>: Feed { type Out = Q26 }
-fn put<S: Source>(_v: S.Item) -> S? { None }
+fn put<S: Source>(_v: S.Part) -> S? { None }
 fn feed<F: Feed>(_v: F.Out) -> F? { None }
 fn mk<T>(_x: T) -> Pair<P26, T>? { None }
 fn main() {

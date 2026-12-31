@@ -349,8 +349,11 @@ fn named_parameters_should_be_found_in_one_walk() {
         "    let r: i64 = id(f())\n    let s: i64 = id(b.keep())\n    let t: Bag<i64> = id(Bag())\n    let u: Pick<i64> = id(Pick.O())\n".repeat(20),
     );
     generic::MARKED.set(0);
+    checked("fn main() {}");
+    let base = generic::MARKED.get();
+    generic::MARKED.set(0);
     checked(&src);
-    assert_eq!(generic::MARKED.get(), 0);
+    assert_eq!(generic::MARKED.get() - base, 0);
     // `Ok` and `Err`, which the prelude declares, too. Its `extend i64` names its target in a
     // walk of its own, which a program with no call adds as well.
     with_prelude();
@@ -445,8 +448,11 @@ fn inference_should_check_each_binding_once() {
             vec!["true"; n].join(", ")
         );
         join::CANDIDATES.set(0);
+        clean("fn main() {}");
+        let base = join::CANDIDATES.get();
+        join::CANDIDATES.set(0);
         clean(&src);
-        join::CANDIDATES.get()
+        join::CANDIDATES.get() - base
     };
     assert_eq!(visits(64), 64);
     assert_eq!(visits(128), 128);
@@ -3810,11 +3816,11 @@ fn openable_call_should_validate_or_exclude_dependent_arguments() {
     for (row, src, expected) in [
         (
             "openable_concrete_diff_item_forward",
-            "interface Has<U> { type Item }\n\
-             struct A: Has<i64> { type Item = i64 }\n\
-             extend A: Has<i64?> { type Item = string }\n\
+            "interface Has<U> { type Part }\n\
+             struct A: Has<i64> { type Part = i64 }\n\
+             extend A: Has<i64?> { type Part = string }\n\
              struct Box<U> { v: U }\n\
-             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Part) -> Box<U> { Box(v: u) }\n\
              fn main() {\n\
                  let x: i64 = 1\n\
                  let b: Box<i64?> = Box(v: None)\n\
@@ -3824,11 +3830,11 @@ fn openable_call_should_validate_or_exclude_dependent_arguments() {
         ),
         (
             "openable_concrete_diff_item_reverse",
-            "interface Has<U> { type Item }\n\
-             struct A: Has<i64> { type Item = i64 }\n\
-             extend A: Has<i64?> { type Item = string }\n\
+            "interface Has<U> { type Part }\n\
+             struct A: Has<i64> { type Part = i64 }\n\
+             extend A: Has<i64?> { type Part = string }\n\
              struct Box<U> { v: U }\n\
-             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Part) -> Box<U> { Box(v: u) }\n\
              fn main() {\n\
                  let x: i64 = 1\n\
                  let b: Box<i64?> = Box(v: None)\n\
@@ -3838,11 +3844,11 @@ fn openable_call_should_validate_or_exclude_dependent_arguments() {
         ),
         (
             "openable_held_diff_item_forward",
-            "interface Has<U> { type Item }\n\
-             struct A: Has<i64> { type Item = i64 }\n\
-             extend A: Has<i64?> { type Item = string }\n\
+            "interface Has<U> { type Part }\n\
+             struct A: Has<i64> { type Part = i64 }\n\
+             extend A: Has<i64?> { type Part = string }\n\
              struct Box<U> { v: U }\n\
-             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Part) -> Box<U> { Box(v: u) }\n\
              fn main() {\n\
                  let b: Box<i64?> = Box(v: None)\n\
                  let _xs = [make(A(), 1, 999), b]\n\
@@ -3851,11 +3857,11 @@ fn openable_call_should_validate_or_exclude_dependent_arguments() {
         ),
         (
             "openable_held_diff_item_reverse",
-            "interface Has<U> { type Item }\n\
-             struct A: Has<i64> { type Item = i64 }\n\
-             extend A: Has<i64?> { type Item = string }\n\
+            "interface Has<U> { type Part }\n\
+             struct A: Has<i64> { type Part = i64 }\n\
+             extend A: Has<i64?> { type Part = string }\n\
              struct Box<U> { v: U }\n\
-             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Part) -> Box<U> { Box(v: u) }\n\
              fn main() {\n\
                  let b: Box<i64?> = Box(v: None)\n\
                  let _ys = [b, make(A(), 1, 999)]\n\
@@ -3864,10 +3870,10 @@ fn openable_call_should_validate_or_exclude_dependent_arguments() {
         ),
         (
             "openable_held_only_opt_forward",
-            "interface Has<U> { type Item }\n\
-             struct A: Has<i64?> { type Item = string }\n\
+            "interface Has<U> { type Part }\n\
+             struct A: Has<i64?> { type Part = string }\n\
              struct Box<U> { v: U }\n\
-             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Part) -> Box<U> { Box(v: u) }\n\
              fn main() {\n\
                  let b: Box<i64?> = Box(v: None)\n\
                  let _xs = [make(A(), 1, \"ok\"), b]\n\
@@ -3876,10 +3882,10 @@ fn openable_call_should_validate_or_exclude_dependent_arguments() {
         ),
         (
             "openable_held_only_opt_reverse",
-            "interface Has<U> { type Item }\n\
-             struct A: Has<i64?> { type Item = string }\n\
+            "interface Has<U> { type Part }\n\
+             struct A: Has<i64?> { type Part = string }\n\
              struct Box<U> { v: U }\n\
-             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Part) -> Box<U> { Box(v: u) }\n\
              fn main() {\n\
                  let b: Box<i64?> = Box(v: None)\n\
                  let _ys = [b, make(A(), 1, \"ok\")]\n\
@@ -3888,12 +3894,12 @@ fn openable_call_should_validate_or_exclude_dependent_arguments() {
         ),
         (
             "openable_late_assoc_forward",
-            "interface Has<U> { type Item }\n\
-             struct A: Has<i64?> { type Item = string }\n\
+            "interface Has<U> { type Part }\n\
+             struct A: Has<i64?> { type Part = string }\n\
              struct Two<X, Y> { a: X; b: Y }\n\
              struct Box<U> { v: U }\n\
              struct C { fn make(self, n: i64) -> Two<bool, Two<i64, string>> { Two(a: true, b: Two(a: n, b: \"ok\")) } }\n\
-             fn make<T: Has<U>, U, V, W>(_a: T, _u: U, w: W, _v: V, _t: Two<V, Two<W, T.Item>>?) -> Box<W> { Box(v: w) }\n\
+             fn make<T: Has<U>, U, V, W>(_a: T, _u: U, w: W, _v: V, _t: Two<V, Two<W, T.Part>>?) -> Box<W> { Box(v: w) }\n\
              fn main() {\n\
                  let n = None\n\
                  let c: C? = None\n\
@@ -3905,12 +3911,12 @@ fn openable_call_should_validate_or_exclude_dependent_arguments() {
         ),
         (
             "openable_late_assoc_reverse",
-            "interface Has<U> { type Item }\n\
-             struct A: Has<i64?> { type Item = string }\n\
+            "interface Has<U> { type Part }\n\
+             struct A: Has<i64?> { type Part = string }\n\
              struct Two<X, Y> { a: X; b: Y }\n\
              struct Box<U> { v: U }\n\
              struct C { fn make(self, n: i64) -> Two<bool, Two<i64, string>> { Two(a: true, b: Two(a: n, b: \"ok\")) } }\n\
-             fn make<T: Has<U>, U, V, W>(_a: T, _u: U, w: W, _v: V, _t: Two<V, Two<W, T.Item>>?) -> Box<W> { Box(v: w) }\n\
+             fn make<T: Has<U>, U, V, W>(_a: T, _u: U, w: W, _v: V, _t: Two<V, Two<W, T.Part>>?) -> Box<W> { Box(v: w) }\n\
              fn main() {\n\
                  let n = None\n\
                  let c: C? = None\n\
@@ -3948,12 +3954,12 @@ fn openable_call_should_validate_or_exclude_dependent_arguments() {
         ),
         (
             "openable_u_with_tied_dep",
-            "interface Has<U> { type Item }\n\
-             struct A: Has<i64> { type Item = bool }\n\
-             extend A: Has<i64?> { type Item = string }\n\
+            "interface Has<U> { type Part }\n\
+             struct A: Has<i64> { type Part = bool }\n\
+             extend A: Has<i64?> { type Part = string }\n\
              struct Two<X, Y> { a: X; b: Y }\n\
              struct Box<U> { v: U }\n\
-             fn make<T: Has<U>, U, V>(_a: T, u: U, _t: Two<V, T.Item>) -> Box<U> { Box(v: u) }\n\
+             fn make<T: Has<U>, U, V>(_a: T, u: U, _t: Two<V, T.Part>) -> Box<U> { Box(v: u) }\n\
              fn main() {\n\
                  let b: Box<i64?> = Box(v: None)\n\
                  let _xs = [make(A(), 1, Two(a: true, b: false)), b]\n\
@@ -3985,11 +3991,11 @@ fn openable_call_should_validate_or_exclude_dependent_arguments() {
         ),
     ] {
         let src = format!(
-            "interface Has<U> {{ type Item }}\n\
-             struct A: Has<i64> {{ type Item = i64 }}\n\
-             extend A: Has<i64?> {{ type Item = i64? }}\n\
+            "interface Has<U> {{ type Part }}\n\
+             struct A: Has<i64> {{ type Part = i64 }}\n\
+             extend A: Has<i64?> {{ type Part = i64? }}\n\
              struct Box<U> {{ v: U }}\n\
-             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> {{ Box(v: u) }}\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Part) -> Box<U> {{ Box(v: u) }}\n\
              fn main() {{\n\
                  let x: i64 = 1\n\
                  let b: Box<i64?> = Box(v: None)\n\
@@ -4016,10 +4022,10 @@ fn openable_call_should_validate_or_exclude_dependent_arguments() {
         ),
     ] {
         let src = format!(
-            "interface Has {{ type Item }}\n\
-             struct Wrap<T>: Has {{ v: T; type Item = T }}\n\
+            "interface Has {{ type Part }}\n\
+             struct Wrap<T>: Has {{ v: T; type Part = T }}\n\
              struct Two<A, B> {{ a: A?; b: B? }}\n\
-             type TwoItem<T> = Two<T, T.Item>\n\
+             type TwoItem<T> = Two<T, T.Part>\n\
              fn main() {{\n\
                  let _xs = {array_expr}\n\
              }}\n"
@@ -5391,19 +5397,15 @@ struct Bad {}
             Type::intern(TypeKind::Assoc(a, has, TypeArgs::NONE, 0)),
             Type::intern(TypeKind::Assoc(b, has, TypeArgs::NONE, 0)),
         ]);
-        let bound = interface::Bound {
-            interface: has,
-            args: list,
-            at: Span::new(0, 0),
-        };
-        let applied = c.apply_bound(bound, params);
+        let bound = interface::Bound::plain(has, list, Span::new(0, 0));
+        let applied = c.apply_bound(&bound, params);
         let expected = c.subst_args(list, params);
-        assert_eq!(c.resolve_applied_args(applied), expected);
+        assert_eq!(c.resolve_applied_args(&applied), expected);
         let defaulted = c
-            .default_applied_bound(applied)
+            .default_applied_bound(&applied)
             .expect("closed mixed projections should default to Some");
-        assert_eq!(c.resolve_applied_args(defaulted), expected);
-        assert_eq!(c.bound_watch_or_closed(Type::I64, applied), (Type::I64, 2));
+        assert_eq!(c.resolve_applied_args(&defaulted), expected);
+        assert_eq!(c.bound_watch_or_closed(Type::I64, &applied), (Type::I64, 2));
     });
 }
 
@@ -5420,24 +5422,20 @@ fn resolve_applied_args_should_preserve_unchanged_list_and_copy_on_change() {
         let p0 = Type::intern(TypeKind::Param(Symbol::intern("X"), 0));
         let p1 = Type::intern(TypeKind::Param(Symbol::intern("Y"), 1));
         let p2 = Type::intern(TypeKind::Param(Symbol::intern("Z"), 2));
-        let bound = interface::Bound {
-            interface: has,
-            args: TypeArgs::intern(&[p0, p1, p2]),
-            at: Span::new(0, 0),
-        };
-        let applied = c.apply_bound(bound, &[v0, v1, v2]);
+        let bound = interface::Bound::plain(has, TypeArgs::intern(&[p0, p1, p2]), Span::new(0, 0));
+        let applied = c.apply_bound(&bound, &[v0, v1, v2]);
         assert_eq!(
-            c.resolve_applied_args(applied),
+            c.resolve_applied_args(&applied),
             TypeArgs::intern(&[v0, v1, v2])
         );
         assert!(c.unify(v1, Type::I64));
         assert_eq!(
-            c.resolve_applied_args(applied),
+            c.resolve_applied_args(&applied),
             TypeArgs::intern(&[v0, Type::I64, v2])
         );
         assert!(c.unify(v0, Type::BOOL));
         assert_eq!(
-            c.resolve_applied_args(applied),
+            c.resolve_applied_args(&applied),
             TypeArgs::intern(&[Type::BOOL, Type::I64, v2])
         );
     });

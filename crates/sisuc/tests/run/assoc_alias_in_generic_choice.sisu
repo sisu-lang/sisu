@@ -3,18 +3,18 @@
 // THEN it prints the values through each normalized associated type
 
 interface Source {
-    type Item
-    fn get(self) -> Self.Item
+    type Part
+    fn get(self) -> Self.Part
 }
 
 interface Has<X> {
     fn tag(self) -> X
 }
 
-type It<T> = T.Item
+type It<T> = T.Part
 
 struct IntSource: Source {
-    type Item = i64
+    type Part = i64
     n: i64
     fn get(self) -> i64 {
         self.n
@@ -22,7 +22,7 @@ struct IntSource: Source {
 }
 
 struct Good<T>: Source {
-    type Item = T
+    type Part = T
     n: T
     fn get(self) -> T {
         self.n
@@ -30,9 +30,9 @@ struct Good<T>: Source {
 }
 
 struct Wrap<T>: Source {
-    type Item = It<Good<T>>
+    type Part = It<Good<T>>
     g: Good<T>
-    fn get(self) -> Item {
+    fn get(self) -> Part {
         self.g.get()
     }
 }
@@ -42,8 +42,8 @@ struct ExtWrap<T> {
 }
 
 extend<T> ExtWrap<T>: Source {
-    type Item = It<Good<T>>
-    fn get(self) -> Item {
+    type Part = It<Good<T>>
+    fn get(self) -> Part {
         self.g.get()
     }
 }
@@ -55,7 +55,7 @@ struct IntTag: Has<i64> {
     }
 }
 
-fn read_source<S: Source>(s: S) -> S.Item {
+fn read_source<S: Source>(s: S) -> S.Part {
     s.get()
 }
 

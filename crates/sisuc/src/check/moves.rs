@@ -11,9 +11,10 @@ use super::Checker;
 use crate::ast::{self, ParamMode};
 use crate::conformance::ensure_stack;
 use crate::diagnostic::{
-    CannotMoveCause, DiagnosticKind, EmptyReason, MoveOriginKind, OverlapEarlier,
+    CannotMoveCause, DiagnosticKind, EmptyReason, ForMoveHelp, MoveOriginKind, OverlapEarlier,
 };
 use crate::source::Span;
+use crate::symbol::Symbol;
 use crate::tir::{
     self, Block, Expr, ExprKind, FuncId, IfSomeOrigin, LetElseTest, LocalId, Place, Stmt, Type,
     TypeKind,
@@ -1637,6 +1638,7 @@ impl Checker<'_> {
         ast_fn: &ast::Function,
         param_modes: &[ParamMode],
         self_mode: ParamMode,
+        for_iter_sources: &FxHashMap<LocalId, Symbol>,
     ) {
         let mut roles = Vec::with_capacity(func.locals.len());
         let mut mut_param_mask = vec![false; func.locals.len()];
@@ -1690,6 +1692,7 @@ impl Checker<'_> {
             loop_depth: 0,
             reported_safe_access: FxHashSet::default(),
             use_index: None,
+            for_iter_sources,
         };
         walker.prepass_block(&func.body);
         walker.walk_block(&func.body, Demand::Return);
@@ -1726,6 +1729,8 @@ struct MoveWalker<'a, 'c> {
     reported_safe_access: FxHashSet<Span>,
     /// Lazily built single-pass use index for safe-fix queries on `E0183` and `E0185`.
     use_index: Option<UseIndex>,
+    /// Hidden `let mut` locals produced by `for` over `Iterator` values in this body.
+    for_iter_sources: &'a FxHashMap<LocalId, Symbol>,
 }
 
 impl MoveWalker<'_, '_> {
@@ -2264,7 +2269,8 @@ impl MoveWalker<'_, '_> {
             | ExprKind::Unit
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. }
-            | ExprKind::ReadLine => {}
+            | ExprKind::ReadLine
+            | ExprKind::TypeName(_) => {}
             ExprKind::Move { operand } => {
                 self.prepass_expr(operand, state);
                 if let Some(fp) = Self::extract_field_path(operand) {
@@ -2700,7 +2706,14 @@ impl MoveWalker<'_, '_> {
     fn walk_stmt(&mut self, stmt: &Stmt) {
         match stmt {
             Stmt::Let { local, init } => {
-                self.walk_expr(init, Demand::Own);
+                if let Some(&item_name) = self.for_iter_sources.get(local)
+                    && !matches!(init.kind, ExprKind::Move { .. })
+                    && self.is_move_only(init.ty)
+                {
+                    self.walk_for_move_only_iter(init, item_name);
+                } else {
+                    self.walk_expr(init, Demand::Own);
+                }
                 // Reassigning/declaring clears any prior empty state on this local id.
                 let node = self.empty.get_root(*local);
                 self.empty.clear_subtree(node);
@@ -3044,7 +3057,8 @@ impl MoveWalker<'_, '_> {
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::FuncRef { .. }
-            | ExprKind::ReadLine => {}
+            | ExprKind::ReadLine
+            | ExprKind::TypeName(_) => {}
             ExprKind::Local(id) => {
                 self.walk_place_expr(expr, *id, &[], demand);
             }
@@ -3412,6 +3426,40 @@ impl MoveWalker<'_, '_> {
             at: expr.span,
             mut_param,
             safe_fix,
+            for_loop: None,
+        });
+    }
+
+    fn walk_for_move_only_iter(&mut self, init: &Expr, item_name: Symbol) {
+        let Some(fp) = Self::extract_field_path(init) else {
+            self.walk_expr(init, Demand::Own);
+            return;
+        };
+        if let Some((origin, reason)) = self.empty.check_empty(fp.root, &fp.fields) {
+            self.emit_use_after_move(fp.root, &fp.fields, init.span, origin, reason);
+            return;
+        }
+        if !self.can_give_up(fp.root) {
+            let name = self.format_path(fp.root, &fp.fields);
+            let cause = self.role_cannot_move_cause(fp.root, init.ty);
+            self.checker.error(DiagnosticKind::CannotMove {
+                name,
+                at: init.span,
+                cause,
+            });
+            return;
+        }
+        let mut_param = self.is_mut_param(fp.root);
+        let is_mut_local = self.func.locals[fp.root.0].mutable;
+        self.checker.error(DiagnosticKind::MoveRequired {
+            name: self.format_path(fp.root, &fp.fields),
+            at: init.span,
+            mut_param,
+            safe_fix: false,
+            for_loop: Some(ForMoveHelp {
+                item: item_name.to_string(),
+                is_mut_local,
+            }),
         });
     }
 
@@ -4985,6 +5033,7 @@ impl UseIndexBuilder<'_> {
                 | ExprKind::None
                 | ExprKind::Unit
                 | ExprKind::ReadLine
+                | ExprKind::TypeName(_)
                 | ExprKind::FuncRef { .. }
                 | ExprKind::Break { value: None, .. }
                 | ExprKind::Continue { .. }

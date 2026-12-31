@@ -1177,6 +1177,16 @@ pub(super) struct HoldsTable {
     cache: std::cell::RefCell<FxHashMap<Type, Holds>>,
 }
 
+impl HoldsTable {
+    /// Returns move-only flags for structs and enums.
+    pub(super) fn move_only_flags(&self) -> (Vec<bool>, Vec<bool>) {
+        (
+            self.structs.iter().map(|h| h.move_only).collect(),
+            self.enums.iter().map(|h| h.move_only).collect(),
+        )
+    }
+}
+
 /// Marks every node that holds a marked one, through `holders`; a holder past the end of
 /// `marked` is not a node of its fact.
 fn mark_holders(marked: &mut [bool], holders: &[Vec<usize>]) {

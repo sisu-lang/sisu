@@ -1,0 +1,10 @@
+error[E0034]: interface `Iterable` is defined twice
+ --> E0034-iterator-iterable.sisu:4:24
+  |
+4 | struct Both: Iterator, Iterable {
+  |              --------  ^^^^^^^^
+  |              |
+  |              first defined here
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0034

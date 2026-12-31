@@ -618,6 +618,9 @@ pub(crate) fn holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
     }
     ensure_stack(|| match ty.kind() {
         TypeKind::Enum(..) | TypeKind::Struct(..) => holder_holds(cx, src, ty, interface, args),
+        TypeKind::Array(_) if interface == src.lang.iterable => {
+            holder_holds(cx, src, ty, interface, args)
+        }
         // An `any` value has the interface that it is made from, and those that it inherits.
         TypeKind::Any(..) => {
             let closure = cx.any_closures.entry(ty).or_insert_with(|| {
@@ -738,6 +741,12 @@ fn expanded<P: Payloads + ?Sized, S: StructFields + ?Sized>(
     if interface == src.lang.eq && is_move_only(cx, src, ty) {
         return Holds::No;
     }
+    if interface == src.lang.iterable
+        && !is_move_only(cx, src, ty)
+        && holds(cx, src, ty, src.lang.iterator, TypeArgs::NONE).is_yes()
+    {
+        return Holds::Generated;
+    }
     match generated(src.lang, ty, interface) {
         Generated::Holds => Holds::Generated,
         Generated::Fails | Generated::Element(_) => Holds::No,
@@ -809,6 +818,30 @@ fn record_holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
             };
             if !yes {
                 return false;
+            }
+            for eq in &bound.bindings {
+                let Some(expected) = normalize(src.conformances, eq.ty.subst(stands.get())) else {
+                    continue;
+                };
+                let iargs: Option<Vec<Type>> = eq
+                    .iargs
+                    .get()
+                    .iter()
+                    .map(|&arg| normalize(src.conformances, arg.subst(stands.get())))
+                    .collect();
+                let Some(iargs) = iargs else { continue };
+                let actual_assoc = Type::intern(TypeKind::Assoc(
+                    part,
+                    eq.declarer,
+                    TypeArgs::intern(&iargs),
+                    eq.k,
+                ));
+                let Some(actual) = normalize(src.conformances, actual_assoc) else {
+                    continue;
+                };
+                if actual != expected {
+                    return false;
+                }
             }
         }
     }
@@ -1344,12 +1377,14 @@ impl Normalizer<'_> {
         let outer_s = base_s.max(args_s);
         let assoc = Type::intern(TypeKind::Assoc(base, interface, args, k));
         Ok(match base.kind() {
-            TypeKind::Struct(..) | TypeKind::Enum(..) => match self.choice(assoc)? {
-                Some((done, choice_s)) => Some((done, outer_s.max(choice_s))),
-                None => (self.stuck.is_empty()
-                    && (assoc.has_param() || self.keep_infer && assoc.holds_infer()))
-                .then_some((assoc, outer_s)),
-            },
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Array(_) => {
+                match self.choice(assoc)? {
+                    Some((done, choice_s)) => Some((done, outer_s.max(choice_s))),
+                    None => (self.stuck.is_empty()
+                        && (assoc.has_param() || self.keep_infer && assoc.holds_infer()))
+                    .then_some((assoc, outer_s)),
+                }
+            }
             TypeKind::Param(..) | TypeKind::Assoc(..) => Some((assoc, outer_s)),
             _ => (self.keep_infer && assoc.holds_infer()).then_some((assoc, outer_s)),
         })
@@ -1400,6 +1435,31 @@ impl Normalizer<'_> {
             )?
         };
         let Some((index, stands)) = found else {
+            // Rule 3: copyable `Iterator` implies `Iterable` with `Iter = Self` and
+            // `Item = Self.Iterator.Item`.
+            if args == TypeArgs::NONE
+                && let Some((iterator, iterable)) = self.conformances.iterator_iterable()
+                && interface == iterable
+                && !base.is_move_only(
+                    |id| self.conformances.is_move_only_struct(id),
+                    |id| self.conformances.is_move_only_enum(id),
+                )
+                && find_with_budget(
+                    self.conformances,
+                    iterator,
+                    base,
+                    TypeArgs::NONE,
+                    |_| true,
+                    &mut self.budget,
+                )?
+                .is_some()
+            {
+                return Ok(match k {
+                    0 => self.assoc(base, iterator, TypeArgs::NONE, 0)?,
+                    1 => Some((base, 0)),
+                    _ => None,
+                });
+            }
             return Ok(None);
         };
         let Some(&Some(chosen)) = self
@@ -1505,6 +1565,18 @@ pub(crate) fn bind_budgeted(
         return Ok(None);
     };
     Ok(Some(TypeArgs::intern(&list)))
+}
+
+/// Binds `(pattern, actual)` pairs into an existing partial `slots` slice (`Self` at slot 0).
+pub(crate) fn bind_extension_into(
+    slots: &mut [Option<Type>],
+    pairs: &[(Type, Type)],
+) -> Option<()> {
+    for &(pattern, actual) in pairs {
+        matches_budgeted(pattern, actual, slots, &mut None)
+            .expect("unbounded extension bind should not hit a budget")?;
+    }
+    Some(())
 }
 
 /// Records in `slots` what each parameter of `pattern` stands for in `ty`.
@@ -2983,6 +3055,9 @@ mod tests {
             eq: interface,
             ord: InterfaceId(2),
             no_copy: InterfaceId(3),
+            iterator: InterfaceId(4),
+            iterable: InterfaceId(5),
+            range: StructId(0),
         };
         // `enum E { A(S.Item) }` where nothing chooses the `Item` of the struct `S`.
         let s = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE));
@@ -3003,6 +3078,7 @@ mod tests {
                 bounds: vec![vec![crate::tir::ParamBound {
                     interface: InterfaceId(5),
                     args: TypeArgs::intern(&[item]),
+                    bindings: Vec::new(),
                 }]],
                 no_copy: Vec::new(),
             },

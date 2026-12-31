@@ -159,8 +159,8 @@ built-in prelude functions, `print`, `eprint`, `panic`, `read_line`, `dbg` and
 type `never`, and `assert` becomes an `Assert` node of type `unit`. A format spec on a part becomes a padding and a precision. A precision on a
 value that is not an `f32` or `f64` is an error. A method on an `f32` or `f64`, such as
 `x.sqrt()` or `x.max(y)`, becomes a `Math` node, and a constant such as
-`f64.pi` becomes a literal. The prelude file may extend a built-in type, and a
-user's file may not (E0155). So the integer types' `min`, `max`, `clamp` and
+`f64.pi` becomes a literal. The prelude file may extend a built-in type or a prelude or language interface,
+and a user's file may not (E0155). So the integer types' `min`, `max`, `clamp` and
 signed `abs` are Sisu functions in the prelude. The `sum` of `[T]` for any
 number type, and `contains` on `[T]` for `T: Eq`, are too. A call of
 one is a call of that function. `check/enums.rs` declares each enum and rejects
@@ -265,9 +265,14 @@ the interfaces it names and every interface they inherit. `check/conform.rs`
 records the conformances of structs, enums and `extend` blocks. It checks that
 each meets its requirements and the
 conformances it needs (E0152, E0154). `check/extend.rs` finds the methods of
-an `extend` block, and `check/assoc.rs` the associated types that a
-conformance chooses: it replaces an associated type of a known type with the
-type its conformance chose. `check/bound.rs` checks a method call on a value
+`check/extend.rs` finds the methods of an `extend` block and checks
+head-disjoint associated-type overloads. It also handles `extend I` blocks,
+which add static methods to every conforming type (and `any I`). `check/assoc.rs` resolves
+associated types and associated-type bindings (E0197 for disallowed
+projections): it replaces an associated type of a known type with the type its
+conformance chose. `check/iterate.rs` lowers `for` loops over `Iterator` and
+`Iterable` values to a hidden `let mut` iterator local and a `while let` loop.
+`check/bound.rs` checks a method call on a value
 of type `T`: the name is a requirement of the interfaces of `T`'s bounds, and
 the call becomes an `InterfaceCall` node in `tir`. `conformance.rs` finds the
 conformance that covers a type, for the checker and for `mono`.
@@ -287,8 +292,11 @@ to `Display`; a program cannot write or replace that conformance (E0155), and
 `InterfaceCall`, as through a bound. The walks that
 follow the depth of a type grow the call stack when it is low (`stacker`), so a
 deep type does not overflow it. A type argument that does not conform to a bound is an error at the call (E0154).
-The interfaces `Display`, `Eq`, `Ord` and `NoCopy` are in `lang.sisu`,
-which the front end checks before the prelude. `print`, `eprint`, an
+The interfaces `Display`, `Eq`, `Ord`, `NoCopy`, `Iterator` and `Iterable`, and
+the struct `Range<T>`, are in `lang.sisu`, which the front end checks before
+the prelude. `hidden.sisu` loads right after `lang.sisu` at `PRELUDE_BASE`; its
+names start with `$`, which user source cannot lex, and it declares
+`$ArrayIter<T>`, `extend<T> [T]: Iterable` and the `Range` conformances. `print`, `eprint`, an
 interpolation and `to_string()` use `Display`, `==` and `!=` use `Eq`, and `<`,
 `<=`, `>` and `>=` use `Ord`. The compiler generates conformances for
 numbers, `bool`, `char`, `string`, arrays, optionals, structs and enums. A type

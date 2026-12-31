@@ -1,0 +1,9 @@
+// GIVEN a conditional conformance `Wrap<I>: Eq` requiring `I: Iterator<Item = i64>`
+// WHEN `same<I: Iterator<Item = string>>` compares two `Wrap<I>` values with `==`
+// THEN E0159 names `I: Iterator<Item = i64>` without conflicting `add a bound` help
+struct Wrap<T> { v: T }
+extend<I: Iterator<Item = i64>> Wrap<I>: Eq {
+    fn eq(self, other: Wrap<I>) -> bool { true }
+}
+fn same<I: Iterator<Item = string>>(a: Wrap<I>, b: Wrap<I>) -> bool { a == b }
+fn main() {}

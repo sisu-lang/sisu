@@ -5,8 +5,8 @@
 use super::*;
 use Code::{
     ArgumentCount, BraceOnNewLine, BuiltInName, CannotCompare, CannotIndex, CoalesceNotOptional,
-    ConformanceBody, DefinedTwice, Expected, ForNeedsArray, InheritedArgument, Mismatch, NoMember,
-    NotAnInterface, NotConform, ParamLacks, SafeAccessNotOptional, TypeArguments, UnknownType,
+    ConformanceBody, DefinedTwice, Expected, InheritedArgument, Mismatch, NoMember, NotAnInterface,
+    NotConform, ParamLacks, SafeAccessNotOptional, TypeArguments, UnknownType,
 };
 
 /// The items that every program of S31 starts with.
@@ -47,7 +47,7 @@ const USES: [(&str, &[Code]); 21] = [
     ("let _a = x == 1", &[CannotCompare]),
     ("let _a = !x", &[Mismatch]),
     ("let _a = x[0]", &[CannotIndex]),
-    ("for _a in x {}", &[ForNeedsArray]),
+    ("for _a in x {}", &[]),
     ("let _a = i64(x)", &[Mismatch]),
     ("let _a: i64 = x", &[Mismatch]),
     ("let _a = x ?? 1", &[CoalesceNotOptional]),

@@ -1,0 +1,8 @@
+// GIVEN an undrained reversed inclusive range `let r = 5..=2`
+// WHEN `xs[r]` runs
+// THEN it exits with code 101 and panics because start is after end
+fn main() {
+    let xs = [1, 2, 3, 4, 5, 6]
+    let r = 5..=2
+    print(xs[r])
+}

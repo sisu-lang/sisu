@@ -442,7 +442,14 @@ impl Checker<'_> {
             if let Some(rows) = rows {
                 let ty = self.table.default_open(ty);
                 if !self.table.is_open_var(ty) {
-                    let report = exhaust::check(&self.lowered_enums, &self.conformances, ty, &rows);
+                    let report = exhaust::check(
+                        &self.lowered_enums,
+                        &self.conformances,
+                        &self.interfaces,
+                        &self.body.types.bounds,
+                        ty,
+                        &rows,
+                    );
                     self.report_coverage(keyword, close, arms, report, &mut reachable);
                 }
             }
@@ -870,7 +877,14 @@ impl Checker<'_> {
             pattern,
             guarded: false,
         }];
-        exhaust::covers(&self.lowered_enums, &self.conformances, ty, &rows)
+        exhaust::covers(
+            &self.lowered_enums,
+            &self.conformances,
+            &self.interfaces,
+            &self.body.types.bounds,
+            ty,
+            &rows,
+        )
     }
 
     /// `pattern` at a position of type `ty` (`None` is `Error`), its names declared in the

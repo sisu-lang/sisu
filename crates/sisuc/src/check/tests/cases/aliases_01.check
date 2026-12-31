@@ -566,13 +566,13 @@ E0154 6:18
 === case a_bound_in_an_alias_body_should_be_checked_at_each_use [7: a constructor of an alias whose body takes an associated typ] ===
 === source ===
 interface Has {
-    type Item
+    type Part
 }
 struct Bad {}
 struct Box<A, B> {
     a: A
 }
-type Alias<T> = Box<T, T.Item>
+type Alias<T> = Box<T, T.Part>
 fn main() {
     let _v = Alias(a: Bad())
 }
@@ -582,14 +582,14 @@ E0154 10:14
 === case a_bound_in_an_alias_body_should_be_checked_at_each_use [8: a variant of an alias whose body takes an associated type of] ===
 === source ===
 interface Has {
-    type Item
+    type Part
 }
 struct Bad {}
 enum Two<A, B> {
     V(A)
     W(B)
 }
-type Alias<T> = Two<T, T.Item>
+type Alias<T> = Two<T, T.Part>
 fn main() {
     let _v = Alias.V(Bad())
 }
@@ -622,15 +622,15 @@ E0154 5:9
 === case an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it [0: a use whose argument conforms, in a signature] ===
 === source ===
 interface Iter {
-    type Item
-    fn first(self) -> Item
+    type Part
+    fn first(self) -> Part
 }
 struct Ints: Iter {
-    type Item = i64
+    type Part = i64
     n: i64
-    fn first(self) -> Item { self.n }
+    fn first(self) -> Part { self.n }
 }
-type X<T> = T.Item
+type X<T> = T.Part
 fn f(x: X<Ints>) -> i64 { x }
 fn main() {}
 === expect codes ===
@@ -638,15 +638,15 @@ fn main() {}
 === case an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it [1: a use whose argument conforms, in a body] ===
 === source ===
 interface Iter {
-    type Item
-    fn first(self) -> Item
+    type Part
+    fn first(self) -> Part
 }
 struct Ints: Iter {
-    type Item = i64
+    type Part = i64
     n: i64
-    fn first(self) -> Item { self.n }
+    fn first(self) -> Part { self.n }
 }
-type X<T> = T.Item
+type X<T> = T.Part
 fn main() {
     let x: X<Ints> = 1
     print(x)
@@ -656,31 +656,31 @@ fn main() {
 === case an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it [2: a use through a type parameter that has the bound] ===
 === source ===
 interface Iter {
-    type Item
-    fn first(self) -> Item
+    type Part
+    fn first(self) -> Part
 }
 struct Ints: Iter {
-    type Item = i64
+    type Part = i64
     n: i64
-    fn first(self) -> Item { self.n }
+    fn first(self) -> Part { self.n }
 }
-type X<T> = T.Item
-fn f<S: Iter>(x: X<S>) -> S.Item { x }
+type X<T> = T.Part
+fn f<S: Iter>(x: X<S>) -> S.Part { x }
 fn main() {}
 === expect codes ===
 
 === case an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it [3: a use whose argument does not conform] ===
 === source ===
 interface Iter {
-    type Item
-    fn first(self) -> Item
+    type Part
+    fn first(self) -> Part
 }
 struct Ints: Iter {
-    type Item = i64
+    type Part = i64
     n: i64
-    fn first(self) -> Item { self.n }
+    fn first(self) -> Part { self.n }
 }
-type X<T> = T.Item
+type X<T> = T.Part
 fn f(x: X<string>) {}
 fn main() {}
 === expect codes ===
@@ -689,15 +689,15 @@ E0154 11:9
 === case an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it [4: a use in a body whose argument does not conform] ===
 === source ===
 interface Iter {
-    type Item
-    fn first(self) -> Item
+    type Part
+    fn first(self) -> Part
 }
 struct Ints: Iter {
-    type Item = i64
+    type Part = i64
     n: i64
-    fn first(self) -> Item { self.n }
+    fn first(self) -> Part { self.n }
 }
-type X<T> = T.Item
+type X<T> = T.Part
 fn main() {
     let x: X<string> = 1
     print(x)
@@ -708,13 +708,13 @@ E0154 12:12
 === case an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it [5: an associated type that no interface declares] ===
 === source ===
 interface Iter {
-    type Item
-    fn first(self) -> Item
+    type Part
+    fn first(self) -> Part
 }
 struct Ints: Iter {
-    type Item = i64
+    type Part = i64
     n: i64
-    fn first(self) -> Item { self.n }
+    fn first(self) -> Part { self.n }
 }
 type Y<T> = T.Itme
 fn main() {}
@@ -724,18 +724,18 @@ E0030 10:15
 === case an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it [6: an associated type that two interfaces declare] ===
 === source ===
 interface Iter {
-    type Item
-    fn first(self) -> Item
+    type Part
+    fn first(self) -> Part
 }
 struct Ints: Iter {
-    type Item = i64
+    type Part = i64
     n: i64
-    fn first(self) -> Item { self.n }
+    fn first(self) -> Part { self.n }
 }
 interface Keyed {
-    type Item
+    type Part
 }
-type Z<T> = T.Item
+type Z<T> = T.Part
 fn main() {}
 === expect codes ===
 E0156 13:15
@@ -743,15 +743,15 @@ E0156 13:15
 === case an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it [7: an associated type of an associated type] ===
 === source ===
 interface Iter {
-    type Item
-    fn first(self) -> Item
+    type Part
+    fn first(self) -> Part
 }
 struct Ints: Iter {
-    type Item = i64
+    type Part = i64
     n: i64
-    fn first(self) -> Item { self.n }
+    fn first(self) -> Part { self.n }
 }
-type Y<T> = T.Item.Item
+type Y<T> = T.Part.Part
 fn main() {}
 === expect codes ===
 E0030 10:13
@@ -759,9 +759,9 @@ E0030 10:13
 === case an_associated_type_of_an_alias_parameter_should_name_the_one_interface_that_declares_it [8: an associated type that a generic interface declares] ===
 === source ===
 interface Gen<K> {
-    type Item
+    type Part
 }
-type G<T> = T.Item
+type G<T> = T.Part
 fn main() {}
 === expect codes ===
 E0030 4:15
@@ -1657,7 +1657,7 @@ E0050 7:13 "id"
 === case bound_with_assoc_type_argument_and_multi_param_any_should_check [0: bounded alias with associated type in bound arg] ===
 === source ===
 interface Has {
-    type Item
+    type Part
 }
 interface Takes<U> {
     fn take(self, u: U) -> i64
@@ -1666,16 +1666,16 @@ struct Wrap<T> {
     v: T
 }
 extend<T> Wrap<T>: Has {
-    type Item = T
+    type Part = T
 }
 extend<T> Wrap<T>: Takes<T> {
     fn take(self, u: T) -> i64 { 1 }
 }
-struct Pair<A: Has & Takes<A.Item>, B> {
+struct Pair<A: Has & Takes<A.Part>, B> {
     a: A?
     b: B?
 }
-type BoundAssoc<T> = Pair<T, T.Item>
+type BoundAssoc<T> = Pair<T, T.Part>
 fn main() {
     let w: Wrap<i64> = Wrap(v: 1)
     let x = [BoundAssoc(a: Some(w), b: None), BoundAssoc(a: None, b: None)]
@@ -1787,46 +1787,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -1875,10 +1875,10 @@ enum Kind {
     One
     Two
 }
-fn mk_two<T: Has>() -> Two<T, T.Item> {
+fn mk_two<T: Has>() -> Two<T, T.Part> {
     Two(a: None, b: None)
 }
-fn item_opt<T: Has>(_x: T?) -> T.Item? {
+fn item_opt<T: Has>(_x: T?) -> T.Part? {
     None
 }
 fn main() {
@@ -1948,46 +1948,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -2036,10 +2036,10 @@ enum Kind {
     One
     Two
 }
-fn mk_two<T: Has>() -> Two<T, T.Item> {
+fn mk_two<T: Has>() -> Two<T, T.Part> {
     Two(a: None, b: None)
 }
-fn item_opt<T: Has>(_x: T?) -> T.Item? {
+fn item_opt<T: Has>(_x: T?) -> T.Part? {
     None
 }
 fn main() {
@@ -2110,46 +2110,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -2198,10 +2198,10 @@ enum Kind {
     One
     Two
 }
-fn mk_two<T: Has>() -> Two<T, T.Item> {
+fn mk_two<T: Has>() -> Two<T, T.Part> {
     Two(a: None, b: None)
 }
-fn item_opt<T: Has>(_x: T?) -> T.Item? {
+fn item_opt<T: Has>(_x: T?) -> T.Part? {
     None
 }
 fn main() {
@@ -2274,46 +2274,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -2362,10 +2362,10 @@ enum Kind {
     One
     Two
 }
-fn mk_two<T: Has>() -> Two<T, T.Item> {
+fn mk_two<T: Has>() -> Two<T, T.Part> {
     Two(a: None, b: None)
 }
-fn item_opt<T: Has>(_x: T?) -> T.Item? {
+fn item_opt<T: Has>(_x: T?) -> T.Part? {
     None
 }
 fn main() {
@@ -2438,46 +2438,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -2526,10 +2526,10 @@ enum Kind {
     One
     Two
 }
-fn mk_two<T: Has>() -> Two<T, T.Item> {
+fn mk_two<T: Has>() -> Two<T, T.Part> {
     Two(a: None, b: None)
 }
-fn item_opt<T: Has>(_x: T?) -> T.Item? {
+fn item_opt<T: Has>(_x: T?) -> T.Part? {
     None
 }
 fn main() {
@@ -2604,46 +2604,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -2692,10 +2692,10 @@ enum Kind {
     One
     Two
 }
-fn mk_two<T: Has>() -> Two<T, T.Item> {
+fn mk_two<T: Has>() -> Two<T, T.Part> {
     Two(a: None, b: None)
 }
-fn item_opt<T: Has>(_x: T?) -> T.Item? {
+fn item_opt<T: Has>(_x: T?) -> T.Part? {
     None
 }
 fn main() {
@@ -2771,46 +2771,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -2859,10 +2859,10 @@ enum Kind {
     One
     Two
 }
-fn mk_two<T: Has>() -> Two<T, T.Item> {
+fn mk_two<T: Has>() -> Two<T, T.Part> {
     Two(a: None, b: None)
 }
-fn item_opt<T: Has>(_x: T?) -> T.Item? {
+fn item_opt<T: Has>(_x: T?) -> T.Part? {
     None
 }
 fn main() {
@@ -2935,46 +2935,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -3023,10 +3023,10 @@ enum Kind {
     One
     Two
 }
-fn mk_two<T: Has>() -> Two<T, T.Item> {
+fn mk_two<T: Has>() -> Two<T, T.Part> {
     Two(a: None, b: None)
 }
-fn item_opt<T: Has>(_x: T?) -> T.Item? {
+fn item_opt<T: Has>(_x: T?) -> T.Part? {
     None
 }
 fn main() {
@@ -3096,46 +3096,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -3184,10 +3184,10 @@ enum Kind {
     One
     Two
 }
-fn mk_two<T: Has>() -> Two<T, T.Item> {
+fn mk_two<T: Has>() -> Two<T, T.Part> {
     Two(a: None, b: None)
 }
-fn item_opt<T: Has>(_x: T?) -> T.Item? {
+fn item_opt<T: Has>(_x: T?) -> T.Part? {
     None
 }
 fn main() {
@@ -3258,46 +3258,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -3346,10 +3346,10 @@ enum Kind {
     One
     Two
 }
-fn mk_two<T: Has>() -> Two<T, T.Item> {
+fn mk_two<T: Has>() -> Two<T, T.Part> {
     Two(a: None, b: None)
 }
-fn item_opt<T: Has>(_x: T?) -> T.Item? {
+fn item_opt<T: Has>(_x: T?) -> T.Part? {
     None
 }
 fn main() {
@@ -3420,46 +3420,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -3505,8 +3505,8 @@ struct Two2<A, B> {
     a: A?
     b: B
 }
-type TwoItem2<T> = Two2<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem2<T> = Two2<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -3576,46 +3576,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -3661,8 +3661,8 @@ struct Two2<A, B> {
     a: A?
     b: B
 }
-type TwoItem2<T> = Two2<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem2<T> = Two2<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -3733,46 +3733,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -3818,8 +3818,8 @@ struct Two2<A, B> {
     a: A?
     b: B
 }
-type TwoItem2<T> = Two2<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem2<T> = Two2<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -3889,46 +3889,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -3974,8 +3974,8 @@ struct Two2<A, B> {
     a: A?
     b: B
 }
-type TwoItem2<T> = Two2<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem2<T> = Two2<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -4046,46 +4046,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -4131,8 +4131,8 @@ struct Two2<A, B> {
     a: A?
     b: B
 }
-type TwoItem2<T> = Two2<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem2<T> = Two2<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -4202,46 +4202,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -4287,8 +4287,8 @@ struct Two2<A, B> {
     a: A?
     b: B
 }
-type TwoItem2<T> = Two2<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem2<T> = Two2<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -4358,46 +4358,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -4443,8 +4443,8 @@ struct Two2<A, B> {
     a: A?
     b: B
 }
-type TwoItem2<T> = Two2<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem2<T> = Two2<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -4515,46 +4515,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -4600,8 +4600,8 @@ struct Two2<A, B> {
     a: A?
     b: B
 }
-type TwoItem2<T> = Two2<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem2<T> = Two2<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -4672,46 +4672,46 @@ enum Choice<T: Eq> {
 type Ch<T> = Choice<T>
 
 interface Has {
-    type Item
+    type Part
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct Two<A, B> {
     a: A?
     b: B?
 }
-type TwoItem<T> = Two<T, T.Item>
-type RevTwoItem<T> = Two<T.Item, T>
+type TwoItem<T> = Two<T, T.Part>
+type RevTwoItem<T> = Two<T.Part, T>
 struct TwoEq<A: Has, B: Eq> {
     a: A?
     b: B?
 }
-type TwoEqItem<T> = TwoEq<T, T.Item>
+type TwoEqItem<T> = TwoEq<T, T.Part>
 struct TwoStrict<A, B> {
     a: A
     b: B?
 }
-type TwoStrictItem<T> = TwoStrict<T, T.Item>
+type TwoStrictItem<T> = TwoStrict<T, T.Part>
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct OptHas {
     v: i64
 }
 extend OptHas: Has {
-    type Item = i64?
+    type Part = i64?
 }
-fn item_of<T: Has>(_x: T?) -> T.Item {
+fn item_of<T: Has>(_x: T?) -> T.Part {
     panic("unreachable")
 }
 struct TwoMark<A: Has, B: Mark> {
     a: A?
     b: B?
 }
-type TwoMarkItem<T> = TwoMark<T, T.Item>
+type TwoMarkItem<T> = TwoMark<T, T.Part>
 enum MarkChoice<T: Mark> {
     Keep(T)
 }
@@ -4757,8 +4757,8 @@ struct Two2<A, B> {
     a: A?
     b: B
 }
-type TwoItem2<T> = Two2<T, T.Item>
-fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+type TwoItem2<T> = Two2<T, T.Part>
+fn two<T: Has>(a: T?, b: T.Part?) -> Two<T, T.Part> {
     Two(a: a, b: b)
 }
 fn main() {
@@ -4810,28 +4810,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -4892,28 +4892,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -4974,28 +4974,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -5056,28 +5056,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -5139,28 +5139,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -5221,28 +5221,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -5303,28 +5303,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -5385,28 +5385,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -5467,28 +5467,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -5549,28 +5549,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -5631,28 +5631,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -5713,28 +5713,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -5795,28 +5795,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -5877,28 +5877,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -5960,28 +5960,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {
@@ -6043,28 +6043,28 @@ type SBA<A, B> = SBPair<A, B>
 fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
 
 interface Has {
-    type Item
+    type Part
 }
 struct HasInt: Has {
     v: i64
-    type Item = i64
+    type Part = i64
 }
 struct Wrap<T>: Has {
     v: T
-    type Item = T
+    type Part = T
 }
 struct SAssoc3<A, B, C> {
     b: B
     c: C
 }
-type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+type SAssoc<A, B> = SAssoc3<A, B, B.Part>
 fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
 struct Two<A, B> {
     a: A
     b: B
     c: i64
 }
-type TwoItem<T> = Two<T, T.Item>
+type TwoItem<T> = Two<T, T.Part>
 fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
 
 enum EPair<A, B> {

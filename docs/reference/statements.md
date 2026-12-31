@@ -471,11 +471,10 @@ A *range* `start..end` holds the integers from `start` up to `end`, without `end
 
 **The source**
 
-- The source of a `for` is an array or a range. [E0035](../diagnostics/E0035.md)
+- The source of a `for` is an array, a range, a value that conforms to `Iterable`, or a move-only `Iterator`. [E0035](../diagnostics/E0035.md)
 - An optional array must be unwrapped first. [E0062](../diagnostics/E0062.md)
-- A range is valid only in a `for`, in a [pattern](enums.md#literals-and-ranges), as a [range index](arrays.md#range-indexes) and as the argument of a [string's `get`](strings.md#substrings). [E0023](../diagnostics/E0023.md)
-- A `for` needs both bounds: `for i in 0.. { }` is an error. [E0023](../diagnostics/E0023.md)
-- The section [Loops over iterables](#loops-over-iterables) is in development. It changes the rules for the source and for a range.
+- A full range `start..end` or `start..=end` is a value of type `Range<i64>` ([Range](types.md#range)). A partial range (`a..`, `..b`, `..=b`) is valid only as a [range index](arrays.md#range-indexes) or the argument of a [string's `get`](strings.md#substrings). [E0023](../diagnostics/E0023.md)
+- `for i in 0.. { }` is an error because `for` needs both bounds. [E0023](../diagnostics/E0023.md)
 
 **The range**
 
@@ -516,19 +515,52 @@ fn main() {
 
 ### Loops over iterables
 
-A `for` loop also takes a value that conforms to `Iterable`, such as the result of an iterator method ([Iterators](closures.md#iterators)). A range is a value, so a binding can hold it.
+A `for` loop also takes a value that conforms to `Iterable` or a move-only `Iterator` ([Iterators](closures.md#iterators)). A full range is a `Range<i64>` value, so a binding can hold it.
 
-```sisu pending
+```sisu
+struct Once: NoCopy, Iterator {
+    type Item = i64
+    value: i64
+    done: bool
+
+    fn next(mut self) -> i64? {
+        if self.done {
+            return None
+        }
+        self.done = true
+        self.value
+    }
+}
+
 fn main() {
     let r = 0..3
     for i in r {
-        print(i)                       // 0, 1, 2
+        print(i)
     }
-    for x in [1, 2, 3].map(x => x * 2) {
-        print(x)                       // 2, 4, 6
+    for x in [10, 20].iter() {
+        print(x)
+    }
+    for x in Once(value: 7, done: false) {
+        print(x)
+    }
+    let once = Once(value: 8, done: false)
+    for x in move once {
+        print(x)
     }
 }
 ```
+
+```output
+0
+1
+2
+10
+20
+7
+8
+```
+
+A copyable iterator is copied when `for` starts, so a second loop starts again. A move-only iterator variable needs `move` in `for x in move it`. Iterator adapters such as `map`, `filter` and `sum` are in development ([Iterator methods](closures.md#iterator-methods)).
 
 ## loop
 

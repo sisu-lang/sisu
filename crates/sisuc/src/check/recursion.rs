@@ -82,7 +82,8 @@ impl Walk {
             | ExprKind::Unit
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. }
-            | ExprKind::ReadLine => Flow::PASS,
+            | ExprKind::ReadLine
+            | ExprKind::TypeName(_) => Flow::PASS,
             ExprKind::CallValue { callee, args, .. } => {
                 let flow = self.walk(callee, open, calls);
                 flow.then(self.all(args, open && !flow.recurses, calls))

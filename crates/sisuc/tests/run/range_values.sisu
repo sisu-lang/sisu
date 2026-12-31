@@ -1,0 +1,64 @@
+// GIVEN `Range<i64>` values in variables, drained inclusive ranges, and side-effecting index bases
+// WHEN indexing arrays and strings, calling `s.get(r)`, comparing with `==`, and printing ranges
+// THEN stored ranges slice accurately, evaluate base first, avoid overflow at `i64::MAX`, and format cleanly
+fn base() -> [i64] {
+    print("base")
+    [10, 20, 30, 40]
+}
+
+fn text() -> string {
+    print("text")
+    "abcd"
+}
+
+fn rng() -> Range<i64> {
+    print("rng")
+    1..3
+}
+
+fn main() {
+    let xs = [10, 20, 30, 40]
+    let s = "abcd"
+    let r = 1..3
+    print(xs[r])
+    print(s[r])
+    print(s.get(r) ?? "none")
+    print(base()[rng()])
+    print(text().get(rng()) ?? "none")
+
+    let mut d = 2..=2
+    let fresh = 2..=2
+    print(d == fresh)
+    print(d.next() ?? -1)
+    print(d == fresh)
+    print(d == d)
+    print(xs[d])
+    print(s[d])
+    print(s.get(d) ?? "none")
+
+    let mut max_r = 9223372036854775807..=9223372036854775807
+    print(max_r.next() ?? -1)
+    print(max_r.next() == None)
+    print(max_r.done)
+
+    let mut oob = 99..=99
+    print(oob.next() ?? -1)
+    print(s.get(oob) == None)
+
+    let mut full = 0..=9223372036854775807
+    print(full.next() ?? -1)
+    print(full.start)
+    print(full.done)
+
+    let mut hi = 9223372036854775806..=9223372036854775807
+    print(hi.next() ?? -1)
+    print(hi.next() ?? -1)
+    print(hi.next() == None)
+
+    let mut show = 1..4
+    print(show)
+    print(show.next() ?? -1)
+    print(show)
+    print(fresh)
+    print(d)
+}
