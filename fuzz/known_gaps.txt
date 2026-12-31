@@ -188,3 +188,7 @@ codegen/layout.rs	<sisuc::codegen::Codegen>::copy_memory
 codegen/layout.rs	<sisuc::codegen::Codegen>::in_memory
 ## Only a `loop` that empties a `NoCopy` value before a `break` reaches `EmptyState::is_empty` via `JumpTarget::apply_to`. The generator's `MvFile` loop breaks before moving `mv_slot`. `safe_mut_call_exit_after_nocopy.sisu` reaches it.
 check/moves.rs	<sisuc::check::moves::EmptyState>::is_empty
+## Only a held generic argument holding a `break` for an enclosing `loop` or re-held in `settle_held` reaches these helpers. The generator's `gap_put` holds an inner `loop` and settles in its array join. `held_arg_loop_break.sisu` reaches them.
+check/infer.rs	<sisuc::check::infer::Table>::held_expr_mut
+check/infer.rs	<sisuc::check::infer::Table>::held_value
+check/infer.rs	<sisuc::check::infer::Table>::rehold
