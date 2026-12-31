@@ -9,6 +9,7 @@ mod attribute;
 mod bound;
 mod branch;
 mod call;
+mod closure;
 mod conform;
 mod constant;
 mod cycle;
@@ -410,6 +411,10 @@ enum BindingKind {
     MoveParam,
     /// Bound by an `if let` or a `while let`: the keyword.
     Unwrapped(&'static str),
+    /// Captured by value from an enclosing scope inside a closure.
+    Capture {
+        closure_at: Span,
+    },
 }
 
 #[expect(
@@ -458,6 +463,8 @@ enum LoopContext {
         keyword: Span,
         label: Option<ast::Ident>,
     },
+    /// A closure body boundary: `break` and `continue` cannot cross it.
+    Closure { has_loop: bool },
 }
 
 /// The kind of a loop: only a `loop` gives a value through `break`.
@@ -985,6 +992,8 @@ struct Checker<'src> {
     unranked_mut_self: FxHashSet<Symbol>,
     /// Whether a type argument was recorded: see `tir::Program::instantiates`.
     instantiates: bool,
+    /// Closure ID allocation and lifted closure functions for the current program.
+    closures: closure::ClosureState,
     /// Each `dbg` or `assert` call: the body that holds it, if any, the type of its operand, its
     /// span, and which construct shows it. W0013 reads them: neither counts as a field read.
     dbg_shown: Vec<(Option<Owner>, Type, Span, crate::diagnostic::ShownBy)>,
@@ -1091,6 +1100,14 @@ struct TableState {
     mentions_ambiguous: FxHashMap<Span, bool>,
     /// Memo of whether a waiting expression relies only on an outer pick guide.
     pure_pick_wait: FxHashMap<Span, bool>,
+    /// Active enclosing scope frames while checking a closure body.
+    capture_frames: Vec<closure::CaptureFrame>,
+    /// Checked closures waiting for the enclosing function's `write_back` before lifting.
+    pending_closures: Vec<closure::PendingClosure>,
+    /// Monotonic counter for `<enclosing>.closure.<n>` names within one table.
+    next_closure_num: usize,
+    /// Unannotated closure parameter spans mapped to their names for E0199 reporting.
+    closure_params: FxHashMap<Span, Symbol>,
     /// Memo of whether an expression cannot settle a sibling's pick guide.
     pick_neutral: FxHashMap<Span, bool>,
 }
@@ -1475,6 +1492,10 @@ pub(super) struct SpanMemos {
     /// is at `mk2()`. In `g(py(true, none()))` at `Two<i64?, i64>`, with `py<X, Y>(y: Y, x: X) ->
     /// Two<X, Y>`, it is at `true` (see `Checker::blamed_part`).
     lone_args: FxHashMap<Span, LoneArgs>,
+    /// What `expr_is_closure_member` answered for each expression, by its span.
+    closure_members: FxHashMap<Span, bool>,
+    /// Candidate function type peeked from each held-back join expression, by its span.
+    closure_join_fns: FxHashMap<Span, Option<Type>>,
 }
 
 /// State that lives for one function, method or constant body.
@@ -1515,6 +1536,10 @@ pub(super) struct BodyState {
     /// Hidden `let mut` locals produced by `for` over `Iterator` values, mapped to the loop
     /// variable name for `check::moves` `MoveRequired` helps.
     for_iter_sources: FxHashMap<tir::LocalId, Symbol>,
+    /// Active `Local`s captured from outer scopes inside the current closure body.
+    captures: FxHashMap<Symbol, Binding>,
+    /// Collected `return` expressions while checking a closure whose return type is inferred.
+    infer_returns: Option<Vec<closure::InferredReturn>>,
     /// The last string literal that is `never` because a part is: its span, and the span of the
     /// first such part, which E0043, E0138 and E0061 underline (see `Checker::never_at`).
     never_part: Option<(Span, Span)>,
@@ -1636,6 +1661,10 @@ pub(crate) fn check<'src>(
 /// `check`, applying `mode` to `main` presence requirements.
 // `scripts/scaling.py` reads this function's instruction count.
 #[inline(never)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "orchestrates full checking pipeline, closure lifting, and post-check warnings"
+)]
 pub(crate) fn check_with_mode<'src>(
     program: &'src ast::Program,
     prelude: &'src PreludeProgram,
@@ -1658,10 +1687,13 @@ pub(crate) fn check_with_mode<'src>(
         checker.diagnostics.error(d);
     }
     checker.check_main(&declared, &program.broken, mode, has_broken_test_attr);
+    checker.closures.reset(declared.len());
     // Every body is checked, so this collects into a `Vec` before it gives up on a `None`.
-    let functions: Vec<_> = (declared.iter().enumerate())
+    let mut functions: Vec<_> = (declared.iter().enumerate())
         .map(|(i, &(f, owner))| checker.method_or_function(f, tir::FuncId(i), owner))
         .collect();
+    let lifted = std::mem::take(&mut checker.closures.lifted);
+    functions.extend(lifted);
     let unbuilt = std::mem::take(&mut checker.unbuilt);
     checker.instantiation_cycles(&functions, &unbuilt);
     checker.report_loops();
@@ -1680,6 +1712,7 @@ pub(crate) fn check_with_mode<'src>(
     // A function with an error of its own is skipped, so that its errors stand alone.
     let warnings: Vec<Diagnostic> = functions
         .iter()
+        .take(declared.len())
         .enumerate()
         .filter_map(|(i, function)| {
             let (f, owner) = declared[i];
@@ -1719,7 +1752,11 @@ pub(crate) fn check_with_mode<'src>(
     diagnostics.sort_by_key(order);
     let interfaces = checker.lowered_interfaces();
     let (enums, structs) = (checker.lowered_enums, checker.lowered_structs);
-    let (instantiates, prelude, lang) = (checker.instantiates, checker.prelude, checker.lang);
+    let (instantiates, prelude, lang) = (
+        checker.instantiates || checker.closures.has_closures(),
+        checker.prelude,
+        checker.lang,
+    );
     let (conformances, choice_ats) = (checker.conformances, checker.choice_ats);
     let program = functions
         .into_iter()
@@ -1925,6 +1962,7 @@ impl<'src> Checker<'src> {
             unused_mut: UnusedMut::default(),
             unranked_mut_self: FxHashSet::default(),
             instantiates: false,
+            closures: closure::ClosureState::default(),
             dbg_shown: Vec::new(),
             read_shown: Vec::new(),
             prelude: tir::ItemCounts::default(),
@@ -1957,6 +1995,29 @@ impl<'src> Checker<'src> {
         (result, body)
     }
 
+    /// Checks a closure body by swapping only `BodyState` and `ExprHints`, keeping the outer
+    /// `TypeScope`, `SpanMemos`, `Checker.table`, and `table_state`.
+    fn with_inner_body<R>(
+        &mut self,
+        state: BodyState,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> (R, Body) {
+        let outer_state = std::mem::replace(&mut self.body.state, state);
+        let outer_hints = std::mem::take(&mut self.body.hints);
+        let result = f(self);
+        let state = std::mem::replace(&mut self.body.state, outer_state);
+        let hints = std::mem::replace(&mut self.body.hints, outer_hints);
+        (
+            result,
+            Body {
+                types: TypeScope::default(),
+                state,
+                hints,
+                memos: SpanMemos::default(),
+            },
+        )
+    }
+
     /// Keeps `body` live across `with_table`'s end-of-table passes.
     fn with_body_table<R: WriteBack>(
         &mut self,
@@ -1972,6 +2033,10 @@ impl<'src> Checker<'src> {
     /// it. A misfit that no report used gives its E0050. A top-level function, a method and the
     /// value of a constant call it. No other code takes the table, and each of them has its own
     /// variables.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "tears down one inference table with write-back, deferred passes, and closure lifting"
+    )]
     fn with_table<R: WriteBack>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = std::mem::take(&mut self.table);
         let outer_state = std::mem::take(&mut self.table_state);
@@ -1979,6 +2044,7 @@ impl<'src> Checker<'src> {
         let shown_from = (self.dbg_shown.len(), self.read_shown.len());
         let errors = self.diagnostics.errors();
         let mut result = f(self);
+        let mut pending_closures = std::mem::take(&mut self.table_state.pending_closures);
         for d in std::mem::take(&mut self.table_state.misfits)
             .into_iter()
             .flatten()
@@ -1990,6 +2056,11 @@ impl<'src> Checker<'src> {
             result.each_root_mut(&mut |e| {
                 join::put_back_many(e, placed);
             });
+            for pc in &mut pending_closures {
+                pc.each_root_mut(&mut |e| {
+                    join::put_back_many(e, placed);
+                });
+            }
         });
         self.report_held_conflicts();
         self.report_left_waiting();
@@ -2014,7 +2085,11 @@ impl<'src> Checker<'src> {
         let deferred_ops = std::mem::take(&mut self.table_state.deferred_ops);
         let deferred_shifts = std::mem::take(&mut self.table_state.deferred_shifts);
         if !table.is_empty() {
-            let written = result.write_back_with_locals(&mut table, &mut self.body.state.locals);
+            let mut combined = closure::WithClosures {
+                result: &mut result,
+                closures: &mut pending_closures,
+            };
+            let written = combined.write_back_with_locals(&mut table, &mut self.body.state.locals);
             self.drain_waiting(written.waiting);
             let mut unsettled = written.unsettled;
             let drained = table.drain_unsettled_locals();
@@ -2025,20 +2100,20 @@ impl<'src> Checker<'src> {
             for item in unsettled {
                 let _reported = self.report_unsettled(item);
             }
-            self.normalize_table_outputs(&mut table, &mut result, written.has_assoc, shown_from);
+            self.normalize_table_outputs(&mut table, &mut combined, written.has_assoc, shown_from);
             self.flush_open_uses(&table);
             if !deferred_formats.is_empty() {
                 self.finish_deferred_formats(&table, deferred_formats, |walk| {
-                    result.each_root_mut(&mut |e| walk(e));
+                    combined.each_root_mut(&mut |e| walk(e));
                 });
             }
             if !deferred_ops.is_empty() {
-                self.finish_deferred_ops(&table, deferred_ops, &mut result);
+                self.finish_deferred_ops(&table, deferred_ops, &mut combined);
             }
             if !deferred_shifts.is_empty() {
                 self.finish_deferred_shifts(&table, deferred_shifts, |walk_expr, walk_stmt| {
-                    result.each_root_mut(&mut |e| walk_expr(e));
-                    result.each_stmt_mut(&mut |s| walk_stmt(s));
+                    combined.each_root_mut(&mut |e| walk_expr(e));
+                    combined.each_stmt_mut(&mut |s| walk_stmt(s));
                 });
             }
             for batch in unused_batches {
@@ -2061,6 +2136,7 @@ impl<'src> Checker<'src> {
                 "no inference variable should be left in a program that reported no error"
             );
         }
+        self.finish_pending_closures(&table, pending_closures);
         debug_assert!(
             table.held_empty() | !result.is_ok() | (self.diagnostics.errors() > errors),
             "each held argument with a type should be put back in its call"
@@ -3675,6 +3751,8 @@ impl Checker<'_> {
             body,
             needs_move_check,
             move_params,
+            env: Vec::new(),
+            is_closure: false,
         };
         if func.needs_move_check {
             let saved_bounds = std::mem::replace(&mut self.body.types.bounds, state.types.bounds);
@@ -3902,7 +3980,7 @@ impl Checker<'_> {
     /// `char` gives an optional, so it is offered only where one is expected. `origin` is where
     /// `want` comes from.
     fn mismatch(
-        &self,
+        &mut self,
         span: Span,
         source: Option<&ast::Expr>,
         want: Type,
@@ -3929,7 +4007,8 @@ impl Checker<'_> {
                 }))
                 .and_then(|(to, e)| {
                     format_conversion(self.source, to, e.span).map(MismatchFix::Convert)
-                }),
+                })
+                .or_else(|| self.wrap_in_closure_help(source, want, got)),
             conversion,
             layers: beyond_one_layer(want, got),
         }

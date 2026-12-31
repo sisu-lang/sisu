@@ -1,0 +1,11 @@
+// GIVEN a closure adding `move` where `(File) -> i64` is expected
+// WHEN checked
+// THEN it reports E0205 at the parameter
+struct File: NoCopy {
+    fd: i64
+}
+
+fn main() {
+    let f: (File) -> i64 = (move x) => x.fd
+    let _ = f
+}

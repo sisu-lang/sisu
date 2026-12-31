@@ -1,0 +1,10 @@
+error[E0032]: expected `(i64) -> i64`, found `(string) -> i64`
+ --> E0032-closure-param-type.sisu:5:27
+  |
+5 |     let f: (i64) -> i64 = (x: string) => 1
+  |            ------------   ^^^^^^^^^^^^^^^^
+  |            |
+  |            declared as `(i64) -> i64` here
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

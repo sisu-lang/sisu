@@ -204,6 +204,10 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0199](E0199.md) | error | non-ASCII character in byte literal |
 | [E0200](E0200.md) | error | invalid multiline string delimiter |
 | [E0201](E0201.md) | error | multiline string indentation mismatch |
+| [E0202](E0202.md) | error | assignment to a closure capture |
+| [E0203](E0203.md) | error | closure parameter type cannot be inferred |
+| [E0204](E0204.md) | error | wrong closure parameter count |
+| [E0205](E0205.md) | error | wrong closure parameter mode |
 | [W0001](W0001.md) | warning | unreachable code |
 | [W0002](W0002.md) | warning | variable that is never reassigned |
 | [W0003](W0003.md) | warning | `todo` left in the program |

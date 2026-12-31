@@ -302,6 +302,7 @@ fn regions(
     let mentions = mentions(function, &tree)?;
     let shape = Shape::new(function, &graph, &tree);
     let clobbers = clobbers.then(|| Clobbers::new(function, &tree));
+    let env_mask = function.env_mask();
     let mut roots = FxHashMap::default();
     let mut scratch = Scratch::new(function.blocks.len());
     for (i, local) in function.locals.iter().enumerate() {
@@ -321,6 +322,7 @@ fn regions(
                 local,
                 scope: function.locals[i].scope.0,
                 events: &mentions[i],
+                env_mask: env_mask.as_deref(),
                 root,
                 clobbers: clobbers.as_ref().filter(|clobbers| clobbers.unstable[i]),
             };
@@ -2122,6 +2124,8 @@ struct Region<'a> {
     local: LocalId,
     scope: usize,
     events: &'a [Event],
+    /// Borrowed closure environment slots, allocated only for capturing closures.
+    env_mask: Option<&'a [bool]>,
     /// Where the root of a `match` binding is killed.
     root: Option<&'a Kills>,
     /// The function's clobbers, when the local is unstable.
@@ -2525,9 +2529,13 @@ impl Region<'_> {
         Ok(after)
     }
 
-    /// Whether the local is a borrowed parameter, whose borrow lasts the whole body.
+    /// Whether the local is a borrowed parameter or a borrowed closure environment slot,
+    /// whose borrow lasts the whole body.
     fn borrowed_param(&self) -> bool {
         self.function.borrowed.get(self.local.0) == Some(&true)
+            || self
+                .env_mask
+                .is_some_and(|mask| mask.get(self.local.0) == Some(&true))
     }
 
     /// Rule 4, and a borrow that reaches a `return`.

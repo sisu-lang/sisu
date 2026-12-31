@@ -105,6 +105,7 @@ pub(super) enum JoinForm {
     Match,
     Array,
     Loop,
+    Closure,
     Coalesce,
     Operator,
     Compare,
@@ -3784,6 +3785,7 @@ impl Checker<'_> {
             | ExprKind::Unit
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. }
+            | ExprKind::Closure { .. }
             | ExprKind::Call { .. }
             | ExprKind::CallValue { .. }
             | ExprKind::InterfaceCall { .. }
@@ -4077,7 +4079,8 @@ fn has_outer_value_loop_break(
                         .rev()
                         .filter_map(|ctx| match ctx {
                             super::LoopContext::Body(frame) => Some(frame.kind),
-                            super::LoopContext::Header { .. } => None,
+                            super::LoopContext::Header { .. }
+                            | super::LoopContext::Closure { .. } => None,
                         })
                         .nth(idx)
                         == Some(super::LoopKind::Loop)
@@ -4223,6 +4226,7 @@ pub(super) fn value_positions(e: &mut tir::Expr, f: &mut dyn FnMut(&mut tir::Exp
         | ExprKind::Unit
         | ExprKind::Local(_)
         | ExprKind::FuncRef { .. }
+        | ExprKind::Closure { .. }
         | ExprKind::Call { .. }
         | ExprKind::CallValue { .. }
         | ExprKind::InterfaceCall { .. }

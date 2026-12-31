@@ -1495,6 +1495,53 @@ impl Checker<'_> {
         self_mode: ParamMode,
         for_iter_sources: &FxHashMap<LocalId, Symbol>,
     ) {
+        let param_declared: Vec<Span> = ast_fn.params.iter().map(|p| p.name.span).collect();
+        self.check_moves_inner(
+            func_id,
+            func,
+            param_modes,
+            &param_declared,
+            self_mode,
+            ast_fn.body.span.end(),
+            for_iter_sources,
+        );
+    }
+
+    /// Runs the linear move checker on a lifted closure function.
+    pub(super) fn check_moves_closure(
+        &mut self,
+        func_id: FuncId,
+        func: &tir::Function,
+        param_modes: &[ParamMode],
+        param_declared: &[Span],
+        body_end: usize,
+        for_iter_sources: &FxHashMap<LocalId, Symbol>,
+    ) {
+        self.check_moves_inner(
+            func_id,
+            func,
+            param_modes,
+            param_declared,
+            ParamMode::Plain,
+            body_end,
+            for_iter_sources,
+        );
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "shared entry point for functions and lifted closures without a single-use struct"
+    )]
+    fn check_moves_inner(
+        &mut self,
+        func_id: FuncId,
+        func: &tir::Function,
+        param_modes: &[ParamMode],
+        param_declared: &[Span],
+        self_mode: ParamMode,
+        body_end: usize,
+        for_iter_sources: &FxHashMap<LocalId, Symbol>,
+    ) {
         let mut roles = Vec::with_capacity(func.locals.len());
         let mut mut_param_mask = vec![false; func.locals.len()];
         let mut mut_param_declared: FxHashMap<LocalId, Option<Span>> = FxHashMap::default();
@@ -1514,7 +1561,7 @@ impl Checker<'_> {
                 roles.push(role);
             } else if i - param_start < param_modes.len() {
                 let pi = i - param_start;
-                let declared = ast_fn.params.get(pi).map_or(func.span, |p| p.name.span);
+                let declared = param_declared.get(pi).copied().unwrap_or(func.span);
                 let role = match param_modes[pi] {
                     ParamMode::Plain => LocalRole::PlainParam,
                     ParamMode::Mut => {
@@ -1553,8 +1600,7 @@ impl Checker<'_> {
         walker.walk_block(&func.body, Demand::Return);
         // Check function-end exit for any empty `mut` param or `mut self`.
         if !walker.diverged {
-            let end = ast_fn.body.span.end();
-            let exit_span = Span::new(end.saturating_sub(1), end);
+            let exit_span = Span::new(body_end.saturating_sub(1), body_end);
             walker.check_mut_param_exits(exit_span);
         }
         debug_assert!(
@@ -2131,6 +2177,7 @@ impl MoveWalker<'_, '_> {
             | ExprKind::Unit
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. }
+            | ExprKind::Closure { .. }
             | ExprKind::ReadLine
             | ExprKind::TypeName(_) => {}
             ExprKind::Move { operand } => {
@@ -2911,6 +2958,16 @@ impl MoveWalker<'_, '_> {
             | ExprKind::FuncRef { .. }
             | ExprKind::ReadLine
             | ExprKind::TypeName(_) => {}
+            ExprKind::Closure { captures, .. } => {
+                for cap in captures {
+                    let read = Expr::new(
+                        ExprKind::Local(cap.local),
+                        self.func.locals[cap.local.0].ty,
+                        cap.span,
+                    );
+                    self.walk_place_expr(&read, cap.local, &[], Demand::Read);
+                }
+            }
             ExprKind::Local(id) => {
                 self.walk_place_expr(expr, *id, &[], demand);
             }
@@ -4805,6 +4862,7 @@ impl UseIndexBuilder<'_> {
                 | ExprKind::ReadLine
                 | ExprKind::TypeName(_)
                 | ExprKind::FuncRef { .. }
+                | ExprKind::Closure { .. }
                 | ExprKind::Break { value: None, .. }
                 | ExprKind::Continue { .. }
                 | ExprKind::Return(None) => {}

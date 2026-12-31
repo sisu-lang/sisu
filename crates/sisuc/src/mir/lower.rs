@@ -158,6 +158,8 @@ struct Lowering<'a> {
     guard: Vec<LocalId>,
     /// Whether each source local is on `guard`, so that a read asks in constant time.
     guarded: Vec<bool>,
+    /// Whether each source local is a borrowed closure environment slot.
+    env_locals: Vec<bool>,
     /// Whether `assert` expressions emit `Statement::RecordAssert`.
     verify: bool,
     /// The failure targets of the patterns lowered so far (`pattern.rs`).
@@ -274,6 +276,10 @@ impl<'a> Lowering<'a> {
                 token: false,
             })
             .collect();
+        let mut env_locals = vec![false; f.locals.len()];
+        for slot in &f.env {
+            env_locals[slot.local.0] = true;
+        }
         let mut lowering = Lowering {
             program,
             declared: &f.locals,
@@ -297,6 +303,7 @@ impl<'a> Lowering<'a> {
             owners: FxHashMap::default(),
             guard: Vec::new(),
             guarded: vec![false; f.locals.len()],
+            env_locals,
             verify,
             targets: Vec::new(),
         };
@@ -328,7 +335,11 @@ impl<'a> Lowering<'a> {
         let function = Function {
             name: f.name.clone(),
             params: f.params.len(),
-            borrowed: vec![false; f.params.len()],
+            borrowed: if f.is_closure {
+                borrowed.to_vec()
+            } else {
+                vec![false; f.params.len()]
+            },
             muts: f.params.iter().map(|p| f.locals[p.0].mutable).collect(),
             move_params: (0..f.params.len()).map(|i| f.is_move_param(i)).collect(),
             ret: f.ret,
@@ -336,7 +347,8 @@ impl<'a> Lowering<'a> {
             prelude: f.prelude,
             quiet: false,
             fixed: false,
-            raw_receiver: false,
+            raw_receiver: f.is_closure,
+            env: f.env.clone(),
             inlining: f.inlining,
             locals: lowering.locals,
             blocks: lowering.blocks,
@@ -2342,6 +2354,21 @@ impl<'a> Lowering<'a> {
                 func: *func,
                 span: e.span,
             },
+            ExprKind::Closure { func, captures, .. } => {
+                let mut ops = Vec::with_capacity(captures.len());
+                for cap in captures {
+                    let expr = Expr::new(
+                        ExprKind::Local(cap.local),
+                        self.declared[cap.local.0].ty,
+                        cap.span,
+                    );
+                    ops.push(self.placed(&expr)?);
+                }
+                Rvalue::Closure {
+                    func: *func,
+                    captures: ops,
+                }
+            }
             ExprKind::CallValue {
                 callee,
                 args,
@@ -4374,6 +4401,7 @@ fn reset_expr_let_scopes(locals: &mut [Local], expr: &Expr, scope: BlockId) {
         | ExprKind::Unit
         | ExprKind::Local(_)
         | ExprKind::FuncRef { .. }
+        | ExprKind::Closure { .. }
         | ExprKind::Call { .. }
         | ExprKind::CallValue { .. }
         | ExprKind::InterfaceCall { .. }
@@ -4440,6 +4468,7 @@ fn leaves_locals(expr: &Expr) -> bool {
         | ExprKind::None
         | ExprKind::Unit
         | ExprKind::FuncRef { .. }
+        | ExprKind::Closure { .. }
         | ExprKind::Call { .. }
         | ExprKind::CallValue { .. }
         | ExprKind::InterfaceCall { .. }
@@ -4656,6 +4685,11 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
         | ExprKind::Continue { .. }
         | ExprKind::Return(None)
         | ExprKind::FuncRef { .. } => {}
+        ExprKind::Closure { captures, .. } => {
+            for cap in captures {
+                found.found.push(cap.local.0);
+            }
+        }
         ExprKind::Local(local) => found.found.push(local.0),
         ExprKind::CallValue { callee, args, .. } => {
             mentions(callee, found);

@@ -734,6 +734,27 @@ pub(crate) enum ExprKind {
     Continue {
         label: Option<Ident>,
     },
+    /// `x => body`, `(a, b) => body`, or `() => body`.
+    Closure(Box<Closure>),
+}
+
+/// A closure expression: `x => body`, `(a, b) => body`, or `() => body`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Closure {
+    pub(crate) params: Vec<ClosureParam>,
+    /// The parameter list span, including parentheses when written.
+    pub(crate) params_span: Span,
+    /// The `=>` token.
+    pub(crate) arrow: Span,
+    pub(crate) body: Expr,
+}
+
+/// One parameter of a closure: `[mut | move] name [: Type]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClosureParam {
+    pub(crate) mode: ParamMode,
+    pub(crate) name: Ident,
+    pub(crate) ty: Option<TypeExpr>,
 }
 
 /// One line of a `match`: `pattern ["if" guard] => body`. The guard covers every alternative of
@@ -1353,6 +1374,21 @@ impl fmt::Display for Enum {
     }
 }
 
+impl fmt::Display for ClosureParam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.mode {
+            ParamMode::Plain => {}
+            ParamMode::Mut => f.write_str("mut ")?,
+            ParamMode::Move => f.write_str("move ")?,
+        }
+        f.write_str(self.name.name.as_str())?;
+        if let Some(ty) = &self.ty {
+            write!(f, ": {ty}")?;
+        }
+        Ok(())
+    }
+}
+
 impl fmt::Display for Arm {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "(arm {}", self.pattern)?;
@@ -1713,6 +1749,16 @@ impl fmt::Display for Expr {
             } => write!(f, "(break{} {value})", Label(label)),
             ExprKind::Continue { label } => write!(f, "(continue{})", Label(label)),
             ExprKind::Block(block) => write!(f, "{block}"),
+            ExprKind::Closure(closure) => {
+                f.write_str("(closure (")?;
+                for (i, param) in closure.params.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(" ")?;
+                    }
+                    param.fmt(f)?;
+                }
+                write!(f, ") {})", closure.body)
+            }
         }
     }
 }

@@ -1,0 +1,13 @@
+// GIVEN an outer local `s` captured by a closure
+// WHEN the closure tries to `move s`
+// THEN it reports E0185 at `move s`
+fn take(move s: string) {
+    let _ = s
+}
+
+fn main() {
+    let s = "hi"
+    let c = () => take(move s)
+    let _ = c
+    print(s)
+}

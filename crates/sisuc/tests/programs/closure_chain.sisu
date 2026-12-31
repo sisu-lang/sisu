@@ -1,0 +1,10 @@
+// A chain of 100 000 closures, each capturing the closure before it. It runs under a 256 KiB
+// stack. Deep drop defers frames past the depth limit, so freeing the chain never overflows.
+fn main() {
+    let mut f: () -> i64 = () => 0
+    for _ in 0..100_000 {
+        let prev = f
+        f = () => prev() + 1
+    }
+    print("done")
+}

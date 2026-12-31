@@ -1,0 +1,7 @@
+// GIVEN a closure with an unannotated parameter `x` and no settling use
+// WHEN checked
+// THEN it reports E0203 at `x` with no fix
+fn main() {
+    let f = x => x
+    let _ = f
+}

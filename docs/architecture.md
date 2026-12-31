@@ -563,7 +563,10 @@ indirectly and adapts to the concrete method's flags. For a `mut self` call
 keeps an unshared box. `(any I)?` stores `None` as a null data pointer.
 
 A function value (`codegen/closure.rs`) is `{ ptr code, ptr env }`. Named
-functions store a null `env` and allocate nothing. Optional function types store
+functions and capture-free closures store a null `env` and allocate nothing.
+Capturing closures allocate one counted block `{ i64 count, ptr drop, slots... }`
+with an internal `sisu_env.drop.<func>` helper in the creating unit and deep-drop
+accounting in `codegen/deep.rs`. Optional function types store
 `None` as a null `code` pointer. Indirect calls use `CallSig::emit_call` with
 `raw_receiver` set, and release calls `sisu_rc.release.fn`, which checks for a
 non-null `env`. `codegen/show.rs` prints a function value as `<(T1, T2) -> R>`,

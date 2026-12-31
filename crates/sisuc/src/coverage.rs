@@ -66,6 +66,7 @@ pub(crate) struct CoveragePoint {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CoverageMap {
     pub(crate) points: Vec<CoveragePoint>,
+    closures: Vec<tir::FuncId>,
 }
 
 /// Scope checked by `sisu verify` coverage evaluation.
@@ -398,6 +399,24 @@ pub(crate) fn number_program(program: &mut Program) -> CoverageMap {
         ));
         walk_block(&mut map, &mut f.body);
     }
+    let mut next_closure = 0;
+    while next_closure < map.closures.len() {
+        let id = map.closures[next_closure];
+        next_closure += 1;
+        let f = &mut program.functions[id.0];
+        if f.prelude || f.span.in_prelude() || f.cover_entry.is_some() {
+            continue;
+        }
+        f.cover_entry = Some(push_point(
+            &mut map,
+            CoverageKind::FnEntry,
+            f.span,
+            f.cover_body,
+            f.cover_header,
+        ));
+        walk_block(&mut map, &mut f.body);
+    }
+    map.closures.clear();
     map
 }
 
@@ -641,6 +660,11 @@ fn walk_loop_header(map: &mut CoverageMap, cover: &mut tir::LoopCover, body: &mu
         | tir::ExprKind::Unit
         | tir::ExprKind::Local(_)
         | tir::ExprKind::FuncRef { func: _, types: _ }
+        | tir::ExprKind::Closure {
+            func: _,
+            types: _,
+            captures: _,
+        }
         | tir::ExprKind::Call { .. }
         | tir::ExprKind::CallValue { .. }
         | tir::ExprKind::InterfaceCall { .. }
@@ -717,6 +741,11 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
             value: None,
         }
         | tir::ExprKind::Return(None) => {}
+        tir::ExprKind::Closure {
+            func,
+            types: _,
+            captures: _,
+        } => map.closures.push(*func),
         tir::ExprKind::CallValue {
             callee,
             args,

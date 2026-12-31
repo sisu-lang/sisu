@@ -209,6 +209,7 @@ impl Checker<'_> {
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::FuncRef { .. }
+            | ExprKind::Closure { .. }
             | ExprKind::Call { .. }
             | ExprKind::CallValue { .. }
             | ExprKind::InterfaceCall { .. }
@@ -362,6 +363,13 @@ impl Checker<'_> {
         let owner = self.table.first_open_any_owner(ty);
         self.table.mark_reported(ty);
         if let Some((_, owner)) = owner {
+            if self.table_state.closure_params.contains_key(&owner.decl) {
+                self.table.poison(ty);
+                return self.error(DiagnosticKind::ClosureParamType {
+                    name: owner.name.to_string(),
+                    at: owner.decl,
+                });
+            }
             let let_info = self.table_state.local_lets.get(&owner.decl).cloned();
             let help = let_info.as_ref().map(|info| match info.literal {
                 Some(literal) => CannotInferUseHelp::Literal {
@@ -651,6 +659,7 @@ impl Checker<'_> {
             | ExprKind::Unit
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. }
+            | ExprKind::Closure { .. }
             | ExprKind::Call { .. }
             | ExprKind::CallValue { .. }
             | ExprKind::InterfaceCall { .. }

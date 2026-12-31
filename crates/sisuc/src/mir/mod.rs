@@ -173,6 +173,8 @@ pub(crate) struct Function {
     pub(crate) fixed: bool,
     /// Whether parameter 0 in LLVM IR is an untyped opaque `env` pointer (`CallSig::raw_receiver`).
     pub(crate) raw_receiver: bool,
+    /// Captured outer values stored in a closure's environment; empty for non-closure functions.
+    pub(crate) env: Vec<tir::EnvSlot>,
     /// How an attribute asks codegen to inline the function.
     pub(crate) inlining: tir::Inlining,
     /// The parameters, then `tir`'s locals with `tir`'s ids, then the temporaries.
@@ -206,13 +208,16 @@ impl Function {
         called
     }
 
-    /// The functions this one calls directly or references via `FuncRef`, in order.
+    /// The functions this one calls directly or references via `FuncRef` or `Closure`, in order.
     pub(crate) fn references(&self) -> Vec<usize> {
         let mut referenced = Vec::new();
         for block in &self.blocks {
             for stmt in &block.stmts {
                 if let Statement::Assign {
-                    value: Rvalue::Call { func, .. } | Rvalue::FuncRef { func, .. },
+                    value:
+                        Rvalue::Call { func, .. }
+                        | Rvalue::FuncRef { func, .. }
+                        | Rvalue::Closure { func, .. },
                     ..
                 } = stmt
                 {
@@ -221,6 +226,17 @@ impl Function {
             }
         }
         referenced
+    }
+
+    /// Per-local mask of borrowed closure environment slots, or `None` when `env` is empty.
+    pub(crate) fn env_mask(&self) -> Option<Vec<bool>> {
+        (!self.env.is_empty()).then(|| {
+            let mut mask = vec![false; self.locals.len()];
+            for slot in &self.env {
+                mask[slot.local.0] = true;
+            }
+            mask
+        })
     }
 }
 
@@ -381,6 +397,12 @@ pub(crate) enum Rvalue {
     FuncRef {
         func: FuncId,
         span: Span,
+    },
+    /// A lifted closure value `{ @sisu.<func>, env }`. Each capture is owned by the new
+    /// environment block; capture-free closures store `env = null`.
+    Closure {
+        func: FuncId,
+        captures: Vec<Operand>,
     },
     /// An indirect call through a function value `{ code, env }`. `callee` is a held read at
     /// position 0; `modes` has one entry per argument in `args`.
@@ -583,6 +605,7 @@ impl Rvalue {
             | Rvalue::CopyStr(_)
             | Rvalue::ByteStr(_)
             | Rvalue::FuncRef { .. }
+            | Rvalue::Closure { .. }
             | Rvalue::Borrow(_)
             | Rvalue::Unwrap(_)
             | Rvalue::Struct { .. }

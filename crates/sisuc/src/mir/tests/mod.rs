@@ -170,6 +170,7 @@ impl Builder {
                 quiet: false,
                 fixed: false,
                 raw_receiver: false,
+                env: Vec::new(),
                 locals: Vec::new(),
                 blocks: Vec::new(),
                 loops: Vec::new(),

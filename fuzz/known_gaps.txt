@@ -179,6 +179,22 @@ check/prelude.rs	<sisuc::check::prelude::AssertTextScan>::at_interp_end
 check/mut_args.rs	<sisuc::check::mut_args::Step as core::cmp::PartialEq>::eq
 ## Only an open generic type alias constructing a struct, enum variant, or `Option` reaches `use_checks_in_call`. Random generic aliases cover `[T]`, `T?`, and `[[T]]` in type positions, and `GapLists<i64>.Some([4])` is closed. No seed emits an open generic alias in a value position. `aliases.sisu` reaches it.
 check/alias.rs	<sisuc::check::Checker>::use_checks_in_call
-## No fixed seed reaches these pre-existing functions after numeric-op and byte-conversion generator rules shifted the seeds. Zero new functions from those rules are gaps.
+## Only a program with no generic instantiation reaches `ClosureState::has_closures`, because `checker.instantiates || checker.closures.has_closures()` short-circuits otherwise. `closure_inference.sisu` reaches it.
+check/closure.rs	<sisuc::check::closure::ClosureState>::has_closures
+## Only an unannotated array literal mixing a closure and a non-closure on the ranked path (when `ambiguous_methods` is non-empty) reaches `array_early_pick`. The generator's `cl_ops` in `generate/item.rs` carries an explicit `[(i64) -> i64]` type annotation. `ranked_path_closure_joins_should_guide_closures_in_array_if_and_match` reaches it.
+check/array.rs	<sisuc::check::Checker>::array_early_pick
+## No fixed seed reaches these pre-existing functions after numeric-op, byte-conversion, and closure generator rules shifted the seeds. Zero new closure functions are gaps.
+check/infer.rs	<sisuc::check::infer::KahnRootKey as core::hash::Hash>::hash
+check/infer.rs	<sisuc::check::infer::Table>::default_numeric_ty
+check/infer/resolve.rs	<sisuc::check::infer::Table>::holds_open_any
+check/infer/shape.rs	sisuc::check::infer::shape::outside_roots
+check/infer/shape.rs	sisuc::check::infer::shape::push_outside_roots
+check/join.rs	<sisuc::check::join::FinalKahn>::register_or_update_producer
+check/join.rs	sisuc::check::join::cached_open_roots
+check/join.rs	sisuc::check::join::ensure_cached_open_roots
+check/join.rs	sisuc::check::join::pick_watch_root_from
+codegen/enums.rs	<sisuc::codegen::Codegen>::take_boxed
+codegen/enums.rs	<sisuc::codegen::Codegen>::take_boxed_token
+codegen/enums.rs	<sisuc::codegen::Codegen>::take_layers_token
 codegen/layout.rs	<sisuc::codegen::Codegen>::copy_memory
 codegen/layout.rs	<sisuc::codegen::Codegen>::in_memory

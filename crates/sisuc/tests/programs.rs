@@ -114,6 +114,7 @@ const SMALL_STACK: &[&str] = &[
     "structorder",
     "structchain",
     "mixedcycle",
+    "closure_chain",
 ];
 
 /// GIVEN the `tests/programs` directory
@@ -1176,6 +1177,92 @@ fn chains_of_every_shape_should_print_and_compare_in_a_small_stack() {
 fn struct_chain_should_free_in_a_small_stack() {
     assert_small_stack_prints_at_both("structchain", "done\n");
     assert_small_stack_checks_at_both("structchain", "done\n");
+}
+
+/// GIVEN a loop building a chain of 100 000 closures, each capturing the closure before it
+/// WHEN the chain drops under a 256 KiB stack, with and without `-O2`, and with `--rc-checks`
+/// THEN it prints `done`, exits 0 and leaves no live object
+#[test]
+fn closure_chain_should_drop_in_bounded_stack() {
+    assert_small_stack_prints_at_both("closure_chain", "done\n");
+    assert_small_stack_checks_at_both("closure_chain", "done\n");
+}
+
+/// GIVEN a capturing closure and a capture-free closure used across two codegen units
+/// WHEN `sisu run --codegen-units 2` builds and runs the program
+/// THEN it links cleanly and prints the expected values
+#[test]
+fn closures_should_link_across_codegen_units() {
+    let source = r#"
+fn make_adder(n: i64) -> (i64) -> i64 {
+    let label = "add"
+    x => x + n + label.len()
+}
+
+fn call_it(f: (i64) -> i64, x: i64) -> i64 {
+    f(x)
+}
+
+fn main() {
+    let a = make_adder(10)
+    let b = make_adder(20)
+    let c: (i64) -> i64 = x => x * 2
+    print(call_it(a, 5))
+    print(call_it(b, 5))
+    print(call_it(c, 5))
+}
+"#;
+    let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .args(["run", "--no-cache", "--codegen-units", "2", "-e", source])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "18\n28\n10\n");
+
+    let inline_source = r#"
+@inline
+fn make_inline_adder(n: i64) -> (i64) -> i64 {
+    let label = (read_line() ?? "ok") + "!"
+    x => x + n + label.len()
+}
+
+@noinline
+fn call_inline(f: (i64) -> i64, x: i64) -> i64 {
+    f(x)
+}
+
+fn main() {
+    let a = make_inline_adder(10)
+    let b = make_inline_adder(20)
+    print(call_inline(a, 5))
+    print(call_inline(b, 5))
+}
+"#;
+    let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .stdin(Stdio::null())
+        .args([
+            "run",
+            "--no-cache",
+            "-O2",
+            "--codegen-units",
+            "2",
+            "-e",
+            inline_source,
+        ])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "18\n28\n");
 }
 
 /// GIVEN `struct S { e: E }` with `enum E { A(s: S); B }` and two equal values of 100 000 levels

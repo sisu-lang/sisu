@@ -752,25 +752,31 @@ impl Parser<'_> {
         let base = self.depth;
         let mut reach = base;
         let outer = self.scrutinee.replace(self.pos);
-        let scrutinee = self.child(base, &mut reach, |p| p.headed(true, Self::expr));
+        let scrutinee = self.child(base, &mut reach, |p| {
+            p.headed(true, |p| p.without_closure(true, Self::expr))
+        });
         self.scrutinee = outer;
         let scrutinee = scrutinee?;
         self.header_body(&scrutinee)?;
         self.expect(&TokenKind::LBrace)?;
         self.skip_newlines();
         let mut arms = Vec::new();
-        while !self.at(&TokenKind::RBrace) {
-            arms.push(self.child(base, &mut reach, Self::arm)?);
-            if self.at(&TokenKind::Comma) {
-                self.recover_comma(diagnostic::Member::Arm);
-                self.skip_newlines();
-                continue;
+        let arm_result = self.without_closure(false, |p| {
+            while !p.at(&TokenKind::RBrace) {
+                arms.push(p.child(base, &mut reach, Self::arm)?);
+                if p.at(&TokenKind::Comma) {
+                    p.recover_comma(diagnostic::Member::Arm);
+                    p.skip_newlines();
+                    continue;
+                }
+                if !p.at(&TokenKind::RBrace) && !p.at(&TokenKind::Newline) {
+                    return Err(p.end_of_line());
+                }
+                p.skip_newlines();
             }
-            if !self.at(&TokenKind::RBrace) && !self.at(&TokenKind::Newline) {
-                return Err(self.end_of_line());
-            }
-            self.skip_newlines();
-        }
+            Ok(())
+        });
+        arm_result?;
         let close = self.bump();
         self.depth = reach;
         Ok(Expr {
@@ -794,7 +800,7 @@ impl Parser<'_> {
         let pattern = self.child(base, &mut reach, |p| p.pattern_in(PatternSite::Arm))?;
         self.arm_split(&[TokenKind::Pipe, TokenKind::FatArrow, TokenKind::If])?;
         let guard = if self.eat(&TokenKind::If).is_some() {
-            let guard = self.child(base, &mut reach, Self::expr)?;
+            let guard = self.child(base, &mut reach, |p| p.without_closure(true, Self::expr))?;
             self.arm_split(&[TokenKind::FatArrow])?;
             Some(guard)
         } else {
@@ -848,7 +854,7 @@ impl Parser<'_> {
 
     /// An arm's body: an expression, or a statement that is not one (an assignment, `return`,
     /// `break` or `continue`) in a block holding just it.
-    fn arm_body(&mut self) -> Result<Expr, Diagnostic> {
+    pub(super) fn arm_body(&mut self) -> Result<Expr, Diagnostic> {
         let start = self.peek().span;
         let stmt = if matches!(
             self.peek().kind,

@@ -19,6 +19,7 @@ mod bitwise;
 mod byte_literals;
 mod cases;
 mod chars;
+mod closures;
 mod conformances;
 mod constants;
 mod conversions;

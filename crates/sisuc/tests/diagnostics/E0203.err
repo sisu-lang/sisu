@@ -1,0 +1,10 @@
+error[E0203]: cannot tell the type of closure parameter `x`
+ --> E0203.sisu:5:13
+  |
+5 |     let f = x => x
+  |             ^ nothing gives `x` a type here
+  |
+  = help: write the type: `(x: ...) =>`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0203

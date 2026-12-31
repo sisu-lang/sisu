@@ -1,0 +1,14 @@
+error[E0032]: the return values of this closure have different types
+ --> E0032-closure-return-join.sisu:5:23
+  |
+5 |     let f = (c: bool) => {
+  |                       ^^
+6 |         while c {
+7 |             return "hi"
+  |                    ---- `string`
+8 |         }
+9 |         1
+  |         - `i64`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

@@ -183,6 +183,10 @@ impl Printer<'_> {
                 let name = &self.functions[func.0].name;
                 format!("func_ref {name}")
             }
+            Rvalue::Closure { func, captures } => {
+                let name = &self.functions[func.0].name;
+                format!("closure {name}({})", self.list(captures))
+            }
             Rvalue::CallValue { callee, args, .. } => {
                 format!("call_value {}({})", self.operand(callee), self.list(args))
             }

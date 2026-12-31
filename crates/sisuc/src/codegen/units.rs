@@ -1600,6 +1600,7 @@ fn main() {
                     quiet: false,
                     fixed: false,
                     raw_receiver: false,
+                    env: Vec::new(),
                     inlining: tir::Inlining::Always,
                     locals: Vec::new(),
                     blocks: vec![mir::Block {

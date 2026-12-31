@@ -391,6 +391,14 @@ impl Checker<'_> {
         self.report_unused(unused);
     }
 
+    /// `discard` of an expression body (such as a `() -> unit` closure body). Uses the arm-style
+    /// `{ let _ = ... }` fix because a bare `let _ =` cannot parse after `=>`.
+    pub(super) fn discard_expr_body(&mut self, source: &ast::Expr, checked: &tir::Expr) {
+        let mut unused = Vec::new();
+        self.collect(source, checked, true, &mut unused);
+        self.report_unused(unused);
+    }
+
     /// `collect` of the value of `block`, a branch or an arm whose checked form is `checked`, if
     /// it has one. The tail of a `never` branch is unreachable: W0001 reports it, and the join
     /// does not take its value.
@@ -1111,9 +1119,53 @@ impl Checker<'_> {
     }
 
     /// `return`, of type `never` even when it fails.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles inferred closure returns and checked function returns together"
+    )]
     pub(super) fn return_expr(&mut self, span: Span, value: Option<&ast::Expr>) -> Checked {
         self.body.state.exits += 1;
         let never = |reported| Poisoned::typed(Type::NEVER, reported);
+        if self.body.state.infer_returns.is_some() {
+            let expr = match value {
+                None => {
+                    if let Some(returns) = &mut self.body.state.infer_returns {
+                        returns.push(super::closure::InferredReturn {
+                            span,
+                            has_value: false,
+                            ok: true,
+                        });
+                    }
+                    None
+                }
+                Some(value) => {
+                    let checked = self.expr(value, Expectation::Member);
+                    match checked {
+                        Ok(expr) => {
+                            if let Some(returns) = &mut self.body.state.infer_returns {
+                                returns.push(super::closure::InferredReturn {
+                                    span,
+                                    has_value: true,
+                                    ok: true,
+                                });
+                            }
+                            Some(Box::new(expr))
+                        }
+                        Err(failed) => {
+                            if let Some(returns) = &mut self.body.state.infer_returns {
+                                returns.push(super::closure::InferredReturn {
+                                    span,
+                                    has_value: true,
+                                    ok: false,
+                                });
+                            }
+                            return Err(never(failed.reported()));
+                        }
+                    }
+                }
+            };
+            return Ok(tir::Expr::new(ExprKind::Return(expr), Type::NEVER, span));
+        }
         let value = match value {
             None => match self.body.state.ret {
                 Some(ret) if ret != Type::UNIT => {
@@ -1186,7 +1238,7 @@ impl Checker<'_> {
     }
 
     /// Whether `ty` is `unit`, or an open inference variable that unifies with `unit` at `at`.
-    fn unify_unit_return(&mut self, ty: Type, at: Span) -> bool {
+    pub(super) fn unify_unit_return(&mut self, ty: Type, at: Span) -> bool {
         #[cfg(test)]
         super::reached("unify_unit_return");
         let ty = self.table.resolve(ty);
@@ -1200,6 +1252,9 @@ impl Checker<'_> {
     /// there is wrong. A method for a requirement has none: the type makes it fail E0152. A type
     /// that `whole_type_name` rejects has none: the fix would not parse.
     fn no_return(&self, ty: Type) -> Option<NoReturn> {
+        if self.in_closure() {
+            return None;
+        }
         let ty = self.table.default_open(ty);
         debug_assert_ne!(
             ty,
@@ -1301,6 +1356,7 @@ impl Checker<'_> {
         match &self.body.state.loops[at] {
             LoopContext::Body(frame) => frame.label.as_ref(),
             LoopContext::Header { label, .. } => label.as_ref(),
+            LoopContext::Closure { .. } => None,
         }
     }
 
@@ -1561,9 +1617,14 @@ impl Checker<'_> {
         let named = |own: Option<Symbol>| label.is_none_or(|label| own == Some(label.name));
         let mut header = None;
         let mut found = None;
+        let mut in_closure = false;
         let mut depth = 0;
         for at in (0..self.body.state.loops.len()).rev() {
             match &mut self.body.state.loops[at] {
+                LoopContext::Closure { has_loop } => {
+                    in_closure = *has_loop;
+                    break;
+                }
                 LoopContext::Header {
                     keyword: loop_at,
                     label: own,
@@ -1607,20 +1668,33 @@ impl Checker<'_> {
             }
             // Only `continue` takes a name that is no open loop label; outside a loop, the
             // jump is the error.
-            _ => match label {
-                Some(label) if !self.body.state.loops.is_empty() => Err(Poisoned::untyped(
-                    self.missing_label(label, "continue", None),
-                )),
-                _ => {
-                    let reported =
-                        self.error(DiagnosticKind::JumpOutsideLoop { keyword, at: span });
-                    self.body.state.invalid_jump = true;
-                    Err(Poisoned {
-                        jumped: true,
-                        ..Poisoned::typed(Type::NEVER, reported)
-                    })
+            _ => {
+                let has_inner_loop = self
+                    .body
+                    .state
+                    .loops
+                    .iter()
+                    .rev()
+                    .take_while(|c| !matches!(c, LoopContext::Closure { .. }))
+                    .any(|c| matches!(c, LoopContext::Body(_) | LoopContext::Header { .. }));
+                match label {
+                    Some(label) if has_inner_loop => Err(Poisoned::untyped(
+                        self.missing_label(label, "continue", None),
+                    )),
+                    _ => {
+                        let reported = self.error(DiagnosticKind::JumpOutsideLoop {
+                            keyword,
+                            at: span,
+                            in_closure,
+                        });
+                        self.body.state.invalid_jump = true;
+                        Err(Poisoned {
+                            jumped: true,
+                            ..Poisoned::typed(Type::NEVER, reported)
+                        })
+                    }
                 }
-            },
+            }
         }
     }
 
@@ -1784,7 +1858,9 @@ impl Checker<'_> {
     fn frame(&mut self, at: usize) -> &mut LoopFrame {
         match &mut self.body.state.loops[at] {
             LoopContext::Body(frame) => frame,
-            LoopContext::Header { .. } => unreachable!("a jump's target should be a loop body"),
+            LoopContext::Header { .. } | LoopContext::Closure { .. } => {
+                unreachable!("a jump's target should be a loop body")
+            }
         }
     }
 

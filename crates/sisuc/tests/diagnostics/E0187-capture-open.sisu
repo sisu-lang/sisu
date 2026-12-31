@@ -1,0 +1,13 @@
+// GIVEN an open array `let mut v = []` captured before a move-only value is pushed
+// WHEN checked
+// THEN it reports E0187 at the capture after write-back
+struct File: NoCopy {
+    fd: i64
+}
+
+fn main() {
+    let mut v = []
+    let h = () => v.len()
+    v.push(File(fd: 2))
+    let _ = h
+}

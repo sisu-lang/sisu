@@ -157,6 +157,9 @@ impl Lowering<'_> {
                 self.consulted[local.0] = true;
                 BorrowedPlace::Place(whole(*local))
             }
+            ExprKind::Local(local) if self.env_locals.get(local.0) == Some(&true) => {
+                BorrowedPlace::Place(whole(*local))
+            }
             ExprKind::Local(local) if move_only => BorrowedPlace::Place(whole(*local)),
             // A guarded binding outside the guard stack is one that its arm's body reads, and it
             // is guarded there only when the arm borrows. The outer `match` marked the root.

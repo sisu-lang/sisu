@@ -253,6 +253,10 @@ codes! {
     NonAsciiInByteLiteral = "E0199",
     MultilineStringDelimiter = "E0200",
     MultilineStringIndent = "E0201",
+    AssignToCapture = "E0202",
+    ClosureParamType = "E0203",
+    ClosureParamCount = "E0204",
+    ClosureParamMode = "E0205",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -702,6 +706,30 @@ pub(crate) enum DiagnosticKind {
         at: Span,
         form: ProjectionInBindingForm,
     },
+    /// Writing or taking a `mut` reference to a variable captured by a closure (`AssignToCapture`).
+    AssignToCapture {
+        name: String,
+        at: Span,
+        closure_at: Span,
+        method: Option<String>,
+    },
+    /// A closure parameter whose type cannot be inferred (`ClosureParamType`).
+    ClosureParamType { name: String, at: Span },
+    /// A closure parameter count that differs from its expected type (`ClosureParamCount`).
+    ClosureParamCount {
+        got: usize,
+        expected_ty: String,
+        want: usize,
+        at: Span,
+    },
+    /// A closure whose parameter mode differs from its expected function type (`ClosureParamMode`).
+    ClosureParamMode {
+        index: usize,
+        actual: ClosureMode,
+        expected: ClosureMode,
+        expected_ty: String,
+        at: Span,
+    },
     /// An attribute at `at` written in another way (`AttributeForm`).
     AttributeForm { at: Span, kind: AttributeFormKind },
     /// An attribute at `at` that marks no declaration (`AttributeMisplaced`). `trailing` is true
@@ -1010,8 +1038,13 @@ pub(crate) enum DiagnosticKind {
         at: Span,
         function: Option<NoReturn>,
     },
-    /// A `break` or `continue` (`keyword`) at `at`, outside a loop.
-    JumpOutsideLoop { keyword: &'static str, at: Span },
+    /// A `break` or `continue` (`keyword`) at `at`, outside a loop. `in_closure` adds a note when
+    /// a loop encloses the closure body.
+    JumpOutsideLoop {
+        keyword: &'static str,
+        at: Span,
+        in_closure: bool,
+    },
     /// The parameter `name`, at `at`, which an earlier parameter at `first` already has.
     AlreadyDeclared { name: String, at: Span, first: Span },
     /// The integer literal `text` as written, at `at` (starting at `-` when negative), which does
@@ -2696,6 +2729,7 @@ pub(crate) enum JoinFormName {
     Match,
     Array,
     Loop,
+    Closure,
     Coalesce,
     /// A binary operator, as written: `+`.
     Operator(String),
@@ -2713,6 +2747,7 @@ impl JoinFormName {
             Self::Match => "the arms of this `match` have different types".to_string(),
             Self::Array => "the elements of this array have different types".to_string(),
             Self::Loop => "the `break` values of this loop have different types".to_string(),
+            Self::Closure => "the return values of this closure have different types".to_string(),
             Self::Coalesce => "the two sides of `??` have different types".to_string(),
             Self::Operator(op) | Self::Compound(op) => {
                 format!("the two sides of `{op}` have different types")
@@ -2756,6 +2791,9 @@ pub(crate) enum MismatchFix {
     },
     /// A value that interpolation prints, on one line, as the literal `"{value}"`.
     WrapInString(Span),
+    /// A named function that mismatches an expected function type when wrapping it in a closure
+    /// would type-check.
+    WrapInClosure(String),
 }
 
 /// An operand of a `+` that interpolation joins: where it is written, and whether it is a
@@ -3316,6 +3354,8 @@ pub(crate) enum CannotMoveCause {
         place: Option<String>,
     },
     ForIterableOnly,
+    /// `move` of any variable captured by a closure.
+    Capture,
 }
 
 /// What earlier access `Overlap` conflicts with.
@@ -3348,6 +3388,8 @@ pub(crate) enum MoveOnlyReason {
     ArrayFill { written: String },
     /// `dbg(x)` on a move-only value.
     Dbg,
+    /// A move-only value captured by a closure.
+    ClosureCapture,
 }
 
 /// The help offered for a plain type parameter rejected by `MoveOnlyNeedsCopy`.
@@ -3775,6 +3817,14 @@ pub(crate) enum NeedsParenthesesForm {
         right_cmp: Span,
         detail: Option<(String, String)>,
     },
+}
+
+/// Parameter mode named in `ClosureParamMode` (`E0201`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClosureMode {
+    Plain,
+    Mut,
+    Move,
 }
 
 /// Where a disallowed projection appears in an associated type binding (`E0197`).
@@ -5443,6 +5493,9 @@ impl From<DiagnosticKind> for Diagnostic {
                     CannotMoveCause::ForIterableOnly => {
                         d.with_label("`for` only reads").with_help("delete `move`")
                     }
+                    CannotMoveCause::Capture => d
+                        .with_label("a closure keeps its captured values for the next call")
+                        .with_help("take it as a `move` parameter"),
                 }
             }
             DiagnosticKind::MutParamEmptyAtExit {
@@ -5531,6 +5584,9 @@ impl From<DiagnosticKind> for Diagnostic {
                         d.with_label(format!("this would copy `{written}`"))
                     }
                     MoveOnlyReason::Dbg => d.with_label("`dbg` gives its value back"),
+                    MoveOnlyReason::ClosureCapture => d
+                        .with_label("a closure cannot capture a move-only value")
+                        .with_help("pass it as a mut parameter"),
                 }
             }
             DiagnosticKind::MoveSelfInRequirement { at } => Diagnostic::coded(
@@ -5680,6 +5736,82 @@ impl From<DiagnosticKind> for Diagnostic {
                     format!("`{written}` cannot be used in a bound here"),
                 )
                 .with_label(label)
+                .with_help(help)
+            }
+            DiagnosticKind::AssignToCapture {
+                name,
+                at,
+                closure_at,
+                method,
+            } => {
+                let label = match method {
+                    Some(method) => format!("`{method}` changes `{name}`"),
+                    None => "assigned here".to_string(),
+                };
+                Diagnostic::coded(
+                    code,
+                    at,
+                    format!("`{name}` is captured by value; a closure cannot change it"),
+                )
+                .with_label(label)
+                .with_secondary(closure_at, "captured by this closure")
+                .with_help("pass it as a mut parameter, or return the new value from the closure")
+            }
+            DiagnosticKind::ClosureParamType { name, at } => Diagnostic::coded(
+                code,
+                at,
+                format!("cannot tell the type of closure parameter `{name}`"),
+            )
+            .with_label(format!("nothing gives `{name}` a type here"))
+            .with_help(format!("write the type: `({name}: ...) =>`")),
+            DiagnosticKind::ClosureParamCount {
+                got,
+                expected_ty,
+                want,
+                at,
+            } => {
+                let word = if got == 1 { "parameter" } else { "parameters" };
+                Diagnostic::coded(
+                    code,
+                    at,
+                    format!("this closure takes {got} {word}, but `{expected_ty}` passes {want}"),
+                )
+                .with_label(format!("{got} {word}"))
+                .with_help("name each parameter; use `_` for one the closure does not need")
+            }
+            DiagnosticKind::ClosureParamMode {
+                index,
+                actual,
+                expected,
+                expected_ty,
+                at,
+            } => {
+                let mode_text = |m: ClosureMode| match m {
+                    ClosureMode::Plain => "plain",
+                    ClosureMode::Mut => "`mut`",
+                    ClosureMode::Move => "`move`",
+                };
+                let help = match (actual, expected) {
+                    (ClosureMode::Plain, ClosureMode::Mut) => "add `mut` before this parameter",
+                    (ClosureMode::Plain, ClosureMode::Move) => "add `move` before this parameter",
+                    (ClosureMode::Mut, ClosureMode::Plain) => "remove `mut` from this parameter",
+                    (ClosureMode::Move, ClosureMode::Plain) => "remove `move` from this parameter",
+                    (ClosureMode::Mut, ClosureMode::Move) => "change `mut` to `move`",
+                    (ClosureMode::Move, ClosureMode::Mut) => "change `move` to `mut`",
+                    (ClosureMode::Plain, ClosureMode::Plain)
+                    | (ClosureMode::Mut, ClosureMode::Mut)
+                    | (ClosureMode::Move, ClosureMode::Move) => "match the expected parameter mode",
+                };
+                Diagnostic::coded(
+                    code,
+                    at,
+                    format!(
+                        "parameter {index} of this closure is {}, but `{expected_ty}` expects a {} parameter",
+                        mode_text(actual),
+                        mode_text(expected),
+                    ),
+                )
+                .with_label("mode does not match expected function type")
                 .with_help(help)
             }
             DiagnosticKind::AttributeForm { at, kind } => match kind {
@@ -6331,6 +6463,9 @@ impl From<DiagnosticKind> for Diagnostic {
                     Some(MismatchFix::Convert(text)) => {
                         d.with_help(format!("if the types are right, convert it with `{text}`"))
                     }
+                    Some(MismatchFix::WrapInClosure(text)) => {
+                        d.with_help(format!("wrap it in a closure: {text}"))
+                    }
                     Some(MismatchFix::Interpolate { lhs, rhs }) => {
                         // The text between the operands goes, with a literal's quote beside it;
                         // any other operand is wrapped in braces, and the outer ones get quotes.
@@ -6608,8 +6743,17 @@ impl From<DiagnosticKind> for Diagnostic {
                     None => d,
                 }
             }
-            DiagnosticKind::JumpOutsideLoop { keyword, at } => {
-                Diagnostic::coded(code, at, format!("`{keyword}` outside a loop"))
+            DiagnosticKind::JumpOutsideLoop {
+                keyword,
+                at,
+                in_closure,
+            } => {
+                let d = Diagnostic::coded(code, at, format!("`{keyword}` outside a loop"));
+                if in_closure {
+                    d.with_note("a closure's body is not inside the loop around it")
+                } else {
+                    d
+                }
             }
             DiagnosticKind::AlreadyDeclared { name, at, first } => Diagnostic::coded(
                 code,

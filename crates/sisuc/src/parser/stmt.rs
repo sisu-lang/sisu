@@ -40,6 +40,7 @@ fn right_operand(e: &Expr) -> Option<&Expr> {
         | ExprKind::Coalesce { rhs: last, .. }
         | ExprKind::Unary { operand: last, .. }
         | ExprKind::Move { operand: last, .. } => Some(last),
+        ExprKind::Closure(closure) => Some(&closure.body),
         ExprKind::Range(range) => range.end.as_deref(),
         ExprKind::Compare { operands, .. } => operands.last(),
         _ => None,
@@ -986,7 +987,7 @@ impl<'a> Parser<'a> {
 
     /// An expression statement, or an assignment when an assignment operator follows.
     pub(super) fn expr_or_assign(&mut self) -> Result<StmtKind, Diagnostic> {
-        if self.at(&TokenKind::Underscore) {
+        if self.at(&TokenKind::Underscore) && !self.closure_follows() {
             return Err(self.underscore_statement());
         }
         let base = self.depth;

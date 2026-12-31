@@ -96,12 +96,17 @@ impl Checker<'_> {
                 self.deprecated_use(callee.span, super::attribute::DeprecatedDecl::Struct(id));
                 self.construct_class(span, FieldOwner::Struct(id), site, args, None)
             }
-            Resolved::Local { local, ty, .. } => {
+            Resolved::Local { mut local, ty, .. } => {
                 if let Some(ty) = ty {
                     let resolved = self.resolved(ty);
                     if let TypeKind::Function(params, ret, modes) = resolved.kind() {
                         if let Some(b) = self.lookup(callee.name) {
                             b.read = true;
+                        } else if self.in_closure()
+                            && let Some((cap_local, _, _, _)) =
+                                self.resolve_capture(callee.name, callee.span, true)
+                        {
+                            local = cap_local;
                         }
                         let callee_expr =
                             tir::Expr::new(tir::ExprKind::Local(local), resolved, callee.span);

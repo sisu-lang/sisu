@@ -83,6 +83,7 @@ impl Walk {
             | ExprKind::Unit
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. }
+            | ExprKind::Closure { .. }
             | ExprKind::ReadLine
             | ExprKind::TypeName(_) => Flow::PASS,
             ExprKind::CallValue { callee, args, .. } => {

@@ -464,7 +464,7 @@ fn prefix_and_incomplete_amp_should_report_expected_not_unexpected_character() {
     );
     assert_eq!(fix_edits(&d), None);
     // After `&` as a binary operator, `{ ... }` parses as a block operand. The enclosing
-    // header then reports a missing body or brace (or `_` as a value).
+    // header then reports a missing body or brace.
     for (src, code) in [
         (
             "fn main() {\n    if a & {\n        print(1)\n    }\n}",
@@ -480,7 +480,7 @@ fn prefix_and_incomplete_amp_should_report_expected_not_unexpected_character() {
         ),
         (
             "fn main() {\n    match a & {\n        _ => 1\n    }\n}",
-            Code::UnderscoreValue,
+            Code::Expected,
         ),
         (
             "fn main() {\n    if let x = a & {\n        print(x)\n    }\n}",
@@ -1333,4 +1333,301 @@ fn bitwise_tokens_should_integrate_with_ranges_labels_power_and_bounds() {
         "struct Box<T> { v: T }\nfn main() {\n    let b: Box<Box<i64>>= Box(v: Box(v: 1))\n}\n",
     );
     assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+}
+
+#[test]
+fn closure_forms_should_parse_to_ast() {
+    for (src, want) in [
+        (
+            "let f = x => x + 1",
+            "(block (let f (closure (x) (+ x 1))))",
+        ),
+        (
+            "let f = (a, b) => a + b",
+            "(block (let f (closure (a b) (+ a b))))",
+        ),
+        (
+            "let f = (a, b,) => a + b",
+            "(block (let f (closure (a b) (+ a b))))",
+        ),
+        (
+            "let f = () => print(\"hi\")",
+            "(block (let f (closure () (call print \"hi\"))))",
+        ),
+        (
+            "let f = (x: i64) => x * 2",
+            "(block (let f (closure (x: i64) (* x 2))))",
+        ),
+        (
+            "let f = (mut m) => m",
+            "(block (let f (closure (mut m) m)))",
+        ),
+        (
+            "let f = (mut m: Model) => m",
+            "(block (let f (closure (mut m: Model) m)))",
+        ),
+        (
+            "let f = (move f) => f.close()",
+            "(block (let f (closure (move f) (call (. f close)))))",
+        ),
+        (
+            "let f = (move f: File) => f",
+            "(block (let f (closure (move f: File) f)))",
+        ),
+        ("let f = _ => 0", "(block (let f (closure (_) 0)))"),
+        ("_ => 0", "(block (closure (_) 0))"),
+        (
+            "let f = (_: i64, x) => x",
+            "(block (let f (closure (_: i64 x) x)))",
+        ),
+        (
+            "let f = (mut _) => 0",
+            "(block (let f (closure (mut _) 0)))",
+        ),
+        (
+            "let f = x => y => x + y",
+            "(block (let f (closure (x) (closure (y) (+ x y)))))",
+        ),
+        (
+            "let f = (g: (mut [i64], move File) -> i64, m: Map<string, [i64]>, o: i64?) => g",
+            "(block (let f (closure (g: (mut [i64], move File) -> i64 m: Map<string, [i64]> o: i64?) g)))",
+        ),
+        (
+            "let f = (x: (i64)) => x",
+            "(block (let f (closure (x: i64) x)))",
+        ),
+        (
+            "let f = (x: i64) => (x + 1)",
+            "(block (let f (closure (x: i64) (+ x 1))))",
+        ),
+        (
+            "f(cb: x => x + 1)",
+            "(block (call f (: cb (closure (x) (+ x 1)))))",
+        ),
+        (
+            "let f = (x: Option<Option<i64>>) => x",
+            "(block (let f (closure (x: Option<Option<i64>>) x)))",
+        ),
+    ] {
+        assert_eq!(body(&format!("fn main() {{ {src} }}")), want, "{src}");
+    }
+}
+
+#[test]
+fn closure_block_and_assignment_bodies_should_parse() {
+    assert_eq!(
+        body("fn main() {\n    let f = x => {\n        let y = x * 2\n        y + 1\n    }\n}"),
+        "(block (let f (closure (x) (block (let y (* x 2)) (+ y 1)))))"
+    );
+    assert_eq!(
+        body("fn main() { let f = x => count = x }"),
+        "(block (let f (closure (x) (block (= count x)))))"
+    );
+    assert_eq!(
+        body("fn main() { let f = (mut count, n) => count += n }"),
+        "(block (let f (closure (mut count n) (block (+= count n)))))"
+    );
+    assert_eq!(
+        body("fn main() { let f = x => return x + 1 }"),
+        "(block (let f (closure (x) (block (return (+ x 1))))))"
+    );
+}
+
+#[test]
+fn closure_line_break_after_arrow_should_continue_body() {
+    assert_eq!(
+        body("fn main() {\n    let f = x =>\n        x + 1\n}"),
+        "(block (let f (closure (x) (+ x 1))))"
+    );
+    assert_eq!(
+        body("fn main() {\n    let f = (a, b) =>\n        {\n            a + b\n        }\n}"),
+        "(block (let f (closure (a b) (block (+ a b)))))"
+    );
+    assert_eq!(
+        parse_err("fn main() {\n    let f = x => ; 1\n}").0,
+        Code::Expected
+    );
+}
+
+#[test]
+fn bare_mode_and_type_closures_should_fail_to_parse() {
+    for src in [
+        "fn main() { let f = mut x => x + 1 }",
+        "fn main() { let f = move x => x }",
+        "fn main() { mut x => x + 1 }",
+        "fn main() { move x => x }",
+        "fn main() { f(mut x => x + 1) }",
+        "fn main() { f(move x => x) }",
+        "fn main() { let f = x: i64 => x * 2 }",
+        "fn main() { let f = (mut) => 0 }",
+        "fn main() { let f = (move) => 0 }",
+    ] {
+        let p = parsed(src);
+        assert!(!p.diagnostics.is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn match_guard_should_block_closures_only_at_depth_zero() {
+    assert_eq!(
+        body("fn main() { match v { Some(x) if y => z } }"),
+        "(block (match v (arm (Some x) (if y) z)))"
+    );
+    assert_eq!(
+        body("fn main() { match v { Some(x) if (y) => z } }"),
+        "(block (match v (arm (Some x) (if y) z)))"
+    );
+    assert_eq!(
+        body("fn main() { match v { Some(x) if a && b => c } }"),
+        "(block (match v (arm (Some x) (if (&& a b)) c)))"
+    );
+    assert_eq!(
+        body("fn main() { match v { Some(x) if xs.any(y => y > x) => 1 } }"),
+        "(block (match v (arm (Some x) (if (call (. xs any) (closure (y) (> y x)))) 1)))"
+    );
+    assert_eq!(
+        body("fn main() { match v { Some(x) if (y => y + 1).ok() => 2 } }"),
+        "(block (match v (arm (Some x) (if (call (. (closure (y) (+ y 1)) ok))) 2)))"
+    );
+    assert_eq!(
+        body("fn main() { match v { Some(x) if { let f = y => y; f(x) } => 3 } }"),
+        "(block (match v (arm (Some x) (if (block (let f (closure (y) y)) (call f x))) 3)))"
+    );
+    assert_eq!(
+        body("fn main() { match v { Some(x) => y => y + 1 } }"),
+        "(block (match v (arm (Some x) (closure (y) (+ y 1)))))"
+    );
+    assert_eq!(
+        body("fn main() { match v { Some(x) if match w { A => y => y } => 1 } }"),
+        "(block (match v (arm (Some x) (if (match w (arm A (closure (y) y)))) 1)))"
+    );
+    assert_eq!(
+        body("fn main() { match (x => x) { _ => 1 } }"),
+        "(block (match (closure (x) x) (arm _ 1)))"
+    );
+    assert_eq!(
+        parse_err("fn main() { match x => 1 }"),
+        (Code::Expected, 1, 21)
+    );
+    assert_eq!(
+        parse_err("fn main() { match v { Some(x) if _ => 0 } }").0,
+        Code::UnderscoreValue
+    );
+}
+
+#[test]
+fn closure_body_should_clear_outer_labels_and_restore_outer_loops() {
+    let f = first_fn("fn main() { outer: loop { let f = () => break outer } }");
+    assert_eq!(
+        f.body.to_string(),
+        "(block (loop :outer (block (let f (closure () (block (break outer)))))))"
+    );
+    let StmtKind::Expr(Expr {
+        kind: ExprKind::Loop { breaks, .. },
+        ..
+    }) = &f.body.stmts[0].kind
+    else {
+        panic!("expected a loop");
+    };
+    assert!(!breaks);
+
+    let f = first_fn(
+        "fn main() { outer: loop { let f = (outer: i64) => { loop { break outer + 1 } } } }",
+    );
+    assert_eq!(
+        f.body.to_string(),
+        "(block (loop :outer (block (let f (closure (outer: i64) (block (loop (block (break (+ outer 1))))))))))"
+    );
+
+    let f = first_fn("fn main() { outer: loop { let f = () => break outer() } }");
+    assert_eq!(
+        f.body.to_string(),
+        "(block (loop :outer (block (let f (closure () (block (break (call outer))))))))"
+    );
+
+    let f = first_fn(
+        "fn main() { outer: loop { let f = () => { let outer = 42\n loop { break outer + 1 } } } }",
+    );
+    assert_eq!(
+        f.body.to_string(),
+        "(block (loop :outer (block (let f (closure () (block (let outer 42) (loop (block (break (+ outer 1))))))))))"
+    );
+
+    let f = first_fn("fn main() { outer: loop { let f = () => continue outer } }");
+    assert_eq!(
+        f.body.to_string(),
+        "(block (loop :outer (block (let f (closure () (block (continue :outer)))))))"
+    );
+
+    let f =
+        first_fn("fn main() { outer: loop { let f = () => { inner: loop { break inner 1 } } } }");
+    assert_eq!(
+        f.body.to_string(),
+        "(block (loop :outer (block (let f (closure () (block (loop :inner (block (break :inner 1)))))))))"
+    );
+
+    let f = first_fn(
+        "fn main() { outer: loop { let f = () => { let g = () => break outer }; break outer 1 } }",
+    );
+    assert_eq!(
+        f.body.to_string(),
+        "(block (loop :outer (block (let f (closure () (block (let g (closure () (block (break outer))))))) (break :outer 1))))"
+    );
+    let StmtKind::Expr(Expr {
+        kind: ExprKind::Loop { breaks, .. },
+        ..
+    }) = &f.body.stmts[0].kind
+    else {
+        panic!("expected a loop");
+    };
+    assert!(breaks);
+}
+
+#[test]
+fn closure_body_should_forward_right_operand() {
+    let else_src = "fn main() {\n    let f = x =>\n        if true { 1 }\n    else { 2 }\n}";
+    let else_diag = parse_diagnostic(else_src);
+    assert_eq!(else_diag.code(), Code::ElseOnNewLine);
+    assert_eq!(line_col(else_src, else_diag.span().start()), (4, 5));
+    assert_eq!(fix_edits(&else_diag), None);
+
+    let jump_src = "fn main() {\n    if x => 1 ?? return {\n        f()\n    }\n}";
+    let jump_diag = parse_diagnostic(jump_src);
+    assert_eq!(jump_diag.code(), Code::Expected);
+    assert_eq!(line_col(jump_src, jump_diag.span().start()), (2, 18));
+    assert!(jump_diag.help().is_some());
+}
+
+#[test]
+fn closure_follows_should_scan_nested_parens_linearly() {
+    let steps = |n: usize| {
+        let src = format!("fn main() {{ {}x{} }}", "(".repeat(n), ")".repeat(n));
+        CLOSURE_SCANNED.set(0);
+        let p = parsed(&src);
+        assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+        CLOSURE_SCANNED.get()
+    };
+    assert!(steps(8) > 0, "closure_follows should count scanned tokens");
+    crate::mir::tests::assert_near_linear_at(8, steps);
+
+    let nested_closure = |n: usize| {
+        let src = format!("fn main() {{ {}x => x{} }}", "(".repeat(n), ")".repeat(n));
+        CLOSURE_SCANNED.set(0);
+        let p = parsed(&src);
+        assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+        CLOSURE_SCANNED.get()
+    };
+    assert!(
+        nested_closure(8) > 0,
+        "closure_follows should count scanned tokens"
+    );
+    crate::mir::tests::assert_near_linear_at(8, nested_closure);
+}
+
+#[test]
+fn closure_expr_should_pass_check_without_stage_two_gate() {
+    let src = "fn main() {\n    let f = x => x + 1\n    let _ = f(1)\n}";
+    let (program, ds) = crate::front_end::front_end(src);
+    assert!(program.is_some(), "{ds:?}");
+    assert!(ds.is_empty(), "{ds:?}");
 }

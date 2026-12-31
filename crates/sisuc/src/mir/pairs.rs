@@ -353,6 +353,7 @@ fn borrowed(stmt: Statement) -> Statement {
                 | Rvalue::CopyStr(_)
                 | Rvalue::ByteStr(_)
                 | Rvalue::FuncRef { .. }
+                | Rvalue::Closure { .. }
                 | Rvalue::Borrow(_)
                 | Rvalue::Unwrap(_)
                 | Rvalue::Call { .. }

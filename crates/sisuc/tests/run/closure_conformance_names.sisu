@@ -1,0 +1,90 @@
+// GIVEN a struct with two interfaces sharing `make`, plus `Build<i64>` and `Build<string>`.
+// Each conformance method returns a closure capturing a different type.
+// WHEN both conformance methods run in both orders under `--rc-checks`.
+// THEN every closure uses its own body and environment drop without colliding.
+
+interface MakeA {
+    fn make(self) -> () -> i64
+}
+
+interface MakeB {
+    fn make(self) -> () -> i64
+}
+
+interface Build<T> {
+    fn build(self) -> () -> i64
+}
+
+struct Bag {
+    label: string
+    count: i64
+}
+
+extend Bag: MakeA {
+    fn make(self) -> () -> i64 {
+        let text = self.label
+        () => text.len()
+    }
+}
+
+extend Bag: MakeB {
+    fn make(self) -> () -> i64 {
+        let n = self.count
+        () => n + 10
+    }
+}
+
+extend Bag: Build<i64> {
+    fn build(self) -> () -> i64 {
+        let n = self.count
+        () => n + 200
+    }
+}
+
+extend Bag: Build<string> {
+    fn build(self) -> () -> i64 {
+        let text = self.label
+        () => text.len() + 100
+    }
+}
+
+fn call_a<T: MakeA>(x: T) -> () -> i64 {
+    x.make()
+}
+
+fn call_b<T: MakeB>(x: T) -> () -> i64 {
+    x.make()
+}
+
+fn call_build_str<T: Build<string>>(x: T) -> () -> i64 {
+    x.build()
+}
+
+fn call_build_int<T: Build<i64>>(x: T) -> () -> i64 {
+    x.build()
+}
+
+fn main() {
+    let seed = read_line() ?? "hell"
+    let bag = Bag(label: "{seed}o", count: 7)
+
+    let fa = call_a(bag)
+    let fb = call_b(bag)
+    print(fa())
+    print(fb())
+
+    let fb2 = call_b(bag)
+    let fa2 = call_a(bag)
+    print(fb2())
+    print(fa2())
+
+    let fs = call_build_str(bag)
+    let fi = call_build_int(bag)
+    print(fs())
+    print(fi())
+
+    let fi2 = call_build_int(bag)
+    let fs2 = call_build_str(bag)
+    print(fi2())
+    print(fs2())
+}

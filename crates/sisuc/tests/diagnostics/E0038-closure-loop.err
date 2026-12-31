@@ -1,0 +1,10 @@
+error[E0038]: `break` outside a loop
+ --> E0038-closure-loop.sisu:6:23
+  |
+6 |         let f = () => break
+  |                       ^^^^^
+  |
+  = note: a closure's body is not inside the loop around it
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0038
