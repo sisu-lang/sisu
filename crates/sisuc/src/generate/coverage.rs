@@ -753,6 +753,48 @@ fn marks_in(text: &str, names: &[&str]) -> bool {
         .any(|function| function.contains("\"@d"))
 }
 
+/// Whether `s` begins with a raw multiline string prefix (`r"""` or opening-line `r#"""`).
+fn is_raw_multiline_text(s: &str) -> bool {
+    lexer::raw_prefix(s, 0).is_some_and(|(_, multi)| multi)
+}
+
+/// Whether any `Str` or `StrHead` token in `text` has source text matching `pred`.
+fn has_string_prefix(text: &str, pred: fn(&str) -> bool) -> bool {
+    let Ok(lexed) = lexer::lex(text) else {
+        return false;
+    };
+    lexed.tokens.iter().any(|t| {
+        matches!(
+            t.kind,
+            lexer::TokenKind::Str(_) | lexer::TokenKind::StrHead(_)
+        ) && pred(lexed.source.text(t.span))
+    })
+}
+
+/// Whether any `Byte` or `ByteStr` token in `text` has source text matching `pred`.
+fn has_byte_token(text: &str, pred: fn(&str) -> bool) -> bool {
+    let Ok(lexed) = lexer::lex(text) else {
+        return false;
+    };
+    lexed.tokens.iter().any(|t| {
+        matches!(
+            t.kind,
+            lexer::TokenKind::Byte(_) | lexer::TokenKind::ByteStr(_)
+        ) && pred(lexed.source.text(t.span))
+    })
+}
+
+/// Whether any `ByteStr` token in `text` has source text matching `pred`.
+fn has_byte_string(text: &str, pred: fn(&str) -> bool) -> bool {
+    let Ok(lexed) = lexer::lex(text) else {
+        return false;
+    };
+    lexed
+        .tokens
+        .iter()
+        .any(|t| matches!(t.kind, lexer::TokenKind::ByteStr(_)) && pred(lexed.source.text(t.span)))
+}
+
 /// Whether a program's text holds a form.
 type Holds = fn(&str) -> bool;
 
@@ -793,6 +835,24 @@ const TEXT: &[(&str, Holds)] = &[
     ("text: `0b`", |text| text.contains("0b")),
     ("text: `0o`", |text| text.contains("0o")),
     ("text: `\\u{...}`", |text| text.contains("\\u{")),
+    ("text: r\"...\"", |text| {
+        has_string_prefix(text, |s| s.starts_with("r\"") && !is_raw_multiline_text(s))
+    }),
+    ("text: r#\"...\"#", |text| {
+        has_string_prefix(text, |s| s.starts_with("r#") && !is_raw_multiline_text(s))
+    }),
+    ("text: \"\"\"...\"\"\"", |text| {
+        has_string_prefix(text, |s| s.starts_with("\"\"\""))
+    }),
+    ("text: r\"\"\"...\"\"\"", |text| {
+        has_string_prefix(text, is_raw_multiline_text)
+    }),
+    ("text: \\xHH", |text| {
+        has_byte_token(text, |s| !s.starts_with("br") && s.contains("\\x"))
+    }),
+    ("text: br\"...\"", |text| {
+        has_byte_string(text, |s| s.starts_with("br"))
+    }),
     (
         "text: a format spec with align, width and precision",
         |text| {
@@ -2861,6 +2921,8 @@ impl Walk {
             ast::ExprKind::Float(_) => self.mark("ast::ExprKind::Float"),
             ast::ExprKind::Bool(_) => self.mark("ast::ExprKind::Bool"),
             ast::ExprKind::Char(_) => self.mark("ast::ExprKind::Char"),
+            ast::ExprKind::Byte(_) => self.mark("ast::ExprKind::Byte"),
+            ast::ExprKind::ByteStr(_) => self.mark("ast::ExprKind::ByteStr"),
             ast::ExprKind::Str(text) => {
                 self.mark("ast::ExprKind::Str");
                 if text.chars().any(|c| "\t\\\"'{}\0\r\n\u{1F600}".contains(c)) {
@@ -3401,6 +3463,7 @@ impl Walk {
         self.mark(match literal {
             ast::Literal::Int { .. } => "ast::Literal::Int",
             ast::Literal::Char(_) => "ast::Literal::Char",
+            ast::Literal::Byte(_) => "ast::Literal::Byte",
             ast::Literal::Str(_) => "ast::Literal::Str",
             ast::Literal::Bool(_) => "ast::Literal::Bool",
         });
@@ -4193,6 +4256,7 @@ impl Walk {
             tir::ExprKind::Float(_) => self.mark("tir::ExprKind::Float"),
             tir::ExprKind::Bool(_) => self.mark("tir::ExprKind::Bool"),
             tir::ExprKind::Char(_) => self.mark("tir::ExprKind::Char"),
+            tir::ExprKind::ByteStr(_) => self.mark("tir::ExprKind::ByteStr"),
             tir::ExprKind::Str(_) => self.mark("tir::ExprKind::Str"),
             tir::ExprKind::None => self.mark("tir::ExprKind::None"),
             tir::ExprKind::Unit => self.mark("tir::ExprKind::Unit"),
@@ -4990,6 +5054,8 @@ fn int(e: &ast::Expr) -> Option<i128> {
 fn array_len(e: &ast::Expr) -> Option<i128> {
     if let ast::ExprKind::ArrayLit(elements) = &e.kind {
         i128::try_from(elements.len()).ok()
+    } else if let ast::ExprKind::ByteStr(bs) = &e.kind {
+        i128::try_from(bs.len()).ok()
     } else if let ast::ExprKind::ArrayFill { len, .. } = &e.kind {
         int(len)
     } else if let ast::ExprKind::Block(block) = &e.kind {
@@ -10082,7 +10148,9 @@ fn held(e: &ast::Expr) -> Option<u64> {
         ast::ExprKind::Int { .. }
         | ast::ExprKind::Float(_)
         | ast::ExprKind::Bool(_)
-        | ast::ExprKind::Char(_) => Some(0),
+        | ast::ExprKind::Char(_)
+        | ast::ExprKind::Byte(_) => Some(0),
+        ast::ExprKind::ByteStr(bs) => u64::try_from(bs.len()).ok(),
         ast::ExprKind::Str(text) => u64::try_from(text.chars().count()).ok(),
         ast::ExprKind::Call { callee, .. } if callee.name.as_str() == "S0" => Some(9),
         ast::ExprKind::Field { base, .. } if name(base) == Some("E0") => Some(1),
@@ -10785,6 +10853,8 @@ fn pure_expr(expr: &ast::Expr, env: &PurityEnv<'_>, locals: &FxHashMap<Symbol, b
         | ast::ExprKind::Float(_)
         | ast::ExprKind::Bool(_)
         | ast::ExprKind::Char(_)
+        | ast::ExprKind::Byte(_)
+        | ast::ExprKind::ByteStr(_)
         | ast::ExprKind::Str(_)
         | ast::ExprKind::NoneLit
         | ast::ExprKind::SelfValue
@@ -11196,6 +11266,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Bool(_)
             | tir::ExprKind::Char(_)
             | tir::ExprKind::Str(_)
+            | tir::ExprKind::ByteStr(_)
             | tir::ExprKind::None
             | tir::ExprKind::Unit
             | tir::ExprKind::ReadLine
@@ -11378,6 +11449,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Bool(_)
             | tir::ExprKind::Char(_)
             | tir::ExprKind::Str(_)
+            | tir::ExprKind::ByteStr(_)
             | tir::ExprKind::None
             | tir::ExprKind::Unit => true,
             tir::ExprKind::Local(local) => reads || !self.locals[local.0].mutable,

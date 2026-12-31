@@ -285,9 +285,25 @@ _Avoid_: character (readers take it to mean what they see, which can be
 several scalar values)
 
 **Interpolation**:
-A `{expr}` inside a string literal. The expression is evaluated and turned
+A `{expr}` inside a non-raw string literal. The expression is evaluated and turned
 into text, and the whole literal becomes one new `string`.
 _Avoid_: formatting, templating
+
+**Raw string**:
+A string literal written `r"..."`, `r#"..."#`, `r"""..."""` or `r#"""..."""#`.
+It skips escape processing and interpolation.
+
+**Multiline string**:
+A string literal delimited by `"""..."""`, `r"""..."""` or `r#"""..."""#`.
+It normalizes `\r\n` to `\n` and strips the closing delimiter's indentation.
+
+**Byte literal**:
+A single byte written `b'a'`, of concrete type `u8`.
+_Avoid_: byte character literal, byte char
+
+**Byte string literal**:
+A single-line byte sequence written `b"..."`, `br"..."` or `br#"..."#`, of
+type `[u8]`.
 
 **Format spec**:
 The `#`, or the `[align][width][.precision]`, after a `:` that ends an

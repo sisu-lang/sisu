@@ -1,0 +1,7 @@
+sisu: panic at assert_raw_multiline.sisu:6:5: assertion failed: s == r"""
+    {
+      "a": 1
+    }
+    """
+  left:  "{}"
+  right: "{\n  \"a\": 1\n}"

@@ -622,6 +622,16 @@ class CompileSpeed(unittest.TestCase):
             ("print(\"{'{'}\")", "u.sisu", 4, "a brace character literal in an interpolation"),
             (r"""print("{'\''}{'{'}")""", "u.sisu", 4, "an escaped quote character literal"),
             (r"""print("{'\\'}{'"'}")""", "u.sisu", 4, "an escaped backslash literal"),
+            (r'print(r"C:\dir\" + "x")', "u.sisu", 6, "a raw string with trailing backslash"),
+            (r'print(r#"a"b"#)', "u.sisu", 4, "a hashed raw string"),
+            (r'print(r#"""#)', "u.sisu", 4, "a hashed single-line raw quote"),
+            (r'print(br#"""#)', "u.sisu", 4, "a hashed single-line raw byte quote"),
+            ('print("""\n    a {b}\n    """)', "u.sisu", 4, "a multiline string"),
+            ('print(r#"""\n    keep """ and \\t\n    """#)', "u.sisu", 4, "a raw multiline string"),
+            (r'print(b"a\{x}")', "u.sisu", 4, "a byte string without interpolation"),
+            (r"print(b'\'' + b'a')", "u.sisu", 6, "byte literals"),
+            (r'print("{ r#"""# }")', "u.sisu", 4, "a single-line raw string in an interpolation"),
+            (r"let r = 1; let b = 2; let br = 3", "u.sisu", 14, "r, b, and br stay plain words"),
         )
         for text, path, expected, label in rows:
             with self.subTest(label):

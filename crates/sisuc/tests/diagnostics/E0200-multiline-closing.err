@@ -1,0 +1,10 @@
+error[E0200]: multiline string closing delimiter must start on its own line
+ --> E0200-multiline-closing.sisu:6:7
+  |
+6 |     hi"""
+  |       ^^^ text appears before this closing delimiter
+  |
+  = help: move the closing `"""` onto a new line
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0200

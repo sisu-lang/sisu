@@ -177,7 +177,8 @@ fn literal_fits(literal: &ast::Literal, kind: TypeKind) -> bool {
     match (literal, kind) {
         (ast::Literal::Bool(_), TypeKind::Bool)
         | (ast::Literal::Str(_), TypeKind::String)
-        | (ast::Literal::Char(_), TypeKind::Char) => true,
+        | (ast::Literal::Char(_), TypeKind::Char)
+        | (ast::Literal::Byte(_), TypeKind::Int(crate::number::IntType::U8)) => true,
         (
             ast::Literal::Int {
                 magnitude,
@@ -955,6 +956,7 @@ impl Checker<'_> {
                     let target = match literal {
                         ast::Literal::Int { .. } => Type::I64,
                         ast::Literal::Char(_) => Type::CHAR,
+                        ast::Literal::Byte(_) => Type::U8,
                         ast::Literal::Bool(_) => Type::BOOL,
                         ast::Literal::Str(_) => Type::STRING,
                     };
@@ -985,6 +987,8 @@ impl Checker<'_> {
             } => {
                 if open {
                     let target = match (start, end) {
+                        (ast::Bound::Literal(ast::Literal::Byte(_)), _)
+                        | (_, ast::Bound::Literal(ast::Literal::Byte(_))) => Some(Type::U8),
                         (ast::Bound::Literal(ast::Literal::Int { .. }), _)
                         | (_, ast::Bound::Literal(ast::Literal::Int { .. })) => Some(Type::I64),
                         (ast::Bound::Literal(ast::Literal::Char(_)), _)
@@ -1541,6 +1545,13 @@ impl Checker<'_> {
                     hi: value,
                 })
             }
+            (&ast::Literal::Byte(b), Type::U8) => {
+                let value = i128::from(b);
+                Ok(tir::PatternKind::Range {
+                    lo: value,
+                    hi: value,
+                })
+            }
             (&ast::Literal::Bool(value), Type::BOOL) => Ok(tir::PatternKind::Bool(value)),
             (ast::Literal::Str(text), Type::STRING) => {
                 Ok(tir::PatternKind::Str(Arc::from(text.as_str())))
@@ -1549,6 +1560,7 @@ impl Checker<'_> {
                 let lit_ty = match literal {
                     ast::Literal::Int { .. } => Type::I64,
                     ast::Literal::Char(_) => Type::CHAR,
+                    ast::Literal::Byte(_) => Type::U8,
                     ast::Literal::Bool(_) => Type::BOOL,
                     ast::Literal::Str(_) => Type::STRING,
                 };
@@ -1612,6 +1624,10 @@ impl Checker<'_> {
     /// The range `start..end`, or `start..=end` when `inclusive`, at `at`, at a position of
     /// type `ty`, which takes more than names: two literals of `ty`, which is `i64`, `u8` or
     /// `char`, with at least one value between them. It becomes the inclusive range.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles bound validation, mixed byte/int ranges, and conflict type selection together"
+    )]
     fn range_pattern(
         &mut self,
         at: Span,
@@ -1681,8 +1697,53 @@ impl Checker<'_> {
             (&ast::Literal::Char(lo), &ast::Literal::Char(hi), Type::CHAR) => {
                 (i128::from(u32::from(lo)), i128::from(u32::from(hi)))
             }
+            (&ast::Literal::Byte(lo), &ast::Literal::Byte(hi), Type::U8) => {
+                (i128::from(lo), i128::from(hi))
+            }
+            (
+                &ast::Literal::Byte(lo),
+                &ast::Literal::Int {
+                    magnitude: hi,
+                    text: hi_text,
+                    negative: hi_negative,
+                },
+                Type::U8,
+            ) => (
+                i128::from(lo),
+                self.int_value(hi, hi_text, hi_negative, ty)?,
+            ),
+            (
+                &ast::Literal::Int {
+                    magnitude: lo,
+                    text: lo_text,
+                    negative: lo_negative,
+                },
+                &ast::Literal::Byte(hi),
+                Type::U8,
+            ) => (
+                self.int_value(lo, lo_text, lo_negative, ty)?,
+                i128::from(hi),
+            ),
             _ => {
-                let range_ty = if ty.is_int() { Type::CHAR } else { Type::I64 };
+                let bound_ty = |lit: &ast::Literal| match lit {
+                    ast::Literal::Byte(_) => Type::U8,
+                    ast::Literal::Char(_) => Type::CHAR,
+                    ast::Literal::Int { .. } => Type::I64,
+                    ast::Literal::Bool(_) => Type::BOOL,
+                    ast::Literal::Str(_) => Type::STRING,
+                };
+                let (lo_ty, hi_ty) = (bound_ty(lo), bound_ty(hi));
+                let range_ty = if lo_ty != ty && hi_ty != ty {
+                    if lo_ty == Type::U8 || hi_ty == Type::U8 {
+                        Type::U8
+                    } else {
+                        lo_ty
+                    }
+                } else if lo_ty != ty {
+                    lo_ty
+                } else {
+                    hi_ty
+                };
                 if let Some(reported) =
                     self.try_report_use_conflict(use_span, None, raw_ty, range_ty, ty)
                 {

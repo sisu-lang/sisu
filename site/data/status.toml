@@ -207,7 +207,12 @@ horizon = "horizon-1"
 notes = [["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"], ["ADR 0020", "docs/adr/0020-labels-belong-to-the-declaration.md"]]
 
 [[area.feature]]
-text = "<code>where</code> constraints, default interface methods, raw strings and byte literals"
+text = "Raw strings, multiline strings and byte literals"
+state = "works"
+notes = [["ADR 0070", "docs/adr/0070-raw-multiline-strings-and-byte-literals.md"], ["Reference: literals", "docs/reference/literals.md"]]
+
+[[area.feature]]
+text = "<code>where</code> constraints and default interface methods"
 state = "planned"
 horizon = "horizon-1"
 notes = [["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]

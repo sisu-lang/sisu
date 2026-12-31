@@ -2185,6 +2185,7 @@ impl Gen<'_> {
             "assert(1 <= 1)",
             "assert(2 > 1)",
             "assert(2 >= 2)",
+            "assert(r\"a\" == \"a\")",
             "assert(rank_m != None)",
             "assert(rank_a == rank_a)",
             "assert(rank_a < rank_b)",

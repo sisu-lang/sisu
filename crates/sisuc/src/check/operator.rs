@@ -3802,6 +3802,7 @@ impl Checker<'_> {
             | tir::ExprKind::Bool(_)
             | tir::ExprKind::Char(_)
             | tir::ExprKind::Str(_)
+            | tir::ExprKind::ByteStr(_)
             | tir::ExprKind::None
             | tir::ExprKind::Unit
             | tir::ExprKind::Local(_)

@@ -1,0 +1,16 @@
+// GIVEN empty, escaped, raw, and hash-delimited byte string literals
+// WHEN compiled and run
+// THEN each literal produces the expected [u8] bytes and supports push
+fn main() {
+    let empty = b""
+    let mut msg = b"GET\r\n\x00\xFF"
+    let raw = br"a\nb{x}"
+    let quoted = br#"say "hi""#
+    let single_quote = br#"""#
+    msg.push(b'!')
+    print(empty.len())
+    print(msg)
+    print(raw.len())
+    print(quoted.len())
+    print(single_quote)
+}

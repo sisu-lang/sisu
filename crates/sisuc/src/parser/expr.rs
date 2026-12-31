@@ -238,6 +238,8 @@ fn power_operand(e: &Expr, tokens: &[Token], right: bool) -> bool {
         ExprKind::Int { negative: None, .. }
         | ExprKind::Bool(_)
         | ExprKind::Char(_)
+        | ExprKind::Byte(_)
+        | ExprKind::ByteStr(_)
         | ExprKind::Str(_) => right,
         _ => parenthesised(tokens),
     }
@@ -299,6 +301,8 @@ fn starts_operand(kind: &TokenKind) -> bool {
             kind,
             TokenKind::Float(_)
                 | TokenKind::Char(_)
+                | TokenKind::Byte(_)
+                | TokenKind::ByteStr(_)
                 | TokenKind::Str(_)
                 | TokenKind::StrHead(_)
                 | TokenKind::Ident(_)
@@ -1028,6 +1032,14 @@ impl<'a> Parser<'a> {
             TokenKind::Char(c) => {
                 self.bump();
                 ExprKind::Char(c)
+            }
+            TokenKind::Byte(b) => {
+                self.bump();
+                ExprKind::Byte(b)
+            }
+            TokenKind::ByteStr(bs) => {
+                self.bump();
+                ExprKind::ByteStr(bs.into())
             }
             TokenKind::Str(s) => {
                 self.bump();

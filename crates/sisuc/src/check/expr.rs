@@ -437,6 +437,11 @@ impl Checker<'_> {
             ExprKind::Float(lit) => self.float_literal(e.span, *lit, expected),
             ExprKind::Bool(b) => node(tir::ExprKind::Bool(*b), Type::BOOL),
             ExprKind::Char(c) => node(tir::ExprKind::Char(*c), Type::CHAR),
+            ExprKind::Byte(b) => node(tir::ExprKind::Int(i128::from(*b)), Type::U8),
+            ExprKind::ByteStr(bs) => node(
+                tir::ExprKind::ByteStr(Arc::clone(bs)),
+                Type::array(Type::U8),
+            ),
             ExprKind::Str(s) => node(tir::ExprKind::Str(Arc::from(s.as_str())), Type::STRING),
             ExprKind::Interpolate(parts) => self.interpolate(e.span, parts),
             ExprKind::ArrayLit(elements) => self.array_lit(e.span, elements, expected),
@@ -1788,6 +1793,7 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         | tir::ExprKind::Bool(_)
         | tir::ExprKind::Char(_)
         | tir::ExprKind::Str(_)
+        | tir::ExprKind::ByteStr(_)
         | tir::ExprKind::None
         | tir::ExprKind::Unit
         | tir::ExprKind::Local(_)
@@ -1962,6 +1968,7 @@ impl Checker<'_> {
                 | tir::ExprKind::Bool(_)
                 | tir::ExprKind::Char(_)
                 | tir::ExprKind::Str(_)
+                | tir::ExprKind::ByteStr(_)
                 | tir::ExprKind::None
                 | tir::ExprKind::Unit
                 | tir::ExprKind::Local(_)

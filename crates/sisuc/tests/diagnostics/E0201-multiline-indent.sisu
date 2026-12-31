@@ -1,0 +1,8 @@
+// GIVEN a multiline string line with fewer leading spaces than the closing delimiter
+// WHEN checked
+// THEN it reports E0201 pointing to both indentations
+fn main() {
+    let _ = """
+  hi
+    """
+}

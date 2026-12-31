@@ -197,17 +197,37 @@ impl Parser<'_> {
                 quotes: self
                     .tokens
                     .iter()
-                    .filter(|t| matches!(t.kind, TokenKind::Str(_) | TokenKind::StrHead(_)))
+                    .filter(|t| {
+                        matches!(t.kind, TokenKind::Str(_) | TokenKind::StrHead(_)) && {
+                            let text = self.source.text(t.span);
+                            text.starts_with('"') && !text.starts_with("\"\"\"")
+                        }
+                    })
                     .map(|t| t.span.start())
                     .collect(),
                 breaks: self.breaks.to_vec(),
                 // The lexer ends a line with an empty `Newline`; a `;` gives a `Newline` with text.
-                newlines: self
-                    .tokens
-                    .iter()
-                    .filter(|t| t.is_line_break())
-                    .map(|t| t.span.start())
-                    .collect(),
+                // Include internal `\n` offsets of multiline string tokens in source order.
+                newlines: {
+                    let mut newlines = Vec::new();
+                    for t in self.tokens {
+                        if t.is_line_break() {
+                            newlines.push(t.span.start());
+                        } else if matches!(
+                            t.kind,
+                            TokenKind::Str(_)
+                                | TokenKind::StrHead(_)
+                                | TokenKind::StrMiddle(_)
+                                | TokenKind::StrTail(_)
+                        ) {
+                            let text = self.source.text(t.span);
+                            for (rel, _) in text.match_indices('\n') {
+                                newlines.push(t.span.start() + rel);
+                            }
+                        }
+                    }
+                    newlines
+                },
                 parens: mem::take(&mut self.parens),
             },
             diagnostics,

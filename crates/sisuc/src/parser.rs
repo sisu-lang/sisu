@@ -614,12 +614,28 @@ impl<'a> Parser<'a> {
         let first = self
             .tokens
             .partition_point(|token| token.span.start() < span.start());
-        let newlines: Vec<usize> = self.tokens[first..]
+        let mut newlines: Vec<usize> = Vec::new();
+        for token in self.tokens[first..]
             .iter()
             .take_while(|token| token.span.start() < span.end())
-            .filter(|token| token.is_line_break())
-            .map(|token| token.span.start())
-            .collect();
+        {
+            if token.is_line_break() {
+                newlines.push(token.span.start());
+            } else if matches!(
+                token.kind,
+                TokenKind::Str(_)
+                    | TokenKind::StrHead(_)
+                    | TokenKind::StrMiddle(_)
+                    | TokenKind::StrTail(_)
+            ) {
+                for (rel, _) in self.source.text(token.span).match_indices('\n') {
+                    let at = token.span.start() + rel;
+                    if at >= span.start() && at < span.end() {
+                        newlines.push(at);
+                    }
+                }
+            }
+        }
         self.source.line_text(span, self.comments, &newlines)
     }
 

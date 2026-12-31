@@ -249,6 +249,10 @@ codes! {
     NeedsParentheses = "E0195",
     ShiftOutOfRange = "E0196",
     ProjectionInBinding = "E0197",
+    MalformedByteEscape = "E0198",
+    NonAsciiInByteLiteral = "E0199",
+    MultilineStringDelimiter = "E0200",
+    MultilineStringIndent = "E0201",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -1355,9 +1359,13 @@ pub(crate) enum DiagnosticKind {
     /// The `\u{...}` escape `escape`, as written, at `at`, whose value is not a Unicode scalar
     /// value.
     NotScalarValue { escape: String, at: Span },
-    /// The `char` literal at `at`, which holds no code point or more than one; `string` when its
-    /// text holds no `"`, `{` or `}`, which a string literal would read differently.
-    NotOneCodePoint { at: Span, string: bool },
+    /// The `\x` escape at `at`, which is not two ASCII hex digits.
+    MalformedByteEscape { at: Span },
+    /// A non-ASCII character at `at` inside a byte literal or byte string literal.
+    NonAsciiInByteLiteral { at: Span, raw: bool },
+    /// The `char` or byte literal at `at`, which holds no unit or more than one; `string` when
+    /// its text can be rewritten as a double-quoted literal without changing its quotes.
+    NotOneCodePoint { at: Span, string: bool, byte: bool },
     /// The literal of `kind` that starts at `at` and stops at a line break or the end of the file;
     /// `interpolation` when an interpolation's `{` is open there; `end_of_file` when the end of
     /// the file, not a line break, stopped it.
@@ -1367,6 +1375,13 @@ pub(crate) enum DiagnosticKind {
         interpolation: bool,
         end_of_file: bool,
     },
+    /// A multiline string delimiter placed where it is not allowed (`E0200`).
+    MultilineStringDelimiter {
+        form: MultilineDelimiterForm,
+        at: Span,
+    },
+    /// A non-blank line inside a multiline string that lacks the closing indentation (`E0201`).
+    MultilineStringIndent { at: Span, closing: Span },
     /// Arithmetic on the `char` at `at`.
     ArithmeticOnChar { at: Span },
     /// The `}` at `at` in the text of a string literal, which no interpolation opened.
@@ -2092,6 +2107,21 @@ pub(crate) struct VariantLabels {
 pub(crate) enum LiteralKind {
     Char,
     String,
+    RawString,
+    MultilineString,
+    RawMultilineString,
+    Byte,
+    ByteStr,
+    RawByteStr,
+}
+
+/// Which multiline string delimiter rule failed (`E0200`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MultilineDelimiterForm {
+    Opening,
+    Closing,
+    Interpolation,
+    ByteString,
 }
 
 /// A run-time panic that folding a constant meets.
@@ -7469,19 +7499,49 @@ impl From<DiagnosticKind> for Diagnostic {
                 } else {
                     format!("`\\{found}`")
                 };
-                let diagnostic = Diagnostic::coded(code, at, format!("unknown escape {escape}"))
-                    .with_help(
-                        r#"the escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'`, `\{`, `\}` and `\u{...}`"#,
-                    );
-                // In a `char` literal a second backslash would make two code points.
+                let help = match literal {
+                    LiteralKind::Byte | LiteralKind::ByteStr => {
+                        r#"the byte escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'` and `\xHH`"#
+                    }
+                    LiteralKind::Char
+                    | LiteralKind::String
+                    | LiteralKind::RawString
+                    | LiteralKind::MultilineString
+                    | LiteralKind::RawMultilineString
+                    | LiteralKind::RawByteStr => {
+                        r#"the escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'`, `\{`, `\}` and `\u{...}`"#
+                    }
+                };
+                let diagnostic =
+                    Diagnostic::coded(code, at, format!("unknown escape {escape}")).with_help(help);
+                // In a `char` or byte literal a second backslash would make two units.
                 match literal {
-                    LiteralKind::String => diagnostic.with_fix(unsafe_fix(
+                    LiteralKind::String
+                    | LiteralKind::MultilineString
+                    | LiteralKind::ByteStr => diagnostic.with_fix(unsafe_fix(
                         r"if you meant a backslash, write `\\`",
                         Span::new(at.start(), at.start()),
                         "\\",
                     )),
-                    LiteralKind::Char => diagnostic,
+                    LiteralKind::Char
+                    | LiteralKind::RawString
+                    | LiteralKind::RawMultilineString
+                    | LiteralKind::Byte
+                    | LiteralKind::RawByteStr => diagnostic,
                 }
+            }
+            DiagnosticKind::MalformedByteEscape { at } => {
+                Diagnostic::coded(code, at, r"malformed `\x` escape")
+                    .with_help(r"write `\x` and two ASCII hex digits")
+            }
+            DiagnosticKind::NonAsciiInByteLiteral { at, raw } => {
+                let help = if raw {
+                    r#"use a non-raw byte string (`b"..."`) with `\xHH` for a byte above 0x7F"#
+                } else {
+                    r"write `\xHH` with two hex digits for a byte above 0x7F"
+                };
+                Diagnostic::coded(code, at, "byte literals only accept ASCII characters")
+                    .with_help(help)
             }
             DiagnosticKind::MalformedUnicodeEscape { at } => {
                 Diagnostic::coded(code, at, r"malformed `\u` escape")
@@ -7491,17 +7551,28 @@ impl From<DiagnosticKind> for Diagnostic {
                 Diagnostic::coded(code, at, format!("`{escape}` is not a Unicode scalar value"))
                     .with_help("scalar values run from 0 to 10FFFF, without D800 to DFFF")
             }
-            DiagnosticKind::NotOneCodePoint { at, string } => {
-                let d = Diagnostic::coded(code, at, "a `char` holds one code point");
+            DiagnosticKind::NotOneCodePoint { at, string, byte } => {
+                let message = if byte {
+                    "a byte literal holds one ASCII byte"
+                } else {
+                    "a `char` holds one code point"
+                };
+                let d = Diagnostic::coded(code, at, message);
                 if string {
                     let quote = |at| Edit {
                         span: Span::new(at, at + 1),
                         replacement: "\"".to_string(),
                     };
+                    let open = if byte { at.start() + 1 } else { at.start() };
+                    let fix_message = if byte {
+                        "if you meant a byte string, write it in double quotes"
+                    } else {
+                        "if you meant a string, write it in double quotes"
+                    };
                     d.with_fix(Fix {
-                        message: "if you meant a string, write it in double quotes".to_string(),
+                        message: fix_message.to_string(),
                         safe: false,
-                        edits: vec![quote(at.start()), quote(at.end() - 1)],
+                        edits: vec![quote(open), quote(at.end() - 1)],
                     })
                 } else {
                     d
@@ -7524,7 +7595,71 @@ impl From<DiagnosticKind> for Diagnostic {
                         d.with_help(r"write `\n` for a line break")
                     }
                 }
+                LiteralKind::RawString => {
+                    Diagnostic::coded(code, at, "raw string literal is not closed")
+                }
+                LiteralKind::MultilineString => {
+                    let d = Diagnostic::coded(code, at, "multiline string literal is not closed");
+                    if interpolation {
+                        d.with_help(r"a `{` starts an interpolation: end it with `}`, or write `\{` for a literal brace")
+                    } else {
+                        d
+                    }
+                }
+                LiteralKind::RawMultilineString => {
+                    Diagnostic::coded(code, at, "raw multiline string literal is not closed")
+                }
+                LiteralKind::Byte => Diagnostic::coded(code, at, "byte literal is not closed"),
+                LiteralKind::ByteStr => {
+                    let d = Diagnostic::coded(code, at, "byte string literal is not closed");
+                    if end_of_file {
+                        d
+                    } else {
+                        d.with_help(r"write `\n` for a line break")
+                    }
+                }
+                LiteralKind::RawByteStr => {
+                    Diagnostic::coded(code, at, "raw byte string literal is not closed")
+                }
             },
+            DiagnosticKind::MultilineStringDelimiter { form, at } => match form {
+                MultilineDelimiterForm::Opening => Diagnostic::coded(
+                    code,
+                    at,
+                    "multiline string opening delimiter must be followed by a line break",
+                )
+                .with_label("unexpected text on the opening line")
+                .with_help("move this text onto the next line"),
+                MultilineDelimiterForm::Closing => Diagnostic::coded(
+                    code,
+                    at,
+                    "multiline string closing delimiter must start on its own line",
+                )
+                .with_label("text appears before this closing delimiter")
+                .with_help("move the closing `\"\"\"` onto a new line"),
+                MultilineDelimiterForm::Interpolation => Diagnostic::coded(
+                    code,
+                    at,
+                    "a multiline string cannot appear inside an interpolation",
+                )
+                .with_label("multiline string inside an interpolation")
+                .with_help("bind the multiline string with `let` first"),
+                MultilineDelimiterForm::ByteString => Diagnostic::coded(
+                    code,
+                    at,
+                    "multiline byte strings are not supported",
+                )
+                .with_label("multiline byte string delimiter")
+                .with_help("use a single-line byte string literal (`b\"...\"` or `br\"...\"`)"),
+            },
+            DiagnosticKind::MultilineStringIndent { at, closing } => Diagnostic::coded(
+                code,
+                at,
+                "multiline string line does not match closing indentation",
+            )
+            .with_label("does not match closing delimiter indentation")
+            .with_secondary(closing, "closing delimiter indentation is here")
+            .with_help("match the spaces and tabs before the closing `\"\"\"`"),
             DiagnosticKind::ArithmeticOnChar { at } => {
                 Diagnostic::coded(code, at, "arithmetic does not apply to `char`").with_help(
                     "convert through `i64`, then give a default: `char(i64(c) + 1) ?? c`",

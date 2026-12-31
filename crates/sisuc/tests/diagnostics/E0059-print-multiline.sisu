@@ -1,0 +1,8 @@
+// GIVEN print called with a multiline string and a second argument
+// WHEN checked
+// THEN it reports E0059 with no broken multi-quote fix
+fn main() {
+    print("""
+    a
+    """, 1)
+}

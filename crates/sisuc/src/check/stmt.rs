@@ -2494,6 +2494,7 @@ impl Checker<'_> {
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::None => true,
             &ExprKind::Local(id) => {
                 if locals.1.insert(id) {
@@ -2592,7 +2593,10 @@ fn is_plain_exit(block: &ast::Block) -> bool {
         ast::ExprKind::Return { value, .. } => value.as_ref().is_none_or(|v| {
             matches!(
                 v.kind,
-                ast::ExprKind::Int { .. } | ast::ExprKind::Bool(_) | ast::ExprKind::Char(_)
+                ast::ExprKind::Int { .. }
+                    | ast::ExprKind::Bool(_)
+                    | ast::ExprKind::Char(_)
+                    | ast::ExprKind::Byte(_)
             )
         }),
         ast::ExprKind::Continue { label } => label.is_none(),

@@ -67,6 +67,29 @@ fn literals() {
     '\'' '\\' '\n' '\u{e4}'
     // An escape in string text is consumed whole.
     "a\tb \"quoted\" \{braced\} \u{e4} \\"
+    // Raw single-line strings, including `r#"""#` lookahead disambiguation.
+    r"a\nb\{x}"
+    r#"say "hi""#
+    r#"""#
+    // Byte literals and byte string literals, including `br#"""#` lookahead disambiguation.
+    b'a'
+    b"hi"
+    br"a\b"
+    br#"""#
+    // Multiline strings: plain, raw, hashed raw, and interpolated.
+    """
+    hello
+    """
+    r"""
+    a\nb {x}
+    """
+    r#"""
+    keep """ and \t
+    """#
+    """
+    {a} and {b:.2}\
+    !
+    """
 }
 
 // Interpolation: `StrHead` runs from the `"` to the `{`, `StrMiddle` from a `}` to the next

@@ -1,0 +1,8 @@
+// GIVEN a multiline string with a comment on the opening line
+// WHEN checked
+// THEN it reports one E0200 at the comment with no cascade
+fn main() {
+    let _ = """ // comment
+    hi
+    """
+}

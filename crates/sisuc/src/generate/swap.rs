@@ -661,6 +661,8 @@ impl<'a> Finder<'a> {
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
+            | ExprKind::Byte(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::Str(_)
             | ExprKind::Applied { .. }
             | ExprKind::SelfValue
@@ -1091,6 +1093,8 @@ fn not_optional(e: &Expr) -> bool {
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
+            | ExprKind::Byte(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::Str(_)
             | ExprKind::Interpolate(_)
             | ExprKind::Unary { .. }

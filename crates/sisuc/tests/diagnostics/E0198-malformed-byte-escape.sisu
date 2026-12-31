@@ -1,0 +1,6 @@
+// GIVEN a byte string literal with a malformed \x escape followed by letters
+// WHEN checked
+// THEN it reports E0198 spanning only \xGG
+fn main() {
+    let _ = b"\xGGabc"
+}

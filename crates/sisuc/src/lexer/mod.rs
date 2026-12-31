@@ -7,11 +7,13 @@ use std::iter::Peekable;
 use std::ops::Range;
 use std::str::CharIndices;
 
-use crate::diagnostic::{Code, Diagnostic, DiagnosticKind, ElseOf, Join};
+use crate::diagnostic::{
+    Code, Diagnostic, DiagnosticKind, ElseOf, Join, LiteralKind, MultilineDelimiterForm,
+};
 use crate::source::{LineIndex, Source, Span};
 use crate::symbol::Symbol;
-use literal::End;
-pub(crate) use literal::{Float, without_separators};
+use literal::{BytePrefix, End, MultilineEnd, MultilinePiece};
+pub(crate) use literal::{Float, raw_byte_prefix, raw_prefix, without_separators};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TokenKind {
@@ -25,6 +27,10 @@ pub(crate) enum TokenKind {
     Float(Float),
     /// A `char` literal, decoded.
     Char(char),
+    /// A byte literal (`b'a'`), decoded.
+    Byte(u8),
+    /// A byte string literal (`b"..."`, `br"..."`, `br#"..."#`), decoded.
+    ByteStr(Vec<u8>),
     /// A string literal without interpolation, decoded.
     Str(String),
     /// The text of a string literal up to its first interpolation, decoded. The interpolation's
@@ -149,6 +155,8 @@ impl TokenKind {
             TokenKind::Int(_) => "Int",
             TokenKind::Float(_) => "Float",
             TokenKind::Char(_) => "Char",
+            TokenKind::Byte(_) => "Byte",
+            TokenKind::ByteStr(_) => "ByteStr",
             TokenKind::Str(_) => "Str",
             TokenKind::StrHead(_) => "StrHead",
             TokenKind::StrMiddle(_) => "StrMiddle",
@@ -247,6 +255,8 @@ impl TokenKind {
             TokenKind::Int(_) => return "an integer literal".to_string(),
             TokenKind::Float(x) => return format!("`{x}`"),
             TokenKind::Char(c) => return format!("`{c:?}`"),
+            TokenKind::Byte(_) => return "a byte literal".to_string(),
+            TokenKind::ByteStr(_) => return "a byte string literal".to_string(),
             TokenKind::Str(_) | TokenKind::StrHead(_) => return "a string literal".to_string(),
             TokenKind::Fn => "fn",
             TokenKind::Let => "let",
@@ -402,6 +412,10 @@ pub(crate) fn lex(source: &str) -> Result<Lexed<'_>, Diagnostic> {
 }
 
 #[inline(never)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single character-dispatch loop for all lexer token families"
+)]
 fn lex_inner(source: &str, allow_hidden: bool) -> Result<Lexed<'_>, Diagnostic> {
     let (mut tokens, mut diagnostics) = (Vec::new(), Vec::new());
     let (mut comments, mut breaks) = (Vec::new(), Vec::new());
@@ -416,8 +430,20 @@ fn lex_inner(source: &str, allow_hidden: bool) -> Result<Lexed<'_>, Diagnostic> 
             ' ' | '\t' | '\r' => continue,
             '\n' => {
                 breaks.push(start);
-                let cut = brackets.end_line(start, false, &mut tokens, &mut diagnostics);
+                let (cut, consumed_multiline) = brackets.end_line(
+                    start,
+                    false,
+                    source,
+                    &mut chars,
+                    &mut breaks,
+                    &mut tokens,
+                    &mut diagnostics,
+                );
                 skipped = cut.or(skipped);
+                if consumed_multiline {
+                    first_on_line = false;
+                    continue;
+                }
                 first_on_line = true;
                 // Look ahead only where a `Newline` would be pushed: the next newlines of a
                 // blank run then find `Newline` last and skip it, so no gap is scanned twice.
@@ -436,26 +462,150 @@ fn lex_inner(source: &str, allow_hidden: bool) -> Result<Lexed<'_>, Diagnostic> 
                 continue;
             }
             '/' if chars.next_if(|&(_, n)| n == '/').is_some() => {
-                let cut = brackets.comment(start, &mut tokens, &mut diagnostics);
+                let (cut, consumed_multiline) = brackets.comment(
+                    start,
+                    source,
+                    &mut chars,
+                    &mut breaks,
+                    &mut tokens,
+                    &mut diagnostics,
+                );
                 skipped = cut.or(skipped);
                 comments.push(start);
-                while chars.next_if(|&(_, n)| n != '\n').is_some() {}
+                if consumed_multiline {
+                    first_on_line = false;
+                } else {
+                    while chars.next_if(|&(_, n)| n != '\n').is_some() {}
+                }
                 continue;
             }
             c if c.is_ascii_alphabetic() || c == '_' || (allow_hidden && c == '$') => {
-                let end = take_while(&mut chars, source, |c| {
-                    c.is_ascii_alphanumeric() || c == '_'
-                });
-                keyword_or_ident(&source[start..end])
+                if c == 'r'
+                    && let Some((hashes, is_multiline)) = raw_prefix(source, start)
+                {
+                    // Consume hashes and opening quote(s).
+                    let open_len = 1 + hashes + if is_multiline { 3 } else { 1 };
+                    for _ in 0..open_len - 1 {
+                        chars.next();
+                    }
+                    let open = Span::new(start, start + open_len);
+                    if is_multiline {
+                        let (kind, cut) = brackets.multiline_string(
+                            source,
+                            start,
+                            open,
+                            true,
+                            hashes,
+                            false,
+                            &mut chars,
+                            &mut breaks,
+                            &mut tokens,
+                            &mut diagnostics,
+                        );
+                        skipped = cut.or(skipped);
+                        let Some(kind) = kind else { continue };
+                        kind
+                    } else {
+                        let text = literal::raw_single_line(
+                            source,
+                            open,
+                            &mut chars,
+                            hashes,
+                            &mut diagnostics,
+                        );
+                        TokenKind::Str(text)
+                    }
+                } else if c == 'b'
+                    && let Some(prefix) = literal::byte_prefix(source, start)
+                {
+                    match prefix {
+                        BytePrefix::Byte => {
+                            chars.next();
+                            literal::byte_literal(source, start, &mut chars, &mut diagnostics)
+                        }
+                        BytePrefix::ByteStr => {
+                            chars.next();
+                            literal::byte_string(
+                                source,
+                                Span::new(start, start + 2),
+                                &mut chars,
+                                &mut diagnostics,
+                            )
+                        }
+                        BytePrefix::RawByteStr { hashes } => {
+                            let open_len = 2 + hashes + 1;
+                            for _ in 0..open_len - 1 {
+                                chars.next();
+                            }
+                            literal::raw_byte_string(
+                                source,
+                                Span::new(start, start + open_len),
+                                &mut chars,
+                                hashes,
+                                &mut diagnostics,
+                            )
+                        }
+                        BytePrefix::MultilineByteStr { hashes, open_len } => {
+                            for _ in 0..open_len - 1 {
+                                chars.next();
+                            }
+                            diagnostics.push(
+                                DiagnosticKind::MultilineStringDelimiter {
+                                    form: MultilineDelimiterForm::ByteString,
+                                    at: Span::new(start, start + open_len),
+                                }
+                                .into(),
+                            );
+                            let _ = literal::scan_to_multiline_close(
+                                source,
+                                &mut chars,
+                                &mut breaks,
+                                hashes,
+                            );
+                            TokenKind::ByteStr(Vec::new())
+                        }
+                    }
+                } else {
+                    let end = take_while(&mut chars, source, |c| {
+                        c.is_ascii_alphanumeric() || c == '_'
+                    });
+                    keyword_or_ident(&source[start..end])
+                }
             }
             c if c.is_ascii_digit() || c == '\'' => {
                 literal::token(source, start, &mut chars, &mut diagnostics, &tokens)
             }
+            '"' if source[start..].starts_with("\"\"\"") => {
+                chars.next();
+                chars.next();
+                let open = Span::new(start, start + 3);
+                let (kind, cut) = brackets.multiline_string(
+                    source,
+                    start,
+                    open,
+                    false,
+                    0,
+                    false,
+                    &mut chars,
+                    &mut breaks,
+                    &mut tokens,
+                    &mut diagnostics,
+                );
+                skipped = cut.or(skipped);
+                let Some(kind) = kind else { continue };
+                kind
+            }
             // A `}` that closes no bracket opened in an interpolation ends it, and the literal's
             // text goes on after it. A `:` that ends its expression starts a format spec.
             '"' | '}' | ':' if c == '"' || brackets.at_end() => {
-                let (kind, cut) =
-                    brackets.string(source, start, &mut chars, &mut tokens, &mut diagnostics);
+                let (kind, cut) = brackets.string(
+                    source,
+                    start,
+                    &mut chars,
+                    &mut breaks,
+                    &mut tokens,
+                    &mut diagnostics,
+                );
                 // The rest of the line is lost in the literal, as in a skip.
                 skipped = cut.or(skipped);
                 let Some(kind) = kind else { continue };
@@ -481,7 +631,12 @@ fn lex_inner(source: &str, allow_hidden: bool) -> Result<Lexed<'_>, Diagnostic> 
                 }
             }
         };
-        let span = Span::new(start, chars.peek().map_or(source.len(), |&(i, _)| i));
+        let span_end = trim_line_end(
+            source,
+            start,
+            chars.peek().map_or(source.len(), |&(i, _)| i),
+        );
+        let span = Span::new(start, span_end);
         // A `;` that separates statements does not end the line's start: the token after it is
         // the first one the source would have there without it.
         let separator = kind == TokenKind::Semicolon && brackets.in_block();
@@ -497,7 +652,15 @@ fn lex_inner(source: &str, allow_hidden: bool) -> Result<Lexed<'_>, Diagnostic> 
         brackets.note(&kind, start, separator);
         tokens.push(Token { kind, span });
     }
-    brackets.end_line(source.len(), true, &mut tokens, &mut diagnostics);
+    brackets.end_line(
+        source.len(),
+        true,
+        source,
+        &mut chars,
+        &mut breaks,
+        &mut tokens,
+        &mut diagnostics,
+    );
     if let Some((bracket, at)) = unclosed_at_end(&brackets.open, &diagnostics) {
         let unclosed = DiagnosticKind::UnclosedBracket { bracket, at };
         return Err(first_or(diagnostics, unclosed.into()));
@@ -693,12 +856,16 @@ fn redundant_semicolon(
 struct Frame {
     /// Where its `{` stands among the open brackets, so that no bracket opened in it outlives it.
     brace: usize,
-    /// Where its literal's `"` stands.
-    quote: usize,
+    /// Where its literal's opening delimiter stands.
+    open: Span,
+    /// What kind of string literal this frame belongs to.
+    kind: LiteralKind,
     /// Where its literal's first token stands among the tokens.
     token: usize,
     /// How many diagnostics came before its literal.
     before: usize,
+    /// Deferred multiline pieces waiting for the closing `"""` to strip baseline indentation.
+    pieces: Vec<MultilinePiece>,
 }
 
 /// The open brackets, and the open interpolations of string literals among them, innermost
@@ -1139,65 +1306,253 @@ impl Brackets {
     }
 
     /// Ends every open interpolation at the line end or the end of the file at `at`, and returns
-    /// `at`, or `None` when none is open. `end_of_file` when the end of the file stops them.
+    /// `(cut_at, consumed_multiline)`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "cut recovery forwards source cursor and breaks to multiline close scanner"
+    )]
     fn end_line(
         &mut self,
         at: usize,
         end_of_file: bool,
+        source: &str,
+        chars: &mut Chars<'_>,
+        breaks: &mut Vec<usize>,
         tokens: &mut Vec<Token>,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Option<usize> {
+    ) -> (Option<usize>, bool) {
         if !matches!(self.attr, Attr::Args(_)) {
             self.attr = Attr::None;
         }
         // A literal cut off before its first `{` is a frame whose brace is not open.
-        let interpolation = self.frames.iter().any(|f| f.brace < self.open.len());
-        let d = |quote| literal::not_closed(quote, interpolation, end_of_file);
-        self.cut(at, d, tokens, diagnostics)
+        let any_interp = self.frames.iter().any(|f| f.brace < self.open.len());
+        let outer_multiline = self
+            .frames
+            .first()
+            .is_some_and(|f| f.kind == LiteralKind::MultilineString);
+        let d = |inner: &Frame, open_brackets: &[Open]| {
+            if outer_multiline {
+                if inner.brace < open_brackets.len() {
+                    literal::not_closed(open_brackets[inner.brace].1, inner.kind, true, end_of_file)
+                } else {
+                    literal::not_closed(inner.open, inner.kind, false, end_of_file)
+                }
+            } else {
+                literal::not_closed(inner.open, inner.kind, any_interp, end_of_file)
+            }
+        };
+        self.cut(at, d, source, chars, breaks, tokens, diagnostics)
     }
 
     /// Ends every open interpolation at the comment at `at`, which takes the rest of the line, so
-    /// no interpolation on it is closed. Returns `at`, or `None` when none is open.
+    /// no interpolation on it is closed. Returns `(cut_at, consumed_multiline)`.
     fn comment(
         &mut self,
         at: usize,
+        source: &str,
+        chars: &mut Chars<'_>,
+        breaks: &mut Vec<usize>,
         tokens: &mut Vec<Token>,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Option<usize> {
-        let d = |_| {
+    ) -> (Option<usize>, bool) {
+        let d = |_: &Frame, _: &[Open]| {
             DiagnosticKind::CommentInInterpolation {
                 at: Span::new(at, at + 2),
             }
             .into()
         };
-        self.cut(at, d, tokens, diagnostics)
+        self.cut(at, d, source, chars, breaks, tokens, diagnostics)
     }
 
-    /// Ends every open interpolation at `at` with the error `d` gives for the innermost
-    /// literal's `"`, and returns `at`, or `None` when none is open. The outermost literal's
-    /// first token, and every token after it, become one `Str` token, so that no bracket opened
-    /// in an interpolation stays open. When the cut ends that first token's own text, the token
-    /// is not pushed yet, and `string` returns it.
+    /// Ends every open interpolation at `at` with the error `d` gives for the innermost frame.
+    /// Returns `(Some(at), consumed_multiline)`, or `(None, false)` when no frame is open.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "cut recovery forwards source cursor and breaks to multiline close scanner"
+    )]
     fn cut(
         &mut self,
         at: usize,
-        d: impl FnOnce(usize) -> Diagnostic,
+        d: impl FnOnce(&Frame, &[Open]) -> Diagnostic,
+        source: &str,
+        chars: &mut Chars<'_>,
+        breaks: &mut Vec<usize>,
         tokens: &mut Vec<Token>,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Option<usize> {
-        let (outer, inner) = (self.frames.first()?, self.frames.last()?);
-        unclosed(outer.before, d(inner.quote), diagnostics);
+    ) -> (Option<usize>, bool) {
+        let (Some(outer), Some(inner)) = (self.frames.first(), self.frames.last()) else {
+            return (None, false);
+        };
+        let outer_brace = outer.brace;
+        let outer_token = outer.token;
+        let outer_before = outer.before;
+        let outer_multiline = outer.kind == LiteralKind::MultilineString;
+        let diag = d(inner, &self.open);
+        unclosed(outer_before, diag, diagnostics);
         self.trailing_semicolons = 0;
-        self.open.truncate(outer.brace);
+        self.open.truncate(outer_brace);
         if matches!(self.attr, Attr::Args(open) if self.open.len() < open) {
             self.attr = Attr::None;
         }
-        tokens.truncate(outer.token + 1);
-        if let Some(t) = tokens.get_mut(outer.token) {
+        tokens.truncate(outer_token + 1);
+        let mut consumed_multiline = false;
+        if outer_multiline {
+            let scan_end = literal::scan_to_multiline_close(source, chars, breaks, 0);
+            consumed_multiline = true;
+            if let Some(t) = tokens.get_mut(outer_token) {
+                t.kind = TokenKind::Str(String::new());
+                t.span = Span::new(
+                    t.span.start(),
+                    trim_line_end(source, t.span.start(), scan_end),
+                );
+            }
+        } else if let Some(t) = tokens.get_mut(outer_token) {
             t.kind = TokenKind::Str(String::new());
         }
         self.frames.clear();
-        Some(at)
+        (Some(at), consumed_multiline)
+    }
+
+    /// Reads a multiline string literal (raw or non-raw), or resumes one after an interpolation
+    /// `}`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "multiline lexer state passes source cursor, breaks, delimiter config, and diagnostics"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles interpolation-nested rejection, opening check, scanning, and deferred dedent in one place"
+    )]
+    fn multiline_string(
+        &mut self,
+        source: &str,
+        start: usize,
+        open: Span,
+        raw: bool,
+        hashes: usize,
+        resumed: bool,
+        chars: &mut Chars<'_>,
+        breaks: &mut Vec<usize>,
+        tokens: &mut Vec<Token>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> (Option<TokenKind>, Option<usize>) {
+        if !resumed && !self.frames.is_empty() {
+            diagnostics.push(
+                DiagnosticKind::MultilineStringDelimiter {
+                    form: MultilineDelimiterForm::Interpolation,
+                    at: open,
+                }
+                .into(),
+            );
+            let _ = literal::scan_to_multiline_close(source, chars, breaks, hashes);
+            return (Some(TokenKind::Str(String::new())), None);
+        }
+        let kind = if raw {
+            LiteralKind::RawMultilineString
+        } else {
+            LiteralKind::MultilineString
+        };
+        let (frame_open, token, before, mut pieces) = if resumed {
+            let f = self
+                .frames
+                .pop()
+                .expect("resumed multiline string should have an open frame");
+            self.open.pop();
+            (f.open, f.token, f.before, f.pieces)
+        } else {
+            let before = diagnostics.len();
+            if !literal::check_multiline_opening(
+                source,
+                chars,
+                breaks,
+                hashes,
+                open,
+                kind,
+                diagnostics,
+            ) {
+                return (Some(TokenKind::Str(String::new())), Some(start));
+            }
+            (open, tokens.len(), before, Vec::new())
+        };
+        let piece_token = tokens.len();
+        let (piece, end) = literal::multiline_text(
+            source,
+            chars,
+            breaks,
+            piece_token,
+            raw,
+            hashes,
+            resumed,
+            diagnostics,
+        );
+        pieces.push(piece);
+        match end {
+            MultilineEnd::Brace => {
+                let brace = chars.peek().map_or(source.len(), |&(i, _)| i) - 1;
+                self.open.push(('{', Span::new(brace, brace + 1)));
+                self.frames.push(Frame {
+                    brace: self.open.len() - 1,
+                    open: frame_open,
+                    kind,
+                    token,
+                    before,
+                    pieces,
+                });
+                let tok_kind = if resumed {
+                    TokenKind::StrMiddle(String::new())
+                } else {
+                    TokenKind::StrHead(String::new())
+                };
+                (Some(tok_kind), None)
+            }
+            MultilineEnd::Close {
+                indent,
+                indent_span,
+            } => {
+                let report_indent = diagnostics.len() == before;
+                let (mut texts, indent_err) =
+                    literal::dedent_pieces(&pieces, &indent, indent_span, report_indent);
+                if let Some(d) = indent_err {
+                    diagnostics.push(d);
+                }
+                let final_text = texts.pop().unwrap_or_default();
+                for (p, text) in pieces.iter().zip(texts) {
+                    if p.token < tokens.len()
+                        && let TokenKind::StrHead(s) | TokenKind::StrMiddle(s) =
+                            &mut tokens[p.token].kind
+                    {
+                        *s = text;
+                    }
+                }
+                let tok_kind = if resumed {
+                    TokenKind::StrTail(final_text)
+                } else {
+                    TokenKind::Str(final_text)
+                };
+                (Some(tok_kind), None)
+            }
+            MultilineEnd::Open => {
+                self.frames.push(Frame {
+                    brace: self.open.len(),
+                    open: frame_open,
+                    kind,
+                    token,
+                    before,
+                    pieces,
+                });
+                let pushed = self.frames.first().is_some_and(|f| f.token < tokens.len());
+                let (cut, _) = self.end_line(
+                    start,
+                    chars.peek().is_none(),
+                    source,
+                    chars,
+                    breaks,
+                    tokens,
+                    diagnostics,
+                );
+                ((!pushed).then(|| TokenKind::Str(String::new())), cut)
+            }
+        }
     }
 
     /// The token of a string literal's text after its `"` at `start`, or after the `}` at
@@ -1211,20 +1566,40 @@ impl Brackets {
         source: &str,
         start: usize,
         chars: &mut Chars<'_>,
+        breaks: &mut Vec<usize>,
         tokens: &mut Vec<Token>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> (Option<TokenKind>, Option<usize>) {
         if source[start..].starts_with(':') {
-            return self.format_spec(source, start, chars, tokens, diagnostics);
+            return self.format_spec(source, start, chars, breaks, tokens, diagnostics);
         }
         let resumed = source[start..].starts_with('}');
-        let (quote, token, before) = match self.frames.pop_if(|_| resumed) {
+        if resumed
+            && self
+                .frames
+                .last()
+                .is_some_and(|f| f.kind == LiteralKind::MultilineString)
+        {
+            return self.multiline_string(
+                source,
+                start,
+                Span::new(start, start + 1),
+                false,
+                0,
+                true,
+                chars,
+                breaks,
+                tokens,
+                diagnostics,
+            );
+        }
+        let (open, token, before) = match self.frames.pop_if(|_| resumed) {
             // The `}` closes the interpolation's `{`.
             Some(f) => {
                 self.open.pop();
-                (f.quote, f.token, f.before)
+                (f.open, f.token, f.before)
             }
-            None => (start, tokens.len(), diagnostics.len()),
+            None => (Span::new(start, start + 1), tokens.len(), diagnostics.len()),
         };
         let (text, end) = literal::string_text(source, chars, diagnostics);
         let kind = match (&end, resumed) {
@@ -1235,9 +1610,11 @@ impl Brackets {
         };
         let frame = Frame {
             brace: self.open.len(),
-            quote,
+            open,
+            kind: LiteralKind::String,
             token,
             before,
+            pieces: Vec::new(),
         };
         match end {
             End::Brace => {
@@ -1250,7 +1627,15 @@ impl Brackets {
             End::Open => {
                 self.frames.push(frame);
                 let pushed = self.frames.first().is_some_and(|f| f.token < tokens.len());
-                let cut = self.end_line(start, chars.peek().is_none(), tokens, diagnostics);
+                let (cut, _) = self.end_line(
+                    start,
+                    chars.peek().is_none(),
+                    source,
+                    chars,
+                    breaks,
+                    tokens,
+                    diagnostics,
+                );
                 return ((!pushed).then_some(kind), cut);
             }
             End::Quote => {}
@@ -1266,15 +1651,28 @@ impl Brackets {
         source: &str,
         start: usize,
         chars: &mut Chars<'_>,
+        breaks: &mut Vec<usize>,
         tokens: &mut Vec<Token>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> (Option<TokenKind>, Option<usize>) {
         let Some(end) = spec_end(source, start) else {
-            while chars.next_if(|&(_, c)| c != '\n').is_some() {}
-            return (
-                None,
-                self.end_line(start, chars.peek().is_none(), tokens, diagnostics),
+            let outer_multiline = self
+                .frames
+                .first()
+                .is_some_and(|f| f.kind == LiteralKind::MultilineString);
+            if !outer_multiline {
+                while chars.next_if(|&(_, c)| c != '\n').is_some() {}
+            }
+            let (cut, _) = self.end_line(
+                start,
+                chars.peek().is_none(),
+                source,
+                chars,
+                breaks,
+                tokens,
+                diagnostics,
             );
+            return (None, cut);
         };
         while chars.next_if(|&(i, _)| i < end).is_some() {}
         (
@@ -1282,6 +1680,15 @@ impl Brackets {
             None,
         )
     }
+}
+
+/// Shrinks `end` past trailing line breaks so a recovered token span never ends with `\n`.
+fn trim_line_end(source: &str, start: usize, mut end: usize) -> usize {
+    let bytes = source.as_bytes();
+    while end > start && matches!(bytes[end - 1], b'\n' | b'\r') {
+        end -= 1;
+    }
+    end
 }
 
 /// Reports `d`, an error that leaves a string literal without its end, unless an earlier error
@@ -1463,8 +1870,8 @@ thread_local! {
 /// Whether `token` can end a statement (Go's rule).
 fn can_end_statement(token: Option<&Token>) -> bool {
     use TokenKind::{
-        Break, Char, Continue, False, Float, Ident, Int, NoneKw, Question, RBrace, RBracket,
-        RParen, Return, SelfKw, SelfType, Str, StrTail, Todo, True, Underscore,
+        Break, Byte, ByteStr, Char, Continue, False, Float, Ident, Int, NoneKw, Question, RBrace,
+        RBracket, RParen, Return, SelfKw, SelfType, Str, StrTail, Todo, True, Underscore,
     };
     token.is_some_and(|t| {
         matches!(
@@ -1474,6 +1881,8 @@ fn can_end_statement(token: Option<&Token>) -> bool {
                 | Int(_)
                 | Float(_)
                 | Char(_)
+                | Byte(_)
+                | ByteStr(_)
                 | Str(_)
                 | StrTail(_)
                 | True
@@ -1736,6 +2145,7 @@ fn track_bracket(
 }
 
 /// One token per line, `line:col Kind text`; `Newline` and `Eof` print without text.
+/// Inside multiline tokens, `\r\n` is normalized to `\n` to match `selfhost/lexer.sisu`.
 pub(crate) fn dump(source: &str, tokens: &[Token]) -> String {
     let mut out = String::new();
     let lines = LineIndex::new(source);
@@ -1744,8 +2154,13 @@ pub(crate) fn dump(source: &str, tokens: &[Token]) -> String {
         write!(out, "{line}:{col} {}", t.kind.name())
             .expect("writing to a `String` should never fail");
         if !matches!(t.kind, TokenKind::Newline | TokenKind::Eof) {
-            write!(out, " {}", &source[t.span.range()])
-                .expect("writing to a `String` should never fail");
+            let text = &source[t.span.range()];
+            if text.contains('\n') && text.contains("\r\n") {
+                write!(out, " {}", text.replace("\r\n", "\n"))
+                    .expect("writing to a `String` should never fail");
+            } else {
+                write!(out, " {text}").expect("writing to a `String` should never fail");
+            }
         }
         out.push('\n');
     }
@@ -2142,11 +2557,13 @@ mod tests {
             TokenKind::CaretEq => 87,
             TokenKind::ShlEq => 88,
             TokenKind::ShrEq => 89,
+            TokenKind::Byte(_) => 90,
+            TokenKind::ByteStr(_) => 91,
         }
     }
 
     /// How many kinds `slot` has.
-    const KINDS: usize = 90;
+    const KINDS: usize = 92;
 
     /// The file that the check of `selfhost/lexer.sisu` lexes holds a token of each kind and each
     /// reserved word, so that the check sees every one. The reserved words are listed by hand, as
@@ -5622,6 +6039,426 @@ mod tests {
                 .filter(|t| t.kind == TokenKind::Newline)
                 .count();
             assert_eq!(breaks, expected, "{src}: {:?}", lexed.tokens);
+        }
+    }
+
+    #[test]
+    fn raw_and_multiline_strings_should_match_between_lf_and_crlf() {
+        // GIVEN multiline non-raw and raw string literals with escapes, dedent, and line joins
+        let lf = concat!(
+            "fn main() {\n",
+            "    let s = \"\"\"\n",
+            "        first\n",
+            "          indented\n",
+            "\n",
+            "        \"q\" and \"\" and \\\"\\\"\\\"\n",
+            "        a\\nb\\tc\n",
+            "        joined\\\n",
+            "        line\n",
+            "        \"\"\"\n",
+            "    let a = r\"\"\"\n",
+            "        a\\nb {x}\\\n",
+            "        c\n",
+            "        \"\"\"\n",
+            "    let b = r#\"\"\"\n",
+            "        keep \"\"\" and \\t\n",
+            "        \"\"\"#\n",
+            "    let c = \"\"\"\n",
+            "    {x} a\n",
+            "    b {y}\n",
+            "    c\n",
+            "    \"\"\"\n",
+            "}\n",
+        );
+        let crlf = lf.replace('\n', "\r\n");
+        // WHEN both LF and CRLF sources are lexed
+        let lex_lf = lex(lf).expect("LF source should lex");
+        let lex_crlf = lex(&crlf).expect("CRLF source should lex");
+        // THEN decoded string values match and every `\n` offset is recorded in `breaks`
+        assert_eq!(lex_lf.diagnostics, []);
+        assert_eq!(lex_crlf.diagnostics, []);
+        let strs = |toks: &[Token]| -> Vec<String> {
+            toks.iter()
+                .filter_map(|t| match &t.kind {
+                    TokenKind::Str(s)
+                    | TokenKind::StrHead(s)
+                    | TokenKind::StrMiddle(s)
+                    | TokenKind::StrTail(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(strs(&lex_lf.tokens), strs(&lex_crlf.tokens));
+        assert_eq!(
+            strs(&lex_lf.tokens),
+            vec![
+                "first\n  indented\n\n\"q\" and \"\" and \"\"\"\na\nb\tc\njoinedline",
+                "a\\nb {x}\\\nc",
+                "keep \"\"\" and \\t",
+                "",
+                " a\nb ",
+                "\nc",
+            ]
+        );
+        let expected_breaks =
+            |s: &str| -> Vec<usize> { s.match_indices('\n').map(|(i, _)| i).collect() };
+        assert_eq!(lex_lf.breaks, expected_breaks(lf));
+        assert_eq!(lex_crlf.breaks, expected_breaks(&crlf));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "table-driven test covering all multiline and raw string error cases"
+    )]
+    fn multiline_and_raw_string_errors_should_report_exact_codes_and_spans() {
+        // GIVEN invalid multiline and raw string cases followed by code on later lines
+        let cases = [
+            (
+                "fn main() {\n    let _ = \"\"\"hello\"\"\"\n}\n",
+                Code::MultilineStringDelimiter,
+                2,
+                16,
+            ),
+            (
+                "fn main() {\n    let _ = \"\"\" // comment\n    hi\n    \"\"\"\n}\n",
+                Code::MultilineStringDelimiter,
+                2,
+                17,
+            ),
+            (
+                "fn main() {\n    let _ = \"\"\"\n    a\\ \n    b\n    \"\"\"\n}\n",
+                Code::UnknownEscape,
+                3,
+                6,
+            ),
+            (
+                "fn main() {\n    let _ = \"\"\"\n    hi\"\"\"\n}\n",
+                Code::MultilineStringDelimiter,
+                3,
+                7,
+            ),
+            (
+                "fn main() {\n    let _ = \"\"\"\n  hi\n    \"\"\"\n}\n",
+                Code::MultilineStringIndent,
+                3,
+                1,
+            ),
+            (
+                "fn main() {\n    let _ = \"\"\"\n  {x}\n    \"\"\"\n}\n",
+                Code::MultilineStringIndent,
+                3,
+                1,
+            ),
+            (
+                "fn main() {\n    let _ = \"\"\"\n\thi\n    \"\"\"\n}\n",
+                Code::MultilineStringIndent,
+                3,
+                1,
+            ),
+            (
+                "fn main() {\n    let _ = \"{ \"\"\"\n    x\n    \"\"\" }\"\n}\n",
+                Code::MultilineStringDelimiter,
+                2,
+                16,
+            ),
+            (
+                "fn main() {\n    let _ = r\"unclosed\n}\n",
+                Code::LiteralNotClosed,
+                2,
+                13,
+            ),
+            (
+                "fn main() {\n    let _ = r#\"unclosed\"\n}\n",
+                Code::LiteralNotClosed,
+                2,
+                13,
+            ),
+            (
+                "fn main() {\n    let _ = r#\"\"\"hello\n}\n",
+                Code::LiteralNotClosed,
+                2,
+                13,
+            ),
+            (
+                "fn main() {\n    let _ = \"\"\"\n    unclosed",
+                Code::LiteralNotClosed,
+                2,
+                13,
+            ),
+            (
+                "fn main() {\n    let _ = \"\"\"\n    {a +\n    b}\n    \"\"\"\n}\n",
+                Code::LiteralNotClosed,
+                3,
+                5,
+            ),
+            (
+                "fn main() {\n    let _ = \"\"\"\n    {\"unclosed\n    \"\"\"\n}\n",
+                Code::LiteralNotClosed,
+                3,
+                6,
+            ),
+            (
+                "fn main() {\n    let _ = \"\"\"\n    {a // note}\n    \"\"\"\n}\n",
+                Code::CommentInInterpolation,
+                3,
+                8,
+            ),
+        ];
+        // WHEN each case is lexed
+        // THEN exactly one diagnostic is reported at the expected code, line, and column,
+        // and all `\n` offsets are preserved in `breaks`
+        for (src, code, line, col) in cases {
+            let lexed = lex(src).unwrap_or_else(|e| panic!("expected recovery for {src:?}: {e:?}"));
+            assert_eq!(
+                lexed.diagnostics.len(),
+                1,
+                "expected 1 diagnostic for {src:?}, got {:?}",
+                lexed.diagnostics
+            );
+            assert_eq!(at(src, &lexed.diagnostics[0]), (code, line, col), "{src:?}");
+            let expected_breaks: Vec<usize> = src.match_indices('\n').map(|(i, _)| i).collect();
+            assert_eq!(lexed.breaks, expected_breaks, "breaks mismatch for {src:?}");
+        }
+    }
+
+    #[test]
+    fn multiline_cut_recovery_should_preserve_following_semicolon_and_paren() {
+        // GIVEN cut multiline interpolations followed immediately by `)` or `; let y = 1`
+        let cases = [
+            (
+                "fn main() {\n    print(\"\"\"\n    {v:\"}\"\"\")\n}\n",
+                Code::LiteralNotClosed,
+            ),
+            (
+                "fn main() {\n    let _ = \"\"\"\n    {a // n}\n    \"\"\"; let y = 1\n}\n",
+                Code::CommentInInterpolation,
+            ),
+            (
+                "fn main() {\n    let _ = \"\"\"\n    {a +\n    b}\n    \"\"\"; let y = 1\n}\n",
+                Code::LiteralNotClosed,
+            ),
+        ];
+        // WHEN each source is lexed
+        // THEN only the cut diagnostic is reported, with zero W0007 warnings, balanced tokens,
+        // and the tokens immediately after the closing `"""` preserved
+        for (src, code) in cases {
+            let lexed = lex(src).unwrap_or_else(|e| panic!("expected recovery for {src:?}: {e:?}"));
+            assert_eq!(
+                lexed.diagnostics.len(),
+                1,
+                "{src:?}: {:?}",
+                lexed.diagnostics
+            );
+            assert_eq!(lexed.diagnostics[0].code(), code, "{src:?}");
+            assert!(
+                lexed.warnings.is_empty(),
+                "expected no W0007 warnings for {src:?}, got {:?}",
+                lexed.warnings
+            );
+            let expected_breaks: Vec<usize> = src.match_indices('\n').map(|(i, _)| i).collect();
+            assert_eq!(lexed.breaks, expected_breaks, "breaks mismatch for {src:?}");
+            if src.contains("print(") {
+                let rparens = lexed
+                    .tokens
+                    .iter()
+                    .filter(|t| t.kind == TokenKind::RParen)
+                    .count();
+                assert_eq!(rparens, 2, "{src:?}: {:?}", lexed.tokens);
+            } else {
+                let has_y = lexed
+                    .tokens
+                    .iter()
+                    .any(|t| t.kind == TokenKind::Ident(Symbol::intern("y")));
+                assert!(
+                    has_y,
+                    "missing `y` after `;` for {src:?}: {:?}",
+                    lexed.tokens
+                );
+                let has_sep_newline = lexed
+                    .tokens
+                    .iter()
+                    .any(|t| t.kind == TokenKind::Newline && lexed.source.text(t.span) == ";");
+                assert!(
+                    has_sep_newline,
+                    "missing separator `;` newline for {src:?}: {:?}",
+                    lexed.tokens
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "table test covering every byte-literal lexer diagnostic row"
+    )]
+    fn byte_literal_diagnostics_should_report_exact_codes_spans_and_fixes() {
+        // GIVEN byte literals and byte string literals with lexical errors
+        type ByteDiagCase<'a> = (
+            &'a str,
+            Code,
+            (usize, usize, &'a str),
+            Option<&'a [(usize, usize, &'a str)]>,
+        );
+        let wrap = |expr: &str| format!("fn main() {{\n    let _ = {expr}\n}}");
+        let cases: &[ByteDiagCase<'_>] = &[
+            ("b''", Code::NotOneCodePoint, (2, 13, "b''"), None),
+            (
+                "b'ab'",
+                Code::NotOneCodePoint,
+                (2, 13, "b'ab'"),
+                Some(&[(1, 2, "\""), (4, 5, "\"")]),
+            ),
+            (
+                "b'\\x41\\x42'",
+                Code::NotOneCodePoint,
+                (2, 13, "b'\\x41\\x42'"),
+                Some(&[(1, 2, "\""), (10, 11, "\"")]),
+            ),
+            (
+                "b'a\"b'",
+                Code::NotOneCodePoint,
+                (2, 13, "b'a\"b'"),
+                Some(&[]),
+            ),
+            (
+                "b'{a'",
+                Code::NotOneCodePoint,
+                (2, 13, "b'{a'"),
+                Some(&[(1, 2, "\""), (4, 5, "\"")]),
+            ),
+            ("b'\\u{41}'", Code::UnknownEscape, (2, 15, "\\u"), Some(&[])),
+            (
+                "b\"\\{a}\"",
+                Code::UnknownEscape,
+                (2, 15, "\\{"),
+                Some(&[(2, 2, "\\")]),
+            ),
+            ("\"\\x41\"", Code::UnknownEscape, (2, 14, "\\x"), None),
+            ("b'\\x1'", Code::MalformedByteEscape, (2, 15, "\\x1"), None),
+            ("b'\\x\\''", Code::MalformedByteEscape, (2, 15, "\\x"), None),
+            (
+                "b\"\\xGGabc\"",
+                Code::MalformedByteEscape,
+                (2, 15, "\\xGG"),
+                None,
+            ),
+            ("b'ä'", Code::NonAsciiInByteLiteral, (2, 15, "ä"), None),
+            ("b\"ä\"", Code::NonAsciiInByteLiteral, (2, 15, "ä"), None),
+            ("br\"ä\"", Code::NonAsciiInByteLiteral, (2, 16, "ä"), None),
+            ("b\"unclosed", Code::LiteralNotClosed, (2, 13, "b\""), None),
+            (
+                "br#\"unclosed",
+                Code::LiteralNotClosed,
+                (2, 13, "br#\""),
+                None,
+            ),
+        ];
+        // WHEN each program is lexed
+        // THEN each reports exactly one diagnostic with the expected code, span, and fix
+        for &(expr, code, (line, col, text), fix_spec) in cases {
+            let src = wrap(expr);
+            let expr_base = src.find(expr).expect("expr should be in wrapped src");
+            let lexed =
+                lex(&src).unwrap_or_else(|e| panic!("expected recovery for {expr:?}: {e:?}"));
+            assert_eq!(
+                lexed.diagnostics.len(),
+                1,
+                "{expr:?}: {:?}",
+                lexed.diagnostics
+            );
+            let d = &lexed.diagnostics[0];
+            assert_eq!(d.code(), code, "{expr:?}");
+            let (got_line, got_col) = line_col(&src, d.span().start());
+            assert_eq!(
+                (got_line, got_col, lexed.source.text(d.span())),
+                (line, col, text),
+                "{expr:?}"
+            );
+            if let Some(expected_edits) = fix_spec {
+                if expected_edits.is_empty() {
+                    assert!(
+                        d.fixes().is_empty(),
+                        "{expr:?}: expected no fix, got {:?}",
+                        d.fixes()
+                    );
+                } else {
+                    assert_eq!(d.fixes().len(), 1, "{expr:?}: {:?}", d.fixes());
+                    let fix = &d.fixes()[0];
+                    assert!(!fix.safe(), "{expr:?}: fix should be unsafe");
+                    let got_edits: Vec<(usize, usize, &str)> = fix
+                        .edits()
+                        .iter()
+                        .map(|e| {
+                            (
+                                e.span().start() - expr_base,
+                                e.span().end() - expr_base,
+                                e.replacement(),
+                            )
+                        })
+                        .collect();
+                    assert_eq!(got_edits.as_slice(), expected_edits, "{expr:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn byte_multiline_delimiters_should_report_one_e0200_with_zero_cascade() {
+        // GIVEN unsupported multiline byte string forms followed by a statement
+        let cases = [
+            "fn main() {\n    let _ = b\"\"\"\n    hi\n    \"\"\"\n    let y = 1\n}\n",
+            "fn main() {\n    let _ = b\"\"\"hi\"\"\"\n    let y = 1\n}\n",
+            "fn main() {\n    let _ = br\"\"\"\n    hi\n    \"\"\"\n    let y = 1\n}\n",
+            "fn main() {\n    let _ = br#\"\"\"\n    hi\n    \"\"\"#\n    let y = 1\n}\n",
+        ];
+        // WHEN each source is lexed
+        // THEN exactly one E0200 is reported at 2:13 with exact breaks and post-literal lines
+        for src in cases {
+            let lexed = lex(src).unwrap_or_else(|e| panic!("expected recovery for {src:?}: {e:?}"));
+            assert_eq!(
+                lexed.diagnostics.len(),
+                1,
+                "{src:?}: {:?}",
+                lexed.diagnostics
+            );
+            let d = &lexed.diagnostics[0];
+            assert_eq!(d.code(), Code::MultilineStringDelimiter, "{src:?}");
+            assert_eq!(line_col(src, d.span().start()), (2, 13), "{src:?}");
+            let expected_breaks: Vec<usize> = src.match_indices('\n').map(|(i, _)| i).collect();
+            assert_eq!(lexed.breaks, expected_breaks, "{src:?}");
+            let y_tok = lexed
+                .tokens
+                .iter()
+                .find(|t| t.kind == TokenKind::Ident(Symbol::intern("y")))
+                .expect("should keep `y` after recovery");
+            let expected_y_line = src.lines().count() - 1;
+            assert_eq!(
+                line_col(src, y_tok.span.start()).0,
+                expected_y_line,
+                "{src:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn unclosed_multiline_recovery_should_not_emit_a_span_ending_with_newline() {
+        // GIVEN sources where multiline opening recovery, byte-multiline recovery, or cut
+        // interpolation recovery scans to EOF ending with `\n`
+        let cases = [
+            "// header\n// WHEN check(((r3  a\n    \"\"\", 1)\n}\n",
+            "fn main() {\n    let _ = b\"\"\"hi\n}\n",
+            "fn main() {\n    let _ = \"\"\"\n    {a +\n    b}\n",
+        ];
+        // WHEN front-end diagnostics are rendered
+        // THEN no diagnostic panics on a span ending with a line break
+        for src in cases {
+            let lines = LineIndex::new(src);
+            let (_, diagnostics) = crate::front_end::front_end(src);
+            for d in &diagnostics {
+                drop(d.render("test.sisu", src, &lines, false));
+            }
         }
     }
 }

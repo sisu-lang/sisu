@@ -4818,6 +4818,43 @@ fn selfhost_lexer_should_match_emit_tokens_on_a_semicolon_at_the_start() {
     );
 }
 
+/// GIVEN multiline strings with CRLF, `\r\r\n`, EOF without a trailing newline,
+/// a `;` immediately after closing `"""`, and interpolations
+/// WHEN each build of the lexer reads them
+/// THEN the tokens match `sisu build --emit tokens` byte for byte
+#[test]
+fn selfhost_lexer_should_match_emit_tokens_on_multiline_edge_cases() {
+    let cases = [
+        (
+            "crlf",
+            "fn main() {\r\n    let s = \"\"\"\r\n        a\r\n        b\r\n        \"\"\"\r\n}\r\n",
+        ),
+        (
+            "cr_cr_lf",
+            "fn main() {\r\r\n    let s = \"\"\"\r\n        a\r\r\n        \"\"\"\r\r\n}\r\r\n",
+        ),
+        ("eof_no_newline", "let s = \"\"\"\n    hi\n    \"\"\""),
+        (
+            "semi_after_close",
+            "fn main() {\n    let s = \"\"\"\n    hi\n    \"\"\"; let x = 1\n}\n",
+        ),
+        (
+            "interp",
+            "fn main() {\n    let s = \"\"\"\n    {a} and {b:.2}\\\n    !\n    \"\"\"\n}\n",
+        ),
+        (
+            "raw_and_hashes",
+            "fn main() {\n    let a = r#\"\"\"#\n    let b = r#\"\"\"\n    keep \"\"\" here\n    \"\"\"#\n}\n",
+        ),
+    ];
+    for (name, input) in cases {
+        compare_text(
+            &format!("selfhost_lexer_should_match_emit_tokens_on_multiline_edge_cases_{name}"),
+            input,
+        );
+    }
+}
+
 /// GIVEN a program using all bitwise tokens, `&` and `|` in expressions, and nested generic `>>`
 /// and `>>=` closings
 /// WHEN each build of the lexer reads it

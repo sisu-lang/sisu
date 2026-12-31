@@ -10482,3 +10482,34 @@ fn main() {
         "expected `load i32 ..., align 1` in helper:\n{helper}"
     );
 }
+
+#[test]
+fn byte_string_literal_should_emit_alloc_and_copy_bytes() {
+    // GIVEN a 32-byte non-empty byte string literal and an empty byte string literal
+    let src = "\
+fn nonempty() -> [u8] {
+    b\"0123456789abcdef0123456789abcdef\"
+}
+fn empty() -> [u8] {
+    b\"\"
+}
+fn main() {
+    let _a = nonempty()
+    let _b = empty()
+}
+";
+    let context = Context::create();
+    // WHEN compiled without optimization
+    let ir = compiled(&context, src).print_to_string().to_string();
+    let nonempty = function_body(&ir, "@sisu.nonempty(");
+    let empty = function_body(&ir, "@sisu.empty(");
+    // THEN nonempty calls `@sisu_alloc_small` once and `@llvm.memcpy` once with zero byte stores
+    let alloc_count = nonempty.matches("@sisu_alloc_small(").count();
+    let memcpy_count = nonempty.matches("@llvm.memcpy.").count();
+    let byte_store_count = nonempty.matches("store i8 ").count();
+    assert_eq!(alloc_count, 1, "nonempty:\n{nonempty}");
+    assert_eq!(memcpy_count, 1, "nonempty:\n{nonempty}");
+    assert_eq!(byte_store_count, 0, "nonempty:\n{nonempty}");
+    // AND empty emits zero `@llvm.memcpy` calls
+    assert_eq!(empty.matches("@llvm.memcpy.").count(), 0, "empty:\n{empty}");
+}

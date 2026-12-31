@@ -172,6 +172,7 @@ impl Printer<'_> {
             Rvalue::Use(operand) => self.operand(operand),
             Rvalue::Copy(place) => format!("copy {}", self.place(place)),
             Rvalue::CopyStr(text) => format!("copy {text:?}"),
+            Rvalue::ByteStr(bytes) => format!("bytes \"{}\"", bytes.escape_ascii()),
             Rvalue::Borrow(place) => format!("borrow {}", self.place(place)),
             Rvalue::Unwrap(operand) => format!("unwrap {}", self.operand(operand)),
             Rvalue::Call { func, args, .. } => {

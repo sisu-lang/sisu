@@ -1,0 +1,10 @@
+error[E0199]: byte literals only accept ASCII characters
+ --> E0199.sisu:2:15
+  |
+2 |     let _ = b'ä'
+  |               ^
+  |
+  = help: write `\xHH` with two hex digits for a byte above 0x7F
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0199

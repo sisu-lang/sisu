@@ -7,7 +7,8 @@
 //! `define_array_helper`.
 
 use inkwell::intrinsics::Intrinsic;
-use inkwell::values::{BasicValueEnum, FunctionValue, IntValue, PointerValue};
+use inkwell::module::Linkage;
+use inkwell::values::{BasicValueEnum, FunctionValue, IntValue, PointerValue, UnnamedAddress};
 use inkwell::{AddressSpace, IntPredicate};
 
 use super::abi::{
@@ -892,6 +893,27 @@ impl<'ctx> Codegen<'ctx, '_> {
             self.store_tagged(slot, *value, self.element_tag);
         }
         self.make_value(array, data, len)
+    }
+
+    /// The byte string literal `bytes` as an independent RC=1 `[u8]` value.
+    pub(super) fn bytes_lit(&self, bytes: &[u8]) -> BasicValueEnum<'ctx> {
+        let i64_type = self.context.i64_type();
+        let len = u64::try_from(bytes.len())
+            .expect("a byte string literal should have fewer than 2^64 bytes");
+        let len_const = i64_type.const_int(len, false);
+        let array = self.alloc_array(Type::U8, len_const, None);
+        let data = self.array_data(Type::U8, array);
+        if !bytes.is_empty() {
+            let init = self.context.const_string(bytes, false);
+            let global = self.module.add_global(init.get_type(), None, "bytes");
+            global.set_initializer(&init);
+            global.set_constant(true);
+            global.set_unnamed_address(UnnamedAddress::Global);
+            global.set_alignment(1);
+            global.set_linkage(Linkage::Private);
+            self.copy_bytes(data, global.as_pointer_value(), len_const);
+        }
+        self.make_value(array, data, len_const)
     }
 
     /// `[filler; count]` of type `ty`; a negative or oversized `count` panics at `span`. Every

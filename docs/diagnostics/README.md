@@ -96,7 +96,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0089](E0089.md) | error | unknown escape |
 | [E0090](E0090.md) | error | malformed `\u` escape |
 | [E0091](E0091.md) | error | escape that is not a Unicode scalar value |
-| [E0092](E0092.md) | error | `char` literal that is not one code point |
+| [E0092](E0092.md) | error | `char` or byte literal with wrong length |
 | [E0093](E0093.md) | error | literal that is not closed |
 | [E0094](E0094.md) | error | arithmetic on `char` |
 | [E0095](E0095.md) | error | `}` in a string |
@@ -200,6 +200,10 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0195](E0195.md) | error | bitwise operator needs parentheses |
 | [E0196](E0196.md) | error | shift amount out of range |
 | [E0197](E0197.md) | error | projection in associated type binding |
+| [E0198](E0198.md) | error | malformed `\x` byte escape |
+| [E0199](E0199.md) | error | non-ASCII character in byte literal |
+| [E0200](E0200.md) | error | invalid multiline string delimiter |
+| [E0201](E0201.md) | error | multiline string indentation mismatch |
 | [W0001](W0001.md) | warning | unreachable code |
 | [W0002](W0002.md) | warning | variable that is never reassigned |
 | [W0003](W0003.md) | warning | `todo` left in the program |

@@ -16,6 +16,7 @@ mod arrays;
 mod assoc_bindings;
 mod attributes;
 mod bitwise;
+mod byte_literals;
 mod cases;
 mod chars;
 mod conformances;

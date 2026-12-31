@@ -1,0 +1,18 @@
+error[E0199]: byte literals only accept ASCII characters
+ --> E0199-non-ascii-byte.sisu:5:15
+  |
+5 |     let _ = b'ä'
+  |               ^
+  |
+  = help: write `\xHH` with two hex digits for a byte above 0x7F
+
+error[E0199]: byte literals only accept ASCII characters
+ --> E0199-non-ascii-byte.sisu:8:16
+  |
+8 |     let _ = br"ä"
+  |                ^
+  |
+  = help: use a non-raw byte string (`b"..."`) with `\xHH` for a byte above 0x7F
+
+sisu: 2 errors
+sisu: for more on a code, run `sisu explain <code>`: E0199

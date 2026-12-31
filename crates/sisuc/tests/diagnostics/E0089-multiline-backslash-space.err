@@ -1,0 +1,14 @@
+error[E0089]: unknown escape `\` followed by U+0020
+ --> E0089-multiline-backslash-space.sisu:6:6
+  |
+6 |     a\
+  |      ^^
+  |
+  = help: the escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'`, `\{`, `\}` and `\u{...}`
+help: if you meant a backslash, write `\\`
+  |
+6 |     a\\
+  |      +
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0089

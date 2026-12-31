@@ -1047,6 +1047,9 @@ impl Gen<'_> {
         synth: bool,
         mut open: Option<super::OpenLocal>,
     ) -> Info {
+        if *element == Ty::Int(IntType::U8) && open.is_none() && self.pick(3) == 0 {
+            return self.byte_string_literal(max, synth);
+        }
         let least = if synth {
             element.least()
         } else {
@@ -1623,6 +1626,11 @@ impl Gen<'_> {
     fn written_literal(&mut self, ty: &Ty, max: u64, synth: bool) -> (Info, bool) {
         match ty {
             Ty::Int(int) => {
+                if *int == IntType::U8 && self.pick(3) == 2 {
+                    let (text, value) = self.byte_literal();
+                    self.w.text(&text);
+                    return (Info::literal(0, Some(value)), false);
+                }
                 // `T.min`, `T.max`, and SE-0213 `T(lit)` are self-typed.
                 let typed = !self.ctx.bare && (synth && *int != IntType::I64 || self.pick(6) == 5);
                 let (text, value) = self.int_literal_for(*int, typed);
@@ -1649,8 +1657,39 @@ impl Gen<'_> {
             Ty::String => {
                 let len = self.upto(max.min(8));
                 let text = self.string_text(len, STRING_CHARS.len());
-                self.w.text(&format!("\"{text}\""));
-                (Info::literal(len, None), true)
+                if !self.ctx.one_line
+                    && !self.ctx.bare
+                    && max >= 4
+                    && self.cu.choose_index(8).unwrap_or(0) >= 3
+                {
+                    let safe_len = len.min(max - 3);
+                    let safe: String = (0..safe_len)
+                        .map(|_| STRING_CHARS[self.cu.choose_index(ASCII_CHARS).unwrap_or(0)])
+                        .collect();
+                    let (written, actual_len) = match self.cu.choose_index(5).unwrap_or(0) {
+                        0 => (format!("r\"{safe}\""), safe_len),
+                        1 => (format!("r#\"{safe}\"\"#"), safe_len + 1),
+                        2 => {
+                            let half = safe_len / 2;
+                            let part =
+                                &safe[..usize::try_from(half).expect("half should fit in usize")];
+                            (
+                                format!("\"\"\"\n    {part}\\\n    {part}\n    \"\"\""),
+                                half * 2,
+                            )
+                        }
+                        3 => (format!("r\"\"\"\n    {safe}\\n\n    \"\"\""), safe_len + 2),
+                        _ => (
+                            format!("r#\"\"\"\n    {safe}\"\"\"\n    \"\"\"#"),
+                            safe_len + 3,
+                        ),
+                    };
+                    self.w.text(&written);
+                    (Info::literal(actual_len, None), true)
+                } else {
+                    self.w.text(&format!("\"{text}\""));
+                    (Info::literal(len, None), true)
+                }
             }
             Ty::Struct { .. } => (self.object(ty), false),
             Ty::Enum { .. } => (self.variant(ty, max, None), false),
@@ -1719,6 +1758,58 @@ impl Gen<'_> {
             _ => format!("{n:#b}"),
         };
         (text, i128::from(n))
+    }
+
+    /// A byte literal (`b'a'` or `b'\xHH'`) of concrete type `u8`, and its value.
+    fn byte_literal(&mut self) -> (String, i128) {
+        let n = u8::try_from(self.int(0, 255)).expect("0..=255 should fit in u8");
+        let text = if n.is_ascii_alphanumeric() && self.pick(2) == 0 {
+            format!("b'{}'", n as char)
+        } else {
+            format!("b'\\x{n:02x}'")
+        };
+        (text, i128::from(n))
+    }
+
+    /// `len` random ASCII characters safe inside byte strings and raw byte strings.
+    fn ascii_bytes(&mut self, len: u64) -> String {
+        (0..len)
+            .map(|_| STRING_CHARS[self.cu.choose_index(ASCII_CHARS).unwrap_or(0)])
+            .collect()
+    }
+
+    /// A byte string literal (`b"..."`, `br"..."`, or `br#"..."#`) of type `[u8]`.
+    fn byte_string_literal(&mut self, max: u64, synth: bool) -> Info {
+        let form = if synth && max >= 1 {
+            1 + self.pick(3)
+        } else if max == 0 {
+            0
+        } else {
+            self.pick(4)
+        };
+        let (written, actual_len) = match form {
+            0 => (String::from("b\"\""), 0),
+            1 if max >= 2 => {
+                let len = self.upto((max - 2).min(6));
+                let ascii = self.ascii_bytes(len);
+                (format!("b\"{ascii}\\x00\\xff\""), len + 2)
+            }
+            2 if max >= 2 => {
+                let len = self.upto((max - 2).min(6));
+                let ascii = self.ascii_bytes(len);
+                (format!("br\"{ascii}\\n\""), len + 2)
+            }
+            _ => {
+                let len = self.upto(max.saturating_sub(1).min(6));
+                let ascii = self.ascii_bytes(len);
+                (format!("br#\"{ascii}\"\"#"), len + 1)
+            }
+        };
+        self.w.text(&written);
+        Info {
+            len: actual_len,
+            ..Info::leaf(actual_len)
+        }
     }
 
     /// A literal of integer width `int`, optionally wrapped as SE-0213 `T(lit)` or `T.min`/`T.max`.
@@ -2460,6 +2551,9 @@ impl Gen<'_> {
     /// `"text{part:spec}..."`, the parts' printed lengths summed within `max`.
     pub(crate) fn interpolate(&mut self, max: u64) -> Info {
         let one_line = std::mem::replace(&mut self.ctx.one_line, true);
+        let sites_before = self.w.out.sites.len();
+        let prog_at = self.w.out.program.len();
+        let rew_at = self.w.out.rewritten.len();
         self.w.text("\"");
         let mut size = 0;
         let mut parts = Vec::new();
@@ -2540,7 +2634,23 @@ impl Gen<'_> {
             }
             parts.push(info);
         }
-        self.w.text("\"");
+        if !one_line
+            && !self.ctx.bare
+            && self.w.out.sites.len() == sites_before
+            && self.cu.choose_index(4).unwrap_or(0) == 3
+        {
+            self.w
+                .out
+                .program
+                .replace_range(prog_at..=prog_at, "\"\"\"\n    ");
+            self.w
+                .out
+                .rewritten
+                .replace_range(rew_at..=rew_at, "\"\"\"\n    ");
+            self.w.text("\\\n    \"\"\"");
+        } else {
+            self.w.text("\"");
+        }
         self.ctx.one_line = one_line;
         Info::of(&parts, size, true)
     }
@@ -3302,11 +3412,20 @@ impl Gen<'_> {
     /// a literal, `lo..hi`, `lo..=hi`, or, if `alternatives`, `lo | n`; and the least value
     /// above every value it matches.
     fn range_pattern(&mut self, ty: &Ty, lo: i64, alternatives: bool) -> (String, i64) {
+        let use_byte = *ty == Ty::Int(IntType::U8) && self.pick(2) == 0;
         let text = |n: i64| match ty {
             Ty::Char => format!(
                 "'{}'",
                 char::from(u8::try_from(n).expect("a tested char should be a letter"))
             ),
+            Ty::Int(IntType::U8) if use_byte => {
+                let b = u8::try_from(n).expect("a tested u8 pattern should fit in u8");
+                if b.is_ascii_alphanumeric() {
+                    format!("b'{}'", b as char)
+                } else {
+                    format!("b'\\x{b:02x}'")
+                }
+            }
             _ => n.to_string(),
         };
         match self.pick(if alternatives { 4 } else { 3 }) {

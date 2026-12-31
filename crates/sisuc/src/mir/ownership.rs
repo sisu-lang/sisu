@@ -158,8 +158,11 @@ impl Placer<'_> {
             | Rvalue::Print { operand: op, .. }
             | Rvalue::Dbg { operand: op, .. } => self.operand(op),
             Rvalue::Copy(place) | Rvalue::Borrow(place) => self.place(place),
-            Rvalue::CopyStr(_) | Rvalue::FuncRef { .. } | Rvalue::ReadLine | Rvalue::Out { .. } => {
-            }
+            Rvalue::CopyStr(_)
+            | Rvalue::ByteStr(_)
+            | Rvalue::FuncRef { .. }
+            | Rvalue::ReadLine
+            | Rvalue::Out { .. } => {}
             Rvalue::CallValue { callee, args, .. } => {
                 self.operand(callee);
                 for op in args {

@@ -1,0 +1,8 @@
+// GIVEN an unindented line inside an indented multiline string
+// WHEN checked
+// THEN it reports E0201 at column 1 without panicking
+fn main() {
+    let _ = """
+hello
+    """
+}
