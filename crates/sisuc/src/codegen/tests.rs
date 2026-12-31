@@ -10661,3 +10661,103 @@ fn main() {
         .verify()
         .expect("optimized module should pass verification");
 }
+
+/// GIVEN synthetic IR with a single self-loop, a nested struct self-loop, duplicate switch edges
+/// to the same block, and an untouched function
+/// WHEN `scalarize_struct_phis` runs
+/// THEN the module verifies, zero struct phis remain, and only changed functions are returned
+#[test]
+fn scalarize_struct_phis_should_handle_self_loops_and_duplicate_edges() {
+    fn build_self_loop<'ctx>(
+        context: &'ctx Context,
+        module: &Module<'ctx>,
+        builder: &Builder<'ctx>,
+        name: &str,
+        ty: StructType<'ctx>,
+        dup_switch: bool,
+    ) -> FunctionValue<'ctx> {
+        let i64_ty = context.i64_type();
+        let f = module.add_function(name, ty.fn_type(&[i64_ty.into(), ty.into()], false), None);
+        let entry = context.append_basic_block(f, "entry");
+        let loop_bb = context.append_basic_block(f, "loop");
+        let exit = context.append_basic_block(f, "exit");
+        let tag = f
+            .get_nth_param(0)
+            .expect("tag param should exist")
+            .into_int_value();
+        let init = f
+            .get_nth_param(1)
+            .expect("init param should exist")
+            .into_struct_value();
+        builder.position_at_end(entry);
+        builder
+            .build_unconditional_branch(loop_bb)
+            .expect("entry branch should build");
+        builder.position_at_end(loop_bb);
+        let phi = builder.build_phi(ty, "p").expect("struct phi should build");
+        let self_val = phi.as_basic_value();
+        phi.add_incoming(&[(&init, entry), (&self_val, loop_bb)]);
+        if dup_switch {
+            phi.add_incoming(&[(&self_val, loop_bb)]);
+            let cases = [
+                (i64_ty.const_int(0, false), loop_bb),
+                (i64_ty.const_int(1, false), loop_bb),
+            ];
+            builder
+                .build_switch(tag, exit, &cases)
+                .expect("switch should build");
+        } else {
+            let cond = builder
+                .build_int_compare(IntPredicate::NE, tag, i64_ty.const_zero(), "cond")
+                .expect("cond should build");
+            builder
+                .build_conditional_branch(cond, loop_bb, exit)
+                .expect("cond branch should build");
+        }
+        builder.position_at_end(exit);
+        builder
+            .build_return(Some(&self_val))
+            .expect("return should build");
+        f
+    }
+
+    let context = Context::create();
+    let module = context.create_module("scalarize_cases");
+    let builder = context.create_builder();
+    let i64_ty = context.i64_type();
+    let inner_ty = context.struct_type(&[i64_ty.into(), i64_ty.into()], false);
+    let outer_ty = context.struct_type(&[inner_ty.into(), i64_ty.into()], false);
+
+    let f_single = build_self_loop(&context, &module, &builder, "single_self", inner_ty, false);
+    let f_nested = build_self_loop(
+        &context,
+        &module,
+        &builder,
+        "nested_dup_switch",
+        outer_ty,
+        true,
+    );
+    let f_untouched =
+        module.add_function("untouched", i64_ty.fn_type(&[i64_ty.into()], false), None);
+    let entry3 = context.append_basic_block(f_untouched, "entry");
+    builder.position_at_end(entry3);
+    let arg3 = f_untouched
+        .get_nth_param(0)
+        .expect("arg param should exist");
+    builder
+        .build_return(Some(&arg3))
+        .expect("return should build");
+
+    module.verify().expect("input module should verify");
+    let changed = scalarize_struct_phis(&module);
+    module
+        .verify()
+        .expect("scalarized module should pass verification");
+    let changed_names: Vec<_> = changed
+        .iter()
+        .map(|f| f.get_name().to_str().expect("name should be utf-8"))
+        .collect();
+    assert_eq!(changed_names, vec!["single_self", "nested_dup_switch"]);
+    assert_eq!(struct_phi_count(f_single), 0);
+    assert_eq!(struct_phi_count(f_nested), 0);
+}

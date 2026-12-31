@@ -2253,15 +2253,6 @@ pub(crate) fn pipeline(level: OptLevel) -> &'static str {
     }
 }
 
-/// The pipeline of a sanitized build: `pipeline`, then `asan`, as `clang` runs it. `asan` is a
-/// module pass, so the `-O0` pipeline wraps its `mem2reg` in `function(...)`.
-fn sanitized_pipeline(level: OptLevel) -> String {
-    match level {
-        OptLevel::O0 => "always-inline,function(mem2reg),asan".to_owned(),
-        OptLevel::O2 | OptLevel::O3 => format!("{},asan", pipeline(level)),
-    }
-}
-
 /// Marks each Sisu function in `names`, comma separated, `noinline` so that the optimizer keeps
 /// it. The `o2-calls` check uses this to read a caller's own calls; a name that is not a
 /// function or has `alwaysinline` is skipped.
@@ -2407,7 +2398,7 @@ fn text_part(ty: Type) -> bool {
 }
 
 /// The cleanup pipeline that runs after `scalarize_struct_phis` splits aggregate phis.
-const SCALARIZE_CLEANUP_PASSES: &str = "function(instcombine<no-verify-fixpoint>,simplifycfg,sccp,jump-threading,correlated-propagation,simplifycfg,instcombine<no-verify-fixpoint>,gvn,loop-mssa(licm,loop-rotate,loop-deletion),indvars,loop-unroll<O2>,instcombine<no-verify-fixpoint>,simplifycfg,adce)";
+const SCALARIZE_CLEANUP_PASSES: &str = "instcombine<no-verify-fixpoint>,simplifycfg,sccp,jump-threading,correlated-propagation,simplifycfg,instcombine<no-verify-fixpoint>,gvn,loop-mssa(licm,loop-rotate,loop-deletion),indvars,loop-unroll<O2>,instcombine<no-verify-fixpoint>,simplifycfg,adce";
 
 /// The maximum number of fields in a struct `phi` that `scalarize_struct_phis` splits.
 const MAX_SCALARIZE_FIELDS: u32 = 4;
@@ -2422,23 +2413,27 @@ const MAX_SCALARIZE_PASSES: usize = 4;
 /// `default<O2>` split aggregate `phi` nodes, which blocks jump threading, range analysis,
 /// and loop unrolling. Splitting them into scalar `phi` nodes plus an `insertvalue` chain
 /// lets the cleanup pipeline simplify every `extractvalue` directly to its field `phi`.
-fn scalarize_struct_phis(module: &Module<'_>) -> bool {
+fn scalarize_struct_phis<'ctx>(module: &Module<'ctx>) -> Vec<FunctionValue<'ctx>> {
     let context = module.get_context();
     let builder = context.create_builder();
-    let mut changed_any = false;
-    for _ in 0..MAX_SCALARIZE_PASSES {
-        let mut changed = false;
-        for function in module.get_functions() {
+    let mut changed_functions = Vec::new();
+    for function in module.get_functions() {
+        let mut function_changed = false;
+        for _ in 0..MAX_SCALARIZE_PASSES {
+            let mut changed = false;
             for block in function.get_basic_blocks() {
                 changed |= scalarize_block_struct_phis(&builder, block);
             }
+            if !changed {
+                break;
+            }
+            function_changed = true;
         }
-        if !changed {
-            break;
+        if function_changed {
+            changed_functions.push(function);
         }
-        changed_any = true;
     }
-    changed_any
+    changed_functions
 }
 
 /// Splits eligible struct `phi` nodes in `block`, returning whether any `phi` changed.
@@ -2480,14 +2475,13 @@ fn scalarize_block_struct_phis<'ctx>(builder: &Builder<'ctx>, block: BasicBlock<
     if targets.is_empty() {
         return false;
     }
+    // Insert every scalar `phi` and rebuilt struct before inserting incoming `extractvalue`s.
+    // Otherwise a self-loop whose `first_non_phi` is its terminator reads a struct before it
+    // is built.
+    let mut pending = Vec::with_capacity(targets.len());
     for (phi, struct_ty) in targets {
-        let old_instr = phi.as_instruction();
-        if old_instr.get_first_use().is_none() {
-            continue;
-        }
         let field_tys = struct_ty.get_field_types();
         let incomings: Vec<_> = phi.get_incomings().collect();
-        // Insert new `phi` nodes at the block start so they stay before any `insertvalue`.
         let phi_anchor = block
             .get_first_instruction()
             .expect("a block with a target phi should have a first instruction");
@@ -2500,30 +2494,6 @@ fn scalarize_block_struct_phis<'ctx>(builder: &Builder<'ctx>, block: BasicBlock<
                     .expect("building a scalar phi for a struct field should succeed")
             })
             .collect();
-        let mut extracted = FxHashMap::default();
-        for (value, pred) in incomings {
-            let fields = extracted
-                .entry((pred, value.as_value_ref()))
-                .or_insert_with(|| {
-                    let sv = value.into_struct_value();
-                    let term = pred
-                        .get_terminator()
-                        .expect("a checked incoming block should have a terminator");
-                    builder.position_before(&term);
-                    (0..field_tys.len())
-                        .map(|i| {
-                            let idx =
-                                u32::try_from(i).expect("MAX_SCALARIZE_FIELDS should fit in u32");
-                            builder.build_extract_value(sv, idx, "").expect(
-                                "extracting a struct field from a phi incoming should succeed",
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                });
-            for (field_phi, &field_val) in field_phis.iter().zip(fields.iter()) {
-                field_phi.add_incoming(&[(&field_val, pred)]);
-            }
-        }
         // Rebuild the struct after all `phi` nodes; cleanup folds away `extractvalue` uses.
         builder.position_before(&first_non_phi);
         let mut rebuilt = struct_ty.get_poison();
@@ -2538,6 +2508,36 @@ fn scalarize_block_struct_phis<'ctx>(builder: &Builder<'ctx>, block: BasicBlock<
         let rebuilt_instr = rebuilt
             .as_instruction()
             .expect("rebuilding a struct from field phis should produce an instruction");
+        pending.push((phi, field_tys.len(), incomings, field_phis, rebuilt_instr));
+    }
+    for (_, field_count, incomings, field_phis, _) in &pending {
+        let mut extracted = FxHashMap::default();
+        for &(value, pred) in incomings {
+            let fields = extracted
+                .entry((pred, value.as_value_ref()))
+                .or_insert_with(|| {
+                    let sv = value.into_struct_value();
+                    let term = pred
+                        .get_terminator()
+                        .expect("a checked incoming block should have a terminator");
+                    builder.position_before(&term);
+                    (0..*field_count)
+                        .map(|i| {
+                            let idx =
+                                u32::try_from(i).expect("MAX_SCALARIZE_FIELDS should fit in u32");
+                            builder.build_extract_value(sv, idx, "").expect(
+                                "extracting a struct field from a phi incoming should succeed",
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                });
+            for (field_phi, &field_val) in field_phis.iter().zip(fields.iter()) {
+                field_phi.add_incoming(&[(&field_val, pred)]);
+            }
+        }
+    }
+    for (phi, _, _, _, rebuilt_instr) in pending {
+        let old_instr = phi.as_instruction();
         old_instr.replace_all_uses_with(&rebuilt_instr);
         old_instr.erase_from_basic_block();
     }
@@ -2584,24 +2584,29 @@ pub(crate) fn optimize(
             .map_err(|e| e.to_string());
     }
     let passes = if level == OptLevel::O0 && sanitize.is_some() {
-        sanitized_pipeline(level)
+        "always-inline,function(mem2reg),asan"
     } else {
-        pipeline(level).to_owned()
+        pipeline(level)
     };
     module
-        .run_passes(&passes, machine, PassBuilderOptions::create())
+        .run_passes(passes, machine, PassBuilderOptions::create())
         .map_err(|e| e.to_string())?;
-    if level != OptLevel::O0 && scalarize_struct_phis(module) {
-        if cfg!(debug_assertions) {
-            module.verify().map_err(|e| e.to_string())?;
+    if level != OptLevel::O0 {
+        let changed = scalarize_struct_phis(module);
+        if !changed.is_empty() {
+            if cfg!(debug_assertions) {
+                module.verify().map_err(|e| e.to_string())?;
+            }
+            for function in changed {
+                function
+                    .run_passes(
+                        SCALARIZE_CLEANUP_PASSES,
+                        machine,
+                        PassBuilderOptions::create(),
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
         }
-        module
-            .run_passes(
-                SCALARIZE_CLEANUP_PASSES,
-                machine,
-                PassBuilderOptions::create(),
-            )
-            .map_err(|e| e.to_string())?;
     }
     if level != OptLevel::O0 && sanitize.is_some() {
         module
