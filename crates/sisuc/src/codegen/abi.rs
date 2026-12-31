@@ -1346,12 +1346,24 @@ mod tests {
         files
     }
 
-    /// The signatures of the functions in `items` that carry `#[unsafe(no_mangle)]`, in inline
-    /// modules too.
+    /// The signatures of the functions in `items` that carry `#[unsafe(no_mangle)]` or
+    /// `#[cfg_attr(not(test), unsafe(no_mangle))]`, in inline modules too.
     fn runtime_exports(items: &[syn::Item]) -> Vec<&syn::Signature> {
-        let no_mangle = |attr: &syn::Attribute| {
-            matches!(&attr.meta, syn::Meta::List(list)
-                if list.path.is_ident("unsafe") && list.tokens.to_string() == "no_mangle")
+        let is_unsafe_no_mangle = |list: &syn::MetaList| {
+            list.path.is_ident("unsafe") && list.tokens.to_string() == "no_mangle"
+        };
+        let no_mangle = |attr: &syn::Attribute| match &attr.meta {
+            syn::Meta::List(list) if is_unsafe_no_mangle(list) => true,
+            syn::Meta::List(list) if list.path.is_ident("cfg_attr") => list
+                .parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                )
+                .is_ok_and(|args| {
+                    args.iter().skip(1).any(
+                        |meta| matches!(meta, syn::Meta::List(inner) if is_unsafe_no_mangle(inner)),
+                    )
+                }),
+            _ => false,
         };
         items
             .iter()

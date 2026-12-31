@@ -1641,7 +1641,7 @@ pub(crate) fn propagate_move_only(
     let mut stack = Vec::new();
     for node in 0..nodes {
         for p in node_fields(enums, structs, node) {
-            p.ty.for_each_value_holder(&mut seen, &mut stack, |head| match head {
+            p.ty.for_each_value_holder(&mut seen, &mut stack, &mut |head| match head {
                 Head::Enum(id) => holders[id.0].push(node),
                 Head::Struct(id) => holders[count + id.0].push(node),
                 Head::Interface(_) | Head::Assoc(..) | Head::Array => {}
@@ -3187,11 +3187,7 @@ impl Printer<'_> {
             PatternKind::Wild => f.write_str("_"),
             PatternKind::Bind(local) => self.local(f, *local),
             PatternKind::Variant { variant, fields } => {
-                let TypeKind::Enum(id, _) = ty.kind() else {
-                    panic!(
-                        "the checker should only emit a variant pattern at an enum position, not `{ty}`"
-                    )
-                };
+                let id = crate::types::expect_enum(ty);
                 let variant = &self.program.enums[id.0].variants[*variant];
                 if fields.is_empty() {
                     return f.write_str(&variant.name);
@@ -3229,11 +3225,7 @@ impl Printer<'_> {
                 f.write_str(")")
             }
             PatternKind::Some(inner) => {
-                let TypeKind::Optional(payload) = ty.kind() else {
-                    panic!(
-                        "the checker should only emit a `Some` pattern at an optional position, not `{ty}`"
-                    )
-                };
+                let payload = crate::types::expect_optional(ty);
                 f.write_str("(Some ")?;
                 self.pattern(f, inner, payload)?;
                 f.write_str(")")
@@ -3304,9 +3296,9 @@ impl Printer<'_> {
         let ty = match place {
             Place::Local(local) => return self.function.locals[local.0].ty,
             Place::StructField { base, index } => {
-                let TypeKind::Struct(id, args) = self.place_type(base).kind() else {
-                    panic!("a struct field place should have a struct base")
-                };
+                let base_ty = self.place_type(base);
+                let id = crate::types::expect_struct(base_ty);
+                let args = crate::types::nominal_of(base_ty).1;
                 return self.program.structs[id.0].fields[*index]
                     .ty
                     .subst(args.get());
@@ -3418,9 +3410,7 @@ impl Program {
 
     /// The name of field `index` of the struct type `ty`.
     pub(crate) fn struct_field(&self, ty: Type, index: usize) -> &str {
-        let TypeKind::Struct(id, _) = ty.kind() else {
-            panic!("the checker should only emit a struct field on a struct, not `{ty}`")
-        };
+        let id = crate::types::expect_struct(ty);
         (self.structs[id.0].fields[index].label.as_deref())
             .expect("a struct field should have its name as its label")
     }
@@ -5945,5 +5935,145 @@ mod tests {
         // THEN optional parens, parameter modes, and call-value shape are shown
         assert_eq!(shown_ty, "((i64, mut bool, move string) -> unit)?");
         assert!(shown_expr.starts_with("(call-value "), "{shown_expr}");
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "all TIR exit and move-flag shapes share one synthetic expression fixture"
+    )]
+    fn exits_and_has_move_should_cover_call_value_mut_call_let_else_for_array_and_index() {
+        let moving = expr(
+            ExprKind::Move {
+                operand: Box::new(expr(ExprKind::Local(LocalId(0)), Type::I64)),
+            },
+            Type::I64,
+        );
+        let plain = expr(ExprKind::Int(1), Type::I64);
+        let exits_expr = expr(ExprKind::Return(None), Type::NEVER);
+
+        // `CallValue`: exits & has_move via callee vs via arg.
+        let cv_exit_callee = expr(
+            ExprKind::CallValue {
+                callee: Box::new(exits_expr.clone()),
+                args: vec![plain.clone()],
+                modes: vec![DynArgMode::Owned],
+            },
+            Type::I64,
+        );
+        let cv_exit_arg = expr(
+            ExprKind::CallValue {
+                callee: Box::new(plain.clone()),
+                args: vec![exits_expr],
+                modes: vec![DynArgMode::Owned],
+            },
+            Type::I64,
+        );
+        assert!(cv_exit_callee.exits());
+        assert!(cv_exit_arg.exits());
+
+        let cv_move_callee = expr(
+            ExprKind::CallValue {
+                callee: Box::new(moving.clone()),
+                args: vec![plain.clone()],
+                modes: vec![DynArgMode::Owned],
+            },
+            Type::I64,
+        );
+        let cv_move_arg = expr(
+            ExprKind::CallValue {
+                callee: Box::new(plain.clone()),
+                args: vec![moving.clone()],
+                modes: vec![DynArgMode::Owned],
+            },
+            Type::I64,
+        );
+        assert!(cv_move_callee.has_move);
+        assert!(cv_move_arg.has_move);
+
+        // `MutCall` with `safe`, `apart`, `back`, plus `LetElse`, `ForArray`, `Place::Index`.
+        let mk_block = |stmts| Block {
+            stmts,
+            value: None,
+            ty: Type::UNIT,
+        };
+        let move_block = mk_block(vec![Stmt::Expr(moving.clone())]);
+        let plain_block = mk_block(vec![Stmt::Expr(plain.clone())]);
+        let place_idx_move = Place::Index {
+            base: Box::new(Place::Local(LocalId(0))),
+            index: moving.clone(),
+        };
+        let mc_safe = expr(
+            ExprKind::MutCall {
+                call: Box::new(plain.clone()),
+                muts: Vec::new(),
+                back: Box::new(plain_block.clone()),
+                apart: vec![ApartTest {
+                    first: 0,
+                    second: 1,
+                    pairs: vec![(moving.clone(), plain.clone())],
+                }],
+                safe: Some(Box::new(SafeReceiver {
+                    place: place_idx_move,
+                    lets: move_block.clone(),
+                    plain: None,
+                    cover: Vec::new(),
+                })),
+            },
+            Type::UNIT,
+        );
+        let mc_back = expr(
+            ExprKind::MutCall {
+                call: Box::new(plain.clone()),
+                muts: Vec::new(),
+                back: Box::new(move_block.clone()),
+                apart: vec![ApartTest {
+                    first: 0,
+                    second: 1,
+                    pairs: vec![(plain.clone(), moving.clone())],
+                }],
+                safe: Some(Box::new(SafeReceiver {
+                    place: Place::Local(LocalId(0)),
+                    lets: plain_block.clone(),
+                    plain: None,
+                    cover: Vec::new(),
+                })),
+            },
+            Type::UNIT,
+        );
+        assert!(mc_safe.has_move);
+        assert!(mc_back.has_move);
+
+        let let_else_move = Stmt::LetElse {
+            scrutinee: moving.clone(),
+            test: LetElseTest::Some { bind: LocalId(0) },
+            else_block: plain_block.clone(),
+            cover: None,
+        };
+        let let_else_else = Stmt::LetElse {
+            scrutinee: plain.clone(),
+            test: LetElseTest::Some { bind: LocalId(0) },
+            else_block: move_block.clone(),
+            cover: None,
+        };
+        assert!(expr(ExprKind::Block(mk_block(vec![let_else_move])), Type::UNIT).has_move);
+        assert!(expr(ExprKind::Block(mk_block(vec![let_else_else])), Type::UNIT).has_move);
+
+        let for_iter_move = Stmt::ForArray {
+            item: LocalId(0),
+            iterable: moving,
+            body: plain_block,
+            span: Span::new(0, 0),
+            cover: None,
+        };
+        let for_body_move = Stmt::ForArray {
+            item: LocalId(0),
+            iterable: plain,
+            body: move_block,
+            span: Span::new(0, 0),
+            cover: None,
+        };
+        assert!(expr(ExprKind::Block(mk_block(vec![for_iter_move])), Type::UNIT).has_move);
+        assert!(expr(ExprKind::Block(mk_block(vec![for_body_move])), Type::UNIT).has_move);
     }
 }

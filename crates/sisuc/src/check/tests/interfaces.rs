@@ -2508,3 +2508,371 @@ fn main() {}
         .collect();
     assert_eq!(errors, [(Code::DefinedTwice, (5, 24))]);
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "interface conformance fixtures share one contract table"
+)]
+fn interface_deferred_bindings_self_members_and_broken_conformances_should_check_or_report() {
+    let valid = "\
+interface Map<K> { type V }
+struct Table {}
+extend Table: Map<i64> { type V = i64 }
+fn put<K, V, M: Map<K, V = V>>(_m: M, _k: K, _v: V) {}
+
+interface Container {
+    type Elem
+    type Iter: Iterator<Item = Self.Elem>
+}
+interface Tag<T> {}
+interface Complex<
+    A: Tag<[Self.X]>,
+    B: Tag<(i64) -> Self.X>,
+    C: Tag<any Tag<Self.X>>
+> {
+    type X
+}
+struct FnPair { f: (i64) -> i64; g: (i64) -> i64 }
+fn id_i(x: i64) -> i64 { x }
+fn main() {
+    put(Table(), 1, 2)
+    let _p = FnPair(f: id_i, g: id_i)
+}
+";
+    let (prog, ds) = checked_with(PRELUDE_SOURCE, valid);
+    assert!(prog.is_some(), "valid interfaces: {ds:?}");
+    let errs: Vec<_> = ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .collect();
+    assert!(errs.is_empty(), "valid interfaces: {errs:?}");
+
+    let err_cases: &[(&str, &str, &[Code])] = &[
+        (
+            "deferred bound mismatch and uninferred binding",
+            "\
+interface Map<K> { type V }
+struct Table {}
+extend Table: Map<i64> { type V = i64 }
+fn put<K, V, M: Map<K, V = V>>(_m: M, _k: K, _v: V) {}
+fn get<K, V, M: Map<K, V = V>>(_m: M, _k: K) -> V { loop {} }
+fn main() {
+    put(Table(), 1, \"bad\")
+    let _ = get(Table(), 1)
+}
+",
+            &[Code::NotConform, Code::CannotInfer],
+        ),
+        (
+            "ambiguous binding, unknown binding RHS, function bound, bad Self assoc, conflicting binding",
+            "\
+interface A { type X }
+interface B { type X }
+interface C: A, B {}
+fn f1<T: C<X = i64>>(_x: T) {}
+fn f2<T: Iterator<Item = Missing>>(_x: T) {}
+fn f3<T: (i64) -> i64>(_x: T) {}
+interface BadContainer {
+    type Iter: Iterator<Item = Self.Missing>
+}
+fn need<T: Iterator<Item = i64>>(_x: T) {}
+fn conflict<T: Iterator<Item = string>>(x: T) { need(x) }
+fn main() {}
+",
+            &[
+                Code::Ambiguous,
+                Code::UnknownType,
+                Code::NotAnInterface,
+                Code::ProjectionInBinding,
+                Code::NotConform,
+            ],
+        ),
+        (
+            "broken Eq conformance and bad fields in eq",
+            "\
+struct Broken { f: (i64) -> i64 }
+extend Broken: Eq {}
+struct BadFields { a: Missing; b: (i64) -> i64 }
+fn id_i(x: i64) -> i64 { x }
+fn main() {
+    let _ = Broken(f: id_i) == Broken(f: id_i)
+}
+",
+            &[Code::ConformanceBody, Code::UnknownType, Code::NoOperator],
+        ),
+        (
+            "self-member invalid projection bases",
+            "\
+interface Tag<T> {}
+interface BadBases<D: Tag<Self.Missing>, E: Tag<[Self.Missing]>> {
+    type X
+}
+fn main() {}
+",
+            &[Code::UnknownType, Code::UnknownType],
+        ),
+        (
+            "diverging interpolation in print",
+            "fn main() { loop { print(\"{break}\") } }\n",
+            &[Code::PrintNever],
+        ),
+    ];
+    for &(row, src, want) in err_cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let got: Vec<Code> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(got, want, "row `{row}`: {ds:?}");
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "pass-1b and open-binding fixtures share one contract table"
+)]
+fn interface_pass1b_open_bindings_meets_and_assoc_edges_should_check_or_report() {
+    let valid_cases = [
+        (
+            "names_self_member in array and fn, Iterator & Iterable, head_changed, probed fn twice",
+            "\
+interface J<T> {}
+interface SelfRefs<T: J<[Self.X]> & J<(Self.X) -> i64> & J<(i64) -> Self.X>> {
+    type X
+}
+fn both_iter<T: Iterator & Iterable>(_x: T) {}
+interface HasA { type A }
+interface Need<X> {}
+interface Duo<T: HasA<A = i64>, U: Need<T.A>> {}
+interface Probe { type Out }
+struct Pair<A, B> { a: A; b: B }
+struct PS {}
+extend PS: Probe { type Out = Pair<(i64) -> i64, (i64) -> i64> }
+fn use_p<T: Probe>(_x: T) {}
+fn main() {
+    use_p(PS())
+}
+",
+        ),
+        (
+            "open bindings and iargs defaulted at end of body",
+            "\
+interface Super<A> { type Out }
+interface Sub<A>: Super<A> {}
+struct S {}
+extend S: Super<i64> { type Out = i64 }
+extend S: Sub<i64> {}
+fn check_sub<T: Sub<A, Out = B>, A, B>(_x: T, _a: A, _b: B) {}
+fn main() {
+    check_sub(S(), 1, 2)
+}
+",
+        ),
+        (
+            "cross-assoc self_read in Pass 1b",
+            "\
+interface HasX { type X }
+interface B<T> {}
+interface CrossAssoc {
+    type A: B<Self.C.X>
+    type C: HasX
+}
+fn main() {}
+",
+        ),
+        (
+            "assoc_rule3 diamond and generic super-interface in find_iterator_in_bounds",
+            "\
+interface Base {}
+interface L: Base {}
+interface R: Base {}
+interface Gen<X> {}
+interface SubIter: L, R, Gen<i64>, Iterator {}
+fn get_item<T: SubIter>(x: T.Item) -> T.Item { x }
+fn main() {}
+",
+        ),
+    ];
+    for (row, src) in valid_cases {
+        let (prog, ds) = checked_with(PRELUDE_SOURCE, src);
+        assert!(prog.is_some(), "valid row `{row}`: {ds:?}");
+        let errs: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .collect();
+        assert!(errs.is_empty(), "valid row `{row}`: {errs:?}");
+    }
+
+    let err_cases: &[(&str, &str, &[Code])] = &[
+        (
+            "check_display and conforms_display on NEVER",
+            "\
+fn show<T: Display>(_x: T) {}
+fn f(c: bool) {
+    if c {
+        print(if c { return } else { return })
+    }
+    if c {
+        let x = if c { return } else { return }
+        show(x)
+    }
+}
+fn main() { f(false) }
+",
+            &[Code::PrintNever, Code::NoValue],
+        ),
+        (
+            "has_disallowed_resolved_assoc and NotInterface::Function inheritance",
+            "\
+interface Has { type Item }
+interface J { type Out }
+struct Pair<A, B> { a: A; b: B }
+interface Good {
+    type B
+    type A: J<Out = Self.B>
+}
+interface Bad<T: Has> {
+    type A: J<Out = Pair<T.Item, T.Item>>
+}
+interface BadFn<T: Has>: (T.Item) -> i64 {}
+fn main() {}
+",
+            &[Code::ProjectionInBinding, Code::NotAnInterface],
+        ),
+        (
+            "NoCopy on assoc with member-bearing bound, NoCopy with binding, InterfaceAsType in fn",
+            "\
+interface A { type X }
+interface B<T> {}
+interface C { type Y: A & NoCopy & B<Self.Y.X> }
+fn bad_nc<T: NoCopy<Item = i64>>(_x: T) {}
+fn bad_fn(_g: (Display) -> i64) {}
+fn main() {}
+",
+            &[
+                Code::NoCopyNotAllowed,
+                Code::UnknownType,
+                Code::InterfaceAsType,
+            ],
+        ),
+        (
+            "meets NoCopy and assoc binding mismatch plus missing super-interface",
+            "\
+interface Has { type Item }
+interface I1 { fn f<T: NoCopy>(self, x: T) }
+interface I2 { fn f<T: Has<Item = i64>>(self, x: T) }
+struct S {}
+extend S: I1 { fn f<T>(self, _x: T) {} }
+extend S: I2 { fn f<T: Has<Item = string>>(self, _x: T) {} }
+interface BadSuper: Missing {}
+fn bad_bounds<T: BadSuper & Missing2>(_x: T) {}
+fn main() {}
+",
+            &[
+                Code::ConformanceBody,
+                Code::ConformanceBody,
+                Code::UnknownType,
+                Code::UnknownType,
+            ],
+        ),
+        (
+            "first_binding_mismatch unknown, missing Item, open expected, and failing open Int arg",
+            "\
+interface Conv<U> {}
+struct S {}
+fn need_conv<T: Conv<U>, U>(_x: T, _y: U) {}
+fn need_iter<T: Iterator<Item = i64>>(_x: T) {}
+fn need_iter_open<T: Iterator<Item = U>, U>(_x: T, _u: U?) {}
+struct BadIter {}
+extend BadIter: Iterator { fn next(mut self) -> i64? { None } }
+fn from_unknown<U: Missing>(u: U) { need_iter(u) }
+fn main() {
+    need_conv(S(), 1)
+    need_iter(BadIter())
+    need_iter_open(BadIter(), None)
+}
+",
+            &[
+                Code::ConformanceBody,
+                Code::UnknownType,
+                Code::NotConform,
+                Code::CannotInfer,
+            ],
+        ),
+        (
+            "Pass 1b on-demand mutual interface bounds and unknown param in assoc bound",
+            "\
+interface HasX { type X }
+interface HasY { type Y }
+interface J<T> {}
+interface I1<T: Missing> { type A: J<T.X> }
+interface I2<T: J<U.X> & HasY, U: HasX & J<T.Y>> {}
+fn main() {}
+",
+            &[Code::UnknownType],
+        ),
+    ];
+    for &(row, src, want) in err_cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let got: Vec<Code> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(got, want, "err row `{row}`: {ds:?}");
+    }
+}
+
+#[test]
+fn interface_and_conform_move_only_never_and_iterable_edges_should_check_or_report() {
+    let valid = "\
+struct File: NoCopy { fd: i64 }
+struct Box<T: NoCopy> { v: T }
+interface Tag {}
+extend<T: NoCopy> Box<T>: Tag {}
+fn need_tag<T: Tag & NoCopy>(_x: T) {}
+struct MyIter { cur: i64 }
+extend MyIter: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? { None }
+}
+fn main() {
+    let b = Box(v: File(fd: 1))
+    need_tag(b)
+    for _ in MyIter(cur: 0) {}
+}
+";
+    let (prog, ds) = checked_with(PRELUDE_SOURCE, valid);
+    assert!(prog.is_some(), "valid iface batch3: {ds:?}");
+    assert!(errors(valid, &ds).is_empty(), "valid iface batch3: {ds:?}");
+
+    let bad = "\
+struct File: NoCopy { fd: i64 }
+struct Box<T> { v: T }
+interface Tag {}
+extend<T> Box<T>: Tag {}
+fn need_tag<T: Tag>(_x: T) {}
+fn need_copy<T>(_x: T) {}
+struct BadIter: NoCopy { cur: i64 }
+extend BadIter: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? { None }
+}
+fn main() {
+    need_copy(File(fd: 1))
+    let b = Box(v: File(fd: 1))
+    need_tag(b)
+    for _ in BadIter(cur: 0) {}
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, bad);
+    let errs: Vec<Code> = ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(Diagnostic::code)
+        .collect();
+    assert!(errs.len() >= 2, "bad iface batch3: {ds:?}");
+}

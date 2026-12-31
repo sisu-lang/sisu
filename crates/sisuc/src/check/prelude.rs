@@ -583,6 +583,14 @@ fn normalize_assert_text(raw: &str, base: usize, comments: &[usize]) -> Arc<str>
     let mut scan = AssertTextScan::new();
     let mut i = 0;
     let mut seg_start = 0;
+    let skip_break = |i: &mut usize, out: &mut String| {
+        while *i < bytes.len() && matches!(bytes[*i], b'\n' | b'\r' | b' ' | b'\t') {
+            *i += 1;
+        }
+        if !out.is_empty() && *i < bytes.len() {
+            out.push(' ');
+        }
+    };
     while i < bytes.len() {
         let b = bytes[i];
         if scan.in_code()
@@ -595,32 +603,20 @@ fn normalize_assert_text(raw: &str, base: usize, comments: &[usize]) -> Arc<str>
                 out.pop();
             }
             i += 2;
-            while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
+            while i < bytes.len() && !matches!(bytes[i], b'\n' | b'\r') {
                 i += 1;
             }
-            if i < bytes.len() {
-                while i < bytes.len() && matches!(bytes[i], b'\n' | b'\r' | b' ' | b'\t') {
-                    i += 1;
-                }
-                if !out.is_empty() && i < bytes.len() {
-                    out.push(' ');
-                }
-            }
+            skip_break(&mut i, &mut out);
             seg_start = i;
             continue;
         }
-        if scan.in_code() && (b == b'\n' || b == b'\r') {
+        if scan.in_code() && matches!(b, b'\n' | b'\r') {
             out.push_str(&s[seg_start..i]);
             // Trim horizontal whitespace already emitted immediately before the line break.
             while out.ends_with([' ', '\t']) {
                 out.pop();
             }
-            while i < bytes.len() && matches!(bytes[i], b'\n' | b'\r' | b' ' | b'\t') {
-                i += 1;
-            }
-            if !out.is_empty() && i < bytes.len() {
-                out.push(' ');
-            }
+            skip_break(&mut i, &mut out);
             seg_start = i;
             continue;
         }
@@ -725,5 +721,17 @@ mod tests {
             ),
             "\"{if true { \"a)b\" } else { \"c\" }}\" == \"x\""
         );
+        // Nested braces in format spec, unmatched closers, comment at EOF/start, CRLF at edges.
+        assert_eq!(
+            &*normalize_assert_text("\"{x:{a}}\" == \"y\"", 0, &[]),
+            "\"{x:{a}}\" == \"y\""
+        );
+        assert_eq!(&*normalize_assert_text(") ] }", 0, &[]), ") ] }");
+        assert_eq!(&*normalize_assert_text("a // eof", 0, &[2]), "a");
+        assert_eq!(&*normalize_assert_text("a // end\r\n   ", 0, &[2]), "a");
+        assert_eq!(&*normalize_assert_text("// lead\na", 0, &[0]), "a");
+        assert_eq!(&*normalize_assert_text("a\r\n   ", 0, &[]), "a");
+        assert_eq!(&*normalize_assert_text("a\r\nb", 0, &[]), "a b");
+        assert_eq!(&*normalize_assert_text("\na", 0, &[]), "a");
     }
 }

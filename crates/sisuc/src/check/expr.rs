@@ -364,13 +364,7 @@ impl Checker<'_> {
         }
         let is_prefixed =
             digits.starts_with("0x") || digits.starts_with("0b") || digits.starts_with("0o");
-        if int.is_signed()
-            && int.bytes() < 8
-            && !negative
-            && is_prefixed
-            && value > int.max()
-            && value < (1_i128 << (int.bytes() * 8))
-        {
+        if int.is_signed() && !negative && is_prefixed && value < (1_i128 << (int.bytes() * 8)) {
             return Some(if in_pattern {
                 IntegerFitHelp::PatternValue(value - (1_i128 << (int.bytes() * 8)))
             } else {
@@ -563,17 +557,12 @@ impl Checker<'_> {
                         (Type::BOOL, checked)
                     }
                 };
-                // `-` and `~` of a value that kept its E0050 keep it, as an operator does.
+                // The operand of `-` or `~` decides its type; a failed one gives no type.
                 if let Err(failed) = &operand
                     && matches!(op, UnaryOp::Neg | UnaryOp::BitNot)
+                    && failed.ty.is_none()
                 {
-                    if failed.kept {
-                        return Err(Poisoned::kept_error(failed.reported()));
-                    }
-                    // The operand of `-` or `~` decides its type; a failed one gives no type.
-                    if failed.ty.is_none() {
-                        return Err(Poisoned::untyped(failed.reported()));
-                    }
+                    return Err(Poisoned::untyped(failed.reported()));
                 }
                 typed(
                     e.span,
@@ -584,9 +573,7 @@ impl Checker<'_> {
                         .map(|operand| match operand.kind {
                             // `-1.5` is one literal when already settled; keep open floats unfrozen
                             // so `float_literals` rewrites the inner literal at `operand.span`.
-                            tir::ExprKind::Float(x)
-                                if *op == UnaryOp::Neg && !operand.ty.holds_infer() =>
-                            {
+                            tir::ExprKind::Float(x) if !operand.ty.holds_infer() => {
                                 let val = if operand.ty == Type::F32
                                     && let Some(f32_val) = self.table.open_f32(operand.span)
                                 {

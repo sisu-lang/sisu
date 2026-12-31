@@ -486,7 +486,7 @@ impl Mono {
         let mut add = |holder: usize, args: TypeArgs| {
             for &arg in args.get() {
                 let out_arg = self.types.get(&arg).map_or(arg, |&(t, _)| t);
-                out_arg.for_each_value_holder(&mut seen, &mut stack, |head| match head {
+                out_arg.for_each_value_holder(&mut seen, &mut stack, &mut |head| match head {
                     Head::Enum(e) => extra.push((holder, e.0)),
                     Head::Struct(s) => extra.push((holder, count + s.0)),
                     Head::Interface(_) | Head::Assoc(..) | Head::Array => {}
@@ -720,7 +720,7 @@ impl Mono {
     /// source that `mono` is at, unless the item is the prelude's. After `failed` holds, the place
     /// stays where the failure came from.
     fn note_item(&mut self, span: Span) {
-        if !span.in_prelude() && !self.failed() {
+        if !span.in_prelude() {
             self.user_at = Some(span);
         }
     }
@@ -1016,9 +1016,6 @@ impl Mono {
         }
         let slice = list.get();
         self.charge_expansion(slice.len());
-        if self.over_limit() {
-            return TypeArgs::NONE;
-        }
         let mut out = Vec::with_capacity(slice.len());
         for &ty in slice {
             if self.over_limit() {
@@ -1032,12 +1029,20 @@ impl Mono {
         TypeArgs::intern(&out)
     }
 
+    /// Maps each concrete checked type in `slice` to its output type, aborting on budget limit.
+    fn output_slice(&mut self, slice: &[Type]) -> Option<TypeArgs> {
+        let mut mapped = Vec::with_capacity(slice.len());
+        for &arg in slice {
+            mapped.push(self.output(arg));
+            if self.over_limit() {
+                return None;
+            }
+        }
+        Some(TypeArgs::intern(&mapped))
+    }
+
     /// The output's type for the concrete checked type `ty`: each class, enum and struct by its
     /// output id, with no arguments. Reaching a class's instantiation puts it on the worklist.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one exhaustive TypeKind match keeps memoized monomorphization together"
-    )]
     fn output(&mut self, ty: Type) -> Type {
         #[cfg(test)]
         OUTPUT_STEPS.set(OUTPUT_STEPS.get() + 1);
@@ -1082,42 +1087,20 @@ impl Mono {
             TypeKind::Any(interface, args) => {
                 // Meeting an `any` type is how its layout reaches the output.
                 self.layout(ty);
-                if self.over_limit() {
+                let Some(mapped) = (!self.over_limit())
+                    .then(|| self.output_slice(args.get()))
+                    .flatten()
+                else {
                     return (Type::I64, None);
-                }
-                let slice = args.get();
-                let mut mapped = Vec::with_capacity(slice.len());
-                for &arg in slice {
-                    if self.over_limit() {
-                        return (Type::I64, None);
-                    }
-                    mapped.push(self.output(arg));
-                }
-                if self.over_limit() {
-                    return (Type::I64, None);
-                }
-                (
-                    Type::intern(TypeKind::Any(interface, TypeArgs::intern(&mapped))),
-                    None,
-                )
+                };
+                (Type::intern(TypeKind::Any(interface, mapped)), None)
             }
             TypeKind::Function(params, ret, modes) => {
-                let slice = params.get();
-                let mut mapped = Vec::with_capacity(slice.len());
-                for &param in slice {
-                    if self.over_limit() {
-                        return (Type::I64, None);
-                    }
-                    mapped.push(self.output(param));
-                }
-                if self.over_limit() {
+                let Some(mapped) = self.output_slice(params.get()) else {
                     return (Type::I64, None);
-                }
+                };
                 let ret = self.output(ret);
-                (
-                    Type::intern(TypeKind::Function(TypeArgs::intern(&mapped), ret, modes)),
-                    None,
-                )
+                (Type::intern(TypeKind::Function(mapped, ret, modes)), None)
             }
             TypeKind::Array(element) => {
                 let inner = self.output(element);
@@ -1184,22 +1167,14 @@ impl Mono {
         self.layouts.insert(any, Rc::clone(&closure));
         let mut shown = Vec::with_capacity(closure.len());
         for &(interface, args) in closure.iter() {
-            if self.failed() {
-                return Rc::from([]);
-            }
             if args.get().is_empty() {
                 shown.push((interface, args));
                 continue;
             }
-            let slice = args.get();
-            let mut mapped = Vec::with_capacity(slice.len());
-            for &arg in slice {
-                if self.failed() {
-                    return Rc::from([]);
-                }
-                mapped.push(self.output(arg));
-            }
-            shown.push((interface, TypeArgs::intern(&mapped)));
+            let Some(mapped) = self.output_slice(args.get()) else {
+                return Rc::from([]);
+            };
+            shown.push((interface, mapped));
         }
         let any = self.output(any);
         if self.failed() {
@@ -1234,25 +1209,16 @@ impl Mono {
         }
         let mut tables = Vec::with_capacity(layout.len());
         for &(interface, args) in layout.iter() {
-            if self.failed() {
-                return;
-            }
             let inner = Type::intern(TypeKind::Any(interface, args));
             if inner != target {
                 self.table(source, inner);
-                if self.failed() {
-                    return;
-                }
             }
             let entries = self.entries(source, interface, args);
-            if self.failed() {
-                return;
-            }
             if self.current_decl.is_some() {
                 self.charge_expansion(entries.len());
-                if self.failed() {
-                    return;
-                }
+            }
+            if self.failed() {
+                return;
             }
             tables.push(entries.to_vec());
         }
@@ -1296,9 +1262,6 @@ impl Mono {
                 Holds::Written(k, stands) => {
                     let method = self.conformances.get(display, k).methods[0];
                     let func = self.function_id(method, stands);
-                    if self.failed() {
-                        return Rc::from([]);
-                    }
                     Rc::from([Some(func)])
                 }
                 Holds::Generated | Holds::No => Rc::from([None]),
@@ -1309,13 +1272,10 @@ impl Mono {
             let methods = self.conformances.get(interface, k).methods.clone();
             let mut lowered = Vec::with_capacity(methods.len());
             for method in methods {
+                lowered.push(Some(self.function_id(method, stands)));
                 if self.failed() {
                     return Rc::from([]);
                 }
-                lowered.push(Some(self.function_id(method, stands)));
-            }
-            if self.failed() {
-                return Rc::from([]);
             }
             lowered.into()
         };
@@ -1393,9 +1353,6 @@ impl Mono {
         conformance: Option<(InterfaceId, TypeArgs)>,
         args: TypeArgs,
     ) -> (Option<Type>, Option<(InterfaceId, TypeArgs)>) {
-        if self.over_limit() {
-            return (None, None);
-        }
         let owner = owner.map(|ty| {
             let ty = self.subst(ty, args);
             if !self.over_limit() {
@@ -1521,9 +1478,7 @@ impl Mono {
             (decl.name.len() / STR_BYTES_PER_UNIT, variant_cost)
         };
         self.charge_expansion(name_cost);
-        if !self.over_limit() {
-            self.reach(args.get());
-        }
+        self.reach(args.get());
         if self.over_limit() {
             self.current_decl = prev;
             return EnumId(0);
@@ -1593,9 +1548,7 @@ impl Mono {
             (decl.name.len() / STR_BYTES_PER_UNIT, field_cost)
         };
         self.charge_expansion(name_cost);
-        if !self.over_limit() {
-            self.reach(args.get());
-        }
+        self.reach(args.get());
         if self.over_limit() {
             self.current_decl = prev;
             return StructId(0);
@@ -1733,30 +1686,18 @@ impl Mono {
     /// Instantiates `f`'s types and calls with `args`, its own type parameters' arguments.
     fn function(&mut self, f: &mut Function, args: TypeArgs) {
         for local in &mut f.locals {
+            local.ty = self.ty(local.ty, args);
             if self.over_limit() {
                 return;
             }
-            local.ty = self.ty(local.ty, args);
-        }
-        if self.over_limit() {
-            return;
         }
         f.ret = self.ty(f.ret, args);
-        if self.over_limit() {
-            return;
-        }
         // The output's ids replace the checker's in the types a method names as its own.
         f.owner = f.owner.map(|ty| self.ty(ty, args));
-        if self.over_limit() {
-            return;
-        }
         f.conformance = f.conformance.map(|(interface, types)| {
             let slice = types.get();
             let mut mapped = Vec::with_capacity(slice.len());
             for &ty in slice {
-                if self.over_limit() {
-                    break;
-                }
                 mapped.push(self.ty(ty, args));
             }
             (interface, TypeArgs::intern(&mapped))
@@ -1812,9 +1753,6 @@ impl Mono {
     }
 
     fn place(&mut self, place: &mut Place, args: TypeArgs) {
-        if self.failed() {
-            return;
-        }
         match place {
             Place::Local(_) => {}
             Place::Index { base, index } => {
@@ -1834,9 +1772,7 @@ impl Mono {
         let outer = self.at;
         if !e.span.in_prelude() {
             self.at = Some(e.span);
-            if !self.failed() {
-                self.user_at = self.at;
-            }
+            self.user_at = self.at;
         }
         self.expr_kind(e, args);
         // `expr_kind` rewrites `kind` and the children in place, so the flag is set again.
@@ -1850,10 +1786,6 @@ impl Mono {
     )]
     fn expr_kind(&mut self, e: &mut Expr, args: TypeArgs) {
         use ExprKind as K;
-        // A stand-in type may not fit its node, so no node is walked after the first failure.
-        if self.failed() {
-            return;
-        }
         // An operator is lowered again before its types change to the output's ids: its operand
         // type decides, in the checked program's ids, whether a written conformance runs.
         match &mut e.kind {
@@ -1896,18 +1828,9 @@ impl Mono {
                     self.table(source, target);
                 }
             }
-            K::Print { operand, .. } => {
+            K::Print { operand, .. } | K::Dbg { operand, .. } => {
                 // The helper for a compound operand calls a written `to_string` at each part
                 // that has one.
-                let ty = self.subst(operand.ty, args);
-                if self.failed() {
-                    return;
-                }
-                if prints_by_helper(ty) {
-                    self.walk(ty, self.out.lang.display);
-                }
-            }
-            K::Dbg { operand, .. } => {
                 let ty = self.subst(operand.ty, args);
                 if self.failed() {
                     return;
@@ -1963,9 +1886,6 @@ impl Mono {
             }
             K::Interpolate { parts, formats } => {
                 for format in &mut *formats {
-                    if self.failed() {
-                        return;
-                    }
                     // A part of a type parameter's type pads as its type argument's does.
                     if let Some(pad) = format.pad.as_mut().filter(|pad| pad.by_type) {
                         let ty = self.subst(parts[format.part].ty, args);
@@ -1993,9 +1913,6 @@ impl Mono {
                 // The helper for a compound part calls a written `to_string` at each part that
                 // has one.
                 for part in parts.iter() {
-                    if self.failed() {
-                        return;
-                    }
                     let ty = self.subst(part.ty, args);
                     if self.failed() {
                         return;
@@ -2016,9 +1933,6 @@ impl Mono {
             K::TypeName(ty) => {
                 // Format before `self.output` turns `$ArrayIter<T>` into an argless instance name.
                 let concrete = self.subst(*ty, args);
-                if self.failed() {
-                    return;
-                }
                 let _ = self.output(concrete);
                 if self.failed() {
                     return;
@@ -2090,17 +2004,9 @@ impl Mono {
                     .expect("an interface call should name its receiver's type");
                 // An `any` receiver calls through its table.
                 if matches!(receiver.kind(), TypeKind::Any(..)) {
-                    let slice = checked.get();
-                    let mut called = Vec::with_capacity(slice.len());
-                    for &ty in slice {
-                        if self.failed() {
-                            return;
-                        }
-                        called.push(self.output(ty));
-                    }
-                    if self.failed() {
+                    let Some(called) = self.output_slice(checked.get()) else {
                         return;
-                    }
+                    };
                     let mut operands = mem::take(operands);
                     self.exprs(&mut operands, args);
                     let info = &self.out.interfaces[interface.0];
@@ -2115,7 +2021,7 @@ impl Mono {
                         .collect();
                     e.kind = K::DynCall {
                         interface: *interface,
-                        iargs: TypeArgs::intern(&called),
+                        iargs: called,
                         method: *method,
                         modes,
                         args: operands,
@@ -2136,7 +2042,7 @@ impl Mono {
                 let Some((index, bindings)) = find(&self.conformances, *interface, receiver, rest)
                 else {
                     // Copyable `Iterator` implies `Iterable` with `iter(self) -> Self`.
-                    if *interface == self.out.lang.iterable && *method == 0 {
+                    if *interface == self.out.lang.iterable {
                         let [mut operand]: [Expr; 1] = mem::take(operands)
                             .try_into()
                             .expect("a call of `iter` should have one operand");
@@ -2147,10 +2053,9 @@ impl Mono {
                     // No written conformance covers the receiver: the checker proved that the
                     // compiler writes it, and the operator itself is the call.
                     let lang = self.out.lang;
-                    let mut operands = mem::take(operands).into_iter();
-                    let (Some(lhs), Some(rhs)) = (operands.next(), operands.next()) else {
-                        panic!("a call of `eq` or `less` should have two operands");
-                    };
+                    let [lhs, rhs]: [Expr; 2] = mem::take(operands)
+                        .try_into()
+                        .expect("a call of `eq` or `less` should have two operands");
                     e.kind = if *interface == lang.eq {
                         lang::equal(
                             Dispatch::Generated,
@@ -2195,19 +2100,13 @@ impl Mono {
             K::Variant {
                 id, args: operands, ..
             } => {
-                let TypeKind::Enum(enum_id, _) = ty.kind() else {
-                    panic!("the checker should type a variant as its enum")
-                };
-                *id = enum_id;
+                *id = crate::types::expect_enum(ty);
                 self.exprs(operands, args);
             }
             K::Struct {
                 id, args: operands, ..
             } => {
-                let TypeKind::Struct(struct_id, _) = ty.kind() else {
-                    panic!("the checker should type a struct construction as its struct")
-                };
-                *id = struct_id;
+                *id = crate::types::expect_struct(ty);
                 self.exprs(operands, args);
             }
             K::ArrayLit(operands)
@@ -2303,9 +2202,6 @@ impl Mono {
             } => {
                 self.expr(scrutinee, args);
                 for arm in arms {
-                    if self.failed() {
-                        return;
-                    }
                     self.arm(arm, args);
                 }
             }
@@ -2318,13 +2214,7 @@ impl Mono {
                 safe,
             } => {
                 if let Some(safe) = safe {
-                    if self.failed() {
-                        return;
-                    }
                     self.place(&mut safe.place, args);
-                    if self.failed() {
-                        return;
-                    }
                     self.block(&mut safe.lets, args);
                 }
                 for m in muts.iter_mut() {
@@ -2342,29 +2232,14 @@ impl Mono {
                             .stmts
                             .pop()
                             .expect("setup statement wrapper should hold one statement");
-                        if self.failed() {
-                            return;
-                        }
-                    }
-                    if self.failed() {
-                        return;
                     }
                     self.expr(&mut m.read, args);
                 }
                 for test in apart.iter_mut() {
                     for (lhs, rhs) in &mut test.pairs {
-                        if self.failed() {
-                            return;
-                        }
                         self.expr(lhs, args);
-                        if self.failed() {
-                            return;
-                        }
                         self.expr(rhs, args);
                     }
-                }
-                if self.failed() {
-                    return;
                 }
                 self.expr(call, args);
                 if self.failed() {
@@ -2425,7 +2300,7 @@ impl Mono {
         let part = muts.remove(0);
         back.stmts.remove(0);
         apart.retain_mut(|test| {
-            if test.first == 0 || test.second == 0 {
+            if test.first == 0 {
                 return false;
             }
             test.first -= 1;
@@ -2481,8 +2356,8 @@ impl Mono {
     fn holds(&mut self, ty: Type, interface: InterfaceId) -> Holds {
         let src = Source {
             conformances: &self.conformances,
-            enums: self.input_payloads.as_slice(),
-            structs: self.input_structs.as_slice(),
+            enums: &self.input_payloads,
+            structs: &self.input_structs,
             move_only_enums: self.input_move_only_enums.as_slice(),
             move_only_structs: self.input_move_only_structs.as_slice(),
             lang: self.out.lang,
@@ -2533,9 +2408,6 @@ impl Mono {
         }
         // The locals that the lowering made have the checked program's types.
         for i in before..self.locals.len() {
-            if self.failed() {
-                break;
-            }
             let local_ty = self.locals[i].ty;
             self.locals[i].ty = self.ty(local_ty, args);
         }
@@ -2608,12 +2480,9 @@ impl Mono {
             }
             parts(
                 &self.conformances,
-                (
-                    self.input_payloads.as_slice(),
-                    self.input_structs.as_slice(),
-                ),
+                (&self.input_payloads, &self.input_structs),
                 ty,
-                |part| {
+                &mut |part| {
                     #[cfg(test)]
                     WALK_PART_VISITS.set(WALK_PART_VISITS.get() + 1);
                     stack.push((part, child_owner));
@@ -2625,15 +2494,9 @@ impl Mono {
     /// Adds to the output the record of the written conformance `k` of `interface` for the
     /// checked type `ty`, in the output's ids, with its methods instantiated.
     fn record(&mut self, ty: Type, interface: InterfaceId, k: usize, stands: TypeArgs) {
-        if self.failed() {
-            return;
-        }
         let methods = self.conformances.get(interface, k).methods.clone();
         let mut lowered = Vec::with_capacity(methods.len());
         for method in methods {
-            if self.failed() {
-                return;
-            }
             lowered.push(self.function_id(method, stands));
         }
         let target = self.output(ty);
@@ -2655,14 +2518,8 @@ impl Mono {
     }
 
     fn arm(&mut self, arm: &mut Arm, args: TypeArgs) {
-        if self.failed() {
-            return;
-        }
         if let Some(guard) = &mut arm.guard {
             self.expr(guard, args);
-        }
-        if self.failed() {
-            return;
         }
         self.block(&mut arm.body, args);
     }
@@ -3924,10 +3781,11 @@ mod tests {
         (program(), broken)
     }
 
-    const LOOPING: &str = "interface Sized: Eq {\n    fn size(self) -> i64\n}\n\
+    const LOOPING: &str = "interface Sized: Ord {\n    fn size(self) -> i64\n}\n\
         interface Source {\n    type A: Sized\n    type B: Sized\n    fn first(self) -> A\n    fn second(self) -> B\n}\n\
         struct Thing: Sized {\n    fn size(self) -> i64 { 1 }\n}\n\
         extend Thing: Eq {\n    fn eq(self, other: Self) -> bool { true }\n}\n\
+        extend Thing: Ord {\n    fn less(self, other: Self) -> bool { false }\n}\n\
         struct Leaf: Source {\n    type A = Thing\n    type B = Thing\n    fn first(self) -> A { Thing() }\n    fn second(self) -> B { Thing() }\n}\n\
         struct Holder<T> {\n    value: T\n}\n\
         enum Maybe<T> {\n    Just(T)\n    Nothing\n}\n";
@@ -3966,6 +3824,13 @@ mod tests {
             ("a call", "s.first().size()"),
             ("a construction", "Holder(value: s.first())"),
             ("a variant", "Maybe.Just(s.first())"),
+            ("an equality", "let _ = s.first() == s.first()"),
+            ("a comparison", "let _ = s.first() < s.first()"),
+            ("a print", "print(s.first())"),
+            ("a padded interpolation", "let _ = \"{s.first():>5}\""),
+            ("a pretty interpolation", "let _ = \"{s.first():#}\""),
+            ("a plain interpolation", "let _ = \"{s.first()}\""),
+            ("a to-any", "let _: any Display = s.first()"),
         ] {
             let src = format!(
                 "{LOOPING}fn run<S: Source>(s: S) {{\n    {body}\n    print(1)\n}}\nfn main() {{\n    run(Leaf())\n}}"
@@ -6619,5 +6484,497 @@ fn main() { print(main_helper()) }\n";
         assert!(concrete(good));
         assert!(!concrete(bad_param));
         assert!(!concrete(bad_ret));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one generic fixture program exercises every monomorphization budget"
+    )]
+    fn mono_should_stop_cleanly_at_every_budget_across_generic_constructs() {
+        let src = "\
+interface Base<X> {
+    fn tag(self) -> X
+}
+interface Sub<X>: Base<X> {
+    fn extra(self) -> i64
+}
+struct Boxed<T> {
+    v: T
+}
+enum Choice<T> {
+    One(T)
+    Two
+}
+extend<T> Boxed<T>: Base<T> {
+    fn tag(self) -> T { self.v }
+}
+extend<T> Boxed<T>: Sub<T> {
+    fn extra(self) -> i64 { 1 }
+}
+extend<T: Display> Boxed<T>: Display {
+    fn to_string(self) -> string { \"{self.v}\" }
+}
+fn id<T>(x: T) -> T { x }
+fn call_fn<T>(f: (T) -> T, x: T) -> T { f(x) }
+fn exercise<T: Eq & Ord & Display>(a: T, b: T) -> i64 {
+    let bx = Boxed(v: a)
+    let c: Choice<T> = Choice.One(a)
+    let s: any Sub<T> = bx
+    let eq = a == b
+    let lt = a < b
+    assert(eq || !eq)
+    assert(a == a)
+    print(bx)
+    let _ = dbg(c)
+    let arr = [a; 2]
+    let f: (T) -> T = id
+    let _ = call_fn(f, arr[0])
+    if lt { s.extra() } else { 0 }
+}
+struct Holder {
+    items: [Boxed<i64>]
+}
+enum Wrap {
+    Item(Boxed<i64>)
+}
+fn main() {
+    let h = Holder(items: [Boxed(v: 1)])
+    let w = Wrap.Item(h.items[0])
+    let _ = match w {
+        Wrap.Item(x) => x.v
+    }
+    print(exercise(1, 2))
+}
+";
+        let mut full = mono_with_limits(src, Limits::DEFAULT);
+        full.expand();
+        assert!(full.limit_hit().is_none(), "default limits should fit");
+        let needed_instances = full.instances;
+        let needed_arrays = full.array_types;
+        let needed_expansion = full.expansion;
+        assert!(needed_instances > 0 && needed_arrays > 0 && needed_expansion > 0);
+
+        for cap in 0..needed_instances {
+            let limits = Limits {
+                instances: cap,
+                arrays: usize::MAX,
+                expansion: usize::MAX,
+            };
+            let err = mono_with_limits(src, limits)
+                .run()
+                .expect_err("instance budget below needed should fail");
+            assert_eq!(
+                err.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+                [crate::diagnostic::Code::TooManyInstances],
+                "instances={cap}"
+            );
+        }
+        for cap in 0..needed_arrays {
+            let limits = Limits {
+                instances: usize::MAX,
+                arrays: cap,
+                expansion: usize::MAX,
+            };
+            let err = mono_with_limits(src, limits)
+                .run()
+                .expect_err("array budget below needed should fail");
+            assert_eq!(
+                err.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+                [crate::diagnostic::Code::TooManyInstances],
+                "arrays={cap}"
+            );
+        }
+        // Step across every expansion charge site while keeping the unit test well under budget.
+        let step = (needed_expansion / 40).max(1);
+        let mut cap = 0;
+        while cap < needed_expansion {
+            let limits = Limits {
+                instances: usize::MAX,
+                arrays: usize::MAX,
+                expansion: cap,
+            };
+            let err = mono_with_limits(src, limits)
+                .run()
+                .expect_err("expansion budget below needed should fail");
+            assert_eq!(
+                err.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+                [crate::diagnostic::Code::TooManyInstances],
+                "expansion={cap}"
+            );
+            cap += step;
+        }
+        let exact = Limits {
+            instances: needed_instances,
+            arrays: needed_arrays,
+            expansion: needed_expansion,
+        };
+        assert!(
+            mono_with_limits(src, exact).run().is_ok(),
+            "exact budgets should succeed"
+        );
+    }
+
+    #[test]
+    fn plain_receiver_should_keep_remaining_apart_pairs_between_mut_arguments() {
+        let src = "\
+interface Swapper {
+    fn swap_two(self, mut a: i64, mut b: i64)
+}
+struct S {
+    v: i64
+}
+extend S: Swapper {
+    fn swap_two(self, mut a: i64, mut b: i64) {
+        let t = a
+        a = b
+        b = t + self.v
+    }
+}
+fn run<T: Swapper>(s: T, mut arr: [i64], i: i64, j: i64) {
+    s.swap_two(mut arr[i], mut arr[j])
+}
+fn main() {
+    let mut a = [1, 2]
+    run(S(v: 10), mut a, 0, 1)
+    print(a[0])
+}
+";
+        let program = mono_with_limits(src, Limits::DEFAULT)
+            .run()
+            .expect("generic plain-receiver call with two mut arguments should monomorphize");
+        assert!(function_names(&program).contains(&"run<S>"));
+    }
+
+    #[test]
+    fn mono_should_resolve_conformance_bindings_iterable_rule3_and_element_fallback() {
+        let src = "\
+interface Tag<U> { type Out }
+struct A {}
+extend A: Tag<i64> { type Out = i64 }
+struct B {}
+extend B: Tag<i64> { type Out = string }
+
+struct Box<T> { x: T }
+extend<T: Tag<i64, Out = i64>> Box<T>: Display {
+    fn to_string(self) -> string { \"matched\" }
+}
+
+struct Iter {}
+extend Iter: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? { None }
+}
+enum EIter { One }
+extend EIter: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? { None }
+}
+struct IterBox<T> { x: T }
+extend<T: Iterable> IterBox<T>: Display {
+    fn to_string(self) -> string { \"iter\" }
+}
+
+struct NoEq { f: (i64) -> i64 }
+fn id_i(x: i64) -> i64 { x }
+struct EqBox<T> { x: T }
+extend<T: Eq> EqBox<T>: Display {
+    fn to_string(self) -> string { \"eq\" }
+}
+
+struct Mover: NoCopy { v: i64 }
+enum MoveWrap<T: NoCopy> { V(T) }
+extend<T: NoCopy> MoveWrap<T>: Display {
+    fn to_string(self) -> string { \"moved\" }
+}
+
+fn first<U: Iterable>(u: U) -> U.Item { loop {} }
+fn main() {
+    print(\"{Box(x: A())}\")
+    print(\"{Box(x: B())}\")
+    print(\"{IterBox(x: [1])}\")
+    print(\"{IterBox(x: Iter())}\")
+    print(\"{IterBox(x: A())}\")
+    print(\"{EqBox(x: [NoEq(f: id_i)])}\")
+    print(\"{MoveWrap.V(Mover(v: 1))}\")
+    if false { let _: i64 = first(EIter.One) }
+}
+";
+        let program = mono_with_limits(src, Limits::DEFAULT)
+            .run()
+            .expect("conformance Display fallback and Rule 3 Iterable should monomorphize");
+        assert!(function_names(&program).contains(&"main"));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "sweeps six compact programs step-by-step across mono budget sites"
+    )]
+    fn mono_should_stop_cleanly_at_every_expansion_step_across_edge_constructs() {
+        let programs: &[(&str, &str)] = &[
+            (
+                "non-generic enums and non-generic method",
+                "\
+struct Boxed<T> { v: T }
+interface Base<A> { fn tag(self) -> A }
+enum Wrap { Item(Boxed<i64>, Boxed<string>) }
+enum Wrap2 { A }
+struct Holder {}
+extend Holder: Base<Boxed<i64>> {
+    fn tag(self) -> Boxed<i64> { Boxed(v: 1) }
+}
+fn main() {
+    let _ = Wrap.Item(Boxed(v: 1), Boxed(v: \"a\"))
+    let _ = Wrap2.A
+    let _ = Holder().tag()
+}
+",
+            ),
+            (
+                "zero-arg and two-arg function types inside generic",
+                "\
+struct Boxed<T> { v: T }
+fn zero() -> i64 { 1 }
+fn pair_fn(a: Boxed<i64>, b: Boxed<i64>) -> Boxed<i64> { Boxed(v: a.v + b.v) }
+fn use_fns<T>(z: () -> T, f: (Boxed<T>, Boxed<T>) -> Boxed<T>) -> Boxed<T> {
+    f(Boxed(v: z()), Boxed(v: z()))
+}
+fn main() {
+    let _ = use_fns(zero, pair_fn)
+}
+",
+            ),
+            (
+                "any hierarchy with two type args, multiple methods, and Display",
+                "\
+struct Boxed<T> { v: T }
+extend<T: Display> Boxed<T>: Display {
+    fn to_string(self) -> string { \"{self.v}\" }
+}
+interface Base2<A, B> {
+    fn m1(self) -> A
+    fn m2(self) -> B
+}
+interface Sub2<A, B>: Base2<A, B>, Display {
+    fn m3(self) -> i64
+}
+struct Pair<A, B> { a: A; b: B }
+extend<A, B> Pair<A, B>: Base2<Boxed<A>, Boxed<B>> {
+    fn m1(self) -> Boxed<A> { Boxed(v: self.a) }
+    fn m2(self) -> Boxed<B> { Boxed(v: self.b) }
+}
+extend<A, B> Pair<A, B>: Display {
+    fn to_string(self) -> string { \"pair\" }
+}
+extend<A, B> Pair<A, B>: Sub2<Boxed<A>, Boxed<B>> {
+    fn m3(self) -> i64 { 1 }
+}
+fn dyn_work<T: Display>(x: T) -> i64 {
+    let s: any Sub2<Boxed<T>, Boxed<T>> = Pair(a: x, b: x)
+    let _ = s.m1()
+    let d: any Display = Boxed(v: x)
+    print(d)
+    s.m3()
+}
+fn main() {
+    print(dyn_work(1))
+}
+",
+            ),
+            (
+                "generic enum and multi-param conformance method",
+                "\
+struct Boxed<T> { v: T }
+enum Two<A, B> { First(A); Second(B) }
+interface Maker<A, B> {
+    fn make(self, a: A, b: B) -> Two<Boxed<A>, Boxed<B>>
+}
+struct Factory<A, B> { a: A; b: B }
+extend<A, B> Factory<A, B>: Maker<A, B> {
+    fn make(self, a: A, b: B) -> Two<Boxed<A>, Boxed<B>> {
+        Two.First(Boxed(v: a))
+    }
+}
+fn run<A, B>(a: A, b: B) -> Two<Boxed<A>, Boxed<B>> {
+    let f = Factory(a: a, b: b)
+    f.make(a, b)
+}
+fn main() {
+    let _ = run(1, \"x\")
+}
+",
+            ),
+            (
+                "generic expressions with Ord, interpolation, iter, fn value, guard, and generic interface method",
+                "\
+struct Boxed<T> { v: T }
+extend<T: Display> Boxed<T>: Display {
+    fn to_string(self) -> string { \"{self.v}\" }
+}
+extend<T: Ord> Boxed<T>: Ord {
+    fn less(self, other: Boxed<T>) -> bool { self.v < other.v }
+}
+struct Pair<A, B> { a: A; b: B }
+enum Choice<T> { One(T); Two }
+interface Mapper<T> {
+    fn map<U>(self, u: U) -> Pair<T, U>
+}
+extend<T> Boxed<T>: Mapper<T> {
+    fn map<U>(self, u: U) -> Pair<T, U> { Pair(a: self.v, b: u) }
+}
+fn id<T>(x: T) -> T { x }
+fn take3<A, B, C>(_a: A, _b: B, _c: C) {}
+fn expr_work<T: Ord & Display, M: Mapper<T>>(x: T, m: M) {
+    let b1 = Boxed(v: x)
+    let b2 = Boxed(v: x)
+    let _ = b1 == b2
+    print(b1)
+    let _ = dbg(b2)
+    assert(b1 < b2)
+    let _ = b1 < b2 < b1
+    let _ = \"{b1:10} {b2:#} {b1}\"
+    print([b1].iter())
+    let f: (Boxed<T>) -> Boxed<T> = id
+    let _ = f(b1)
+    let _ = m.map(b1)
+    let c = Choice.One(b1)
+    let _ = match c {
+        Choice.One(v) if v == b2 => v
+        Choice.Two => b2
+        _ => b1
+    }
+    take3(b1, b2, b1)
+}
+fn main() {
+    expr_work(1, Boxed(v: 1))
+}
+",
+            ),
+            (
+                "generic MutCall with safe receiver, setup, and apart pairs",
+                "\
+struct Boxed<T> { v: T }
+extend<T> Boxed<T> {
+    fn touch(mut self, x: T) { self.v = x }
+}
+fn swap_two<T>(mut a: T, mut b: T) {
+    let t = a
+    a = b
+    b = t
+}
+fn idx(n: i64) -> i64 { n }
+fn mut_work<T>(mut arr: [Boxed<T>], mut opt: Boxed<T>?, i: i64, j: i64) {
+    opt?.touch(arr[0].v)
+    swap_two(mut arr[idx(i)], mut arr[idx(j)])
+}
+fn main() {
+    let mut a = [Boxed(v: 1), Boxed(v: 2)]
+    let mut o: Boxed<i64>? = Boxed(v: 3)
+    mut_work(mut a, mut o, 0, 1)
+}
+",
+            ),
+            (
+                "fresh generic wrappers in every expr_kind, vtable, and multi-arg type",
+                "\
+interface Base<X> { fn id(self) -> X }
+interface Sub<X>: Base<X> { fn extra(self) -> i64 }
+struct W1<T> { v: T }
+struct W2<T> { v: T }
+struct W3<T> { v: T }
+struct W4<T> { v: T }
+struct W5<T> { v: T }
+struct W6<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+enum Wrap<T> { One(T); Two }
+extend<T> W1<T>: Base<W2<T>> { fn id(self) -> W2<T> { W2(v: self.v) } }
+extend<T> W1<T>: Sub<W2<T>> { fn extra(self) -> i64 { 1 } }
+extend<T> W3<T>: Eq {
+    fn eq(self, other: Self) -> bool { true }
+}
+extend<T> W3<T>: Ord {
+    fn less(self, other: Self) -> bool { false }
+}
+extend<T> W4<T> { fn touch(mut self, x: T) { self.v = x } }
+fn fn_user<A, B>(f: (A, B) -> Pair<A, B>, a: A, b: B) -> Pair<A, B> { f(a, b) }
+fn mk_pair<A, B>(a: A, b: B) -> Pair<A, B> { Pair(a: a, b: b) }
+fn fresh_exprs<T: Eq>(x: T) {
+    let a = W1(v: x)
+    let _dyn: any Sub<W2<T>> = a
+    let _ = _dyn.extra()
+    let _ = W5(v: x) == W5(v: x)
+    print(W6(v: x))
+    let _ = \"{W5(v: x):#} {W6(v: x)}\"
+    let _ = W3(v: x) < W3(v: x) < W3(v: x)
+    let _ = fn_user(mk_pair, W5(v: x), W6(v: x))
+    let mut w4 = W4(v: x)
+    w4.touch(x)
+    let _ = match Wrap.One(W5(v: x)) {
+        Wrap.One(v) if v == v => 1
+        Wrap.One(_) => 3
+        Wrap.Two => 2
+    }
+}
+fn main() {
+    fresh_exprs(1)
+}
+",
+            ),
+        ];
+
+        for &(label, src) in programs {
+            let mut full = mono_with_limits(src, Limits::DEFAULT);
+            full.expand();
+            assert!(!full.failed(), "{label}: default limits should pass");
+            let needed_instances = full.instances;
+            let needed_arrays = full.array_types;
+            let needed_expansion = full.expansion;
+            for cap in 0..needed_instances {
+                let limits = Limits {
+                    instances: cap,
+                    arrays: usize::MAX,
+                    expansion: usize::MAX,
+                };
+                let err = mono_with_limits(src, limits)
+                    .run()
+                    .expect_err("instance budget below needed should fail");
+                assert_eq!(
+                    err.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+                    [crate::diagnostic::Code::TooManyInstances],
+                    "{label}: instances={cap}"
+                );
+            }
+            for cap in 0..needed_arrays {
+                let limits = Limits {
+                    instances: usize::MAX,
+                    arrays: cap,
+                    expansion: usize::MAX,
+                };
+                let err = mono_with_limits(src, limits)
+                    .run()
+                    .expect_err("array budget below needed should fail");
+                assert_eq!(
+                    err.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+                    [crate::diagnostic::Code::TooManyInstances],
+                    "{label}: arrays={cap}"
+                );
+            }
+            for cap in 0..needed_expansion {
+                let limits = Limits {
+                    instances: usize::MAX,
+                    arrays: usize::MAX,
+                    expansion: cap,
+                };
+                let err = mono_with_limits(src, limits)
+                    .run()
+                    .expect_err("expansion budget below needed should fail");
+                assert_eq!(
+                    err.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+                    [crate::diagnostic::Code::TooManyInstances],
+                    "{label}: expansion={cap}"
+                );
+            }
+        }
     }
 }

@@ -990,16 +990,15 @@ impl Checker<'_> {
     pub(super) fn nan_comparison(
         &mut self,
         negated: bool,
-        lhs: (&ast::Expr, &Checked),
-        rhs: (&ast::Expr, &Checked),
+        lhs: (&ast::Expr, &tir::Expr),
+        rhs: (&ast::Expr, &tir::Expr),
     ) {
         // `f32.nan` and `f64.nan` are the only members that check to a `nan`. Beside an optional
         // float the join wraps it.
-        let nan_float = |(e, checked): (&ast::Expr, &Checked)| -> Option<FloatType> {
+        let nan_float = |(e, checked): (&ast::Expr, &tir::Expr)| -> Option<FloatType> {
             if !matches!(e.kind, ast::ExprKind::Field { .. }) {
                 return None;
             }
-            let checked = checked.as_ref().ok()?;
             let (kind, ty) = match &checked.kind {
                 tir::ExprKind::Wrap(inner) => (&inner.kind, inner.ty),
                 kind => (kind, checked.ty),
@@ -1015,12 +1014,12 @@ impl Checker<'_> {
         } else {
             return;
         };
-        let fix = match other.1.as_ref().ok().map(|checked| checked.ty) {
-            Some(ty) if ty.float_type() == Some(nan_ty) => Some(NanFix {
+        let fix = match other.1.ty {
+            ty if ty.float_type() == Some(nan_ty) => Some(NanFix {
                 other: other.0.span,
                 wrap: !postfix(other.0),
             }),
-            Some(ty) if matches!(ty.kind(), TypeKind::Optional(inner) if inner.float_type() == Some(nan_ty)) => {
+            ty if matches!(ty.kind(), TypeKind::Optional(inner) if inner.float_type() == Some(nan_ty)) => {
                 None
             }
             _ => return,

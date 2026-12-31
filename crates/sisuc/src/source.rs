@@ -151,7 +151,7 @@ impl<'a> Source<'a> {
     /// every `//` in it is a comment. A run of white space with a line break goes after `<`, `(`,
     /// `[` or `.` and before `<`, `>`, `)`, `]`, `.`, `?` or `,`, and is one space elsewhere.
     pub(crate) fn type_text(&self, span: Span) -> Cow<'a, str> {
-        self.one_line(span, |_| true, true)
+        self.one_line(span, &|_| true, true)
     }
 
     /// The expression that `span` covers, as one line for a diagnostic; `comments` are the
@@ -171,7 +171,7 @@ impl<'a> Source<'a> {
         if newlines.get(at).is_some_and(|&n| n < span.end()) {
             return Cow::Borrowed(self.text(span));
         }
-        self.one_line(span, |at| comments.binary_search(&at).is_ok(), false)
+        self.one_line(span, &|at| comments.binary_search(&at).is_ok(), false)
     }
 
     /// The one-line text of `span`, where `is_comment` says whether a `//` at an offset starts a
@@ -179,7 +179,7 @@ impl<'a> Source<'a> {
     fn one_line(
         &self,
         span: Span,
-        is_comment: impl Fn(usize) -> bool,
+        is_comment: &dyn Fn(usize) -> bool,
         angles: bool,
     ) -> Cow<'a, str> {
         let text = self.text(span);

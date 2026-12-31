@@ -2595,3 +2595,355 @@ fn unnumbered() {
         "unnumbered @test should print no cover pairs:\n{unnumbered}"
     );
 }
+
+#[test]
+fn diverging_operands_and_mut_call_preludes_should_lower_and_certify_cleanly() {
+    let src = "\
+interface I {
+    fn m(self, move a: Boxed, b: i64) -> i64
+    fn mut_m(mut self, mut x: i64, y: i64) -> i64
+}
+struct Boxed: NoCopy {
+    s: string
+    fn close(move self) -> i64 { self.s.len() }
+    fn close_with_mut(move self, mut x: i64) -> i64 { x += 1; self.s.len() }
+}
+extend Boxed: Display {
+    fn to_string(self) -> string { self.s }
+}
+extend Boxed: I {
+    fn m(self, move a: Boxed, b: i64) -> i64 { a.close() + b }
+    fn mut_m(mut self, mut x: i64, y: i64) -> i64 { x += y; self.s.len() }
+}
+struct CopyBox {
+    s: string
+}
+extend CopyBox: I {
+    fn m(self, move a: Boxed, b: i64) -> i64 { a.close() + b }
+    fn mut_m(mut self, mut x: i64, y: i64) -> i64 { x += y; self.s += \"!\"; self.s.len() }
+}
+struct Node: NoCopy {
+    child: Node?
+    s: string
+    fn drop_self(move self) -> i64 { self.s.len() }
+}
+struct ArrHolder: NoCopy {
+    arr: [[i64]]
+}
+struct Pair { x: i64 }
+fn mk() -> Boxed { Boxed(s: \"hi\") }
+fn mk_copy() -> CopyBox { CopyBox(s: \"hi\") }
+fn take_mo(move a: Boxed, b: i64) -> i64 { a.close() + b }
+fn take_mut_and_mo(mut x: i64, a: Boxed) -> i64 { x += a.s.len(); x }
+fn boom() -> i64 { panic(\"boom\") }
+fn idx() -> i64 { 0 }
+fn copy_consume(move s: string, n: i64) -> i64 { s.len() + n }
+
+fn diverging_paths(flag: bool, mut opt: CopyBox?, mut xs: [i64]) -> i64 {
+    if flag { let _ = take_mo(mk(), if flag { return 1 } else { 0 }) }
+    if flag { let _ = [mk(), if flag { return 2 } else { mk() }] }
+    if flag { let _ = \"{mk()}{if flag { return 3 } else { 0 }}\" }
+    let fp: (move Boxed, i64) -> i64 = take_mo
+    if flag { let _ = fp(mk(), if flag { return 4 } else { 0 }) }
+    if flag { let _ = fp(if flag { return 5 } else { mk() }, 1) }
+    let d: any I = mk_copy()
+    if flag { let _ = d.m(mk(), if flag { return 6 } else { 0 }) }
+    if flag { let _ = flag && { if flag { return 7 } else { true } } }
+    if flag { assert(xs[0] == { if flag { return 8 } else { 0 } }) }
+    if flag { assert(false, { if flag { return 9 } else { \"msg\" } }) }
+    while { if flag { return 10 }; false } {}
+    if flag { let _ = opt?.mut_m(mut xs[0], if flag { return 11 } else { 0 }) }
+    if flag { let _ = opt?.mut_m(mut xs[idx()], boom()) }
+    0
+}
+
+fn prelude_and_loop_paths(move n: Node, arr: [Boxed], xs: [i64], k: i64, s: string) -> i64 {
+    let mut x = 1
+    let f: (mut i64, Boxed) -> i64 = take_mut_and_mo
+    let r1 = f(mut x, arr[idx()])
+    let mut d: any I = mk_copy()
+    let r2 = d.mut_m(mut x, idx())
+    let r3 = mk().close_with_mut(mut x)
+    let r4 = copy_consume(s, s.len())
+    let h = ArrHolder(arr: [[1, 2]])
+    let mut sum = 0
+    for v in h.arr[0] { sum += v }
+    for v in h.arr[k] { sum += v }
+    let p = xs[Pair(x: 0).x] + xs[if 1 < 2 { 0 } else { 1 }]
+    let r5 = n.drop_self()
+    r1 + r2 + r3 + r4 + r5 + sum + p
+}
+
+fn main() {
+    let mut opt: CopyBox? = None
+    let mut xs = [1]
+    let _ = diverging_paths(false, mut opt, mut xs)
+    let _ = prelude_and_loop_paths(Node(child: None, s: \"a\"), [mk()], [1, 2], 0, \"abc\")
+}
+";
+    let printed = built(src);
+    assert!(printed.contains("fn diverging_paths"), "{printed}");
+    assert!(printed.contains("fn prelude_and_loop_paths"), "{printed}");
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one end-to-end fixture program drives all MIR lowering edge paths"
+)]
+fn mir_lower_and_tir_edge_paths_should_lower_and_certify() {
+    let src = "\
+struct File: NoCopy {
+    s: string
+    fn close(move self) -> i64 { self.s.len() }
+    fn close_mut(move self, mut x: i64) -> i64 { x += 1; self.s.len() + x }
+    fn read_len(self) -> i64 { self.s.len() }
+}
+struct RecBox {
+    child: RecBox?
+    items: [CopyBox?]
+}
+struct CopyBox {
+    s: string
+    fn touch(mut self, mut u: unit) { u = {}; self.s += \"!\" }
+    fn die(mut self) { self.s += \"!\"; panic(\"die\") }
+    fn consume(move self, other: string) -> i64 { self.s.len() + other.len() }
+    fn consume_mut(move self, mut x: i64) -> i64 { x += 1; self.s.len() + x }
+}
+interface DynI {
+    fn mut_str(mut self, s: string) -> i64
+    fn read_mut(self, s: string, mut x: i64) -> i64
+    fn read_mo_mut(self, a: File, mut x: i64) -> i64
+    fn take_copy(self, s: string, n: i64) -> i64
+}
+extend CopyBox: DynI {
+    fn mut_str(mut self, s: string) -> i64 { self.s += s; self.s.len() }
+    fn read_mut(self, s: string, mut x: i64) -> i64 { x += s.len(); x }
+    fn read_mo_mut(self, a: File, mut x: i64) -> i64 { x += a.read_len(); x }
+    fn take_copy(self, s: string, n: i64) -> i64 { s.len() + n }
+}
+struct Holder: NoCopy { m: File }
+fn open() -> File { File(s: \"hi\") }
+fn mk_str() -> string { \"abc\" }
+fn idx() -> i64 { 0 }
+fn take_copy(s: string, n: i64) -> i64 { s.len() + n }
+fn read_mo_and_mut(a: File, mut x: i64) -> i64 { x += a.read_len(); x }
+fn read_mo_two(a: File, n: i64) -> i64 { a.read_len() + n }
+fn die_mut(mut x: i64) { x += 1; panic(\"{x}\") }
+fn die_two(mut a: string, mut b: string) { a += \"!\"; b += \"!\"; panic(\"{a}{b}\") }
+fn swap_arr_opt(mut a: [i64]?, mut b: [i64]?) {
+    let t = a
+    a = b
+    b = t
+}
+fn get_fn(move f: File) -> (i64) -> i64 {
+    let _ = f.close()
+    id_i
+}
+fn id_i(x: i64) -> i64 { x }
+fn make_arr_mo(move f: File) -> [i64] { [f.close(), 2] }
+fn take_opt_mo(move f: File) -> i64? { f.close() }
+fn consume_mo_idx(move f: File) -> i64 { f.close() - 2 }
+
+fn safe_and_diverge(
+    flag: bool,
+    mut opt: CopyBox?,
+    mut opt_arr: [i64]?,
+    mut arr_opts: [[i64]?],
+    mut strs: [string],
+    files: [File],
+    mut grid: [[i64]],
+    i: i64,
+    j: i64
+) -> i64 {
+    let mut u: unit = {}
+    let mut x = 1
+    opt?.touch(mut u)
+    opt_arr?.push(3)
+    swap_arr_opt(mut arr_opts[i], mut arr_opts[j])
+    if flag { opt?.die() }
+    if flag { die_mut(mut x) }
+    if flag { die_two(mut strs[i], mut strs[j]) }
+    if flag {
+        let c = CopyBox(s: \"x\")
+        let _ = opt?.mut_str(if flag { return 1 } else { \"a\" })
+        let _ = c.consume_mut(mut x)
+    }
+    if flag {
+        let _ = opt?.read_mut(mk_str(), mut x)
+        let _ = read_mo_two(files[if flag { return 2 } else { 0 }], 1)
+        let _ = read_mo_two(open(), if flag { return 3 } else { 0 })
+        let _ = print(if flag { return 4 } else { 1 })
+    }
+    let f_copy: (string, i64) -> i64 = take_copy
+    if flag { let _ = f_copy(mk_str(), if flag { return 5 } else { 0 }) }
+    let d: any DynI = CopyBox(s: \"a\")
+    if flag { let _ = d.take_copy(mk_str(), if flag { return 6 } else { 0 }) }
+    if flag {
+        let _ = if false { 1 } else if { if flag { return 7 } else { true } } { 2 } else { 3 }
+    }
+    // `tir.rs` has_move / exits edges: CallValue, Slice, MutCall, LetElse, ForArray, Place::Index.
+    if flag {
+        let fv = get_fn(if flag { return 8 } else { open() })
+        let _ = fv(1)
+    }
+    let f1 = open()
+    let fv2 = get_fn(move f1)
+    let _ = fv2(1)
+    let f2 = open()
+    let _ = make_arr_mo(move f2)[0..1]
+    let f3 = open()
+    let Some(v) = take_opt_mo(move f3) else { return 9 }
+    let f4 = open()
+    for _k in make_arr_mo(move f4) {}
+    let f5 = open()
+    grid[consume_mo_idx(move f5)][0] = v
+    if flag { grid[if flag { return 10 } else { 0 }][0] = 1 }
+    x
+}
+
+fn move_self_and_loops(copy_boxes: [CopyBox], matrix: [[File]], mut h: Holder, r: RecBox) -> i64 {
+    let mut x = 1
+    let mut d: any DynI = CopyBox(s: \"d\")
+    let r1 = d.mut_str(mk_str())
+    let r2 = d.read_mut(mk_str(), mut x)
+    let r3 = d.read_mo_mut(open(), mut x)
+    let fp: (File, mut i64) -> i64 = read_mo_and_mut
+    let r4 = fp(open(), mut x)
+    let r5 = read_mo_and_mut(h.m, mut x)
+    let r6 = copy_boxes[idx()].consume_mut(mut x)
+    let c1 = CopyBox(s: \"one\")
+    let r7 = c1.consume(c1.s)
+    let c2 = CopyBox(s: \"two\")
+    let r8 = c2.consume(\"other\")
+    let c3 = CopyBox(s: \"three\")
+    let r9 = c3.consume_mut(mut x)
+    let mut unit_arr: [unit] = [{}, {}]
+    for _ in unit_arr {}
+    let immut_i = 0
+    for item in matrix[immut_i] { let _ = item.read_len() }
+    if let Some(inner) = r.child {
+        let mut m = inner
+        m.items[idx()]?.touch(mut unit_arr[0])
+    }
+    let _ = h.m.close()
+    h.m = open()
+    r1 + r2 + r3 + r4 + r5 + r6 + r7 + r8 + r9
+}
+
+fn main() {
+    let mut opt: CopyBox? = CopyBox(s: \"o\")
+    let mut opt_arr: [i64]? = [1]
+    let mut arr_opts: [[i64]?] = [[1], [2]]
+    let mut strs = [\"a\", \"b\"]
+    let files = [open(), open()]
+    let mut grid = [[1, 2]]
+    let _ = safe_and_diverge(false, mut opt, mut opt_arr, mut arr_opts, mut strs, files, mut grid, 0, 1)
+    let r = RecBox(child: RecBox(child: None, items: [CopyBox(s: \"k\")]), items: [])
+    let mut h = Holder(m: open())
+    let _ = move_self_and_loops([CopyBox(s: \"c\")], [[open()]], mut h, r)
+}
+";
+    let printed = built(src);
+    assert!(printed.contains("fn safe_and_diverge"), "{printed}");
+    assert!(printed.contains("fn move_self_and_loops"), "{printed}");
+}
+
+#[test]
+fn mir_lower_diverging_operands_calls_assertions_and_safe_prelude_should_certify() {
+    let src = "\
+struct Boxed { n: i64; s: string }
+extend Boxed {
+    fn bump(mut self, k: i64) -> i64 { self.n += k; self.n }
+}
+interface I { fn take(self, a: string, b: i64) -> i64 }
+extend Boxed: I {
+    fn take(self, a: string, b: i64) -> i64 { a.len() + b }
+}
+fn two(a: string, b: i64) -> i64 { a.len() + b }
+fn diverge_paths(
+    flag: bool,
+    mut opt: Boxed?,
+    mut xs: [i64],
+    mut s: string,
+    d: any I,
+    f: (string, i64) -> i64
+) -> i64 {
+    assert(flag, \"custom assert message\")
+    if flag {
+        let _ = opt?.bump(if flag { return 1 } else { 0 })
+    }
+    if flag {
+        xs.push(if flag { return 2 } else { 0 })
+    }
+    if flag {
+        xs[if flag { return 3 } else { 0 }] = 1
+    }
+    if flag {
+        s = s + (if flag { return 4 } else { \"\" })
+    }
+    if flag {
+        let _ = two(\"a\" + \"b\", if flag { return 5 } else { 0 })
+    }
+    if flag {
+        let _ = d.take(\"a\" + \"b\", if flag { return 6 } else { 0 })
+    }
+    if flag {
+        let _ = f(\"a\" + \"b\", if flag { return 7 } else { 0 })
+    }
+    if flag {
+        let _ = flag && (if flag { return 8 } else { false })
+    }
+    if flag {
+        let _ = (opt?.n) ?? return 9
+    }
+    if flag {
+        if (if flag { return 10 } else { false }) { return 11 } else { return 12 }
+    }
+    0
+}
+fn main() {
+    let mut o: Boxed? = Boxed(n: 1, s: \"x\")
+    let mut xs = [1]
+    let mut s = \"hi\"
+    let d: any I = Boxed(n: 1, s: \"y\")
+    let _ = diverge_paths(false, mut o, mut xs, mut s, d, two)
+}
+";
+    let printed = built(src);
+    assert!(printed.contains("fn diverge_paths"), "{printed}");
+}
+
+#[test]
+fn mir_certify_shared_and_or_clauses_and_projection_conditions_should_certify() {
+    let src = "\
+fn swap(mut a: string, mut b: string) {
+    let t = a
+    a = b
+    b = t
+}
+fn shared_clauses(mut xs: [string], flags: [bool], i: i64, j: i64, k: i64) {
+    let a = i != j
+    let b = i != j || j != k
+    if a && a {
+        swap(mut xs[i], mut xs[j])
+    }
+    if b && (b || k != i) {
+        let _ = xs[i]
+    }
+    if flags[0] && i != j {
+        swap(mut xs[i], mut xs[j])
+    }
+    let c = (i != j || j != k) || (i != j || j != k)
+    if c {
+        let _ = xs[k]
+    }
+}
+fn main() {
+    let mut xs = [\"a\", \"b\", \"c\"]
+    shared_clauses(mut xs, [true], 0, 1, 2)
+}
+";
+    let printed = built(src);
+    assert!(printed.contains("fn shared_clauses"), "{printed}");
+}

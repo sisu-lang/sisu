@@ -360,14 +360,11 @@ impl Checker<'_> {
     ) -> Result<tir::Stmt, Poisoned> {
         match (place.path, value) {
             (Some(path), Ok(value)) if place.writable => {
-                let write = self.write(span, place_span, path, value);
-                Ok(match place.guard {
-                    None => write,
-                    guard => {
-                        let block = block_expr(vec![write], None, Type::UNIT, span);
-                        tir::Stmt::Expr(guarded(guard, block, span))
-                    }
-                })
+                debug_assert!(
+                    place.guard.is_none(),
+                    "a writable place should carry no read-only guard"
+                );
+                Ok(self.write(span, place_span, path, value))
             }
             (_, value) => {
                 let reported = (value.err().map(|failed| failed.reported()))
@@ -746,9 +743,7 @@ impl Checker<'_> {
                     .read = true;
             }
             (ast::ExprKind::Field { base: inner, .. }, ExprKind::StructField { base, index }) => {
-                let TypeKind::Struct(id, _) = base.ty.kind() else {
-                    unreachable!("the base of a checked struct field should be a struct")
-                };
+                let id = crate::types::expect_struct(base.ty);
                 self.record(Used::StructField(id, *index), e.span);
                 self.read_pushed(base, inner);
             }
@@ -791,6 +786,15 @@ impl Checker<'_> {
         }
     }
 
+    /// Returns the element type when `ty` is an array type.
+    fn array_element(ty: Option<Type>) -> Option<Type> {
+        if let TypeKind::Array(element) = ty?.kind() {
+            Some(element)
+        } else {
+            None
+        }
+    }
+
     /// `receiver.push(arg)`, `receiver` the checked `receiver_expr`. The place of the receiver
     /// is `place`, if `push_receiver` checked it. The receiver is an array, or its type is
     /// unknown. It gives a `unit` block that holds `Push` of the place, after the spills of its
@@ -808,13 +812,7 @@ impl Checker<'_> {
         args: &[ast::Arg],
     ) -> Result<(tir::Expr, CheckedPlace, Option<Type>, Option<Type>), Poisoned> {
         let array = type_of(&receiver).map(|ty| self.resolved(ty));
-        let element = array.and_then(|ty| {
-            if let TypeKind::Array(element) = ty.kind() {
-                Some(element)
-            } else {
-                None
-            }
-        });
+        let element = Self::array_element(array);
         let is_pop = method == "pop";
         let method_sym = is_pop.then(|| Symbol::intern("pop"));
         let result_ty = element.map(|el| {
@@ -916,14 +914,7 @@ impl Checker<'_> {
         receiver_expr: &ast::Expr,
         args: &[ast::Arg],
     ) -> Checked {
-        let array = type_of(&receiver).map(|ty| self.resolved(ty));
-        let element = array.and_then(|ty| {
-            if let TypeKind::Array(element) = ty.kind() {
-                Some(element)
-            } else {
-                None
-            }
-        });
+        let element = Self::array_element(type_of(&receiver).map(|ty| self.resolved(ty)));
         let prepared =
             self.prepare_array_write(span, "push", 1, (receiver, place), receiver_expr, args);
         let (read, mut place, _, unit_ty) = match prepared {
@@ -966,7 +957,11 @@ impl Checker<'_> {
             && place
                 .ty
                 .is_some_and(|ty| matches!(ty.kind(), TypeKind::Optional(_)));
-        Ok(self.pushed(span, receiver_expr.span, path, (some, place.guard), value))
+        debug_assert!(
+            place.guard.is_none(),
+            "a writable array push should carry no read-only guard"
+        );
+        Ok(self.pushed(span, receiver_expr.span, path, some, value))
     }
 
     /// `receiver.pop()`: removes and returns the last element of an array place as `T?`, or `None`.
@@ -1023,7 +1018,7 @@ impl Checker<'_> {
         span: Span,
         receiver_span: Span,
         path: Path,
-        (some, guard): (bool, Option<Guard>),
+        some: bool,
         value: tir::Expr,
     ) -> tir::Expr {
         let (shape, mut operands) = path.split();
@@ -1061,8 +1056,7 @@ impl Checker<'_> {
             span,
             cover,
         });
-        let block = block_expr(stmts, None, Type::UNIT, span);
-        guarded(guard, block, span)
+        block_expr(stmts, None, Type::UNIT, span)
     }
 
     /// `x op= e` is `x = x op e`. On any other place, each of its operands is bound to a fresh
@@ -1165,8 +1159,11 @@ impl Checker<'_> {
         };
         let operands = reads(&temps);
         lets.push(self.write(span, target.span, shape.path(operands), value));
-        let block = block_expr(lets, None, Type::UNIT, span);
-        Ok(tir::Stmt::Expr(guarded(place.guard, block, span)))
+        debug_assert!(
+            place.guard.is_none(),
+            "a writable compound assignment should carry no read-only guard"
+        );
+        Ok(tir::Stmt::Expr(block_expr(lets, None, Type::UNIT, span)))
     }
 
     /// `compound_assign` when `place.path` holds a `PathStep::Some`: defers reading the old
@@ -1218,13 +1215,11 @@ impl Checker<'_> {
             stmts.push(stmt);
             tir::Stmt::Expr(block_expr(stmts, None, Type::UNIT, span))
         };
-        Ok(match place.guard {
-            None => write,
-            guard => {
-                let block = block_expr(vec![write], None, Type::UNIT, span);
-                tir::Stmt::Expr(guarded(guard, block, span))
-            }
-        })
+        debug_assert!(
+            place.guard.is_none(),
+            "a writable optional compound assignment should carry no read-only guard"
+        );
+        Ok(write)
     }
 
     /// `compound_assign` of the name `target`, which is `name`.
@@ -1750,27 +1745,16 @@ impl Checker<'_> {
                     Origin::None
                 };
                 let (index, mismatched) = match range_write {
-                    Some((raw_idx, true)) => {
-                        if let Some(mark) = close_mark {
-                            self.table.close_held(mark);
-                        }
-                        (raw_idx, false)
-                    }
-                    Some((raw_idx, false)) => {
-                        let settled = self.with_expr_flags(
-                            |f| {
-                                f.indexed = false;
-                            },
-                            |c| {
-                                let want = Expectation::Required(Type::I64, origin);
-                                c.settled(index, raw_idx, want)
-                            },
-                        );
-                        if let Some(mark) = close_mark {
-                            self.table.close_held(mark);
-                        }
-                        settled
-                    }
+                    Some((raw_idx, true)) => (raw_idx, false),
+                    Some((raw_idx, false)) => self.with_expr_flags(
+                        |f| {
+                            f.indexed = false;
+                        },
+                        |c| {
+                            let want = Expectation::Required(Type::I64, origin);
+                            c.settled(index, raw_idx, want)
+                        },
+                    ),
                     None => self.with_expr_flags(
                         |f| {
                             // The index is not part of the chain that it ends.
@@ -1779,6 +1763,9 @@ impl Checker<'_> {
                         |c| c.operand(index, Expectation::Required(Type::I64, origin)),
                     ),
                 };
+                if let Some(mark) = close_mark {
+                    self.table.close_held(mark);
+                }
                 let reported = (inner.reported.or(element_report))
                     .or_else(|| index.as_ref().err().map(Poisoned::reported));
                 let index = index.ok();
@@ -2090,9 +2077,7 @@ impl Checker<'_> {
         change: Change,
     ) -> CheckedPlace {
         let holder = innermost(type_of(checked).expect("the caller should have found a type"));
-        let TypeKind::Struct(id, _) = holder.kind() else {
-            unreachable!("the caller should have found an optional struct")
-        };
+        let id = crate::types::expect_struct(holder);
         let found = (self.structs[id.0].field(name.name))
             .map(|index| (index, self.field_type(holder, index)));
         // The base reported its error, such as the `?.` of a write before it. The place keeps
@@ -2202,45 +2187,46 @@ impl Checker<'_> {
             };
         }
         let root = place_root(base);
-        if !is_chain_path(&scrutinee, base) {
-            self.read_root(root);
-            self.reassign_for(target, change);
-            let at = target.span;
-            let temporary = match change {
-                Change::Push(..) | Change::Receiver(..) | Change::MutArg => {
-                    self.safe_temp_read(base.span, at, scrutinee, payload, index, ty)
-                }
-                Change::Assign | Change::Element | Change::Field => None,
-            };
-            let (held, reported) = match change {
-                Change::Element => (
-                    Some(DiagnosticKind::AssignToExpression { at, range: None }),
-                    None,
-                ),
-                Change::Push(..) | Change::Receiver(..) => (
-                    Some(DiagnosticKind::PushToTemporary {
-                        at,
-                        range: None,
-                        method: change.method(),
-                    }),
-                    None,
-                ),
-                Change::Assign | Change::Field | Change::MutArg => (
-                    None,
-                    Some(self.error(DiagnosticKind::AssignToExpression { at, range: None })),
-                ),
-            };
-            return CheckedPlace {
-                ty: temporary.as_ref().map(|e| e.ty).or(ty),
-                shown,
-                held,
-                reported: reported.or_else(|| ty.is_none().then(|| self.proof(name.span))), // proof: declaration
-                temporary,
-                ..CheckedPlace::failed(None)
-            };
-        }
-        let (mut path, guard, base_opt) = try_unread_chain(&self.source, scrutinee, base)
-            .expect("`is_chain_path` should have found a path");
+        let (mut path, base_opt) = match try_unread_chain(&self.source, scrutinee, base) {
+            Ok(found) => found,
+            Err(scrutinee) => {
+                self.read_root(root);
+                self.reassign_for(target, change);
+                let at = target.span;
+                let temporary = match change {
+                    Change::Push(..) | Change::Receiver(..) | Change::MutArg => {
+                        self.safe_temp_read(base.span, at, scrutinee, payload, index, ty)
+                    }
+                    Change::Assign | Change::Element | Change::Field => None,
+                };
+                let (held, reported) = match change {
+                    Change::Element => (
+                        Some(DiagnosticKind::AssignToExpression { at, range: None }),
+                        None,
+                    ),
+                    Change::Push(..) | Change::Receiver(..) => (
+                        Some(DiagnosticKind::PushToTemporary {
+                            at,
+                            range: None,
+                            method: change.method(),
+                        }),
+                        None,
+                    ),
+                    Change::Assign | Change::Field | Change::MutArg => (
+                        None,
+                        Some(self.error(DiagnosticKind::AssignToExpression { at, range: None })),
+                    ),
+                };
+                return CheckedPlace {
+                    ty: temporary.as_ref().map(|e| e.ty).or(ty),
+                    shown,
+                    held,
+                    reported: reported.or_else(|| ty.is_none().then(|| self.proof(name.span))), // proof: declaration
+                    temporary,
+                    ..CheckedPlace::failed(None)
+                };
+            }
+        };
         if base_opt {
             let op_span = self
                 .source
@@ -2267,7 +2253,6 @@ impl Checker<'_> {
             shown,
             writable,
             held,
-            guard,
             refused,
             reported: reported.or_else(|| ty.is_none().then(|| self.proof(name.span))), // proof: declaration
             ..CheckedPlace::failed(None)
@@ -2491,18 +2476,15 @@ impl Checker<'_> {
         for step in path.steps {
             match step {
                 PathStep::Some(op_span) => {
-                    let TypeKind::Optional(payload) = expr.ty.kind() else {
-                        unreachable!("`PathStep::Some` should unwrap an optional expression");
-                    };
+                    let payload = crate::types::expect_optional(expr.ty);
                     let bind = self.fresh(payload);
                     let inner = local(bind, payload, span);
                     binds.push((bind, expr, op_span));
                     expr = inner;
                 }
                 PathStep::Field(index) => {
-                    if let TypeKind::Struct(id, _) = expr.ty.kind() {
-                        self.record(Used::StructField(id, index), span);
-                    }
+                    let id = crate::types::expect_struct(expr.ty);
+                    self.record(Used::StructField(id, index), span);
                     let ty = self.field_type(expr.ty, index).expect(
                         "a place whose type is known should not be a field whose type is `Error`",
                     );
@@ -2516,9 +2498,7 @@ impl Checker<'_> {
                     );
                 }
                 PathStep::Index(index) => {
-                    let TypeKind::Array(element) = expr.ty.kind() else {
-                        panic!("an indexed place should hold an array, as `element` checked")
-                    };
+                    let element = crate::types::expect_array(expr.ty);
                     expr = self.index_expr(span, element, expr, index);
                 }
             }
@@ -2605,9 +2585,7 @@ impl Checker<'_> {
             tir::Place::Local(id) => (ExprKind::Local(id), self.local_type(id)),
             tir::Place::Index { base, index } => {
                 let base = self.read(*base, span);
-                let TypeKind::Array(element) = base.ty.kind() else {
-                    panic!("an indexed place should hold an array, as `element` checked")
-                };
+                let element = crate::types::expect_array(base.ty);
                 return self.index_expr(span, element, base, index);
             }
             tir::Place::StructField { base, index } => {
@@ -2657,33 +2635,6 @@ fn held_array_layers(ty: Option<Type>, guarded: bool) -> usize {
         layers
     } else {
         0
-    }
-}
-
-/// `block`, the write of a place, as the branch where the object of the place's `guard` is
-/// present: the right side runs there only. Without a `guard`, `block` as it is.
-fn guarded(guard: Option<Guard>, block: tir::Expr, span: Span) -> tir::Expr {
-    match guard {
-        Some(Guard {
-            bind,
-            scrutinee: Ok(scrutinee),
-            mut cover,
-        }) => {
-            if let Some(cover) = cover.as_deref_mut() {
-                cover.then_body = Some(Span::new(cover.then_span.end(), span.end()));
-            }
-            let source = scrutinee.span;
-            if_some(
-                tir::IfSomeOrigin::SafeAccess { source },
-                bind,
-                scrutinee,
-                block,
-                None,
-                span,
-                cover,
-            )
-        }
-        _ => block,
     }
 }
 
@@ -2850,91 +2801,25 @@ fn unwrap_compound_rhs(expr: tir::Expr) -> (Option<tir::BinaryOp>, tir::Expr) {
     )
 }
 
-/// Whether `try_unread_chain` accepts `read` for `e`.
-fn is_chain_path(read: &tir::Expr, e: &ast::Expr) -> bool {
-    #[cfg(test)]
-    super::PATH_STEPS.set(super::PATH_STEPS.get() + 1);
-    match &e.kind {
-        ast::ExprKind::Name(_) | ast::ExprKind::SelfValue => {
-            matches!(read.kind, ExprKind::Local(_))
-        }
-        ast::ExprKind::Field {
-            base: inner,
-            safe: false,
-            ..
-        } => {
-            if let ExprKind::StructField { base, .. } = &read.kind {
-                return is_chain_path(base, inner);
-            }
-            false
-        }
-        ast::ExprKind::Index { base: inner, .. } => {
-            if let ExprKind::Index { base, .. } = &read.kind {
-                return is_chain_path(base, inner);
-            }
-            if let ExprKind::Block(block) = &read.kind {
-                return spilled_base(block).is_some_and(|base| is_chain_path(base, inner));
-            }
-            false
-        }
-        ast::ExprKind::Field {
-            base: inner,
-            safe: true,
-            ..
-        } => {
-            let ExprKind::IfSome {
-                bind,
-                scrutinee,
-                then_block,
-                else_block: Some(else_block),
-                ..
-            } = &read.kind
-            else {
-                return false;
-            };
-            if !then_block.stmts.is_empty()
-                || !else_block.stmts.is_empty()
-                || !matches!(
-                    else_block.value.as_deref().map(|v| &v.kind),
-                    Some(ExprKind::None)
-                )
-            {
-                return false;
-            }
-            let Some(raw) = then_block.value.as_deref() else {
-                return false;
-            };
-            let unwrapped = if let ExprKind::Wrap(inner_val) = &raw.kind {
-                inner_val
-            } else {
-                raw
-            };
-            if let ExprKind::StructField { base: b, .. } = &unwrapped.kind
-                && matches!(b.kind, ExprKind::Local(id) if id == *bind)
-            {
-                return is_chain_path(scrutinee, inner);
-            }
-            false
-        }
-        _ => false,
-    }
-}
-
-/// Like `try_unread`, but also walks `?.` chains made by `safe_value`. Returns the path, an
-/// optional class guard, and whether `e` itself holds an optional to unwrap.
+/// Like `try_unread`, but also walks `?.` chains made by `safe_value`. Returns the path and
+/// whether `e` itself holds an optional to unwrap, or returns `read` unchanged when `e` is not a
+/// writable chain.
 fn try_unread_chain(
     source: &super::Source<'_>,
     read: tir::Expr,
     e: &ast::Expr,
-) -> Option<(Path, Option<Guard>, bool)> {
+) -> Result<(Path, bool), tir::Expr> {
     #[cfg(test)]
     super::PATH_STEPS.set(super::PATH_STEPS.get() + 1);
+    let ty = read.ty;
+    let span = read.span;
     match &e.kind {
         ast::ExprKind::Name(_) | ast::ExprKind::SelfValue => {
             if let ExprKind::Local(id) = read.kind {
-                return Some((Path::local(id), None, true));
+                Ok((Path::local(id), true))
+            } else {
+                Err(read)
             }
-            None
         }
         ast::ExprKind::Field {
             base: inner,
@@ -2942,32 +2827,68 @@ fn try_unread_chain(
             ..
         } => {
             if let ExprKind::StructField { base, index } = read.kind {
-                let (mut path, guard, _) = try_unread_chain(source, *base, inner)?;
-                path.steps.push(PathStep::Field(index));
-                return Some((path, guard, true));
+                match try_unread_chain(source, *base, inner) {
+                    Ok((mut path, _)) => {
+                        path.steps.push(PathStep::Field(index));
+                        Ok((path, true))
+                    }
+                    Err(base) => Err(tir::Expr::new(
+                        ExprKind::StructField {
+                            base: Box::new(base),
+                            index,
+                        },
+                        ty,
+                        span,
+                    )),
+                }
+            } else {
+                Err(read)
             }
-            None
         }
         ast::ExprKind::Index { base: inner, .. } => {
             if let ExprKind::Index { base, index } = read.kind {
-                let (mut path, guard, _) = try_unread_chain(source, *base, inner)?;
-                path.steps.push(PathStep::Index(*index));
-                return Some((path, guard, true));
+                match try_unread_chain(source, *base, inner) {
+                    Ok((mut path, _)) => {
+                        path.steps.push(PathStep::Index(*index));
+                        Ok((path, true))
+                    }
+                    Err(base) => Err(tir::Expr::new(
+                        ExprKind::Index {
+                            base: Box::new(base),
+                            index,
+                        },
+                        ty,
+                        span,
+                    )),
+                }
+            } else if let ExprKind::Block(block) = read.kind {
+                match spilled_index(block) {
+                    Some((base, index)) => match try_unread_chain(source, base, inner) {
+                        Ok((mut path, _)) => {
+                            path.steps.push(PathStep::Index(index));
+                            Ok((path, true))
+                        }
+                        Err(base) => Err(tir::Expr::new(
+                            ExprKind::Index {
+                                base: Box::new(base),
+                                index: Box::new(index),
+                            },
+                            ty,
+                            span,
+                        )),
+                    },
+                    None => Err(tir::Expr::new(ExprKind::Unit, ty, span)),
+                }
+            } else {
+                Err(read)
             }
-            if let ExprKind::Block(block) = read.kind {
-                let (base, index) = spilled_index(block)?;
-                let (mut path, guard, _) = try_unread_chain(source, base, inner)?;
-                path.steps.push(PathStep::Index(index));
-                return Some((path, guard, true));
-            }
-            None
         }
         ast::ExprKind::Field {
             base: inner,
             name,
             safe: true,
         } => unread_safe_chain(source, read, inner, name),
-        _ => None,
+        _ => Err(read),
     }
 }
 
@@ -2977,45 +2898,66 @@ fn unread_safe_chain(
     read: tir::Expr,
     inner: &ast::Expr,
     name: &ast::Ident,
-) -> Option<(Path, Option<Guard>, bool)> {
+) -> Result<(Path, bool), tir::Expr> {
+    let ty = read.ty;
+    let span = read.span;
     let ExprKind::IfSome {
         bind,
         scrutinee,
         then_block,
-        else_block: Some(else_block),
-        ..
+        else_block,
+        origin,
+        cover,
     } = read.kind
     else {
-        return None;
+        return Err(read);
     };
-    if !then_block.stmts.is_empty()
-        || !else_block.stmts.is_empty()
-        || !matches!(
-            else_block.value.as_deref().map(|v| &v.kind),
-            Some(ExprKind::None)
-        )
-    {
-        return None;
-    }
-    let raw = *then_block.value?;
+    let raw = *then_block
+        .value
+        .expect("`safe_value` should build an `IfSome` with a `then` value");
     let (unwrapped, wrapped) = if let ExprKind::Wrap(inner_val) = raw.kind {
         (*inner_val, true)
     } else {
         (raw, false)
     };
-    if let ExprKind::StructField { base: b, index } = &unwrapped.kind
-        && matches!(b.kind, ExprKind::Local(id) if id == bind)
-    {
-        let index = *index;
-        let (mut path, guard, base_opt) = try_unread_chain(source, *scrutinee, inner)?;
-        if base_opt {
-            let op_span = source.token_in_gap(Span::new(inner.span.end(), name.span.start()), "?.");
-            path.push_some(op_span);
+    let rebuild = |scrutinee, unwrapped| {
+        let then_val = if wrapped {
+            tir::Expr::new(ExprKind::Wrap(Box::new(unwrapped)), ty, span)
+        } else {
+            unwrapped
+        };
+        tir::Expr::new(
+            ExprKind::IfSome {
+                bind,
+                scrutinee,
+                then_block: tir::Block {
+                    stmts: then_block.stmts,
+                    value: Some(Box::new(then_val)),
+                    ty: then_block.ty,
+                },
+                else_block,
+                origin,
+                cover,
+            },
+            ty,
+            span,
+        )
+    };
+    let ExprKind::StructField { index, .. } = unwrapped.kind else {
+        return Err(rebuild(scrutinee, unwrapped));
+    };
+    match try_unread_chain(source, *scrutinee, inner) {
+        Ok((mut path, base_opt)) => {
+            if base_opt {
+                let op_span =
+                    source.token_in_gap(Span::new(inner.span.end(), name.span.start()), "?.");
+                path.push_some(op_span);
+            }
+            path.steps.push(PathStep::Field(index));
+            Ok((path, !wrapped))
         }
-        path.steps.push(PathStep::Field(index));
-        return Some((path, guard, !wrapped));
+        Err(scrutinee) => Err(rebuild(Box::new(scrutinee), unwrapped)),
     }
-    None
 }
 
 /// Coverage metadata for an optional-chain step at `op_span` inside `place_span` / `whole_span`.

@@ -61,7 +61,7 @@ impl AlphaMap {
             return i == j;
         }
         match (self.a_to_b.get(&i), self.b_to_a.get(&j)) {
-            (Some(&mapped), Some(&back)) => mapped == j && back == i,
+            (Some(&mapped), Some(_)) => mapped == j,
             (None, None) => {
                 self.a_to_b.insert(i, j);
                 self.b_to_a.insert(j, i);
@@ -207,6 +207,9 @@ impl LiveAnyDag {
         if let Some(&count) = self.live_children.get(&ty) {
             return count > 0;
         }
+        if !ty.holds_infer() {
+            return false;
+        }
         let live = match ty.kind() {
             TypeKind::Int(_)
             | TypeKind::Float(_)
@@ -231,17 +234,6 @@ impl LiveAnyDag {
                 } else {
                     0
                 }
-            }
-            TypeKind::Array(_)
-            | TypeKind::Optional(_)
-            | TypeKind::Struct(..)
-            | TypeKind::Enum(..)
-            | TypeKind::Any(..)
-            | TypeKind::Assoc(..)
-            | TypeKind::Function(..)
-                if !ty.holds_infer() =>
-            {
-                return false;
             }
             TypeKind::Array(inner) | TypeKind::Optional(inner) => {
                 #[cfg(test)]
@@ -800,15 +792,13 @@ fn hole_places_capped(place: Type, hole: Symbol, memo: &mut FxHashMap<Type, u8>)
             total
         }
         TypeKind::Function(params, ret, _) => {
-            let mut total = hole_places_capped(ret, hole, memo).min(2);
-            if total < 2 {
-                for &arg in params.get() {
-                    total = total
-                        .saturating_add(hole_places_capped(arg, hole, memo))
-                        .min(2);
-                    if total >= 2 {
-                        break;
-                    }
+            let mut total = 0_u8;
+            for arg in std::iter::once(ret).chain(params.get().iter().copied()) {
+                total = total
+                    .saturating_add(hole_places_capped(arg, hole, memo))
+                    .min(2);
+                if total >= 2 {
+                    break;
                 }
             }
             total
@@ -927,6 +917,10 @@ mod tests {
     use crate::types::ModeList;
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "all shape-comparison cases share the same interned test types"
+    )]
     fn alpha_eq_args_should_match_bijectively_and_fix_self() {
         let p0 = Type::intern(TypeKind::Param(Symbol::intern("Self"), 0));
         let p1 = Type::intern(TypeKind::Param(Symbol::intern("A"), 1));
@@ -968,6 +962,68 @@ mod tests {
             TypeArgs::intern(&[p1, p2]),
             &mut AlphaMap::default(),
         ));
+        // Self on right side, repeated parameter mismatch, and unequal head/arity/mode pairs.
+        assert!(!alpha_eq_args(
+            TypeArgs::intern(&[p1]),
+            TypeArgs::intern(&[p0]),
+            &mut AlphaMap::default(),
+        ));
+        assert!(!alpha_eq_args(
+            TypeArgs::intern(&[p1, p2]),
+            TypeArgs::intern(&[p1, p1]),
+            &mut AlphaMap::default(),
+        ));
+        let s1 = StructId(9);
+        let e1 = EnumId(9);
+        let i1 = InterfaceId(9);
+        let f_plain = Type::intern(TypeKind::Function(
+            TypeArgs::intern(&[p1]),
+            Type::I64,
+            ModeList::intern(&[ParamMode::Plain]),
+        ));
+        let f_mut = Type::intern(TypeKind::Function(
+            TypeArgs::intern(&[p1]),
+            Type::I64,
+            ModeList::intern(&[ParamMode::Mut]),
+        ));
+        let f_ret = Type::intern(TypeKind::Function(
+            TypeArgs::intern(&[p1]),
+            Type::BOOL,
+            ModeList::intern(&[ParamMode::Plain]),
+        ));
+        for (a, b) in [
+            (
+                Type::intern(TypeKind::Struct(s0, TypeArgs::intern(&[p1]))),
+                Type::intern(TypeKind::Struct(s1, TypeArgs::intern(&[p1]))),
+            ),
+            (
+                Type::intern(TypeKind::Enum(e0, TypeArgs::intern(&[p1]))),
+                Type::intern(TypeKind::Enum(e1, TypeArgs::intern(&[p1]))),
+            ),
+            (
+                Type::intern(TypeKind::Any(i0, TypeArgs::intern(&[p1]))),
+                Type::intern(TypeKind::Any(i1, TypeArgs::intern(&[p1]))),
+            ),
+            (
+                Type::intern(TypeKind::Assoc(p1, i0, TypeArgs::NONE, 0)),
+                Type::intern(TypeKind::Assoc(p1, i1, TypeArgs::NONE, 0)),
+            ),
+            (
+                Type::intern(TypeKind::Assoc(p1, i0, TypeArgs::NONE, 0)),
+                Type::intern(TypeKind::Assoc(p1, i0, TypeArgs::NONE, 1)),
+            ),
+            (f_plain, f_mut),
+            (f_plain, f_ret),
+        ] {
+            assert!(
+                !alpha_eq_args(
+                    TypeArgs::intern(&[a]),
+                    TypeArgs::intern(&[b]),
+                    &mut AlphaMap::default(),
+                ),
+                "distinct types {a:?} and {b:?} should not be alpha-equal"
+            );
+        }
     }
 
     #[test]

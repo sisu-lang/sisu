@@ -729,3 +729,56 @@ fn assoc_binding_positional_arg_after_binding_should_fail_parse() {
     let (_, ds) = crate::front_end::checked_with(super::PRELUDE_SOURCE, src);
     assert!(ds.iter().any(|d| d.code() == Code::Expected), "{ds:?}");
 }
+
+#[test]
+fn assoc_rule3_diamond_lazy_args_and_cyclic_bindings_should_check_or_report() {
+    let valid = "\
+interface SubIter: Iterator {}
+interface DiamondIter: SubIter, Iterator {}
+fn first<U: Iterable>(_u: U) -> U.Item { loop {} }
+fn from_sub<T: DiamondIter<Item = i64>>(t: T) -> i64 { first(t) }
+
+interface Keyed { type K }
+interface Map<K, Tag> { type V }
+fn lookup<T: Keyed<K = i64> & Map<T.K, string, V = bool>>(_t: T) -> bool {
+    let x: T.V = true
+    x
+}
+
+interface Both {
+    type X: Iterator & Iterable
+}
+interface SelfBind {
+    type A: SelfBind<A = Self.A>
+}
+interface CycleBind {
+    type A: CycleBind<B = Self.A>
+    type B: CycleBind<A = Self.B>
+}
+fn main() {}
+";
+    let got = diags(valid);
+    assert!(got.is_empty(), "valid assoc cases failed: {got:?}");
+
+    let nocopy_iter = "\
+struct NoCopyIter: NoCopy {}
+extend NoCopyIter: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? { None }
+}
+interface BadAssoc {
+    type Bad: NoCopy & Iterator
+}
+fn first<U: Iterable>(_u: U) -> U.Item { loop {} }
+fn main() {
+    let _ = first(NoCopyIter())
+}
+";
+    let (_, ds) = crate::front_end::checked_with(super::PRELUDE_SOURCE, nocopy_iter);
+    let codes: Vec<Code> = ds
+        .iter()
+        .filter(|d| d.severity() == crate::diagnostic::Severity::Error)
+        .map(crate::diagnostic::Diagnostic::code)
+        .collect();
+    assert_eq!(codes, [Code::NoCopyNotAllowed, Code::NotConform], "{ds:?}");
+}

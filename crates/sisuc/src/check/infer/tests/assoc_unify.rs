@@ -1535,6 +1535,103 @@ fn unify_use_normalizing_should_handle_phase_two_identity_occurs_and_union_eq() 
 }
 
 #[test]
+fn unify_should_cover_assoc_wild_left_non_phase2_fn_arity_done_and_final_wake() {
+    use crate::ast::ParamMode;
+
+    let i0 = tir::InterfaceId(0);
+    let pair_id = tir::StructId(0);
+    let pair = |a, b| Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[a, b])));
+    let assoc0 = |base| Type::intern(TypeKind::Assoc(base, i0, TypeArgs::NONE, 0));
+
+    // 1. `ASSOC_WILD` on the left side (`L68`, `L598`).
+    let mut table = Table::default();
+    assert!(
+        table
+            .unify_use_with(
+                Type::array(Type::assoc_wild()),
+                Type::array(Type::I64),
+                at(0),
+                |_| None,
+                |_, _, _| false
+            )
+            .is_ok()
+    );
+
+    // 2. Defer without Phase-2 watch (`can_normalize_open = false`), then union and bind.
+    // Plus defer with Phase-2 watch on `Assoc(v_base, I, [v_arg])` and bind `v_arg` (`L359`).
+    let mut table = Table::default();
+    let v1 = table.fresh(Kind::Any, at(1));
+    let v2 = table.fresh(Kind::Any, at(2));
+    let v3 = table.fresh(Kind::Any, at(3));
+    let left = Type::intern(TypeKind::Struct(
+        pair_id,
+        TypeArgs::intern(&[v1, v1, assoc0(v1)]),
+    ));
+    let right = Type::intern(TypeKind::Struct(
+        pair_id,
+        TypeArgs::intern(&[Type::array(v3), v2, Type::I64]),
+    ));
+    drop(table.unify_use_with(left, right, at(4), |_| None, |_, _, _| false));
+
+    let mut table = Table::default();
+    let v_base = table.fresh(Kind::Any, at(5));
+    let v_arg = table.fresh(Kind::Any, at(6));
+    let v_arr_elem = table.fresh(Kind::Any, at(7));
+    let assoc_with_arg = Type::intern(TypeKind::Assoc(v_base, i0, TypeArgs::intern(&[v_arg]), 0));
+    drop(table.unify_use_with(
+        pair(v_arg, assoc_with_arg),
+        pair(Type::array(v_arr_elem), Type::I64),
+        at(8),
+        |_| None,
+        |_, _, _| true,
+    ));
+
+    // 3. Function unification with same modes / differing arity (`L671`).
+    let mut table = Table::default();
+    let ret_v = table.fresh(Kind::Any, at(9));
+    let fn1 = Type::function(&[Type::I64], ret_v, &[ParamMode::Plain]);
+    let fn2 = Type::function(
+        &[Type::I64, Type::I64],
+        ret_v,
+        &[ParamMode::Plain, ParamMode::Plain],
+    );
+    assert!(table.unify(fn1, fn2).is_none());
+
+    // 4. `rewatch_any_to_int` and `wake` skipping `ob.done` and stale `ob.at != root`.
+    let mut table = Table::default();
+    let a = table.fresh(Kind::Any, at(10));
+    let b = table.fresh(Kind::Any, at(11));
+    let int_v = table.fresh(Kind::Int, at(12));
+    table.obligation(a, ObligationId(0));
+    table.mark_obligation_done(0);
+    table.obligation(pair(a, b), ObligationId(1));
+    assert!(table.unify(a, int_v).is_some());
+    assert!(table.unify(int_v, Type::I64).is_some());
+
+    // 5. Conflicted root unified against `Array(ASSOC_WILD)` (`L881`).
+    let mut table = Table::default();
+    let c_var = table.fresh(Kind::Int, at(13));
+    drop(table.unify_use(c_var, Type::STRING, at(14)));
+    drop(table.unify_use_with(
+        c_var,
+        Type::array(Type::assoc_wild()),
+        at(15),
+        |_| None,
+        |_, _, _| false,
+    ));
+
+    // 6. `set_track_final(true)` + `wake` moving obligation to another `Any` var (`L1005`).
+    let mut table = Table::default();
+    table.set_track_final(true);
+    let fa = table.fresh(Kind::Any, at(16));
+    let fb = table.fresh(Kind::Any, at(17));
+    table.obligation(pair(fa, fb), ObligationId(2));
+    assert!(table.unify(fa, Type::I64).is_some());
+    drop(table.take_final_events());
+    table.set_track_final(false);
+}
+
+#[test]
 fn obligation_root_cursor_should_scale_linearly_on_any_to_int_transitions_and_restore_on_rollback()
 {
     let i0 = tir::InterfaceId(0);

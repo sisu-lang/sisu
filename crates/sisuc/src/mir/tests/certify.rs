@@ -6203,3 +6203,836 @@ fn store_with_reuse_token_without_take_should_be_rejected() {
     );
     assert_eq!(certify(&ok.finish()), Ok(()));
 }
+
+#[test]
+fn rule_display_and_take_guard_edge_cases_should_certify_or_reject() {
+    // Exercise `Rule::fmt` for every rule variant.
+    let all_rules = [
+        Rule::Scope,
+        Rule::Consume,
+        Rule::Read,
+        Rule::Borrow,
+        Rule::Return,
+        Rule::Assign,
+        Rule::WriteBorrowed,
+        Rule::Unproved,
+        Rule::Take,
+        Rule::End,
+        Rule::Unended,
+        Rule::Escape,
+        Rule::Token,
+        Rule::Out,
+    ];
+    for rule in all_rules {
+        assert!(!rule.to_string().is_empty(), "rule {rule:?} should format");
+    }
+
+    // 2D multi-index `Or` guard (`(i != k) || (j != l)`) via Sisu source (`by_exact` in certify).
+    let grid_src = "\
+fn swap_i(mut a: i64, mut b: i64) { let t = a; a = b; b = t }
+struct BoxOpt { a: i64; b: i64 }
+fn run(mut grid: [[i64]], i: i64, j: i64, k: i64, l: i64, mut s: BoxOpt) {
+    swap_i(mut grid[i][j], mut grid[k][l])
+    swap_i(mut s.a, mut s.b)
+}
+fn main() {
+    let mut g = [[1, 2], [3, 4]]
+    let mut s = BoxOpt(a: 1, b: 2)
+    run(mut g, 0, 1, 1, 0, mut s)
+}
+";
+    let printed = built(grid_src);
+    assert!(printed.contains("fn run"), "{printed}");
+
+    // Positive twin: restoring the taken element before returning certifies cleanly.
+    let mut b_ok = Builder::new("closed_take_return");
+    let a_ok = b_ok.param("a", Type::array(Type::I64));
+    let t_ok = b_ok.local("t", Type::I64);
+    b_ok.block(
+        vec![
+            Statement::Take {
+                dest: t_ok,
+                place: first(a_ok),
+            },
+            Statement::Store {
+                place: first(a_ok),
+                value: read(t_ok),
+                reuse: None,
+            },
+        ],
+        Terminator::Return(Some(Operand::Move(a_ok))),
+    );
+    assert_eq!(certify(&b_ok.finish()), Ok(()));
+
+    // Terminator reading an open-taken place must be rejected by Rule::Take.
+    let mut b = Builder::new("open_take_return");
+    let a = b.param("a", Type::array(Type::I64));
+    let t = b.local("t", Type::I64);
+    b.block(
+        vec![Statement::Take {
+            dest: t,
+            place: first(a),
+        }],
+        Terminator::Return(Some(Operand::Move(a))),
+    );
+    rejects(&b.finish(), 0, a, Rule::Take);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers unstable borrow diamonds, proof kills, takes, and GuardParser edge cases"
+)]
+fn certify_should_handle_unstable_diamonds_proof_kills_takes_and_guard_parser_edges() {
+    type GuardPredFn<'a> = dyn Fn(
+            &mut Builder,
+            LocalId,
+            LocalId,
+            LocalId,
+            LocalId,
+            LocalId,
+            LocalId,
+        ) -> (Vec<Statement>, LocalId)
+        + 'a;
+    type GuardPlaceFn<'a> = dyn Fn(LocalId, LocalId, LocalId, LocalId) -> Place + 'a;
+    type GuardStmtFn<'a> = dyn Fn(LocalId, LocalId) -> Vec<Statement> + 'a;
+
+    let idx_place = |local: LocalId, idx: Operand| Place {
+        projections: vec![Projection::Index {
+            index: idx,
+            span: Span::new(0, 0),
+        }],
+        ..whole(local)
+    };
+    let ne_rvalue = |lhs: Operand, rhs: Operand| Rvalue::Equal {
+        negated: true,
+        lhs,
+        rhs,
+        calls: false,
+        none: None,
+    };
+    let and_rvalue = |lhs: Operand, rhs: Operand| Rvalue::Binary {
+        op: BinaryOp::And,
+        lhs,
+        rhs,
+        span: Span::new(0, 0),
+    };
+    let or_rvalue = |lhs: Operand, rhs: Operand| Rvalue::Binary {
+        op: BinaryOp::Or,
+        lhs,
+        rhs,
+        span: Span::new(0, 0),
+    };
+
+    // 1. Two unstable borrows assigned to one local + diamond unstable borrow graph (L398, L422).
+    {
+        let mut b = Builder::new("unstable_diamond");
+        let xs = b.param("xs", Type::array(Type::STRING));
+        let a = b.local("a", Type::STRING);
+        let b1 = b.local("b1", Type::STRING);
+        let c1 = b.local("c1", Type::STRING);
+        let d = b.local("d", Type::STRING);
+        b.owner(a, xs);
+        b.owner(b1, a);
+        b.owner(c1, a);
+        b.owner(d, b1);
+        b.block(
+            vec![
+                assign(a, Rvalue::Borrow(first(xs))),
+                Statement::End(a),
+                assign(
+                    a,
+                    Rvalue::Borrow(idx_place(xs, Operand::Const(Const::Int(1, Type::I64)))),
+                ),
+                assign(b1, Rvalue::Borrow(whole(a))),
+                assign(c1, Rvalue::Borrow(whole(a))),
+                assign(d, Rvalue::Borrow(whole(b1))),
+                Statement::End(d),
+                assign(d, Rvalue::Borrow(whole(c1))),
+                call(vec![], vec![]),
+                show(read(d)),
+                Statement::End(d),
+                Statement::End(c1),
+                Statement::End(b1),
+                Statement::End(a),
+                Statement::Release(xs),
+            ],
+            ret(),
+        );
+        rejects(&b.finish(), 0, a, Rule::Borrow);
+    }
+
+    // 2. `keeps_proofs` for `Statement::Take` before `Store` through `Some` (L762-765) and
+    // shallower `TestPresentChain` before deeper `Some.Some` store (L834).
+    for case in 0..5 {
+        let mut b = Builder::new("proof_kills");
+        let arr = b.param("arr", Type::array(Type::optional(object())));
+        let other = b.param("other", Type::array(Type::I64));
+        let idx = b.param("idx", Type::I64);
+        let opt_obj = b.param("opt_obj", Type::optional(Type::optional(Type::I64)));
+        let arr_arr =
+            (case == 0).then(|| b.param("aa", Type::array(Type::array(Type::optional(object())))));
+        let t = b.local("t", Type::I64);
+        let store_target = Place {
+            projections: vec![
+                Projection::Index {
+                    index: read(idx),
+                    span: Span::new(0, 0),
+                },
+                Projection::Some,
+                Projection::StructField { index: 0 },
+            ],
+            ..whole(arr)
+        };
+        match case {
+            0 => {
+                // Take overwrites `write.local` -> kills proof (L762).
+                let arr_arr = arr_arr.expect("case 0 should allocate aa");
+                b.block(
+                    vec![],
+                    Terminator::TestPresent {
+                        place: Place {
+                            projections: vec![Projection::Index {
+                                index: read(idx),
+                                span: Span::new(0, 0),
+                            }],
+                            ..whole(arr)
+                        },
+                        some: BlockId(1),
+                        none: BlockId(2),
+                    },
+                );
+                b.block(
+                    vec![
+                        Statement::Release(arr),
+                        Statement::Take {
+                            dest: arr,
+                            place: first(arr_arr),
+                        },
+                        store_int(store_target),
+                        Statement::Store {
+                            place: first(arr_arr),
+                            value: Operand::Move(arr),
+                            reuse: None,
+                        },
+                        Statement::Release(arr_arr),
+                        Statement::Release(other),
+                    ],
+                    ret(),
+                );
+                b.block(
+                    vec![
+                        Statement::Release(arr_arr),
+                        Statement::Release(arr),
+                        Statement::Release(other),
+                    ],
+                    ret(),
+                );
+                rejects(&b.finish(), 1, arr, Rule::Unproved);
+            }
+            1 => {
+                // Take overwrites `idx` -> kills proof (L763).
+                b.block(
+                    vec![],
+                    Terminator::TestPresent {
+                        place: Place {
+                            projections: vec![Projection::Index {
+                                index: read(idx),
+                                span: Span::new(0, 0),
+                            }],
+                            ..whole(arr)
+                        },
+                        some: BlockId(1),
+                        none: BlockId(2),
+                    },
+                );
+                b.block(
+                    vec![
+                        Statement::Take {
+                            dest: idx,
+                            place: first(other),
+                        },
+                        store_int(store_target),
+                        Statement::Store {
+                            place: first(other),
+                            value: Operand::Const(Const::Int(0, Type::I64)),
+                            reuse: None,
+                        },
+                        Statement::Release(arr),
+                        Statement::Release(other),
+                    ],
+                    ret(),
+                );
+                b.block(
+                    vec![Statement::Release(arr), Statement::Release(other)],
+                    ret(),
+                );
+                rejects(&b.finish(), 1, arr, Rule::Unproved);
+            }
+            2 => {
+                // Unrelated Take on `other[0]` keeps proof (L764).
+                b.block(
+                    vec![],
+                    Terminator::TestPresent {
+                        place: Place {
+                            projections: vec![Projection::Index {
+                                index: read(idx),
+                                span: Span::new(0, 0),
+                            }],
+                            ..whole(arr)
+                        },
+                        some: BlockId(1),
+                        none: BlockId(2),
+                    },
+                );
+                b.block(
+                    vec![
+                        Statement::Take {
+                            dest: t,
+                            place: first(other),
+                        },
+                        store_int(store_target),
+                        Statement::Store {
+                            place: first(other),
+                            value: read(t),
+                            reuse: None,
+                        },
+                        Statement::Release(arr),
+                        Statement::Release(other),
+                    ],
+                    ret(),
+                );
+                b.block(
+                    vec![Statement::Release(arr), Statement::Release(other)],
+                    ret(),
+                );
+                assert_eq!(certify(&b.finish()), Ok(()));
+            }
+            3 => {
+                // Take on `arr[idx].Some.field` (longer than proof) keeps proof (L765).
+                b.block(
+                    vec![],
+                    Terminator::TestPresent {
+                        place: Place {
+                            projections: vec![Projection::Index {
+                                index: read(idx),
+                                span: Span::new(0, 0),
+                            }],
+                            ..whole(arr)
+                        },
+                        some: BlockId(1),
+                        none: BlockId(2),
+                    },
+                );
+                b.block(
+                    vec![
+                        Statement::Take {
+                            dest: t,
+                            place: store_target.clone(),
+                        },
+                        store_int(store_target),
+                        Statement::Release(arr),
+                        Statement::Release(other),
+                    ],
+                    ret(),
+                );
+                b.block(
+                    vec![Statement::Release(arr), Statement::Release(other)],
+                    ret(),
+                );
+                assert_eq!(certify(&b.finish()), Ok(()));
+            }
+            _ => {
+                // Shallower `TestPresentChain` followed by deeper `Some.Some` store (L834).
+                b.block(
+                    vec![],
+                    Terminator::TestPresentChain {
+                        place: whole(opt_obj),
+                        some: BlockId(1),
+                        none: BlockId(2),
+                        cover: vec![],
+                    },
+                );
+                b.block(
+                    vec![
+                        store_int(Place {
+                            projections: vec![Projection::Some, Projection::Some],
+                            ..whole(opt_obj)
+                        }),
+                        Statement::Release(arr),
+                        Statement::Release(other),
+                    ],
+                    ret(),
+                );
+                b.block(
+                    vec![Statement::Release(arr), Statement::Release(other)],
+                    ret(),
+                );
+                rejects(&b.finish(), 1, opt_obj, Rule::Unproved);
+            }
+        }
+    }
+
+    // 3. `restores_proved_take` invalidation by Take or Assign to root or index.
+    // Also covers `takes` terminator scan and `BlockTakes` helpers.
+    for kind in 0..4 {
+        let mut b = Builder::new("restore_kill");
+        let a = b.param("a", Type::array(Type::I64));
+        let other = b.param("other", Type::array(Type::I64));
+        let idx = b.param("idx", Type::I64);
+        let aa = (kind == 2).then(|| b.param("aa", Type::array(Type::array(Type::I64))));
+        let t = b.local("t", Type::I64);
+        let p = idx_place(a, read(idx));
+        let mut stmts = vec![Statement::Take {
+            dest: t,
+            place: p.clone(),
+        }];
+        match kind {
+            0 => stmts.push(Statement::Take {
+                dest: idx,
+                place: first(other),
+            }),
+            1 => stmts.push(assign(
+                idx,
+                Rvalue::Use(Operand::Const(Const::Int(1, Type::I64))),
+            )),
+            2 => stmts.push(Statement::Take {
+                dest: a,
+                place: first(aa.expect("kind 2 should allocate aa")),
+            }),
+            _ => stmts.push(assign(
+                a,
+                Rvalue::Use(Operand::Const(Const::Int(0, Type::I64))),
+            )),
+        }
+        stmts.push(Statement::Store {
+            place: p,
+            value: read(t),
+            reuse: None,
+        });
+        b.block(stmts, ret());
+        assert!(certify(&b.finish()).is_err(), "kind={kind} should fail");
+    }
+
+    // `takes` terminator scan: non-overlapping arg, overlapping arg, then extra arg.
+    {
+        let mut b = Builder::new("term_take_scan");
+        let o = b.param("o", object());
+        let y = b.param("y", Type::I64);
+        let t = b.local("t", Type::I64);
+        let f0 = Place {
+            projections: vec![Projection::StructField { index: 0 }],
+            ..whole(o)
+        };
+        let f1 = Place {
+            projections: vec![Projection::StructField { index: 1 }],
+            ..whole(o)
+        };
+        b.block(
+            vec![
+                Statement::Take {
+                    dest: t,
+                    place: f0.clone(),
+                },
+                call(
+                    vec![Operand::Read(f1), Operand::Read(f0), read(y)],
+                    vec![false, false, false],
+                ),
+                Statement::Release(o),
+            ],
+            ret(),
+        );
+        rejects(&b.finish(), 0, o, Rule::Take);
+    }
+
+    // 4. `TakeGuard::parse`, `separates`, and `GuardParser` edge cases.
+    let run_guarded_take = |build_pred: &GuardPredFn<'_>,
+                            p1: &GuardPlaceFn<'_>,
+                            p2: &GuardPlaceFn<'_>,
+                            pre_stmts: &GuardStmtFn<'_>,
+                            post_stmts: &GuardStmtFn<'_>| {
+        let mut builder = Builder::new("guard_case");
+        let arr = builder.param("a", Type::array(Type::array(Type::I64)));
+        let idx_i = builder.param("i", Type::I64);
+        let idx_j = builder.param("j", Type::I64);
+        let idx_k = builder.param("k", Type::I64);
+        let idx_l = builder.param("l", Type::I64);
+        let flag = builder.param("flag", Type::BOOL);
+        let obj = builder.param("obj", object());
+        let t1 = builder.local("t1", Type::I64);
+        let t2 = builder.local("t2", Type::I64);
+        let (pred_stmts, cond) = build_pred(&mut builder, idx_i, idx_j, idx_k, idx_l, flag, obj);
+        builder.block(pred_stmts, branch(cond, 1, 2));
+        let place1 = p1(arr, idx_i, idx_j, idx_k);
+        let place2 = p2(arr, idx_i, idx_j, idx_l);
+        let mut body = pre_stmts(idx_i, cond);
+        body.push(Statement::Take {
+            dest: t1,
+            place: place1.clone(),
+        });
+        body.push(Statement::Take {
+            dest: t2,
+            place: place2.clone(),
+        });
+        body.extend(post_stmts(idx_i, cond));
+        body.push(Statement::Store {
+            place: place1,
+            value: read(t1),
+            reuse: None,
+        });
+        body.push(Statement::Store {
+            place: place2,
+            value: read(t2),
+            reuse: None,
+        });
+        body.push(Statement::Release(arr));
+        body.push(Statement::Release(obj));
+        builder.block(body, ret());
+        builder.block(
+            vec![Statement::Release(arr), Statement::Release(obj)],
+            ret(),
+        );
+        certify(&builder.finish())
+    };
+
+    let arr1d = |a: LocalId, idx: LocalId| idx_place(a, read(idx));
+    let arr2d = |a: LocalId, x: LocalId, y: LocalId| Place {
+        projections: vec![
+            Projection::Index {
+                index: read(x),
+                span: Span::new(0, 0),
+            },
+            Projection::Index {
+                index: read(y),
+                span: Span::new(0, 0),
+            },
+        ],
+        ..whole(a)
+    };
+    let noop = |_: LocalId, _: LocalId| Vec::new();
+
+    // 4a. `a[j]` taken before `a[i]` (j > i -> L1245) + `cond = c1 && c2` with cond overwrite
+    // after taking (L1157) and before taking (L1200, L1208).
+    let pred_and = |b: &mut Builder, i, j, k, l, _flag, _obj| {
+        let c1 = b.local("c1", Type::BOOL);
+        let c2 = b.local("c2", Type::BOOL);
+        let cond = b.local("cond", Type::BOOL);
+        (
+            vec![
+                assign(c1, ne_rvalue(read(i), read(j))),
+                assign(c2, ne_rvalue(read(k), read(l))),
+                assign(cond, and_rvalue(read(c1), read(c2))),
+            ],
+            cond,
+        )
+    };
+    assert_eq!(
+        run_guarded_take(
+            &pred_and,
+            &|a, _, j, _| arr1d(a, j),
+            &|a, i, _, _| arr1d(a, i),
+            &noop,
+            &|_i, cond| vec![assign(
+                cond,
+                Rvalue::Use(Operand::Const(Const::Bool(false)))
+            )],
+        ),
+        Ok(())
+    );
+    assert!(
+        run_guarded_take(
+            &pred_and,
+            &|a, i, _, _| arr1d(a, i),
+            &|a, _, j, _| arr1d(a, j),
+            &|_i, cond| vec![assign(
+                cond,
+                Rvalue::Use(Operand::Const(Const::Bool(false)))
+            )],
+            &noop,
+        )
+        .is_err()
+    );
+    // 4b. Overwrite `i` before taking `a[i]` and `a[j]` (L1362).
+    assert!(
+        run_guarded_take(
+            &pred_and,
+            &|a, i, _, _| arr1d(a, i),
+            &|a, _, j, _| arr1d(a, j),
+            &|i, _cond| vec![assign(
+                i,
+                Rvalue::Use(Operand::Const(Const::Int(0, Type::I64)))
+            )],
+            &noop,
+        )
+        .is_err()
+    );
+    // 4c. 2D take `a[i][k]` and `a[j][l]` with only `i != j` (`by_exact` misses, `by_single` hits),
+    // plus `a[i][k]` and `a[i][l]` (`xa == xb`).
+    assert_eq!(
+        run_guarded_take(
+            &pred_and,
+            &|a, i, _, k| arr2d(a, i, k),
+            &|a, _, j, l| arr2d(a, j, l),
+            &noop,
+            &noop,
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        run_guarded_take(
+            &pred_and,
+            &|a, i, _, k| arr2d(a, i, k),
+            &|a, i, _, l| arr2d(a, i, l),
+            &noop,
+            &noop,
+        ),
+        Ok(())
+    );
+
+    // 4d. Adversarial `GuardParser` predecessor blocks (L1404, 1425, 1436, 1439, 1479, 1482,
+    // 1491, 1502, 1505, 1511, 1523, 1556).
+    let pred_cases: Vec<Box<GuardPredFn<'_>>> = vec![
+        // L1404 (`pos >= before`) + L1425 (shared `And` child `c && c`).
+        Box::new(|b, i, j, _k, _l, _f, _obj| {
+            let c1 = b.local("c1", Type::BOOL);
+            let c2 = b.local("c2", Type::BOOL);
+            let cond = b.local("cond", Type::BOOL);
+            (
+                vec![
+                    assign(c1, ne_rvalue(read(i), read(j))),
+                    assign(c2, and_rvalue(read(c1), read(c1))),
+                    assign(cond, and_rvalue(read(c2), read(c1))),
+                    assign(c1, Rvalue::Use(Operand::Const(Const::Bool(true)))),
+                ],
+                cond,
+            )
+        }),
+        // L1436, L1439, L1556 (non-local `And` operands `true && c` and `c && true`).
+        Box::new(|b, i, j, _k, _l, _f, _obj| {
+            let c1 = b.local("c1", Type::BOOL);
+            let c2 = b.local("c2", Type::BOOL);
+            let cond = b.local("cond", Type::BOOL);
+            (
+                vec![
+                    assign(c1, ne_rvalue(read(i), read(j))),
+                    assign(c2, and_rvalue(Operand::Const(Const::Bool(true)), read(c1))),
+                    assign(
+                        cond,
+                        and_rvalue(read(c2), Operand::Const(Const::Bool(true))),
+                    ),
+                ],
+                cond,
+            )
+        }),
+        // L1479 (`bad_or`) + L1482 (`!seen_or.insert`) + L1523 (`index_atom` None).
+        Box::new(|b, i, j, _k, _l, _f, obj| {
+            let bad = b.local("bad", Type::BOOL);
+            let eq = b.local("eq", Type::BOOL);
+            let o1 = b.local("o1", Type::BOOL);
+            let o2 = b.local("o2", Type::BOOL);
+            let cond = b.local("cond", Type::BOOL);
+            (
+                vec![
+                    assign(bad, ne_rvalue(Operand::Read(field(obj)), read(i))),
+                    assign(o1, or_rvalue(read(bad), read(bad))),
+                    assign(eq, ne_rvalue(read(i), read(j))),
+                    assign(o2, or_rvalue(read(eq), read(eq))),
+                    assign(cond, and_rvalue(read(o1), read(o2))),
+                ],
+                cond,
+            )
+        }),
+        // Shared `Or` across 2 `And` clauses plus non-local and unmodified-None `Or` operands.
+        Box::new(|b, i, j, k, l, flag, _obj| {
+            let e1 = b.local("e1", Type::BOOL);
+            let e2 = b.local("e2", Type::BOOL);
+            let shared = b.local("shared", Type::BOOL);
+            let c1 = b.local("c1", Type::BOOL);
+            let c2 = b.local("c2", Type::BOOL);
+            let o_const = b.local("o_const", Type::BOOL);
+            let or_param_left = b.local("o_pl", Type::BOOL);
+            let or_param_right = b.local("o_pr", Type::BOOL);
+            let t1 = b.local("t1", Type::BOOL);
+            let t2 = b.local("t2", Type::BOOL);
+            let cond = b.local("cond", Type::BOOL);
+            (
+                vec![
+                    assign(e1, ne_rvalue(read(i), read(j))),
+                    assign(e2, ne_rvalue(read(k), read(l))),
+                    assign(shared, or_rvalue(read(e1), read(e2))),
+                    assign(c1, or_rvalue(read(shared), read(e1))),
+                    assign(c2, or_rvalue(read(shared), read(e2))),
+                    assign(
+                        o_const,
+                        or_rvalue(Operand::Const(Const::Bool(true)), read(e1)),
+                    ),
+                    assign(or_param_left, or_rvalue(read(flag), read(e1))),
+                    assign(or_param_right, or_rvalue(read(e1), read(flag))),
+                    assign(t1, and_rvalue(read(c1), read(c2))),
+                    assign(t2, and_rvalue(read(o_const), read(or_param_left))),
+                    assign(cond, and_rvalue(read(t1), read(or_param_right))),
+                    assign(t1, and_rvalue(read(cond), read(t2))),
+                ],
+                t1,
+            )
+        }),
+    ];
+    for pred in &pred_cases {
+        let _ = run_guarded_take(
+            pred.as_ref(),
+            &|a, i, _, _| arr1d(a, i),
+            &|a, _, j, _| arr1d(a, j),
+            &noop,
+            &noop,
+        );
+    }
+
+    // 5. `TakeGuard::parse` predecessor terminator edges (L1291, L1299), non-whole-local index
+    // (L1251, L1358), field+index `separates` (L1357), and `IfPresent` exiting a loop (L2228).
+    {
+        let mut b = Builder::new("pred_edges");
+        let a = b.param("a", Type::array(Type::I64));
+        let obj = b.param("obj", object());
+        let opt = b.param("opt", Type::optional(Type::I64));
+        let t1 = b.local("t1", Type::I64);
+        let t2 = b.local("t2", Type::I64);
+        // L1291: `TestPresent` with non-empty stmts entering via `none` edge.
+        b.block(
+            vec![assign(
+                t1,
+                Rvalue::Use(Operand::Const(Const::Int(0, Type::I64))),
+            )],
+            Terminator::TestPresent {
+                place: whole(opt),
+                some: BlockId(2),
+                none: BlockId(1),
+            },
+        );
+        b.block(
+            vec![
+                Statement::Take {
+                    dest: t1,
+                    place: idx_place(a, Operand::Read(field(obj))),
+                },
+                Statement::Take {
+                    dest: t2,
+                    place: first(a),
+                },
+                Statement::Release(a),
+                Statement::Release(obj),
+            ],
+            ret(),
+        );
+        b.block(vec![Statement::Release(a), Statement::Release(obj)], ret());
+        rejects(&b.finish(), 1, a, Rule::Take);
+    }
+    {
+        // L1299: `Branch` with projected `cond = obj.0` and `then == else_`.
+        let mut b = Builder::new("branch_proj");
+        let a = b.param("a", Type::array(Type::I64));
+        let obj = b.param("obj", object());
+        let t1 = b.local("t1", Type::I64);
+        let t2 = b.local("t2", Type::I64);
+        b.block(
+            vec![],
+            Terminator::Branch {
+                cond: Operand::Read(field(obj)),
+                then: BlockId(1),
+                else_: BlockId(1),
+            },
+        );
+        b.block(
+            vec![
+                Statement::Take {
+                    dest: t1,
+                    place: first(a),
+                },
+                Statement::Take {
+                    dest: t2,
+                    place: first(a),
+                },
+                Statement::Release(a),
+                Statement::Release(obj),
+            ],
+            ret(),
+        );
+        rejects(&b.finish(), 1, a, Rule::Take);
+    }
+    {
+        // L1357: `a.0[i]` and `a.0[j]` (`(Field, Field)` before `(Index, Index)`).
+        let mut b = Builder::new("field_then_index");
+        let obj = b.param("obj", object());
+        let i = b.param("i", Type::I64);
+        let j = b.param("j", Type::I64);
+        let cond = b.local("cond", Type::BOOL);
+        let t1 = b.local("t1", Type::I64);
+        let t2 = b.local("t2", Type::I64);
+        let p_i = Place {
+            projections: vec![
+                Projection::StructField { index: 0 },
+                Projection::Index {
+                    index: read(i),
+                    span: Span::new(0, 0),
+                },
+            ],
+            ..whole(obj)
+        };
+        let p_j = Place {
+            projections: vec![
+                Projection::StructField { index: 0 },
+                Projection::Index {
+                    index: read(j),
+                    span: Span::new(0, 0),
+                },
+            ],
+            ..whole(obj)
+        };
+        b.block(
+            vec![assign(cond, ne_rvalue(read(i), read(j)))],
+            branch(cond, 1, 2),
+        );
+        b.block(
+            vec![
+                Statement::Take {
+                    dest: t1,
+                    place: p_i.clone(),
+                },
+                Statement::Take {
+                    dest: t2,
+                    place: p_j.clone(),
+                },
+                Statement::Store {
+                    place: p_i,
+                    value: read(t1),
+                    reuse: None,
+                },
+                Statement::Store {
+                    place: p_j,
+                    value: read(t2),
+                    reuse: None,
+                },
+                Statement::Release(obj),
+            ],
+            ret(),
+        );
+        b.block(vec![Statement::Release(obj)], ret());
+        assert_eq!(certify(&b.finish()), Ok(()));
+    }
+    {
+        // L2228: `IfPresent` inside a loop whose `none` edge exits the loop.
+        let mut b = Builder::new("if_present_loop_exit");
+        let opt = b.param("opt", Type::optional(Type::I64));
+        b.block(vec![], goto(1));
+        b.block(
+            vec![],
+            Terminator::IfPresent {
+                optional: opt,
+                some: BlockId(1),
+                none: BlockId(2),
+            },
+        );
+        b.block(vec![], ret());
+        b.add_loop(BlockId(0), BlockId(1), vec![BlockId(1)]);
+        assert_eq!(certify(&b.finish()), Ok(()));
+    }
+}

@@ -8045,3 +8045,408 @@ fn with_open_let_should_restore_outer_span_after_nested_override() {
         assert_eq!(c.table_state.open_let_span, Some(outer));
     });
 }
+
+#[test]
+fn joins_function_optionals_occurs_nested_assoc_and_loop_header_should_check_or_report() {
+    let valid = "\
+interface Outer { type Inner: InnerI }
+interface InnerI { type Out }
+struct S<T> { x: T }
+struct Mid<T> { x: T }
+extend<T> S<T>: Outer { type Inner = Mid<T> }
+extend<T> Mid<T>: InnerI { type Out = T }
+fn deep<O: Outer>(_o: O) -> O.Inner.Out { loop {} }
+fn main() {
+    let s = S(x: 1)
+    let _ = [{ deep(s) }, { let t = 1; let _ = t; deep(s) }, 2]
+}
+";
+    let (prog, ds) = checked(valid);
+    assert!(prog.is_some(), "valid joins: {ds:?}");
+    assert!(errors(valid, &ds).is_empty(), "valid joins: {ds:?}");
+
+    let err_cases: &[(&str, &str, &[Code])] = &[
+        (
+            "break in loop header",
+            "fn main() { while { if true { break }; true } {} }\n",
+            &[Code::JumpInLoopHeader],
+        ),
+        (
+            "multi-optional function and nominal join clashes",
+            "\
+struct A {}
+struct B {}
+fn f1(_x: i64?) -> i64 { 0 }
+fn f2(_x: i64) -> i64? { None }
+fn f3(_x: i64, _y: i64) -> i64 { 0 }
+fn main() {
+    let _ = [[f1, None], [f2, None], None]
+    let _ = [[f1, None], [f3, None], None]
+    let _ = [[A(), None], [B(), None], None]
+}
+",
+            &[Code::Mismatch, Code::Mismatch, Code::Mismatch],
+        ),
+        (
+            "nested occurs check with optional wrap and never leaf",
+            "\
+fn same<T>(_a: T, _b: T) {}
+fn f<T>(_a: T, _b: [T?]) {}
+fn main() {
+    let x = None
+    f(x, [[x]])
+    let y = 1
+    loop { same(y, [if true { break } else { y }]) }
+}
+",
+            &[Code::CannotInfer, Code::Mismatch, Code::Mismatch],
+        ),
+        (
+            "nested open-assoc leaf mismatch and immediate close",
+            "\
+interface Wrap { type Out }
+struct Box<T> { x: T }
+extend<T> Box<T>: Wrap { type Out = T }
+fn out<W: Wrap>(_w: W) -> W.Out { loop {} }
+fn take(_xs: [i64]) {}
+fn main() {
+    let b = Box(x: 1)
+    take([[out(b)]])
+    let _bs: [string] = [out(Box(x: 1))]
+}
+",
+            &[Code::Mismatch, Code::Mismatch],
+        ),
+        (
+            "deferred loop join bare break and uninferred open var",
+            "\
+interface Outer { type Inner: InnerI }
+interface InnerI { type Out }
+struct S<T> { x: T }
+struct Mid<T> { x: T }
+extend<T> S<T>: Outer { type Inner = Mid<T> }
+extend<T> Mid<T>: InnerI { type Out = T }
+fn deep<O: Outer>(_o: O) -> O.Inner.Out { loop {} }
+fn main() {
+    let s = S(x: 1)
+    let _: i64 = loop {
+        if true { break deep(s) }
+        break
+    }
+    let _ = [deep(S(x: None)), 1]
+}
+",
+            &[Code::NoValue, Code::CannotInfer],
+        ),
+    ];
+    for &(row, src, want) in err_cases {
+        let (_, ds) = checked(src);
+        let got: Vec<Code> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(got, want, "row `{row}`: {ds:?}");
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers join, join_report, stmt, pattern, call, expr, and check/mod edge paths"
+)]
+fn join_report_and_checker_front_end_edge_cases_should_check_or_report() {
+    let valid_cases = [
+        (
+            "deferred array joins with block elements, Some(unit), and closed T.Item member",
+            "\
+interface Has { type Item }
+struct A {}
+struct U {}
+extend A: Has { type Item = i64 }
+extend U: Has { type Item = unit }
+fn get<T: Has>(_x: T?) -> T.Item { panic(\"x\") }
+fn in_gen<T: Has>(x: T?, item: T.Item) {
+    let _ = [get(x), item]
+}
+fn main() {
+    let a = None
+    let _a = [{ get(a) }, None]
+    let _b = [{ let z = 1; let _ = z; get(a) }, 2]
+    let _c = [get(a), get(a)]
+    let _k: A? = a
+    let u = None
+    let _d = [{ let z = 1; let _ = z }, get(u)]
+    let u_val: unit = {}
+    let _e = Some(if true { get(u) } else { u_val })
+    let _u: U? = u
+    let _f = Some(if true { get(a) } else { get(a) })
+}
+",
+        ),
+        (
+            "user struct with own pop called via safe call and shadowed local unchanged",
+            "\
+struct S {}
+extend S { fn pop(self) -> i64 { 0 } }
+fn main() {
+    let s: S? = S()
+    let _ = s?.pop()
+    let mut v = 1
+    if true { let v = 2; print(v) }
+    v = 3
+    print(v)
+}
+",
+        ),
+        (
+            "check/expr octal, float, and non-overflowing literals plus fn value",
+            "\
+struct Box<T> { x: T }
+extend<T> Box<T> { fn m(self) {} }
+fn main() {
+    Box(x: 1).m()
+    let _ = Box(x: 1)
+}
+",
+        ),
+    ];
+    for (row, src) in valid_cases {
+        let (prog, ds) = checked(src);
+        assert!(prog.is_some(), "valid row `{row}`: {ds:?}");
+        assert!(errors(src, &ds).is_empty(), "valid row `{row}`: {ds:?}");
+    }
+
+    let err_cases: &[(&str, &str, &[Code])] = &[
+        (
+            "unit? return with tail-less block",
+            "fn ret_unit_opt() -> unit? { let _x = 1 }\nfn main() { let _ = ret_unit_opt() }\n",
+            &[Code::BodyHasNoValue],
+        ),
+        (
+            "join_report f32 literal, unit vs int?, any Foo open int, Place::Part/Split, NEVER, Wrap, Block, Declare",
+            "\
+interface Foo {}
+struct Pair<A, B> { a: A; b: B }
+fn take_part<T>(_a: [T], b: T) -> T { b }
+fn take_split<T>(_a: Pair<T, T>, b: T) -> T { b }
+fn f(c: bool, d: bool) {
+    let x: f32 = 1.0
+    let _ = [x, 1, \"s\"]
+    let u: unit = {}
+    let _: unit? = if c { u } else { 1 }
+    let _: unit = take_part(u, u)
+    let _: any Foo = if c { 1 } else { 2 }
+    let xs: [i64] = [1]
+    let _: i64 = take_part(xs, \"s\")
+    let p = Pair(a: 1, b: 1)
+    let _: i64 = take_split(p, \"s\")
+    let _: string = if c { 1 } else { if d { 2 } else { return } }
+    let _: i64? = if c { if d { Some(1) } else { \"bad\" } } else { \"bad2\" }
+    let _ = if c { 1 } else { let a = 1 }
+    let n = 1
+    let _ = n + 2.0
+}
+fn main() {}
+",
+            &[
+                Code::Mismatch,
+                Code::Mismatch,
+                Code::NoValue,
+                Code::NotConform,
+                Code::Mismatch,
+                Code::Mismatch,
+                Code::Mismatch,
+                Code::Mismatch,
+                Code::Mismatch,
+                Code::NoValue,
+                Code::Mismatch,
+            ],
+        ),
+        (
+            "find_nested_occurs with return and Some(x) plus Some(1)",
+            "\
+fn f(c: bool, d: bool) {
+    let mut x = None
+    x = if c { return } else if d { Some(1) } else { Some(x) }
+}
+fn main() {}
+",
+            &[Code::Mismatch],
+        ),
+        (
+            "check/stmt valueless break, Some(let), let without else, skip break, failed loop",
+            "\
+fn main() {
+    let _: i64 = loop { break if true { 1 } }
+    let _ = Some({ let x = 1 })
+    let opt: i64? = None
+    let Some(x) = opt
+    let _ = x
+    let _ = if true { 1 } else { break }
+    let _ = loop {
+        if true { break 1 }
+        break
+    }
+}
+",
+            &[
+                Code::NoValue,
+                Code::RefutablePattern,
+                Code::JumpOutsideLoop,
+                Code::NoValue,
+            ],
+        ),
+        (
+            "check/pattern oversized int, string on int, unit variant parens, empty match, None open",
+            "\
+enum E { A }
+type OptInt = i64?
+fn main() {
+    if let 999999999999999999999999999999 = 1 {}
+    match 1 { 999999999999999999999999999999 => {}; _ => {} }
+    if let \"hi\" = 1 {}
+    match E.A { E.A(1) => {} }
+    let _ = match 1 {}
+    match None { None => {} }
+    if let Some(_y) = None {}
+    if let OptInt.Some(_z) = 1 {}
+}
+",
+            &[
+                Code::UnwrapNeedsOptional,
+                Code::IntegerTooLarge,
+                Code::UnwrapNeedsOptional,
+                Code::VariantForm,
+                Code::NonExhaustive,
+                Code::NoValue,
+                Code::CannotInfer,
+                Code::CannotInfer,
+                Code::UnwrapNeedsOptional,
+            ],
+        ),
+        (
+            "check/call labeled fn value, free array method, struct alias member, enum alias shadow",
+            "\
+struct MyStruct {}
+type SA = MyStruct
+enum E { V }
+type EA = E
+fn foo(a: i64) -> i64 { a }
+fn main() {
+    let f = foo
+    let _ = f(a: 1)
+    let xs = [1, 2]
+    let _ = sum(xs)
+    let _ = SA.foo()
+    let EA = 1
+    let _ = EA.V
+}
+",
+            &[
+                Code::LabeledArgument,
+                Code::FunctionNotFound,
+                Code::TypeAsValue,
+                Code::EnumNamedLocal,
+            ],
+        ),
+        (
+            "check/expr negative i64 overflow, octal overflow, !1 as string, broken fn ref, dbg(), NoCopy shadow, Range struct, bare variant shadow",
+            "\
+struct Foo<NoCopy>: NoCopy {}
+struct Range {}
+enum EV { A }
+fn bad(_x: Unknown) {}
+fn main() {
+    let _: i64 = -9223372036854775809
+    let _: i8 = 0o200
+    let _: string = !1
+    let _ = bad
+    let _: i64 = dbg()
+    let A = 1
+    let _: EV = A
+}
+",
+            &[
+                Code::BuiltInName,
+                Code::NotAnInterface,
+                Code::BuiltInName,
+                Code::UnknownType,
+                Code::IntegerTooLarge,
+                Code::IntegerDoesNotFit,
+                Code::Mismatch,
+                Code::PrintArgument,
+                Code::Mismatch,
+            ],
+        ),
+    ];
+    for &(row, src, want) in err_cases {
+        let (_, ds) = checked(src);
+        let got: Vec<Code> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(got, want, "err row `{row}`: {ds:?}");
+    }
+}
+
+#[test]
+fn deferred_joins_and_join_report_float_unit_never_and_wrap_edges_should_check_or_report() {
+    let defs = "\
+interface BoxI { type Item }
+struct IntBox {}
+extend IntBox: BoxI { type Item = i64 }
+struct StrBox {}
+extend StrBox: BoxI { type Item = string }
+fn item<B: BoxI>(_b: B) -> B.Item { panic(\"x\") }
+";
+    let valid = format!(
+        "{defs}
+fn main() {{
+    let mut b1 = []
+    let _ = if true {{ item(b1[0]) }} else {{ 1 }}
+    let _ = [item(b1[0]), 2]
+    let _ = loop {{ break item(b1[0]) }}
+    let opt: i64? = None
+    let _ = opt ?? item(b1[0])
+    b1.push(IntBox())
+}}
+"
+    );
+    let (prog, ds) = checked(&valid);
+    assert!(prog.is_some(), "valid deferred joins: {ds:?}");
+    assert!(
+        errors(&valid, &ds).is_empty(),
+        "valid deferred joins: {ds:?}"
+    );
+
+    let bad = format!(
+        "{defs}
+fn main() {{
+    // Deferred join conflicting when open local settles to string vs i64.
+    let mut b2 = []
+    let _ = if true {{ item(b2[0]) }} else {{ 1 }}
+    b2.push(StrBox())
+
+    // Deferred join whose open local never settles (reported open).
+    let mut b3 = []
+    let _ = if true {{ item(b3[0]) }} else {{ 1 }}
+    print(b3)
+
+    // `join_report`: float literal, Unit, Never, and wrapped leaf mismatches.
+    let _: f32 = if true {{ 1.5 }} else {{ \"a\" }}
+    let _: i64 = if true {{ print(1) }} else {{ 1 }}
+    let _: i64 = if true {{ return }} else {{ \"a\" }}
+    let _: i64? = if true {{ Some(\"a\") }} else {{ 1 }}
+}}
+"
+    );
+    let (_, ds) = checked(&bad);
+    let errs: Vec<Code> = ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(Diagnostic::code)
+        .collect();
+    assert!(errs.len() >= 6, "bad deferred joins: {ds:?}");
+}

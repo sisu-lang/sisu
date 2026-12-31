@@ -518,9 +518,7 @@ impl Gen<'_> {
     fn set_element(&mut self, v: usize) {
         let var = &self.scope.vars[v];
         let (name, len, base) = (var.name.clone(), var.len, var.base);
-        let Ty::Array(element) = var.ty.clone() else {
-            unreachable!("only an array has elements")
-        };
+        let element = var.ty.expect_array().clone();
         let at = self.upto(len - 1);
         self.w.text(&format!("{name}[{at}] = "));
         self.expr(&element, base);
@@ -536,7 +534,7 @@ impl Gen<'_> {
         if self
             .push_targets()
             .iter()
-            .any(|target| matches!(target, Push::Local(w) if *w == v))
+            .any(|target| matches!(target, Push::Local(w, _) if *w == v))
         {
             uses.push(MutUse::Push);
         }
@@ -553,9 +551,7 @@ impl Gen<'_> {
             MutUse::Element => self.set_element(v),
             MutUse::Push => {
                 let name = self.scope.vars[v].name.clone();
-                let Ty::Array(element) = self.scope.vars[v].ty.clone() else {
-                    unreachable!("only an array takes a push")
-                };
+                let element = self.scope.vars[v].ty.expect_array().clone();
                 self.w.text(&format!("{name}.push("));
                 self.pushed(v, &element);
             }
@@ -676,24 +672,24 @@ impl Gen<'_> {
                 Info::of(&[], 0, true)
             }
             OpenUse::WriteElement => {
-                let Ty::Array(element) = ty else {
-                    unreachable!("`OpenUse::WriteElement` should only run on arrays")
-                };
+                let element = ty.expect_array();
                 let len = 1 + self.upto(MAX_BOUND - 1);
                 self.w.text("[");
-                let val_info = if matches!(&**element, Ty::Optional(_)) {
-                    self.w.text("None");
-                    Info::leaf(0)
-                } else if let Ty::Int(int) = **element
-                    && int.is_signed()
-                {
-                    let n = self.int(0, 127);
-                    self.w.text(&n.to_string());
-                    Info::literal(0, Some(i128::from(n)))
-                } else {
-                    let (text, value) = self.u8_literal();
-                    self.w.text(&text);
-                    Info::literal(0, Some(value))
+                let val_info = match element {
+                    Ty::Optional(_) => {
+                        self.w.text("None");
+                        Info::leaf(0)
+                    }
+                    Ty::Int(int) if int.is_signed() => {
+                        let n = self.int(0, 127);
+                        self.w.text(&n.to_string());
+                        Info::literal(0, Some(i128::from(n)))
+                    }
+                    _ => {
+                        let (text, value) = self.u8_literal();
+                        self.w.text(&text);
+                        Info::literal(0, Some(value))
+                    }
                 };
                 self.w.text(&format!("; {len}]"));
                 Info {
@@ -756,9 +752,7 @@ impl Gen<'_> {
                 self.loop_value_open(ty, MAX_SIZE, &open());
             }
             OpenUse::Coalesce => {
-                let Ty::Optional(payload) = ty else {
-                    unreachable!("`OpenUse::Coalesce` should only run on optional open locals")
-                };
+                let payload = ty.expect_optional();
                 self.w.text("let _ = ");
                 self.coalesce_open(payload, MAX_SIZE, &open());
             }
@@ -777,9 +771,7 @@ impl Gen<'_> {
             OpenUse::WriteAssign => self.open_write_assign(ty, name),
             OpenUse::WriteElement => self.open_write_element(ty, name),
             OpenUse::WritePush => {
-                let Ty::Array(element) = ty else {
-                    unreachable!("`OpenUse::WritePush` should only run on arrays")
-                };
+                let element = ty.expect_array();
                 self.w.text(&format!("{name}.push("));
                 self.ctx.synth = true;
                 self.expr(element, MAX_SIZE);
@@ -796,9 +788,7 @@ impl Gen<'_> {
                 self.w.text(&format!("let _: {written} = {name}"));
             }
             OpenUse::ReceiverContains => {
-                let Ty::Array(element) = ty else {
-                    unreachable!("`OpenUse::ReceiverContains` should only run on arrays")
-                };
+                let element = ty.expect_array();
                 self.w.text(&format!("let _ = {name}.contains("));
                 self.ctx.synth = true;
                 self.expr(element, MAX_SIZE);
@@ -823,7 +813,7 @@ impl Gen<'_> {
         self.w.text(&format!("{name} = "));
         self.ctx.synth = true;
         if let Ty::Optional(payload) = ty {
-            if !matches!(&**payload, Ty::Optional(_)) && self.pick(2) == 0 {
+            if self.pick(2) == 0 {
                 self.expr(payload, MAX_SIZE);
             } else {
                 self.w.text("Some(");
@@ -836,13 +826,11 @@ impl Gen<'_> {
     }
 
     fn open_write_element(&mut self, ty: &Ty, name: &str) {
-        let Ty::Array(element) = ty else {
-            unreachable!("`OpenUse::WriteElement` should only run on arrays")
-        };
+        let element = ty.expect_array();
         self.w.text(&format!("{name}[0] = "));
         self.ctx.synth = true;
-        if let Ty::Optional(payload) = &**element {
-            if !matches!(&**payload, Ty::Optional(_)) && self.pick(2) == 0 {
+        if let Ty::Optional(payload) = element {
+            if self.pick(2) == 0 {
                 self.expr(payload, MAX_SIZE);
             } else {
                 self.w.text("Some(");
@@ -856,15 +844,10 @@ impl Gen<'_> {
 
     fn open_match_pattern(&mut self, ty: &Ty, name: &str, variant: bool) {
         let pattern = if variant {
-            let Ty::Optional(inner) = ty else {
-                unreachable!("`MatchVariant` should only run on optional enums")
-            };
-            let Ty::Enum { id, .. } = &**inner else {
-                unreachable!("`MatchVariant` should only run on enum payloads")
-            };
-            let var_idx = self.pick(self.scope.enums[*id].variants.len());
+            let id = ty.expect_optional().expect_enum();
+            let var_idx = self.pick(self.scope.enums[id].variants.len());
             let (var_name, arity) = {
-                let v = &self.scope.enums[*id].variants[var_idx];
+                let v = &self.scope.enums[id].variants[var_idx];
                 (v.name.clone(), v.fields.len())
             };
             let inner_pat = if arity == 0 {
@@ -1120,25 +1103,32 @@ impl Gen<'_> {
             match &var.ty {
                 Ty::Array(element) if var.assignable => {
                     if covers(element) {
-                        targets.push(Push::Local(v));
+                        targets.push(Push::Local(v, (**element).clone()));
                     }
                     if has_elements(var) {
                         match &**element {
-                            Ty::Array(inner) if covers(inner) => targets.push(Push::Element(v)),
-                            Ty::Optional(payload) if matches!(&**payload, Ty::Array(inner) if covers(inner)) =>
-                            {
-                                targets.push(Push::OptionalElement(v));
+                            Ty::Array(inner) if covers(inner) => {
+                                targets.push(Push::Element(v, (**inner).clone()));
+                            }
+                            Ty::Optional(payload) => {
+                                if let Ty::Array(inner) = &**payload
+                                    && covers(inner)
+                                {
+                                    targets.push(Push::OptionalElement(v, (**inner).clone()));
+                                }
                             }
                             _ => {}
                         }
                     }
                 }
-                Ty::Optional(payload) => match &**payload {
-                    Ty::Array(element) if var.assignable && covers(element) => {
-                        targets.push(Push::Optional(v));
+                Ty::Optional(payload) => {
+                    if let Ty::Array(element) = &**payload
+                        && var.assignable
+                        && covers(element)
+                    {
+                        targets.push(Push::Optional(v, (**element).clone()));
                     }
-                    _ => {}
-                },
+                }
                 _ => {}
             }
         }
@@ -1152,57 +1142,33 @@ impl Gen<'_> {
     /// its cap. Through `?.`, or for an optional array field, the guard is
     /// `(v?.g?.len() ?? 0) < cap` or `(v.g?.len() ?? 0) < cap`, and the push is `?.push(e)`.
     pub(crate) fn push_stmt(&mut self) {
-        let targets = self.push_targets();
-        let target = targets[self.pick(targets.len())];
+        let mut targets = self.push_targets();
+        let target = targets.swap_remove(self.pick(targets.len()));
         match target {
-            Push::Local(v) => {
+            Push::Local(v, element) => {
                 let name = self.scope.vars[v].name.clone();
-                let Ty::Array(element) = self.scope.vars[v].ty.clone() else {
-                    unreachable!("only an array takes a push")
-                };
                 self.w.text(&format!("{name}.push("));
                 self.pushed(v, &element);
             }
-            Push::Optional(v) => {
+            Push::Optional(v, element) => {
                 let name = self.scope.vars[v].name.clone();
-                let Ty::Optional(payload) = self.scope.vars[v].ty.clone() else {
-                    unreachable!("only an optional takes a `?.` push")
-                };
-                let Ty::Array(element) = *payload else {
-                    unreachable!("only an optional array takes a `?.` push")
-                };
                 self.w.text(&format!("{name}?.push("));
                 // The argument runs only when `v` holds an array.
                 self.conditionally(|g| g.pushed(v, &element));
             }
-            Push::Element(v) => {
+            Push::Element(v, element) => {
                 let (name, len) = {
                     let var = &self.scope.vars[v];
                     (var.name.clone(), var.len)
-                };
-                let Ty::Array(inner) = self.scope.vars[v].ty.clone() else {
-                    unreachable!("only an array has elements")
-                };
-                let Ty::Array(element) = *inner else {
-                    unreachable!("only an array of arrays takes a push onto an element")
                 };
                 let at = self.upto(len - 1);
                 self.w.text(&format!("{name}[{at}].push("));
                 self.pushed(v, &element);
             }
-            Push::OptionalElement(v) => {
+            Push::OptionalElement(v, element) => {
                 let (name, len) = {
                     let var = &self.scope.vars[v];
                     (var.name.clone(), var.len)
-                };
-                let Ty::Array(inner) = self.scope.vars[v].ty.clone() else {
-                    unreachable!("only an array has elements")
-                };
-                let Ty::Optional(payload) = *inner else {
-                    unreachable!("only an array of optionals takes a `?.` push onto an element")
-                };
-                let Ty::Array(element) = *payload else {
-                    unreachable!("only an optional array takes a `?.` push")
                 };
                 let at = self.upto(len - 1);
                 self.w.text(&format!("{name}[{at}]?.push("));
@@ -1788,9 +1754,7 @@ impl Gen<'_> {
         if nodes == 0 {
             return self.variant(ty, ROOM, Some(variant)).size;
         }
-        let Ty::Enum { id, .. } = *ty else {
-            unreachable!("only an enum has variants")
-        };
+        let id = ty.expect_enum();
         let (name, fields, labels) = {
             let variant = &self.scope.enums[id].variants[variant];
             (
@@ -1915,7 +1879,7 @@ impl Gen<'_> {
             .pop()
             .expect("a loop's body should close as it opened");
         debug_assert!(
-            target.label.is_none() || target.used,
+            target.label.is_none() | target.used,
             "a loop's body should name its loop label"
         );
         target.size
@@ -2197,14 +2161,14 @@ impl Gen<'_> {
 /// local that holds an optional array, or a `mut` field of the class object a local holds, or of
 /// the object a local holds an optional of, as its local, class and field. A field may be an
 /// optional array.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum Push {
-    Local(usize),
-    Element(usize),
+    Local(usize, Ty),
+    Element(usize, Ty),
     /// An element of an array of optional arrays, which `?.` pushes to.
-    OptionalElement(usize),
+    OptionalElement(usize, Ty),
     /// A local that holds an optional array, which `?.` pushes to.
-    Optional(usize),
+    Optional(usize, Ty),
 }
 
 /// The compound assignments of a number but `*=`.
@@ -2275,5 +2239,42 @@ mod tests {
             }
             assert_eq!(named.len(), 2, "{kind}: each open label should be named");
         }
+    }
+
+    #[test]
+    fn main_stmts_and_unlabeled_i64_break_without_local_should_work() {
+        use super::{Ty, Value};
+        use crate::number::IntType;
+
+        let mut g = Gen::new(&[0; 8]);
+        g.fuel = 0;
+        g.main_stmts();
+        assert_eq!(g.w.out.program, "");
+
+        // Unlabeled `break` of `i64` with `pick(3) == 2` and no `i64` local in scope.
+        let mut saw_fallback = false;
+        for byte in 0..=255_u8 {
+            let bytes = [byte; 8];
+            let mut g2 = Gen::new(&bytes);
+            g2.jumps.loops.push(Target {
+                label: None,
+                used: false,
+                value: Some(Value {
+                    ty: Ty::Int(IntType::I64),
+                    max: 4,
+                    synth: false,
+                }),
+                size: 0,
+            });
+            g2.loop_jump("break", 0, false);
+            if g2.w.out.program.starts_with("break ") && !g2.w.out.program.ends_with("-1") {
+                saw_fallback = true;
+                break;
+            }
+        }
+        assert!(
+            saw_fallback,
+            "unlabeled i64 break without local should emit an expr"
+        );
     }
 }

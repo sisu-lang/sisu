@@ -227,11 +227,7 @@ impl Lowering<'_> {
             BorrowedPlace::NotBorrowable => {
                 let optional = self.temp_of(scrutinee)?;
                 return self.branches(
-                    |some, none| Terminator::IfPresent {
-                        optional,
-                        some,
-                        none,
-                    },
+                    super::BranchTerm::Present(optional),
                     Some((bind, optional, false)),
                     then_block,
                     else_block,
@@ -250,11 +246,7 @@ impl Lowering<'_> {
         });
         self.scope.push((optional, true));
         let value = self.branches(
-            |some, none| Terminator::IfPresent {
-                optional,
-                some,
-                none,
-            },
+            super::BranchTerm::Present(optional),
             Some((bind, optional, true)),
             then_block,
             else_block,
@@ -548,9 +540,13 @@ impl Lowering<'_> {
                     self.commit(temp, counted, borrows, guards, &arm.bindings, parts);
                 }
                 let arm_cover = match cover {
-                    Some(c) if arm_index == 0 => c.then_id,
-                    Some(c) if arm_index == 1 => c.else_id,
-                    Some(_) => None,
+                    Some(c) => {
+                        debug_assert!(
+                            arm_index < 2,
+                            "a covered two-arm match should have at most two arms"
+                        );
+                        if arm_index == 0 { c.then_id } else { c.else_id }
+                    }
                     None => arm.cover_arm,
                 };
                 self.cover(arm_cover);
@@ -670,23 +666,8 @@ impl Lowering<'_> {
     }
 
     /// Whether `pattern` contains an `Or` whose alternatives bind a counted name or test a box.
-    fn needs_move_or(&self, pattern: &Pattern, ty: Type, bindings: &[LocalId]) -> bool {
-        let has_counted_binding = bindings.iter().any(|b| self.locals[b.0].counted);
-        self.has_taking_or(pattern, ty) || (has_counted_binding && Self::has_any_or(pattern))
-    }
-
-    fn has_any_or(pattern: &Pattern) -> bool {
-        match &pattern.kind {
-            PatternKind::Or(_) => true,
-            PatternKind::Variant { fields, .. } => fields.iter().any(Self::has_any_or),
-            PatternKind::Some(inner) => Self::has_any_or(inner),
-            PatternKind::Wild
-            | PatternKind::Bind(_)
-            | PatternKind::None
-            | PatternKind::Bool(_)
-            | PatternKind::Range { .. }
-            | PatternKind::Str(_) => false,
-        }
+    fn needs_move_or(&self, pattern: &Pattern, ty: Type, _bindings: &[LocalId]) -> bool {
+        self.has_taking_or(pattern, ty)
     }
 
     fn has_taking_or(&self, pattern: &Pattern, ty: Type) -> bool {
@@ -695,9 +676,7 @@ impl Lowering<'_> {
                 .iter()
                 .any(|alt| self.binds_or_tests(alt, ty) || self.has_taking_or(alt, ty)),
             PatternKind::Variant { variant, fields } => {
-                let TypeKind::Enum(id, _) = ty.kind() else {
-                    unreachable!("the checker should allow a variant pattern only at an enum")
-                };
+                let id = crate::types::expect_enum(ty);
                 let payloads = &self.program.enums[id.0].variants[*variant].fields;
                 fields
                     .iter()
@@ -705,9 +684,7 @@ impl Lowering<'_> {
                     .any(|(sub, payload)| self.has_taking_or(sub, payload.ty))
             }
             PatternKind::Some(inner) => {
-                let TypeKind::Optional(payload) = ty.kind() else {
-                    unreachable!("the checker should allow a `Some` pattern only at an optional")
-                };
+                let payload = crate::types::expect_optional(ty);
                 self.has_taking_or(inner, payload)
             }
             PatternKind::Wild
@@ -777,9 +754,7 @@ impl Lowering<'_> {
                 copied.insert(*binding);
             }
             PatternKind::Variant { variant, fields } => {
-                let TypeKind::Enum(id, _) = ty.kind() else {
-                    unreachable!("the checker should allow a variant pattern only at an enum")
-                };
+                let id = crate::types::expect_enum(ty);
                 let payloads = &self.program.enums[id.0].variants[*variant].fields;
                 for (sub, payload) in fields.iter().zip(payloads) {
                     let child_copy =
@@ -794,9 +769,7 @@ impl Lowering<'_> {
                 }
             }
             PatternKind::Some(inner) => {
-                let TypeKind::Optional(payload) = ty.kind() else {
-                    unreachable!("the checker should allow a `Some` pattern only at an optional")
-                };
+                let payload = crate::types::expect_optional(ty);
                 let child_copy = in_copy_box || (boxed && !self.is_move_only(ty));
                 let child_boxed = boxed && matches!(payload.kind(), TypeKind::Optional(..));
                 self.collect_copy_or_bindings(inner, payload, child_boxed, child_copy, copied);
@@ -839,9 +812,7 @@ impl Lowering<'_> {
                 });
             }
             PatternKind::Variant { variant, fields } => {
-                let TypeKind::Enum(id, _) = ty.kind() else {
-                    unreachable!("the checker should allow a variant pattern only at an enum")
-                };
+                let id = crate::types::expect_enum(ty);
                 let payloads = &self.program.enums[id.0].variants[*variant].fields;
                 for (field, (sub, payload)) in fields.iter().zip(payloads).enumerate() {
                     let mut at = place.clone();
@@ -853,9 +824,7 @@ impl Lowering<'_> {
                 }
             }
             PatternKind::Some(inner) => {
-                let TypeKind::Optional(payload) = ty.kind() else {
-                    unreachable!("the checker should allow a `Some` pattern only at an optional")
-                };
+                let payload = crate::types::expect_optional(ty);
                 let mut at = place.clone();
                 at.projections.push(Projection::Some);
                 self.move_or_walk(temp, inner, &at, payload, copied, or_tried);
@@ -1010,9 +979,7 @@ impl Lowering<'_> {
                 parts.moved.push((*binding, place.clone()));
             }
             PatternKind::Variant { variant, fields } => {
-                let TypeKind::Enum(id, _) = ty.kind() else {
-                    unreachable!("the checker should allow a variant pattern only at an enum")
-                };
+                let id = crate::types::expect_enum(ty);
                 let value = if boxed { parts.token(ty, place) } else { value };
                 let payloads = &self.program.enums[id.0].variants[*variant].fields;
                 for (field, (sub, payload)) in fields.iter().zip(payloads).enumerate() {
@@ -1033,9 +1000,7 @@ impl Lowering<'_> {
             // `Some` proved the current layer is present: keep walking optional layers, or unbox
             // the leaf box as a reuse token with its trailing `Projection::Some`.
             PatternKind::Some(inner) if boxed => {
-                let TypeKind::Optional(payload) = ty.kind() else {
-                    unreachable!("the checker should allow a `Some` pattern only at an optional")
-                };
+                let payload = crate::types::expect_optional(ty);
                 let mut at = place.clone();
                 at.projections.push(Projection::Some);
                 if matches!(payload.kind(), TypeKind::Optional(..)) {
@@ -1046,9 +1011,7 @@ impl Lowering<'_> {
             }
             // An inline optional's value is a step of the path, as a payload is.
             PatternKind::Some(inner) => {
-                let TypeKind::Optional(payload) = ty.kind() else {
-                    unreachable!("the checker should allow a `Some` pattern only at an optional")
-                };
+                let payload = crate::types::expect_optional(ty);
                 let mut at = place.clone();
                 at.projections.push(Projection::Some);
                 self.walk_parts(inner, &at, payload, false, value, parts)?;
@@ -1071,9 +1034,7 @@ impl Lowering<'_> {
         match &pattern.kind {
             PatternKind::Bind(binding) => self.locals[binding.0].counted,
             PatternKind::Variant { variant, fields } => {
-                let TypeKind::Enum(id, _) = ty.kind() else {
-                    unreachable!("the checker should allow a variant pattern only at an enum")
-                };
+                let id = crate::types::expect_enum(ty);
                 let payloads = &self.program.enums[id.0].variants[*variant].fields;
                 fields.iter().zip(payloads).any(|(sub, payload)| {
                     payload.boxed
@@ -1085,9 +1046,7 @@ impl Lowering<'_> {
                 .iter()
                 .any(|alternative| self.binds_or_tests(alternative, ty)),
             PatternKind::Some(sub) => {
-                let TypeKind::Optional(payload) = ty.kind() else {
-                    unreachable!("the checker should allow a `Some` pattern only at an optional")
-                };
+                let payload = crate::types::expect_optional(ty);
                 self.binds_or_tests(sub, payload)
             }
             PatternKind::Wild
@@ -1104,10 +1063,6 @@ impl Lowering<'_> {
     /// pattern with no `|`, the retry target of its last sub-test for a variant, and for an `|`
     /// a switch that resumes the alternative that matched. Each statement that reads `place`
     /// keeps its own copy of it, and the tests after it still need it.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm per PatternKind keeps pattern testing in one place"
-    )]
     fn test(
         &mut self,
         pattern: &Pattern,
@@ -1126,9 +1081,7 @@ impl Lowering<'_> {
                 fail
             }
             PatternKind::Variant { variant, fields } => {
-                let TypeKind::Enum(id, _) = ty.kind() else {
-                    unreachable!("the checker should allow a variant pattern only at an enum")
-                };
+                let id = crate::types::expect_enum(ty);
                 let next = self.new_block();
                 let otherwise = Some(self.realize(fail));
                 self.terminate(Terminator::SwitchTag {
@@ -1208,10 +1161,8 @@ impl Lowering<'_> {
                 fail
             }
             PatternKind::Or(alternatives) => {
-                let retry = self.alternatives(alternatives, place, ty, fail, or_tried);
-                if let Kind::Retry { tried, .. } = &self.targets[retry.0].kind {
-                    or_tried.insert(std::ptr::from_ref(pattern) as usize, *tried);
-                }
+                let (retry, tried) = self.alternatives(alternatives, place, ty, fail, or_tried);
+                or_tried.insert(std::ptr::from_ref(pattern) as usize, tried);
                 retry
             }
             PatternKind::Some(_) | PatternKind::None => {
@@ -1230,9 +1181,7 @@ impl Lowering<'_> {
         fail: Target,
         or_tried: &mut FxHashMap<usize, LocalId>,
     ) -> Target {
-        let TypeKind::Optional(payload) = ty.kind() else {
-            unreachable!("the checker should allow a `Some` or `None` pattern only at an optional")
-        };
+        let payload = crate::types::expect_optional(ty);
         let (next, other) = (self.new_block(), self.realize(fail));
         let PatternKind::Some(inner) = &pattern.kind else {
             self.terminate(Terminator::TestPresent {
@@ -1279,7 +1228,7 @@ impl Lowering<'_> {
         ty: Type,
         fail: Target,
         or_tried: &mut FxHashMap<usize, LocalId>,
-    ) -> Target {
+    ) -> (Target, LocalId) {
         let tried = self.temp(Type::I64);
         self.locals[tried.0].name = Some("tried".to_owned());
         self.push(Statement::Assign {
@@ -1309,11 +1258,12 @@ impl Lowering<'_> {
             otherwise,
         };
         self.current = Some(join);
-        self.target(Kind::Retry {
+        let target = self.target(Kind::Retry {
             tried,
             retries,
             fail,
-        })
+        });
+        (target, tried)
     }
 }
 

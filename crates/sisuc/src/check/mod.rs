@@ -112,16 +112,9 @@ use unused_names::{Owner, Pending, Use, Used};
 ///
 /// A generic call that cannot meet its context is untyped too, but it keeps the type it found
 /// in `found`. A block, a branch and a safe call keep that field for the code that uses the value.
-/// A value in which a generic call kept its E0050 has `kept` set. A block, a branch, unary `-`,
-/// a number operator, and a call that fails on an unbound parameter, keep that field too.
-///
 /// A poisoned value is typed only when the source states its type apart from the failed part
 /// (the form table of ADR 0049). Each reader reads a typed poisoned value as any value of that
 /// type.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each mark is its own fact about a failed value, and a reader reads one"
-)]
 struct Poisoned {
     ty: Option<Type>,
     /// Whether the expected type passed down was rejected. It is rejected by a `None` that is not
@@ -137,12 +130,6 @@ struct Poisoned {
     found: Option<Misfit>,
     /// A generic call in the value kept its E0050, which is its only report. The value is
     /// untyped, and an operator with such an operand adds no report for its default type. Three
-    /// readers in `integers` and `binary` need the mark. An operand that waits after a kept one
-    /// takes the default `i64` and keeps its own E0050 (S18). A leader that the
-    /// operator does not take is held to the operator's type after a kept operand, so
-    /// `id(mk2()) - b` with `b: bool` gives its E0032. And unary `-` and `binary` pass the mark
-    /// on, so a `char` beside `-(id(mk2()) + 1)` is still rejected.
-    kept: bool,
     /// A failed `break` or `continue` outside a loop makes the value `never`, and that jump has
     /// its own report. In a block, it is the statement that ends the block. In an `if` or a
     /// `match`, it is at least one branch (see `join`). The flow keeps the `never`, as a jump
@@ -192,7 +179,6 @@ impl Poisoned {
             ty,
             mismatch: false,
             found: None,
-            kept: false,
             jumped: false,
             valueless: None,
             failed_some: false,
@@ -200,23 +186,10 @@ impl Poisoned {
         }
     }
 
-    /// An untyped value in which a generic call kept its E0050 (see `Poisoned::kept`).
-    fn kept_error(reported: Reported) -> Self {
-        Self {
-            kept: true,
-            ..Self::untyped(reported)
-        }
-    }
-
     /// The proof of the report that made the value poisoned.
     fn reported(&self) -> Reported {
         self.reported
     }
-}
-
-/// Whether a generic call in `checked` kept its E0050 (see `Poisoned::kept`).
-fn is_kept<T>(checked: &Result<T, Poisoned>) -> bool {
-    matches!(checked, Err(Poisoned { kept: true, .. }))
 }
 
 /// Whether `checked` is an untyped `Some` that failed (see `Poisoned::failed_some`).
@@ -1213,19 +1186,18 @@ impl TableState {
         self.deferred_shifts.truncate(mark.deferred_shifts);
         self.deferred_join_placed
             .truncate(mark.deferred_join_placed);
-        while self.deferred_move_only_log.len() > mark.deferred_move_only_log {
-            if let Some(span) = self.deferred_move_only_log.pop() {
-                self.deferred_move_only_reads.remove(&span);
-            }
+        for span in self
+            .deferred_move_only_log
+            .drain(mark.deferred_move_only_log..)
+            .rev()
+        {
+            self.deferred_move_only_reads.remove(&span);
         }
-        while self.known_int_log.len() > mark.known_int_log {
-            if let Some(span) = self.known_int_log.pop() {
-                self.known_ints.remove(&span);
-            }
+        for span in self.known_int_log.drain(mark.known_int_log..).rev() {
+            self.known_ints.remove(&span);
         }
-        while self.conflict_appends.len() > mark.conflict_appends {
-            if let Some(id) = self.conflict_appends.pop()
-                && id < mark.use_conflicts
+        for id in self.conflict_appends.drain(mark.conflict_appends..).rev() {
+            if id < mark.use_conflicts
                 && let Some((_, name)) = self.use_conflicts[id].others.pop()
             {
                 self.use_conflicts[id].seen.remove(&name);
@@ -1234,10 +1206,8 @@ impl TableState {
         self.use_conflicts.truncate(mark.use_conflicts);
         self.write_targets.truncate(mark.write_targets);
         self.open_uses.truncate(mark.open_uses);
-        while self.local_let_log.len() > mark.local_let_log {
-            if let Some(span) = self.local_let_log.pop() {
-                self.local_lets.remove(&span);
-            }
+        for span in self.local_let_log.drain(mark.local_let_log..).rev() {
+            self.local_lets.remove(&span);
         }
         self.waits = mark.waits;
         self.labeled_waits = mark.labeled_waits;
@@ -1773,7 +1743,7 @@ pub(crate) fn check_with_mode<'src>(
     program.iter().for_each(tir::assert_exit_flags);
     // A use of a broken item poisons without a diagnostic of its own.
     debug_assert!(
-        program.is_some() || failed || broken,
+        program.is_some() | failed | broken,
         "a missing program implies an error diagnostic or a broken item or method"
     );
     (program, diagnostics)
@@ -2085,22 +2055,22 @@ impl<'src> Checker<'src> {
             }
             debug_assert!(
                 !written.open
-                    || self.diagnostics.errors() > 0
-                    || !self.parse_errors.is_empty()
-                    || !self.loops.borrow().is_empty(),
+                    | (self.diagnostics.errors() > 0)
+                    | !self.parse_errors.is_empty()
+                    | !self.loops.borrow().is_empty(),
                 "no inference variable should be left in a program that reported no error"
             );
         }
         debug_assert!(
-            table.held_empty() || !result.is_ok() || self.diagnostics.errors() > errors,
+            table.held_empty() | !result.is_ok() | (self.diagnostics.errors() > errors),
             "each held argument with a type should be put back in its call"
         );
         debug_assert!(
             self.table_state.dropped_held.is_empty()
-                || !result.is_ok()
-                || self.diagnostics.errors() > 0
-                || !self.parse_errors.is_empty()
-                || !self.loops.borrow().is_empty(),
+                | !result.is_ok()
+                | (self.diagnostics.errors() > 0)
+                | !self.parse_errors.is_empty()
+                | !self.loops.borrow().is_empty(),
             "no held argument should be dropped in a program that reported no error"
         );
         self.flush_use_conflicts();
@@ -2137,10 +2107,10 @@ impl<'src> Checker<'src> {
             put_all(&mut placed);
             for at in placed.keys().copied() {
                 debug_assert!(
-                    self.diagnostics.errors() > 0
-                        || !self.parse_errors.is_empty()
-                        || self.is_dropped_held(at)
-                        || self.table.held_contains_span(at),
+                    (self.diagnostics.errors() > 0)
+                        | !self.parse_errors.is_empty()
+                        | self.is_dropped_held(at)
+                        | self.table.held_contains_span(at),
                     "every settled held argument in a clean body should be placed back in its call"
                 );
             }
@@ -2401,20 +2371,28 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether `interface` is the prelude language interface `expected` named `name`.
+    fn is_lang_interface(
+        &self,
+        interface: tir::InterfaceId,
+        expected: tir::InterfaceId,
+        name: &str,
+    ) -> bool {
+        interface == expected
+            && self
+                .interfaces
+                .get(interface.0)
+                .is_some_and(|info| info.name.span.in_prelude() && info.name.name.as_str() == name)
+    }
+
     /// Whether `interface` is the language interface `Iterator`.
     pub(super) fn is_iterator(&self, interface: tir::InterfaceId) -> bool {
-        interface == self.lang.iterator
-            && self.interfaces.get(interface.0).is_some_and(|info| {
-                info.name.span.in_prelude() && info.name.name.as_str() == "Iterator"
-            })
+        self.is_lang_interface(interface, self.lang.iterator, "Iterator")
     }
 
     /// Whether `interface` is the language interface `Iterable`.
     pub(super) fn is_iterable(&self, interface: tir::InterfaceId) -> bool {
-        interface == self.lang.iterable
-            && self.interfaces.get(interface.0).is_some_and(|info| {
-                info.name.span.in_prelude() && info.name.name.as_str() == "Iterable"
-            })
+        self.is_lang_interface(interface, self.lang.iterable, "Iterable")
     }
 
     /// Whether `ty` is `Range<i64>` from `lang.sisu`, or `Range` over an open integer inference
@@ -2445,10 +2423,7 @@ impl Checker<'_> {
     /// Whether `interface` is the language interface `NoCopy`. Checks the declaration name and
     /// prelude origin so unit tests that skip `language_interfaces()` do not match user id 0.
     pub(super) fn is_no_copy(&self, interface: tir::InterfaceId) -> bool {
-        interface == self.lang.no_copy
-            && self.interfaces.get(interface.0).is_some_and(|info| {
-                info.name.span.in_prelude() && info.name.name.as_str() == "NoCopy"
-            })
+        self.is_lang_interface(interface, self.lang.no_copy, "NoCopy")
     }
 
     /// Marks every struct whose conformance list names `NoCopy`, unless a type parameter shadows
@@ -3561,21 +3536,24 @@ impl Checker<'_> {
                 && (got.holds_infer() || got.has_assoc())
                 && let Some(steps) = c.conversion_at(got, want, value_span(&f.body))
             {
-                if let Ok(done) = &mut body {
-                    if let Some(value) = done.value.take() {
-                        match c.apply(*value, &steps) {
-                            Ok(mut converted) => {
-                                converted.ty = c.table.resolve(converted.ty);
-                                done.ty = converted.ty;
-                                done.value = Some(Box::new(converted));
+                match &mut body {
+                    Ok(done) => {
+                        if let Some(value) = done.value.take() {
+                            match c.apply(*value, &steps) {
+                                Ok(mut converted) => {
+                                    converted.ty = c.table.resolve(converted.ty);
+                                    done.ty = converted.ty;
+                                    done.value = Some(Box::new(converted));
+                                }
+                                Err(failed) => body = Err(failed),
                             }
-                            Err(failed) => body = Err(failed),
+                        } else {
+                            done.ty = c.table.resolve(done.ty);
                         }
-                    } else {
-                        done.ty = c.table.resolve(done.ty);
                     }
-                } else if let Err(failed) = &mut body {
-                    failed.ty = failed.ty.map(|ty| c.table.resolve(ty));
+                    Err(failed) => {
+                        failed.ty = failed.ty.map(|ty| c.table.resolve(ty));
+                    }
                 }
             }
             if let Some(want) = ret {

@@ -173,14 +173,12 @@ impl ConstantSite {
         if call != self.value || self.declared.is_some_and(|ty| ty != to) {
             return None;
         }
-        arg.each_type_mut(&mut |ty| *ty = table.resolve(*ty));
-        super::infer::float_literals(&mut arg, table);
         let mut has_infer = false;
-        arg.visit_nodes(&mut |node| {
-            if let tir::Node::Expr(expr) = node {
-                has_infer |= expr.ty.holds_infer();
-            }
+        arg.each_type_mut(&mut |ty| {
+            *ty = table.resolve(*ty);
+            has_infer |= ty.holds_infer();
         });
+        super::infer::float_literals(&mut arg, table);
         if has_infer {
             return None;
         }
@@ -1016,8 +1014,18 @@ mod tests {
         // THEN each invalid case returns None and valid shifts fold
         assert_eq!(fold_int_binary(BinaryOp::Div, 1, 0, IntType::I8), None);
         assert_eq!(fold_int_binary(BinaryOp::Div, -128, -1, IntType::I8), None);
+        assert_eq!(
+            fold_int_binary(BinaryOp::Div, -128, 2, IntType::I8),
+            Some(-64)
+        );
+        assert_eq!(fold_int_binary(BinaryOp::Div, 10, 2, IntType::U8), Some(5));
         assert_eq!(fold_int_binary(BinaryOp::Rem, 1, 0, IntType::I8), None);
         assert_eq!(fold_int_binary(BinaryOp::Rem, -128, -1, IntType::I8), None);
+        assert_eq!(
+            fold_int_binary(BinaryOp::Rem, -128, 3, IntType::I8),
+            Some(-2)
+        );
+        assert_eq!(fold_int_binary(BinaryOp::Rem, 10, 3, IntType::U8), Some(1));
         assert_eq!(fold_int_binary(BinaryOp::Shl, 1, -1, IntType::U8), None);
         assert_eq!(fold_int_binary(BinaryOp::Shl, 1, 8, IntType::U8), None);
         assert_eq!(fold_int_binary(BinaryOp::Shr, 1, -1, IntType::U8), None);
@@ -1034,5 +1042,34 @@ mod tests {
             fold_int_binary(BinaryOp::ShrZero, -1, 4, IntType::I8),
             Some(15)
         );
+
+        // Negative shift amount in `evaluate` also reports `ShiftOutOfRange`.
+        let neg_shift = tir::Expr::new(
+            tir::ExprKind::Binary {
+                op: BinaryOp::Shl,
+                lhs: Box::new(tir::Expr::new(
+                    tir::ExprKind::Int(1),
+                    IntType::I64.ty(),
+                    Span::new(0, 1),
+                )),
+                rhs: Box::new(tir::Expr::new(
+                    tir::ExprKind::Int(-1),
+                    IntType::I64.ty(),
+                    rhs_span,
+                )),
+                cover: None,
+            },
+            IntType::I64.ty(),
+            Span::new(0, 7),
+        );
+        let Err(neg_err) = evaluate(&neg_shift, &mut FxHashMap::default()) else {
+            panic!("negative shift should fail");
+        };
+        assert_eq!(neg_err.code(), Code::ShiftOutOfRange);
+
+        // Constant `char` values round-trip through `const` declarations.
+        let (prog, ds) = crate::front_end::checked("const C: char = 'a'\nfn main() { print(C) }\n");
+        assert!(ds.is_empty(), "{ds:?}");
+        assert!(prog.is_some());
     }
 }

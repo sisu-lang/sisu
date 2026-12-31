@@ -439,7 +439,7 @@ pub(crate) fn format_shown_type<'a>(
         vec![Step::Type(ty)],
         0,
         head,
-        |_| None,
+        &|_| None,
         Some(is_hidden_struct),
     );
     out
@@ -492,6 +492,46 @@ pub(crate) fn nominal_of(ty: Type) -> (Nominal, TypeArgs) {
         unreachable!("nominal should decompose every nominal type matched by callers");
     };
     parts
+}
+
+/// Extracts the `EnumId` of a type that the checker has already proved is an enum.
+pub(crate) fn expect_enum(ty: Type) -> EnumId {
+    let TypeKind::Enum(id, _) = ty.kind() else {
+        unreachable!("the checker should type an enum value as `TypeKind::Enum`");
+    };
+    id
+}
+
+/// Extracts the payload type of a type that the checker has already proved is optional.
+pub(crate) fn expect_optional(ty: Type) -> Type {
+    let TypeKind::Optional(inner) = ty.kind() else {
+        unreachable!("the checker should type an optional value as `TypeKind::Optional`");
+    };
+    inner
+}
+
+/// Extracts the `StructId` of a type that the checker has already proved is a struct.
+pub(crate) fn expect_struct(ty: Type) -> StructId {
+    let TypeKind::Struct(id, _) = ty.kind() else {
+        unreachable!("the checker should type a struct value as `TypeKind::Struct`");
+    };
+    id
+}
+
+/// Extracts the element type of a type that the checker has already proved is an array.
+pub(crate) fn expect_array(ty: Type) -> Type {
+    let TypeKind::Array(elem) = ty.kind() else {
+        unreachable!("the checker should type an array value as `TypeKind::Array`");
+    };
+    elem
+}
+
+/// Extracts the interface and arguments of a type that the checker has already proved is `any`.
+pub(crate) fn expect_any(ty: Type) -> (InterfaceId, TypeArgs) {
+    let TypeKind::Any(interface, args) = ty.kind() else {
+        unreachable!("the checker should type an existential value as `TypeKind::Any`");
+    };
+    (interface, args)
 }
 
 /// Interns a nominal type from its head and type arguments.
@@ -685,7 +725,7 @@ fn write_type_with<'n>(
     head: impl Fn(Head) -> &'n str,
     named: impl Fn(Type) -> Option<(&'n str, bool)>,
 ) -> bool {
-    write_steps(out, vec![Step::Type(ty)], 0, head, named, None)
+    write_steps(out, vec![Step::Type(ty)], 0, &head, &named, None)
 }
 
 /// Writes the name of a method to `out`: the type `owner` it is declared on, the interface of its
@@ -743,7 +783,7 @@ pub(crate) fn write_args_with<'n>(
 ) -> bool {
     let mut steps = Vec::new();
     let owed = push_args(out, &mut steps, args);
-    write_steps(out, steps, owed, head, named, None)
+    write_steps(out, steps, owed, &head, &named, None)
 }
 
 /// Writes `steps` to `out`, the last first. One string grows in place, and a stack stands in for
@@ -760,8 +800,8 @@ fn write_steps<'n>(
     out: &mut String,
     mut steps: Vec<Step<'_>>,
     mut owed: usize,
-    head: impl Fn(Head) -> &'n str,
-    named: impl Fn(Type) -> Option<(&'n str, bool)>,
+    head: &dyn Fn(Head) -> &'n str,
+    named: &dyn Fn(Type) -> Option<(&'n str, bool)>,
     hidden_struct: Option<&dyn Fn(StructId) -> bool>,
 ) -> bool {
     let mut cut = false;
@@ -1163,6 +1203,10 @@ impl Type {
     /// Rebuilds `self` after applying `f` to each direct child type. Returns `self` unchanged when
     /// no child changes or when `self` has no children.
     pub(crate) fn map_children(self, mut f: impl FnMut(Type) -> Type) -> Type {
+        self.map_children_dyn(&mut f)
+    }
+
+    fn map_children_dyn(self, f: &mut dyn FnMut(Type) -> Type) -> Type {
         let map_args = |args: TypeArgs, f: &mut dyn FnMut(Type) -> Type| -> TypeArgs {
             let slice = args.get();
             let mut changed: Option<Vec<Type>> = None;
@@ -1193,7 +1237,7 @@ impl Type {
                 }
             }
             TypeKind::Struct(id, args) => {
-                let next = map_args(args, &mut f);
+                let next = map_args(args, f);
                 if next == args {
                     self
                 } else {
@@ -1201,7 +1245,7 @@ impl Type {
                 }
             }
             TypeKind::Enum(id, args) => {
-                let next = map_args(args, &mut f);
+                let next = map_args(args, f);
                 if next == args {
                     self
                 } else {
@@ -1209,7 +1253,7 @@ impl Type {
                 }
             }
             TypeKind::Any(id, args) => {
-                let next = map_args(args, &mut f);
+                let next = map_args(args, f);
                 if next == args {
                     self
                 } else {
@@ -1217,7 +1261,7 @@ impl Type {
                 }
             }
             TypeKind::Function(params, ret, modes) => {
-                let next_params = map_args(params, &mut f);
+                let next_params = map_args(params, f);
                 let next_ret = f(ret);
                 if next_params == params && next_ret == ret {
                     self
@@ -1227,7 +1271,7 @@ impl Type {
             }
             TypeKind::Assoc(base, iface, args, k) => {
                 let next_base = f(base);
-                let next_args = map_args(args, &mut f);
+                let next_args = map_args(args, f);
                 if next_base == base && next_args == args {
                     self
                 } else {
@@ -1279,7 +1323,7 @@ impl Type {
             return Vec::new();
         }
         let (mut found, mut seen, mut stack) = (Vec::new(), FxHashSet::default(), Vec::new());
-        self.walk_parts(true, &mut seen, &mut stack, |kind| {
+        self.walk_parts(true, &mut seen, &mut stack, &mut |kind| {
             if let TypeKind::Any(interface, _) = kind
                 && !found.contains(&interface)
             {
@@ -1296,9 +1340,9 @@ impl Type {
         self,
         seen: &mut FxHashSet<Type>,
         stack: &mut Vec<Type>,
-        mut f: impl FnMut(Head),
+        f: &mut dyn FnMut(Head),
     ) {
-        self.walk_parts(false, seen, stack, |kind| {
+        self.walk_parts(false, seen, stack, &mut |kind| {
             if let TypeKind::Struct(id, _) = kind {
                 f(Head::Struct(id));
             } else if let TypeKind::Enum(id, _) = kind {
@@ -1315,7 +1359,7 @@ impl Type {
         any_only: bool,
         seen: &mut FxHashSet<Type>,
         stack: &mut Vec<Type>,
-        mut visit: impl FnMut(TypeKind),
+        visit: &mut dyn FnMut(TypeKind),
     ) {
         seen.clear();
         stack.clear();
@@ -1372,12 +1416,14 @@ impl Type {
         enum_move_only: impl Fn(EnumId) -> bool,
     ) -> bool {
         let mut found = false;
-        self.walk_parts(false, &mut FxHashSet::default(), &mut Vec::new(), |kind| {
-            if let TypeKind::Struct(id, _) = kind {
-                found |= struct_move_only(id);
-            } else if let TypeKind::Enum(id, _) = kind {
-                found |= enum_move_only(id);
-            }
+        self.for_each_value_holder(&mut FxHashSet::default(), &mut Vec::new(), &mut |head| {
+            found |= match head {
+                Head::Struct(id) => struct_move_only(id),
+                Head::Enum(id) => enum_move_only(id),
+                Head::Interface(_) | Head::Assoc(..) | Head::Array => {
+                    unreachable!("for_each_value_holder should yield only struct or enum heads")
+                }
+            };
         });
         found
     }
@@ -2717,8 +2763,38 @@ mod tests {
             )),
         );
         assert_eq!(
+            Type::intern(TypeKind::Function(
+                TypeArgs::intern(&[q, q]),
+                p,
+                ModeList::NONE,
+            ))
+            .map_children(flip),
+            Type::intern(TypeKind::Function(
+                TypeArgs::intern(&[q, q]),
+                q,
+                ModeList::NONE,
+            )),
+        );
+        assert_eq!(
             Type::intern(TypeKind::Assoc(p, i0, TypeArgs::intern(&[p]), 0)).map_children(flip),
             Type::intern(TypeKind::Assoc(q, i0, TypeArgs::intern(&[q]), 0)),
         );
+    }
+
+    #[test]
+    fn write_type_with_hidden_struct_should_format_zero_arg_hidden_struct_by_name() {
+        let hidden_id = StructId(11);
+        let zero_arg = Type::intern(TypeKind::Struct(hidden_id, TypeArgs::NONE));
+        let mut out = String::new();
+        let cut = write_steps(
+            &mut out,
+            vec![Step::Type(zero_arg)],
+            0,
+            &|_| "HiddenZero",
+            &|_| None,
+            Some(&|id| id == hidden_id),
+        );
+        assert!(!cut);
+        assert_eq!(out, "HiddenZero");
     }
 }

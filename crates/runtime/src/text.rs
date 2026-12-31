@@ -48,22 +48,28 @@ fn char_text(c: u32, buffer: &mut [u8; 4]) -> &[u8] {
 
 /// Prints the `char` with scalar value `c` and a newline to standard output. Sisu's `print`
 /// calls this for a `char` argument.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name"
+#[cfg_attr(
+    not(test),
+    expect(
+        unsafe_code,
+        reason = "generated code calls this function by its unmangled symbol name"
+    )
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_print_char(c: u32) {
     crate::print_bytes(char_text(c, &mut [0; 4]));
 }
 
 /// Writes the `char` with scalar value `c` and a newline to standard error. Sisu's `eprint`
 /// calls this for a `char` argument.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name"
+#[cfg_attr(
+    not(test),
+    expect(
+        unsafe_code,
+        reason = "generated code calls this function by its unmangled symbol name"
+    )
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_eprint_char(c: u32) {
     crate::eprint_bytes(char_text(c, &mut [0; 4]));
 }
@@ -93,7 +99,7 @@ pub(crate) unsafe fn write(text: &[u8], out: *mut u8) -> *mut u8 {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_write_int(value: i64, out: *mut u8) -> *mut u8 {
     // SAFETY: the caller promises room for the text, at most the 20 bytes `int_text` gives.
     unsafe { write(int_text(value, &mut [0; INT_BYTES]), out) }
@@ -110,7 +116,7 @@ pub unsafe extern "C" fn sisu_write_int(value: i64, out: *mut u8) -> *mut u8 {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_write_u64(value: u64, out: *mut u8) -> *mut u8 {
     // SAFETY: the caller promises room for the text, at most the 20 bytes `u64_text` gives.
     unsafe { write(u64_text(value, &mut [0; INT_BYTES]), out) }
@@ -126,7 +132,7 @@ pub unsafe extern "C" fn sisu_write_u64(value: u64, out: *mut u8) -> *mut u8 {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_write_bool(value: bool, out: *mut u8) -> *mut u8 {
     // SAFETY: the caller promises room for 5 bytes, the length of `false`.
     unsafe { write(bool_text(value), out) }
@@ -143,7 +149,7 @@ pub unsafe extern "C" fn sisu_write_bool(value: bool, out: *mut u8) -> *mut u8 {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_write_char(c: u32, out: *mut u8) -> *mut u8 {
     // SAFETY: the caller promises room for 4 bytes, the longest UTF-8 encoding.
     unsafe { write(char_text(c, &mut [0; 4]), out) }
@@ -160,7 +166,7 @@ pub unsafe extern "C" fn sisu_write_char(c: u32, out: *mut u8) -> *mut u8 {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_write_str(text: *const u8, len: usize, out: *mut u8) -> *mut u8 {
     // SAFETY: the caller promises `len` readable bytes at `text`.
     let text = unsafe { std::slice::from_raw_parts(text, len) };
@@ -182,7 +188,7 @@ pub unsafe extern "C" fn sisu_write_str(text: *const u8, len: usize, out: *mut u
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_pad(text: *mut u8, len: usize, width: usize, align: u8) -> *mut u8 {
     // SAFETY: the caller promises `len` initialized bytes at `text`.
     let bytes = unsafe { std::slice::from_raw_parts(text, len) };
@@ -264,7 +270,7 @@ unsafe fn scalars<'a>(chars: *const u32, n: usize) -> impl Iterator<Item = char>
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_utf8_count(bytes: *const u8, len: usize) -> usize {
     // SAFETY: the caller promises `len` readable bytes at `bytes`.
     unsafe { utf8(bytes, len) }.chars().count()
@@ -282,7 +288,7 @@ pub unsafe extern "C" fn sisu_utf8_count(bytes: *const u8, len: usize) -> usize 
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_utf8_decode(bytes: *const u8, len: usize, out: *mut u32) {
     // SAFETY: the caller promises `len` readable bytes at `bytes`.
     let text = unsafe { utf8(bytes, len) };
@@ -306,7 +312,7 @@ pub unsafe extern "C" fn sisu_utf8_decode(bytes: *const u8, len: usize, out: *mu
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_utf8_len(chars: *const u32, n: usize) -> usize {
     // SAFETY: the caller promises `n` readable `u32`s at `chars`.
     unsafe { scalars(chars, n) }.map(char::len_utf8).sum()
@@ -324,7 +330,7 @@ pub unsafe extern "C" fn sisu_utf8_len(chars: *const u32, n: usize) -> usize {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_utf8_encode(chars: *const u32, n: usize, out: *mut u8) {
     let mut at = out;
     // SAFETY: the caller promises `n` readable `u32`s at `chars`.
@@ -421,7 +427,7 @@ fn skip_word(bytes: &[u8], mut at: usize) -> usize {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_words_count(bytes: *const u8, len: usize) -> usize {
     // SAFETY: the caller promises `len` readable bytes at `bytes`.
     let bytes = unsafe { std::slice::from_raw_parts(bytes, len) };
@@ -451,7 +457,7 @@ pub unsafe extern "C" fn sisu_words_count(bytes: *const u8, len: usize) -> usize
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_words_scan(
     bytes: *const u8,
     len: usize,
@@ -503,7 +509,7 @@ pub unsafe extern "C" fn sisu_words_scan(
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_word_next(
     bytes: *const u8,
     len: usize,
@@ -528,7 +534,7 @@ pub unsafe extern "C" fn sisu_word_next(
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_print_str(bytes: *const u8, len: usize) {
     // SAFETY: the caller promises `len` readable bytes at `bytes`; a string's bytes pointer
     // is never null, even for the empty string.
@@ -545,7 +551,7 @@ pub unsafe extern "C" fn sisu_print_str(bytes: *const u8, len: usize) {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_eprint_str(bytes: *const u8, len: usize) {
     // SAFETY: the caller promises `len` readable bytes at `bytes`; a string's bytes pointer
     // is never null, even for the empty string.
@@ -563,7 +569,7 @@ pub unsafe extern "C" fn sisu_eprint_str(bytes: *const u8, len: usize) {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_str_compare(
     a: *const u8,
     a_len: usize,

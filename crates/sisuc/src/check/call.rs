@@ -887,7 +887,7 @@ impl Checker<'_> {
             self.not_generic(method.name, angles);
         }
         debug_assert!(
-            !matches!(&self.body.hints.pushed, Some((at, _)) if *at == receiver.span),
+            self.body.hints.pushed.as_ref().map(|(at, _)| *at) != Some(receiver.span),
             "the call should take the place that it parked"
         );
         checked

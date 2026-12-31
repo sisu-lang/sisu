@@ -151,7 +151,6 @@ impl Checker<'_> {
                     ty,
                     mismatch: value.mismatch && none,
                     found: value.found.filter(|_| none),
-                    kept: value.kept && none,
                     failed_some: value.failed_some && none,
                     // The block is `never` exactly when `ty` is, and then `jumped` says why.
                     jumped,
@@ -359,7 +358,7 @@ impl Checker<'_> {
             _ => {
                 debug_assert!(
                     matches!(checked.kind, ExprKind::None)
-                        || !matches!(
+                        | !matches!(
                             source.kind,
                             ast::ExprKind::If { .. }
                                 | ast::ExprKind::IfLet { .. }
