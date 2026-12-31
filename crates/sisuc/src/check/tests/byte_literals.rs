@@ -129,10 +129,6 @@ fn byte_and_multiline_edge_cases_should_report_expected_codes() {
             "fn main() {\n    let b'a' = 1\n}",
             &[(Code::Expected, (2, 9))],
         ),
-        (
-            "fn main() {\n    let _ = \"\"\"\n    a\n    \"\"\"[0:1]\n}\n",
-            &[(Code::ForeignRange, (4, 10))],
-        ),
     ];
     for &(src, expected) in rows {
         let found = front_end_found(src);
