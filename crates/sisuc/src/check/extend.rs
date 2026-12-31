@@ -54,7 +54,8 @@ fn intersect_receiver_interfaces(
         for &(iface, iargs) in &receiver_ifaces.list {
             #[cfg(test)]
             super::EXTENSION_PROBES.set(super::EXTENSION_PROBES.get() + 1);
-            if ext_entry.set.contains(&iface) && seen_matched.insert((iface, iargs)) {
+            if ext_entry.set.contains(&iface) {
+                seen_matched.insert((iface, iargs));
                 matched_ifaces.push((iface, iargs));
             }
         }
@@ -64,9 +65,8 @@ fn intersect_receiver_interfaces(
             super::EXTENSION_PROBES.set(super::EXTENSION_PROBES.get() + 1);
             if let Some(args_list) = receiver_ifaces.by_iface.get(&iface) {
                 for &iargs in args_list {
-                    if seen_matched.insert((iface, iargs)) {
-                        matched_ifaces.push((iface, iargs));
-                    }
+                    seen_matched.insert((iface, iargs));
+                    matched_ifaces.push((iface, iargs));
                 }
             }
         }
@@ -120,9 +120,8 @@ pub(super) struct ExtensionNameEntry {
 
 impl ExtensionNameEntry {
     fn insert(&mut self, iface: InterfaceId) {
-        if self.set.insert(iface) {
-            self.order.push(iface);
-        }
+        self.set.insert(iface);
+        self.order.push(iface);
     }
 }
 
@@ -412,12 +411,6 @@ impl<'a> Checker<'_> {
                 form: CannotExtendForm::PreludeInterface {
                     method: extend.methods.first().map(|m| m.name.name.to_string()),
                 },
-            });
-            true
-        } else if self.is_no_copy(id) {
-            self.error(DiagnosticKind::NoCopyNotAllowed {
-                at: ty.bare,
-                reason: NoCopyReason::InterfaceInherit,
             });
             true
         } else {
@@ -948,9 +941,7 @@ impl<'a> Checker<'_> {
                 }
                 continue;
             }
-            let Some(&(first_at, first_func)) = list.first() else {
-                continue;
-            };
+            let (first_at, first_func) = list[0];
             let has_assoc = !self.names_of(iface).list.is_empty();
             let help = has_assoc.then_some(DefinedTwiceHelp::ExtensionHeadClash);
             if list.len() == 1 {
@@ -972,15 +963,35 @@ impl<'a> Checker<'_> {
                 .as_ref()
                 .expect("interface extension should hold its target bound");
             let first_single = single_binding_head(first_bound);
-            let mut valid: Vec<(usize, tir::FuncId, Option<BindingHead>)> = vec![(
-                first_at,
-                first_func,
-                first_single.map(|(_, _, _, head)| head),
-            )];
+            let Some((fd, fia, fk, first_head)) = first_single else {
+                for &(_, func) in &list[1..] {
+                    let span = self.signatures[func.0].span;
+                    reports.push(super::defined_twice_help(
+                        Definition::Method,
+                        &ast::Ident { name, span },
+                        Earlier::At {
+                            span: first_span,
+                            kind: Definition::Method,
+                            owner: Some(owner.clone()),
+                        },
+                        help,
+                    ));
+                }
+                self.extension_index.keys.insert(
+                    (iface, name),
+                    ExtensionKey::Single {
+                        at: first_at,
+                        func: first_func,
+                    },
+                );
+                let entry = self.extension_index.names.entry(name).or_default();
+                Rc::make_mut(entry).insert(iface);
+                continue;
+            };
+            let mut valid: Vec<(usize, tir::FuncId, BindingHead)> =
+                vec![(first_at, first_func, first_head)];
             let mut seen_heads: FxHashMap<BindingHead, Span> = FxHashMap::default();
-            if let Some((_, _, _, head)) = first_single {
-                seen_heads.insert(head, first_span);
-            }
+            seen_heads.insert(first_head, first_span);
             for &(at, func) in &list[1..] {
                 let span = self.signatures[func.0].span;
                 let bound = self.extensions[at]
@@ -988,8 +999,8 @@ impl<'a> Checker<'_> {
                     .as_ref()
                     .expect("interface extension should hold its target bound");
                 let candidate = single_binding_head(bound);
-                let clash_span = match (first_single, candidate) {
-                    (Some((fd, fia, fk, _)), Some((cd, cia, ck, chead))) => {
+                let clash_span = match candidate {
+                    Some((cd, cia, ck, chead)) => {
                         let mut alpha = AlphaMap::default();
                         if fd == cd
                             && fk == ck
@@ -1000,14 +1011,14 @@ impl<'a> Checker<'_> {
                                 Some(prev)
                             } else {
                                 seen_heads.insert(chead, span);
-                                valid.push((at, func, Some(chead)));
+                                valid.push((at, func, chead));
                                 None
                             }
                         } else {
                             Some(first_span)
                         }
                     }
-                    _ => Some(first_span),
+                    None => Some(first_span),
                 };
                 if let Some(earlier) = clash_span {
                     reports.push(super::defined_twice_help(
@@ -1030,20 +1041,19 @@ impl<'a> Checker<'_> {
                         func: valid[0].1,
                     },
                 );
-            } else if let Some((declarer, declarer_args, assoc, _)) = first_single {
+            } else {
                 self.extension_index.keys.insert(
                     (iface, name),
                     ExtensionKey::ByHead {
                         params: self.extensions[first_at].type_params.len(),
                         iargs: first_bound.args,
-                        declarer,
-                        declarer_args,
-                        assoc: u32::try_from(assoc)
+                        declarer: fd,
+                        declarer_args: fia,
+                        assoc: u32::try_from(fk)
                             .expect("an interface should have fewer than 2^32 associated types"),
                     },
                 );
                 for (at, func, head) in valid {
-                    let head = head.expect("multi-extension entry should have a binding head");
                     self.extension_index
                         .map
                         .insert((iface, name, head), (at, func));
@@ -1133,10 +1143,8 @@ impl<'a> Checker<'_> {
                 for &iface in &head_ifaces.generic_order {
                     #[cfg(test)]
                     super::EXTENSION_PROBES.set(super::EXTENSION_PROBES.get() + 1);
-                    if ext_entry.set.contains(&iface)
-                        && let Some(directs) = head_ifaces.generic_by_target.get(&iface)
-                    {
-                        collect(directs);
+                    if ext_entry.set.contains(&iface) {
+                        collect(&head_ifaces.generic_by_target[&iface]);
                     }
                 }
             } else {
@@ -1190,33 +1198,10 @@ impl<'a> Checker<'_> {
                 &mut seen_matched,
             );
         }
-        for lang_id in [
-            self.lang.display,
-            self.lang.eq,
-            self.lang.ord,
-            self.lang.iterable,
-        ] {
-            if ext_entry.set.contains(&lang_id)
-                && !seen_matched.contains(&(lang_id, TypeArgs::NONE))
-            {
-                #[cfg(test)]
-                super::EXTENSION_PROBES.set(super::EXTENSION_PROBES.get() + 1);
-                if self.conforms(ty, lang_id, TypeArgs::NONE)
-                    && seen_matched.insert((lang_id, TypeArgs::NONE))
-                {
-                    matched_ifaces.push((lang_id, TypeArgs::NONE));
-                }
-            }
-        }
         let mut hits: Vec<ExtensionHit> = Vec::new();
-        let mut seen: FxHashSet<(usize, tir::FuncId, InterfaceId, TypeArgs)> = FxHashSet::default();
         for (iface, iargs) in matched_ifaces {
-            let Some(&key) = self.extension_index.keys.get(&(iface, name)) else {
-                continue;
-            };
-            if let Some(hit) = self.match_extension_key(ty, iface, iargs, name, key)
-                && seen.insert((hit.at, hit.func, hit.interface, hit.iargs))
-            {
+            let key = self.extension_index.keys[&(iface, name)];
+            if let Some(hit) = self.match_extension_key(ty, iface, iargs, name, key) {
                 hits.push(hit);
             }
         }
@@ -1390,9 +1375,11 @@ impl<'a> Checker<'_> {
                 declarer_args,
                 assoc,
             } => {
-                if iargs.get().len() != key_iargs.get().len() {
-                    return None;
-                }
+                debug_assert_eq!(
+                    iargs.get().len(),
+                    key_iargs.get().len(),
+                    "interface arguments should match the interface parameter count"
+                );
                 let mut slots = vec![None; params];
                 slots[0] = Some(ty);
                 let pairs: Vec<(Type, Type)> = key_iargs
@@ -1412,9 +1399,11 @@ impl<'a> Checker<'_> {
         };
         let bound = self.extensions[at].iface_target.as_ref()?;
         let total_params = self.extensions[at].type_params.len();
-        if bound.args.get().len() != iargs.get().len() {
-            return None;
-        }
+        debug_assert_eq!(
+            bound.args.get().len(),
+            iargs.get().len(),
+            "extension bound arguments should match the interface parameter count"
+        );
         let mut slots = vec![None; total_params];
         slots[0] = Some(ty);
         let arg_pairs: Vec<(Type, Type)> = bound

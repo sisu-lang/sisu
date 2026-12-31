@@ -461,10 +461,6 @@ impl Checker<'_> {
 
     /// `base[index]`: `base` is an array (taking `i64` or `Range<i64>`) or a string (taking
     /// `Range<i64>`).
-    #[expect(
-        clippy::too_many_lines,
-        reason = "handles range literals, stored range values, element indexing, and error paths in one place"
-    )]
     pub(super) fn index(&mut self, span: Span, base: &ast::Expr, index: &ast::Expr) -> Checked {
         if let ast::ExprKind::Range(range) = &index.kind {
             return self.range_index(span, base, range);
@@ -531,20 +527,7 @@ impl Checker<'_> {
                 self.table.close_held(close_mark);
                 settled
             };
-            return match (checked, index, element) {
-                (Ok(base), Ok(index), Some(element)) if !optional => {
-                    Ok(self.index_expr(span, element, base, index))
-                }
-                (base, index, element) => {
-                    let ty = element.filter(|_| !mismatched && type_of(&index).is_some());
-                    let reported = match (base, index) {
-                        (Err(part), _) | (_, Err(part)) => part.reported(),
-                        (Ok(_), Ok(_)) => report
-                            .expect("an index whose parts check should fail by its base's report"),
-                    };
-                    Err(Poisoned::new(ty, reported))
-                }
-            };
+            return self.finish_index(span, checked, index, element, optional, mismatched, report);
         }
         let (element, report) = self.element(base, (base_ty, checked.is_err()), IndexUsage::Read);
         // A base with no element, such as a string, takes no `i64` index either.
@@ -561,6 +544,23 @@ impl Checker<'_> {
             },
             |c| c.operand(index, Expectation::Required(Type::I64, origin)),
         );
+        self.finish_index(span, checked, index, element, optional, mismatched, report)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "combines the resolved base, index, element, and error state of one indexing site"
+    )]
+    fn finish_index(
+        &mut self,
+        span: Span,
+        checked: Checked,
+        index: Checked,
+        element: Option<Type>,
+        optional: bool,
+        mismatched: bool,
+        report: Option<Reported>,
+    ) -> Checked {
         match (checked, index, element) {
             (Ok(base), Ok(index), Some(element)) if !optional => {
                 Ok(self.index_expr(span, element, base, index))

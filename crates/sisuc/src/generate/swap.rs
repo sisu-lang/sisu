@@ -471,12 +471,15 @@ impl<'a> Finder<'a> {
         }
     }
 
-    fn add(&mut self, first: Span, second: Span) {
+    fn add(&mut self, first: Span, second: Span) -> &mut Pair {
         self.pairs.push(Pair {
             first: first.range(),
             second: second.range(),
             coalesce: None,
         });
+        self.pairs
+            .last_mut()
+            .expect("pushed pair should be present")
     }
 
     fn record_loop_binding(&mut self, name: Symbol) {
@@ -518,10 +521,7 @@ impl<'a> Finder<'a> {
     }
 
     fn restore_scope(&mut self, mark: usize, eff: &mut Effects) {
-        while self.undo.len() > mark {
-            let Some(entry) = self.undo.pop() else {
-                break;
-            };
+        for entry in self.undo.drain(mark..).rev() {
             match entry.prev_let {
                 Some(id) => {
                     self.untyped_lets.insert(entry.name, id);
@@ -749,14 +749,13 @@ impl<'a> Finder<'a> {
     }
 
     fn visit_break(&mut self, labeled: bool, value: Option<&'a Expr>) -> Effects {
-        let track = !labeled && matches!(self.loop_stack.last(), Some(Some(_)));
-        if track && let Some(Some(info)) = self.loop_stack.last_mut() {
+        if !labeled && let Some(Some(info)) = self.loop_stack.last_mut() {
             info.in_break += 1;
         }
         let start = self.time;
         let val_eff = value.map_or_else(Effects::default, |v| self.visit_expr(v));
         let end = self.time;
-        if track && let Some(Some(info)) = self.loop_stack.last_mut() {
+        if !labeled && let Some(Some(info)) = self.loop_stack.last_mut() {
             info.in_break -= 1;
             if let Some(v) = value {
                 let break_info = BreakInfo {
@@ -864,10 +863,7 @@ impl<'a> Finder<'a> {
             let rhs_open_none =
                 matches!(&rhs.kind, ExprKind::Name(n) if self.untyped_nones.contains(n));
             if !rhs_open_none && !has_pair_conflict(&left_eff, &right_eff) {
-                self.add(lhs.span, rhs.span);
-                if let Some(last) = self.pairs.last_mut() {
-                    last.coalesce = Some(span.range());
-                }
+                self.add(lhs.span, rhs.span).coalesce = Some(span.range());
             }
         }
         left_eff.merge(right_eff);
@@ -879,9 +875,8 @@ impl<'a> Finder<'a> {
         for item in items {
             item_effects.push(self.visit_expr(item));
         }
-        if items.len() >= 2
+        if let [first, .., last] = items
             && !has_member_conflict(&item_effects)
-            && let (Some(first), Some(last)) = (items.first(), items.last())
         {
             self.add(first.span, last.span);
         }
@@ -1920,5 +1915,22 @@ mod tests {
         for (row, program) in rows {
             assert_eq!(swap(program), None, "row `{row}`");
         }
+    }
+
+    #[test]
+    fn swap_joins_should_handle_single_line_interp_break_or_and_mismatched_generic_calls() {
+        // Loop with a single-line break inside string interpolation and a plain break.
+        let interp_single = "let x = loop {\n    if c { print(\"{break 1}\") }\n    break 2\n}\n";
+        assert!(swap(interp_single).is_some());
+        // Logical `||` + wrong-arity / `mut`-arg generic call in `one_type_parameter`.
+        let calls = "\
+fn f<T>(a: T, b: T) -> i64 { 0 }
+fn main() {
+    let _ = a || b
+    let _ = f(1)
+    let _ = f(mut a, b)
+}
+";
+        assert_eq!(swap(calls), None);
     }
 }

@@ -767,11 +767,15 @@ pub(crate) fn check_bytes<W: Write>(
 fn run_test_command(args: &args::TestArgs, format: &Format, color: bool) -> ExitCode {
     match format {
         Format::Json => {
-            let reporter = Reporter::new(io::stdout(), Format::Json, false);
+            let mut out = io::stdout();
+            let sink: &mut dyn Write = &mut out;
+            let reporter = Reporter::new(sink, Format::Json, false);
             run_test_with(reporter, args, true)
         }
         Format::Text => {
-            let reporter = Reporter::new(io::stderr(), Format::Text, color);
+            let mut err = io::stderr();
+            let sink: &mut dyn Write = &mut err;
+            let reporter = Reporter::new(sink, Format::Text, color);
             run_test_with(reporter, args, false)
         }
     }
@@ -1081,21 +1085,30 @@ impl VerifyGatesState {
 fn asan_label(no_asan: bool) -> &'static str {
     if no_asan {
         "disabled"
-    } else if !cfg!(target_os = "linux") {
-        "unsupported"
     } else {
-        "enabled"
+        #[cfg(target_os = "linux")]
+        {
+            "enabled"
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            "unsupported"
+        }
     }
 }
 
 fn run_verify_command(args: &args::VerifyArgs, format: &Format, color: bool) -> ExitCode {
     match format {
         Format::Json => {
-            let reporter = Reporter::new(io::stdout(), Format::Json, false);
+            let mut out = io::stdout();
+            let sink: &mut dyn Write = &mut out;
+            let reporter = Reporter::new(sink, Format::Json, false);
             run_verify_with(reporter, args, true)
         }
         Format::Text => {
-            let reporter = Reporter::new(io::stderr(), Format::Text, color);
+            let mut err = io::stderr();
+            let sink: &mut dyn Write = &mut err;
+            let reporter = Reporter::new(sink, Format::Text, color);
             run_verify_with(reporter, args, false)
         }
     }
@@ -1816,22 +1829,15 @@ fn format_test_outcomes(
                 let reason = outcome.reason.as_deref().unwrap_or("");
                 let _ = writeln!(out, "  skip {} ({reason})", outcome.meta.name);
             }
-            test_runner::TestStatus::Fail => {
+            test_runner::TestStatus::Fail | test_runner::TestStatus::Timeout => {
+                let tag = if outcome.status == test_runner::TestStatus::Timeout {
+                    "timeout"
+                } else {
+                    "FAIL"
+                };
                 let _ = writeln!(
                     out,
-                    "  FAIL {} ({} ms)",
-                    outcome.meta.name, outcome.duration_ms
-                );
-                if let Some(reason) = &outcome.reason {
-                    let _ = writeln!(out, "    {reason}");
-                }
-                append_captured(&mut out, "stdout", &outcome.stdout);
-                append_captured(&mut out, "stderr", &outcome.stderr);
-            }
-            test_runner::TestStatus::Timeout => {
-                let _ = writeln!(
-                    out,
-                    "  timeout {} ({} ms)",
+                    "  {tag} {} ({} ms)",
                     outcome.meta.name, outcome.duration_ms
                 );
                 if let Some(reason) = &outcome.reason {
@@ -1967,7 +1973,8 @@ fn check_output(output: &Path) -> Result<(), String> {
     match fs::symlink_metadata(output) {
         Err(_) => directory(),
         Ok(meta) if meta.is_symlink() => Ok(()),
-        Ok(meta) if cfg!(target_os = "macos") => {
+        #[cfg(target_os = "macos")]
+        Ok(meta) => {
             check_access(output, libc::W_OK, "output file")?;
             if meta.is_file()
                 && check_access(output, libc::X_OK, "output file").is_err()
@@ -1980,6 +1987,7 @@ fn check_output(output: &Path) -> Result<(), String> {
             }
             Ok(())
         }
+        #[cfg(not(target_os = "macos"))]
         Ok(_) => check_access(output, libc::W_OK, "output file")
             .or_else(|file_error| directory().map_err(|_| file_error)),
     }
@@ -2485,5 +2493,113 @@ mod tests {
                 "expected {want} for {covered}/{required}, got:\n{rendered}"
             );
         }
+    }
+
+    #[test]
+    fn cli_helpers_should_report_nul_paths_object_errors_and_reasonless_outcomes() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let nul_path = Path::new(OsStr::from_bytes(b"a\0b"));
+        let err = check_access(nul_path, libc::W_OK, "output file")
+            .expect_err("path with NUL byte should fail");
+        assert!(err.contains("NUL byte"), "{err}");
+
+        let written_err = written_objects(vec![
+            Ok(PathBuf::from("/nonexistent_sisu_dir/a.o")),
+            Err("compile failed".to_owned()),
+        ])
+        .expect_err("failing object should return error");
+        assert!(written_err.contains("compile failed"), "{written_err}");
+        assert!(written_err.contains("cannot remove"), "{written_err}");
+
+        let mut reporter = Reporter::new(io::stderr(), Format::Text, false);
+        let code = print_or_report(&mut reporter, Err("boom".to_owned()));
+        assert_eq!(code, ExitCode::FAILURE);
+
+        let mut outcome = empty_verify_outcome(
+            "app.sisu",
+            VerifyGatesState {
+                check: GateState::Pass,
+                tests_present: GateState::Pass,
+                no_skipped: GateState::Pass,
+                tests: GateState::Fail,
+                assertions: GateState::Fail,
+                coverage: GateState::Skipped,
+            },
+        );
+        outcome.outcomes = vec![
+            test_runner::TestOutcome {
+                meta: test_runner::TestMeta {
+                    index: 0,
+                    name: "f".to_owned(),
+                    file: "app.sisu".to_owned(),
+                    line: 1,
+                    timeout_secs: None,
+                    expected_panic: None,
+                    skip_reason: None,
+                },
+                status: test_runner::TestStatus::Fail,
+                duration_ms: 1,
+                assertions: Some(0),
+                reason: None,
+                stdout: String::new(),
+                stderr: String::new(),
+                report: None,
+            },
+            test_runner::TestOutcome {
+                meta: test_runner::TestMeta {
+                    index: 1,
+                    name: "t".to_owned(),
+                    file: "app.sisu".to_owned(),
+                    line: 2,
+                    timeout_secs: None,
+                    expected_panic: None,
+                    skip_reason: None,
+                },
+                status: test_runner::TestStatus::Timeout,
+                duration_ms: 2,
+                assertions: Some(0),
+                reason: None,
+                stdout: String::new(),
+                stderr: String::new(),
+                report: None,
+            },
+        ];
+        let verify_text = format_verify_text(&outcome, 100.0, "off", 10);
+        assert!(verify_text.contains("FAIL f"), "{verify_text}");
+        let test_text = format_test_outcomes("app.sisu", &outcome.outcomes, 0, 2, 0, 3, true);
+        assert!(test_text.contains("timeout t"), "{test_text}");
+        outcome.outcomes[0].reason = Some("panicked".to_owned());
+        outcome.outcomes[1].reason = Some("timed out".to_owned());
+        let verify_with_reason = format_verify_text(&outcome, 100.0, "off", 10);
+        assert!(
+            verify_with_reason.contains("panicked"),
+            "{verify_with_reason}"
+        );
+        let test_with_reason =
+            format_test_outcomes("app.sisu", &outcome.outcomes, 0, 2, 0, 3, true);
+        assert!(test_with_reason.contains("timed out"), "{test_with_reason}");
+
+        // `VerifyGates::all_pass` with `tests_present: Fail` and `write_private_file` error path.
+        let mut gates = VerifyGatesState {
+            check: GateState::Pass,
+            tests_present: GateState::Fail,
+            no_skipped: GateState::Pass,
+            tests: GateState::Pass,
+            assertions: GateState::Pass,
+            coverage: GateState::Pass,
+        };
+        assert!(!gates.all_pass());
+        gates.tests_present = GateState::Pass;
+        assert!(gates.all_pass());
+        assert!(
+            create_object(
+                Path::new("/nonexistent_sisu_dir"),
+                b"x",
+                ["priv.o".to_string()]
+            )
+            .is_err()
+        );
     }
 }

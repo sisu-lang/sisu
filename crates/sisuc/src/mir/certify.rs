@@ -1314,7 +1314,7 @@ impl TakeGuard {
         };
         let pred_block = &function.blocks[pred];
         let mut last_write: FxHashMap<LocalId, usize> = FxHashMap::default();
-        let mut last_assign: FxHashMap<LocalId, usize> = FxHashMap::default();
+        let mut last_assign: FxHashMap<LocalId, (usize, &Rvalue)> = FxHashMap::default();
         for (idx, stmt) in pred_block.stmts.iter().enumerate() {
             tick_take();
             effects::statement(stmt, MirState::Placed, &mut |local, effect, _| {
@@ -1323,14 +1323,14 @@ impl TakeGuard {
                 }
             });
             if let Statement::Assign {
-                dest: Some(dest), ..
+                dest: Some(dest),
+                value,
             } = stmt
             {
-                last_assign.insert(*dest, idx);
+                last_assign.insert(*dest, (idx, value));
             }
         }
         let mut parser = GuardParser {
-            stmts: &pred_block.stmts,
             last_write: &last_write,
             last_assign: &last_assign,
             and_locals: FxHashSet::default(),
@@ -1384,12 +1384,11 @@ impl TakeGuard {
 }
 
 struct GuardParser<'a> {
-    stmts: &'a [Statement],
     last_write: &'a FxHashMap<LocalId, usize>,
-    last_assign: &'a FxHashMap<LocalId, usize>,
+    last_assign: &'a FxHashMap<LocalId, (usize, &'a Rvalue)>,
     and_locals: FxHashSet<LocalId>,
     seen_and: FxHashSet<usize>,
-    clause_roots: Vec<(LocalId, usize)>,
+    clause_roots: Vec<(usize, &'a Rvalue)>,
     visited_or: FxHashSet<usize>,
     bad_or: FxHashSet<usize>,
     by_exact: FxHashSet<Vec<(IndexAtom, IndexAtom)>>,
@@ -1400,7 +1399,7 @@ impl<'a> GuardParser<'a> {
     /// Returns `local`'s last assignment strictly before `before` when no later write or kill
     /// touches `local`.
     fn last_unmodified_assign(&self, local: LocalId, before: usize) -> Option<(usize, &'a Rvalue)> {
-        let &pos = self.last_assign.get(&local)?;
+        let &(pos, value) = self.last_assign.get(&local)?;
         if pos >= before {
             return None;
         }
@@ -1411,9 +1410,6 @@ impl<'a> GuardParser<'a> {
         {
             return None;
         }
-        let Statement::Assign { value, .. } = &self.stmts[pos] else {
-            return None;
-        };
         Some((pos, value))
     }
 
@@ -1440,19 +1436,16 @@ impl<'a> GuardParser<'a> {
                 self.collect_and(rhs, pos);
             }
         } else {
-            self.clause_roots.push((local, pos));
+            self.clause_roots.push((pos, value));
         }
     }
 
     fn parse_clauses(&mut self) {
         let roots = std::mem::take(&mut self.clause_roots);
-        for (_, pos) in roots {
-            let Statement::Assign { value, .. } = &self.stmts[pos] else {
-                continue;
-            };
+        for (pos, value) in roots {
             let mut pairs = Vec::new();
             let mut seen_or = FxHashSet::default();
-            if self.collect_or(pos, pos, value, &mut seen_or, &mut pairs) && !pairs.is_empty() {
+            if self.collect_or(pos, pos, value, &mut seen_or, &mut pairs) {
                 pairs.sort_unstable();
                 pairs.dedup();
                 tick_take();
@@ -1570,10 +1563,12 @@ fn update_index_users(index_users: &mut FxHashMap<LocalId, usize>, place: &Place
     for_each_index_local(place, |read| {
         if add {
             *index_users.entry(read).or_default() += 1;
-        } else if let Some(count) = index_users.get_mut(&read) {
-            *count -= 1;
-            if *count == 0 {
+        } else {
+            let prev = index_users[&read];
+            if prev == 1 {
                 index_users.remove(&read);
+            } else {
+                index_users.insert(read, prev - 1);
             }
         }
     });

@@ -1683,3 +1683,227 @@ fn default_symbolic_assoc_ints_should_not_overflow_small_stack() {
     assert_eq!(done, want);
     assert_eq!(count, levels);
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "defaulting edge cases share one table of synthetic types"
+)]
+fn defaulting_helpers_should_handle_function_trie_wild_and_matching_edges() {
+    use crate::ast::ParamMode;
+
+    let mut table = Table::default();
+    let i0 = tir::InterfaceId(0);
+    let i1 = tir::InterfaceId(1);
+    let s0 = tir::StructId(0);
+    let s1 = tir::StructId(1);
+    let pair = |a, b| Type::intern(TypeKind::Struct(s0, TypeArgs::intern(&[a, b])));
+    let p0 = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+    let fn_p0 = Type::function(&[p0], Type::I64, &[ParamMode::Plain]);
+    let fn_i64 = Type::function(&[Type::I64], Type::I64, &[ParamMode::Plain]);
+    let fn_two = Type::function(
+        &[Type::I64, Type::I64],
+        Type::I64,
+        &[ParamMode::Plain, ParamMode::Plain],
+    );
+    let fn_mut = Type::function(&[Type::I64], Type::I64, &[ParamMode::Mut]);
+    let fn_bool = Type::function(&[Type::BOOL], Type::I64, &[ParamMode::Plain]);
+
+    // 1. `GenericPatTrie` insert + query with `TypeKind::Function`.
+    let mut trie = GenericPatTrie::default();
+    trie.insert(fn_p0, TypeArgs::NONE, 0);
+    let mut out = Vec::new();
+    let mut pending = vec![fn_i64];
+    trie.query(&mut pending, &mut |k| out.push(k));
+    assert_eq!(out, vec![0]);
+
+    // 2. `open_assoc_to_watch` and `open_assocs_to_watch` edges.
+    let v_base = table.fresh(Kind::Any, at(0));
+    let v_arg = table.fresh(Kind::Any, at(1));
+    let assoc_open_both = Type::intern(TypeKind::Assoc(v_base, i0, TypeArgs::intern(&[v_arg]), 0));
+    assert!(table.open_assoc_to_watch(assoc_open_both).is_some());
+    let assoc_i64_v = Type::intern(TypeKind::Assoc(
+        Type::I64,
+        i0,
+        TypeArgs::intern(&[v_arg]),
+        0,
+    ));
+    let assoc_i64_v2 = Type::intern(TypeKind::Assoc(
+        Type::I64,
+        i1,
+        TypeArgs::intern(&[v_arg]),
+        0,
+    ));
+    let fn_ret_assoc = Type::function(&[Type::I64], assoc_i64_v, &[ParamMode::Plain]);
+    assert!(table.open_assoc_to_watch(fn_ret_assoc).is_some());
+    let mut pw = table.open_assocs_to_watch(assoc_i64_v, assoc_i64_v2);
+    assert!(pw.take_next(&table).is_some());
+    assert!(pw.take_next(&table).is_none());
+
+    // 3. `fill_assoc_wild` edges.
+    let arr_wild = Type::array(Type::assoc_wild());
+    assert_eq!(
+        Table::fill_assoc_wild(arr_wild, Type::array(Type::I64)),
+        Some(Type::array(Type::I64))
+    );
+    assert_eq!(Table::fill_assoc_wild(arr_wild, Type::I64), None);
+    let s0_wild = Type::intern(TypeKind::Struct(
+        s0,
+        TypeArgs::intern(&[Type::assoc_wild()]),
+    ));
+    let s1_i64 = Type::intern(TypeKind::Struct(s1, TypeArgs::intern(&[Type::I64])));
+    assert_eq!(Table::fill_assoc_wild(s0_wild, s1_i64), None);
+    let fn_wild = Type::function(&[Type::assoc_wild()], Type::I64, &[ParamMode::Plain]);
+    assert_eq!(Table::fill_assoc_wild(fn_wild, fn_i64), None);
+    assert_eq!(
+        Table::fill_assoc_wild(
+            pair(arr_wild, arr_wild),
+            pair(Type::array(Type::I64), Type::array(Type::I64))
+        ),
+        Some(pair(Type::array(Type::I64), Type::array(Type::I64)))
+    );
+
+    // 4. `open_open_assocs` on closed assoc + non-assoc + open assoc.
+    let closed_assoc = Type::intern(TypeKind::Assoc(Type::I64, i0, TypeArgs::NONE, 0));
+    let mut opened = Vec::new();
+    let _ = table.open_open_assocs(
+        Type::intern(TypeKind::Struct(
+            s0,
+            TypeArgs::intern(&[assoc_i64_v, Type::I64, closed_assoc]),
+        )),
+        at(2),
+        &mut opened,
+    );
+    assert_eq!(opened.len(), 1);
+
+    // 5. `assoc_and_outside_roots` duplicate outside root after union.
+    let u1 = table.fresh(Kind::Int, at(3));
+    let u2 = table.fresh(Kind::Int, at(4));
+    assert!(table.unify(u1, u2).is_some());
+    let (inside, outside) = table.assoc_and_outside_roots(&[u1, u2]);
+    assert_eq!(inside, Vec::<u32>::new());
+    assert_eq!(outside.len(), 1);
+
+    // 6. `default_symbolic_assoc_ints` on `Function` holding open symbolic `Assoc`.
+    let sym_int = table.fresh(Kind::Int, at(5));
+    let sym_assoc = Type::intern(TypeKind::Assoc(p0, i0, TypeArgs::intern(&[sym_int]), 0));
+    let fn_sym = Type::function(&[sym_assoc], Type::I64, &[ParamMode::Plain]);
+    let mut used = Vec::new();
+    let done_fn = table.default_symbolic_assoc_ints(fn_sym, &mut used);
+    assert_eq!(
+        done_fn,
+        Type::function(
+            &[Type::intern(TypeKind::Assoc(
+                p0,
+                i0,
+                TypeArgs::intern(&[Type::I64]),
+                0
+            ))],
+            Type::I64,
+            &[ParamMode::Plain]
+        )
+    );
+
+    // 7. `matches_defaulting` & `types_match_defaulting` edge cases.
+    let one_arg = TypeArgs::intern(&[Type::I64]);
+    let two_args = TypeArgs::intern(&[Type::I64, Type::I64]);
+    assert!(
+        table
+            .matches_defaulting(Type::I64, one_arg, 0, Type::I64, two_args)
+            .is_none()
+    );
+    assert!(
+        table
+            .matches_defaulting(
+                Type::I64,
+                one_arg,
+                0,
+                Type::I64,
+                TypeArgs::intern(&[Type::BOOL])
+            )
+            .is_none()
+    );
+    assert!(
+        table
+            .matches_defaulting(Type::I64, TypeArgs::NONE, 0, Type::BOOL, TypeArgs::NONE)
+            .is_none()
+    );
+    // `Pair(p0, [p0])` vs `Pair(bool, [i64])` and `Pair(p0, p0?)` vs `Pair(bool, i64?)`.
+    assert!(
+        table
+            .matches_defaulting(
+                pair(p0, Type::array(p0)),
+                TypeArgs::NONE,
+                1,
+                pair(Type::BOOL, Type::array(Type::I64)),
+                TypeArgs::NONE
+            )
+            .is_none()
+    );
+    assert!(
+        table
+            .matches_defaulting(
+                pair(p0, Type::optional(p0)),
+                TypeArgs::NONE,
+                1,
+                pair(Type::BOOL, Type::optional(Type::I64)),
+                TypeArgs::NONE
+            )
+            .is_none()
+    );
+    let s0_one = Type::intern(TypeKind::Struct(s0, TypeArgs::intern(&[p0])));
+    let s0_two = Type::intern(TypeKind::Struct(s0, two_args));
+    assert!(
+        table
+            .matches_defaulting(s0_one, TypeArgs::NONE, 1, Type::I64, TypeArgs::NONE)
+            .is_none()
+    );
+    assert!(
+        table
+            .matches_defaulting(s0_one, TypeArgs::NONE, 1, s1_i64, TypeArgs::NONE)
+            .is_none()
+    );
+    assert!(
+        table
+            .matches_defaulting(s0_one, TypeArgs::NONE, 1, s0_two, TypeArgs::NONE)
+            .is_none()
+    );
+    assert!(
+        table
+            .matches_defaulting(fn_p0, TypeArgs::NONE, 1, fn_mut, TypeArgs::NONE)
+            .is_none()
+    );
+    assert!(
+        table
+            .matches_defaulting(fn_p0, TypeArgs::NONE, 1, fn_two, TypeArgs::NONE)
+            .is_none()
+    );
+    assert!(
+        table
+            .matches_defaulting(
+                pair(p0, fn_p0),
+                TypeArgs::NONE,
+                1,
+                pair(Type::BOOL, fn_i64),
+                TypeArgs::NONE
+            )
+            .is_none()
+    );
+
+    // `types_match_defaulting`: `(i64, float_var)`, `(f64, int_var)`, and `Function` pairs.
+    let float_v = table.fresh(Kind::Float, at(6));
+    let int_v = table.fresh(Kind::Int, at(7));
+    let mut state = DefaultMatchState {
+        slots: Vec::new(),
+        used: Vec::new(),
+        seen_pat: FxHashSet::default(),
+        seen_eq: FxHashSet::default(),
+    };
+    assert!(!table.types_match_defaulting(Type::I64, float_v, &mut state));
+    assert!(!table.types_match_defaulting(Type::F64, int_v, &mut state));
+    let fn_int_v = Type::function(&[int_v], Type::I64, &[ParamMode::Plain]);
+    assert!(!table.types_match_defaulting(fn_int_v, fn_mut, &mut state));
+    assert!(!table.types_match_defaulting(fn_int_v, fn_two, &mut state));
+    assert!(!table.types_match_defaulting(fn_int_v, fn_bool, &mut state));
+    assert!(table.types_match_defaulting(fn_int_v, fn_i64, &mut state));
+}

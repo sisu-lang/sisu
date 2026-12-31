@@ -371,9 +371,7 @@ impl Checker<'_> {
         let Some((target, layers)) = any_target(want) else {
             return Err(checked);
         };
-        let TypeKind::Any(interface, args) = target.kind() else {
-            unreachable!("the target should be an `any` type");
-        };
+        let (interface, args) = crate::types::expect_any(target);
         if !can_convert(got) {
             return Err(checked);
         }
@@ -443,17 +441,6 @@ impl Checker<'_> {
                         .unwrap_or_else(|| Poisoned::untyped(reported))),
                 };
             }
-        }
-    }
-
-    /// `e`, converted to `want`, an `any` type or its optional, that `converts_to_any` has
-    /// accepted for the type of `e`.
-    pub(super) fn make_any(&mut self, e: tir::Expr, want: Type) -> Checked {
-        match want.kind() {
-            TypeKind::Optional(payload) => {
-                self.apply(e, &[Conversion::ToAny(payload), Conversion::Wrap])
-            }
-            _ => self.apply(e, &[Conversion::ToAny(want)]),
         }
     }
 
@@ -556,9 +543,7 @@ impl Checker<'_> {
     pub(super) fn converted_to_any(&mut self, at: Span, got: Type, target: Type) {
         // A conversion makes a table, which only `mono` reaches.
         self.instantiates = true;
-        let TypeKind::Any(interface, _) = target.kind() else {
-            unreachable!("the target of `converted_to_any` should be an `any` type");
-        };
+        let (interface, _) = crate::types::expect_any(target);
         self.record(Used::Interface(interface), at);
         self.record_shown_any(got, target);
     }
@@ -606,9 +591,7 @@ impl Checker<'_> {
     /// The value at `at`, of type `got`, does not conform to the interface of `target`, an `any`
     /// type.
     fn not_conform(&self, at: Span, got: Type, target: Type, origin: Origin) -> DiagnosticKind {
-        let TypeKind::Any(interface, args) = target.kind() else {
-            unreachable!("the target should be an `any` type");
-        };
+        let (interface, args) = crate::types::expect_any(target);
         DiagnosticKind::NotConform {
             ty: self.type_name(got),
             interface: self.bound_text(interface, args),

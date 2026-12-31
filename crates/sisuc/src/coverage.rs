@@ -383,7 +383,7 @@ pub(crate) fn number_program(program: &mut Program) -> CoverageMap {
     let mut map = CoverageMap::default();
     let user_funcs = program.prelude.funcs.min(program.functions.len());
     for f in &mut program.functions[..user_funcs] {
-        if f.prelude || f.span.in_prelude() || f.test.is_some() {
+        if f.test.is_some() {
             continue;
         }
         if f.owner.is_none() && f.name == "main" {
@@ -552,6 +552,17 @@ fn walk_place(map: &mut CoverageMap, place: &mut tir::Place) {
     }
 }
 
+fn walk_if_blocks(
+    map: &mut CoverageMap,
+    then_block: &mut tir::Block,
+    else_block: Option<&mut tir::Block>,
+) {
+    walk_block(map, then_block);
+    if let Some(else_block) = else_block {
+        walk_block(map, else_block);
+    }
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "exhaustive match over every `tir::ExprKind` variant"
@@ -589,31 +600,21 @@ fn walk_loop_header(map: &mut CoverageMap, cover: &mut tir::LoopCover, body: &mu
     };
     match &mut header.kind {
         tir::ExprKind::If {
-            cond,
+            cond: head,
             then_block,
             else_block,
             cover: slot,
-        } => {
-            walk_expr(map, cond);
-            *slot = Some(header_cover);
-            walk_block(map, then_block);
-            if let Some(else_block) = else_block {
-                walk_block(map, else_block);
-            }
         }
-        tir::ExprKind::IfSome {
-            scrutinee,
+        | tir::ExprKind::IfSome {
+            scrutinee: head,
             then_block,
             else_block,
             cover: slot,
             ..
         } => {
-            walk_expr(map, scrutinee);
+            walk_expr(map, head);
             *slot = Some(header_cover);
-            walk_block(map, then_block);
-            if let Some(else_block) = else_block {
-                walk_block(map, else_block);
-            }
+            walk_if_blocks(map, then_block, else_block.as_deref_mut());
         }
         tir::ExprKind::Match {
             scrutinee,
@@ -852,10 +853,7 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
             if let Some(cover) = cover {
                 number_branch(map, cover);
             }
-            walk_block(map, then_block);
-            if let Some(else_block) = else_block {
-                walk_block(map, else_block);
-            }
+            walk_if_blocks(map, then_block, else_block.as_deref_mut());
         }
         tir::ExprKind::IfSome {
             origin: _,
@@ -869,10 +867,7 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
             if let Some(cover) = cover {
                 number_branch(map, cover);
             }
-            walk_block(map, then_block);
-            if let Some(else_block) = else_block {
-                walk_block(map, else_block);
-            }
+            walk_if_blocks(map, then_block, else_block.as_deref_mut());
         }
         tir::ExprKind::Match {
             scrutinee,
@@ -2682,5 +2677,39 @@ fn f(mut xs: [A?]) {
                 assert_eq!(slice(src, p.span), "?.", "{name}: span token slice");
             }
         }
+    }
+
+    #[test]
+    fn coverage_helpers_should_handle_empty_spans_out_of_range_lines_and_while_let_loops() {
+        let src = "hello\nworld";
+        let lines = LineIndex::new(src);
+        assert_eq!(span_lines(Span::new(5, 5), src, &lines), (1, 1));
+        assert_eq!(line_snippet(src, &lines, 99), "");
+
+        let prog = "\
+fn next(mut i: i64) -> i64? {
+    if i > 0 { i -= 1; i } else { None }
+}
+fn bump(mut x: i64) { x += 1 }
+fn walk(mut n: i64, mut xs: [i64]) {
+    while let v = next(mut n) {
+        bump(mut xs[v])
+    }
+    while let Some(v) = next(mut n) {
+        bump(mut xs[v])
+    }
+    let _ = match n {
+        x if x > 0 => x
+        _ => 0
+    }
+    loop {
+        break
+    }
+}
+";
+        let (_, map) = numbered(prog);
+        let kinds: Vec<_> = map.points.iter().map(|p| p.kind).collect();
+        assert!(kinds.contains(&CoverageKind::LoopBody), "{kinds:?}");
+        assert!(kinds.contains(&CoverageKind::LoopExit), "{kinds:?}");
     }
 }

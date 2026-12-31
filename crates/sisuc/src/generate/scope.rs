@@ -115,6 +115,38 @@ impl Ty {
         }
     }
 
+    /// The integer type of a `Ty` that the caller has already constrained to `Ty::Int`.
+    pub(crate) fn expect_int(&self) -> IntType {
+        let Ty::Int(int) = *self else {
+            unreachable!("the generator should pass `Ty::Int` to integer-only helpers");
+        };
+        int
+    }
+
+    /// The enum id of a `Ty` that the caller has already constrained to `Ty::Enum`.
+    pub(crate) fn expect_enum(&self) -> usize {
+        let Ty::Enum { id, .. } = *self else {
+            unreachable!("the generator should pass `Ty::Enum` to enum-only helpers");
+        };
+        id
+    }
+
+    /// The element type of a `Ty` that the caller has already constrained to `Ty::Array`.
+    pub(crate) fn expect_array(&self) -> &Ty {
+        let Ty::Array(element) = self else {
+            unreachable!("the generator should pass `Ty::Array` to array-only helpers");
+        };
+        element
+    }
+
+    /// The payload type of a `Ty` that the caller has already constrained to `Ty::Optional`.
+    pub(crate) fn expect_optional(&self) -> &Ty {
+        let Ty::Optional(payload) = self else {
+            unreachable!("the generator should pass `Ty::Optional` to optional-only helpers");
+        };
+        payload
+    }
+
     /// The types that have values: every type but `unit`.
     pub(crate) const VALUES: &[Ty] = &[
         Ty::Int(IntType::I8),

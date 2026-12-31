@@ -106,7 +106,8 @@ pub(crate) fn find_with_budget(
         #[cfg(test)]
         CANDIDATES_READ.set(CANDIDATES_READ.get() + 1);
         let c = conformances.get(interface, k);
-        c.args == args && accept(c)
+        debug_assert_eq!(c.args, args, "exact conformance bucket should match args");
+        accept(c)
     }) {
         return Ok(Some((k, TypeArgs::NONE)));
     }
@@ -185,9 +186,7 @@ pub(crate) fn any_closure<I: IntoIterator<Item = (InterfaceId, TypeArgs)>>(
     any_ty: Type,
     tick: impl FnMut(),
 ) -> Vec<(InterfaceId, TypeArgs)> {
-    let TypeKind::Any(interface, args) = any_ty.kind() else {
-        unreachable!("only an `any` type has an interface closure");
-    };
+    let (interface, args) = types::expect_any(any_ty);
     interface_closure(
         inherits,
         (interface, args),
@@ -414,6 +413,24 @@ pub(crate) trait Payloads {
     fn each(&self, id: EnumId, each: &mut dyn FnMut(Type));
 }
 
+impl<T: Payloads + ?Sized> Payloads for &T {
+    fn each(&self, id: EnumId, each: &mut dyn FnMut(Type)) {
+        (**self).each(id, each);
+    }
+}
+
+impl Payloads for Vec<Enum> {
+    fn each(&self, id: EnumId, each: &mut dyn FnMut(Type)) {
+        self.as_slice().each(id, each);
+    }
+}
+
+impl Payloads for Vec<Vec<Type>> {
+    fn each(&self, id: EnumId, each: &mut dyn FnMut(Type)) {
+        Payloads::each(self.as_slice(), id, each);
+    }
+}
+
 impl Payloads for [Enum] {
     fn each(&self, id: EnumId, each: &mut dyn FnMut(Type)) {
         for payload in self[id.0].variants.iter().flat_map(|v| &v.fields) {
@@ -464,11 +481,11 @@ fn type_shape(ty: Type) -> TypeShape {
     }
 }
 
-pub(crate) fn parts<P: Payloads + ?Sized, S: StructFields + ?Sized>(
+pub(crate) fn parts(
     conformances: &Conformances,
-    (enums, structs): (&P, &S),
+    (enums, structs): (&dyn Payloads, &dyn StructFields),
     ty: Type,
-    mut each: impl FnMut(Type),
+    each: &mut dyn FnMut(Type),
 ) {
     match type_shape(ty) {
         TypeShape::Wrap(part) => each(part),
@@ -546,10 +563,10 @@ impl Holds {
 
 /// What [`holds`] reads: the conformances of the program, the payload types of its enums and the
 /// field types of its structs.
-pub(crate) struct Source<'a, P: Payloads + ?Sized, S: StructFields + ?Sized> {
+pub(crate) struct Source<'a> {
     pub(crate) conformances: &'a Conformances,
-    pub(crate) enums: &'a P,
-    pub(crate) structs: &'a S,
+    pub(crate) enums: &'a dyn Payloads,
+    pub(crate) structs: &'a dyn StructFields,
     pub(crate) move_only_enums: &'a [bool],
     pub(crate) move_only_structs: &'a [bool],
     pub(crate) lang: LangInterfaces,
@@ -572,11 +589,7 @@ pub(crate) struct Decide {
 }
 
 /// Whether `ty` is transitively move-only under `src`, memoized in `cx`.
-fn is_move_only<P: Payloads + ?Sized, S: StructFields + ?Sized>(
-    cx: &mut Decide,
-    src: &Source<'_, P, S>,
-    ty: Type,
-) -> bool {
+fn is_move_only(cx: &mut Decide, src: &Source<'_>, ty: Type) -> bool {
     if let Some(&yes) = cx.move_only.get(&ty) {
         return yes;
     }
@@ -603,9 +616,9 @@ fn is_move_only<P: Payloads + ?Sized, S: StructFields + ?Sized>(
 ///
 /// `Display` is different (see [`display_holds`]): a bound on it always holds, and the choice of
 /// a written `to_string` is a root query of its own. Ask it only when no query is open.
-pub(crate) fn holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
+pub(crate) fn holds(
     cx: &mut Decide,
-    src: &Source<'_, P, S>,
+    src: &Source<'_>,
     ty: Type,
     interface: InterfaceId,
     args: TypeArgs,
@@ -613,9 +626,10 @@ pub(crate) fn holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
     if interface == src.lang.display {
         return display_holds(cx, src, ty, args);
     }
-    if interface == src.lang.no_copy {
-        return Holds::Generated;
-    }
+    debug_assert!(
+        interface != src.lang.no_copy,
+        "`NoCopy` should not be queried through `conformance::holds`"
+    );
     ensure_stack(|| match ty.kind() {
         TypeKind::Enum(..) | TypeKind::Struct(..) => holder_holds(cx, src, ty, interface, args),
         TypeKind::Array(_) if interface == src.lang.iterable => {
@@ -637,7 +651,7 @@ pub(crate) fn holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
         _ => match generated(src.lang, ty, interface) {
             Generated::Holds => Holds::Generated,
             Generated::Element(part) => {
-                if interface == src.lang.eq && is_move_only(cx, src, ty) {
+                if is_move_only(cx, src, ty) {
                     Holds::No
                 } else if holds(cx, src, part, interface, args).is_yes() {
                     Holds::Generated
@@ -655,12 +669,7 @@ pub(crate) fn holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
 /// failed bound is no failure of the query: the key is not on the stack of `cx.open`, and the
 /// bounds of the record are root queries that end before the choice does. A key on that stack
 /// would turn a pending answer of a query below it to `true` when its own fallback holds.
-fn display_holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
-    cx: &mut Decide,
-    src: &Source<'_, P, S>,
-    ty: Type,
-    args: TypeArgs,
-) -> Holds {
+fn display_holds(cx: &mut Decide, src: &Source<'_>, ty: Type, args: TypeArgs) -> Holds {
     let display = src.lang.display;
     let generated =
         if generated(src.lang, ty, display) == Generated::Holds && !is_move_only(cx, src, ty) {
@@ -688,9 +697,9 @@ fn display_holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
     answer
 }
 
-fn holder_holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
+fn holder_holds(
     cx: &mut Decide,
-    src: &Source<'_, P, S>,
+    src: &Source<'_>,
     ty: Type,
     interface: InterfaceId,
     args: TypeArgs,
@@ -724,9 +733,9 @@ fn holder_holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
 }
 
 /// The answer for a key that `holder_holds` has opened.
-fn expanded<P: Payloads + ?Sized, S: StructFields + ?Sized>(
+fn expanded(
     cx: &mut Decide,
-    src: &Source<'_, P, S>,
+    src: &Source<'_>,
     ty: Type,
     interface: InterfaceId,
     args: TypeArgs,
@@ -748,7 +757,9 @@ fn expanded<P: Payloads + ?Sized, S: StructFields + ?Sized>(
         return Holds::Generated;
     }
     match generated(src.lang, ty, interface) {
-        Generated::Holds => Holds::Generated,
+        Generated::Holds => {
+            unreachable!("`display` and `no_copy` should return before `expanded`")
+        }
         Generated::Fails | Generated::Element(_) => Holds::No,
         Generated::Fields(id, own) => {
             let mut parts = Vec::new();
@@ -766,9 +777,9 @@ fn expanded<P: Payloads + ?Sized, S: StructFields + ?Sized>(
 /// Whether `interface` holds for each of `parts`, the declared field or payload types of a struct
 /// or an enum. The arguments `own` take the place of its parameters. A part whose associated type
 /// has no choice is poison, and holds.
-fn parts_hold<P: Payloads + ?Sized, S: StructFields + ?Sized>(
+fn parts_hold(
     cx: &mut Decide,
-    src: &Source<'_, P, S>,
+    src: &Source<'_>,
     parts: &[Type],
     own: TypeArgs,
     interface: InterfaceId,
@@ -787,9 +798,9 @@ fn parts_hold<P: Payloads + ?Sized, S: StructFields + ?Sized>(
 /// Whether the conformance `k` of `interface` holds when its block's parameters stand for
 /// `stands`: each bound of each parameter holds for the type that stands for it. A bound whose
 /// arguments have no choice for an associated type is poison, and holds.
-fn record_holds<P: Payloads + ?Sized, S: StructFields + ?Sized>(
+fn record_holds(
     cx: &mut Decide,
-    src: &Source<'_, P, S>,
+    src: &Source<'_>,
     interface: InterfaceId,
     k: usize,
     stands: TypeArgs,
@@ -863,6 +874,24 @@ pub(crate) trait StructFields {
     fn each(&self, id: StructId, each: &mut dyn FnMut(Type));
 }
 
+impl<T: StructFields + ?Sized> StructFields for &T {
+    fn each(&self, id: StructId, each: &mut dyn FnMut(Type)) {
+        (**self).each(id, each);
+    }
+}
+
+impl StructFields for Vec<Struct> {
+    fn each(&self, id: StructId, each: &mut dyn FnMut(Type)) {
+        self.as_slice().each(id, each);
+    }
+}
+
+impl StructFields for Vec<Vec<Type>> {
+    fn each(&self, id: StructId, each: &mut dyn FnMut(Type)) {
+        StructFields::each(self.as_slice(), id, each);
+    }
+}
+
 impl StructFields for [Struct] {
     fn each(&self, id: StructId, each: &mut dyn FnMut(Type)) {
         for field in &self[id.0].fields {
@@ -886,17 +915,13 @@ impl StructFields for [Vec<Type>] {
 /// is true exactly when it reaches a leaf. The keys that are not settled yet are listed once, with
 /// their parts, and settled by their strongly connected components in completion order, so each
 /// key of a program is decided once (see [`reaches`]).
-pub(crate) fn calls_written<P, S>(
+pub(crate) fn calls_written(
     conformances: &Conformances,
-    (enums, structs): (&P, &S),
+    (enums, structs): (&dyn Payloads, &dyn StructFields),
     ty: Type,
     interface: InterfaceId,
     written: &mut Written,
-) -> bool
-where
-    P: Payloads + ?Sized,
-    S: StructFields + ?Sized,
-{
+) -> bool {
     reaches(
         &mut written.settled,
         (ty, interface),
@@ -907,7 +932,7 @@ where
             {
                 return true;
             }
-            parts(conformances, (enums, structs), key, |part| {
+            parts(conformances, (enums, structs), key, &mut |part| {
                 parts_of((part, interface));
             });
             false
@@ -1607,9 +1632,7 @@ fn matches_budgeted(
                 Ok(None)
             }
         }
-        (TypeKind::Function(ap, ar, am), TypeKind::Function(bp, br, bm))
-            if am == bm && ap.get().len() == bp.get().len() =>
-        {
+        (TypeKind::Function(ap, ar, am), TypeKind::Function(bp, br, bm)) if am == bm => {
             if matches_all_budgeted(ap, bp, slots, budget)?.is_none() {
                 return Ok(None);
             }
@@ -1754,22 +1777,19 @@ impl Unifier {
     /// a parameter that stands for a type that holds it. Each parameter on the way then stands for
     /// the end, so that a later walk over the chain takes one step.
     fn walk(&mut self, start: Type) -> Type {
-        let (mut ty, mut steps) = (start, 0);
+        let mut ty = start;
+        let mut trail = Vec::new();
         while let TypeKind::Param(_, i) = ty.kind()
             && let Some(Some(next)) = self.stood.get(i as usize)
         {
             #[cfg(test)]
             WALK_STEPS.set(WALK_STEPS.get() + 1);
+            trail.push(i as usize);
             ty = *next;
-            steps += 1;
-            assert!(steps <= self.stood.len(), "{CHAIN}");
+            assert!(trail.len() <= self.stood.len(), "{CHAIN}");
         }
-        let mut at = start;
-        while at != ty
-            && let TypeKind::Param(_, i) = at.kind()
-            && let Some(next) = self.stood[i as usize].replace(ty)
-        {
-            at = next;
+        for i in trail {
+            self.stood[i] = Some(ty);
         }
         ty
     }
@@ -1870,7 +1890,6 @@ impl Unifier {
             }
             (TypeKind::Function(lp, lr, lm), TypeKind::Function(rp, rr, rm)) => {
                 lm == rm
-                    && lp.get().len() == rp.get().len()
                     && (self.join(left, right) || (self.unify_all(lp, rp) && self.unify(lr, rr)))
             }
             (
@@ -2849,7 +2868,7 @@ mod tests {
     /// The program `src` checks without an error, and `ask` gets what `holds` reads of it.
     fn deciding<R>(
         src: &str,
-        ask: impl FnOnce(&crate::tir::Program, &mut Decide, &Source<'_, [Enum], [Struct]>) -> R,
+        ask: impl FnOnce(&crate::tir::Program, &mut Decide, &Source<'_>) -> R,
     ) -> R {
         let (program, diagnostics) =
             crate::check::check_alone(&crate::parser::parse_ok(src), src, &[]);
@@ -2858,8 +2877,8 @@ mod tests {
         let move_only_structs: Vec<bool> = program.structs.iter().map(|s| s.move_only).collect();
         let source = Source {
             conformances: &program.conformances,
-            enums: program.enums.as_slice(),
-            structs: program.structs.as_slice(),
+            enums: &program.enums,
+            structs: &program.structs,
             move_only_enums: move_only_enums.as_slice(),
             move_only_structs: move_only_structs.as_slice(),
             lang: program.lang,
@@ -3006,9 +3025,9 @@ mod tests {
                 let mut out = Vec::new();
                 parts(
                     source.conformances,
-                    (source.enums, NO_STRUCTS),
+                    (source.enums, &NO_STRUCTS),
                     ty,
-                    |part| {
+                    &mut |part| {
                         out.push(part);
                     },
                 );
@@ -3087,8 +3106,8 @@ mod tests {
         let fields: Vec<Vec<Type>> = vec![vec![item, Type::I64]];
         let source = Source {
             conformances: &conformances,
-            enums: payloads.as_slice(),
-            structs: fields.as_slice(),
+            enums: &payloads,
+            structs: &fields,
             move_only_enums: &[],
             move_only_structs: &[],
             lang,
@@ -3099,7 +3118,7 @@ mod tests {
         // One collector for the calls: the array has a part; the payload and the field have none.
         let mut listed = Vec::new();
         let mut collect = |part| listed.push(part);
-        let holders = (payloads.as_slice(), fields.as_slice());
+        let holders: (&dyn Payloads, &dyn StructFields) = (&payloads, &fields);
         parts(&conformances, holders, Type::array(Type::I64), &mut collect);
         parts(&conformances, holders, enum_type, &mut collect);
         parts(&conformances, holders, s, &mut collect);
@@ -3151,7 +3170,7 @@ mod tests {
     fn calls_display(program: &crate::tir::Program, ty: Type) -> bool {
         calls_written(
             &program.conformances,
-            (program.enums.as_slice(), program.structs.as_slice()),
+            (&program.enums, &program.structs),
             ty,
             program.lang.display,
             &mut Written::default(),
@@ -4306,5 +4325,249 @@ mod tests {
             None,
         );
         assert_eq!((NORMALIZED.get(), stuck.as_slice()), (1, &[][..]));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "conformance helper edge cases share one table of synthetic interfaces"
+    )]
+    fn holds_normalize_matches_and_overlap_should_cover_move_only_bindings_and_fn_edges() {
+        use crate::ast::ParamMode;
+        use crate::tir::{AssocEq, Interface, ParamBound};
+
+        struct EmptyPayloads;
+        impl Payloads for EmptyPayloads {
+            fn each(&self, _: EnumId, _: &mut dyn FnMut(Type)) {}
+        }
+        struct EmptyStructs;
+        impl StructFields for EmptyStructs {
+            fn each(&self, _: StructId, _: &mut dyn FnMut(Type)) {}
+        }
+
+        let lang = LangInterfaces {
+            display: InterfaceId(0),
+            eq: InterfaceId(1),
+            ord: InterfaceId(2),
+            no_copy: InterfaceId(3),
+            iterator: InterfaceId(4),
+            iterable: InterfaceId(5),
+            range: StructId(99),
+        };
+        let i_custom = InterfaceId(6);
+        let i_tag = InterfaceId(7);
+        let s_move = StructId(0);
+        let s_box = StructId(1);
+        let s_plain = StructId(2);
+        let t_move = Type::intern(TypeKind::Struct(s_move, TypeArgs::NONE));
+        let t_box = |arg| Type::intern(TypeKind::Struct(s_box, TypeArgs::intern(&[arg])));
+        let t_plain = Type::intern(TypeKind::Struct(s_plain, TypeArgs::NONE));
+        let p0 = param(0);
+
+        let mut all = Conformances::default();
+        // `s_move: Iterator` (move-only -> must NOT get generated `Iterable`).
+        all.add(
+            lang.iterator,
+            Conformance {
+                type_params: 0,
+                target: t_move,
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(Type::I64)],
+                bounds: Vec::new(),
+                no_copy: Vec::new(),
+            },
+        );
+        // `extend<T> Box<T>: Custom` (no `NoCopy` -> rejects `Box<s_move>`).
+        all.add(
+            i_custom,
+            Conformance {
+                type_params: 1,
+                target: t_box(p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: Vec::new(),
+                bounds: Vec::new(),
+                no_copy: vec![false],
+            },
+        );
+        // `extend<T: NoCopy & Display> Box<T>: Tag` (tests `!is_move_only` false on Display bound).
+        all.add(
+            i_tag,
+            Conformance {
+                type_params: 1,
+                target: t_box(p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: Vec::new(),
+                bounds: vec![vec![ParamBound {
+                    interface: lang.display,
+                    args: TypeArgs::NONE,
+                    bindings: vec![
+                        // `eq.ty` fails normalize -> continue
+                        AssocEq {
+                            declarer: i_custom,
+                            iargs: TypeArgs::NONE,
+                            k: 0,
+                            ty: Type::intern(TypeKind::Assoc(t_plain, i_custom, TypeArgs::NONE, 0)),
+                        },
+                        // `eq.iargs` fails normalize -> continue
+                        AssocEq {
+                            declarer: i_custom,
+                            iargs: TypeArgs::intern(&[Type::intern(TypeKind::Assoc(
+                                t_plain,
+                                i_custom,
+                                TypeArgs::NONE,
+                                0,
+                            ))]),
+                            k: 0,
+                            ty: Type::I64,
+                        },
+                        // `actual_assoc` fails normalize -> continue
+                        AssocEq {
+                            declarer: i_custom,
+                            iargs: TypeArgs::NONE,
+                            k: 0,
+                            ty: Type::I64,
+                        },
+                    ],
+                }]],
+                no_copy: vec![true],
+            },
+        );
+
+        let interfaces: Vec<Interface> = (0..8)
+            .map(|_| Interface {
+                name: String::new(),
+                methods: Vec::new(),
+                assoc: Vec::new(),
+                inherits: Vec::new(),
+                move_params: Vec::new(),
+            })
+            .collect();
+        let src = Source {
+            conformances: &all,
+            enums: &EmptyPayloads,
+            structs: &EmptyStructs,
+            move_only_enums: &[],
+            move_only_structs: &[true, false, false],
+            lang,
+            interfaces: &interfaces,
+        };
+        let mut cx = Decide::default();
+
+        // Generated `Eq` on `[s_move]` and `s_move` -> No.
+        assert_eq!(
+            holds(&mut cx, &src, Type::array(t_move), lang.eq, TypeArgs::NONE),
+            Holds::No
+        );
+        assert_eq!(
+            holds(&mut cx, &src, t_move, lang.eq, TypeArgs::NONE),
+            Holds::No
+        );
+        // Move-only `Iterator` does not get `Iterable`.
+        assert_eq!(
+            holds(&mut cx, &src, t_move, lang.iterable, TypeArgs::NONE),
+            Holds::No
+        );
+        // Generic conformance without `NoCopy` rejects `Box<s_move>`.
+        assert_eq!(
+            holds(&mut cx, &src, t_box(t_move), i_custom, TypeArgs::NONE),
+            Holds::No
+        );
+        // Generic conformance with `NoCopy` and `Display`: fails without written `Display`,
+        // succeeds with it.
+        assert_eq!(
+            holds(&mut cx, &src, t_move, lang.display, TypeArgs::NONE),
+            Holds::No
+        );
+        assert_eq!(
+            holds(&mut cx, &src, t_box(t_move), i_tag, TypeArgs::NONE),
+            Holds::No
+        );
+        all.add(
+            lang.display,
+            Conformance {
+                type_params: 0,
+                target: t_move,
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: Vec::new(),
+                bounds: Vec::new(),
+                no_copy: Vec::new(),
+            },
+        );
+        let src_with_disp = Source {
+            conformances: &all,
+            enums: &EmptyPayloads,
+            structs: &EmptyStructs,
+            move_only_enums: &[],
+            move_only_structs: &[true, false, false],
+            lang,
+            interfaces: &interfaces,
+        };
+        let mut cx2 = Decide::default();
+        assert!(
+            holds(
+                &mut cx2,
+                &src_with_disp,
+                t_move,
+                lang.display,
+                TypeArgs::NONE
+            )
+            .is_yes()
+        );
+        assert!(
+            holds(
+                &mut cx2,
+                &src_with_disp,
+                t_box(t_move),
+                i_tag,
+                TypeArgs::NONE
+            )
+            .is_yes()
+        );
+
+        // `normalize` on `Iterable.Item` for move-only `Iterator` and non-iterable struct.
+        let mut all_iter = Conformances::default();
+        all_iter.set_iterator_iterable(lang.iterator, lang.iterable);
+        all_iter.add(
+            lang.iterator,
+            Conformance {
+                type_params: 0,
+                target: t_move,
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(Type::I64)],
+                bounds: Vec::new(),
+                no_copy: Vec::new(),
+            },
+        );
+        all_iter.set_move_only(vec![true, false, false], Vec::new());
+        let iterable_item =
+            |base| Type::intern(TypeKind::Assoc(base, lang.iterable, TypeArgs::NONE, 0));
+        assert_eq!(normalize(&all_iter, iterable_item(t_move)), None);
+        assert_eq!(normalize(&all_iter, iterable_item(t_plain)), None);
+
+        // `matches_budgeted` on `Function` with same modes / differing arity.
+        let fn_pat = Type::function(&[p0], Type::I64, &[ParamMode::Plain]);
+        let fn_two = Type::function(
+            &[Type::I64, Type::I64],
+            Type::I64,
+            &[ParamMode::Plain, ParamMode::Plain],
+        );
+        let mut slots = vec![None];
+        assert_eq!(
+            matches_budgeted(fn_pat, fn_two, &mut slots, &mut None).expect("unbounded"),
+            None
+        );
+
+        // `overlap` on `Function`: arity mismatch, param mismatch, and cyclic union-find join.
+        let fn_t = Type::function(&[p0], p0, &[ParamMode::Plain]);
+        let fn_i = Type::function(&[Type::I64], p0, &[ParamMode::Plain]);
+        let fn_b = Type::function(&[Type::BOOL], p0, &[ParamMode::Plain]);
+        assert_eq!(overlap(&[fn_pat], 1, &[fn_two], 0), None);
+        assert_eq!(overlap(&[fn_i], 1, &[fn_b], 1), None);
+        assert_eq!(overlap(&[fn_t, p0], 1, &[p0, fn_t], 1), None);
     }
 }

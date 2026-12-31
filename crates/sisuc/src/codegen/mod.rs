@@ -396,18 +396,12 @@ fn declare_printers<'ctx>(module: &Module<'ctx>, prefix: &str) -> Printers<'ctx>
 
 /// The enum of a payload projection's base, whose type is `ty`.
 fn enum_of(ty: Type) -> EnumId {
-    let TypeKind::Enum(id, _) = ty.kind() else {
-        unreachable!("mir should project a payload only out of an enum")
-    };
-    id
+    crate::types::expect_enum(ty)
 }
 
 /// The struct of a struct field projection's base, whose type is `ty`.
 fn struct_of(ty: Type) -> StructId {
-    let TypeKind::Struct(id, _) = ty.kind() else {
-        unreachable!("mir should project a struct field only out of a struct")
-    };
-    id
+    crate::types::expect_struct(ty)
 }
 
 fn zeroext(context: &Context) -> Attribute {
@@ -1436,9 +1430,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             }
             Some((Projection::Some, outer)) => {
                 let (optional, ty) = self.read_at(local, outer, checked);
-                let TypeKind::Optional(payload) = ty.kind() else {
-                    unreachable!("mir should project `some` only out of an optional")
-                };
+                let payload = crate::types::expect_optional(ty);
                 (self.optional_value(ty, optional, "some"), payload)
             }
             // An element has a TBAA tag, and the value in a box has none.
@@ -1477,9 +1469,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 boxed && enums::nested(outer_ty).is_none(),
                 "a boxed write through `Projection::Some` should target a leaf boxed optional"
             );
-            let TypeKind::Optional(inner) = outer_ty.kind() else {
-                unreachable!("`Projection::Some` should only follow an optional place")
-            };
+            let inner = crate::types::expect_optional(outer_ty);
             (slot, inner)
         } else {
             let (slot, ty, _, boxed) = self.located(place.local, &place.projections, false);

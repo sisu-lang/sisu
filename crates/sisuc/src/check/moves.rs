@@ -113,10 +113,6 @@ impl EmptyState {
 
     fn root_node(&mut self, local: LocalId) -> u32 {
         let idx = local.0;
-        if idx >= self.roots.len() {
-            self.roots.resize(idx + 1, NO_NODE);
-            self.mut_root_active_pos.resize(idx + 1, NO_NODE);
-        }
         let existing = self.roots[idx];
         if existing != NO_NODE {
             return existing;
@@ -184,10 +180,10 @@ impl EmptyState {
             let new = if inc { old + 1 } else { old - 1 };
             self.nodes[node as usize].empty_count = new;
             let parent = self.nodes[node as usize].parent;
-            if old == 0 && new == 1 {
+            if old == 0 {
                 if parent == NO_NODE {
                     let local_idx = self.nodes[node as usize].field as usize;
-                    if self.mut_param_mask.get(local_idx).copied().unwrap_or(false) {
+                    if self.mut_param_mask[local_idx] {
                         let pos = to_u32(self.active_empty_mut_roots.len());
                         self.active_empty_mut_roots.push(LocalId(local_idx));
                         self.mut_root_active_pos[local_idx] = pos;
@@ -197,10 +193,10 @@ impl EmptyState {
                     self.nodes[parent as usize].active_children.push(node);
                     self.nodes[node as usize].active_pos = pos;
                 }
-            } else if old == 1 && new == 0 {
+            } else if new == 0 {
                 if parent == NO_NODE {
                     let local_idx = self.nodes[node as usize].field as usize;
-                    if self.mut_param_mask.get(local_idx).copied().unwrap_or(false) {
+                    if self.mut_param_mask[local_idx] {
                         let pos = self.mut_root_active_pos[local_idx];
                         let last = self
                             .active_empty_mut_roots
@@ -229,7 +225,7 @@ impl EmptyState {
         }
     }
 
-    fn set_empty_raw(&mut self, node: u32, origin: Option<MoveOrigin>, record_trail: bool) {
+    fn set_empty_raw(&mut self, node: u32, origin: Option<MoveOrigin>) {
         let old = self.nodes[node as usize].empty;
         if old == origin {
             return;
@@ -240,13 +236,11 @@ impl EmptyState {
         self.nodes[node as usize].empty = origin;
         if was_some && !now_some {
             self.adjust_counts(node, false);
-        } else if !was_some && now_some {
+        } else if !was_some {
             self.adjust_counts(node, true);
         }
-        if record_trail {
-            self.trail.push(UndoEntry { node, old });
-            self.history.push(node);
-        }
+        self.trail.push(UndoEntry { node, old });
+        self.history.push(node);
     }
 
     fn mark_empty(
@@ -262,12 +256,12 @@ impl EmptyState {
             kind,
             moved_node: node,
         };
-        self.set_empty_raw(node, Some(origin), true);
+        self.set_empty_raw(node, Some(origin));
         node
     }
 
     fn mark_empty_node(&mut self, node: u32, origin: MoveOrigin) {
-        self.set_empty_raw(node, Some(origin), true);
+        self.set_empty_raw(node, Some(origin));
     }
 
     fn clear_subtree(&mut self, node: u32) {
@@ -281,7 +275,7 @@ impl EmptyState {
                 continue;
             }
             if self.nodes[cur as usize].empty.is_some() {
-                self.set_empty_raw(cur, None, true);
+                self.set_empty_raw(cur, None);
             }
             if let Some(&child) = self.nodes[cur as usize].active_children.last() {
                 stack.push(cur);
@@ -297,18 +291,17 @@ impl EmptyState {
                 .pop()
                 .expect("trail length should exceed mark inside loop");
             let cur = self.nodes[entry.node as usize].empty;
-            if cur != entry.old {
-                tick();
-                let was_some = cur.is_some();
-                let now_some = entry.old.is_some();
-                self.nodes[entry.node as usize].empty = entry.old;
-                if was_some && !now_some {
-                    self.adjust_counts(entry.node, false);
-                } else if !was_some && now_some {
-                    self.adjust_counts(entry.node, true);
-                }
-                self.history.push(entry.node);
+            debug_assert_ne!(cur, entry.old, "trail entries should only record changes");
+            tick();
+            let was_some = cur.is_some();
+            let now_some = entry.old.is_some();
+            self.nodes[entry.node as usize].empty = entry.old;
+            if was_some && !now_some {
+                self.adjust_counts(entry.node, false);
+            } else if !was_some {
+                self.adjust_counts(entry.node, true);
             }
+            self.history.push(entry.node);
         }
     }
 
@@ -394,7 +387,7 @@ impl EmptyState {
     /// Applies `changes` directly (used when only one branch survives a join).
     fn apply_changes(&mut self, changes: &[(u32, Option<MoveOrigin>)]) {
         for &(node, state) in changes {
-            self.set_empty_raw(node, state, true);
+            self.set_empty_raw(node, state);
         }
     }
 
@@ -408,7 +401,7 @@ impl EmptyState {
             match state {
                 Some(origin) => {
                     if self.nodes[node as usize].empty.is_none() {
-                        self.set_empty_raw(node, Some(origin.as_branch()), true);
+                        self.set_empty_raw(node, Some(origin.as_branch()));
                     }
                 }
                 None => {
@@ -421,7 +414,7 @@ impl EmptyState {
             match state {
                 Some(origin) => {
                     if self.nodes[node as usize].empty.is_none() {
-                        self.set_empty_raw(node, Some(origin.as_branch()), true);
+                        self.set_empty_raw(node, Some(origin.as_branch()));
                     }
                 }
                 None => {
@@ -431,13 +424,9 @@ impl EmptyState {
         }
         for node in a_filled {
             if b_filled.contains(&node) {
-                self.set_empty_raw(node, None, true);
+                self.set_empty_raw(node, None);
             }
         }
-    }
-
-    fn is_empty(&self, node: u32) -> bool {
-        node != NO_NODE && self.nodes[node as usize].empty.is_some()
     }
 }
 
@@ -497,18 +486,16 @@ impl JumpTarget {
 
     fn apply_to(&self, state: &mut EmptyState) {
         for &node in &self.filled_on_all {
-            if !self.emptied.contains_key(&node) {
-                state.set_empty_raw(node, None, true);
-            }
+            state.set_empty_raw(node, None);
         }
         for (&node, &origin) in &self.emptied {
             if state.nodes[node as usize].empty.is_none() {
-                let kind = if self.filled_on_all.is_empty() && !state.is_empty(node) {
+                let kind = if self.filled_on_all.is_empty() {
                     origin.as_branch()
                 } else {
                     origin
                 };
-                state.set_empty_raw(node, Some(kind), true);
+                state.set_empty_raw(node, Some(kind));
             }
         }
     }
@@ -526,7 +513,6 @@ struct FieldPath {
 struct HeldEntry {
     span: Span,
     kind: OverlapEarlier,
-    move_only: bool,
     /// Path steps (truncated at first index for read bindings; full field steps otherwise).
     id: u32,
 }
@@ -535,13 +521,10 @@ struct HeldNode {
     parent: u32,
     field: u32,
     held_count: u32,
-    move_only_count: u32,
     entries: Vec<HeldEntry>,
     children: FxHashMap<u32, u32>,
     active_children: Vec<u32>,
     active_pos: u32,
-    active_move_only_children: Vec<u32>,
-    active_move_only_pos: u32,
 }
 
 /// Per-root held-path trie with subtree `held_count` for `O(depth)` ancestor and descendant
@@ -563,9 +546,6 @@ impl HeldTrie {
 
     fn root_node(&mut self, local: LocalId) -> u32 {
         let idx = local.0;
-        if idx >= self.roots.len() {
-            self.roots.resize(idx + 1, NO_NODE);
-        }
         let existing = self.roots[idx];
         if existing != NO_NODE {
             return existing;
@@ -575,19 +555,16 @@ impl HeldTrie {
             parent: NO_NODE,
             field: to_u32(idx),
             held_count: 0,
-            move_only_count: 0,
             entries: Vec::new(),
             children: FxHashMap::default(),
             active_children: Vec::new(),
             active_pos: NO_NODE,
-            active_move_only_children: Vec::new(),
-            active_move_only_pos: NO_NODE,
         });
         self.roots[idx] = id;
         id
     }
 
-    fn adjust_counts(&mut self, mut node: u32, move_only: bool, inc: bool) {
+    fn adjust_counts(&mut self, mut node: u32, inc: bool) {
         while node != NO_NODE {
             tick();
             let parent = self.nodes[node as usize].parent;
@@ -595,48 +572,19 @@ impl HeldTrie {
             let new_held = if inc { old_held + 1 } else { old_held - 1 };
             self.nodes[node as usize].held_count = new_held;
             if parent != NO_NODE {
-                if old_held == 0 && new_held == 1 {
+                if old_held == 0 {
                     let pos = to_u32(self.nodes[parent as usize].active_children.len());
                     self.nodes[parent as usize].active_children.push(node);
                     self.nodes[node as usize].active_pos = pos;
-                } else if old_held == 1 && new_held == 0 {
+                } else if new_held == 0 {
                     let pos = self.nodes[node as usize].active_pos;
                     let last = self.nodes[parent as usize]
                         .active_children
                         .pop()
                         .expect("active held child list should hold node when count drops");
-                    if last != node {
-                        self.nodes[parent as usize].active_children[pos as usize] = last;
-                        self.nodes[last as usize].active_pos = pos;
-                    }
+                    debug_assert_eq!(last, node, "held entries should pop in LIFO order");
+                    let _ = pos;
                     self.nodes[node as usize].active_pos = NO_NODE;
-                }
-            }
-            if move_only {
-                let old_mo = self.nodes[node as usize].move_only_count;
-                let new_mo = if inc { old_mo + 1 } else { old_mo - 1 };
-                self.nodes[node as usize].move_only_count = new_mo;
-                if parent != NO_NODE {
-                    if old_mo == 0 && new_mo == 1 {
-                        let pos =
-                            to_u32(self.nodes[parent as usize].active_move_only_children.len());
-                        self.nodes[parent as usize]
-                            .active_move_only_children
-                            .push(node);
-                        self.nodes[node as usize].active_move_only_pos = pos;
-                    } else if old_mo == 1 && new_mo == 0 {
-                        let pos = self.nodes[node as usize].active_move_only_pos;
-                        let last = self.nodes[parent as usize]
-                            .active_move_only_children
-                            .pop()
-                            .expect("active move-only child list should hold node");
-                        if last != node {
-                            self.nodes[parent as usize].active_move_only_children[pos as usize] =
-                                last;
-                            self.nodes[last as usize].active_move_only_pos = pos;
-                        }
-                        self.nodes[node as usize].active_move_only_pos = NO_NODE;
-                    }
                 }
             }
             node = parent;
@@ -649,7 +597,6 @@ impl HeldTrie {
         fields: &[u32],
         span: Span,
         kind: OverlapEarlier,
-        move_only: bool,
     ) -> (u32, u32) {
         let mut cur = self.root_node(root);
         for &field in fields {
@@ -662,13 +609,10 @@ impl HeldTrie {
                     parent: cur,
                     field,
                     held_count: 0,
-                    move_only_count: 0,
                     entries: Vec::new(),
                     children: FxHashMap::default(),
                     active_children: Vec::new(),
                     active_pos: NO_NODE,
-                    active_move_only_children: Vec::new(),
-                    active_move_only_pos: NO_NODE,
                 });
                 self.nodes[cur as usize].children.insert(field, id);
                 cur = id;
@@ -679,86 +623,54 @@ impl HeldTrie {
         self.nodes[cur as usize].entries.push(HeldEntry {
             span,
             kind,
-            move_only,
             id: entry_id,
         });
-        self.adjust_counts(cur, move_only, true);
+        self.adjust_counts(cur, true);
         (cur, entry_id)
     }
 
     fn pop(&mut self, node: u32, entry_id: u32) {
-        if node == NO_NODE {
-            return;
-        }
-        let pos = self.nodes[node as usize].entries.iter().rposition(|e| {
-            tick();
-            e.id == entry_id
-        });
-        let Some(pos) = pos else {
-            return;
-        };
-        let entry = self.nodes[node as usize].entries.swap_remove(pos);
-        self.adjust_counts(node, entry.move_only, false);
+        debug_assert_ne!(node, NO_NODE, "pushed held node should be valid");
+        let pos = self.nodes[node as usize]
+            .entries
+            .iter()
+            .rposition(|e| {
+                tick();
+                e.id == entry_id
+            })
+            .expect("popped held entry should exist on its node");
+        self.nodes[node as usize].entries.swap_remove(pos);
+        self.adjust_counts(node, false);
     }
 
-    /// Finds an overlapping held entry against `(root, fields)`. If `any_type` is true (a `move`),
-    /// matches any held entry (rule 2); otherwise matches only `move_only` entries (rule 1 and
-    /// read-binding rule).
-    fn find_overlap(
-        &self,
-        root: LocalId,
-        fields: &[u32],
-        any_type: bool,
-    ) -> Option<(u32, &HeldEntry)> {
-        let mut cur = self.roots.get(root.0).copied().unwrap_or(NO_NODE);
-        if cur == NO_NODE {
-            return None;
-        }
-        let has_match = |n: &HeldNode| {
-            if any_type {
-                n.held_count > 0
-            } else {
-                n.move_only_count > 0
-            }
-        };
-        if !has_match(&self.nodes[cur as usize]) {
+    /// Finds an overlapping held entry against `(root, fields)`.
+    fn find_overlap(&self, root: LocalId, fields: &[u32]) -> Option<(u32, &HeldEntry)> {
+        let mut cur = self.roots[root.0];
+        if cur == NO_NODE || self.nodes[cur as usize].held_count == 0 {
             return None;
         }
         for &field in fields {
             tick();
-            if let Some(entry) = self.nodes[cur as usize]
-                .entries
-                .iter()
-                .find(|e| any_type || e.move_only)
-            {
+            if let Some(entry) = self.nodes[cur as usize].entries.first() {
                 return Some((cur, entry));
             }
             let child = *self.nodes[cur as usize].children.get(&field)?;
             cur = child;
-            if !has_match(&self.nodes[cur as usize]) {
+            if self.nodes[cur as usize].held_count == 0 {
                 return None;
             }
         }
-        self.find_in_subtree(cur, any_type)
+        self.find_in_subtree(cur)
     }
 
-    fn find_in_subtree(&self, start: u32, any_type: bool) -> Option<(u32, &HeldEntry)> {
+    fn find_in_subtree(&self, start: u32) -> Option<(u32, &HeldEntry)> {
         let mut cur = start;
         loop {
             tick();
-            if let Some(entry) = self.nodes[cur as usize]
-                .entries
-                .iter()
-                .find(|e| any_type || e.move_only)
-            {
+            if let Some(entry) = self.nodes[cur as usize].entries.first() {
                 return Some((cur, entry));
             }
-            let next_list = if any_type {
-                &self.nodes[cur as usize].active_children
-            } else {
-                &self.nodes[cur as usize].active_move_only_children
-            };
-            cur = *next_list.first()?;
+            cur = *self.nodes[cur as usize].active_children.first()?;
         }
     }
 
@@ -793,16 +705,11 @@ impl SlotStep {
 }
 
 #[derive(Clone)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "tracks four orthogonal slot properties checked during overlap analysis"
-)]
 struct CallSlot {
     root: LocalId,
     steps: Vec<SlotStep>,
     span: Span,
     move_only: bool,
-    is_take: bool,
     is_move_recv: bool,
     /// True when the value is counted or a type parameter (so rule 2 applies to moves).
     may_be_counted: bool,
@@ -822,7 +729,6 @@ struct SlotNode {
     /// Summary flags and counts for subtree pruning and `pop_held` cleanup.
     has_any: bool,
     has_move_only: bool,
-    has_take_move_only: bool,
     entry_count: u32,
     move_only_count: u32,
     counted_count: u32,
@@ -835,9 +741,6 @@ impl SlotNode {
         if slot.move_only {
             self.has_move_only = true;
             self.move_only_count += 1;
-            if slot.is_take {
-                self.has_take_move_only = true;
-            }
         }
         if slot.may_be_counted {
             self.counted_count += 1;
@@ -940,10 +843,8 @@ impl SlotNode {
             return None;
         }
         tick();
-        for prev in &self.entries {
-            if prev.move_only || (is_move && prev.may_be_counted) {
-                return Some(prev);
-            }
+        if let Some(prev) = self.entries.iter().find(|prev| prev.move_only || is_move) {
+            return Some(prev);
         }
         if depth == steps.len() {
             return self.find_held_in_subtree(is_move);
@@ -953,34 +854,17 @@ impl SlotNode {
                 .fields
                 .get(&f)
                 .and_then(|c| c.find_held_overlap(steps, depth + 1, is_move)),
-            SlotStep::LitIndex(lit) => {
-                if let Some(found) = self
-                    .lit_indexes
-                    .get(&lit)
-                    .and_then(|c| c.find_held_overlap(steps, depth + 1, is_move))
-                {
-                    return Some(found);
-                }
-                for (_, c) in &self.dynamics {
-                    if let Some(found) = c.find_held_overlap(steps, depth + 1, is_move) {
-                        return Some(found);
-                    }
-                }
-                None
-            }
-            SlotStep::LocalIndex(_) | SlotStep::AnyIndex => {
-                for c in self.lit_indexes.values() {
-                    if let Some(found) = c.find_held_overlap(steps, depth + 1, is_move) {
-                        return Some(found);
-                    }
-                }
-                for (_, c) in &self.dynamics {
-                    if let Some(found) = c.find_held_overlap(steps, depth + 1, is_move) {
-                        return Some(found);
-                    }
-                }
-                None
-            }
+            SlotStep::LitIndex(lit) => self
+                .lit_indexes
+                .get(&lit)
+                .into_iter()
+                .chain(self.dynamics.iter().map(|(_, c)| c))
+                .find_map(|c| c.find_held_overlap(steps, depth + 1, is_move)),
+            SlotStep::LocalIndex(_) | SlotStep::AnyIndex => self
+                .lit_indexes
+                .values()
+                .chain(self.dynamics.iter().map(|(_, c)| c))
+                .find_map(|c| c.find_held_overlap(steps, depth + 1, is_move)),
         }
     }
 
@@ -989,27 +873,14 @@ impl SlotNode {
             return None;
         }
         tick();
-        for prev in &self.entries {
-            if prev.move_only || (is_move && prev.may_be_counted) {
-                return Some(prev);
-            }
+        if let Some(prev) = self.entries.iter().find(|prev| prev.move_only || is_move) {
+            return Some(prev);
         }
-        for c in self.fields.values() {
-            if let Some(found) = c.find_held_in_subtree(is_move) {
-                return Some(found);
-            }
-        }
-        for c in self.lit_indexes.values() {
-            if let Some(found) = c.find_held_in_subtree(is_move) {
-                return Some(found);
-            }
-        }
-        for (_, c) in &self.dynamics {
-            if let Some(found) = c.find_held_in_subtree(is_move) {
-                return Some(found);
-            }
-        }
-        None
+        self.fields
+            .values()
+            .chain(self.lit_indexes.values())
+            .chain(self.dynamics.iter().map(|(_, c)| c))
+            .find_map(|c| c.find_held_in_subtree(is_move))
     }
 }
 
@@ -1017,37 +888,28 @@ fn slot_pair_conflicts(a: &CallSlot, b: &CallSlot) -> bool {
     if !a.move_only && !b.move_only {
         return false;
     }
-    if a.is_take && b.is_take {
-        if (a.is_move_recv && a.move_only) || (b.is_move_recv && b.move_only) {
-            return true;
-        }
-        // Spec rule 5: E0171 already handles two `mut` takes with exact matching literal or
-        // immutable-local index steps.
-        if a.steps.len() <= b.steps.len()
-            && a.steps
-                .iter()
-                .zip(&b.steps)
-                .all(|(x, y)| x.is_exact_e0171_match(*y))
-        {
-            return false;
-        }
-        if b.steps.len() < a.steps.len()
-            && b.steps
-                .iter()
-                .zip(&a.steps)
-                .all(|(x, y)| x.is_exact_e0171_match(*y))
-        {
-            return false;
-        }
+    if b.is_move_recv && b.move_only {
         return true;
     }
-    if a.is_take && !b.is_take {
-        return b.move_only;
+    // Spec rule 5: E0171 already handles two `mut` takes with exact matching literal or
+    // immutable-local index steps.
+    if a.steps.len() <= b.steps.len()
+        && a.steps
+            .iter()
+            .zip(&b.steps)
+            .all(|(x, y)| x.is_exact_e0171_match(*y))
+    {
+        return false;
     }
-    if !a.is_take && b.is_take {
-        return a.move_only;
+    if b.steps.len() < a.steps.len()
+        && b.steps
+            .iter()
+            .zip(&a.steps)
+            .all(|(x, y)| x.is_exact_e0171_match(*y))
+    {
+        return false;
     }
-    false
+    true
 }
 
 /// Inserts `slot` into `root_trie` and reports conflicts against previously inserted slots.
@@ -1129,9 +991,6 @@ fn collect_subtree_conflicts(
 ) {
     for child in node.fields.values() {
         tick();
-        if !child.has_move_only && !slot.move_only {
-            continue;
-        }
         for prev in &child.entries {
             if slot_pair_conflicts(prev, slot) {
                 let idx = prev.steps.iter().any(|s| s.is_index())
@@ -1143,9 +1002,6 @@ fn collect_subtree_conflicts(
     }
     for child in node.lit_indexes.values() {
         tick();
-        if !child.has_move_only && !slot.move_only {
-            continue;
-        }
         for prev in &child.entries {
             if slot_pair_conflicts(prev, slot) {
                 conflicts.push((prev.clone(), slot.clone(), true));
@@ -1155,9 +1011,6 @@ fn collect_subtree_conflicts(
     }
     for (_, child) in &node.dynamics {
         tick();
-        if !child.has_move_only && !slot.move_only {
-            continue;
-        }
         for prev in &child.entries {
             if slot_pair_conflicts(prev, slot) {
                 conflicts.push((prev.clone(), slot.clone(), true));
@@ -1401,15 +1254,17 @@ impl PreState {
     fn adjust_gen_counts(&mut self, mut node: u32, inc: bool) {
         while node != NO_NODE {
             let old = self.nodes[node as usize].emptied_count;
-            let new = if inc { old + 1 } else { old - 1 };
-            self.nodes[node as usize].emptied_count = new;
             let parent = self.nodes[node as usize].parent;
-            if parent != NO_NODE {
-                if old == 0 && new == 1 {
+            if inc {
+                self.nodes[node as usize].emptied_count = old + 1;
+                if parent != NO_NODE && old == 0 {
                     let pos = to_u32(self.nodes[parent as usize].active_children.len());
                     self.nodes[parent as usize].active_children.push(node);
                     self.nodes[node as usize].active_pos = pos;
-                } else if old == 1 && new == 0 {
+                }
+            } else {
+                self.nodes[node as usize].emptied_count = old - 1;
+                if parent != NO_NODE && old == 1 {
                     let pos = self.nodes[node as usize].active_pos;
                     let last = self.nodes[parent as usize]
                         .active_children
@@ -1439,7 +1294,7 @@ impl PreState {
         self.nodes[node as usize].emptied = val;
         if was_some && !now_some {
             self.adjust_gen_counts(node, false);
-        } else if !was_some && now_some {
+        } else if !was_some {
             self.adjust_gen_counts(node, true);
             if record && self.nodes[node as usize].fill_id != 0 {
                 self.set_fill_raw(node, 0, true);
@@ -1657,7 +1512,7 @@ impl Checker<'_> {
                     ParamMode::Move => LocalRole::MoveSelf,
                 };
                 roles.push(role);
-            } else if i >= param_start && i - param_start < param_modes.len() {
+            } else if i - param_start < param_modes.len() {
                 let pi = i - param_start;
                 let declared = ast_fn.params.get(pi).map_or(func.span, |p| p.name.span);
                 let role = match param_modes[pi] {
@@ -1702,7 +1557,10 @@ impl Checker<'_> {
             let exit_span = Span::new(end.saturating_sub(1), end);
             walker.check_mut_param_exits(exit_span);
         }
-        walker.pop_all_held();
+        debug_assert!(
+            walker.active_let_else_held.is_empty(),
+            "let-else held guards should drain when `walk_block` finishes"
+        );
     }
 }
 
@@ -1799,30 +1657,33 @@ impl MoveWalker<'_, '_> {
                     s.push_str(name);
                 }
                 SlotStep::LitIndex(n) => {
-                    if let TypeKind::Array(elem) = ty.kind() {
-                        ty = elem;
-                    }
                     s.push('[');
                     s.push_str(&n.to_string());
                     s.push(']');
                 }
                 SlotStep::LocalIndex(id) => {
-                    if let TypeKind::Array(elem) = ty.kind() {
-                        ty = elem;
-                    }
                     s.push('[');
                     s.push_str(&self.local_name(LocalId(id as usize)));
                     s.push(']');
                 }
                 SlotStep::AnyIndex => {
-                    if let TypeKind::Array(elem) = ty.kind() {
-                        ty = elem;
-                    }
                     s.push_str("[..]");
                 }
             }
+            if step.is_index()
+                && let TypeKind::Array(elem) = ty.kind()
+            {
+                ty = elem;
+            }
         }
         s
+    }
+
+    fn fn_param_modes(ty: Type) -> &'static [ParamMode] {
+        let TypeKind::Function(_, _, fn_modes) = ty.kind() else {
+            unreachable!("`CallValue` callee should have a function type");
+        };
+        fn_modes.get()
     }
 
     fn is_move_only(&self, ty: Type) -> bool {
@@ -2699,12 +2560,6 @@ impl MoveWalker<'_, '_> {
         }
     }
 
-    fn pop_all_held(&mut self) {
-        while let Some(g) = self.active_let_else_held.pop() {
-            self.held.pop(g.node, g.entry_id);
-        }
-    }
-
     fn walk_stmt(&mut self, stmt: &Stmt) {
         match stmt {
             Stmt::Let { local, init } => {
@@ -2719,7 +2574,7 @@ impl MoveWalker<'_, '_> {
                 // Reassigning/declaring clears any prior empty state on this local id.
                 let node = self.empty.get_root(*local);
                 self.empty.clear_subtree(node);
-                if self.func.locals[local.0].name.is_none() && local.0 < self.roles.len() {
+                if self.func.locals[local.0].name.is_none() {
                     self.roles[local.0] = LocalRole::SyntheticTemp;
                 }
             }
@@ -2728,31 +2583,29 @@ impl MoveWalker<'_, '_> {
             } => {
                 // Evaluate place index operands first (before value).
                 self.walk_place_operands(place);
-                let place_access = Some(self.extract_place_access(place));
+                let (root, steps, has_some) = self.extract_place_access(place);
                 // Evaluate RHS in Own demand.
                 self.walk_expr(value, Demand::Own);
                 // Check overlap against active read bindings.
-                if let Some((root, ref steps, has_some)) = place_access {
-                    self.check_held_overlap(root, steps, *span, true, false);
-                    let fields = Self::truncated_fields(steps);
-                    if !has_some && steps.iter().all(|s| matches!(s, SlotStep::Field(_))) {
-                        // Whole empty path can be reassigned; only a strictly shorter empty prefix
-                        // is E0184.
-                        if let Some(origin) = self.empty.check_prefix_empty(root, &fields) {
-                            self.emit_use_after_move(
-                                root,
-                                &fields,
-                                *span,
-                                origin,
-                                EmptyReason::PrefixEmpty,
-                            );
-                        } else {
-                            let node = self.empty.lookup(root, &fields);
-                            self.empty.clear_subtree(node);
-                        }
-                    } else if let Some((origin, reason)) = self.empty.check_empty(root, &fields) {
-                        self.emit_use_after_move(root, &fields, *span, origin, reason);
+                self.check_held_overlap(root, &steps, *span, false);
+                let fields = Self::truncated_fields(&steps);
+                if !has_some && steps.iter().all(|s| matches!(s, SlotStep::Field(_))) {
+                    // Whole empty path can be reassigned; only a strictly shorter empty prefix
+                    // is E0184.
+                    if let Some(origin) = self.empty.check_prefix_empty(root, &fields) {
+                        self.emit_use_after_move(
+                            root,
+                            &fields,
+                            *span,
+                            origin,
+                            EmptyReason::PrefixEmpty,
+                        );
+                    } else {
+                        let node = self.empty.lookup(root, &fields);
+                        self.empty.clear_subtree(node);
                     }
+                } else if let Some((origin, reason)) = self.empty.check_empty(root, &fields) {
+                    self.emit_use_after_move(root, &fields, *span, origin, reason);
                 }
             }
             Stmt::Append { place, value, .. }
@@ -2773,14 +2626,12 @@ impl MoveWalker<'_, '_> {
                     | Stmt::ForArray { .. }
                     | Stmt::Expr(_) => value.span,
                 };
-                let place_access = Some(self.extract_place_access(place));
+                let (root, steps, _) = self.extract_place_access(place);
                 self.walk_expr(value, demand);
-                if let Some((root, ref steps, _)) = place_access {
-                    self.check_held_overlap(root, steps, span, true, false);
-                    let fields = Self::truncated_fields(steps);
-                    if let Some((origin, reason)) = self.empty.check_empty(root, &fields) {
-                        self.emit_use_after_move(root, &fields, span, origin, reason);
-                    }
+                self.check_held_overlap(root, &steps, span, false);
+                let fields = Self::truncated_fields(&steps);
+                if let Some((origin, reason)) = self.empty.check_empty(root, &fields) {
+                    self.emit_use_after_move(root, &fields, span, origin, reason);
                 }
             }
             Stmt::LetElse {
@@ -2878,13 +2729,7 @@ impl MoveWalker<'_, '_> {
             }
         }
 
-        if is_move || scrut_access.is_none() {
-            for b in bindings {
-                if b.0 < self.roles.len() {
-                    self.roles[b.0] = LocalRole::OwnedBinding;
-                }
-            }
-        } else if let Some((root, steps)) = scrut_access {
+        if let Some((root, steps)) = scrut_access.filter(|_| !is_move) {
             let fields = Self::truncated_fields(&steps);
             let scrut_text = self.source_text(scrutinee.span);
             let scrut_move_only = self.is_move_only(scrutinee.ty);
@@ -2900,20 +2745,21 @@ impl MoveWalker<'_, '_> {
                         OverlapEarlier::ReadBinding {
                             binding: self.local_name(b),
                         },
-                        true,
                     );
                     self.active_let_else_held
                         .push(ActiveReadGuard { node, entry_id });
                 }
-                if b.0 < self.roles.len() {
-                    self.roles[b.0] = LocalRole::ReadBinding {
-                        scrutinee: scrut_text.clone(),
-                        is_for: false,
-                        is_guard: false,
-                        is_safe_access: false,
-                        fix_target: fix_target.clone(),
-                    };
-                }
+                self.roles[b.0] = LocalRole::ReadBinding {
+                    scrutinee: scrut_text.clone(),
+                    is_for: false,
+                    is_guard: false,
+                    is_safe_access: false,
+                    fix_target: fix_target.clone(),
+                };
+            }
+        } else {
+            for b in bindings {
+                self.roles[b.0] = LocalRole::OwnedBinding;
             }
         }
     }
@@ -2953,20 +2799,17 @@ impl MoveWalker<'_, '_> {
                 OverlapEarlier::ReadBinding {
                     binding: self.local_name(item),
                 },
-                true,
             ))
         } else {
             None
         };
-        if item.0 < self.roles.len() {
-            self.roles[item.0] = LocalRole::ReadBinding {
-                scrutinee: self.source_text(iterable.span),
-                is_for: true,
-                is_guard: false,
-                is_safe_access: false,
-                fix_target: None,
-            };
-        }
+        self.roles[item.0] = LocalRole::ReadBinding {
+            scrutinee: self.source_text(iterable.span),
+            is_for: true,
+            is_guard: false,
+            is_safe_access: false,
+            fix_target: None,
+        };
         self.loop_depth += 1;
         let entry_hist = self.empty.history.len();
         let target = JumpTarget::new(entry_hist);
@@ -2980,14 +2823,18 @@ impl MoveWalker<'_, '_> {
         self.empty.rollback(mark);
         if ctx.min_escaped_target >= self.loops.len() {
             self.empty.history.truncate(entry_hist);
-        } else if let Some(parent) = self.loops.last_mut() {
+        } else {
+            let parent = self
+                .loops
+                .last_mut()
+                .expect("escaped target below loops.len() should have a parent loop");
             parent.min_escaped_target = parent.min_escaped_target.min(ctx.min_escaped_target);
         }
         self.diverged = false;
         // Zero-iteration fallthrough never runs a `break` refill: only union break empties.
         for (&node, &origin) in &ctx.break_target.emptied {
             if self.empty.nodes[node as usize].empty.is_none() {
-                self.empty.set_empty_raw(node, Some(origin), true);
+                self.empty.set_empty_raw(node, Some(origin));
             }
         }
         self.loop_depth -= 1;
@@ -2997,9 +2844,10 @@ impl MoveWalker<'_, '_> {
     }
 
     fn apply_loop_summary(&mut self, key: usize) {
-        let Some(summary) = self.loop_summaries.remove(&key) else {
-            return;
-        };
+        let summary = self
+            .loop_summaries
+            .remove(&key)
+            .expect("prepass should record every loop summary before walking");
         for (fp, origin) in summary.may_empty {
             tick();
             let node = self.empty.intern(fp.root, &fp.fields);
@@ -3105,12 +2953,7 @@ impl MoveWalker<'_, '_> {
                 self.walk_call(*func, args, expr.span);
             }
             ExprKind::CallValue { callee, args, .. } => {
-                let modes: &[ParamMode] =
-                    if let TypeKind::Function(_, _, fn_modes) = callee.ty.kind() {
-                        fn_modes.get()
-                    } else {
-                        &[]
-                    };
+                let modes = Self::fn_param_modes(callee.ty);
                 self.push_call_frame();
                 self.walk_expr(callee, Demand::Read);
                 self.push_call_held(callee);
@@ -3356,7 +3199,7 @@ impl MoveWalker<'_, '_> {
             ExprKind::Pop { place, span } => {
                 self.walk_place_operands(place);
                 let (root, ref steps, _) = self.extract_place_access(place);
-                self.check_held_overlap(root, steps, *span, true, false);
+                self.check_held_overlap(root, steps, *span, false);
                 let fields = Self::truncated_fields(steps);
                 if let Some((origin, reason)) = self.empty.check_empty(root, &fields) {
                     self.emit_use_after_move(root, &fields, *span, origin, reason);
@@ -3373,7 +3216,7 @@ impl MoveWalker<'_, '_> {
     fn consume_move(&mut self, root: LocalId, fields: &[u32], check_span: Span, mark_span: Span) {
         let steps: Vec<SlotStep> = fields.iter().map(|&f| SlotStep::Field(f)).collect();
         // Rule 2: moving conflicts with any held read (move-only or counted copyable).
-        self.check_held_overlap(root, &steps, check_span, true, true);
+        self.check_held_overlap(root, &steps, check_span, true);
         self.empty
             .mark_empty(root, fields, mark_span, MoveOriginKind::Direct);
     }
@@ -3548,18 +3391,13 @@ impl MoveWalker<'_, '_> {
         }
     }
 
-    fn non_movable_cause(&mut self, e: &Expr) -> CannotMoveCause {
+    fn non_movable_cause(&self, e: &Expr) -> CannotMoveCause {
         if let ExprKind::Index { base, index } = &e.kind {
             CannotMoveCause::Element {
                 array: self.source_text(base.span),
                 index: self.source_text(index.span),
             }
-        } else if let ExprKind::StructField { base, .. } = &e.kind {
-            if let ExprKind::Local(id) = base.kind
-                && !self.can_give_up(id)
-            {
-                return self.role_cannot_move_cause(id, e.ty);
-            }
+        } else if matches!(&e.kind, ExprKind::StructField { .. }) {
             CannotMoveCause::TemporaryPart
         } else if let ExprKind::IfSome { origin, .. } = &e.kind
             && let IfSomeOrigin::SafeAccess { source } = **origin
@@ -3589,12 +3427,7 @@ impl MoveWalker<'_, '_> {
     }
 
     fn walk_call(&mut self, func: FuncId, args: &[Expr], call_span: Span) {
-        let Some(sig) = self.checker.signatures.get(func.0) else {
-            for arg in args {
-                self.walk_expr(arg, Demand::Read);
-            }
-            return;
-        };
+        let sig = &self.checker.signatures[func.0];
         let has_self = sig.self_mode != ParamMode::Plain || sig.params.len() + 1 == args.len();
         let move_self_method = sig.self_mode.is_move().then(|| sig.name.clone());
         let mut modes = Vec::with_capacity(args.len());
@@ -3602,9 +3435,6 @@ impl MoveWalker<'_, '_> {
             modes.push(sig.self_mode);
         }
         modes.extend(sig.modes.iter().copied());
-        while modes.len() < args.len() {
-            modes.push(ParamMode::Plain);
-        }
         self.walk_call_with_modes(args, &modes, move_self_method.as_deref(), call_span);
     }
 
@@ -3617,7 +3447,6 @@ impl MoveWalker<'_, '_> {
     ) {
         self.push_call_frame();
         if let Some(method_name) = move_self_method
-            && !args.is_empty()
             && Self::extract_field_path(&args[0]).is_some()
         {
             // Place `move self` receiver is evaluated and moved AFTER arguments.
@@ -3716,21 +3545,18 @@ impl MoveWalker<'_, '_> {
     ) {
         if let Some(s) = safe {
             self.walk_place_operands(&s.place);
-            let recv_access = Some(self.extract_place_access(&s.place));
+            let (root, steps, _) = self.extract_place_access(&s.place);
             let recv_span = muts.first().map_or(call_span, |m| m.span);
             let mut already_empty = false;
-            if let Some((root, ref steps, _)) = recv_access {
-                let fields = Self::truncated_fields(steps);
-                if let Some((origin, _)) = self.empty.check_empty(root, &fields) {
-                    self.emit_use_after_move(root, &fields, recv_span, origin, EmptyReason::Take);
-                    already_empty = true;
-                }
+            let fields = Self::truncated_fields(&steps);
+            if let Some((origin, _)) = self.empty.check_empty(root, &fields) {
+                self.emit_use_after_move(root, &fields, recv_span, origin, EmptyReason::Take);
+                already_empty = true;
             }
             self.walk_branch(
                 |this| {
                     this.walk_block(&s.lets, Demand::Discard);
                     let recv_override = if s.plain.is_none()
-                        && let Some((root, steps, _)) = recv_access
                         && let Some(m0) = muts.first()
                     {
                         Some((
@@ -3740,7 +3566,6 @@ impl MoveWalker<'_, '_> {
                                 steps,
                                 span: recv_span,
                                 move_only: this.is_move_only(m0.read.ty),
-                                is_take: true,
                                 is_move_recv: false,
                                 may_be_counted: this.may_be_counted(m0.read.ty),
                             },
@@ -3772,9 +3597,7 @@ impl MoveWalker<'_, '_> {
         let temp_set: FxHashMap<LocalId, &tir::MutArg> = muts.iter().map(|m| (m.temp, m)).collect();
         let (callee_expr, args, modes, move_self_method) =
             if let ExprKind::Call { func, args, .. } = &call.kind {
-                let Some(sig) = self.checker.signatures.get(func.0) else {
-                    return;
-                };
+                let sig = &self.checker.signatures[func.0];
                 let has_self =
                     sig.self_mode != ParamMode::Plain || sig.params.len() + 1 == args.len();
                 let mut modes = Vec::with_capacity(args.len());
@@ -3789,12 +3612,7 @@ impl MoveWalker<'_, '_> {
                     sig.self_mode.is_move().then(|| sig.name.clone()),
                 )
             } else if let ExprKind::CallValue { callee, args, .. } = &call.kind {
-                let modes: Vec<ParamMode> =
-                    if let TypeKind::Function(_, _, fn_modes) = callee.ty.kind() {
-                        fn_modes.get().to_vec()
-                    } else {
-                        vec![ParamMode::Plain; args.len()]
-                    };
+                let modes = Self::fn_param_modes(callee.ty).to_vec();
                 (Some(callee.as_ref()), args.as_slice(), modes, None)
             } else if let ExprKind::InterfaceCall {
                 interface,
@@ -3816,9 +3634,8 @@ impl MoveWalker<'_, '_> {
                 return;
             };
 
-        let defer_move_self = move_self_method.is_some()
-            && !args.is_empty()
-            && Self::extract_field_path(&args[0]).is_some();
+        let defer_move_self = move_self_method
+            .and_then(|name| Self::extract_field_path(&args[0]).map(|fp| (name, fp)));
 
         self.push_call_frame();
         if let Some(callee) = callee_expr {
@@ -3827,9 +3644,9 @@ impl MoveWalker<'_, '_> {
         }
         // Step 1: evaluate non-mut args left-to-right, holding plain place reads.
         let mut mut_slots: Vec<(CallSlot, bool)> = Vec::new();
-        let mut copy_in_parts: Vec<(&tir::MutArg, bool)> = Vec::new();
+        let mut copy_in_parts: Vec<&tir::MutArg> = Vec::new();
         for (i, arg) in args.iter().enumerate() {
-            if defer_move_self && i == 0 {
+            if defer_move_self.is_some() && i == 0 {
                 continue;
             }
             if let ExprKind::Local(id) = arg.kind
@@ -3838,9 +3655,7 @@ impl MoveWalker<'_, '_> {
                 for stmt in &m.setup {
                     self.walk_stmt(stmt);
                 }
-                if recv_override.as_ref().is_some_and(|(t, _, _)| *t == id)
-                    && let Some((_, slot, skip_empty)) = recv_override.take()
-                {
+                if let Some((_, slot, skip_empty)) = recv_override.take_if(|(t, _, _)| *t == id) {
                     mut_slots.push((slot, skip_empty));
                 } else if let Some((root, steps)) = self.extract_access_path(&m.read) {
                     self.walk_access_index_operands(&m.read);
@@ -3850,15 +3665,13 @@ impl MoveWalker<'_, '_> {
                             steps,
                             span: m.span,
                             move_only: self.is_move_only(m.read.ty),
-                            is_take: true,
                             is_move_recv: false,
                             may_be_counted: self.may_be_counted(m.read.ty),
                         },
                         false,
                     ));
-                    copy_in_parts.push((m, true));
                 } else {
-                    copy_in_parts.push((m, false));
+                    copy_in_parts.push(m);
                 }
                 continue;
             }
@@ -3877,7 +3690,7 @@ impl MoveWalker<'_, '_> {
         // Step 2: check takes against HeldTrie, open calls, each other, and EmptyState.
         let mut root_tries: FxHashMap<LocalId, SlotNode> = FxHashMap::default();
         for (slot, skip_empty) in &mut_slots {
-            self.check_held_overlap(slot.root, &slot.steps, slot.span, true, false);
+            self.check_held_overlap(slot.root, &slot.steps, slot.span, false);
             // Group takes by root in a linear trie (recorded exception only for mixed lit+dyn).
             let mut conflicts = Vec::new();
             let trie = root_tries.entry(slot.root).or_default();
@@ -3908,40 +3721,36 @@ impl MoveWalker<'_, '_> {
             }
         }
         // Match `mir/lower.rs::copy_in_part`: walk any non-extracted `m.read`.
-        for (m, read_extracted) in copy_in_parts {
-            if !read_extracted {
-                self.walk_expr(&m.read, Demand::Read);
-            }
+        for m in copy_in_parts {
+            self.walk_expr(&m.read, Demand::Read);
         }
-        if defer_move_self && let Some(ref method_name) = move_self_method {
+        if let Some((method_name, fp)) = defer_move_self {
             let recv = &args[0];
-            if let Some((root, steps)) = self.extract_access_path(recv) {
-                let mut conflicts = Vec::new();
-                let recv_slot = CallSlot {
-                    root,
-                    steps,
-                    span: recv.span,
-                    move_only: self.is_move_only(recv.ty),
-                    is_take: true,
-                    is_move_recv: true,
-                    may_be_counted: self.may_be_counted(recv.ty),
-                };
-                if let Some(trie) = root_tries.get_mut(&recv_slot.root) {
-                    insert_and_check_slot(trie, &recv_slot, 0, &mut conflicts);
-                    for (prev, cur, idx_overlap) in conflicts {
-                        self.checker.error(DiagnosticKind::Overlap {
-                            name: self.format_call_slot(&prev),
-                            reached: self.format_call_slot(&cur),
-                            at: cur.span,
-                            earlier: prev.span,
-                            earlier_kind: OverlapEarlier::Take {
-                                index_overlap: idx_overlap,
-                            },
-                        });
-                    }
+            let steps: Vec<SlotStep> = fp.fields.iter().map(|&f| SlotStep::Field(f)).collect();
+            let mut conflicts = Vec::new();
+            let recv_slot = CallSlot {
+                root: fp.root,
+                steps,
+                span: recv.span,
+                move_only: self.is_move_only(recv.ty),
+                is_move_recv: true,
+                may_be_counted: self.may_be_counted(recv.ty),
+            };
+            if let Some(trie) = root_tries.get_mut(&recv_slot.root) {
+                insert_and_check_slot(trie, &recv_slot, 0, &mut conflicts);
+                for (prev, cur, idx_overlap) in conflicts {
+                    self.checker.error(DiagnosticKind::Overlap {
+                        name: self.format_call_slot(&prev),
+                        reached: self.format_call_slot(&cur),
+                        at: cur.span,
+                        earlier: prev.span,
+                        earlier_kind: OverlapEarlier::Take {
+                            index_overlap: idx_overlap,
+                        },
+                    });
                 }
             }
-            self.check_move_self_receiver(recv, method_name, call_span);
+            self.check_move_self_receiver(recv, &method_name, call_span);
         }
         self.pop_call_frame();
     }
@@ -3991,7 +3800,6 @@ impl MoveWalker<'_, '_> {
                 steps,
                 span: arg.span,
                 move_only,
-                is_take: false,
                 is_move_recv: false,
                 may_be_counted,
             };
@@ -4009,17 +3817,10 @@ impl MoveWalker<'_, '_> {
                 return true;
             }
         }
-        self.held.find_overlap(root, fields, true).is_some()
+        self.held.find_overlap(root, fields).is_some()
     }
 
-    fn check_held_overlap(
-        &mut self,
-        root: LocalId,
-        steps: &[SlotStep],
-        at: Span,
-        is_write_or_move: bool,
-        is_move: bool,
-    ) {
+    fn check_held_overlap(&mut self, root: LocalId, steps: &[SlotStep], at: Span, is_move: bool) {
         // Check active open-call held reads in `O(depth)`.
         if let Some(trie) = self.call_held_roots.get(&root)
             && let Some(held) = trie.find_held_overlap(steps, 0, is_move)
@@ -4037,22 +3838,20 @@ impl MoveWalker<'_, '_> {
             return;
         }
         // Check active read bindings / guards in `HeldTrie`.
-        if is_write_or_move || is_move {
-            let fields = Self::truncated_fields(steps);
-            if let Some((node, entry)) = self.held.find_overlap(root, &fields, is_move) {
-                let (hroot, hfields) = self.held.field_path(node);
-                let name = self.format_path(hroot, &hfields);
-                let reached = self.format_slot(root, steps);
-                let earlier = entry.span;
-                let earlier_kind = entry.kind.clone();
-                self.checker.error(DiagnosticKind::Overlap {
-                    name,
-                    reached,
-                    at,
-                    earlier,
-                    earlier_kind,
-                });
-            }
+        let fields = Self::truncated_fields(steps);
+        if let Some((node, entry)) = self.held.find_overlap(root, &fields) {
+            let (hroot, hfields) = self.held.field_path(node);
+            let name = self.format_path(hroot, &hfields);
+            let reached = self.format_slot(root, steps);
+            let earlier = entry.span;
+            let earlier_kind = entry.kind.clone();
+            self.checker.error(DiagnosticKind::Overlap {
+                name,
+                reached,
+                at,
+                earlier,
+                earlier_kind,
+            });
         }
     }
 
@@ -4109,15 +3908,13 @@ impl MoveWalker<'_, '_> {
                 }
                 self.walk_expr(scrutinee, Demand::Read);
                 let scrut_text = self.source_text(source);
-                if bind.0 < self.roles.len() {
-                    self.roles[bind.0] = LocalRole::ReadBinding {
-                        scrutinee: scrut_text,
-                        is_for: false,
-                        is_guard: false,
-                        is_safe_access: true,
-                        fix_target: None,
-                    };
-                }
+                self.roles[bind.0] = LocalRole::ReadBinding {
+                    scrutinee: scrut_text,
+                    is_for: false,
+                    is_guard: false,
+                    is_safe_access: true,
+                    fix_target: None,
+                };
                 self.walk_branch(
                     |this| {
                         this.push_call_frame();
@@ -4126,9 +3923,10 @@ impl MoveWalker<'_, '_> {
                         this.pop_call_frame();
                     },
                     |this| {
-                        if let Some(eb) = else_block {
-                            this.walk_block(eb, demand);
-                        }
+                        let eb = else_block
+                            .as_ref()
+                            .expect("safe access `IfSome` should always have an else block");
+                        this.walk_block(eb, demand);
                     },
                 );
             }
@@ -4157,31 +3955,28 @@ impl MoveWalker<'_, '_> {
                         OverlapEarlier::ReadBinding {
                             binding: self.local_name(bind),
                         },
-                        true,
                     ))
                 } else {
                     None
                 };
-                if bind.0 < self.roles.len() {
-                    if is_move || scrut_access.is_none() {
-                        self.roles[bind.0] = LocalRole::OwnedBinding;
-                    } else if let Some((root, ref steps)) = scrut_access {
-                        let fields = Self::truncated_fields(steps);
-                        let fix_target = self.make_scrutinee_fix(
-                            root,
-                            steps,
-                            &fields,
-                            scrutinee.span,
-                            is_move_only_bind,
-                        );
-                        self.roles[bind.0] = LocalRole::ReadBinding {
-                            scrutinee: self.source_text(scrutinee.span),
-                            is_for: false,
-                            is_guard: false,
-                            is_safe_access: false,
-                            fix_target,
-                        };
-                    }
+                if let Some((root, steps)) = scrut_access.as_ref().filter(|_| !is_move) {
+                    let fields = Self::truncated_fields(steps);
+                    let fix_target = self.make_scrutinee_fix(
+                        *root,
+                        steps,
+                        &fields,
+                        scrutinee.span,
+                        is_move_only_bind,
+                    );
+                    self.roles[bind.0] = LocalRole::ReadBinding {
+                        scrutinee: self.source_text(scrutinee.span),
+                        is_for: false,
+                        is_guard: false,
+                        is_safe_access: false,
+                        fix_target,
+                    };
+                } else {
+                    self.roles[bind.0] = LocalRole::OwnedBinding;
                 }
                 self.walk_branch(
                     |this| {
@@ -4228,15 +4023,13 @@ impl MoveWalker<'_, '_> {
             if let Some(guard) = &arm.guard {
                 // In a guard, all pattern bindings only read, and the scrutinee is held.
                 for &b in &arm.bindings {
-                    if b.0 < self.roles.len() {
-                        self.roles[b.0] = LocalRole::ReadBinding {
-                            scrutinee: scrut_text.clone(),
-                            is_for: false,
-                            is_guard: true,
-                            is_safe_access: false,
-                            fix_target: None,
-                        };
-                    }
+                    self.roles[b.0] = LocalRole::ReadBinding {
+                        scrutinee: scrut_text.clone(),
+                        is_for: false,
+                        is_guard: true,
+                        is_safe_access: false,
+                        fix_target: None,
+                    };
                 }
                 let gh = if !is_move
                     && scrut_move_only
@@ -4245,7 +4038,7 @@ impl MoveWalker<'_, '_> {
                     let fields = Self::truncated_fields(steps);
                     Some(
                         self.held
-                            .push(root, &fields, guard.span, OverlapEarlier::Guard, true),
+                            .push(root, &fields, guard.span, OverlapEarlier::Guard),
                     )
                 } else {
                     None
@@ -4268,7 +4061,7 @@ impl MoveWalker<'_, '_> {
                     self.diverged = false;
                     let b = surviving.len();
                     for (node, o) in g_emptied {
-                        self.empty.set_empty_raw(node, Some(o.as_branch()), true);
+                        self.empty.set_empty_raw(node, Some(o.as_branch()));
                         guard_first.entry(node).or_insert((b, o));
                     }
                     break;
@@ -4279,38 +4072,30 @@ impl MoveWalker<'_, '_> {
             for &b in &arm.bindings {
                 let b_ty = self.func.locals[b.0].ty;
                 let b_move_only = self.is_move_only(b_ty);
-                if b.0 < self.roles.len() {
-                    if is_move || scrut_access.is_none() {
-                        self.roles[b.0] = LocalRole::OwnedBinding;
-                    } else if let Some((root, ref steps)) = scrut_access {
-                        let fields = Self::truncated_fields(steps);
-                        if b_move_only || (scrut_move_only && self.may_be_counted(b_ty)) {
-                            let h = self.held.push(
-                                root,
-                                &fields,
-                                scrutinee.span,
-                                OverlapEarlier::ReadBinding {
-                                    binding: self.local_name(b),
-                                },
-                                true,
-                            );
-                            arm_held.push(h);
-                        }
-                        let fix_target = self.make_scrutinee_fix(
-                            root,
-                            steps,
+                if let Some((root, steps)) = scrut_access.as_ref().filter(|_| !is_move) {
+                    let fields = Self::truncated_fields(steps);
+                    if b_move_only || (scrut_move_only && self.may_be_counted(b_ty)) {
+                        let h = self.held.push(
+                            *root,
                             &fields,
                             scrutinee.span,
-                            b_move_only,
+                            OverlapEarlier::ReadBinding {
+                                binding: self.local_name(b),
+                            },
                         );
-                        self.roles[b.0] = LocalRole::ReadBinding {
-                            scrutinee: scrut_text.clone(),
-                            is_for: false,
-                            is_guard: false,
-                            is_safe_access: false,
-                            fix_target,
-                        };
+                        arm_held.push(h);
                     }
+                    let fix_target =
+                        self.make_scrutinee_fix(*root, steps, &fields, scrutinee.span, b_move_only);
+                    self.roles[b.0] = LocalRole::ReadBinding {
+                        scrutinee: scrut_text.clone(),
+                        is_for: false,
+                        is_guard: false,
+                        is_safe_access: false,
+                        fix_target,
+                    };
+                } else {
+                    self.roles[b.0] = LocalRole::OwnedBinding;
                 }
             }
             self.walk_block(&arm.body, branch_demand);
@@ -4324,7 +4109,7 @@ impl MoveWalker<'_, '_> {
             self.empty.rollback(arm_mark);
             self.diverged = false;
             for (node, o) in g_emptied {
-                self.empty.set_empty_raw(node, Some(o.as_branch()), true);
+                self.empty.set_empty_raw(node, Some(o.as_branch()));
                 guard_first.entry(node).or_insert((arm_idx, o));
             }
         }
@@ -4363,9 +4148,9 @@ impl MoveWalker<'_, '_> {
             for (node, (fill_count, _guard_fills, empty_origin)) in merged {
                 tick();
                 if let Some(o) = empty_origin {
-                    self.empty.set_empty_raw(node, Some(o), true);
+                    self.empty.set_empty_raw(node, Some(o));
                 } else if fill_count == k {
-                    self.empty.set_empty_raw(node, None, true);
+                    self.empty.set_empty_raw(node, None);
                 }
             }
         }
@@ -4440,22 +4225,19 @@ impl MoveWalker<'_, '_> {
         let mut empties = Vec::with_capacity(active_ids.len());
         for id in active_ids {
             tick();
-            let Some(&declared) = self.mut_param_declared.get(&id) else {
-                continue;
-            };
+            let declared = self.mut_param_declared[&id];
             let node = self.empty.get_root(id);
-            if node != NO_NODE
-                && self.empty.nodes[node as usize].empty_count > 0
-                && let Some(origin) = self.empty.find_empty_descendant(node)
-            {
-                let (mroot, mfields) = self.empty.root_and_fields(origin.moved_node);
-                empties.push((
-                    self.local_name(id),
-                    self.format_path(mroot, &mfields),
-                    origin.span,
-                    declared,
-                ));
-            }
+            let origin = self
+                .empty
+                .find_empty_descendant(node)
+                .expect("active empty mut root should have an empty descendant");
+            let (mroot, mfields) = self.empty.root_and_fields(origin.moved_node);
+            empties.push((
+                self.local_name(id),
+                self.format_path(mroot, &mfields),
+                origin.span,
+                declared,
+            ));
         }
         for (name, moved_path, moved_at, declared) in empties {
             if let Some(at) = declared {
@@ -4487,12 +4269,8 @@ impl MoveWalker<'_, '_> {
     ) {
         let name = self.local_name(root);
         let path = self.format_path(root, fields);
-        let moved_path = if origin.moved_node == NO_NODE {
-            path.clone()
-        } else {
-            let (mr, mf) = self.empty.root_and_fields(origin.moved_node);
-            self.format_path(mr, &mf)
-        };
+        let (mr, mf) = self.empty.root_and_fields(origin.moved_node);
+        let moved_path = self.format_path(mr, &mf);
         self.checker.error(DiagnosticKind::UseAfterMove {
             name,
             path,
@@ -4512,7 +4290,7 @@ impl MoveWalker<'_, '_> {
         if self.loop_depth > 0 {
             return true;
         }
-        if self.use_index.is_none() {
+        let index = self.use_index.get_or_insert_with(|| {
             let mut builder = UseIndexBuilder {
                 index: UseIndex::new(self.func.locals.len()),
                 order: 0,
@@ -4520,11 +4298,8 @@ impl MoveWalker<'_, '_> {
                 signatures: &self.checker.signatures,
             };
             builder.visit_block(&self.func.body);
-            self.use_index = Some(builder.index);
-        }
-        let Some(index) = self.use_index.as_ref() else {
-            return true;
-        };
+            builder.index
+        });
         index.is_used_later(root, fields, after_span)
     }
 }
@@ -4559,9 +4334,6 @@ impl UseIndex {
 
     fn root_node(&mut self, local: LocalId) -> u32 {
         let idx = local.0;
-        if idx >= self.roots.len() {
-            self.roots.resize(idx + 1, NO_NODE);
-        }
         let existing = self.roots[idx];
         if existing != NO_NODE {
             return existing;
@@ -4602,17 +4374,11 @@ impl UseIndex {
 
     fn record_use(&mut self, root: LocalId, fields: &[u32], order: u32) {
         let node = self.intern(root, fields);
-        let n = &mut self.nodes[node as usize];
-        if order > n.max_self_order {
-            n.max_self_order = order;
-        }
+        self.nodes[node as usize].max_self_order = order;
         let mut cur = node;
         while cur != NO_NODE {
             tick();
             let c = &mut self.nodes[cur as usize];
-            if c.max_subtree_order >= order {
-                break;
-            }
             c.max_subtree_order = order;
             cur = c.parent;
         }
@@ -4626,9 +4392,6 @@ impl UseIndex {
         while cur != NO_NODE {
             tick();
             let c = &mut self.nodes[cur as usize];
-            if c.max_strict_desc_assign >= order {
-                break;
-            }
             c.max_strict_desc_assign = order;
             cur = c.parent;
         }
@@ -4638,9 +4401,7 @@ impl UseIndex {
         let Some(&after_order) = self.span_exit_order.get(&after_span) else {
             return true;
         };
-        let Some(&root_node) = self.roots.get(root.0) else {
-            return false;
-        };
+        let root_node = self.roots[root.0];
         if root_node == NO_NODE {
             return false;
         }
@@ -5097,4 +4858,90 @@ fn replay_pre_jump(
     }
     dest.record_jump(outer);
     outer.rollback(mark);
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slot_node_and_pre_state_should_cover_overlap_and_gen_edges() {
+        assert!(!SlotStep::AnyIndex.is_exact_e0171_match(SlotStep::AnyIndex));
+        assert!(SlotStep::Field(0).is_exact_e0171_match(SlotStep::Field(0)));
+        assert!(!SlotStep::Field(0).is_exact_e0171_match(SlotStep::Field(1)));
+
+        let mk_slot = |steps: Vec<SlotStep>, move_only: bool, may_be_counted: bool| CallSlot {
+            root: LocalId(0),
+            steps,
+            span: Span::new(0, 1),
+            move_only,
+            is_move_recv: false,
+            may_be_counted,
+        };
+
+        let mut trie = SlotNode::default();
+        assert!(trie.pop_held(&[], 0).is_none());
+        // Insert copyable counted entry and move-only child entries under field, lit, and dynamic.
+        trie.insert_held(mk_slot(vec![], false, true), 0);
+        trie.insert_held(mk_slot(vec![SlotStep::Field(0)], true, true), 0);
+        trie.insert_held(mk_slot(vec![SlotStep::LitIndex(1)], false, true), 0);
+        trie.insert_held(mk_slot(vec![SlotStep::AnyIndex], false, true), 0);
+        // `is_move = false` skips copyable entry at root and finds move-only child in subtree.
+        assert!(trie.find_held_overlap(&[], 0, false).is_some());
+        assert!(trie.find_held_in_subtree(false).is_some());
+        // `is_move = true` matches counted copyable entries at root and in lit/dynamic subtrees.
+        assert!(trie.find_held_overlap(&[], 0, true).is_some());
+        assert!(
+            trie.find_held_overlap(&[SlotStep::LitIndex(1)], 0, true)
+                .is_some()
+        );
+        assert!(
+            trie.find_held_overlap(&[SlotStep::AnyIndex], 0, true)
+                .is_some()
+        );
+        // Non-matching kind returns `None`.
+        let mut copy_only = SlotNode::default();
+        copy_only.insert_held(mk_slot(vec![SlotStep::Field(0)], false, false), 0);
+        assert!(copy_only.find_held_in_subtree(false).is_none());
+        assert!(copy_only.find_held_in_subtree(true).is_none());
+        // `slot_pair_conflicts` with non-conflicting slots at subtree.
+        let mut conflicts = Vec::new();
+        insert_and_check_slot(
+            &mut copy_only,
+            &mk_slot(vec![SlotStep::Field(0)], false, false),
+            0,
+            &mut conflicts,
+        );
+        assert!(conflicts.is_empty());
+
+        // `PreState`: out-of-bounds root growth, nested active children, re-empty with fill_id.
+        let mut pre = PreState::new(1);
+        pre.clear_root(LocalId(4));
+        let origin = MoveOrigin {
+            span: Span::new(0, 1),
+            kind: MoveOriginKind::Branch,
+            moved_node: 0,
+        };
+        let p_a = FieldPath {
+            root: LocalId(2),
+            fields: vec![0, 1],
+        };
+        let p_b = FieldPath {
+            root: LocalId(2),
+            fields: vec![0, 2],
+        };
+        pre.set_gen(&p_a, origin);
+        pre.set_gen(&p_b, origin);
+        let node_a = pre.intern(p_a.root, &p_a.fields);
+        pre.current_loop_id = 1;
+        pre.set_fill_raw(node_a, 1, true);
+        // Re-setting same emptied origin while `fill_id != 0` clears `fill_id`.
+        pre.set_gen_raw(node_a, Some(origin), true);
+        assert_eq!(pre.nodes[node_a as usize].fill_id, 0);
+        // Clearing `p_a` leaves `p_b` active, then clearing root removes remaining.
+        pre.set_gen_raw(node_a, None, true);
+        pre.clear_root(LocalId(2));
+        assert_eq!(pre.nodes[pre.roots[2] as usize].emptied_count, 0);
+    }
 }

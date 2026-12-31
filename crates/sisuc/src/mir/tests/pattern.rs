@@ -1109,3 +1109,148 @@ fn sibling_move_or_should_grow_linearly_in_blocks() {
         "b4={b4}, b8={b8}, b16={b16}"
     );
 }
+
+#[test]
+fn move_only_or_patterns_and_diverging_scrutinees_should_lower_and_certify() {
+    let src = "\
+struct File: NoCopy {
+    name: string
+    fn close(move self) -> i64 { self.name.len() }
+}
+enum Tree { Leaf(i64); Node(Tree?, i64) }
+enum Mixed {
+    A(i64, Tree?, File, i64)
+    B(i64, Tree?, File, i64)
+}
+fn open() -> File { File(name: \"x\") }
+fn mk_mixed() -> Mixed { Mixed.A(1, Tree.Leaf(2), open(), 1) }
+
+fn or_and_struct_match() -> i64 {
+    let r1 = match mk_mixed() {
+        Mixed.A(n, Some(t), f, 1 | 2) | Mixed.B(n, Some(t), f, 3 | 4) => {
+            let _ = t
+            n + f.close()
+        }
+        Mixed.A(n, None, f, _) | Mixed.B(n, None, f, _) => n + f.close()
+        Mixed.A(n, _, f, _) | Mixed.B(n, _, f, _) => n + f.close()
+    }
+    let opt_f: File? = open()
+    let r2 = match move opt_f {
+        Some(f) => f.close()
+        None => 0
+    }
+    r1 + r2
+}
+
+fn diverging_scrutinee_and_guard(flag: bool, opts: [File?], arr: [Mixed]) -> i64 {
+    let mut acc = 0
+    if let f = opts[0] { acc += f.name.len() }
+    if flag {
+        if let f = opts[if flag { return 1 } else { 0 }] { acc += f.name.len() }
+    }
+    if flag {
+        let f = opts[if flag { return 2 } else { 0 }] else { return 3 }
+        acc += f.name.len()
+    }
+    if flag {
+        let _ = match arr[if flag { return 4 } else { 0 }] {
+            Mixed.A(n, _, _, _) | Mixed.B(n, _, _, _) => n
+        }
+    }
+    if flag {
+        if let Mixed.A(n, _, _, _) = arr[if flag { return 5 } else { 0 }] { acc += n }
+    }
+    acc + match 1 {
+        v if { if flag { return 6 }; v == 1 } => v
+        _ => 0
+    }
+}
+
+fn main() {
+    print(or_and_struct_match())
+    print(diverging_scrutinee_and_guard(false, [open()], [mk_mixed()]))
+}
+";
+    let printed = built(src);
+    assert!(printed.contains("fn or_and_struct_match"), "{printed}");
+    assert!(
+        printed.contains("fn diverging_scrutinee_and_guard"),
+        "{printed}"
+    );
+}
+
+#[test]
+fn recursive_copy_and_move_only_or_patterns_and_let_else_should_lower_and_certify() {
+    let src = "\
+struct File: NoCopy {
+    s: string
+    fn close(move self) -> i64 { self.s.len() }
+}
+struct IdxHolder { i: i64 }
+enum Tree {
+    Node(Tree, string)
+    Alt(Tree, string)
+    Opt(Tree?, string)
+    Leaf(string)
+}
+enum MTree {
+    Node(MTree)
+    Alt(MTree)
+    Leaf(File)
+}
+fn open() -> File { File(s: \"f\") }
+fn mk_tree() -> Tree { Tree.Node(Tree.Node(Tree.Leaf(\"a\"), \"b\"), \"c\") }
+fn mk_opt_tree() -> Tree { Tree.Opt(Tree.Opt(Tree.Leaf(\"d\"), \"e\"), \"f\") }
+fn mk_mtree() -> MTree { MTree.Node(MTree.Leaf(open())) }
+
+fn recursive_or_and_borrowed_places(arr: [File?], h: IdxHolder, move opt_mo: File?) -> i64 {
+    let immut_i = 0
+    let a1 = match arr[h.i] { Some(f) => f.s.len(); None => 0 }
+    let a2 = match arr[immut_i] { Some(f) => f.s.len(); None => 0 }
+    let Some(mf) = move opt_mo else { return a1 + a2 }
+    let t1 = mk_tree()
+    let r1 = match move t1 {
+        Tree.Node(Tree.Node(Tree.Leaf(s), _), _) | Tree.Alt(Tree.Node(Tree.Leaf(s), _), _) => s.len()
+        Tree.Node(sub, _) | Tree.Alt(sub, _) => match sub {
+            Tree.Leaf(s) => s.len()
+            _ => 0
+        }
+        _ => 0
+    }
+    let t2 = mk_opt_tree()
+    let r2 = match move t2 {
+        Tree.Opt(Some(Tree.Opt(Some(Tree.Leaf(s)), _)), _) | Tree.Node(Tree.Opt(Some(Tree.Leaf(s)), _), _) => s.len()
+        _ => 0
+    }
+    let mt = mk_mtree()
+    let r3 = match move mt {
+        MTree.Node(sub) | MTree.Alt(sub) => match move sub {
+            MTree.Leaf(f) => f.close()
+            _ => 0
+        }
+        MTree.Leaf(f) => f.close()
+    }
+    let r4 = if h.i < 0 {
+        match arr[if h.i < 0 { return 0 } else { 0 }] {
+            Some(f) if (if h.i < 0 { return 1 } else { true }) => f.s.len()
+            _ => 0
+        }
+    } else {
+        match 1 {
+            v if (if h.i < 0 { return 2 } else { v == 1 }) => v
+            _ => 0
+        }
+    }
+    a1 + a2 + mf.close() + r1 + r2 + r3 + r4
+}
+
+fn main() {
+    print(recursive_or_and_borrowed_places([open()], IdxHolder(i: 0), open()))
+}
+";
+    let printed = built(src);
+    assert!(
+        printed.contains("fn recursive_or_and_borrowed_places"),
+        "{printed}"
+    );
+}

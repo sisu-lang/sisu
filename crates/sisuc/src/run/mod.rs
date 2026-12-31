@@ -566,4 +566,29 @@ mod tests {
             ))
         );
     }
+
+    #[test]
+    fn run_uncached_after_summary_should_report_parse_error_when_program_absent() {
+        let backend = Backend {
+            level: crate::codegen::OptLevel::O0,
+            rc_checks: false,
+            linker: None,
+            allocator: None,
+            sanitize: None,
+            units: None,
+            takes: crate::mir::Takes::On,
+        };
+        let format = Format::Text;
+        let runtime = PathBuf::from("/nonexistent_runtime.a");
+        let ctx = RunContext {
+            format: &format,
+            name: "bad.sisu",
+            text: "fn main( {\n",
+            runtime: &runtime,
+            args: &[],
+            backend: &backend,
+            verbose: false,
+        };
+        assert_eq!(spawn_fallback(&ctx, None).err(), Some(ExitCode::FAILURE));
+    }
 }

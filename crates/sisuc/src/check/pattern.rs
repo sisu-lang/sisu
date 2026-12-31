@@ -939,14 +939,17 @@ impl Checker<'_> {
         }
         let open = self.table.is_open_var(ty) && !self.table.is_open_float(ty);
         let names_only = !matchable(ty) && !open;
+        if names_only
+            && matches!(
+                p.kind,
+                ast::PatternKind::None
+                    | ast::PatternKind::Literal(_)
+                    | ast::PatternKind::Range { .. }
+            )
+        {
+            return Err(self.only_names(ty, p.span));
+        }
         match &p.kind {
-            ast::PatternKind::None
-            | ast::PatternKind::Literal(_)
-            | ast::PatternKind::Range { .. }
-                if names_only =>
-            {
-                Err(self.only_names(ty, p.span))
-            }
             ast::PatternKind::Literal(literal) => {
                 if open {
                     let target = match literal {
@@ -1211,10 +1214,6 @@ impl Checker<'_> {
     /// `None` match the optional itself, a variant, literal or range pattern matches the value
     /// inside, each alternative of an `|` takes this rule, and a name or `_` covers the whole
     /// optional. See `pattern`.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one match over the pattern kinds, each arm short"
-    )]
     fn optional_pattern(
         &mut self,
         p: &ast::Pattern,
@@ -1258,14 +1257,7 @@ impl Checker<'_> {
             {
                 let payload = if let Some(q) = qualifier {
                     match self.match_option_qualifier(q, name, p.span, ty, raw_ty, bound.use_span) {
-                        Ok(settled) => {
-                            let TypeKind::Optional(payload) = settled.kind() else {
-                                unreachable!(
-                                    "an optional qualifier should settle to an optional type"
-                                );
-                            };
-                            payload
-                        }
+                        Ok(settled) => crate::types::expect_optional(settled),
                         Err(reported) => {
                             self.poison(p, keyword, bound);
                             return Err(reported);
@@ -2021,9 +2013,7 @@ impl Checker<'_> {
                 Some(base_ty) => base_ty.subst(&fresh),
                 None => Type::intern(TypeKind::Enum(enum_id, TypeArgs::intern(&fresh))),
             };
-            let TypeKind::Enum(_, args) = enum_ty.kind() else {
-                unreachable!("`qualifier_conflict_type` should substitute an enum type");
-            };
+            let (_, args) = crate::types::nominal_of(enum_ty);
             let mut scratch = Bound {
                 top: q.span,
                 use_span: q.span,

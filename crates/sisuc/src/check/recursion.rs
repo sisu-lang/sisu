@@ -258,46 +258,39 @@ impl Walk {
                     flow = flow.then(self.place(&safe.place, open, calls));
                     flow = flow.then(self.block(&safe.lets, open && !flow.recurses, calls));
                 }
-                let (func, callee, call_args) =
-                    if let ExprKind::Call { func, args, .. } = &call.kind {
-                        (Some(*func), None, Some(args.as_slice()))
-                    } else if let ExprKind::CallValue { callee, args, .. } = &call.kind {
-                        (None, Some(callee.as_ref()), Some(args.as_slice()))
-                    } else if let ExprKind::InterfaceCall { args, .. }
-                    | ExprKind::DynCall { args, .. } = &call.kind
-                    {
-                        (None, None, Some(args.as_slice()))
-                    } else {
-                        (None, None, None)
-                    };
-                if let Some(args) = call_args {
-                    if let Some(callee) = callee {
-                        flow = flow.then(self.walk(callee, open && !flow.recurses, calls));
-                    }
-                    let mut rest = muts.iter().peekable();
-                    for arg in args {
-                        if let Some(m) = rest
-                            .next_if(|m| matches!(arg.kind, ExprKind::Local(id) if id == m.temp))
-                        {
-                            for stmt in &m.setup {
-                                flow = flow.then(self.stmt(stmt, open && !flow.recurses, calls));
-                            }
-                        } else {
-                            flow = flow.then(self.walk(arg, open && !flow.recurses, calls));
-                        }
-                    }
-                    let reads = muts.iter().map(|m| &m.read);
-                    flow = flow.then(self.all(reads, open && !flow.recurses, calls));
-                    if func == Some(self.id) {
-                        if open && !flow.recurses {
-                            calls.push(call.span);
-                        }
-                        flow = flow.then(Flow::RECURSE);
-                    }
+                let (func, callee, args) = if let ExprKind::Call { func, args, .. } = &call.kind {
+                    (Some(*func), None, args.as_slice())
+                } else if let ExprKind::CallValue { callee, args, .. } = &call.kind {
+                    (None, Some(callee.as_ref()), args.as_slice())
+                } else if let ExprKind::InterfaceCall { args, .. }
+                | ExprKind::DynCall { args, .. } = &call.kind
+                {
+                    (None, None, args.as_slice())
                 } else {
-                    let reads = muts.iter().map(|m| &m.read);
-                    flow = flow.then(self.all(reads, open && !flow.recurses, calls));
-                    flow = flow.then(self.walk(call, open && !flow.recurses, calls));
+                    unreachable!("`MutCall` should wrap a call expression");
+                };
+                if let Some(callee) = callee {
+                    flow = flow.then(self.walk(callee, open && !flow.recurses, calls));
+                }
+                let mut rest = muts.iter().peekable();
+                for arg in args {
+                    if let Some(m) =
+                        rest.next_if(|m| matches!(arg.kind, ExprKind::Local(id) if id == m.temp))
+                    {
+                        for stmt in &m.setup {
+                            flow = flow.then(self.stmt(stmt, open && !flow.recurses, calls));
+                        }
+                    } else {
+                        flow = flow.then(self.walk(arg, open && !flow.recurses, calls));
+                    }
+                }
+                let reads = muts.iter().map(|m| &m.read);
+                flow = flow.then(self.all(reads, open && !flow.recurses, calls));
+                if func == Some(self.id) {
+                    if open && !flow.recurses {
+                        calls.push(call.span);
+                    }
+                    flow = flow.then(Flow::RECURSE);
                 }
                 flow.then(self.block(back, open && !flow.recurses, calls))
             }
@@ -386,5 +379,71 @@ fn always_matches(pattern: &tir::Pattern) -> bool {
         | tir::PatternKind::Str(_)
         | tir::PatternKind::Some(_)
         | tir::PatternKind::None => false,
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use crate::diagnostic::Code;
+
+    #[test]
+    fn unconditional_recursion_should_warn_across_mut_call_call_value_and_assert_eq() {
+        let src = "\
+struct Boxed { n: i64 }
+extend Boxed {
+    fn bump(mut self, k: i64) -> i64 { self.n += k; self.n }
+}
+interface I { fn step(mut self, k: i64) -> i64 }
+extend Boxed: I {
+    fn step(mut self, k: i64) -> i64 { self.n += k; self.n }
+}
+struct RecEq { n: i64 }
+extend RecEq: Eq {
+    fn eq(self, other: Self) -> bool {
+        assert(self == other)
+        true
+    }
+}
+fn take_mut(mut x: i64, y: i64) -> i64 { x += 1; x + y }
+fn rec_call_val(n: i64) -> (i64) -> i64 {
+    let f = rec_call_val(n)
+    f(n)
+    f
+}
+fn rec_mut_safe(mut b: Boxed?, n: i64) -> i64 {
+    let _ = b?.bump(rec_mut_safe(mut b, n))
+    0
+}
+fn rec_mut_arg(mut x: i64, mut xs: [i64]) -> i64 {
+    let _ = take_mut(mut xs[rec_mut_arg(mut x, mut xs)], rec_mut_arg(mut x, mut xs))
+    0
+}
+fn rec_mut_self(mut x: i64) -> i64 {
+    rec_mut_self(mut x)
+}
+fn rec_mut_self_setup(mut x: i64, mut a: [i64]) -> i64 {
+    let mut b = [0]
+    rec_mut_self_setup(mut b[rec_mut_self_setup(mut x, mut a)], mut a)
+}
+fn rec_safe_idx(mut bs: [Boxed?]) -> i64 {
+    let _ = bs[rec_safe_idx(mut bs)]?.bump(1)
+    0
+}
+fn rec_mut_fnval(f: (mut i64, i64) -> i64, mut x: i64) -> i64 {
+    f(mut x, rec_mut_fnval(f, mut x))
+}
+fn rec_mut_iface<T: I>(mut t: T, n: i64) -> i64 {
+    t.step(rec_mut_iface(mut t, n))
+}
+fn main() {}
+";
+        let (program, ds) = crate::front_end::front_end(src);
+        assert!(program.is_some(), "{ds:?}");
+        let rec_warns = ds
+            .iter()
+            .filter(|d| d.code() == Code::UnconditionalRecursion)
+            .count();
+        assert!(rec_warns >= 5, "expected recursion warnings, got {ds:?}");
     }
 }

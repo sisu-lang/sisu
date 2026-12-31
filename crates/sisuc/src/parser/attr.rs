@@ -47,35 +47,26 @@ impl Parser<'_> {
     pub(super) fn attr_span_from(&self, start: usize) -> Span {
         let mut last_end = self.tokens[start].span.end();
         let mut i = start + 1;
-        if let Some(tok) = self.tokens.get(i)
-            && tok.span.start() == last_end
-            && crate::lexer::is_word(&tok.kind)
-        {
+        let tok = &self.tokens[i];
+        if tok.span.start() == last_end && crate::lexer::is_word(&tok.kind) {
             last_end = tok.span.end();
             i += 1;
-            while let Some(dot) = self.tokens.get(i)
-                && dot.kind == TokenKind::Dot
-                && dot.span.start() == last_end
-                && let Some(seg) = self.tokens.get(i + 1)
-                && seg.span.start() == dot.span.end()
-                && crate::lexer::is_word(&seg.kind)
+            while self.tokens[i].kind == TokenKind::Dot
+                && self.tokens[i].span.start() == last_end
+                && self.tokens[i + 1].span.start() == self.tokens[i].span.end()
+                && crate::lexer::is_word(&self.tokens[i + 1].kind)
             {
-                last_end = seg.span.end();
+                last_end = self.tokens[i + 1].span.end();
                 i += 2;
             }
         }
-        if let Some(open) = self.tokens.get(i)
-            && open.kind == TokenKind::LParen
-            && !self.has_break(last_end, open.span.start())
-        {
+        let open = &self.tokens[i];
+        if open.kind == TokenKind::LParen && !self.has_break(last_end, open.span.start()) {
             let mut depth = 1usize;
             i += 1;
-            while depth > 0
-                && let Some(tok) = self.tokens.get(i)
-                && tok.kind != TokenKind::Eof
-            {
-                last_end = tok.span.end();
-                depth = nested(&tok.kind, depth).unwrap_or(0);
+            while depth > 0 && self.tokens[i].kind != TokenKind::Eof {
+                last_end = self.tokens[i].span.end();
+                depth = nested(&self.tokens[i].kind, depth).unwrap_or(0);
                 i += 1;
             }
         }
@@ -515,5 +506,28 @@ impl Parser<'_> {
         }
         self.skip_newlines();
         last_end
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    #[test]
+    fn attr_parser_should_handle_eof_truncations_and_unterminated_interpolated_args() {
+        let srcs = [
+            "@",
+            "@a.",
+            "@a.b",
+            "@a.b(",
+            "@a\n(1)",
+            "@test(\"{a",
+            "@test(foo",
+            "fn main() { @a.b(1 }",
+            "fn main() { @test(\"{x}\") }",
+        ];
+        for src in srcs {
+            let (_, ds) = crate::front_end::front_end(src);
+            assert!(!ds.is_empty(), "expected error for `{src}`");
+        }
     }
 }

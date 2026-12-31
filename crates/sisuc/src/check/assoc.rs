@@ -491,11 +491,9 @@ impl Checker<'_> {
         if result.len() > 1
             && self.is_iterator(self.lang.iterator)
             && self.is_iterable(self.lang.iterable)
-            && result
-                .iter()
-                .any(|&(i, a, k)| i == self.lang.iterator && a == TypeArgs::NONE && k == 0)
+            && result.iter().any(|&(i, _, _)| i == self.lang.iterator)
         {
-            result.retain(|&(i, a, k)| !(i == self.lang.iterable && a == TypeArgs::NONE && k == 0));
+            result.retain(|&(i, _, _)| i != self.lang.iterable);
         }
         result
     }
@@ -917,12 +915,8 @@ impl AssocReducer<'_, '_> {
                     )
                 } else if let TypeKind::Assoc(owner, owner_iface, owner_args, owner_k) = base.kind()
                 {
-                    let Some(iface_info) = self.interfaces.get(owner_iface.0) else {
-                        return (None, false);
-                    };
-                    let Some(assoc) = iface_info.assoc.get(owner_k as usize) else {
-                        return (None, false);
-                    };
+                    let iface_info = &self.interfaces[owner_iface.0];
+                    let assoc = &iface_info.assoc[owner_k as usize];
                     let mut with = Vec::with_capacity(1 + owner_args.get().len());
                     with.push(owner);
                     with.extend_from_slice(owner_args.get());
@@ -936,7 +930,7 @@ impl AssocReducer<'_, '_> {
                     return (None, false);
                 };
             for b in list.iter().flat_map(Bound::bindings_iter) {
-                if b.declarer != iface || b.k != k || b.iargs.get().len() != iargs.get().len() {
+                if b.declarer != iface || b.k != k {
                     continue;
                 }
                 let (cand_iargs, cand_ty) = match &with {
@@ -959,19 +953,13 @@ impl AssocReducer<'_, '_> {
                 })
                 && let Some(iter_id) = find_iterator_in_bounds(self.interfaces, list)
             {
-                let rhs = match k {
-                    0 => Some(Type::intern(TypeKind::Assoc(
-                        base,
-                        iter_id,
-                        TypeArgs::NONE,
-                        0,
-                    ))),
-                    1 => Some(base),
-                    _ => None,
+                let rhs = if k == 0 {
+                    Type::intern(TypeKind::Assoc(base, iter_id, TypeArgs::NONE, 0))
+                } else {
+                    debug_assert_eq!(k, 1, "Iterable should have only Item (0) and Iter (1)");
+                    base
                 };
-                if rhs.is_some() {
-                    return (rhs, false);
-                }
+                return (Some(rhs), false);
             }
         }
         if lazy.is_empty() {
@@ -1014,9 +1002,7 @@ fn find_iterator_in_bounds(
         if !seen.insert(id) {
             continue;
         }
-        let Some(info) = interfaces.get(id.0) else {
-            continue;
-        };
+        let info = &interfaces[id.0];
         if info.name.span.in_prelude() && info.name.name.as_str() == "Iterator" {
             return Some(id);
         }
@@ -1125,5 +1111,266 @@ pub(super) fn record_stuck_in(loops: &std::cell::RefCell<super::StuckChoices>, s
         {
             known.entry((interface, index, k)).or_insert((assoc, cause));
         }
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use std::rc::Rc;
+
+    use super::*;
+    use crate::ast;
+    use crate::check::infer::Kind;
+    use crate::check::interface::{AssocInfo, Bound, BoundBinding, Bounds, InterfaceInfo};
+    use crate::source::Span;
+    use crate::symbol::Symbol;
+    use crate::tir::{Conformances, InterfaceId, TypeArgs};
+    use crate::types::{Type, TypeKind};
+
+    #[test]
+    fn pick_open_assoc_pair_and_may_normalize_open_should_follow_priority_rules() {
+        let mut table = Table::default();
+        let i0 = InterfaceId(0);
+        let int_v = table.fresh(Kind::Int, Span::new(0, 1));
+        let any_v = table.fresh(Kind::Any, Span::new(1, 2));
+        let int_assoc = Type::intern(TypeKind::Assoc(int_v, i0, TypeArgs::NONE, 0));
+        let any_assoc = Type::intern(TypeKind::Assoc(any_v, i0, TypeArgs::NONE, 0));
+
+        // Int-only on left, Any on right -> prefers right (`Any`).
+        assert_eq!(
+            pick_open_assoc_pair(&table, int_assoc, any_assoc),
+            Some(any_assoc)
+        );
+        // Int-only on both -> falls back to left (`Int`).
+        assert_eq!(
+            pick_open_assoc_pair(&table, int_assoc, int_assoc),
+            Some(int_assoc)
+        );
+
+        // `assoc_may_normalize_open` returns true when `args.has_assoc()` holds on empty
+        // conformances.
+        let conformances = Conformances::default();
+        let args_with_assoc = TypeArgs::intern(&[int_assoc]);
+        assert!(assoc_may_normalize_open(
+            &conformances,
+            Type::I64,
+            i0,
+            args_with_assoc
+        ));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table of reducer fixtures exercises all stopping rules together"
+    )]
+    fn assoc_reducer_should_handle_budget_cycles_chain_limit_and_lazy_args() {
+        let span = Span::new(0, 1);
+        let mk_iface = |name: &str, assocs: &[&str]| InterfaceInfo {
+            name: ast::Ident {
+                name: Symbol::intern(name),
+                span,
+            },
+            type_params: Vec::new(),
+            inherits: Vec::new(),
+            inherits_at: Vec::new(),
+            inherits_failed: false,
+            requirements: Vec::new(),
+            bounds: Vec::new(),
+            assoc: assocs
+                .iter()
+                .map(|a| AssocInfo {
+                    name: ast::Ident {
+                        name: Symbol::intern(a),
+                        span,
+                    },
+                    bounds: Bounds::default(),
+                })
+                .collect(),
+            deprecated: None,
+        };
+
+        let i_a = InterfaceId(0);
+        let i_b = InterfaceId(1);
+        let i_g = InterfaceId(2);
+        let interfaces = vec![
+            mk_iface("A", &["X", "Y"]),
+            mk_iface("B", &["X", "Y"]),
+            mk_iface("G", &["Item"]),
+        ];
+        let param_t = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let assoc_a = |k| Type::intern(TypeKind::Assoc(param_t, i_a, TypeArgs::NONE, k));
+        let assoc_b = |k| Type::intern(TypeKind::Assoc(param_t, i_b, TypeArgs::NONE, k));
+        let assoc_g =
+            |arg| Type::intern(TypeKind::Assoc(param_t, i_g, TypeArgs::intern(&[arg]), 0));
+
+        // 1. Direct self-cycle `T.A.X = T.A.X`, mutual cycle `T.A.Y = T.B.X` & `T.B.X = T.A.Y`,
+        // lazy `cand_iargs` cycle `T.G<T.G<bool>.Item>.Item = i64`, plus reduced mismatch.
+        let bindings = vec![
+            BoundBinding {
+                declarer: i_a,
+                iargs: TypeArgs::NONE,
+                k: 0,
+                ty: assoc_a(0),
+                at: span,
+            },
+            BoundBinding {
+                declarer: i_a,
+                iargs: TypeArgs::NONE,
+                k: 1,
+                ty: assoc_b(0),
+                at: span,
+            },
+            BoundBinding {
+                declarer: i_b,
+                iargs: TypeArgs::NONE,
+                k: 0,
+                ty: assoc_a(1),
+                at: span,
+            },
+            BoundBinding {
+                declarer: i_g,
+                iargs: TypeArgs::intern(&[Type::I64]),
+                k: 0,
+                ty: Type::STRING,
+                at: span,
+            },
+            BoundBinding {
+                declarer: i_g,
+                iargs: TypeArgs::intern(&[assoc_g(Type::BOOL)]),
+                k: 0,
+                ty: Type::I64,
+                at: span,
+            },
+        ];
+        let mut t_bounds = Bounds::default();
+        t_bounds.list.push(Bound {
+            interface: i_a,
+            args: TypeArgs::NONE,
+            bindings: Some(Rc::from(bindings)),
+            at: span,
+        });
+        let scope = vec![t_bounds];
+
+        let mut reducer = AssocReducer::new(&interfaces, &scope);
+        assert_eq!(reducer.step(assoc_a(0)).0, assoc_a(0));
+        assert_eq!(reducer.step(assoc_a(1)).0, assoc_a(1));
+        assert_eq!(reducer.step(assoc_g(Type::BOOL)).0, assoc_g(Type::BOOL));
+
+        // 2. Budget exhaustion on nested assoc and lazy `cand_iargs`.
+        let mut budget = 1usize;
+        let mut r_budget = AssocReducer {
+            budget: Some(&mut budget),
+            ..AssocReducer::new(&interfaces, &scope)
+        };
+        let _ = r_budget.step(assoc_g(assoc_a(1)));
+        assert!(r_budget.exhausted);
+
+        let mut budget3 = 1usize;
+        let mut r_budget3 = AssocReducer {
+            budget: Some(&mut budget3),
+            ..AssocReducer::new(&interfaces, &scope)
+        };
+        let _ = r_budget3.step(assoc_g(Type::BOOL));
+        assert!(r_budget3.exhausted);
+
+        // 3. Chain depth limit (`REDUCE_CHAIN_LIMIT` exceeded).
+        let chain_len = REDUCE_CHAIN_LIMIT + 4;
+        let long_names: Vec<String> = (0..chain_len).map(|i| format!("K{i}")).collect();
+        let long_refs: Vec<&str> = long_names.iter().map(String::as_str).collect();
+        let long_ifaces = vec![mk_iface("Chain", &long_refs)];
+        let i_chain = InterfaceId(0);
+        let chain_k = |k: u32| Type::intern(TypeKind::Assoc(param_t, i_chain, TypeArgs::NONE, k));
+        let chain_bindings: Vec<BoundBinding> = (0..chain_len - 1)
+            .map(|k| BoundBinding {
+                declarer: i_chain,
+                iargs: TypeArgs::NONE,
+                k,
+                ty: chain_k(u32::try_from(k + 1).expect("chain index should fit in u32")),
+                at: span,
+            })
+            .collect();
+        let mut c_bounds = Bounds::default();
+        c_bounds.list.push(Bound {
+            interface: i_chain,
+            args: TypeArgs::NONE,
+            bindings: Some(Rc::from(chain_bindings)),
+            at: span,
+        });
+        let c_scope = vec![c_bounds];
+        let mut r_chain = AssocReducer::new(&long_ifaces, &c_scope);
+        let out = r_chain.step(chain_k(0)).0;
+        let last = u32::try_from(chain_len - 1).expect("chain index should fit in u32");
+        assert_ne!(out, chain_k(last));
+
+        // 4. Exhausted short-circuit, tainted child/match propagation, `find_iterator_in_bounds`
+        // diamond + generic-arg inheritance, and `normalize_unify_with` on non-assoc.
+        assert_eq!(r_budget.step(Type::I64), (Type::I64, true));
+        let mut r_taint = AssocReducer::new(&long_ifaces, &c_scope);
+        let missing_k = Type::intern(TypeKind::Assoc(
+            chain_k(0),
+            i_chain,
+            TypeArgs::NONE,
+            u32::try_from(chain_len - 1).expect("chain index should fit in u32"),
+        ));
+        assert!(r_taint.step(missing_k).1);
+
+        let mut d_ifaces = vec![
+            mk_iface("A", &[]),
+            mk_iface("B", &[]),
+            mk_iface("C", &[]),
+            mk_iface("D", &[]),
+        ];
+        d_ifaces[0].inherits = vec![
+            Bound {
+                interface: InterfaceId(1),
+                args: TypeArgs::NONE,
+                bindings: None,
+                at: span,
+            },
+            Bound {
+                interface: InterfaceId(2),
+                args: TypeArgs::NONE,
+                bindings: None,
+                at: span,
+            },
+            Bound {
+                interface: InterfaceId(3),
+                args: TypeArgs::intern(&[Type::I64]),
+                bindings: None,
+                at: span,
+            },
+        ];
+        d_ifaces[1].inherits = vec![Bound {
+            interface: InterfaceId(3),
+            args: TypeArgs::NONE,
+            bindings: None,
+            at: span,
+        }];
+        d_ifaces[2].inherits = vec![Bound {
+            interface: InterfaceId(3),
+            args: TypeArgs::NONE,
+            bindings: None,
+            at: span,
+        }];
+        assert!(
+            find_iterator_in_bounds(
+                &d_ifaces,
+                &[Bound {
+                    interface: InterfaceId(0),
+                    args: TypeArgs::NONE,
+                    bindings: None,
+                    at: span,
+                }]
+            )
+            .is_none()
+        );
+        let empty_conf = Conformances::default();
+        let loops = std::cell::RefCell::new(crate::conformance::StuckChoices::default());
+        assert_eq!(
+            normalize_unify_with(&empty_conf, &d_ifaces, &[], &loops, Type::I64),
+            None
+        );
     }
 }

@@ -164,6 +164,24 @@ fn infix_op(kind: &TokenKind) -> Option<(u8, Infix)> {
 /// The level of `**`, which binds as `*` does.
 const POWER_LEVEL: u8 = 8;
 
+/// Returns the first or last operand and operator span of an unparenthesized comparison chain.
+fn compare_edge(expr: &Expr, first: bool) -> Option<(&Expr, Span)> {
+    if is_parenthesized(expr) {
+        return None;
+    }
+    let ExprKind::Compare {
+        operands, op_spans, ..
+    } = &expr.kind
+    else {
+        return None;
+    };
+    if first {
+        Some((&operands[0], op_spans[0]))
+    } else {
+        Some((&operands[operands.len() - 1], op_spans[op_spans.len() - 1]))
+    }
+}
+
 /// Whether `e` has outer parentheses around its full operator span.
 fn is_parenthesized(e: &Expr) -> bool {
     match &e.kind {
@@ -451,11 +469,7 @@ impl<'a> Parser<'a> {
                 self.reach(wrapped)?;
                 let op_span = self.bump().span;
                 if level == 3
-                    && !is_parenthesized(&lhs)
-                    && let ExprKind::Compare {
-                        operands, op_spans, ..
-                    } = &lhs.kind
-                    && let (Some(last), Some(&left_cmp)) = (operands.last(), op_spans.last())
+                    && let Some((last, left_cmp)) = compare_edge(&lhs, false)
                     && let Some(err) = self.comparison_bracket_error(last, left_cmp, op_span)
                 {
                     return Err(err);
@@ -468,23 +482,13 @@ impl<'a> Parser<'a> {
                     self.binary(level + 1)?
                 };
                 if level == 3 {
-                    if !is_parenthesized(&rhs)
-                        && let ExprKind::Compare {
-                            operands, op_spans, ..
-                        } = &rhs.kind
-                        && let (Some(first), Some(&right_cmp)) =
-                            (operands.first(), op_spans.first())
+                    if let Some((first, right_cmp)) = compare_edge(&rhs, true)
                         && let Some(err) = self.comparison_bracket_error(first, op_span, right_cmp)
                     {
                         return Err(err);
                     }
                     if matches!(self.peek().kind, TokenKind::EqEq | TokenKind::NotEq) {
-                        if !is_parenthesized(&rhs)
-                            && let ExprKind::Compare {
-                                operands, op_spans, ..
-                            } = &rhs.kind
-                            && let (Some(last), Some(&left_cmp)) =
-                                (operands.last(), op_spans.last())
+                        if let Some((last, left_cmp)) = compare_edge(&rhs, false)
                             && let Some(err) =
                                 self.comparison_bracket_error(last, left_cmp, self.peek().span)
                         {
@@ -1417,5 +1421,92 @@ impl<'a> Parser<'a> {
                 breaks,
             },
         })
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expr_parser_should_cover_bitwise_mix_power_parens_and_comparison_brackets() {
+        assert!(bitwise_mix_needs_parens(
+            Some(BinaryOp::Shl),
+            Some(BinaryOp::Shr)
+        ));
+        assert!(bitwise_mix_needs_parens(
+            Some(BinaryOp::Shl),
+            Some(BinaryOp::BitAnd)
+        ));
+        assert!(bitwise_mix_needs_parens(
+            Some(BinaryOp::BitAnd),
+            Some(BinaryOp::BitOr)
+        ));
+        assert!(!bitwise_mix_needs_parens(
+            Some(BinaryOp::BitAnd),
+            Some(BinaryOp::BitAnd)
+        ));
+        assert!(bitwise_mix_needs_parens(
+            Some(BinaryOp::BitAnd),
+            Some(BinaryOp::Add)
+        ));
+        assert!(!bitwise_mix_needs_parens(
+            Some(BinaryOp::BitAnd),
+            Some(BinaryOp::And)
+        ));
+        assert!(bitwise_mix_needs_parens(
+            Some(BinaryOp::Add),
+            Some(BinaryOp::BitAnd)
+        ));
+        assert!(!bitwise_mix_needs_parens(
+            Some(BinaryOp::Add),
+            Some(BinaryOp::Mul)
+        ));
+        assert!(bitwise_mix_needs_parens(Some(BinaryOp::BitAnd), None));
+        assert!(bitwise_mix_needs_parens(None, Some(BinaryOp::BitOr)));
+        assert!(!bitwise_mix_needs_parens(None, None));
+        let lp = Token {
+            kind: TokenKind::LParen,
+            span: Span::new(0, 1),
+        };
+        let rp = Token {
+            kind: TokenKind::RParen,
+            span: Span::new(1, 2),
+        };
+        let one = Token {
+            kind: TokenKind::Int(Some(1)),
+            span: Span::new(2, 3),
+        };
+        assert!(!parenthesised(&[lp, one.clone()]));
+        assert!(!parenthesised(&[one, rp]));
+
+        // Parenthesized power operands, bitwise-comparison, and equality/comparison brackets.
+        let srcs = [
+            ("fn main() { let _ = (1 + 2) ** 3 }", true),
+            ("fn main() { let _ = 1 + 2 ** 3 }", true),
+            ("fn main() { let _ = (1) + (2) ** 3 }", true),
+            ("fn main() { let _ = 1 < 2 == true }", false),
+            ("fn main() { let _ = true == 1 < 2 }", false),
+            ("fn main() { let _ = true == 1 < 2 == false }", true),
+            ("fn main() { let _ = true == (1 < 2) == false }", true),
+            ("fn main() { let _ = 1 & 2 < 3 }", false),
+            ("fn main() { let _ = (1 & 2) < 3 }", false),
+            ("fn main() { let _ = 1 < 2 & 3 }", false),
+            ("fn main() { let _ = 1 < 2 & 3 & 4 < 5 }", true),
+            ("fn main() { let _ = 1 < (2 & 3) & 4 < 5 }", true),
+            ("fn main() { let _ = 1 << 2 >> 1 }", true),
+            ("fn main() { let _ = 1 & 2 + 3 }", true),
+            ("fn main() { let _ = 1 + 2 & 3 }", true),
+        ];
+        for (src, expect_err) in srcs {
+            let parsed = crate::parser::parse(crate::lexer::lex(src).expect("should lex"), false);
+            assert_eq!(
+                !parsed.diagnostics.is_empty(),
+                expect_err,
+                "{src}: {:?}",
+                parsed.diagnostics
+            );
+        }
     }
 }

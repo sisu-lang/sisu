@@ -1129,3 +1129,155 @@ fn closed_int_operand_beside_u8_should_unify_in_join_operands() {
         assert_eq!(c.table.resolve(closed), Type::U8);
     });
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "inference and shape edge cases share one table setup"
+)]
+fn infer_and_shape_helpers_should_cover_obligation_owner_watch_and_function_edges() {
+    use crate::ast::ParamMode;
+    use crate::check::infer::shape::{
+        AlphaMap, LiveAnyDag, alpha_eq_args, can_fill_clash, has_multiple_hole_places, leaf_fits,
+        leaf_fits_exact, subst_partial_args, subst_sparse,
+    };
+
+    // 1. `infer.rs` edges: `mark_obligation_done` (track_final false & true), `narrow_to_integer`
+    // on non-Infer, `take_touched` empty inside snapshot, `unsettled` after `mark_reported`,
+    // `set_owner` ordering, `Undo::LocalMemo { was: Some(..) }` rollback.
+    let mut table = Table::default();
+    let v_ob1 = table.fresh(Kind::Any, at(0));
+    let v_ob2 = table.fresh(Kind::Any, at(1));
+    table.obligation(v_ob1, ObligationId(0));
+    table.mark_obligation_done(0);
+    table.set_track_final(true);
+    table.obligation(v_ob2, ObligationId(1));
+    table.mark_obligation_done(1);
+    drop(table.take_final_events());
+    table.set_track_final(false);
+
+    table.narrow_to_integer(Type::I64);
+
+    let snap = table.snapshot();
+    let mark = table.enter_close();
+    assert_eq!(table.take_touched(mark), Vec::<u32>::new());
+    table.rollback(snap);
+
+    let v_rep = table.fresh(Kind::Any, at(2));
+    table.mark_reported(v_rep);
+    assert_eq!(table.unsettled(v_rep), Vec::new());
+
+    let v_own = table.fresh(Kind::Any, at(3));
+    table.register_local(v_own, Symbol::intern("later"), at(10));
+    table.register_local(v_own, Symbol::intern("earlier"), at(5));
+    assert_eq!(
+        table.first_open_any_owner(v_own).map(|(_, o)| o.decl),
+        Some(at(5))
+    );
+
+    let v_loc = table.fresh(Kind::Int, at(4));
+    let arr_loc = Type::array(v_loc);
+    table.mark_local(arr_loc);
+    let snap2 = table.snapshot();
+    let v_other = table.fresh(Kind::Any, at(5));
+    assert!(table.unify(v_loc, v_other).is_some());
+    table.mark_local(arr_loc);
+    table.rollback(snap2);
+
+    // 2. `shape.rs` edges: `alpha_eq_args`, `PendingWatches`, `leaf_fits_exact`, `leaf_fits`,
+    // `has_multiple_hole_places`, `can_fill_clash`, `subst_partial_args`, `LiveAnyDag`, and
+    // `subst_sparse`.
+    let i0 = tir::InterfaceId(0);
+    let assoc_i64 = Type::intern(TypeKind::Assoc(Type::I64, i0, TypeArgs::NONE, 0));
+    let assoc_bool = Type::intern(TypeKind::Assoc(Type::BOOL, i0, TypeArgs::NONE, 0));
+    assert!(!alpha_eq_args(
+        TypeArgs::intern(&[assoc_i64]),
+        TypeArgs::intern(&[assoc_bool]),
+        &mut AlphaMap::default(),
+    ));
+    let fn_i64_bool = Type::function(&[Type::I64], Type::BOOL, &[ParamMode::Plain]);
+    let fn_bool_bool = Type::function(&[Type::BOOL], Type::BOOL, &[ParamMode::Plain]);
+    let fn_two = Type::function(
+        &[Type::I64, Type::I64],
+        Type::BOOL,
+        &[ParamMode::Plain, ParamMode::Plain],
+    );
+    let fn_mut = Type::function(&[Type::I64], Type::BOOL, &[ParamMode::Mut]);
+    assert!(!alpha_eq_args(
+        TypeArgs::intern(&[fn_i64_bool]),
+        TypeArgs::intern(&[fn_bool_bool]),
+        &mut AlphaMap::default(),
+    ));
+
+    let mut pw = PendingWatches::default();
+    let w_any = table.fresh(Kind::Any, at(6));
+    let w_int = table.fresh(Kind::Int, at(7));
+    pw.any.push(w_any);
+    assert!(table.unify(w_any, Type::array(w_int)).is_some());
+    // `w_any` now holds only `Int` -> demotes to `self.ints` and returns `Some`.
+    assert!(pw.take_next(&table).is_some());
+    // `watching` is still unbound -> `advance_after_settled` returns `None`.
+    assert_eq!(pw.advance_after_settled(&table), None);
+
+    let hole = Symbol::intern("H");
+    let p_hole = Type::intern(TypeKind::Param(hole, MARK_INDEX));
+    let fn_hole = Type::function(&[p_hole], Type::I64, &[ParamMode::Plain]);
+    let fn_hole2 = Type::function(
+        &[p_hole, p_hole],
+        Type::I64,
+        &[ParamMode::Plain, ParamMode::Plain],
+    );
+    assert!(!leaf_fits_exact(fn_hole, fn_two));
+    assert!(!leaf_fits_exact(Type::I64, Type::BOOL));
+    assert!(leaf_fits(fn_hole, fn_i64_bool, 1));
+    assert!(!leaf_fits(fn_hole, fn_mut, 1));
+    assert!(!leaf_fits(fn_hole, fn_two, 1));
+    assert!(has_multiple_hole_places(fn_hole2, hole));
+
+    let mut clash_memo = FxHashMap::default();
+    let hole_ty = Type::intern(TypeKind::Struct(tir::StructId(999), TypeArgs::NONE));
+    assert!(!can_fill_clash(
+        &table,
+        fn_i64_bool,
+        fn_two,
+        hole_ty,
+        &mut clash_memo
+    ));
+    assert!(!can_fill_clash(
+        &table,
+        fn_i64_bool,
+        fn_bool_bool,
+        hole_ty,
+        &mut clash_memo
+    ));
+
+    let p0 = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+    let fn_p0 = Type::function(&[p0], p0, &[ParamMode::Plain]);
+    let partial = subst_partial_args(TypeArgs::intern(&[fn_p0]), &[Some(Type::I64)]);
+    assert_eq!(
+        partial,
+        TypeArgs::intern(&[Type::function(&[Type::I64], Type::I64, &[ParamMode::Plain])])
+    );
+
+    let mut dag = LiveAnyDag::default();
+    let open_any = table.fresh(Kind::Any, at(8));
+    let fn_open = Type::function(&[open_any], Type::I64, &[ParamMode::Plain]);
+    assert!(dag.register(&table, fn_open));
+
+    let mut bindings = FxHashMap::default();
+    bindings.insert(0usize, Type::I64);
+    let assoc_p0 = Type::intern(TypeKind::Assoc(p0, i0, TypeArgs::intern(&[p0]), 0));
+    assert_eq!(
+        subst_sparse(assoc_p0, &bindings),
+        Type::intern(TypeKind::Assoc(
+            Type::I64,
+            i0,
+            TypeArgs::intern(&[Type::I64]),
+            0
+        ))
+    );
+    assert_eq!(
+        subst_sparse(fn_p0, &bindings),
+        Type::function(&[Type::I64], Type::I64, &[ParamMode::Plain])
+    );
+}

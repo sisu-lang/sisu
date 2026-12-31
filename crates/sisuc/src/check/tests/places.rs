@@ -745,3 +745,159 @@ fn safe_field_write_on_failed_optional_should_report_mismatch_only() {
     // THEN the checker reports only E0032
     codes(src, &[(Code::Mismatch, (6, 9))]);
 }
+
+#[test]
+fn place_optional_chains_spilled_pop_and_self_writes_should_check_or_report() {
+    let valid = "\
+struct Inner { x: i64 }
+struct Outer { inner: Inner; arr: [i64] }
+struct Node { next: Node?; x: i64 }
+extend Node {
+    fn good(mut self) { self.next?.x = 1 }
+}
+fn idx() -> i64 { 0 }
+fn main() {
+    let mut a = [[1, 2]]
+    let _ = a[idx()].pop()
+    let mut os: [Outer?] = [Outer(inner: Inner(x: 1), arr: [10])]
+    os[idx()]?.inner?.x += idx()
+    let mut o: Outer? = Outer(inner: Inner(x: 1), arr: [10])
+    o?.inner?.x = 2
+    let mut a2: [i64]? = [10]
+    a2?.push(20)
+    let mut n = Node(next: Node(next: None, x: 0), x: 1)
+    n.good()
+}
+";
+    let (prog, ds) = checked(valid);
+    assert!(prog.is_some(), "valid places: {ds:?}");
+    assert!(errors(valid, &ds).is_empty(), "valid places: {ds:?}");
+
+    let err_cases: &[(&str, &str, &[Code])] = &[
+        (
+            "compound assign some type mismatch",
+            "struct Outer { x: i64 }\nfn main() { let mut o: Outer? = Outer(x: 1); o?.x += \"bad\" }\n",
+            &[Code::Mismatch],
+        ),
+        (
+            "temporary safe element assign and range write",
+            "struct S { x: i64 }\nfn make() -> S? { None }\nfn mk_arr() -> [i64] { [1, 2] }\nfn main() { make()?.x = 1; mk_arr()[0..1] = [2] }\n",
+            &[Code::AssignToExpression, Code::AssignToExpression],
+        ),
+        (
+            "immutable safe struct method push",
+            "struct Stack { n: i64 }\nextend Stack { fn push(mut self, x: i64) { self.n = x } }\nstruct S { st: Stack }\nfn main() { let s: S? = None; s?.st?.push(1) }\n",
+            &[Code::AssignToImmutable],
+        ),
+        (
+            "optional array index push and wrong arity push on immutable optional",
+            "fn main() { let a: [[i64]]? = None; a[0].push(1); let b: [i64]? = [1]; b.push() }\n",
+            &[
+                Code::MayBeNone,
+                Code::AssignToImmutable,
+                Code::MayBeNone,
+                Code::AssignToImmutable,
+                Code::ArgumentCount,
+            ],
+        ),
+        (
+            "optional non-struct safe field assign",
+            "fn main() { let mut n: i64? = 1; n?.x = 2 }\n",
+            &[Code::NoMember],
+        ),
+        (
+            "immutable self safe field assign and mut call, plus self outside method",
+            "struct Node { next: Node?; x: i64 }\nextend Node {\n    fn good(mut self) { self.next?.x = 1 }\n    fn bad(self) { self.next?.x = 1 }\n    fn bad_call(self) { self.next?.good() }\n}\nfn main() { self.x = 1 }\n",
+            &[
+                Code::AssignToImmutable,
+                Code::AssignToImmutable,
+                Code::SelfOutsideMethod,
+            ],
+        ),
+    ];
+    for &(row, src, want) in err_cases {
+        let (_, ds) = checked(src);
+        let got: Vec<Code> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(got, want, "row `{row}`: {ds:?}");
+    }
+}
+
+#[test]
+fn place_try_unread_chain_and_nested_parked_writes_should_check_or_report() {
+    let valid = "\
+struct B { c: i64; opt: i64? }
+struct A { b: B }
+fn idx() -> i64 { 0 }
+fn main() {
+    // Non-optional `b` inside `a?.b?.c = 1` hits `base_opt == false` (`place.rs:2972`).
+    let mut a: A? = A(b: B(c: 1, opt: None))
+    a?.b?.c = 2
+    a?.b?.opt = 3
+    // Spilled index in `arr[idx()]?.c = 1` and `arr[idx()]?.c += 1`.
+    let mut arr: [B?] = [B(c: 1, opt: None)]
+    arr[idx()]?.c = 4
+    arr[idx()]?.c += 5
+    // Nested parked array write (`take_parked` span mismatch).
+    let mut xs = [[1, 2]]
+    let mut idxs = [0]
+    xs[idxs.pop() ?? 0].push(9)
+    // Non-local base spilled index read.
+    let _ = [10, 20][idx()]
+}
+";
+    let (prog, ds) = checked(valid);
+    assert!(prog.is_some(), "valid places batch2: {ds:?}");
+    assert!(errors(valid, &ds).is_empty(), "valid places batch2: {ds:?}");
+
+    let err_cases: &[(&str, &str, &[Code])] = &[
+        (
+            "const optional and enum variant safe field assign",
+            "struct Box { x: i64 }\nconst CONST_OPT: Box? = None\nenum E { V(Box) }\nfn main() { CONST_OPT?.x = 1; E.V(Box(x: 1))?.x = 2 }\n",
+            &[Code::ConstantType, Code::SafeAccessNotOptional, Code::EnumField],
+        ),
+        (
+            "try_unread_chain Err paths through temporary root, field, index, spilled index, and safe chain",
+            "\
+struct Inner { xs: [i64]; x: i64 }
+struct Outer { inner: Inner; opt_inner: Inner?; arr: [Inner?] }
+fn mk() -> Outer? { Some(Outer(inner: Inner(xs: [1], x: 1), opt_inner: Some(Inner(xs: [1], x: 1)), arr: [Some(Inner(xs: [1], x: 1))])) }
+fn mk_plain() -> Outer { Outer(inner: Inner(xs: [1], x: 1), opt_inner: Some(Inner(xs: [1], x: 1)), arr: [Some(Inner(xs: [1], x: 1))]) }
+fn mk_inner() -> Inner? { Some(Inner(xs: [1], x: 1)) }
+fn idx() -> i64 { 0 }
+fn main() {
+    mk()?.inner?.xs.push(1)
+    mk_plain().opt_inner?.xs.push(2)
+    mk_plain().arr[0]?.xs.push(3)
+    mk_plain().arr[idx()]?.xs.push(4)
+    mk_inner()?.xs.push(5)
+    mk()?.inner?.x = 6
+    mk_plain().arr[0]?.x = 7
+    mk_plain().arr[idx()]?.x = 8
+}
+",
+            &[
+                Code::AssignToExpression,
+                Code::AssignToExpression,
+                Code::AssignToExpression,
+                Code::AssignToExpression,
+                Code::AssignToExpression,
+                Code::AssignToExpression,
+                Code::AssignToExpression,
+                Code::AssignToExpression,
+            ],
+        ),
+    ];
+    for &(row, src, want) in err_cases {
+        let (_, ds) = checked(src);
+        let got: Vec<Code> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(got, want, "row `{row}`: {ds:?}");
+    }
+}

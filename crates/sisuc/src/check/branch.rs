@@ -8,7 +8,7 @@ use super::pattern::LetPattern;
 use super::reports::Reported;
 use super::{
     Checked, CheckedBlock, Checker, Expectation, Misfit, Origin, Poisoned, as_optional, block_type,
-    is_failed_some, is_jumped, is_kept, value_span,
+    is_failed_some, is_jumped, value_span,
 };
 use crate::ast;
 use crate::diagnostic::Unwrap;
@@ -629,9 +629,6 @@ impl Checker<'_> {
                     // outlives its report (ADR 0049).
                     ty: poisoned.ty.filter(|_| !mismatch),
                     mismatch,
-                    // A join that has no type is kept when a branch is: that call's E0050 is the
-                    // one report.
-                    kept: poisoned.ty.is_none() && values.iter().any(is_kept),
                     ..poisoned
                 })
             }

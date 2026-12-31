@@ -2013,3 +2013,613 @@ struct Pair { opt: OptStr; n: i64 }
     ];
     check_rows("unheld_return_and_copyable_binding_controls", &rows);
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers move-checker trie swap-remove, held overlap, slot conflict, guard, and liveness paths"
+)]
+fn move_checker_should_cover_trie_overlap_guard_and_liveness_edge_cases() {
+    let rows = vec![
+        (
+            "swap-remove in active mut roots and loop field children",
+            format!(
+                "{PREAMBLE}
+fn swap_mut_and_fields(mut a: File, mut b: File, mut c: Conn) {{
+    g(move a)
+    g(move b)
+    a = open()
+    b = open()
+    loop {{
+        g(move c.f)
+        g(move c.g)
+        c.f = open()
+        c.g = open()
+        if p() {{ break }}
+    }}
+}}
+fn main() {{}}
+"
+            ),
+            vec![],
+        ),
+        (
+            "loop origin inside branch, prepass branch refill, and for-break moves",
+            format!(
+                "{PREAMBLE}
+fn loop_in_branch_and_for_break(xs: [i64]) {{
+    let mut x = open()
+    if p() {{
+        loop {{
+            if q() {{ break }}
+            g(move x)
+        }}
+    }}
+    let _ = x.size()
+
+    let mut y = open()
+    loop {{
+        g(move y)
+        if p() {{ break }} else {{ y = open() }}
+    }}
+
+    let mut f1 = open()
+    for _ in xs {{
+        g(move f1)
+        break
+    }}
+    let _ = f1.size()
+
+    let mut f2 = open()
+    g(move f2)
+    for _ in xs {{
+        f2 = open()
+        g(move f2)
+        break
+    }}
+}}
+fn main() {{}}
+"
+            ),
+            vec![UseAfterMove, UseAfterMove, UseAfterMove],
+        ),
+        (
+            "HeldTrie multi-level reuse, inactive sibling, descendant, and ancestor overlap",
+            format!(
+                "{PREAMBLE}
+struct PairH: NoCopy {{
+    a: File?
+    b: File?
+}}
+fn eat_pair(move p: PairH) {{ let _ = p }}
+fn held_trie_cases() {{
+    let mut h = make_holder()
+    if let v1 = h.o {{
+        let _ = v1.size()
+        if let v2 = h.o {{ let _ = v2.size() }}
+    }}
+    let mut p = PairH(a: open(), b: open())
+    if let vb = p.b {{ let _ = vb.size() }}
+    if let va = p.a {{ let _ = va.size(); p.b = open() }}
+    if let va = p.a {{ let _ = va.size(); p = PairH(a: open(), b: open()) }}
+    if let va = p.a {{ let _ = va.size(); eat_pair(move p) }}
+    let mut oc: Conn? = make_conn()
+    if let vc = oc {{ let _ = vc.id; oc?.f?.write(\"x\") }}
+}}
+fn main() {{}}
+"
+            ),
+            vec![Overlap, Overlap, Overlap],
+        ),
+        (
+            "SlotNode duplicate reads, lit/dyn overlaps, subtree pruning, and AnyIndex format",
+            format!(
+                "{PREAMBLE}
+struct NamedConn: NoCopy {{
+    s1: string
+    s2: string
+    f: File
+    g: File
+}}
+fn make_named() -> NamedConn {{ NamedConn(s1: \"a\", s2: \"b\", f: open(), g: open()) }}
+fn two_reads(a: File, b: File) {{ let _ = a.size() + b.size() }}
+fn rd_mut(a: File, mut b: File) {{ let _ = a.size(); b.write(\"x\") }}
+fn rd2_mut_arr(a: string, b: File, mut cs: [NamedConn]) {{ let _ = a.len() + b.size() + cs.len() }}
+fn rd2_mut_struct(a: string, b: string, c: File, mut s: NamedConn) {{ let _ = a.len() + b.len() + c.size() + s.s1.len() }}
+fn rd_mut_arr(a: File, mut xs: [File]) {{ let _ = a.size() + xs.len() }}
+fn slot_node_cases(i: i64, j: i64) {{
+    let c = make_conn()
+    two_reads(c.f, c.f)
+    let mut xs = [open(), open()]
+    two_reads(xs[0], xs[0])
+    two_reads(xs[i], xs[i])
+    rd_mut(xs[0], mut xs[0])
+    rd_mut(xs[i], mut xs[0])
+    rd_mut(xs[0], mut xs[i])
+    let mut cs = [make_named(), make_named()]
+    rd_mut(cs[i].f, mut cs[0].g)
+    rd_mut(cs[0].f, mut cs[i].g)
+    rd_mut(cs[i].f, mut cs[j].g)
+    rd2_mut_arr(cs[0].s1, cs[i].f, mut cs)
+    let mut s = make_named()
+    rd2_mut_struct(s.s1, s.s2, s.f, mut s)
+    let mut mi = 0
+    mi += 0
+    rd_mut_arr(xs[mi], mut xs)
+}}
+fn main() {{}}
+"
+            ),
+            vec![Overlap, Overlap, Overlap, Overlap, Overlap, Overlap],
+        ),
+        (
+            "slot_pair_conflicts, copyable move self, ancestor/descendant takes, and 2D arrays",
+            format!(
+                "{PREAMBLE}
+struct CopyS {{ n: i64 }}
+struct CopyWrap: NoCopy {{
+    s: CopyS
+    f: File
+}}
+extend CopyS {{
+    fn eat(move self, mut _p: CopyWrap) -> i64 {{ self.n }}
+}}
+extend File {{
+    fn close_mut_conn(move self, mut _c: Conn) -> i64 {{ self.close() }}
+}}
+fn mut2_i(mut a: i64, mut b: i64) {{ a += b }}
+fn mut2_f(mut a: File, mut b: File) {{ a.write(\"a\"); b.write(\"b\") }}
+fn take_f_c(mut a: File, mut c: Conn) {{ a.write(\"a\"); c.id += 1 }}
+fn take_e_a(mut a: File, mut xs: [File]) {{ a.write(\"a\"); let _ = xs.len() }}
+fn slot_conflict_cases(i: i64, j: i64, k: i64) {{
+    let mut c = make_conn()
+    mut2_i(mut c.id, mut c.id)
+    let mut cw = CopyWrap(s: CopyS(n: 1), f: open())
+    let _ = cw.s.eat(mut cw)
+    take_f_c(mut c.f, mut c)
+    let _ = c.f.close_mut_conn(mut c)
+    let mut xs = [open(), open()]
+    let mut mi = 0
+    mi += 0
+    take_e_a(mut xs[0], mut xs)
+    take_e_a(mut xs[i], mut xs)
+    take_e_a(mut xs[mi], mut xs)
+    mut2_f(mut xs[mi], mut xs[mi])
+    mut2_f(mut xs[i], mut xs[i])
+    mut2_f(mut xs[i], mut xs[0])
+    mut2_f(mut xs[0], mut xs[i])
+    let mut cs = [make_conn(), make_conn()]
+    mut2_f(mut cs[0].f, mut cs[i].f)
+    let mut grid = [[open(), open()], [open(), open()]]
+    mut2_f(mut grid[0][0], mut grid[i][0])
+    mut2_f(mut grid[0][j], mut grid[i][0])
+    mut2_f(mut grid[0][0], mut grid[i][j])
+    mut2_f(mut grid[0][j], mut grid[i][k])
+}}
+fn main() {{}}
+"
+            ),
+            vec![
+                MutPlaceTwice,
+                MutPlaceTwice,
+                Overlap,
+                MutPlaceTwice,
+                MutPlaceTwice,
+                MutPlaceTwice,
+                Overlap,
+                MutPlaceTwice,
+                Overlap,
+                Overlap,
+                Overlap,
+                Overlap,
+                Overlap,
+                Overlap,
+                Overlap,
+            ],
+        ),
+        (
+            "match guards with diverging guard, earlier refill, and repeated mutation",
+            format!(
+                "{PREAMBLE}
+fn match_guard_edge_cases(x: i64) {{
+    let mut a = open()
+    match x {{
+        0 => {{}}
+        1 if {{ if p() {{ g(move a); return }} else {{ true }} }} => {{}}
+        _ => {{}}
+    }}
+    let _ = a.size()
+
+    let mut b = open()
+    match x {{
+        0 => {{ g(move b); b = open() }}
+        1 if {{ g(move b); b = open(); g(move b); true }} => {{ b = open() }}
+        _ => {{ b = open() }}
+    }}
+    let _ = b.size()
+}}
+fn main() {{}}
+"
+            ),
+            vec![],
+        ),
+        (
+            "place push, pop, compound assign after move, and mutable index assign",
+            format!(
+                "{PREAMBLE}
+fn place_ops_after_move() {{
+    let mut i = 0
+    i += 0
+    let mut ok_xs = [open()]
+    ok_xs[i] = open()
+
+    let mut xs = [open()]
+    let _ys = move xs
+    xs.push(open())
+    let _ = xs.pop()
+
+    let mut c = make_conn()
+    let _c2 = move c
+    c.id += 1
+}}
+fn main() {{}}
+"
+            ),
+            vec![UseAfterMove, UseAfterMove, UseAfterMove, UseAfterMove],
+        ),
+        (
+            "let-else mixed copyable/move-only on temp part, safe assign, and diverging arg",
+            format!(
+                "{PREAMBLE}
+enum Pair {{ P(i64, File); None2 }}
+struct PairBox: NoCopy {{ p: Pair }}
+fn make_pair_box() -> PairBox {{ PairBox(p: Pair.P(1, open())) }}
+struct NumBox {{ n: i64 }}
+fn misc_walk_cases() {{
+    let Pair.P(n, f) = make_pair_box().p else {{ return }}
+    print(n)
+    let _ = f.size()
+
+    let _keep = open()
+    let mut nb: NumBox? = NumBox(n: 1)
+    nb?.n = 2
+
+    let _ = read(if p() {{ return }} else {{ open() }})
+}}
+fn main() {{}}
+"
+            ),
+            vec![CannotMove],
+        ),
+        (
+            "move self on plain param and copyable move arg on move self method",
+            format!(
+                "{PREAMBLE}
+struct BoxF: NoCopy {{
+    f: File
+}}
+extend BoxF {{
+    fn consume_with_copy(move self, move n: i64) -> i64 {{ n + self.f.close() }}
+}}
+fn bad_move_self(f: File) {{
+    let _ = f.close()
+}}
+fn good_copy_move_arg() {{
+    let b = BoxF(f: open())
+    let _ = b.consume_with_copy(1)
+}}
+fn main() {{}}
+"
+            ),
+            vec![CannotMove],
+        ),
+        (
+            "is_used_later in loop and parent use after field E0183",
+            format!(
+                "{PREAMBLE}
+fn liveness_cases() {{
+    let x = open()
+    for _ in 0..1 {{
+        g(x)
+    }}
+
+    let c = make_conn()
+    g(c.f)
+    let _ = h2(move c)
+}}
+fn main() {{}}
+"
+            ),
+            vec![MoveRequired, MoveRequired],
+        ),
+        (
+            "UseIndexBuilder sweep across TIR expression and statement kinds",
+            format!(
+                "{PREAMBLE}
+interface Touch {{
+    fn touch(mut self, a: File, mut x: i64, y: i64)
+}}
+struct ClosableMut: NoCopy {{
+    f: File
+}}
+extend ClosableMut {{
+    fn close_mut(move self, mut n: i64) -> i64 {{ n += 1; self.f.close() }}
+}}
+fn bump_val(a: File, mut x: i64, y: i64) {{ x += y + a.size() }}
+fn idx() -> i64 {{ 0 }}
+fn use_index_sweep<U: Touch>(mut u: U) {{
+    let target = open()
+    g(target)
+
+    let mut c = make_conn()
+    c.f.write(\"a\")
+    let mut nums = [1, 2, 3]
+    for _ in nums {{}}
+    let _ = make_conn().id
+    let _ = open().close()
+    let _ = 1 < 2 < 3
+    let _ = nums[..1]
+    let _ = nums[0..]
+    let opt: i64? = 1
+    if let _ = opt {{}}
+    let _ = match 1 {{
+        1 if true => 1
+        _ => 2
+    }}
+    let _ = loop {{ break 1 }}
+    let mut n = 0
+    let cm = ClosableMut(f: open())
+    let _ = cm.close_mut(mut n)
+    let _ = ClosableMut(f: open()).close_mut(mut n)
+    let a = open()
+    let fv: (File, mut i64, i64) -> unit = bump_val
+    fv(a, mut nums[idx()], 1)
+    u.touch(a, mut nums[idx()], 1)
+    let _ = nums.pop()
+}}
+fn main() {{}}
+"
+            ),
+            vec![MoveRequired],
+        ),
+    ];
+    check_rows(
+        "move_checker_trie_overlap_guard_and_liveness_edge_cases",
+        &rows,
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "move and mut-argument edge cases share one fixture program"
+)]
+fn move_checker_changed_lines_loop_refill_and_mut_args_edge_cases_should_check_or_report() {
+    let valid_src = format!(
+        "{PREAMBLE}
+struct TwoFields: NoCopy {{ a: File; b: File }}
+struct OptBox {{ x: i64? }}
+struct Items {{ items: [string] }}
+interface Bump {{ fn bump(mut self, mut other: i64) }}
+fn use_bump<T: Bump>(mut x: T, mut n: i64, move f: File) {{
+    x.bump(mut n)
+    g(move f)
+}}
+fn swap_str(mut a: string, mut b: string) {{ let t = a; a = b; b = t }}
+fn take_opt_mut(mut v: i64?) {{ v = None }}
+fn read_i(x: i64) {{ print(x) }}
+fn loop_refill_and_apart(flag: bool, mut tf: TwoFields, mut s: Items, mut grid: [[string]], i: i64, j: i64) {{
+    // M5: move both fields in loop, refill one (`emptied_count` 2 -> 1), then refill both.
+    let mut k = 0
+    while k < 2 {{
+        g(move tf.a)
+        g(move tf.b)
+        tf.a = open()
+        if flag {{
+            g(move tf.a)
+            tf.a = open()
+        }}
+        tf.b = open()
+        k += 1
+    }}
+    // `mut_args.rs`: `apart_pairs` edges.
+    let r = 0
+    swap_str(mut s.items[i], mut s.items[j])
+    swap_str(mut grid[0][i], mut grid[0][j])
+    swap_str(mut grid[r][i], mut grid[r][j])
+    let _ = tf.a.size()
+    let _ = tf.b.size()
+}}
+fn pass_rigid_assoc<T: Iterator>(mut x: T.Item) {{
+    let mut y: T.Item? = x
+    take_opt_mut_generic(mut y)
+    x = x
+}}
+fn take_opt_mut_generic<U>(mut v: U?) {{ v = None }}
+fn main() {{}}
+"
+    );
+    let (prog, ds) = checked(&valid_src);
+    assert!(prog.is_some(), "valid moves/mut_args: {ds:?}");
+    assert!(
+        errors(&valid_src, &ds).is_empty(),
+        "valid moves/mut_args: {ds:?}"
+    );
+
+    let rows: Vec<(&str, String, Vec<Code>)> = vec![
+        (
+            "M2 diverging guard move and M6 never-typed if read",
+            format!(
+                "{PREAMBLE}
+fn read_i(x: i64) {{ print(x) }}
+fn f(flag: bool, i: i64, move a: File) {{
+    match i {{
+        1 if {{ g(move a); return }} => {{}}
+        _ => {{ let _ = a.size() }}
+    }}
+    if flag {{ read_i(if flag {{ return }} else {{ return }}) }}
+}}
+fn main() {{}}
+"
+            ),
+            vec![Code::NoValue, Code::NoValue],
+        ),
+        (
+            "M1 nested field held_count > 0 overlap",
+            format!(
+                "{PREAMBLE}
+struct Outer: NoCopy {{ inner: File? }}
+fn consume_opt(move f: File?) {{}}
+fn main() {{
+    let o = Outer(inner: open())
+    if let Some(x) = o.inner {{
+        let _ = x.size()
+        consume_opt(move o.inner)
+    }}
+}}
+"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "M3 counted copyable field beside move-only field and mut take",
+            format!(
+                "{PREAMBLE}
+struct Pair: NoCopy {{ s: string; m: File; arr: [File] }}
+fn take4(a: string, b: File, mut c: string, mut d: File) {{ c += a; d = open(); let _ = b.size() }}
+fn f(mut p: Pair, i: i64) {{
+    take4(p.s, p.m, mut p.s, mut p.arr[i])
+}}
+fn main() {{}}
+"
+            ),
+            vec![],
+        ),
+        (
+            "M4 dynamic-index mut conflict on move-only array elements",
+            format!(
+                "{PREAMBLE}
+struct ArrHolder: NoCopy {{ arr: [File] }}
+fn swap_f(mut a: File, mut b: File) {{ let t = move a; a = move b; b = move t }}
+fn pair_h(mut a: File, mut b: ArrHolder) {{ a = open(); b = ArrHolder(arr: []) }}
+fn f(mut a: [File], mut h: ArrHolder, i: i64, j: i64) {{
+    swap_f(mut a[i], mut a[j])
+    pair_h(mut h.arr[i + 1], mut h)
+}}
+fn main() {{}}
+"
+            ),
+            vec![Overlap, MutPlaceTwice],
+        ),
+        (
+            "mut_args optional safe field passed mut",
+            format!(
+                "{PREAMBLE}
+struct OptBox {{ x: i64? }}
+fn take_opt_mut(mut v: i64?) {{ v = None }}
+fn main() {{
+    let mut ob: OptBox? = OptBox(x: 1)
+    take_opt_mut(mut ob?.x)
+}}
+"
+            ),
+            vec![Code::MutArgumentType],
+        ),
+        (
+            "mut_args self without mut wrong arity and generic mut self overlap",
+            format!(
+                "{PREAMBLE}
+interface Bump {{ fn bump(mut self, mut other: Self) }}
+struct S {{ x: i64 }}
+fn take_mut_s(mut a: S, _b: i64) {{ a = a }}
+extend S {{
+    fn bad_self(mut self) {{
+        take_mut_s(self)
+        self.x += 1
+    }}
+}}
+fn overlap_generic<T: Bump>(mut x: T) {{
+    x.bump(mut x)
+}}
+fn main() {{}}
+"
+            ),
+            vec![Code::ArgumentCount, MutPlaceTwice],
+        ),
+    ];
+    check_rows(
+        "move_checker_changed_lines_loop_refill_and_mut_args_edge_cases",
+        &rows,
+    );
+}
+
+#[test]
+fn move_checker_dyn_fnval_nested_loop_and_safe_access_edges_should_check_or_report() {
+    let valid = format!(
+        "{PREAMBLE}
+interface Reader {{
+    fn read(self, move f: File) -> i64
+    fn bump(mut self, mut f: File) -> i64
+}}
+struct Impl {{ n: i64 }}
+extend Impl: Reader {{
+    fn read(self, move f: File) -> i64 {{ let _ = f.close(); self.n }}
+    fn bump(mut self, mut f: File) -> i64 {{ f = open(); self.n += 1; self.n }}
+}}
+fn take_fn(cb: (move File, mut File) -> i64, mut f2: File) -> i64 {{
+    cb(open(), mut f2)
+}}
+fn impl_cb(move a: File, mut b: File) -> i64 {{
+    let _ = a.close()
+    b = open()
+    1
+}}
+fn use_iface<T: Reader>(mut r: T, mut f: File) -> i64 {{
+    let x = r.read(open())
+    let y = r.bump(mut f)
+    x + y
+}}
+fn main() {{
+    let mut f = open()
+    let mut r = Impl(n: 1)
+    let _ = use_iface(mut r, mut f)
+    let mut d: any Reader = Impl(n: 2)
+    let _ = d.read(open())
+    let _ = d.bump(mut f)
+    let _ = take_fn(impl_cb, mut f)
+    outer: loop {{
+        loop {{
+            if true {{ break outer }} else {{ continue outer }}
+        }}
+    }}
+    let opt: File? = open()
+    if let Some(x) = opt {{
+        let _ = x.size()
+    }} else {{
+        let _ = f.size()
+    }}
+}}
+"
+    );
+    let (prog, ds) = checked(&valid);
+    assert!(prog.is_some(), "valid moves batch3: {ds:?}");
+    assert!(errors(&valid, &ds).is_empty(), "valid moves batch3: {ds:?}");
+
+    let bad = format!(
+        "{PREAMBLE}
+struct BoxF: NoCopy {{ f: File }}
+fn main() {{
+    let ob: BoxF? = BoxF(f: open())
+    let _ = ob?.f
+    let _ = move ob?.f
+}}
+"
+    );
+    let (_, ds) = checked(&bad);
+    let errs: Vec<Code> = ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(Diagnostic::code)
+        .collect();
+    assert!(!errs.is_empty(), "bad moves batch3: {ds:?}");
+}

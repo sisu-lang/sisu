@@ -667,9 +667,13 @@ impl Table {
     }
 
     fn set_bound_use(&mut self, root: u32, at: Span) {
-        if at == Span::new(0, 0) || self.slots[root as usize].bound_use.is_some() {
+        if at == Span::new(0, 0) {
             return;
         }
+        debug_assert!(
+            self.slots[root as usize].bound_use.is_none(),
+            "a freshly bound root should not already record `bound_use`"
+        );
         self.slots[root as usize].bound_use = Some(at);
         self.record(Undo::BoundUse { root, was: None });
     }
@@ -754,14 +758,12 @@ impl Table {
     }
 
     pub(super) fn mark_obligation_done(&mut self, ob_idx: usize) {
-        if let Some(ob) = self.obligations.get_mut(ob_idx)
-            && !ob.done
-        {
-            ob.done = true;
-            self.record(Undo::Done { obligation: ob_idx });
-            if self.track_final {
-                self.final_done.push(ob_idx);
-            }
+        let ob = &mut self.obligations[ob_idx];
+        debug_assert!(!ob.done, "obligation should not be marked done twice");
+        ob.done = true;
+        self.record(Undo::Done { obligation: ob_idx });
+        if self.track_final {
+            self.final_done.push(ob_idx);
         }
     }
 
@@ -830,7 +832,7 @@ impl Table {
         };
         let root = self.find(id.0);
         let known = self.sets.root(root);
-        if known.bound.is_none() && known.kind == Kind::Int {
+        if known.kind == Kind::Int {
             let stamp = self.sets.set_root(
                 root,
                 Root {
@@ -1038,8 +1040,7 @@ impl Table {
         self.slots.is_empty()
     }
 
-    /// A new variable of `kind`, made at `origin`. Its type is `Infer(id)`.
-    pub(super) fn fresh(&mut self, kind: Kind, origin: Span) -> Type {
+    fn fresh_id(&mut self, kind: Kind, origin: Span) -> u32 {
         #[cfg(test)]
         MADE.set(MADE.get() + 1);
         let id = self.sets.push(kind);
@@ -1054,20 +1055,22 @@ impl Table {
             waiting: Vec::new(),
         });
         self.touch(id);
-        Type::intern(TypeKind::Infer(InferId(id)))
+        id
+    }
+
+    /// A new variable of `kind`, made at `origin`. Its type is `Infer(id)`.
+    pub(super) fn fresh(&mut self, kind: Kind, origin: Span) -> Type {
+        Type::intern(TypeKind::Infer(InferId(self.fresh_id(kind, origin))))
     }
 
     /// A new `Any` variable from a source literal (`[]` or `None`) at `origin`.
     pub(super) fn fresh_literal(&mut self, literal: Literal, origin: Span) -> Type {
-        let ty = self.fresh(Kind::Any, origin);
-        let TypeKind::Infer(id) = ty.kind() else {
-            unreachable!("`Table::fresh` should return `TypeKind::Infer`");
-        };
-        self.slots[id.0 as usize].literal_origin = Some(LiteralOrigin {
+        let id = self.fresh_id(Kind::Any, origin);
+        self.slots[id as usize].literal_origin = Some(LiteralOrigin {
             span: origin,
             literal,
         });
-        ty
+        Type::intern(TypeKind::Infer(InferId(id)))
     }
 
     /// Keeps `check` for the `Int` variable `var`, which has no type yet: it reports when the
@@ -1803,34 +1806,14 @@ impl Table {
                 if !cur.holds_infer() || !visited.insert(cur) {
                     continue;
                 }
-                match cur.kind() {
-                    TypeKind::Infer(id) => {
-                        let root = self.find(id.0);
-                        self.set_owner(root, owner);
-                        if let Some(bound) = self.sets.root(root).bound {
-                            stack.push(bound);
-                        }
+                if let TypeKind::Infer(id) = cur.kind() {
+                    let root = self.find(id.0);
+                    self.set_owner(root, owner);
+                    if let Some(bound) = self.sets.root(root).bound {
+                        stack.push(bound);
                     }
-                    TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push(inner),
-                    TypeKind::Struct(_, args)
-                    | TypeKind::Enum(_, args)
-                    | TypeKind::Any(_, args) => stack.extend(args.get()),
-                    TypeKind::Function(params, ret, _) => {
-                        stack.extend(params.get());
-                        stack.push(ret);
-                    }
-                    TypeKind::Assoc(base, _, args, _) => {
-                        stack.push(base);
-                        stack.extend(args.get());
-                    }
-                    TypeKind::Int(_)
-                    | TypeKind::Float(_)
-                    | TypeKind::Bool
-                    | TypeKind::Char
-                    | TypeKind::String
-                    | TypeKind::Unit
-                    | TypeKind::Never
-                    | TypeKind::Param(..) => {}
+                } else {
+                    for_each_open_child(cur, |child| stack.push(child));
                 }
             }
         }
@@ -1984,7 +1967,7 @@ impl Table {
             return false;
         }
         let roots = self.non_local_open_roots(ty);
-        !roots.is_empty() && (roots.iter()).all(|&root| self.sets.root(root).poisoned)
+        (roots.iter()).all(|&root| self.sets.root(root).poisoned)
     }
 
     fn poison_root(&mut self, root: u32) {

@@ -164,6 +164,12 @@ struct Lowering<'a> {
     targets: Vec<pattern::Lazy>,
 }
 
+/// Branch condition kind lowered by `Lowering::branches`.
+pub(super) enum BranchTerm {
+    Bool(Operand),
+    Present(LocalId),
+}
+
 /// A loop being lowered: where `continue` goes, where `break` goes once one has, the heights
 /// of the scope stack and of the guard bindings outside it, and the local a `break` value goes to.
 struct Frame {
@@ -373,10 +379,7 @@ impl<'a> Lowering<'a> {
     fn calls_interface(&mut self, ty: Type, interface: tir::InterfaceId) -> bool {
         calls_written(
             &self.program.conformances,
-            (
-                self.program.enums.as_slice(),
-                self.program.structs.as_slice(),
-            ),
+            (&self.program.enums, &self.program.structs),
             ty,
             interface,
             self.written,
@@ -424,9 +427,7 @@ impl<'a> Lowering<'a> {
     /// Whether field `index` of a value of type `base` is a boxed struct field whose type is not
     /// optional: its value is in the box, past a `Projection::Box`.
     fn opens_box(&self, base: Type, index: usize) -> bool {
-        let TypeKind::Struct(id, _) = base.kind() else {
-            return false;
-        };
+        let id = crate::types::expect_struct(base);
         let field = &self.program.structs[id.0].fields[index];
         field.boxed && !matches!(field.ty.kind(), TypeKind::Optional(_))
     }
@@ -612,10 +613,7 @@ impl<'a> Lowering<'a> {
                     let op = self.leaf(index).expect(
                         "the checker should bind each index of a taken place to a literal or immutable local",
                     );
-                    let TypeKind::Array(element) = ty.kind() else {
-                        unreachable!("the checker should index only an array")
-                    };
-                    ty = element;
+                    ty = crate::types::expect_array(ty);
                     Step::Index(index, op)
                 }
                 Raw::Field(index) => {
@@ -629,11 +627,10 @@ impl<'a> Lowering<'a> {
     }
 
     /// Copies an unmarked `mut` argument's value into its temporary.
-    fn copy_in_part(&mut self, m: &tir::MutArg) -> Option<()> {
+    fn copy_in_part(&mut self, m: &tir::MutArg) {
         self.locals[m.temp.0].scope = self.here();
         let temp = valued(self.locals[m.temp.0].ty).then_some(m.temp);
-        self.into(&m.read, temp)?;
-        Some(())
+        let _ = self.into(&m.read, temp);
     }
 
     /// Take flags for a fallback copy path: copyable parts fall back, move-only parts stay taken.
@@ -696,24 +693,22 @@ impl<'a> Lowering<'a> {
         opt_ty: Type,
         dest: Option<LocalId>,
     ) -> Lowered {
-        let (ExprKind::Call { .. } | ExprKind::DynCall { .. }) = &call.kind else {
+        let (ExprKind::Call { args, .. } | ExprKind::DynCall { args, .. }) = &call.kind else {
             panic!(
                 "the call of a `?.` `mut self` call should be a call of a function or through a table"
             );
         };
-        let dest = valued(opt_ty).then(|| dest.unwrap_or_else(|| self.temp(opt_ty)));
+        let dest = dest.unwrap_or_else(|| self.temp(opt_ty));
         let join = self.new_block();
         let write_none = |lowering: &mut Self| {
-            if let Some(d) = dest {
-                lowering.assign(
-                    opt_ty,
-                    Some(d),
-                    Rvalue::Use(Operand::Const(Const::None {
-                        ty: opt_ty,
-                        counted: lowering.counted(opt_ty),
-                    })),
-                );
-            }
+            lowering.assign(
+                opt_ty,
+                Some(dest),
+                Rvalue::Use(Operand::Const(Const::None {
+                    ty: opt_ty,
+                    counted: lowering.counted(opt_ty),
+                })),
+            );
             lowering.goto(join);
         };
         let marker = safe
@@ -740,18 +735,13 @@ impl<'a> Lowering<'a> {
                 );
                 self.scope.truncate(step2_mark);
                 self.current = Some(join);
-                return Some(dest);
+                return Some(Some(dest));
             }
         }
         let Some(prelude_temps) = self.eval_mut_call_prelude(call, muts, safe.plain) else {
             self.scope.truncate(step2_mark);
             self.current = Some(join);
-            return Some(dest);
-        };
-        let (ExprKind::Call { args, .. } | ExprKind::DynCall { args, .. }) = &call.kind else {
-            panic!(
-                "the call of a `?.` `mut self` call should be a call of a function or through a table"
-            );
+            return Some(Some(dest));
         };
         let root0 = safe.plain.is_none().then_some(root.local);
         let take_flags = self.mut_take_flags(muts, root0);
@@ -778,7 +768,7 @@ impl<'a> Lowering<'a> {
             );
             self.scope.truncate(step2_mark);
             self.current = Some(join);
-            return Some(dest);
+            return Some(Some(dest));
         }
         // Re-test the receiver path before `apart_test` so a `None` step 3 never evaluates it.
         self.if_present_all(&root, &steps, &[], |lowering| {
@@ -839,7 +829,7 @@ impl<'a> Lowering<'a> {
         reset_block_let_scopes(&mut self.locals, back, test_block);
         self.scope.truncate(step2_mark);
         self.current = Some(join);
-        Some(dest)
+        Some(Some(dest))
     }
 
     /// Lowers one edge of a `?.` `mut self` call in two phases. It walks or copies parts,
@@ -863,21 +853,19 @@ impl<'a> Lowering<'a> {
         take_flags: &[bool],
         step2_mark: usize,
         opt_ty: Type,
-        dest: Option<LocalId>,
+        dest: LocalId,
         join: BlockId,
     ) {
         let rest_offset = usize::from(safe.plain.is_none());
         let write_none = |lowering: &mut Self| {
-            if let Some(d) = dest {
-                lowering.assign(
-                    opt_ty,
-                    Some(d),
-                    Rvalue::Use(Operand::Const(Const::None {
-                        ty: opt_ty,
-                        counted: lowering.counted(opt_ty),
-                    })),
-                );
-            }
+            lowering.assign(
+                opt_ty,
+                Some(dest),
+                Rvalue::Use(Operand::Const(Const::None {
+                    ty: opt_ty,
+                    counted: lowering.counted(opt_ty),
+                })),
+            );
             lowering.goto(join);
         };
         let take_receiver = safe.plain.is_none() && take_flags[0];
@@ -936,9 +924,7 @@ impl<'a> Lowering<'a> {
                 let (m_root, m_steps) = self.taken_place(&m.read);
                 rest_walked.push(Some(self.walk(m_root, &m_steps, false)));
             } else {
-                if self.copy_in_part(m).is_none() {
-                    return;
-                }
+                self.copy_in_part(m);
                 rest_walked.push(None);
             }
         }
@@ -999,14 +985,7 @@ impl<'a> Lowering<'a> {
         }
         // Phase 4a: store back all taken parts in the same block before any branching store-back.
         if let Some(place) = walked_receiver {
-            let m0 = &muts[0];
-            let ty = self.locals[m0.temp.0].ty;
-            let op = if ty.is_trimmable() {
-                let trimmed = self.assign(ty, None, Rvalue::Trim(self.owned(m0.temp)));
-                self.owned(trimmed.expect("a trimmed value should have a value"))
-            } else {
-                self.owned(m0.temp)
-            };
+            let op = self.trimmed_owned(muts[0].temp);
             self.push(Statement::Store {
                 place,
                 value: op,
@@ -1015,13 +994,7 @@ impl<'a> Lowering<'a> {
         }
         for (m, place) in muts[rest_offset..].iter().zip(&rest_walked) {
             if let Some(place) = place {
-                let ty = self.locals[m.temp.0].ty;
-                let op = if ty.is_trimmable() {
-                    let trimmed = self.assign(ty, None, Rvalue::Trim(self.owned(m.temp)));
-                    self.owned(trimmed.expect("a trimmed value should have a value"))
-                } else {
-                    self.owned(m.temp)
-                };
+                let op = self.trimmed_owned(m.temp);
                 self.push(Statement::Store {
                     place: place.clone(),
                     value: op,
@@ -1036,14 +1009,8 @@ impl<'a> Lowering<'a> {
                 self.push(Statement::ScopeRelease(plain_temp));
             }
         } else if !take_receiver {
-            let m0 = &muts[0];
-            let ty = self.locals[m0.temp.0].ty;
-            let op = if ty.is_trimmable() {
-                let trimmed = self.assign(ty, None, Rvalue::Trim(self.owned(m0.temp)));
-                self.owned(trimmed.expect("a trimmed value should have a value"))
-            } else {
-                self.owned(m0.temp)
-            };
+            let ty = self.locals[muts[0].temp.0].ty;
+            let op = self.trimmed_owned(muts[0].temp);
             let store_join = self.new_block();
             self.guard_steps_in_range(root, steps, call.span, |lowering| {
                 lowering.discard_operand(&op);
@@ -1063,8 +1030,8 @@ impl<'a> Lowering<'a> {
             self.current = Some(store_join);
         }
         for (i, place) in rest_walked.iter().enumerate() {
-            if place.is_none() && self.stmt(&back.stmts[rest_offset + i]).is_none() {
-                return;
+            if place.is_none() {
+                let _ = self.stmt(&back.stmts[rest_offset + i]);
             }
         }
         for (m, place) in muts[rest_offset..].iter().zip(&rest_walked).rev() {
@@ -1074,20 +1041,16 @@ impl<'a> Lowering<'a> {
         }
         self.release_scope(step2_mark);
         self.release(temp);
-        if let Some(d) = dest {
-            let wrapped = if call.ty == opt_ty {
-                Rvalue::Use(
-                    self.owned(call_value.expect("an optional call result should hold a local")),
-                )
-            } else if call.ty == Type::UNIT {
-                Rvalue::Wrap(Operand::Const(Const::Unit))
-            } else {
-                Rvalue::Wrap(
-                    self.owned(call_value.expect("a valued call result should hold a local")),
-                )
-            };
-            self.assign(opt_ty, Some(d), wrapped);
-        }
+        let wrapped = if call.ty == opt_ty {
+            Rvalue::Use(
+                self.owned(call_value.expect("an optional call result should hold a local")),
+            )
+        } else if call.ty == Type::UNIT {
+            Rvalue::Wrap(Operand::Const(Const::Unit))
+        } else {
+            Rvalue::Wrap(self.owned(call_value.expect("a valued call result should hold a local")))
+        };
+        self.assign(opt_ty, Some(dest), wrapped);
         self.goto(join);
     }
 
@@ -1206,34 +1169,26 @@ impl<'a> Lowering<'a> {
             let t = self.temp(callee.ty);
             self.locals[t.0].scope = self.here();
             self.into(callee, Some(t))?;
-            if self.tracks_scope(t) {
-                self.scope.push((t, false));
-            }
             Some(t)
         } else {
             None
         };
         let mut later_has_move = vec![false; args.len()];
         let mut seen_move = false;
-        let mut mut_idx = muts.len();
-        for arg in args.iter().rev() {
-            if mut_idx > 0 && local_of(arg) == Some(muts[mut_idx - 1].temp) {
-                mut_idx -= 1;
-            }
-        }
-        for m in &muts[..mut_idx] {
-            seen_move |= m.setup.iter().any(tir::stmt_has_move);
-        }
         let mut back_mut = muts.len();
         for i in (0..args.len()).rev() {
             later_has_move[i] = seen_move;
-            if back_mut > mut_idx && local_of(&args[i]) == Some(muts[back_mut - 1].temp) {
+            if back_mut > 0 && local_of(&args[i]) == Some(muts[back_mut - 1].temp) {
                 back_mut -= 1;
                 seen_move |= muts[back_mut].setup.iter().any(tir::stmt_has_move);
             } else {
                 seen_move |= args[i].has_move();
             }
         }
+        debug_assert_eq!(
+            back_mut, 0,
+            "every `mut` temp should appear in `args` in order"
+        );
         let has_setup = muts.iter().any(|m| !m.setup.is_empty());
         let mut rest_check = muts.iter().peekable();
         let has_complex_arg = args.iter().enumerate().any(|(i, arg)| {
@@ -1306,20 +1261,15 @@ impl<'a> Lowering<'a> {
                 temps.push(ArgPrelude::Temp(t));
             }
         }
-        for m in rest {
-            for stmt in &m.setup {
-                self.stmt(stmt)?;
-            }
-        }
+        debug_assert!(
+            rest.next().is_none(),
+            "every `mut` setup should be consumed by its matching argument"
+        );
         // Snapshot copyable `move self` receivers after later args run and before `Take`.
         if copyable_move_self_place {
             let t0 = match &temps[0] {
                 ArgPrelude::IndexTemps(idx_temps) => {
-                    let Operand::Read(place) =
-                        self.prelude_place_operand(&args[0], idx_temps, true)?
-                    else {
-                        unreachable!("a place prelude operand should return a read place");
-                    };
+                    let place = self.prelude_place_operand(&args[0], idx_temps)?;
                     self.read_place(args[0].ty, place, None, None)?
                 }
                 ArgPrelude::None => {
@@ -1328,7 +1278,9 @@ impl<'a> Lowering<'a> {
                     self.into(&args[0], Some(t))?;
                     t
                 }
-                ArgPrelude::Temp(t) => *t,
+                ArgPrelude::Temp(_) => {
+                    unreachable!("`is_move_self_call` place receiver should not produce `Temp`")
+                }
             };
             self.locals[t0.0].scope = self.here();
             temps[0] = ArgPrelude::Temp(t0);
@@ -1362,7 +1314,7 @@ impl<'a> Lowering<'a> {
             if defer_receiver {
                 let prepared = match &prelude_temps.args[0] {
                     ArgPrelude::IndexTemps(idx_temps) => {
-                        Some(self.prelude_place_operand(&args[0], idx_temps, true)?)
+                        Some(self.prelude_place_operand(&args[0], idx_temps)?)
                     }
                     ArgPrelude::None | ArgPrelude::Temp(_) => None,
                 };
@@ -1371,13 +1323,13 @@ impl<'a> Lowering<'a> {
                     match pt {
                         ArgPrelude::Temp(t) => ops.push(self.prelude_operand(*t)),
                         ArgPrelude::IndexTemps(idx_temps) => {
-                            ops.push(self.prelude_place_operand(arg, idx_temps, true)?);
+                            ops.push(Operand::Read(self.prelude_place_operand(arg, idx_temps)?));
                         }
                         ArgPrelude::None => ops.push(self.operand(arg)?),
                     }
                 }
-                ops[0] = if let Some(Operand::Read(place)) = prepared {
-                    self.finish_move_self_receiver((place, None), &args[0], &args[1..])?
+                ops[0] = if let Some(place) = prepared {
+                    self.finish_move_self_receiver(place, &args[0], &args[1..])?
                 } else {
                     let prep = self.prepare_move_self_receiver(&args[0], &args[1..])?;
                     self.finish_move_self_receiver(prep, &args[0], &args[1..])?
@@ -1387,7 +1339,7 @@ impl<'a> Lowering<'a> {
                     match pt {
                         ArgPrelude::Temp(t) => ops.push(self.prelude_operand(*t)),
                         ArgPrelude::IndexTemps(idx_temps) => {
-                            ops.push(self.prelude_place_operand(arg, idx_temps, true)?);
+                            ops.push(Operand::Read(self.prelude_place_operand(arg, idx_temps)?));
                         }
                         ArgPrelude::None => ops.push(self.operand(arg)?),
                     }
@@ -1412,16 +1364,11 @@ impl<'a> Lowering<'a> {
                 .split_first()
                 .expect("a call through a table should have a receiver");
             let (mut ops, mut temps) = match &prelude_temps.args[0] {
-                ArgPrelude::Temp(t) if modes.first() == Some(&tir::DynArgMode::Mut) => {
-                    (vec![self.prelude_operand(*t)], Vec::new())
-                }
                 ArgPrelude::Temp(t) => (vec![Operand::Read(whole(*t))], Vec::new()),
                 ArgPrelude::IndexTemps(idx_temps) => (
-                    vec![self.prelude_place_operand(
-                        receiver,
-                        idx_temps,
-                        modes.first() != Some(&tir::DynArgMode::Mut),
-                    )?],
+                    vec![Operand::Read(
+                        self.prelude_place_operand(receiver, idx_temps)?,
+                    )],
                     Vec::new(),
                 ),
                 ArgPrelude::None if modes.first() == Some(&tir::DynArgMode::Mut) => {
@@ -1429,27 +1376,13 @@ impl<'a> Lowering<'a> {
                 }
                 ArgPrelude::None => self.borrowed(&[receiver])?,
             };
-            for ((arg, pt), &mode) in rest.iter().zip(&prelude_temps.args[1..]).zip(&modes[1..]) {
-                match pt {
-                    ArgPrelude::Temp(t) if mode == tir::DynArgMode::MoveOnlyRead => {
-                        ops.push(Operand::Read(whole(*t)));
-                    }
-                    ArgPrelude::Temp(t) => ops.push(self.prelude_operand(*t)),
-                    ArgPrelude::IndexTemps(idx_temps) => {
-                        ops.push(self.prelude_place_operand(
-                            arg,
-                            idx_temps,
-                            mode == tir::DynArgMode::MoveOnlyRead,
-                        )?);
-                    }
-                    ArgPrelude::None if mode == tir::DynArgMode::MoveOnlyRead => {
-                        let (mut arg_ops, mut arg_temps) = self.borrowed(&[arg])?;
-                        ops.append(&mut arg_ops);
-                        temps.append(&mut arg_temps);
-                    }
-                    ArgPrelude::None => ops.push(self.operand(arg)?),
-                }
-            }
+            self.lower_prelude_dyn_args(
+                rest,
+                &prelude_temps.args[1..],
+                &modes[1..],
+                &mut ops,
+                &mut temps,
+            )?;
             let out = self.assign(
                 call.ty,
                 dest,
@@ -1477,27 +1410,7 @@ impl<'a> Lowering<'a> {
             let callee_op = Operand::Read(whole(callee_local));
             let mut ops = Vec::with_capacity(args.len());
             let mut temps = Vec::new();
-            for ((arg, pt), &mode) in args.iter().zip(&prelude_temps.args).zip(modes) {
-                match pt {
-                    ArgPrelude::Temp(t) if mode == tir::DynArgMode::MoveOnlyRead => {
-                        ops.push(Operand::Read(whole(*t)));
-                    }
-                    ArgPrelude::Temp(t) => ops.push(self.prelude_operand(*t)),
-                    ArgPrelude::IndexTemps(idx_temps) => {
-                        ops.push(self.prelude_place_operand(
-                            arg,
-                            idx_temps,
-                            mode == tir::DynArgMode::MoveOnlyRead,
-                        )?);
-                    }
-                    ArgPrelude::None if mode == tir::DynArgMode::MoveOnlyRead => {
-                        let (mut arg_ops, mut arg_temps) = self.borrowed(&[arg])?;
-                        ops.append(&mut arg_ops);
-                        temps.append(&mut arg_temps);
-                    }
-                    ArgPrelude::None => ops.push(self.operand(arg)?),
-                }
-            }
+            self.lower_prelude_dyn_args(args, &prelude_temps.args, modes, &mut ops, &mut temps)?;
             let out = self.assign(
                 call.ty,
                 dest,
@@ -1519,21 +1432,12 @@ impl<'a> Lowering<'a> {
         Some(self.assign(call.ty, dest, value))
     }
 
-    fn prelude_place_operand(
-        &mut self,
-        arg: &Expr,
-        idx_temps: &[Option<LocalId>],
-        borrow: bool,
-    ) -> Option<Operand> {
+    fn prelude_place_operand(&self, arg: &Expr, idx_temps: &[Option<LocalId>]) -> Option<MirPlace> {
         let (root, steps) = collect_place_steps(arg);
-        let mut place = if self.locals[root.0].counted {
-            MirPlace {
-                borrow: true,
-                guard: self.is_guarded(root),
-                ..whole(root)
-            }
-        } else {
-            whole(root)
+        let mut place = MirPlace {
+            borrow: true,
+            guard: self.is_guarded(root),
+            ..whole(root)
         };
         let mut idx_iter = idx_temps.iter().copied();
         for step in steps {
@@ -1551,12 +1455,7 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
-        if borrow {
-            Some(Operand::Read(place))
-        } else {
-            let value = self.read_place(arg.ty, place, None, None)?;
-            Some(self.owned(value))
-        }
+        Some(place)
     }
 
     fn is_simple_index(&self, e: &Expr) -> bool {
@@ -1803,7 +1702,7 @@ impl<'a> Lowering<'a> {
                     let (root, steps) = self.taken_place(&m.read);
                     walked.push(Some(self.walk(root, &steps, false)));
                 } else {
-                    self.copy_in_part(m)?;
+                    self.copy_in_part(m);
                     walked.push(None);
                 }
             }
@@ -1822,7 +1721,7 @@ impl<'a> Lowering<'a> {
             }
         } else {
             for m in muts {
-                self.copy_in_part(m)?;
+                self.copy_in_part(m);
             }
         }
         // No temporary joins the scope: no exit comes between a copy-in and its store-back, and a
@@ -2128,9 +2027,7 @@ impl<'a> Lowering<'a> {
         let mut ops = Vec::with_capacity(es.len());
         for (i, e) in es.iter().enumerate() {
             let Some(op) = self.operand(e) else {
-                if track {
-                    self.scope.truncate(mark);
-                }
+                self.scope.truncate(mark);
                 return None;
             };
             let op = self.pinned(op, &es[i + 1..]);
@@ -2142,9 +2039,7 @@ impl<'a> Lowering<'a> {
             }
             ops.push(op);
         }
-        if track {
-            self.scope.truncate(mark);
-        }
+        self.scope.truncate(mark);
         Some(ops)
     }
 
@@ -2156,9 +2051,7 @@ impl<'a> Lowering<'a> {
         let mut ops = Vec::with_capacity(es.len());
         for (i, e) in es.iter().enumerate() {
             let Some(op) = self.placed(e) else {
-                if track {
-                    self.scope.truncate(mark);
-                }
+                self.scope.truncate(mark);
                 return None;
             };
             let op = self.pinned(op, &es[i + 1..]);
@@ -2170,9 +2063,7 @@ impl<'a> Lowering<'a> {
             }
             ops.push(op);
         }
-        if track {
-            self.scope.truncate(mark);
-        }
+        self.scope.truncate(mark);
         Some(ops)
     }
 
@@ -2188,18 +2079,14 @@ impl<'a> Lowering<'a> {
     ) -> Option<(Operand, Option<LocalId>)> {
         if !self.counted(e.ty) {
             let Some(op) = self.operand(e) else {
-                if track {
-                    self.scope.truncate(mark);
-                }
+                self.scope.truncate(mark);
                 return None;
             };
             let op = self.pinned(op, later);
             Some((op, None))
         } else if self.is_move_only_place_read(e) {
             let Some((place, temp)) = self.path(e) else {
-                if track {
-                    self.scope.truncate(mark);
-                }
+                self.scope.truncate(mark);
                 return None;
             };
             debug_assert!(
@@ -2211,9 +2098,7 @@ impl<'a> Lowering<'a> {
             Some((Operand::Read(whole(local)), None))
         } else {
             let Some(temp) = self.temp_of(e) else {
-                if track {
-                    self.scope.truncate(mark);
-                }
+                self.scope.truncate(mark);
                 return None;
             };
             if track && self.tracks_scope(temp) {
@@ -2232,9 +2117,7 @@ impl<'a> Lowering<'a> {
             ops.push(op);
             temps.extend(temp);
         }
-        if track {
-            self.scope.truncate(mark);
-        }
+        self.scope.truncate(mark);
         Some((ops, temps))
     }
 
@@ -2263,9 +2146,7 @@ impl<'a> Lowering<'a> {
             let later = &es[i + 1..];
             if !self.counted(e.ty) {
                 let Some(op) = self.operand(e) else {
-                    if track {
-                        self.scope.truncate(mark);
-                    }
+                    self.scope.truncate(mark);
                     return None;
                 };
                 let op = self.pinned(op, later);
@@ -2283,9 +2164,7 @@ impl<'a> Lowering<'a> {
                 continue;
             }
             let Some((mut op, mut owned)) = self.borrowed(&[e]) else {
-                if track {
-                    self.scope.truncate(mark);
-                }
+                self.scope.truncate(mark);
                 return None;
             };
             if track {
@@ -2298,9 +2177,7 @@ impl<'a> Lowering<'a> {
             ops.append(&mut op);
             temps.append(&mut owned);
         }
-        if track {
-            self.scope.truncate(mark);
-        }
+        self.scope.truncate(mark);
         Some((ops, temps))
     }
 
@@ -2467,45 +2344,10 @@ impl<'a> Lowering<'a> {
                 args,
                 modes,
             } => {
-                let track = args.iter().any(Expr::exits);
-                let mark = self.scope.len();
                 let temp = self.temp_of(callee)?;
-                if track && self.tracks_scope(temp) {
-                    self.scope.push((temp, false));
-                }
                 let callee_op = Operand::Read(whole(temp));
                 let mut temps = vec![temp];
-                let mut call_args = Vec::with_capacity(args.len());
-                let mut failed = false;
-                for (i, (arg, &mode)) in args.iter().zip(modes).enumerate() {
-                    let later: Vec<&Expr> = args[i + 1..].iter().collect();
-                    let next = if mode == tir::DynArgMode::MoveOnlyRead {
-                        self.borrowed_one(arg, &later, track, mark)
-                            .map(|(op, temp)| {
-                                temps.extend(temp);
-                                op
-                            })
-                    } else {
-                        self.operand(arg).map(|op| self.pinned(op, &later))
-                    };
-                    let Some(op) = next else {
-                        failed = true;
-                        break;
-                    };
-                    if track
-                        && let Operand::Move(t) = op
-                        && self.tracks_scope(t)
-                    {
-                        self.scope.push((t, false));
-                    }
-                    call_args.push(op);
-                }
-                if track {
-                    self.scope.truncate(mark);
-                }
-                if failed {
-                    return None;
-                }
+                let call_args = self.lower_dyn_args(args, modes, &mut temps)?;
                 let out = self.assign(
                     e.ty,
                     dest,
@@ -2542,51 +2384,7 @@ impl<'a> Lowering<'a> {
                 } else {
                     self.borrowed(&[receiver])?
                 };
-                let track = rest.iter().any(Expr::exits);
-                let mark = self.scope.len();
-                if track {
-                    if let Some(Operand::Move(t)) = operands.first()
-                        && self.tracks_scope(*t)
-                    {
-                        self.scope.push((*t, false));
-                    }
-                    for &t in &temps {
-                        if self.tracks_scope(t) {
-                            self.scope.push((t, false));
-                        }
-                    }
-                }
-                let mut rest_ops = Vec::with_capacity(rest.len());
-                let mut failed = false;
-                for (i, (arg, &mode)) in rest.iter().zip(&modes[1..]).enumerate() {
-                    let later: Vec<&Expr> = rest[i + 1..].iter().collect();
-                    let next = if mode == tir::DynArgMode::MoveOnlyRead {
-                        self.borrowed_one(arg, &later, track, mark)
-                            .map(|(op, temp)| {
-                                temps.extend(temp);
-                                op
-                            })
-                    } else {
-                        self.operand(arg).map(|op| self.pinned(op, &later))
-                    };
-                    let Some(op) = next else {
-                        failed = true;
-                        break;
-                    };
-                    if track
-                        && let Operand::Move(t) = op
-                        && self.tracks_scope(t)
-                    {
-                        self.scope.push((t, false));
-                    }
-                    rest_ops.push(op);
-                }
-                if track {
-                    self.scope.truncate(mark);
-                }
-                if failed {
-                    return None;
-                }
+                let rest_ops = self.lower_dyn_args(rest, &modes[1..], &mut temps)?;
                 operands.extend(rest_ops);
                 let dest = self.assign(
                     e.ty,
@@ -2860,7 +2658,7 @@ impl<'a> Lowering<'a> {
             } => {
                 let cond = self.operand(cond)?;
                 return self.branches(
-                    |then, else_| Terminator::Branch { cond, then, else_ },
+                    BranchTerm::Bool(cond),
                     None,
                     then_block,
                     else_block.as_deref(),
@@ -3275,13 +3073,91 @@ impl<'a> Lowering<'a> {
     /// coverage block in `Verify` mode). When `bind` is present, it binds the unwrapped payload at
     /// the start of the `then` block; its third flag marks a borrowed optional, which borrows the
     /// payload through the `then` block.
+    /// Trims `local` when its type is trimmable, and returns an owned operand for it.
+    fn trimmed_owned(&mut self, local: LocalId) -> Operand {
+        let ty = self.locals[local.0].ty;
+        if ty.is_trimmable() {
+            let trimmed = self.assign(ty, None, Rvalue::Trim(self.owned(local)));
+            self.owned(trimmed.expect("a trimmed value should have a value"))
+        } else {
+            self.owned(local)
+        }
+    }
+
+    /// Lowers pre-evaluated dynamic or function-value arguments into `ops`, tracking temps.
+    fn lower_prelude_dyn_args(
+        &mut self,
+        args: &[Expr],
+        preludes: &[ArgPrelude],
+        modes: &[tir::DynArgMode],
+        ops: &mut Vec<Operand>,
+        temps: &mut Vec<LocalId>,
+    ) -> Option<()> {
+        for ((arg, pt), &mode) in args.iter().zip(preludes).zip(modes) {
+            match pt {
+                ArgPrelude::Temp(t) if mode == tir::DynArgMode::MoveOnlyRead => {
+                    ops.push(Operand::Read(whole(*t)));
+                }
+                ArgPrelude::Temp(t) => ops.push(self.prelude_operand(*t)),
+                ArgPrelude::IndexTemps(idx_temps) => {
+                    ops.push(Operand::Read(self.prelude_place_operand(arg, idx_temps)?));
+                }
+                ArgPrelude::None if mode == tir::DynArgMode::MoveOnlyRead => {
+                    let (mut arg_ops, mut arg_temps) = self.borrowed(&[arg])?;
+                    ops.append(&mut arg_ops);
+                    temps.append(&mut arg_temps);
+                }
+                ArgPrelude::None => ops.push(self.operand(arg)?),
+            }
+        }
+        Some(())
+    }
+
+    /// Lowers dynamic or function-value call arguments according to their per-argument modes.
+    fn lower_dyn_args(
+        &mut self,
+        args: &[Expr],
+        modes: &[tir::DynArgMode],
+        temps: &mut Vec<LocalId>,
+    ) -> Option<Vec<Operand>> {
+        let track = args.iter().any(Expr::exits);
+        let mark = self.scope.len();
+        let mut out = Vec::with_capacity(args.len());
+        let mut failed = false;
+        for (i, (arg, &mode)) in args.iter().zip(modes).enumerate() {
+            let later: Vec<&Expr> = args[i + 1..].iter().collect();
+            let next = if mode == tir::DynArgMode::MoveOnlyRead {
+                self.borrowed_one(arg, &later, track, mark)
+                    .map(|(op, temp)| {
+                        temps.extend(temp);
+                        op
+                    })
+            } else {
+                self.operand(arg).map(|op| self.pinned(op, &later))
+            };
+            let Some(op) = next else {
+                failed = true;
+                break;
+            };
+            if track
+                && let Operand::Move(t) = op
+                && self.tracks_scope(t)
+            {
+                self.scope.push((t, false));
+            }
+            out.push(op);
+        }
+        self.scope.truncate(mark);
+        (!failed).then_some(out)
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "adds optional coverage metadata beside existing branch lowering inputs"
     )]
     fn branches(
         &mut self,
-        term: impl FnOnce(BlockId, BlockId) -> Terminator,
+        term: BranchTerm,
         bind: Option<(LocalId, LocalId, bool)>,
         then_block: &Block,
         else_block: Option<&Block>,
@@ -3291,7 +3167,15 @@ impl<'a> Lowering<'a> {
     ) -> Lowered {
         let dest = valued(ty).then(|| dest.unwrap_or_else(|| self.temp(ty)));
         let (then, else_) = (self.new_block(), self.new_block());
-        self.terminate(term(then, else_));
+        let terminator = match term {
+            BranchTerm::Bool(cond) => Terminator::Branch { cond, then, else_ },
+            BranchTerm::Present(optional) => Terminator::IfPresent {
+                optional,
+                some: then,
+                none: else_,
+            },
+        };
+        self.terminate(terminator);
         let mut join = if else_block.is_none() {
             if self.verify
                 && let Some(else_id) = cover.and_then(|c| c.else_id)
@@ -3676,9 +3560,7 @@ impl<'a> Lowering<'a> {
         for (i, proj) in place.projections.iter().enumerate() {
             match proj {
                 Projection::StructField { index } => {
-                    let TypeKind::Struct(id, _) = ty.kind() else {
-                        return None;
-                    };
+                    let id = crate::types::expect_struct(ty);
                     let field = &self.program.structs[id.0].fields[*index];
                     if i == last {
                         return field.boxed.then(|| field.ty.without_optionals());
@@ -3687,9 +3569,7 @@ impl<'a> Lowering<'a> {
                     ty = field.ty;
                 }
                 Projection::Some => {
-                    let TypeKind::Optional(payload) = ty.kind() else {
-                        return None;
-                    };
+                    let payload = crate::types::expect_optional(ty);
                     let is_nested = matches!(payload.kind(), TypeKind::Optional(_));
                     if i == last {
                         return (boxed_opt && !is_nested).then_some(payload);
@@ -3745,7 +3625,7 @@ impl<'a> Lowering<'a> {
             value,
             reuse: None,
         });
-        if self.locals[old.0].counted && has_struct_field {
+        if has_struct_field {
             self.push(Statement::ScopeRelease(old));
         } else {
             self.push(Statement::Release(old));
@@ -3785,27 +3665,20 @@ impl<'a> Lowering<'a> {
         let later: Vec<&Expr> = indexes.iter().copied().chain(value).collect();
         let mut steps = Vec::with_capacity(path.len());
         let mut i = 0;
-        let program = self.program;
-        let mut ty = (root.projections.iter()).fold(self.locals[root.local.0].ty, |ty, p| {
-            p.projected(program, ty)
-        });
+        let mut ty = self.locals[root.local.0].ty;
         let mut boxed_opt = false;
         for step in path {
             steps.push(match step {
                 Place::Index { index, .. } => {
                     i += 1;
                     let op = self.operand(index)?;
-                    let TypeKind::Array(element) = ty.kind() else {
-                        unreachable!("the checker should index only an array")
-                    };
+                    let element = crate::types::expect_array(ty);
                     ty = element;
                     boxed_opt = false;
                     Step::Index(index, self.pinned(op, &later[i..]))
                 }
                 Place::StructField { index, .. } => {
-                    let TypeKind::Struct(id, _) = ty.kind() else {
-                        unreachable!("the checker should access a struct field only on a struct")
-                    };
+                    let id = crate::types::expect_struct(ty);
                     let field = &self.program.structs[id.0].fields[*index];
                     let boxed = field.boxed && !matches!(field.ty.kind(), TypeKind::Optional(_));
                     boxed_opt = field.boxed && matches!(field.ty.kind(), TypeKind::Optional(_));
@@ -3813,9 +3686,7 @@ impl<'a> Lowering<'a> {
                     Step::Field(*index, boxed)
                 }
                 Place::Some(_) => {
-                    let TypeKind::Optional(payload) = ty.kind() else {
-                        unreachable!("the checker should unwrap only an optional")
-                    };
+                    let payload = crate::types::expect_optional(ty);
                     let is_nested = matches!(payload.kind(), TypeKind::Optional(_));
                     let boxed_leaf = boxed_opt && !is_nested;
                     boxed_opt = boxed_opt && is_nested;
@@ -3860,9 +3731,13 @@ impl<'a> Lowering<'a> {
     /// indexes and boxed struct fields up to the last active step. Gives the written place.
     /// When `replace_last` is true, omits a trailing `Box` or active mark on the final step.
     fn walk(&mut self, root: MirPlace, steps: &[Step<'_>], replace_last: bool) -> MirPlace {
+        debug_assert!(
+            root.projections.is_empty(),
+            "`walk` should start from a whole-local root"
+        );
         let mut place = root;
         let (start, rest) = match steps.split_first() {
-            Some((first @ Step::Index(..), rest)) if place.projections.is_empty() => {
+            Some((first @ Step::Index(..), rest)) => {
                 let array = copy_place(&place);
                 place.projections.push(Self::projection(first));
                 self.push(Statement::Check(copy_place(&place)));
@@ -4037,14 +3912,10 @@ impl<'a> Lowering<'a> {
     /// Evaluates every index operand of a move-only place once into a fresh immutable temporary.
     fn pin_place_for_loop(&mut self, iterable: &Expr) -> Option<MirPlace> {
         let (root, steps) = collect_place_steps(iterable);
-        let mut place = if self.locals[root.0].counted {
-            MirPlace {
-                borrow: true,
-                guard: self.is_guarded(root),
-                ..whole(root)
-            }
-        } else {
-            whole(root)
+        let mut place = MirPlace {
+            borrow: true,
+            guard: self.is_guarded(root),
+            ..whole(root)
         };
         for step in steps {
             match step {
@@ -4052,11 +3923,7 @@ impl<'a> Lowering<'a> {
                 PlaceStep::Index(index) => {
                     let at = match self.leaf(index) {
                         Some(Operand::Const(c)) => Operand::Const(c),
-                        Some(Operand::Read(p))
-                            if p.projections.is_empty()
-                                && p.local.0 < self.declared.len()
-                                && !self.declared[p.local.0].mutable =>
-                        {
+                        Some(Operand::Read(p)) if !self.declared[p.local.0].mutable => {
                             Operand::Read(p)
                         }
                         _ => {
@@ -4083,9 +3950,6 @@ impl<'a> Lowering<'a> {
         ty: Type,
         dest: Option<LocalId>,
     ) -> Option<Operand> {
-        if !valued(ty) {
-            return Some(Operand::Const(Const::Unit));
-        }
         if place.projections.is_empty() {
             let value = if self.locals[place.local.0].counted {
                 Rvalue::Use(Operand::Move(place.local))
@@ -4123,11 +3987,7 @@ impl<'a> Lowering<'a> {
     }
 
     /// Evaluates index operands of a `move self` place receiver before `args[1..]`.
-    fn prepare_move_self_receiver(
-        &mut self,
-        receiver: &Expr,
-        later: &[Expr],
-    ) -> Option<(MirPlace, Option<LocalId>)> {
+    fn prepare_move_self_receiver(&mut self, receiver: &Expr, later: &[Expr]) -> Option<MirPlace> {
         let (root, steps) = collect_place_steps(receiver);
         let mut place = if self.locals[root.0].counted {
             MirPlace {
@@ -4159,24 +4019,20 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
-        Some((place, None))
+        Some(place)
     }
 
     /// Reads, copies, or moves a `move self` place receiver after its arguments have run.
     fn finish_move_self_receiver(
         &mut self,
-        (place, temp): (MirPlace, Option<LocalId>),
+        place: MirPlace,
         receiver: &Expr,
         rest: &[Expr],
     ) -> Option<Operand> {
         if self.is_move_only(receiver.ty) {
-            debug_assert!(
-                temp.is_none(),
-                "a move-only receiver should be rooted at a local"
-            );
             return self.move_self_from_place(place, receiver.ty, None);
         }
-        if place.projections.is_empty() && temp.is_none() {
+        if place.projections.is_empty() {
             if self.locals[place.local.0].counted
                 && self
                     .mentions
@@ -4187,7 +4043,7 @@ impl<'a> Lowering<'a> {
             }
             return self.operand(receiver);
         }
-        let val = self.read_place(receiver.ty, place, temp, None)?;
+        let val = self.read_place(receiver.ty, place, None, None)?;
         Some(self.owned(val))
     }
 
@@ -4474,25 +4330,8 @@ fn reset_block_let_scopes(locals: &mut [Local], block: &Block, scope: BlockId) {
                 span: _,
                 cover: _,
             } => reset_expr_let_scopes(locals, value, scope),
-            Stmt::LetElse {
-                scrutinee,
-                test: _,
-                else_block,
-                cover: _,
-            } => {
-                reset_expr_let_scopes(locals, scrutinee, scope);
-                reset_block_let_scopes(locals, else_block, scope);
-            }
-            Stmt::ForArray {
-                item,
-                iterable,
-                body,
-                span: _,
-                cover: _,
-            } => {
-                locals[item.0].scope = scope;
-                reset_expr_let_scopes(locals, iterable, scope);
-                reset_block_let_scopes(locals, body, scope);
+            Stmt::LetElse { .. } | Stmt::ForArray { .. } => {
+                unreachable!("`MutCall.back` should hold no `LetElse` or `ForArray`")
             }
             Stmt::Expr(expr) => reset_expr_let_scopes(locals, expr, scope),
         }
@@ -4510,11 +4349,12 @@ fn reset_expr_let_scopes(locals: &mut [Local], expr: &Expr, scope: BlockId) {
             else_block,
             ..
         } => {
+            debug_assert!(
+                else_block.is_none(),
+                "`MutCall.back` `If` should have no `else` branch"
+            );
             reset_expr_let_scopes(locals, cond, scope);
             reset_block_let_scopes(locals, then_block, scope);
-            if let Some(else_block) = else_block {
-                reset_block_let_scopes(locals, else_block, scope);
-            }
         }
         ExprKind::Binary { lhs, rhs, .. } => {
             reset_expr_let_scopes(locals, lhs, scope);
@@ -4932,32 +4772,7 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
             }
             for m in muts {
                 for stmt in &m.setup {
-                    match stmt {
-                        Stmt::Let { local, init } => {
-                            found.found.push(local.0);
-                            mentions(init, found);
-                        }
-                        Stmt::Assign { place, value, .. }
-                        | Stmt::Append { place, value, .. }
-                        | Stmt::Push { place, value, .. }
-                        | Stmt::Compound { place, value, .. } => {
-                            place_mentions(place, found);
-                            mentions(value, found);
-                        }
-                        Stmt::LetElse {
-                            scrutinee,
-                            else_block,
-                            ..
-                        } => {
-                            mentions(scrutinee, found);
-                            block_mentions(else_block, found);
-                        }
-                        Stmt::ForArray { iterable, body, .. } => {
-                            mentions(iterable, found);
-                            block_mentions(body, found);
-                        }
-                        Stmt::Expr(e) => mentions(e, found),
-                    }
+                    stmt_mentions(stmt, found);
                 }
                 found.found.push(m.temp.0);
                 mentions(&m.read, found);
@@ -5010,35 +4825,40 @@ fn collect_place_steps(mut e: &Expr) -> (LocalId, Vec<PlaceStep<'_>>) {
     }
 }
 
+/// Adds to `found` each local that `stmt` reads or assigns.
+fn stmt_mentions(stmt: &Stmt, found: &mut Mentions) {
+    match stmt {
+        Stmt::Let { local, init } => {
+            found.found.push(local.0);
+            mentions(init, found);
+        }
+        Stmt::Assign { place, value, .. }
+        | Stmt::Append { place, value, .. }
+        | Stmt::Push { place, value, .. }
+        | Stmt::Compound { place, value, .. } => {
+            place_mentions(place, found);
+            mentions(value, found);
+        }
+        Stmt::LetElse {
+            scrutinee,
+            else_block,
+            ..
+        } => {
+            mentions(scrutinee, found);
+            block_mentions(else_block, found);
+        }
+        Stmt::ForArray { iterable, body, .. } => {
+            mentions(iterable, found);
+            block_mentions(body, found);
+        }
+        Stmt::Expr(e) => mentions(e, found),
+    }
+}
+
 /// Adds to `found` each local that `block` reads or assigns.
 fn block_mentions(block: &Block, found: &mut Mentions) {
     for stmt in &block.stmts {
-        match stmt {
-            Stmt::Let { local, init } => {
-                found.found.push(local.0);
-                mentions(init, found);
-            }
-            Stmt::Assign { place, value, .. }
-            | Stmt::Append { place, value, .. }
-            | Stmt::Push { place, value, .. }
-            | Stmt::Compound { place, value, .. } => {
-                place_mentions(place, found);
-                mentions(value, found);
-            }
-            Stmt::LetElse {
-                scrutinee,
-                else_block,
-                ..
-            } => {
-                mentions(scrutinee, found);
-                block_mentions(else_block, found);
-            }
-            Stmt::ForArray { iterable, body, .. } => {
-                mentions(iterable, found);
-                block_mentions(body, found);
-            }
-            Stmt::Expr(e) => mentions(e, found),
-        }
+        stmt_mentions(stmt, found);
     }
     if let Some(value) = &block.value {
         mentions(value, found);
