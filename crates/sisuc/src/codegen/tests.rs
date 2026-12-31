@@ -4169,22 +4169,26 @@ fn integer_min_max_clamp_should_be_smin_and_smax_at_o2() {
 }
 
 /// The names of the two hidden last parameters of the function that starts with `header` in
-/// `ir`, a location pointer and its length, after its one array parameter, which is three: the
-/// block, the data and the length, whose `range` attribute the names skip.
+/// `ir`, a location pointer and its length.
 fn hidden_location(ir: &str, header: &str) -> (String, String) {
     let (_, rest) = ir
         .split_once(header)
         .unwrap_or_else(|| panic!("no {header} in\n{ir}"));
     let rest = rest.replace(" range(i64 0, -9223372036854775808)", "");
     let (params, _) = rest.split_once(')').expect("the header should close");
-    let names: Vec<&str> = params
-        .split(", ")
-        .map(|param| param.rsplit(' ').next().expect("a parameter has a name"))
-        .collect();
-    let [_, _, _, at, at_len] = names[..] else {
-        panic!("the function should take its array and the location: {params}");
+    let parts: Vec<&str> = params.split(", ").collect();
+    let [.., at_param, len_param] = parts[..] else {
+        panic!("the function should end with location parameters: {params}");
     };
-    assert!(params.contains("ptr") && params.contains("i64"), "{params}");
+    assert!(
+        at_param.starts_with("ptr ") && len_param.starts_with("i64 "),
+        "location parameters should be (ptr, i64): {params}"
+    );
+    let at = at_param.rsplit(' ').next().expect("a parameter has a name");
+    let at_len = len_param
+        .rsplit(' ')
+        .next()
+        .expect("a parameter has a name");
     (at.to_string(), at_len.to_string())
 }
 
@@ -4208,11 +4212,13 @@ fn a_prelude_function_should_report_the_location_it_got_from_its_caller() {
         "{next_call} in\n{sum}"
     );
     let next_header = "define internal { i1, i64 } @\"sisu.$ArrayIter<i64>.Iterator.next\"(";
+    let (next_at, next_at_len) = hidden_location(&ir, next_header);
     let next_body = function_body(&ir, next_header);
-    let next_bounds = "call void @sisu_panic_bounds(ptr ";
+    let next_bounds =
+        format!("call void @sisu_panic_bounds(ptr {next_at}, i64 {next_at_len}, i64 ");
     assert!(
-        next_body.contains(next_bounds),
-        "bounds panic in\n{next_body}"
+        next_body.contains(&next_bounds),
+        "{next_bounds} in\n{next_body}"
     );
     // The call starts at the `[` on line 2, column 11 of the source.
     let location = "test.sisu:2:11";
@@ -4403,6 +4409,8 @@ fn sum_should_be_inlined_at_o2() {
     assert!(!ir.contains("Iterable"), "{ir}");
     assert!(!ir.contains(".sum"), "{ir}");
     assert!(!ir.contains("call i64 @sisu."), "{ir}");
+    assert!(!ir.contains("sisu_panic_message"), "{ir}");
+    assert!(!ir.contains("sisu_alloc"), "{ir}");
 }
 
 /// A swap in a loop, as quicksort's partition does it, makes its array unique once: `-O2` keeps

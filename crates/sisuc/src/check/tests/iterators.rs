@@ -1143,3 +1143,148 @@ fn main() {
         "{ds:?}"
     );
 }
+
+#[test]
+fn move_only_array_should_reject_iterable_methods_without_panic_or_false_suggestion() {
+    let cases = [
+        (
+            "move-only count",
+            "struct File: NoCopy {\n    fd: i64\n}\nfn main() {\n    let files = [File(fd: 1)]\n    let _ = files.count()\n}\n",
+            Code::NoMember,
+        ),
+        (
+            "optional move-only filter_some",
+            "struct File: NoCopy {\n    fd: i64\n}\nfn main() {\n    let files: [File?] = [File(fd: 1)]\n    let _ = files.filter_some()\n}\n",
+            Code::NoMember,
+        ),
+        (
+            "generic NoCopy array count",
+            "fn g<T: NoCopy>(xs: [T]) {\n    let _ = xs.count()\n}\nfn main() {}\n",
+            Code::NoMember,
+        ),
+    ];
+    for (name, src, want) in cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let errors: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(errors, vec![want], "row: {name}; diags: {ds:?}");
+    }
+
+    let typo_src = "struct File: NoCopy {\n    fd: i64\n}\nfn main() {\n    let files = [File(fd: 1)]\n    let _ = files.coun()\n}\n";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, typo_src);
+    let err = ds
+        .iter()
+        .find(|d| d.severity() == Severity::Error)
+        .expect("should report NoMember for files.coun()");
+    assert_eq!(err.code(), Code::NoMember, "{ds:?}");
+    assert!(
+        err.fixes().is_empty() && err.help().is_none(),
+        "move-only array typo should not suggest `count`: {err:?}"
+    );
+}
+
+#[test]
+fn prelude_name_steps_should_scale_linearly_with_user_interface_extensions() {
+    let measure = |n: usize| {
+        let mut src = String::from("interface I {}\n");
+        for i in 0..n {
+            use std::fmt::Write;
+            writeln!(
+                src,
+                "extend I {{\n    fn ext_{i}(self) -> i64 {{ {i} }}\n}}"
+            )
+            .expect("writing to String should succeed");
+        }
+        src.push_str("fn main() {\n    let xs: [i64] = [1]\n");
+        for i in 0..n {
+            use std::fmt::Write;
+            writeln!(src, "    let _ = xs.missing_{i}()")
+                .expect("writing to String should succeed");
+        }
+        src.push_str("}\n");
+        PRELUDE_NAME_STEPS.set(0);
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        assert_eq!(ds.len(), n, "each missing call should report NoMember");
+        PRELUDE_NAME_STEPS.get()
+    };
+    let s1 = measure(20);
+    let s2 = measure(40);
+    let per_call_1 = s1 / 20;
+    let per_call_2 = s2 / 40;
+    assert_eq!(
+        per_call_1, per_call_2,
+        "steps per lookup should stay constant (s1={s1}, s2={s2})"
+    );
+}
+
+#[test]
+fn move_only_optional_iterator_should_omit_help_and_suppress_e0062() {
+    let opt_prelude =
+        format!("{MOVE_ONLY_ITER_PRELUDE}\nfn opt_lines() -> Lines? {{\n    open_lines()\n}}\n");
+    let cases = [
+        (
+            "safe chain on let mut optional",
+            "fn main() {\n    let mut m = opt_lines()\n    let _ = m?.count()\n}\n",
+        ),
+        (
+            "plain dot on let optional",
+            "fn main() {\n    let maybe = opt_lines()\n    let _ = maybe.count()\n}\n",
+        ),
+    ];
+    for (name, body) in cases {
+        let src = format!("{opt_prelude}{body}");
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        let errors: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .collect();
+        assert_eq!(
+            errors.iter().map(|d| d.code()).collect::<Vec<_>>(),
+            vec![Code::MoveOnlyNeedsCopy],
+            "row: {name}; diags: {ds:?}"
+        );
+        assert!(
+            errors[0].help().is_none(),
+            "row: {name}; optional receiver should omit help: {:?}",
+            errors[0]
+        );
+    }
+}
+
+#[test]
+fn bounded_iterable_and_iterator_should_report_e0069_and_e0187() {
+    let cases = [
+        (
+            "Iterable<Item = string> sum",
+            "fn f<S: Iterable<Item = string>>(s: S) {\n    let _ = s.sum()\n}\nfn main() {}\n",
+            Code::SumNeedsNumbers,
+        ),
+        (
+            "Iterator<Item = string> sum",
+            "fn g<I: Iterator<Item = string>>(it: I) {\n    let _ = it.sum()\n}\nfn main() {}\n",
+            Code::SumNeedsNumbers,
+        ),
+        (
+            "unconstrained Iterable sum",
+            "fn h<S: Iterable>(s: S) {\n    let _ = s.sum()\n}\nfn main() {}\n",
+            Code::SumNeedsNumbers,
+        ),
+        (
+            "NoCopy Iterator count",
+            "fn k<I: NoCopy & Iterator>(it: I) {\n    let _ = it.count()\n}\nfn main() {}\n",
+            Code::MoveOnlyNeedsCopy,
+        ),
+    ];
+    for (name, src, want) in cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let errors: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(errors, vec![want], "row: {name}; diags: {ds:?}");
+    }
+}
