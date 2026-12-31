@@ -787,7 +787,7 @@ static reflection, and self-hosting all land before any stability freeze.
 | Immediate standalone | Fast script iteration | Done: `sisu run` build caching (`SISU_CACHE_DIR`, `SISU_CACHE_MAX_SIZE` default 1 GiB, atomic writes, LRU eviction, skip on warnings, `--no-cache`, `-v`/`--verbose`) |
 | Horizon 1 | Core language and correctness | `M9` -> `M12` -> `NoCopy` implicit `drop` -> `M10` -> core language completeness -> `M11` incremental-ready modules and core primitives (`string` methods, `Map`, `Set`, `Deque`, `Heap`, `Bytes`) |
 | Horizon 2 | Systems and application bring-up | `is` patterns, `let`-chains, array patterns, `FixedArray<T, N>`, `Simd<T, N>`, full `std` (`io`, `fs`/`path`, `process`, `env`, `signal`, injectable `time` and `rand`, `net`, `json`), colorless high-scale I/O (reactor -> M:N + `Shared<T>`), C FFI ([ADR 0060](adr/0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md)), `sisu.toml` packages with capability guards, `sisu fmt`/`fix`/`lsp`/`bench`, DWARF/stack traces, Tree-sitter, musl/`--target`, `selfhost/parser.sisu` |
-| Horizon 3 | Verification, metaprogramming, and self-hosting | Advanced `sisu verify` (determinism, `@property`, `@fuzz`, `--mutate`, struct `where` invariants, offline Z3 verifier, `--report-*`, `--emit api`), `const fn` on MIR interpreter + static reflection, `--lib` exports, `wasm32-wasip1` (+ browser playground), Windows, full self-hosted `sisuc` via LLVM C FFI |
+| Horizon 3 | Verification, metaprogramming, and self-hosting | Advanced `sisu verify` (determinism, `@property`, `@fuzz`, `--mutate`, struct `where` invariants, `input {}` / `output {}` contracts, offline Z3 verifier, `--report-*`, `--emit api`), `const fn` on MIR interpreter + static reflection, `--lib` exports, `wasm32-wasip1` (+ browser playground), Windows, full self-hosted `sisuc` via LLVM C FFI |
 | Horizon 4 | Stability and maturity | Formal specification (100% [ADR 0050](adr/0050-reference-rules-have-ids-that-tests-name.md) rule IDs + grammar), stability and editions policy, stable release promotion |
 
 ## Horizon 1: Core language and correctness
@@ -1519,8 +1519,8 @@ Building on [ADR 0058](adr/0058-tests-run-in-isolated-processes-with-compiler-co
 verification gates and compiler introspection are proposed in
 [ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)
 (2026-12-31).
-Struct `where` invariants and offline Z3 contract syntax stay in separate
-Horizon 3 ADRs:
+Struct `where` invariants and function contracts stay in separate Horizon 3
+ADRs:
 
 - **Determinism gate ([ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)):**
   default `--repeat 2` and `--seed` using Horizon 2's injectable `time` and
@@ -1539,15 +1539,21 @@ Horizon 3 ADRs:
   MIR checks, copies, and allocations. `--emit api` outputs a compact,
   always-accurate typed public API summary (replacing prose doc generation),
   and `--emit mir-json` outputs versioned concrete MIR.
-- **Struct `where` invariants (separate Horizon 3 ADR, decided 2026-12-28):**
-  single-field newtypes and structs declare invariants such as
-  `self.start <= self.end`. Constant arguments check at compile time via
-  [ADR 0068](adr/0068-compile-time-evaluation-uses-const-and-mir.md), dynamic
-  inputs return `T?` or `T | E`, and raw field writes are rejected.
-- **Optional offline formal verifier (separate Horizon 3 ADR):**
-  `requires`/`ensures` contracts plus `@checkfree` and `@noalloc` proofs
-  checked offline over `--emit mir-json` with Z3. Normal `sisu build` and
-  `sisu check` never depend on Z3.
+- **Struct `where` invariants (separate Horizon 3 ADR, decided 2026-12-28,
+  amended 2026-12-31):** single-field newtypes and structs declare invariants
+  such as `self.start <= self.end`. The plain constructor checks constant
+  arguments at compile time via
+  [ADR 0068](adr/0068-compile-time-evaluation-uses-const-and-mir.md) and
+  returns `T`. `T.checked(...)` checks dynamic inputs and returns `T?` or
+  `T | E`. Raw field writes are rejected.
+- **Function contracts and offline formal verifier (separate Horizon 3 ADR,
+  decided 2026-12-31):** functions can declare `input {}` preconditions and
+  `output {}` postconditions. `input {}` rejects constant violations at
+  compile time and always panics on dynamic programmer bugs (no build-mode
+  toggle). `output {}` runs only in `sisu test`, `sisu verify`, and the
+  offline Z3 verifier, and `sisu build` omits it. Alongside `@checkfree` and
+  `@noalloc`, Z3 checks `--emit mir-json` offline up to a loop bound. Normal
+  `sisu build` and `sisu check` never depend on Z3.
 
 ### Compile-time evaluation and static reflection
 
@@ -1620,11 +1626,20 @@ on real systems software and self-hosting:
   ([ADR 0006](adr/0006-values-correctness-simplicity-readability-performance.md)),
   for the same reason Sisu avoids inferred lifetimes and index types.
 - Toggleable run-time contracts, such as C++26 `ignore`, `observe`, and
-  `enforce` (decided 2026-12-28). Changing check behavior across build modes
-  breaks the rule that optimizations never change program meaning
+  `enforce` (decided 2026-12-28, clarified 2026-12-31). Changing check
+  behavior across build modes breaks the rule that optimizations never change
+  program meaning
   ([ADR 0006](adr/0006-values-correctness-simplicity-readability-performance.md)).
-  Panicking preconditions also push against value-based failures
+  Always-on `input {}` checks cover cross-parameter programmer bugs, while
+  recoverable failures still return `T?` or `T | E`
   ([ADR 0040](adr/0040-a-failure-the-caller-can-handle-is-a-value-not-a-panic.md)).
+  `output {}` runs only in `sisu test`, `sisu verify`, and Z3, like `@test`.
+- Strict Mojo-style linear types with no implicit `drop` (decided 2026-12-31).
+  Rejecting `?` while a handle is live hurts Milestone 12 error handling and
+  conflicts with task unwinding
+  ([ADR 0063](adr/0063-colorless-structured-concurrency-and-task-unwinding.md)).
+  The `MustConsume` marker interface pairs compile-time normal-exit checks
+  with `drop` cleanup on `?` and unwind (`docs/register.md`).
 - Header files.
 - Unrestricted operator overloading.
 - Function overloading. A closure variant gets its own name, such as `sum_of`
@@ -1891,7 +1906,10 @@ on real systems software and self-hosting:
   (right after milestone 12). Any move-only `NoCopy` struct
   ([ADR 0057](adr/0057-move-only-structs.md)) can declare one `drop { ... }`
   block. Callers and composite structs get automatic cleanup in `mir` on scope
-  exit, overwrite, and early return, with no `defer` keyword.
+  exit, overwrite, and early return, with no `defer` keyword. A later
+  `MustConsume` marker interface (`docs/register.md`, decided 2026-12-31)
+  extends `NoCopy` for `drop` structs, rejecting forgotten normal exits and
+  adding `discard self`.
 - **Nested optionals.** Resolved in milestone 8
   ([ADR 0024](adr/0024-optionals-nest.md)): optionals nest, `??` and `if let`
   peel one layer, and `?.` flattens one.

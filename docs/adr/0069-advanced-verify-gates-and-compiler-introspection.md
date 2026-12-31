@@ -29,9 +29,9 @@ Horizon 3 extends that same single-binary harness with determinism checks,
 property testing, coverage-guided fuzzing, and diff-scoped mutation testing.
 It also adds static MIR performance reports, `--emit api`, and `--emit
 mir-json`.
-Core-language struct `where` invariants (`docs/register.md`) and optional
-offline Z3 contract syntax (`requires`, `ensures`, `@checkfree`, `@noalloc`)
-stay in separate Horizon 3 ADRs.
+Core-language struct `where` invariants (`docs/register.md`) and function
+contracts (`input {}`, `output {}`, `@checkfree`, `@noalloc`) stay in separate
+Horizon 3 ADRs.
 
 ## Decision
 
@@ -364,13 +364,13 @@ fn parse_packet_safe(data: [u8]) {
      It provides the decoupled seam for an optional offline Z3 verifier;
      normal `sisu build`, `check`, `test`, and `verify` never link or run Z3.
 
-6. **Struct `where` invariants and offline Z3 contracts stay separate Horizon 3
+6. **Struct `where` invariants and function contracts stay separate Horizon 3
    ADRs.**
-   Struct `where` invariants (`docs/register.md` ruling 2026-12-28) add
-   core-language grammar, `T?` and `T | E` constructors, and field-write
-   restrictions, so they get their own ADR.
-   Offline formal contracts (`requires`, `ensures`, `@checkfree`, `@noalloc`,
-   and Z3 proof obligations) get their own ADR building on `--emit mir-json`.
+   Struct `where` invariants (`docs/register.md`, amended 2026-12-31) add
+   core-language grammar, explicit constant vs `.checked(...)` constructors,
+   and field-write restrictions, so they get their own ADR.
+   Function contracts (`input {}`, `output {}`, `@checkfree`, `@noalloc`, and
+   offline Z3 checks over `--emit mir-json`) get their own ADR.
 
 ## Why
 

@@ -45,7 +45,9 @@ are GitHub issues.
 | `sisu verify` adds a `determinism` gate (`--repeat`, `--seed`) once Horizon 2 adds injectable `time` and `rand` (ADR 0058). | 2026-12-27 | none | Horizon 3 (after injectable `time` and `rand`) |
 | `Result.context` has one form: `string` before closures exist, replaced by `() -> string` once closures land (ADR 0051). | 2026-12-28 | none | Milestone 9 (or Milestone 12 stage 5 if closures land first) |
 | A newtype is a single-field struct, such as `struct UserId(i64)`. It supports opt-in forwarding for `Ord`, `Hash`, and fixed arithmetic operators. | 2026-12-28 | none | Milestone 10 |
-| A struct can declare a `where` invariant. Constant arguments check at compile time, and dynamic inputs return `T?` or `T \| E`. Raw field writes are rejected, with no SMT solver and no implicit subtyping. | 2026-12-28 | none | Horizon 3 (after Milestone 12 and `const fn`) |
+| A struct can declare a `where` invariant. Its plain constructor checks constant arguments at compile time and returns `T`. `T.checked(...)` checks dynamic inputs and returns `T?` or `T \| E`. Raw field writes are rejected, with no SMT solver and no implicit subtyping. | 2026-12-28 (amended 2026-12-31) | none | Horizon 3 (after Milestone 12 and `const fn`) |
+| Functions can declare `input {}` preconditions and `output {}` postconditions. `input {}` rejects constant violations at compile time and always panics on dynamic programmer bugs (no build-mode toggle). `output {}` runs only in `sisu test`, `sisu verify`, and the offline Z3 verifier, and `sisu build` omits it. | 2026-12-31 | none | Horizon 3 |
+| `MustConsume` is a built-in marker interface in `lang.sisu` that extends `NoCopy` for `drop` structs. Normal exits that leave a `MustConsume` value owned are compile errors, while `?`, `fail`, and panic unwinding run `drop`. Consuming `move self` methods end `self` without running `drop` via `discard self`. | 2026-12-31 | ADR 0062 (defers `discard self`; noted there) | After `drop` blocks (Horizon 2) |
 
 ## Debt
 
