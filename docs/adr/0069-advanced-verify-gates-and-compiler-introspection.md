@@ -1,6 +1,6 @@
 # Advanced `sisu verify` gates and compiler introspection
 
-Status: proposed, 2026-12-31. Amends
+Status: proposed, 2026-12-31; amended 2026-12-31. Amends
 [ADR 0055](0055-attributes.md) (adds `@property` and `@fuzz`) and builds on
 [ADR 0006](0006-values-correctness-simplicity-readability-performance.md),
 [ADR 0010](0010-tasks-share-no-objects.md),
@@ -27,8 +27,8 @@ child-process runner (`crates/sisuc/src/test_runner.rs`), and compiler-native
 coverage (`@__sisu_cov`).
 Horizon 3 extends that same single-binary harness with determinism checks,
 property testing, coverage-guided fuzzing, and diff-scoped mutation testing.
-It also adds static MIR performance reports, `--emit api`, and `--emit
-mir-json`.
+It also adds static MIR performance reports and `--emit mir-json`; `--emit api`
+moves earlier into Milestone 11 when modules arrive (amended 2026-12-31).
 Core-language struct `where` invariants (`docs/register.md`) and function
 contracts (`input {}`, `output {}`, `@checkfree`, `@noalloc`) stay in separate
 Horizon 3 ADRs.
@@ -101,10 +101,11 @@ Horizon 3 ADRs.
      Core methods cover `bool()`, `u8()`, `i64()`, `i64_in(lo..=hi)`, `f64()`,
      `char()`, `string()`, `bytes()`, `choice(n)`, `assume(cond: bool)`, and
      `Gen.from_bytes(data: [u8])`.
-     `assume(false)` unwinds the current case via
-     [ADR 0063](0063-colorless-structured-concurrency-and-task-unwinding.md)
-     Stage 1 landing pads into a generated catch frame in `c_test_main`.
-     That releases every live counted and `NoCopy` value cleanly before retry.
+     `assume(false)` uses normal control flow (returning `unit | Discarded` or
+     setting a discard flag checked on return) instead of ADR 0063 DWARF
+     unwinding (amended 2026-12-31).
+     That releases every live counted and `NoCopy` value cleanly before retry
+     and keeps `@property` portable to `wasm32-wasip1`.
      Retry `r` of case `k` derives deterministically from `(seed, k, r)`,
      clears recorded choices for that case, and resets `ASSERT_COUNT`,
      retrying up to a fixed discard cap.
@@ -343,12 +344,15 @@ fn parse_packet_safe(data: [u8]) {
        ([ADR 0042](0042-a-slice-shares-its-block.md)), and task-crossing deep
        copies ([ADR 0010](0010-tasks-share-no-objects.md),
        [ADR 0063](0063-colorless-structured-concurrency-and-task-unwinding.md)).
-   - **`--emit api` (extends `Stage` in `crates/sisuc/src/lib.rs`).**
+   - **`--emit api` (Milestone 11, extends `Stage` in `crates/sisuc/src/lib.rs`).**
+     Moves into Milestone 11 (Horizon 1) so people and coding agents get
+     compact typed module APIs as soon as multi-file programs land (amended
+     2026-12-31).
      Runs through `check` only (no `mono`, `mir`, or LLVM) and writes a
      compact, deterministic summary of every `pub` item to stdout.
      It includes `pub` structs (with `pub` fields and `..` for private fields),
      `pub` enums (with `@non_exhaustive`), `pub` interfaces, and `pub` aliases.
-     It also includes `pub const let`, `pub` functions, `pub const fn`, and
+     It also includes `pub const`, `pub` functions, `pub const fn`, and
      `pub import` re-exports
      ([ADR 0064](0064-packages-use-sisu-toml-mvs-and-capability-guards.md)).
      Private items and bodies are omitted.
@@ -457,9 +461,8 @@ Checked against primary sources via GitHits on 2026-12-31.
   entries (`pkg.sisu` or `[lib]`) without `main` in `CompileMode::Check` for
   `--emit api`, `--emit mir-json`, and `sisu check --report-*`.
 - `std.testing` adds the `NoCopy` struct `Gen` with choice-stream recording
-  and `Gen.from_bytes`; `@property`'s `assume(false)` depends on
-  [ADR 0063](0063-colorless-structured-concurrency-and-task-unwinding.md)
-  Stage 1 frame unwinding.
+  and `Gen.from_bytes`; `@property`'s `assume(false)` uses normal control flow
+  with no DWARF unwinding dependency.
 - `crates/runtime/src/test_support.rs` extends `parse_c_argv`, `sisu_test_init`
   (accepting `mutant_id_ptr`), and `SSRT` for `--sisu-seed`, `--sisu-cases`,
   `--sisu-progress-file`, `--sisu-input-file`, `--sisu-fuzz-worker`,

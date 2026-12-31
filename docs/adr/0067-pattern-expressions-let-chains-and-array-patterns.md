@@ -1,6 +1,6 @@
 # Pattern expressions (`is`), `let`-chains, and array patterns
 
-Status: proposed, 2026-12-30. Amends
+Status: proposed, 2026-12-30; amended 2026-12-31. Amends
 [ADR 0044](0044-let-else-and-jumps-are-expressions.md) decision 1. Builds on
 [ADR 0001](0001-newline-terminated-statements.md),
 [ADR 0004](0004-python-syntax-rust-semantics-swift-memory-model.md),
@@ -33,8 +33,9 @@ intact.
 ## Decision
 
 1. **`is` is a non-binding boolean pattern test (`expr is pattern`).**
-   Horizon 2 re-reserves `is` as a keyword (`TokenKind::Is` in
-   `crates/sisuc/src/lexer/mod.rs` and `selfhost/lexer.sisu`).
+   Horizon 1 (right after Milestone 9, amended 2026-12-31) re-reserves `is` as
+   a keyword (`TokenKind::Is` in `crates/sisuc/src/lexer/mod.rs` and
+   `selfhost/lexer.sisu`).
    `TokenKind::Is` is added to `is_word` so attribute labels still parse.
    It stays out of `can_end_statement` so a line break after `is` continues
    the expression ([ADR 0001](0001-newline-terminated-statements.md)).
@@ -107,6 +108,8 @@ if !(handle_opt is None) {
 ```
 
 2. **`let`-chains extend `if` and `while` headers with `&&` clauses.**
+   `let`-chains land in Horizon 1 right after Milestone 9 alongside `is`
+   (amended 2026-12-31).
    An `if` or `while` header accepts one or more `&&`-separated clauses, where
    each clause is either a `bool` expression or `let pattern = expr`, in any
    order.
@@ -192,6 +195,8 @@ while let line = read_line() && !line.is_empty() {
 ```
 
 3. **Array patterns match `[T]` and `FixedArray<T, N>` across all pattern sites.**
+   Array patterns stay in Horizon 2 alongside `FixedArray<T, N>`
+   ([ADR 0066](0066-fixed-arrays-and-portable-simd-are-inline-value-types.md)).
    Array patterns work in `match`, `if let`, `while let`, `let ... else`,
    `is`, plain irrefutable `let`, and nested sub-patterns.
    - **Syntax.**
@@ -251,30 +256,17 @@ while let line = read_line() && !line.is_empty() {
      allocation (including `FixedArray<T, 0>` when `pre + suf == N`).
      On copyable `FixedArray<T, N>`, bound elements and the `pre..(N - suf)`
      sub-array copy inline.
-     On an owned `NoCopy` `FixedArray<T, N>` (`move arr` or temporary), an arm
-     commits after any guard and takes elements apart inline.
-     Bound elements and `..rest` move out, and unbound elements drop in
-     forward `0..N` order
-     ([ADR 0062](0062-nocopy-structs-use-implicit-drop-blocks.md),
-     [ADR 0066](0066-fixed-arrays-and-portable-simd-are-inline-value-types.md)).
-     During an arm guard, `mir::Projection::SubArray { start: pre, len: M }`
-     borrows `&arr[pre]` inline as `[M x T]`.
-     Guards can therefore read `..rest` on an owned `NoCopy` `FixedArray<T, N>`
-     before commit, with `certify.rs` verifying the borrow.
-     For `|` arms on an owned `NoCopy` `FixedArray<T, N>` (such as
-     `[a, _, _] | [_, a, _]`), `commit_move_or` switches on `or_tried`.
-     Each branch moves its bound elements and drops only its unmoved indices
-     in forward `0..N` order, without an unconditional `ScopeRelease(temp)`.
-     On a `NoCopy` `FixedArray<T, N>` place (without `move`), element bindings
-     and `..rest` (via `Projection::SubArray`) are read bindings locking the
-     root (`E0188`; moving one is `E0185`).
-     Anonymous `..` is allowed on a place, while moving `..rest` out requires
-     `move` on the scrutinee.
+     On `NoCopy` `FixedArray<T, N>`, array patterns are test-only in V1
+     (amended 2026-12-31), matching `NoCopy` `[T]`.
+     Non-binding patterns such as `[_, ..]` and `[Some(_), ..]` borrow a place
+     scrutinee without moving it.
+     Binding an element or `..rest` out of a `NoCopy` `FixedArray<T, N>`
+     reports `E0185` and points to `exchange`.
+     This keeps V1 uniform across `[T]` and `FixedArray<T, N>` without adding
+     `mir::Projection::SubArray` or per-alternative move-out drops.
    - **Evaluation order, guards, and alternatives.**
      Array patterns test length first, then prefix elements left to right,
      then suffix elements left to right.
-     Any arm guard runs before taking an owned `NoCopy` `FixedArray` apart
-     ([ADR 0030](0030-match-takes-its-scrutinee-apart.md)).
      Alternatives joined by `|` must bind the same names with the same types.
      For example, `[a, ..rest] | [a, b, ..rest]` works on `[T]` and fails on
      `FixedArray<T, 3>` where `rest` lengths differ.
@@ -415,16 +407,15 @@ Checked against primary sources via GitHits on 2026-12-30.
   pattern matches.
   `mir/lower/pattern.rs` widens `borrowed_place` to uncounted `NoCopy` and
   `needs_drop` values (coordinated with ADR 0062).
-  It also adds `Projection::SubArray` (verified by `certify.rs`) and updates
-  `commit_move_or` for per-alternative `NoCopy` `FixedArray` drops.
 - [ADR 0044](0044-let-else-and-jumps-are-expressions.md) decision 1 is
   amended to allow irrefutable array patterns in plain `let` without `else`.
 - `docs/reference/values.md` ("Equality") updates its note that Sisu has no
-  `is` once Horizon 2 lands.
+  `is` once Horizon 1 `is` lands.
 - [ADR 0033](0033-every-language-feature-has-a-generator-rule.md) requires
   generator rules for `is`, `let`-chains, and array patterns when built.
-- [docs/roadmap.md](../roadmap.md) records ADR 0067 for Horizon 2 language
-  additions and marks conditional compilation (`@cfg`) as deferred.
+- [docs/roadmap.md](../roadmap.md) schedules `is` and `let`-chains in Horizon 1
+  right after Milestone 9, and keeps array patterns in Horizon 2.
+  ADR 0068 supersedes conditional compilation (`@cfg`).
 - Exact diagnostic codes and fix texts for `is`, `let`-chains, and `NoCopy`
   `[T]` array bindings wait for the Horizon 2 implementation spec.
 

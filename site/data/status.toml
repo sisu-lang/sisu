@@ -211,10 +211,16 @@ state = "works"
 notes = [["ADR 0070", "docs/adr/0070-raw-multiline-strings-and-byte-literals.md"], ["Reference: literals", "docs/reference/literals.md"]]
 
 [[area.feature]]
-text = "<code>where</code> constraints and default interface methods"
+text = "Default interface methods"
 state = "planned"
 horizon = "horizon-1"
 notes = [["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]
+
+[[area.feature]]
+text = "Pattern expressions (<code>is</code>), <code>let</code>-chains, <code>.Variant</code>, and <code>for a in mut xs</code> loops"
+state = "planned"
+horizon = "horizon-1"
+notes = [["ADR 0067", "docs/adr/0067-pattern-expressions-let-chains-and-array-patterns.md"], ["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]
 
 [[area.feature]]
 text = "Modules and <code>pub</code>"
@@ -223,7 +229,7 @@ horizon = "horizon-1"
 notes = [["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"], ["ADR 0035", "docs/adr/0035-a-file-is-a-module-and-its-names-are-private-unless-pub.md"]]
 
 [[area.feature]]
-text = "Pattern expressions (<code>is</code>), <code>let</code>-chains and array patterns"
+text = "Array patterns"
 state = "planned"
 horizon = "horizon-2"
 notes = [["ADR 0067", "docs/adr/0067-pattern-expressions-let-chains-and-array-patterns.md"], ["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"]]
@@ -235,7 +241,7 @@ horizon = "horizon-2"
 notes = [["ADR 0010", "docs/adr/0010-tasks-share-no-objects.md"], ["ADR 0063", "docs/adr/0063-colorless-structured-concurrency-and-task-unwinding.md"], ["Roadmap: concurrency", "docs/roadmap.md#concurrency"]]
 
 [[area.feature]]
-text = "Compile-time evaluation (<code>const fn</code>, <code>const let</code>, <code>const if</code>, <code>const for</code>, <code>const N: T</code>) and static reflection"
+text = "Compile-time evaluation (<code>const fn</code>, local <code>const</code>, top-level <code>const if</code>, <code>const N: T</code>) and static reflection"
 state = "planned"
 horizon = "horizon-3"
 notes = [["ADR 0068", "docs/adr/0068-compile-time-evaluation-uses-const-and-mir.md"], ["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting"]]
@@ -428,7 +434,13 @@ state = "works"
 notes = [["Roadmap: early tooling", "docs/roadmap.md#early-tooling"]]
 
 [[area.feature]]
-text = "<code>sisu fmt</code>, <code>sisu fix</code>, <code>sisu lsp</code> and <code>sisu bench</code>"
+text = "<code>sisu fix</code> and built-in <code>sisu guide</code>"
+state = "planned"
+horizon = "horizon-1"
+notes = [["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]
+
+[[area.feature]]
+text = "<code>sisu fmt</code>, <code>sisu lsp</code> and <code>sisu bench</code>"
 state = "planned"
 horizon = "horizon-2"
 notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"]]
@@ -490,7 +502,19 @@ state = "works"
 notes = [["Language reference", "docs/reference/README.md"]]
 
 [[area.feature]]
-text = "Formatter (<code>sisu fmt</code>) and autofixer (<code>sisu fix</code>)"
+text = "Autofixer (<code>sisu fix</code>) and built-in <code>sisu guide</code>"
+state = "planned"
+horizon = "horizon-1"
+notes = [["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]
+
+[[area.feature]]
+text = "Machine-readable API summary (<code>--emit api</code>)"
+state = "planned"
+horizon = "horizon-1"
+notes = [["ADR 0069", "docs/adr/0069-advanced-verify-gates-and-compiler-introspection.md"], ["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]
+
+[[area.feature]]
+text = "Formatter (<code>sisu fmt</code>)"
 state = "planned"
 horizon = "horizon-2"
 notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"]]
@@ -518,12 +542,6 @@ text = "Recovery from syntax errors inside a function"
 state = "planned"
 horizon = "horizon-2"
 notes = [["Roadmap: Horizon 2", "docs/roadmap.md#horizon-2-systems-and-application-bring-up"]]
-
-[[area.feature]]
-text = "Machine-readable API summary (<code>--emit api</code>)"
-state = "planned"
-horizon = "horizon-3"
-notes = [["ADR 0069", "docs/adr/0069-advanced-verify-gates-and-compiler-introspection.md"], ["Roadmap: Horizon 3", "docs/roadmap.md#horizon-3-verification-metaprogramming-and-self-hosting"]]
 
 [[area.feature]]
 text = "A formal specification with 100% rule-ID coverage"
