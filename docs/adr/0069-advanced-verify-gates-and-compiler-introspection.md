@@ -101,17 +101,20 @@ Horizon 3 ADRs.
      Core methods cover `bool()`, `u8()`, `i64()`, `i64_in(lo..=hi)`, `f64()`,
      `char()`, `string()`, `bytes()`, `choice(n)`, `assume(cond: bool) -> bool`,
      and `Gen.from_bytes(data: [u8])`.
-     `g.assume(cond)` sets a discard flag on `Gen` when `cond` is `false` and
-     returns `cond`, with no ADR 0063 DWARF unwinding (amended 2026-12-31).
-     Authors guard preconditions with `if !g.assume(cond) { return }`, which
-     works in both `unit` and `unit | E` properties and drops every local
-     cleanly.
-     This keeps `@property` portable to `wasm32-wasip1`.
+     `g.assume(cond)` sets a runtime discard flag in
+     `crates/runtime/src/test_support.rs` (reset beside `ASSERT_COUNT` before
+     each case or `@fuzz` input) when `cond` is `false` and returns `cond`.
+     It uses no ADR 0063 DWARF unwinding (amended 2026-12-31).
+     Authors write `if !g.assume(cond) { return }` in `unit` properties and
+     `if !g.assume(cond) { return {} }` in `unit | E` properties.
+     Both forms drop every local cleanly and keep `@property` portable to
+     `wasm32-wasip1`.
      When a fixed stream (`--sisu-input-file`, `--replay`, `Gen.from_bytes`)
-     runs out of bytes in `@property` or `@fuzz`, `Gen` sets the discard flag.
+     runs out of bytes in `@property` or `@fuzz`, `Gen` sets that runtime
+     discard flag.
      It then returns the smallest valid value for that draw.
-     If a case returns or panics after the discard flag is set, the harness
-     records the case as discarded instead of failed.
+     `SSRT` (`finish_report`) carries the runtime discard flag, so any return
+     or panic after it is set counts as discarded instead of failed.
      Retry `r` of case `k` derives deterministically from `(seed, k, r)`,
      clears recorded choices for that case, and resets `ASSERT_COUNT`,
      retrying up to a fixed discard cap.
@@ -216,6 +219,8 @@ fn range_length(mut g: Gen) {
      `COV_PTR`.
      On a crash, panic, ASan abort, RC fault, leak, or timeout, the parent
      already holds the failing input bytes.
+     When a worker exits with the runtime discard flag set, the parent skips
+     the input and respawns the worker instead of saving a crash.
      For an exit-time LSan leak, the parent re-runs the worker's recent inputs
      in isolated children to find the leaking one.
      It shrinks the failing input over fresh isolated children, writes it to
@@ -472,7 +477,8 @@ Checked against primary sources via GitHits on 2026-12-31.
   (accepting `mutant_id_ptr`), and `SSRT` for `--sisu-seed`, `--sisu-cases`,
   `--sisu-progress-file`, `--sisu-input-file`, `--sisu-fuzz-worker`,
   `--sisu-fuzz-in`, `--sisu-fuzz-out`, and `--sisu-mutant-id`.
-  It also adds per-case `ASSERT_COUNT` and `LIVE` checks.
+  It also adds per-case `ASSERT_COUNT`, `LIVE`, and runtime discard-flag
+  tracking in `SSRT`.
 - `crates/sisuc/src/test_runner.rs` adds determinism repeat checking,
   write-ahead parent-driven shrinking, non-stdin pipe `@fuzz` workers with
   `testdata/fuzz/<target>/` corpus management, and coverage-filtered mutant
