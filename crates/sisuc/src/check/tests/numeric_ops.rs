@@ -182,3 +182,43 @@ fn from_le_bytes_should_refuse_mut_argument() {
         vec![(true, vec![(3, 31, "mut ", String::new())])]
     );
 }
+
+#[test]
+fn to_bytes_and_static_edge_forms_should_check_with_expected_codes() {
+    // GIVEN `to_le_bytes` with extra arg, static calls on values with labeled/empty args, bare
+    // `f32.from_bits`, applied generic alias static call, and non-number `bool.from_le_bytes`
+    type SpanExpect = (Code, (usize, usize));
+    let rows: [(&str, &[SpanExpect]); 5] = [
+        (
+            "fn main() {\n    let _ = u32(1).to_le_bytes(0)\n}",
+            &[(Code::ArgumentCount, (2, 13))],
+        ),
+        (
+            "fn main() {\n    let x: u32 = 1\n    let _ = x.from_le_bytes(bs: [])\n}",
+            &[(Code::NoMember, (3, 15)), (Code::LabeledArgument, (3, 29))],
+        ),
+        (
+            "fn main() {\n    let x: u32 = 1\n    let _ = x.from_le_bytes()\n}",
+            &[(Code::NoMember, (3, 15))],
+        ),
+        (
+            "fn main() {\n    let _ = f32.from_bits\n}",
+            &[(Code::NoMember, (2, 17))],
+        ),
+        (
+            "fn main() {\n    let _ = bool.from_le_bytes([])\n}",
+            &[(Code::TypeAsValue, (2, 13))],
+        ),
+    ];
+    // WHEN checked
+    // THEN each reports the expected code and span
+    for (src, expected) in rows {
+        codes_row(src, src, expected);
+    }
+
+    // GIVEN an applied generic alias of `u32` calling `from_le_bytes`
+    let ok_src = "type Tag<A> = u32\nfn main() {\n    let _ = Tag<i64>.from_le_bytes([])\n}";
+    // WHEN checked
+    // THEN it reports no diagnostics
+    codes(ok_src, &[]);
+}
