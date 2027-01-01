@@ -1742,3 +1742,187 @@ fn safe_plain_receiver_should_keep_apart_test_when_uncounted_sibling_sits_betwee
         "expected `i#3 != j#4` apart test in `run<S>`:\n{f}"
     );
 }
+
+/// GIVEN `mut` calls with a counted `NoCopy` prelude temporary for a borrowed parameter
+/// WHEN `mir` is built across plain, `apart`, concrete `mut self`, safe `?.`, and `move self`
+/// THEN `mir::certify` accepts every row and `move buf` arguments do not copy their prelude temp
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of six borrowed prelude-temp shapes"
+)]
+fn mut_call_should_certify_borrowed_counted_nocopy_prelude_temps() {
+    let rows: [(&str, &str, &str, Option<usize>); 6] = [
+        (
+            "plain non-generic mut call",
+            "struct H: NoCopy { tag: string }\n\
+             fn f(a: H, mut x: [i64], b: H) -> i64 {\n\
+                 x.push(a.tag.len() + b.tag.len())\n\
+                 x.len()\n\
+             }\n\
+             fn target(seed: string) -> i64 {\n\
+                 let h1 = H(tag: \"{seed}1\")\n\
+                 let mut xs = [0]\n\
+                 f(h1, mut xs, H(tag: \"{seed}2\"))\n\
+             }\n\
+             fn main() { print(target(\"ok\")) }",
+            "target",
+            None,
+        ),
+        (
+            "non-safe plain-self with borrowed H and move buf",
+            "struct H: NoCopy { tag: string }\n\
+             struct Buf: NoCopy { xs: [i64] }\n\
+             struct S { n: i64 }\n\
+             interface I { fn f(mut self, h: H, move buf: Buf) -> Buf }\n\
+             extend S: I {\n\
+                 fn f(self, h: H, move buf: Buf) -> Buf {\n\
+                     let mut c = move buf\n\
+                     c.xs.push(self.n + h.tag.len())\n\
+                     c\n\
+                 }\n\
+             }\n\
+             fn run<T: I>(mut a: [T], seed: string, move buf: Buf) -> Buf {\n\
+                 a[0].f({ H(tag: \"{seed}1\") }, move buf)\n\
+             }\n\
+             fn main() {\n\
+                 let mut a = [S(n: 1)]\n\
+                 let mut b = Buf(xs: [])\n\
+                 b = run(mut a, \"ok\", move b)\n\
+                 print(b.xs.len())\n\
+             }",
+            "run<S>",
+            Some(1),
+        ),
+        (
+            "non-safe 3-way apart with borrowed H and move buf",
+            "struct H: NoCopy { tag: string }\n\
+             struct Buf: NoCopy { xs: [i64] }\n\
+             struct S { xs: [i64] }\n\
+             interface I { fn f(mut self, mut x: Self, mut y: Self, h: H, move buf: Buf) -> Buf }\n\
+             extend S: I {\n\
+                 fn f(self, mut x: S, mut y: S, h: H, move buf: Buf) -> Buf {\n\
+                     x.xs.push(1)\n\
+                     y.xs.push(2)\n\
+                     let mut c = move buf\n\
+                     c.xs.push(self.xs.len() + h.tag.len())\n\
+                     c\n\
+                 }\n\
+             }\n\
+             fn run<T: I>(mut a: [T], i: i64, j: i64, k: i64, seed: string, move buf: Buf) -> Buf {\n\
+                 a[i].f(mut a[j], mut a[k], { H(tag: \"{seed}1\") }, move buf)\n\
+             }\n\
+             fn main() {\n\
+                 let mut a = [S(xs: [0]), S(xs: [1]), S(xs: [2])]\n\
+                 let mut b = Buf(xs: [])\n\
+                 b = run(mut a, 0, 1, 2, \"ok\", move b)\n\
+                 print(b.xs.len())\n\
+             }",
+            "run<S>",
+            Some(2),
+        ),
+        (
+            "concrete mut self with borrowed H and move buf",
+            "struct H: NoCopy { tag: string }\n\
+             struct Buf: NoCopy { xs: [i64] }\n\
+             struct S {\n\
+                 n: i64\n\
+                 fn f(mut self, h: H, move buf: Buf) -> Buf {\n\
+                     self.n += h.tag.len()\n\
+                     let mut c = move buf\n\
+                     c.xs.push(self.n)\n\
+                     c\n\
+                 }\n\
+             }\n\
+             fn target(mut a: [S], seed: string, move buf: Buf) -> Buf {\n\
+                 a[0].f({ H(tag: \"{seed}1\") }, move buf)\n\
+             }\n\
+             fn main() {\n\
+                 let mut a = [S(n: 1)]\n\
+                 let mut b = Buf(xs: [])\n\
+                 b = target(mut a, \"ok\", move b)\n\
+                 print(a[0].n + b.xs.len())\n\
+             }",
+            "target",
+            Some(1),
+        ),
+        (
+            "safe apart with borrowed H and move buf",
+            "struct H: NoCopy { tag: string }\n\
+             struct Buf: NoCopy { xs: [i64] }\n\
+             struct S { xs: [i64] }\n\
+             interface I { fn f(mut self, mut x: Self, mut y: Self, h: H, move buf: Buf) -> Buf }\n\
+             extend S: I {\n\
+                 fn f(self, mut x: S, mut y: S, h: H, move buf: Buf) -> Buf {\n\
+                     x.xs.push(1)\n\
+                     y.xs.push(2)\n\
+                     let mut c = move buf\n\
+                     c.xs.push(self.xs.len() + h.tag.len())\n\
+                     c\n\
+                 }\n\
+             }\n\
+             fn run<T: I>(mut opt: T?, mut a: [T], i: i64, j: i64, seed: string, move buf: Buf) -> Buf? {\n\
+                 opt?.f(mut a[i], mut a[j], { H(tag: \"{seed}1\") }, move buf)\n\
+             }\n\
+             fn main() {\n\
+                 let mut opt: S? = S(xs: [0])\n\
+                 let mut a = [S(xs: [1]), S(xs: [2])]\n\
+                 let b = Buf(xs: [])\n\
+                 print(run(mut opt, mut a, 0, 1, \"ok\", move b)?.xs?.len() ?? -1)\n\
+             }",
+            "run<S>",
+            Some(2),
+        ),
+        (
+            "NoCopy move self with borrowed H",
+            "struct H: NoCopy { tag: string }\n\
+             struct Snc: NoCopy {\n\
+                 tag: string\n\
+                 fn take_with_h(move self, mut other: Snc, h: H) -> i64 {\n\
+                     other.tag += \"!\"\n\
+                     self.tag.len() + other.tag.len() + h.tag.len()\n\
+                 }\n\
+             }\n\
+             fn target(seed: string, zero: i64) -> i64 {\n\
+                 let snc = Snc(tag: \"{seed}a\")\n\
+                 let mut s2 = [Snc(tag: \"{seed}b\")]\n\
+                 snc.take_with_h(mut s2[zero], H(tag: \"{seed}c\"))\n\
+             }\n\
+             fn main() { print(target(\"ok\", 0)) }",
+            "target",
+            None,
+        ),
+    ];
+    for (row, src, fn_name, expected_buf_moves) in rows {
+        let printed = built(src);
+        let f = raw_function(&printed, fn_name);
+        assert!(
+            f.contains("call "),
+            "row `{row}` should contain a lowered call:\n{f}"
+        );
+        if let Some(expected_moves) = expected_buf_moves {
+            let move_line = f
+                .lines()
+                .find(|line| line.contains(" = move buf#"))
+                .unwrap_or_else(|| {
+                    panic!("row `{row}` should move `buf` into a prelude temp:\n{f}")
+                });
+            let prelude_temp = move_line
+                .split(" = move buf#")
+                .next()
+                .expect("split should yield lhs")
+                .trim();
+            let copy_pat = format!("= copy {prelude_temp}");
+            assert!(
+                !f.contains(&copy_pat),
+                "row `{row}` should not copy prelude temp `{prelude_temp}`:\n{f}"
+            );
+            let call_arg = format!("move {prelude_temp})");
+            assert_eq!(
+                f.matches(&call_arg).count(),
+                expected_moves,
+                "row `{row}` should pass `move {prelude_temp}` directly into {expected_moves} call(s):\n{f}"
+            );
+        }
+    }
+}
