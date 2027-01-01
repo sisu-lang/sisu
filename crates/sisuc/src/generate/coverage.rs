@@ -115,10 +115,6 @@ const EXCLUDED: &[(&str, &str)] = &[
         "a private worklist item of `types::write_steps`, which is no type",
     ),
     (
-        "ast::TypeKind::Result",
-        "the generator writes `Result<T, E>` by name, and a rule for `T | E` comes with the rules for results",
-    ),
-    (
         "tir::CompileMode::Check",
         "a build mode, not a program construct",
     ),
@@ -13150,11 +13146,13 @@ fn generated_programs_should_name_each_language_interface() {
         ("fn lang_eq<T: Eq>", false),
         ("fn lang_ord<T: Ord>", false),
         ("fn lang_display<T: Display>", false),
+        ("fn lang_error<T: Error>", false),
+        ("fn lang_convert<T: Convert<string>>", false),
         ("fn lang_pinned<T: Pinned>", false),
         ("lang_eq(N0.A)", false),
         ("fn to_string(self) -> string", false),
     ]);
-    let (mut class, mut enumeration) = (false, false);
+    let (mut class, mut enumeration, mut error_enum) = (false, false, false);
     search_seeds(SEEDS, |n| {
         let text = generate(&seed(n)).plain;
         for (form, seen) in &mut wanted {
@@ -13165,13 +13163,17 @@ fn generated_programs_should_name_each_language_interface() {
         enumeration |= lines().any(|l| {
             l.starts_with("enum E") && (l.contains(": Eq {") || l.contains(": Display {"))
         });
-        class && enumeration && wanted.values().all(|seen| *seen)
+        error_enum |= lines().any(|l| {
+            l.starts_with("enum E") && (l.contains(": Error {") || l.contains(", Error {"))
+        });
+        class && enumeration && error_enum && wanted.values().all(|seen| *seen)
     });
     for (form, seen) in wanted {
         assert!(seen, "no seed writes {form}");
     }
     assert!(class, "no seed lists Display after a class");
     assert!(enumeration, "no seed lists Eq or Display after an enum");
+    assert!(error_enum, "no seed lists Error after an enum");
 }
 
 /// GIVEN the plain programs, with no fixed gap form, of the seeds `0..FUZZ_SEEDS`, which the
