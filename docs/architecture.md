@@ -162,8 +162,8 @@ value that is not an `f32` or `f64` is an error. A method on an `f32` or `f64`, 
 `x.sqrt()` or `x.max(y)`, becomes a `Math` node, and a constant such as
 `f64.pi` becomes a literal. The prelude file may extend a built-in type or a prelude or language interface,
 and a user's file may not (E0155). So the integer types' `min`, `max`, `clamp` and
-signed `abs` are Sisu functions in the prelude. The `sum` of `[T]` for any
-number type, and `contains` on `[T]` for `T: Eq`, are too. A call of
+signed `abs` are Sisu functions in the prelude. The `contains` method on `[T]`
+for `T: Eq` is too. A call of
 one is a call of that function. `check/enums.rs` declares each enum and rejects
 an enum or a struct that no value can be built of. `check/structs.rs` declares
 each struct with its table indexed by `StructId`. One rule checks a write to a
@@ -271,8 +271,8 @@ which add static methods to every conforming type (and `any I`). `check/assoc.rs
 associated types and associated-type bindings (E0197 for disallowed
 projections): it replaces an associated type of a known type with the type its
 conformance chose. `check/closure.rs` checks closure expressions, infers
-parameter types from context, and collects copy captures. `check/iterate.rs`
-emits `Stmt::ForIter` for `Iterator` and `Iterable` loops and keeps
+parameter types from context, and collects copy captures. `check/iterate.rs` lowers an `Iterator` loop to a hidden `let mut` local and a
+`while let` loop. It emits `Stmt::ForIter` for any other `Iterable`, and keeps
 `Stmt::ForArray` for arrays.
 `check/bound.rs` checks a method call on a value
 of type `T`: the name is a requirement of the interfaces of `T`'s bounds, and
@@ -297,7 +297,7 @@ deep type does not overflow it. A type argument that does not conform to a bound
 The interfaces `Display`, `Eq`, `Ord`, `NoCopy`, `Iterator` and `Iterable`, and
 the struct `Range<T>`, are in `lang.sisu`, which the front end checks before
 the prelude. `hidden.sisu` loads right after `lang.sisu` at `PRELUDE_BASE`. Its
-names start with `$`, which user source cannot lex. It declares
+type names start with `$`, which user source cannot lex. It declares
 `$ArrayIter<T>`, `extend<T> [T]: Iterable`, and the `Range` conformances. It
 also declares the lazy adapters (`$MapIter`, `$FilterIter`, `$TakeIter`,
 `$TakeWhileIter`, `$FilterSomeIter`) and lazy `Iterable` methods (`map`,

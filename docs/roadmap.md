@@ -1029,8 +1029,8 @@ once the decisions it needs are settled:
 
 - **Decisions**: every entry in "Open decisions" is design work with no
   code. Settle the shared ones first, because several tracks build on each:
-  what is left of argument labels (records and named arguments), closure
-  syntax for closures, and values with fields for records.
+  what is left of argument labels (records and named arguments), and values
+  with fields for records.
 - **Closures**: done in milestone 9. Function values, closures that capture by
   copy, interface extensions, and lazy iterators are built.
 - **Calls**: named arguments and default parameters from milestone 10.
@@ -1054,10 +1054,9 @@ once the decisions it needs are settled:
 - **Tooling**: everything under "Early tooling", plus parser error recovery,
   lints, making `lld` the default linker, and debug info from Horizon 2.
 
-Milestone 8 is done, so milestone 12 and the Sisu prelude can start,
-iterator methods once closures are done too, and generated conformances on
-request once records are done too. The standard library comes after them, and
-concurrency last.
+Milestones 8 and 9 are done, so milestone 12 and the Sisu prelude can start.
+Generated conformances on request can start once records are done too. The
+standard library comes after them, and concurrency last.
 
 ### Smaller additions to milestones 8 to 11
 
@@ -1906,14 +1905,14 @@ on real systems software and self-hosting:
     through a closure keeps them. Swift dropped labels from function types;
   - that arguments are still evaluated left to right as written, which
     `mir` lowering already assumes, even when labels reorder them.
-- **Closure syntax.** Resolved for `match` in milestone 7; the rest stays
-  with milestone 9. The arm's pattern comes before its `=>` and an expression
-  after it, so a closure inside an arm body, `n => xs.filter(x => x > n)`,
-  parses as it reads. A guard ends at the first `=>` outside brackets, so a
-  closure in a guard must be inside parentheses or an argument list,
-  `Num(n) if xs.any(x => x > n) => ...`. An arm body may itself be a closure,
-  and `=>` groups to the right: `F(n) => x => x + n`. Still to decide in
-  milestone 9: the closure forms beyond these.
+- **Closure syntax.** Resolved for `match` in milestone 7 and completed in
+  milestone 9 ([ADR 0061](adr/0061-closures-capture-by-copy.md)). The arm's
+  pattern comes before its `=>` and an expression after it, so a closure inside
+  an arm body, `n => xs.filter(x => x > n)`, parses as it reads. A guard ends
+  at the first `=>` outside brackets, so a closure in a guard must be inside
+  parentheses or an argument list, `Num(n) if xs.any(x => x > n) => ...`. An
+  arm body may itself be a closure, and `=>` groups to the right:
+  `F(n) => x => x + n`.
 - **`return` inside a closure.** Resolved by
   [ADR 0061](adr/0061-closures-capture-by-copy.md): `return` leaves the closure
   only, and `break` and `continue` stay inside loops within the closure.
