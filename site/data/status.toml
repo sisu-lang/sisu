@@ -210,10 +210,10 @@ state = "works"
 notes = [["ADR 0070", "docs/adr/0070-raw-multiline-strings-and-byte-literals.md"], ["Reference: literals", "docs/reference/literals.md"]]
 
 [[area.feature]]
-text = "Default interface methods"
+text = "Bitwise operator interfaces on user types"
 state = "planned"
 horizon = "horizon-1"
-notes = [["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]
+notes = [["ADR 0059", "docs/adr/0059-bitwise-operators-precedence-and-shifts.md"], ["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]
 
 [[area.feature]]
 text = "Pattern expressions (<code>is</code>), <code>let</code>-chains, <code>.Variant</code>, and <code>for a in mut xs</code> loops"
