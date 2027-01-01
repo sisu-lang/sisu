@@ -1,0 +1,69 @@
+// Failures store back `mut` parameters according to evaluation order.
+// GIVEN five functions that mutate `mut xs: [i64]` around `fail` and `?`
+// WHEN each function fails
+// THEN callers observe `[1, 0]`, `[1, 0]`, `[0, 0]`, `[0, 2]`, and `[0, 0]`
+
+fn g() -> i64 | string {
+    fail "x"
+}
+
+fn g_mut(mut xs: [i64]) -> i64 | string {
+    xs[1] = 2
+    fail "x"
+}
+
+fn f(mut xs: [i64], v: i64) {
+    xs[0] = v
+}
+
+fn f_elem(mut x: i64) {
+    x = 9
+}
+
+fn fail_after_write(mut xs: [i64]) -> unit | string {
+    xs[0] = 1
+    fail "x"
+}
+
+fn try_after_write(mut xs: [i64]) -> unit | string {
+    xs[0] = 1
+    let _ = g()?
+}
+
+fn try_in_arg(mut xs: [i64]) -> unit | string {
+    f(mut xs, g()?)
+}
+
+fn try_in_arg_after_inner(mut xs: [i64]) -> unit | string {
+    f(mut xs, g_mut(mut xs)?)
+}
+
+fn try_in_index(mut xs: [i64]) -> unit | string {
+    f_elem(mut xs[g()?])
+}
+
+fn main() {
+    let live = "done"
+
+    let mut a = [0, 0]
+    let _ = fail_after_write(mut a)
+    print(a) // [1, 0]
+
+    let mut b = [0, 0]
+    let _ = try_after_write(mut b)
+    print(b) // [1, 0]
+
+    let mut c = [0, 0]
+    let _ = try_in_arg(mut c)
+    print(c) // [0, 0]
+
+    let mut d = [0, 0]
+    let _ = try_in_arg_after_inner(mut d)
+    print(d) // [0, 2]
+
+    let mut e = [0, 0]
+    let _ = try_in_index(mut e)
+    print(e) // [0, 0]
+
+    print(live) // done
+}

@@ -5818,3 +5818,60 @@ fn boxed_optional_and_struct_rewrites_should_allocate_zero_boxes_when_unique() {
         );
     }
 }
+
+/// GIVEN a loop running `report += "...{step(i)?}..."` over 10,000 items
+/// WHEN built with `-O2 --emit ir`
+/// THEN the IR after `-O2` appends to `report` in place with `@sisu_rc.concat.string` and makes
+/// no copy of `report` on the success path
+#[test]
+fn question_in_an_append_should_append_in_place() {
+    let source = "\
+@noinline
+fn step(i: i64) -> i64 | string {
+    if i < 0 {
+        fail \"neg\"
+    }
+    i
+}
+
+fn build_report(n: i64) -> string | string {
+    let mut report = \"\"
+    for i in 0..n {
+        report += \":{step(i)?}:\"
+    }
+    report
+}
+
+fn main() {
+    match build_report(10000) {
+        Ok(r) => print(r.len())
+        Err(e) => eprint(e)
+    }
+}
+";
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    fs::write(dir.join("question_append.sisu"), source).expect("writes");
+    let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .current_dir(dir)
+        .args(["build", "-O2", "--emit", "ir", "question_append.sisu"])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ir = String::from_utf8_lossy(&out.stdout);
+    let (_, after) = ir
+        .split_once("\n; after default<O2>\n")
+        .expect("the IR should have a `; after default<O2>` line");
+    assert!(
+        after.contains("@sisu_rc.concat.string"),
+        "expected in-place string append `@sisu_rc.concat.string` in IR after -O2"
+    );
+    assert!(
+        !after.contains("@sisu_rc.retain.string"),
+        "expected no retain/copy of `report` on the in-place append path in IR after -O2"
+    );
+}

@@ -1,0 +1,34 @@
+// `?` in a call argument releases earlier counted arguments on failure without running the callee.
+// GIVEN `consume(make_string(seed), n(ok)?)` where each helper prints its name
+// WHEN `n(ok)` fails and in a second run succeeds
+// THEN failure prints `make_string`, `n`, and `Err("boom")` without running `consume`, and
+// success runs `consume` with the string and integer
+
+fn make_string(seed: i64) -> string {
+    print("make_string")
+    "made-{seed}"
+}
+
+fn n(ok: bool) -> i64 | string {
+    print("n")
+    if ok { Ok(3) } else { Err("boom") }
+}
+
+fn consume(s: string, k: i64) -> i64 {
+    print("consume {s} {k}")
+    k
+}
+
+fn run(seed: i64, ok: bool) -> i64 | string {
+    let keep = "kept-{seed}"
+    let out = consume(make_string(seed), n(ok)?)
+    print(keep)
+    out
+}
+
+fn main() {
+    let live = "still-here"
+    print(run(1, false)) // Err("boom")
+    print(run(2, true)) // Ok(3)
+    print(live) // still-here
+}

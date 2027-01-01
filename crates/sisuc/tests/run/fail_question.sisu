@@ -1,0 +1,44 @@
+// `?` evaluates its operand once and stops the rest of the enclosing statement.
+// GIVEN a function taking `mut holder: Holder` that appends `"x"` and then
+// `"{first()}: {n(ok)?}: {last()}"`
+// WHEN `n(ok)` fails and in a second run succeeds
+// THEN failure prints `first`, `n`, `Err("bad")`, and `x` without calling `last`, and success
+// prints `first`, `n`, `last`, `Ok(())`, and the joined report
+
+struct Holder {
+    report: string
+}
+
+fn first() -> string {
+    print("first")
+    "a"
+}
+
+fn last() -> string {
+    print("last")
+    "z"
+}
+
+fn n(ok: bool) -> i64 | string {
+    print("n")
+    if ok { Ok(7) } else { Err("bad") }
+}
+
+fn f(mut holder: Holder, ok: bool) -> unit | string {
+    holder.report += "x"
+    holder.report += "{first()}: {n(ok)?}: {last()}"
+}
+
+fn main() {
+    let live = "alive"
+    let mut h1 = Holder(report: "")
+    let r1 = f(mut h1, false)
+    print(r1) // Err("bad")
+    print(h1.report) // x
+
+    let mut h2 = Holder(report: "")
+    let r2 = f(mut h2, true)
+    print(r2) // Ok(())
+    print(h2.report) // xa: 7: z
+    print(live) // alive
+}

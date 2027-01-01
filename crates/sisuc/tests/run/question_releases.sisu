@@ -1,0 +1,33 @@
+// A failure through `?` releases each live counted local once.
+// GIVEN a function holding a string, an array, a copyable struct, and a `NoCopy` struct across `?`
+// WHEN the fallible call fails and in a second run succeeds
+// THEN both paths return the expected result and keep outer counted locals intact
+
+struct Boxed {
+    tag: string
+}
+
+struct Handle: NoCopy {
+    label: string
+}
+
+fn step(n: i64, ok: bool) -> i64 | string {
+    if ok { Ok(n + 1) } else { Err("failed-{n}") }
+}
+
+fn hold_all(n: i64, ok: bool) -> i64 | string {
+    let text = "text-{n}"
+    let items = [n, n + 1, n + 2]
+    let info = Boxed(tag: "tag-{n}")
+    let handle = Handle(label: "handle-{n}")
+    let v = step(n, ok)?
+    print("{text} {items.len()} {info.tag} {handle.label}")
+    v
+}
+
+fn main() {
+    let live = "outer-ok"
+    print(hold_all(10, false)) // Err("failed-10")
+    print(hold_all(20, true)) // Ok(21)
+    print(live) // outer-ok
+}

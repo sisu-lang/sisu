@@ -1,0 +1,7 @@
+keep-true
+Ok(42)
+convert
+Err(FromSource(Bad(7)))
+convert
+Err(FromSource(Bad(9)))
+done
