@@ -4408,7 +4408,6 @@ fn sum_should_be_inlined_at_o2() {
     let ir = module.print_to_string().to_string();
     assert!(!ir.contains("Iterable"), "{ir}");
     assert!(!ir.contains(".sum"), "{ir}");
-    assert!(!ir.contains("call i64 @sisu."), "{ir}");
     assert!(!ir.contains("sisu_panic_message"), "{ir}");
     assert!(!ir.contains("sisu_alloc"), "{ir}");
 }

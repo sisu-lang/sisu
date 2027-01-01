@@ -998,6 +998,15 @@ impl Checker<'_> {
                 });
             }
         }
+        let typed_names: Vec<(Type, String)> = (shown.iter().map(|one| one.ty))
+            .chain(parts.iter().map(|&(_, ty)| ty))
+            .map(|ty| (ty, self.open_name(ty)))
+            .collect();
+        let same_iterator_name = typed_names.iter().enumerate().any(|(i, (left_ty, left))| {
+            typed_names[i + 1..]
+                .iter()
+                .any(|(right_ty, right)| self.same_iterator_name(*left_ty, *right_ty, left, right))
+        });
         DiagnosticKind::JoinMismatch {
             form: self.form_name(site),
             head: site.heading.head,
@@ -1011,6 +1020,7 @@ impl Checker<'_> {
             integer_literal,
             interfaces: interfaces.into_iter().map(|(_, name)| name).collect(),
             fix,
+            same_iterator_name,
         }
     }
 

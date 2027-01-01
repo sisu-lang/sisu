@@ -54,6 +54,11 @@ STAGES = [
     ("optimize", "LLVMRunPasses"),
     ("object", "LLVMTargetMachineEmitToMemoryBuffer"),
 ]
+# Extra LLVM C functions added to a stage when present in the callgrind output (for example,
+# per-function cleanup passes called by `codegen::optimize`).
+STAGE_EXTRAS: dict[str, tuple[str, ...]] = {
+    "optimize": ("LLVMRunPassesOnFunction",),
+}
 # The stages that LLVM runs. They do far more work than the stages before them. So the 1% rule of
 # `judge` compares a stage with the stages of its own group: these two, or the six before them.
 LLVM_STAGES = ("optimize", "object")
@@ -92,6 +97,7 @@ O2_SHAPES = (
     "shift bitset",
     "from_le_bytes chain",
     "filter count chain",
+    "side-by-side sum",
 )
 # The shapes whose programs are errors, so that nothing after `check` runs for them. The value
 # is the error code that each of their programs above size 0 must give.
@@ -172,7 +178,7 @@ KNOWN: list[tuple[str, str, int | str]] = [
     # Sizes 4/8/16/32 give r1=2.16, r2=2.29, r3=2.39.
     ("filter count chain", "mono", 1069),
     # Deeply nested inlined `filter` loops trigger superlinear LLVM `-O2` optimization growth.
-    # Sizes 4/8/16/32 give r1=2.86, r2=3.64, r3=4.42 (2.90G Ir at 8n).
+    # Sizes 4/8/16/32 give r1=2.80, r2=3.86, r3=4.20 (2.57G Ir at 8n).
     ("filter count chain -O2", "optimize", 1069),
 ]
 ANNOTATE = ["callgrind_annotate", "--inclusive=yes", "--threshold=100", "--show=Ir", "--auto=no"]
@@ -1318,6 +1324,21 @@ def filter_count_chain(k: int) -> str:
     )
 
 
+def side_by_side_sum(k: int) -> str:
+    """Return a program whose `main` adds `k + 1` side-by-side `xs.sum()` calls."""
+    # Size 0 keeps one `xs.sum()` call so `xs` and `t` are used cleanly.
+    lines = "".join(f"    t += xs.sum() + {tag(i)}\n" for i in range(k + 1))
+    return (
+        "fn main() {\n"
+        '    let n = (read_line() ?? "").len()\n'
+        "    let xs = [n, n + 1, n + 2]\n"
+        "    let mut t = 0\n"
+        f"{lines}"
+        "    print(t)\n"
+        "}\n"
+    )
+
+
 def asserts(k: int) -> str:
     """Return a program whose `main` runs `k` comparison `assert` statements side by side."""
     # Exercises comparison `assert` branches and cold failure formatting at -O2.
@@ -1425,6 +1446,8 @@ SHAPES = {
     "from_le_bytes chain": (100, from_le_bytes_chain),
     # n = 4: 8n = 32 chained `filter` adapters.
     "filter count chain": (4, filter_count_chain),
+    # n = 100: 8n = 800 side-by-side `xs.sum()` calls in `main`.
+    "side-by-side sum": (100, side_by_side_sum),
     "asserts": (250, asserts),
 }
 
@@ -1537,7 +1560,19 @@ def stage_counts(annotate: str, stages: list[tuple[str, str]] = STAGES) -> dict[
         if len(found) > 1:
             names = ", ".join(where for where, _ in found)
             raise Fail(f"{function} is in the callgrind output {len(found)} times: {names}")
-        counts[stage] = found[0][1]
+        total = found[0][1]
+        for extra in STAGE_EXTRAS.get(stage, ()):
+            extra_found = [
+                (where, count)
+                for where, name, count in rows
+                if name == extra or name.startswith(extra + ".")
+            ]
+            if len(extra_found) > 1:
+                names = ", ".join(where for where, _ in extra_found)
+                raise Fail(f"{extra} is in the callgrind output {len(extra_found)} times: {names}")
+            if extra_found:
+                total += extra_found[0][1]
+        counts[stage] = total
     return counts
 
 

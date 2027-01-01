@@ -778,27 +778,14 @@ impl Checker<'_> {
                 !prelude.contains(&name),
                 "prelude methods on `ty` should be handled before `array_method` rejects a missing name"
             );
-            let targets = self.prelude_targets(method.name);
-            let d = if !targets.is_empty() {
-                DiagnosticKind::SumNeedsNumbers {
-                    method: name.to_string(),
-                    ty: self.type_name(ty),
-                    targets: targets.into_iter().map(|t| self.type_name(t)).collect(),
-                    at: method.span,
-                    function: false,
-                    numeric_elements: false,
-                }
-                .into()
-            } else if self.is_numeric_iterable_method(method.name)
+            let d = if self.is_numeric_iterable_method(method.name)
                 && let TypeKind::Array(elem) = ty.kind()
             {
                 DiagnosticKind::SumNeedsNumbers {
                     method: name.to_string(),
                     ty: self.type_name(elem),
-                    targets: Vec::new(),
                     at: method.span,
                     function: false,
-                    numeric_elements: true,
                 }
                 .into()
             } else {

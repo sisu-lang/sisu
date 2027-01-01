@@ -836,6 +836,7 @@ class ScalingTest(unittest.TestCase):
             ("shift bitset", 100),
             ("from_le_bytes chain", 100),
             ("filter count chain", 4),
+            ("side-by-side sum", 100),
             ("asserts", 250),
         ]
         self.assertEqual([(name, n) for name, (n, _) in sc.SHAPES.items()], sizes)
@@ -953,6 +954,7 @@ class ScalingTest(unittest.TestCase):
             "shift bitset": (lambda t: t.count("x = x | (1 <<"), 1),
             "from_le_bytes chain": (lambda t: t.count("u32.from_le_bytes("), 1),
             "filter count chain": (lambda t: t.count(".filter("), 1),
+            "side-by-side sum": (lambda t: t.count("xs.sum()"), 1),
             "asserts": (lambda t: t.count("assert(val(n) != 1"), 0),
         }
         self.assertEqual(list(parts), list(sc.SHAPES))
@@ -1055,6 +1057,15 @@ class ScalingTest(unittest.TestCase):
             "sisuc::check::check_with_mode ", "sisuc::check::check_with_mode.llvm.123 "
         )
         self.assertEqual(sc.stage_counts(clone), EXPECTED_COUNTS)
+        extra_line = "100,000 (0.84%)  ???:LLVMRunPassesOnFunction [/src/target/release/sisu]\n"
+        with_extra = dict(EXPECTED_COUNTS, optimize=EXPECTED_COUNTS["optimize"] + 100_000)
+        self.assertEqual(sc.stage_counts(ANNOTATE + extra_line), with_extra)
+        with self.assertRaises(Fail):
+            sc.stage_counts(
+                ANNOTATE
+                + extra_line
+                + "50,000 (0.42%)  ???:LLVMRunPassesOnFunction.llvm.1 [/src/target/release/sisu]\n"
+            )
 
     def test_rule_should_find_issue_344_in_the_saved_counts(self) -> None:
         """GIVEN the callgrind counts of 85c95105, where #344 is open

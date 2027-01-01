@@ -985,7 +985,8 @@ pub(crate) enum DiagnosticKind {
     /// parameter. Each of `uses` is an earlier settling use of a local in the join, with the whole
     /// type that use gave the local. `integer_literal` is the closed integer literal of a local
     /// beside an `f64` operand. `interfaces` are the interfaces of the program that each member
-    /// fits, and `fix` is the rewrite that would join the members.
+    /// fits, and `fix` is the rewrite that would join the members. `same_iterator_name` is whether
+    /// two distinct top-level prelude iterators share a shown name.
     JoinMismatch {
         form: JoinFormName,
         head: Span,
@@ -995,6 +996,7 @@ pub(crate) enum DiagnosticKind {
         integer_literal: Option<Span>,
         interfaces: Vec<String>,
         fix: Option<JoinFix>,
+        same_iterator_name: bool,
     },
     /// The uses of the open local `name` give it different types. `at` is the first use that
     /// disagrees, with the whole type `ty` that it gives the local; `others` holds the earlier
@@ -1313,18 +1315,14 @@ pub(crate) enum DiagnosticKind {
     /// The range at `at`, given to an array's `get`, which takes an `i64`. `base` is the receiver
     /// as written, when `base[a..b]` is the help: the receiver is an array and the call is `.`.
     ArrayGetTakesIndex { at: Span, base: Option<String> },
-    /// The method `method` at `at`, called on an array or iterable of type `ty`. When
-    /// `numeric_elements` is true, every prelude `Iterable` block defining `method` binds `Item`
-    /// to a number type, and `ty` is the element type. Otherwise `targets` lists the array types
-    /// that define `method`. `function` is whether the call writes the method as a function,
-    /// `method(xs)`.
+    /// The method `method` at `at`, called on an array or iterable whose element type is `ty`.
+    /// Every prelude `Iterable` block that defines `method` binds `Item` to a number type.
+    /// `function` is whether the call writes the method as a function, `method(xs)`.
     SumNeedsNumbers {
         method: String,
         ty: String,
-        targets: Vec<String>,
         at: Span,
         function: bool,
-        numeric_elements: bool,
     },
     /// A call at `at` of the method `name` of an array, a number, a class or an enum as a
     /// function, with its `receiver`.
@@ -2262,19 +2260,6 @@ fn cycle_listed(names: &[String]) -> String {
     }
     let shown: Vec<_> = shown.iter().map(|name| format!("`{name}`")).collect();
     format!("{} and {more} more", shown.join(", "))
-}
-
-/// `types` in backticks, each after "an", with "or" before the last one: "an `[i64]`",
-/// "an `[i64]` or an `[f64]`", "an `[i64]`, an `[f64]` or an `[u8]`".
-fn one_of(types: &[String]) -> String {
-    let types: Vec<_> = types.iter().map(|t| format!("an `{t}`")).collect();
-    let (end, rest) = types
-        .split_last()
-        .expect("a list should hold at least one type");
-    if rest.is_empty() {
-        return end.clone();
-    }
-    format!("{} or {end}", rest.join(", "))
 }
 
 /// `n` with a comma before each group of three digits: `100000` is `100,000`.
@@ -6588,6 +6573,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 integer_literal,
                 interfaces,
                 fix,
+                same_iterator_name,
             } => {
                 let mut d = Diagnostic::coded(code, head, form.headline());
                 // The labels follow the source: a report is the same in each order of members.
@@ -6628,6 +6614,11 @@ impl From<DiagnosticKind> for Diagnostic {
                             listed(&each, "and")
                         ),
                     });
+                }
+                if same_iterator_name {
+                    d = d.with_help(
+                        "each iterator method returns its own type, so one variable cannot hold both",
+                    );
                 }
                 match fix {
                     Some(JoinFix::Convert(text)) => {
@@ -7458,36 +7449,18 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::SumNeedsNumbers {
                 method,
                 ty,
-                targets,
                 at,
                 function,
-                numeric_elements,
             } => {
-                if numeric_elements {
-                    let d = Diagnostic::coded(
-                        code,
-                        at,
-                        format!("`{method}` needs elements of a number type, found `{ty}`"),
-                    );
-                    if function {
-                        d.with_label(format!("`{method}` is a method, not a function"))
-                    } else {
-                        d
-                    }
+                let d = Diagnostic::coded(
+                    code,
+                    at,
+                    format!("`{method}` needs elements of a number type, found `{ty}`"),
+                );
+                if function {
+                    d.with_label(format!("`{method}` is a method, not a function"))
                 } else {
-                    let targets = one_of(&targets);
-                    let d = Diagnostic::coded(
-                        code,
-                        at,
-                        format!("`{method}` needs {targets}, found `{ty}`"),
-                    );
-                    if function {
-                        d.with_label(format!(
-                            "`{method}` is a method of {targets}, not a function"
-                        ))
-                    } else {
-                        d
-                    }
+                    d
                 }
             }
             DiagnosticKind::MethodAsFunction {
@@ -9417,21 +9390,6 @@ fn insert_mut(message: &str, declared: Span) -> Fix {
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
-
-    /// One, two and three types read as "an `A`", "an `A` or an `B`" and "an `A`, an `B` or an
-    /// `C`".
-    #[test]
-    fn one_of_should_join_types_with_or() {
-        let types = |n: usize| -> Vec<String> {
-            ["[i64]", "[f64]", "[u8]"][..n]
-                .iter()
-                .map(|t| (*t).to_owned())
-                .collect()
-        };
-        assert_eq!(one_of(&types(1)), "an `[i64]`");
-        assert_eq!(one_of(&types(2)), "an `[i64]` or an `[f64]`");
-        assert_eq!(one_of(&types(3)), "an `[i64]`, an `[f64]` or an `[u8]`");
-    }
 
     /// A cycle of up to `CYCLE_SHOWN + 1` entries shows all of them: "and 1 more" is no shorter
     /// than the entry. A longer one shows `CYCLE_SHOWN` and counts the rest.

@@ -779,10 +779,8 @@ impl Checker<'_> {
             let d = DiagnosticKind::SumNeedsNumbers {
                 method: name.name.to_string(),
                 ty: self.type_name(item_ty),
-                targets: Vec::new(),
                 at: name.span,
                 function: false,
-                numeric_elements: true,
             }
             .into();
             return Some(self.report_lookup_failure(d, name));
@@ -830,13 +828,7 @@ impl Checker<'_> {
                 // fallbacks.
                 if masked.is_none() && self.failed_block.is_none() {
                     match self.lookup_interface_extension(ty, name.name) {
-                        super::extend::ExtensionLookup::None => {
-                            if let Some(reported) =
-                                self.missing_extension_fallback(ty, receiver_expr, dot, name, span)
-                            {
-                                return Err((reported, None));
-                            }
-                        }
+                        super::extend::ExtensionLookup::None => {}
                         super::extend::ExtensionLookup::One(hit) => {
                             if let Some(reported) = self.reject_move_only_extend(ty, span) {
                                 return Err((reported, None));
@@ -964,6 +956,10 @@ impl Checker<'_> {
                 ret,
                 modes,
             });
+        }
+        if let Some(reported) = self.missing_extension_fallback(ty, receiver_expr, dot, name, span)
+        {
+            return Err((reported, None));
         }
         let optional_fn =
             field_hit.is_some_and(|(_, _, ft)| ft.is_some_and(|ft| self.is_optional_fn(ft)));
@@ -1238,17 +1234,6 @@ impl Checker<'_> {
         names.sort_unstable();
         names.dedup();
         names
-    }
-
-    /// The array types that the prelude's `extend` blocks give a method `name`, in source order:
-    /// what a receiver needs to have it.
-    pub(super) fn prelude_targets(&self, name: Symbol) -> Vec<Type> {
-        let mut targets: Vec<Type> = (self.builtin_methods.iter())
-            .filter(|&&(holder, method, _)| holder == Holder::Array && method == name)
-            .map(|&(_, _, at)| self.extensions[at].target)
-            .collect();
-        targets.dedup();
-        targets
     }
 
     /// Whether the bounds of the block of the method `func`, which a plain block gives or the

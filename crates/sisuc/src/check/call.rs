@@ -382,30 +382,19 @@ impl Checker<'_> {
             _ => first.ty,
         };
         let name = callee.name.as_str();
-        let targets = self.prelude_targets(callee.name);
-        let numeric_iterable = targets.is_empty() && self.is_numeric_iterable_method(callee.name);
-        if !matches!(ty.kind(), TypeKind::Array(_))
-            || (targets.is_empty() && !numeric_iterable)
+        let TypeKind::Array(elem) = ty.kind() else {
+            return Ok(());
+        };
+        if !self.is_numeric_iterable_method(callee.name)
             || self.prelude_method_names(ty).contains(&name)
         {
             return Ok(());
         }
-        let (shown_ty, shown_targets) = if numeric_iterable && let TypeKind::Array(elem) = ty.kind()
-        {
-            (self.type_name(elem), Vec::new())
-        } else {
-            (
-                self.type_name(first.ty),
-                targets.into_iter().map(|t| self.type_name(t)).collect(),
-            )
-        };
         let reported = self.error(DiagnosticKind::SumNeedsNumbers {
             method: name.to_string(),
-            ty: shown_ty,
-            targets: shown_targets,
+            ty: self.type_name(elem),
             at: callee.span,
             function: true,
-            numeric_elements: numeric_iterable,
         });
         self.stray(rest);
         Err(Poisoned::untyped(reported))
