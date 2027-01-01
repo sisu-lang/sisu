@@ -477,3 +477,218 @@ fn main() {
     let (_, ds) = checked(user_ok);
     assert!(ds.is_empty(), "{ds:?}");
 }
+
+/// `let _a: <ty> = <value>` in `main`.
+fn bound(ty: &str, value: &str) -> String {
+    format!("fn main() {{\n    let _a: {ty} = {value}\n}}")
+}
+
+#[test]
+fn plain_value_should_be_one_layer_of_success() {
+    // GIVEN the standard prelude
+    with_prelude();
+    // WHEN a plain value or `None` is bound to a result of its payload
+    // THEN it lowers to the same TIR as the explicit `Ok(...)`
+    for (ty, value, written) in [
+        ("i64 | string", "1", "Ok(1)"),
+        ("i64? | string", "None", "Ok(None)"),
+    ] {
+        assert_eq!(
+            lowered(&bound(ty, value)),
+            lowered(&bound(ty, written)),
+            "row `{ty} = {value}`"
+        );
+    }
+    // WHEN a binding needs two wrappers, gives the error type directly, or writes `Err`
+    // THEN two layers offer one outer wrapper fix, an error value mismatches, and `Err` passes
+    fix_rows(&[
+        FixRow {
+            id: "never two wrappers",
+            src: bound("i64? | string", "1"),
+            reports: vec![
+                Report::new(Code::Mismatch, ("= ", "1"))
+                    .secondary(&[(": ", "i64? | string")])
+                    .fix(false, 2, ("= 1", "= Ok(1)"))
+                    .after(After::Clean),
+            ],
+        },
+        FixRow {
+            id: "never two wrappers, other order",
+            src: bound("(i64 | string)?", "1"),
+            reports: vec![
+                Report::new(Code::Mismatch, ("= ", "1"))
+                    .secondary(&[(": ", "(i64 | string)?")])
+                    .fix(false, 2, ("= 1", "= Some(1)"))
+                    .after(After::Clean),
+            ],
+        },
+        FixRow {
+            id: "an error value is not a failure",
+            src: bound("i64 | string", "\"x\""),
+            reports: vec![
+                Report::new(Code::Mismatch, ("= ", "\"x\"")).secondary(&[(": ", "i64 | string")]),
+            ],
+        },
+        FixRow {
+            id: "`Err` makes a failure",
+            src: bound("i64 | string", "Err(\"x\")"),
+            reports: vec![],
+        },
+    ]);
+}
+
+#[test]
+fn cannot_infer_a_result_should_report_once() {
+    // GIVEN an unannotated `let r = Ok(1)`
+    with_prelude();
+    // WHEN checked
+    // THEN it reports one E0050 at `Ok`
+    codes(
+        "fn main() {\n    let r = Ok(1)\n}",
+        &[(Code::CannotInfer, (2, 13))],
+    );
+}
+
+#[test]
+fn plain_value_should_be_one_layer_at_each_site() {
+    // GIVEN a function `h(a: i64? | string)` and a result-returning context
+    with_prelude();
+    let h = "fn h(a: i64? | string) {}\n";
+    let two_layers = |at: Needle, origin: Needle, (from, to): (&'static str, &'static str)| {
+        Report::new(Code::Mismatch, at)
+            .secondary(&[origin])
+            .fix(false, 2, (from, to))
+            .after(After::Clean)
+    };
+    // WHEN plain values appear in arguments, returns, typed/unannotated arrays, `if`, and open
+    // locals
+    // THEN one layer converts cleanly, two layers suggest the outer wrapper, and joins are
+    // order-independent
+    fix_rows(&[
+        FixRow {
+            id: "an argument, one layer",
+            src: format!("{h}fn main() {{\n    h(None)\n}}"),
+            reports: vec![],
+        },
+        FixRow {
+            id: "an argument, two layers",
+            src: format!("{h}fn main() {{\n    h(1)\n}}"),
+            reports: vec![two_layers(
+                ("h(", "1"),
+                ("a: ", "i64? | string"),
+                ("h(1)", "h(Ok(1))"),
+            )],
+        },
+        FixRow {
+            id: "a return, two layers",
+            src: "fn g() -> i64? | string {\n    return 1\n}\nfn main() {}".to_string(),
+            reports: vec![two_layers(
+                ("return ", "1"),
+                ("-> ", "i64? | string"),
+                ("return 1", "return Ok(1)"),
+            )],
+        },
+        FixRow {
+            id: "a typed array element",
+            src: "fn main() {\n    let _xs: [i64 | string] = [1, Err(\"x\")]\n}".to_string(),
+            reports: vec![],
+        },
+        FixRow {
+            id: "unannotated array joins in either order",
+            src: "\
+fn main() {
+    let xs = [1, Err(\"x\")]
+    let ys = [Err(\"x\"), 1]
+    print(xs[0] ?? 0)
+    print(ys[0] ?? 0)
+}
+"
+            .to_string(),
+            reports: vec![],
+        },
+        FixRow {
+            id: "unannotated if join",
+            src: "\
+fn f(c: bool) -> i64 {
+    let v = if c { 1 } else { Err(\"x\") }
+    v ?? 0
+}
+fn main() {
+    print(f(true))
+}
+"
+            .to_string(),
+            reports: vec![],
+        },
+        FixRow {
+            id: "open result local and bare-variable peeling",
+            src: "\
+fn main() {
+    let r = Ok(1)
+    let _s: i64 | string = r
+    let t = Err(\"x\")
+    let _u: i64 | string = t
+    let mut m = Err(\"x\")
+    m = 1
+    let _v: u8 | string = m
+}
+"
+            .to_string(),
+            reports: vec![],
+        },
+    ]);
+}
+
+#[test]
+fn result_function_should_return_its_row() {
+    // GIVEN functions returning results or plain `unit`
+    with_prelude();
+    let save = "fn save() -> unit | string { Ok(print(\"s\")) }\n";
+    let rows: [(&str, String, Vec<Wanted>); 8] = [
+        (
+            "the tail is the success",
+            "fn f() -> i64 | string { 5 }\nfn main() {}".to_string(),
+            vec![],
+        ),
+        (
+            "a `unit` tail succeeds",
+            "fn f() -> unit | string { print(\"a\") }\nfn main() {}".to_string(),
+            vec![],
+        ),
+        (
+            "a bare `return` succeeds",
+            "fn f() -> unit | string { return }\nfn main() {}".to_string(),
+            vec![],
+        ),
+        (
+            "`return v` with `v: unit | E`",
+            format!("{save}fn f() -> unit | string {{ return save() }}\nfn main() {{}}"),
+            vec![],
+        ),
+        (
+            "a plain `-> unit` accepts `return <unit>`",
+            "fn f() -> unit { return print(\"a\") }\nfn main() {}".to_string(),
+            vec![],
+        ),
+        (
+            "an empty `unit | E` body succeeds",
+            "fn f() -> unit | string {}\nfn main() {}".to_string(),
+            vec![],
+        ),
+        (
+            "a `unit | E` body ending in `if` without `else` succeeds",
+            "fn f(c: bool) -> unit | string { if c { print(\"a\") } }\nfn main() {}".to_string(),
+            vec![],
+        ),
+        (
+            "a `unit?` body ending in `if` without `else` keeps its error",
+            "fn f(c: bool) -> unit? { if c { print(\"a\") } }\nfn main() {}".to_string(),
+            vec![(Code::NoValue, (1, 33))],
+        ),
+    ];
+    // WHEN each program is checked
+    // THEN each matches its expected diagnostics
+    for (row, src, wanted) in rows {
+        codes_row(row, &src, &wanted);
+    }
+}
