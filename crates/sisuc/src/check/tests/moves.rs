@@ -3357,3 +3357,29 @@ fn interpolation_held_read_should_scale_linearly() {
         measure_steps(&s)
     });
 }
+
+#[test]
+fn interpolation_overlapping_dynamic_mutation_should_scale_linearly() {
+    // Base 16 grows 16x to 256 literal `.b` reads, one `.a` read, and 256 dynamic `.a` mutations.
+    assert_near_linear_at(16, |n| {
+        let mut s = String::from(
+            "struct Token: NoCopy { name: string }\n\
+             extend Token: Display { fn to_string(self) -> string { self.name } }\n\
+             struct Pair: NoCopy { a: Token; b: Token }\n\
+             fn bump(mut t: Token) -> i64 { t.name = \"z\"; 1 }\n\
+             fn main() {\n\
+             let mut ps = [Pair(a: Token(name: \"a\"), b: Token(name: \"b\"))]\n\
+             let j = 0\n\
+             print(\"",
+        );
+        for k in 0..n {
+            let _ = write!(s, "{{ps[{k}].b}}");
+        }
+        let _ = write!(s, "{{ps[{n}].a}}");
+        for _ in 0..n {
+            s.push_str("{bump(mut ps[j].a)}");
+        }
+        s.push_str("\")\n}");
+        measure_steps(&s)
+    });
+}
