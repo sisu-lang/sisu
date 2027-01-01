@@ -1284,3 +1284,100 @@ fn is_alternatives_in_if_should_lower_without_tried_loop_or_bool_temp() {
         "should branch straight from `is` without materializing a `bool` temp"
     );
 }
+
+#[test]
+fn lower_is_and_let_chain_should_handle_places_diverging_scrutinees_and_move_or() {
+    let src = "\
+struct Res: NoCopy { v: i64 }
+struct BoxR: NoCopy { inner: Res? }
+enum MTree { Node(Res); Alt(Res); Leaf(Res) }
+enum E { A(i64); B }
+fn mk_res(v: i64) -> Res { Res(v: v) }
+fn mk_mtree() -> MTree { MTree.Node(Res(v: 3)) }
+fn consume(r: Res) -> i64 { r.v }
+
+fn places_and_chains(e: E, arr: [Res?], b: BoxR, mut i: i64, c: bool) -> i64 {
+    let mut total = 0
+    if arr[i] is Some(_) { total += 1 }
+    if b.inner is Some(_) { total += 1 }
+    let env_opt: i64? = Some(5)
+    let cl = () => if env_opt is Some(_) { 1 } else { 0 }
+    total += cl()
+    if let A(x) = e && x > 0 { total += x }
+    let mt = mk_mtree()
+    if let Node(r) | Alt(r) = move mt && r.v > 0 {
+        total += consume(move r)
+    }
+    let o1: i64? = Some(1)
+    let o2: i64? = Some(2)
+    let o3: i64? = Some(3)
+    if let a = o1 && let b2 = o2 && let c3 = o3 && c {
+        total += a + b2 + c3
+    }
+    if o1 is Some(_) && c {
+        total += 1
+    }
+    i += 1
+    total + i
+}
+
+fn diverging_cases(arr: [Res?], c: bool) -> i64 {
+    if c {
+        let _ = arr[if c { return 0 } else { 0 }] is Some(_)
+    }
+    if c {
+        if (if c { return 1 } else { Some(1) }) is Some(_) { return 2 }
+    }
+    if c {
+        if let _ = (if c { return 3 } else { Some(1) }) && c { return 4 }
+    }
+    if c {
+        if let A(_) = (if c { return 5 } else { E.B }) && c { return 6 }
+    }
+    if c {
+        let _ = (if c { return 7 } else { 1 }) is 1
+    }
+    0
+}
+";
+    let program = lowered_program(src);
+    assert!(func(&program, "places_and_chains").blocks.len() > 1);
+    assert!(func(&program, "diverging_cases").blocks.len() > 1);
+}
+
+#[test]
+fn lower_let_chain_in_verify_mode_should_emit_clause_cover_points() {
+    let src = "\
+enum E { A(i64); B }
+fn check(e: E, o: i64?, c: bool) -> i64 {
+    if o is Some(_) && let A(x) = e && c {
+        x
+    } else {
+        0
+    }
+}
+@test
+fn t() {
+    assert(check(E.A(2), Some(1), true) == 2)
+    assert(check(E.B, None, false) == 0)
+}
+";
+    let prelude = crate::front_end::prelude_program(crate::front_end::PRELUDE_SOURCE);
+    let parsed = crate::parser::parse_ok(src);
+    let (checked, diags) =
+        crate::check::check_with_mode(&parsed, &prelude, src, &[], tir::CompileMode::Verify, false);
+    assert!(diags.is_empty(), "{diags:?}");
+    let mut checked = checked.expect("source should check");
+    let _map = crate::coverage::number_program(&mut checked);
+    let mono = crate::mono::instantiate_with_mode(checked, tir::CompileMode::Verify)
+        .expect("source should monomorphize");
+    let mir = build_for_mode(&mono, tir::CompileMode::Verify);
+    let f = func(&mir, "check");
+    let covers = f
+        .blocks
+        .iter()
+        .flat_map(|b| &b.stmts)
+        .filter(|s| matches!(s, Statement::Cover(_)))
+        .count();
+    assert!(covers >= 2, "expected clause cover statements in {f:?}");
+}

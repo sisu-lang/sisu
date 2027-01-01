@@ -1674,3 +1674,50 @@ fn if_is_header_should_keep_body_brace_and_reject_nested_braced_pattern() {
     let range_diag = parse_diagnostic(range_src);
     assert_eq!(range_diag.code(), Code::Expected);
 }
+
+#[test]
+fn is_and_let_chain_parser_should_handle_parenthesized_compare_power_and_or() {
+    let paren_cmp = parsed("fn main() { let _ = (1 < 2) is true }");
+    assert!(
+        paren_cmp.diagnostics.is_empty(),
+        "{:?}",
+        paren_cmp.diagnostics
+    );
+
+    let power_after_is = parsed("fn main() { let _ = 1 is 1 ** 2 }");
+    assert!(
+        power_after_is
+            .diagnostics
+            .iter()
+            .any(|d| d.code() == Code::Expected),
+        "{:?}",
+        power_after_is.diagnostics
+    );
+
+    let or_then_let = parse_diagnostic("fn main() { if true || let a = None {} }");
+    assert_eq!(or_then_let.code(), Code::LetChainOr);
+
+    let or_plain = parsed("fn main() { if true || false {} }");
+    assert!(
+        or_plain.diagnostics.is_empty(),
+        "{:?}",
+        or_plain.diagnostics
+    );
+
+    let and_flatten = parsed("fn main() { if true && false && let a = None {} }");
+    assert!(
+        and_flatten.diagnostics.is_empty(),
+        "{:?}",
+        and_flatten.diagnostics
+    );
+
+    let dot_at_zero = parsed(".A");
+    assert!(
+        dot_at_zero
+            .diagnostics
+            .iter()
+            .any(|d| d.code() == Code::Expected),
+        "{:?}",
+        dot_at_zero.diagnostics
+    );
+}

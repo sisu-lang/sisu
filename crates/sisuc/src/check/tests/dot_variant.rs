@@ -396,3 +396,107 @@ fn main() {{
         measure_miss(expr)
     });
 }
+
+#[test]
+fn dot_variant_should_handle_open_any_none_call_const_shadowed_and_guides() {
+    let (_, open_diags) =
+        check_with_prelude("enum A { X }\nfn main() { let xs = []; let _ = xs[0] == .X }");
+    assert!(
+        open_diags
+            .iter()
+            .any(|d| d.code() == Code::DotVariantNeedsEnum),
+        "{open_diags:?}"
+    );
+
+    let (_, none_call_diags) = check_with_prelude("fn main() { let _o: i64? = .None() }");
+    assert!(!none_call_diags.is_empty(), "{none_call_diags:?}");
+
+    // Constant context rejects `.X` in `constant::gate` before `dot_variant_unknown`.
+    let (_, const_diags) = check_with_prelude("enum A { X }\nconst K = .X\nfn main() {}");
+    assert!(
+        const_diags
+            .iter()
+            .any(|d| d.code() == Code::ConstantNotKnown),
+        "{const_diags:?}"
+    );
+
+    let (_, shadow_diags) =
+        check_with_prelude("enum A { X }\nenum A { Y }\nfn main() { let _v = .X }");
+    assert!(
+        shadow_diags
+            .iter()
+            .any(|d| d.code() == Code::DotVariantNeedsEnum),
+        "{shadow_diags:?}"
+    );
+
+    // Skipped lexer error inside type args forces `DotVariantForm::TypeArgs { fix: false }`.
+    let (_, comment_diags) =
+        check_with_prelude("enum B<T> { One(T) }\nfn main() { let _b: B<i64> = .One<i64 $>(1) }");
+    let type_args = comment_diags
+        .iter()
+        .find(|d| d.code() == Code::DotVariantNeedsEnum)
+        .expect("commented type args should report E0212");
+    assert!(type_args.fixes().is_empty(), "{type_args:?}");
+
+    // Incompatible contextual needs (`Fn` vs `Enum`) in `if` and `match`.
+    let (_, mix_if_diags) = check_with_prelude(
+        "enum K { A }\nfn f<T>(a: T, b: T) -> i64 { 0 }\n\
+         fn main() { let _ = f(if true { x => x } else { .A }, K.A) }",
+    );
+    assert!(!mix_if_diags.is_empty(), "{mix_if_diags:?}");
+
+    let (_, mix_match_diags) = check_with_prelude(
+        "enum K { A }\nfn f<T>(a: T, b: T) -> i64 { 0 }\n\
+         fn main() { let _ = f(match true { true => x => x; false => .A }, K.A) }",
+    );
+    assert!(!mix_match_diags.is_empty(), "{mix_match_diags:?}");
+
+    // Open `Any` payload with non-enum expected type and with no expected type.
+    let (_, coal_non_enum) =
+        check_with_prelude("enum K { A }\nfn main() { let xs = []; let _n: i64 = xs[0] ?? .A }");
+    assert!(!coal_non_enum.is_empty(), "{coal_non_enum:?}");
+
+    let (_, coal_open) =
+        check_with_prelude("enum K { A }\nfn main() { let xs = []; let _ = xs[0] ?? .A }");
+    assert!(!coal_open.is_empty(), "{coal_open:?}");
+
+    // Unguided `match` with one contextual arm and one concrete arm.
+    let (match_prog, match_diags) = check_with_prelude(
+        "enum K { A; B }\nfn main() { let _ = match true { true => .A; false => K.B } }",
+    );
+    assert!(match_prog.is_some(), "{match_diags:?}");
+    assert!(match_diags.is_empty(), "{match_diags:?}");
+
+    // Nested block and `if`/`else` inside sibling guide peek, plus all three guide slots filled.
+    let (guide_prog, guide_diags) = check_with_prelude(
+        "enum K { A; B }\n\
+         fn g(_a: (i64) -> i64, _b: K, _c: i64?, _d: K) -> i64 { 0 }\n\
+         fn f<T>(_a: T, _b: T) -> i64 { 0 }\n\
+         fn h(cond: bool) -> i64 {\n\
+             let _ = f(if cond { let _ = 1; K.A } else { K.B }, .A)\n\
+             let _ = f(if cond { None } else { K.A }, .B)\n\
+             let _ = f(if cond { K.A } else { K.B }, .A)\n\
+             0\n\
+         }\n\
+         fn main() { let _ = g(x => x, K.A, Some(1), .B); let _ = h(true) }",
+    );
+    assert!(guide_prog.is_some(), "{guide_diags:?}");
+    assert!(guide_diags.is_empty(), "{guide_diags:?}");
+}
+
+#[test]
+fn dot_variant_sibling_guides_should_stop_when_all_slots_are_full() {
+    let (prog, diags) = check_with_prelude(
+        "enum K { A; B }\n\
+         fn pair<T>(_a: T, _b: T) -> i64 { 0 }\n\
+         fn wrap<T>(x: T) -> T { x }\n\
+         fn main() {\n\
+             let xs = [if true { let _ = 1; Some(K.A) } else { None }, .B]\n\
+             let _ = xs.len()\n\
+             let _ = pair(if true { None } else { Some(K.A) }, .B)\n\
+             let _ = pair(wrap(Some(K.A)), .B)\n\
+         }",
+    );
+    assert!(prog.is_some(), "{diags:?}");
+    assert!(diags.is_empty(), "{diags:?}");
+}

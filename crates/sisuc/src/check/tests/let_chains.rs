@@ -340,3 +340,142 @@ fn main() {
         .collect();
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single table covers jump, move, diverging, and failed-while let-chain cases"
+)]
+fn let_chain_should_handle_jumps_moves_diverging_clauses_and_failed_while_body() {
+    let cases: &[(&str, &str, Vec<Code>)] = &[
+        (
+            "jump in later cond clause",
+            "\
+fn f(o: i64?) -> i64 {
+    if let a = o && return a {
+        0
+    } else {
+        1
+    }
+}
+fn main() { print(f(Some(1))) }",
+            vec![],
+        ),
+        (
+            "move-only optional field held in let chain",
+            "\
+struct Res: NoCopy { v: i64 }
+struct Holder: NoCopy { opt: Res? }
+fn f(h: Holder, c: bool) {
+    if let Some(r) = h.opt && c {
+        print(r.v)
+    }
+}
+fn main() {}",
+            vec![],
+        ),
+        (
+            "diverging then with move in clause",
+            "\
+struct Res: NoCopy { v: i64 }
+fn consume(r: Res) {}
+fn f(cond: bool, move opt: Res?) {
+    if let Some(r) = move opt && cond {
+        consume(move r)
+        return
+    } else {
+        print(opt == None)
+    }
+}
+fn main() {}",
+            vec![Code::UseAfterMove],
+        ),
+        (
+            "multiple refutable clauses move then touch same local",
+            "\
+struct Res: NoCopy { v: i64 }
+fn check(r: Res) -> bool { true }
+fn f(move r: Res, o: i64?) -> i64 {
+    if check(move r) && let x = o {
+        x
+    } else {
+        r.v
+    }
+}
+fn main() {}",
+            vec![Code::UseAfterMove],
+        ),
+        (
+            "move inside block clause of let chain",
+            "\
+struct Res: NoCopy { v: i64 }
+fn consume(r: Res) {}
+fn f(move r: Res, o: i64?) -> i64 {
+    if { consume(move r); true } && let x = o && x > 0 {
+        x
+    } else {
+        0
+    }
+}
+fn main() {}",
+            vec![],
+        ),
+        (
+            "reassign after move in later clause",
+            "\
+struct Res: NoCopy { v: i64 }
+fn consume(r: Res) {}
+fn f(move r: Res, o: i64?) -> i64 {
+    let mut m = move r
+    if { consume(move m); true } && { m = Res(v: 2); true } && let x = o {
+        x + m.v
+    } else {
+        0
+    }
+}
+fn main() {}",
+            vec![],
+        ),
+        (
+            "failed body in while let chain",
+            "\
+fn f(c: bool, o: i64?) {
+    while c && let x = o {
+        let _ = x + missing
+    }
+}
+fn main() {}",
+            vec![Code::BindingNotFound],
+        ),
+        (
+            "wrong break value in while let chain",
+            "\
+fn f(c: bool, o: i64?) {
+    while c && let x = o {
+        let _ = x
+        break 1
+    }
+}
+fn main() {}",
+            vec![Code::BreakValueNotLoop],
+        ),
+        (
+            "flatten unparenthesized and before let clause",
+            "\
+fn f(a: bool, b: bool, o: i64?) -> i64 {
+    if a && b && let x = o { x } else { 0 }
+}
+fn main() { print(f(true, true, Some(1))) }",
+            vec![],
+        ),
+    ];
+    for (label, src, want) in cases {
+        let (_, diags) = check_src(src);
+        let got: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(&got, want, "{label}: {diags:?}");
+    }
+}

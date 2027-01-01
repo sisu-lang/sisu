@@ -1987,4 +1987,15 @@ fn main() {
 ";
         assert_eq!(swap(calls), None);
     }
+
+    #[test]
+    fn swap_joins_should_treat_dot_none_as_open_none() {
+        let src = "\
+fn main() {
+    let a = .None
+    let b = .Other
+}
+";
+        assert_eq!(swap(src), None);
+    }
 }

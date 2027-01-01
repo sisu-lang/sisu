@@ -1383,6 +1383,18 @@ fn helper(a: bool, b: bool, o: string?) {
     }
 
     #[test]
+    fn coverage_numbering_should_walk_is_scrutinee() {
+        let src = "fn check(a: bool, b: bool) -> bool { (a && b) is true }";
+        let (_, map) = numbered(src);
+        assert!(
+            map.points
+                .iter()
+                .any(|p| p.kind == CoverageKind::LogicalRhs),
+            "expected logical point inside `is` scrutinee, got: {map:?}"
+        );
+    }
+
+    #[test]
     fn coverage_numbering_should_keep_uninstantiated_generics_and_share_slots() {
         fn find_and_cover(expr: &tir::Expr) -> Option<(Option<u32>, Option<u32>)> {
             match &expr.kind {

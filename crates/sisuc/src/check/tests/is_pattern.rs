@@ -186,3 +186,64 @@ fn is_pattern_should_join_with_none_in_generic_calls_and_joins() {
         assert!(ds.is_empty(), "{label}: {ds:?}");
     }
 }
+
+#[test]
+fn is_pattern_should_handle_open_vars_optional_enum_hint_interp_and_generic_picks() {
+    // Open `Any` negation unifies the operand with `bool`.
+    let (neg_prog, neg_open) =
+        crate::front_end::front_end("fn main() { let xs = []; let _ = !xs[0] is true }");
+    assert!(neg_prog.is_some(), "{neg_open:?}");
+    assert!(neg_open.is_empty(), "{neg_open:?}");
+
+    // Open var scrutinee skips `always_matches`.
+    let (_, open_scrut) =
+        crate::front_end::front_end("fn main() { let xs = []; let _ = xs[0] is 1 }");
+    assert!(open_scrut.is_empty(), "{open_scrut:?}");
+
+    // Open var in `if let` skips `always_matches` and reports `CannotInfer`.
+    let (_, open_let) =
+        crate::front_end::front_end("fn main() { let xs = []; if let _ = xs[0] {} }");
+    assert!(
+        open_let.iter().any(|d| d.code() == Code::CannotInfer),
+        "{open_let:?}"
+    );
+
+    // Misspelled variant inside `Option<Enum>` produces `BindingInIs`.
+    let (_, opt_hint) = crate::front_end::front_end(
+        "enum S { Idle; Busy }\nfn main() { let s: S? = Some(S.Idle); let _ = s is idl }",
+    );
+    assert!(
+        opt_hint.iter().any(|d| d.code() == Code::BindingInIs),
+        "{opt_hint:?}"
+    );
+
+    // Parenthesized `is` inside string interpolation covers `is_parenthesized`.
+    let (interp_prog, interp_ds) =
+        crate::front_end::front_end("fn main() { print(\"{(1 is 1)}\") }");
+    assert!(interp_prog.is_some(), "{interp_ds:?}");
+    assert!(interp_ds.is_empty(), "{interp_ds:?}");
+
+    // Generic pick calls cover `is_pick_neutral`, `is_pure_pick_wait`, and `takes_member_mode`.
+    let (pick_prog, pick_ds) = crate::front_end::front_end(
+        "enum K { A; B }\n\
+         fn pair<T>(_a: T, _b: T) -> i64 { 0 }\n\
+         fn main() {\n\
+             let o: i64? = Some(1)\n\
+             let p: i64? = Some(2)\n\
+             let _ = pair(if let a = o { let _ = a; None } else { None }, 1 is 1)\n\
+             let _ = pair(if let a = o && let b = p { if a + b > 0 { None } else { None } } else { None }, 1 is 1)\n\
+             let _ = pair(if true { None } else { None }, 1 is 1)\n\
+             let _ = pair(if o is Some(_) { None } else { None }, true)\n\
+             let _ = pair(if let a = o && a > 0 { None } else { None }, true)\n\
+             let _ = pair(if true { None } else { None }, true)\n\
+             let _ = pair(o is Some(_), true)\n\
+             let _ = pair(.A, K.B)\n\
+         }",
+    );
+    assert!(pick_prog.is_some(), "{pick_ds:?}");
+    let pick_errors: Vec<_> = pick_ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .collect();
+    assert!(pick_errors.is_empty(), "{pick_errors:?}");
+}
