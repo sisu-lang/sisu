@@ -168,7 +168,8 @@ Each runtime archive exports all three symbols:
 - `sisu-runtime-system` forwards them to libc `malloc` and `free`.
 
 If the allocator returns null, both archives branch to a cold `sisu_runtime::alloc_oom` helper.
-That helper reports out-of-memory through `std::alloc::handle_alloc_error` as `sisu_alloc` does.
+That helper writes the out-of-memory message to stderr and aborts without
+`std::alloc::handle_alloc_error`.
 Because `sisu_free_fast` drops `(size, align)`, LLVM `-O2` deletes the dead capacity load in
 string, array, and pending drops. Codegen stays allocator-agnostic, and `--allocator` stays a
 link-time switch. Under `--rc-checks`, codegen keeps calling `sisu_alloc` and `sisu_free` so

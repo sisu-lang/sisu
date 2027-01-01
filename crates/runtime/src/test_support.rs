@@ -1,5 +1,6 @@
 //! Runtime support for the single-binary `sisu test` and `sisu verify` harness.
 
+use alloc::ffi::CString;
 use alloc::vec::Vec;
 use core::ffi::{CStr, c_char};
 use core::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering::Relaxed};
@@ -22,7 +23,7 @@ static COV_LEN: AtomicUsize = AtomicUsize::new(0);
 static ASSERT_COUNT: AtomicU64 = AtomicU64::new(0);
 
 /// Exclusive NUL-terminated report file path configured by `--sisu-report-file`, if any.
-static REPORT_PATH: SpinLock<Option<Vec<u8>>> = SpinLock::new(None);
+static REPORT_PATH: SpinLock<Option<CString>> = SpinLock::new(None);
 
 /// Reads argument `index` from C `argv` after checking bounds and null pointers.
 ///
@@ -60,13 +61,13 @@ unsafe fn read_c_arg<'a>(
 unsafe fn parse_c_argv(
     arg_count: i32,
     argv: *const *const c_char,
-) -> Result<(i64, Option<Vec<u8>>), &'static str> {
+) -> Result<(i64, Option<CString>), &'static str> {
     if arg_count <= 0 || argv.is_null() {
         return Err("missing argv");
     }
     let count = usize::try_from(arg_count).expect("positive i32 arg count should fit in usize");
     let mut index: Option<i64> = None;
-    let mut report_path: Option<Vec<u8>> = None;
+    let mut report_path: Option<CString> = None;
     let mut i = 1;
     while i < count {
         // SAFETY: `arg_count` and `argv` meet `read_c_arg`'s contract.
@@ -99,9 +100,7 @@ unsafe fn parse_c_argv(
                 if val.is_empty() {
                     return Err("empty value for --sisu-report-file");
                 }
-                let mut path = Vec::with_capacity(val.len() + 1);
-                path.extend_from_slice(val);
-                path.push(0);
+                let path = CString::new(val).map_err(|_| "NUL byte in --sisu-report-file")?;
                 report_path = Some(path);
             }
             _ => return Err("unknown test harness argument"),
@@ -320,10 +319,7 @@ mod tests {
         let (index, report_path) =
             unsafe { parse_c_argv(arg_count, argv.as_ptr()) }.expect("valid flags should parse");
         assert_eq!(index, 7);
-        assert_eq!(
-            report_path.as_deref(),
-            Some(b"/tmp/sisu-report.bin\0".as_slice())
-        );
+        assert_eq!(report_path.as_deref(), Some(c"/tmp/sisu-report.bin"));
 
         let bad_cases: [(&str, &[&str]); 10] = [
             ("missing index", &["test_bin"]),

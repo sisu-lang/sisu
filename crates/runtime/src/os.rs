@@ -47,9 +47,18 @@ impl fmt::Display for OsError {
 pub(crate) struct OwnedFd(i32);
 
 impl OwnedFd {
+    /// Wraps an already-open raw file descriptor, taking ownership of closing it on drop.
+    ///
+    /// # Safety
+    ///
+    /// `fd` must be a valid, open file descriptor owned exclusively by the caller.
     #[cfg(test)]
     #[cfg_attr(coverage_nightly, coverage(off))]
-    pub(crate) const fn from_raw_fd(fd: i32) -> Self {
+    #[expect(
+        unsafe_code,
+        reason = "raw file descriptors must be valid and uniquely owned"
+    )]
+    pub(crate) const unsafe fn from_raw_fd(fd: i32) -> Self {
         Self(fd)
     }
 
@@ -87,10 +96,13 @@ pub(crate) fn last_os_error() -> OsError {
 /// Writes all of `bytes` to `fd`, retrying partial writes and `EINTR`.
 /// A `write` returning `0` is treated as `EIO`.
 pub(crate) fn write_all_fd(fd: i32, mut bytes: &[u8]) -> Result<(), OsError> {
+    const MAX_WRITE_LEN: usize = i32::MAX as usize;
     while !bytes.is_empty() {
-        // SAFETY: `bytes` is readable for `bytes.len()` bytes.
+        // Clamp each call to `i32::MAX` because macOS `write` returns `EINVAL` above it.
+        let chunk = bytes.len().min(MAX_WRITE_LEN);
+        // SAFETY: `bytes` is readable for `chunk` bytes (`chunk <= bytes.len()`).
         #[expect(unsafe_code, reason = "calls libc `write`")]
-        let n = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
+        let n = unsafe { libc::write(fd, bytes.as_ptr().cast(), chunk) };
         if n < 0 {
             let err = last_os_error();
             if err.0 == libc::EINTR {
@@ -124,8 +136,8 @@ pub(crate) fn read_fd(fd: i32, buf: &mut [u8]) -> Result<usize, OsError> {
     }
 }
 
-/// Duplicates `fd` to a slot at or above 3. This keeps a closed stdin, stdout, or stderr
-/// descriptor from being claimed without `std`'s `/dev/null` reopening.
+/// Duplicates `fd` to a slot at or above 3, so a closed stdin, stdout, or stderr descriptor
+/// is not claimed by the duplicate.
 pub(crate) fn dup(fd: i32) -> Result<OwnedFd, OsError> {
     // SAFETY: `fcntl(F_DUPFD_CLOEXEC)` accepts any integer descriptor and sets errno on failure.
     #[expect(unsafe_code, reason = "calls libc `fcntl` with `F_DUPFD_CLOEXEC`")]
@@ -145,17 +157,12 @@ pub(crate) fn isatty(fd: i32) -> bool {
     res != 0
 }
 
-/// Opens a NUL-terminated path for writing, creating or truncating it.
-pub(crate) fn open_trunc(path_cstr: &[u8]) -> Result<OwnedFd, OsError> {
-    debug_assert_eq!(
-        path_cstr.last(),
-        Some(&0),
-        "path passed to `open_trunc` must be NUL-terminated"
-    );
+/// Opens `path` for writing, creating or truncating it.
+pub(crate) fn open_trunc(path: &core::ffi::CStr) -> Result<OwnedFd, OsError> {
     let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC | libc::O_CLOEXEC;
-    // SAFETY: `path_cstr` is a NUL-terminated byte slice and `O_CREAT` mode is passed as `c_uint`.
+    // SAFETY: `path` is a valid NUL-terminated C string and `O_CREAT` mode is passed as `c_uint`.
     #[expect(unsafe_code, reason = "calls libc `open`")]
-    let fd = unsafe { libc::open(path_cstr.as_ptr().cast(), flags, 0o666_u32) };
+    let fd = unsafe { libc::open(path.as_ptr(), flags, 0o666_u32) };
     if fd < 0 {
         Err(last_os_error())
     } else {
@@ -163,9 +170,9 @@ pub(crate) fn open_trunc(path_cstr: &[u8]) -> Result<OwnedFd, OsError> {
     }
 }
 
-/// Writes `bytes` to the NUL-terminated path `path_cstr`, creating or truncating it.
-pub(crate) fn write_file_bytes(path_cstr: &[u8], bytes: &[u8]) -> Result<(), OsError> {
-    let fd = open_trunc(path_cstr)?;
+/// Writes `bytes` to `path`, creating or truncating it.
+pub(crate) fn write_file_bytes(path: &core::ffi::CStr, bytes: &[u8]) -> Result<(), OsError> {
+    let fd = open_trunc(path)?;
     write_all_fd(fd.as_raw_fd(), bytes)
 }
 
@@ -189,12 +196,12 @@ pub(crate) fn set_sigpipe_default() {
     }
 }
 
-/// Terminates the process immediately with `code`.
+/// Terminates the process with `code`, running registered `atexit` handlers.
 pub(crate) fn exit(code: i32) -> ! {
-    // SAFETY: `_exit` terminates the process immediately without unwinding.
-    #[expect(unsafe_code, reason = "calls libc `_exit`")]
+    // SAFETY: `exit` terminates the process after running `atexit` handlers and never returns.
+    #[expect(unsafe_code, reason = "calls libc `exit`")]
     unsafe {
-        libc::_exit(code)
+        libc::exit(code)
     }
 }
 

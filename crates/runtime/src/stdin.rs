@@ -19,7 +19,7 @@ const STDIN_BUF_CAPACITY: usize = 8192;
 /// Buffered reader over a raw POSIX file descriptor, replacing `std::io::BufReader<Stdin>`.
 struct FdBufReader {
     fd: i32,
-    buf: [u8; STDIN_BUF_CAPACITY],
+    buf: Vec<u8>,
     pos: usize,
     cap: usize,
 }
@@ -28,7 +28,7 @@ impl FdBufReader {
     const fn new(fd: i32) -> Self {
         Self {
             fd,
-            buf: [0; STDIN_BUF_CAPACITY],
+            buf: Vec::new(),
             pos: 0,
             cap: 0,
         }
@@ -37,11 +37,15 @@ impl FdBufReader {
 
 impl BufReadBytes for FdBufReader {
     fn read_until(&mut self, delim: u8, out: &mut Vec<u8>) -> Result<usize, OsError> {
+        if self.buf.is_empty() {
+            // Allocate lazily so `STDIN` stays out of `.data` on disk and programs that never
+            // read standard input do not reserve the buffer.
+            self.buf.resize(STDIN_BUF_CAPACITY, 0);
+        }
         let mut total = 0;
         loop {
             if self.pos >= self.cap {
-                // A closed standard input (`EBADF`) is end of input, matching `std`'s `/dev/null`
-                // reopening on startup.
+                // A closed standard input (`EBADF`) is treated as end of input.
                 let n = match os::read_fd(self.fd, &mut self.buf) {
                     Ok(n) => n,
                     Err(OsError(libc::EBADF)) => 0,
@@ -319,5 +323,40 @@ mod tests {
             .next(&mut BufReader::new(Failing))
             .expect_err("a failed read should be an error");
         assert_eq!(error, OsError(libc::EISDIR));
+    }
+
+    #[cfg(not(miri))]
+    #[test]
+    fn fd_buf_reader_should_read_lines_longer_than_buffer() {
+        use std::io::Write as _;
+        use std::os::fd::AsRawFd as _;
+
+        let (reader, mut writer) = std::io::pipe().expect("a pipe should open");
+        let long = vec![b'a'; super::STDIN_BUF_CAPACITY + 250];
+        let mut input = Vec::with_capacity(long.len() + 16);
+        input.extend_from_slice(&long);
+        input.extend_from_slice(b"\r\nshort\ntail");
+        let handle = std::thread::spawn(move || {
+            writer
+                .write_all(&input)
+                .expect("pipe write should deliver all bytes");
+        });
+
+        let mut fd_reader = super::FdBufReader::new(reader.as_raw_fd());
+        let mut lines = Lines::new();
+        assert_eq!(
+            lines.next(&mut fd_reader).expect("long line should read"),
+            Some(long.as_slice())
+        );
+        assert_eq!(
+            lines.next(&mut fd_reader).expect("short line should read"),
+            Some(b"short".as_slice())
+        );
+        assert_eq!(
+            lines.next(&mut fd_reader).expect("tail line should read"),
+            Some(b"tail".as_slice())
+        );
+        assert_eq!(lines.next(&mut fd_reader).expect("EOF should read"), None);
+        handle.join().expect("writer thread should finish");
     }
 }

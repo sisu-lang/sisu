@@ -3,6 +3,7 @@
 use core::cell::UnsafeCell;
 use core::fmt;
 use core::hint::spin_loop;
+use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -42,7 +43,10 @@ impl<T> SpinLock<T> {
                 spin_loop();
             }
         }
-        SpinLockGuard { lock: self }
+        SpinLockGuard {
+            lock: self,
+            _marker: PhantomData,
+        }
     }
 }
 
@@ -53,7 +57,10 @@ impl<T: fmt::Debug> fmt::Debug for SpinLock<T> {
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .is_ok()
         {
-            let guard = SpinLockGuard { lock: self };
+            let guard = SpinLockGuard {
+                lock: self,
+                _marker: PhantomData,
+            };
             f.debug_struct("SpinLock").field("value", &*guard).finish()
         } else {
             f.debug_struct("SpinLock")
@@ -66,6 +73,8 @@ impl<T: fmt::Debug> fmt::Debug for SpinLock<T> {
 /// Guard returned by [`SpinLock::lock`].
 pub(crate) struct SpinLockGuard<'a, T> {
     lock: &'a SpinLock<T>,
+    // Ensures `SpinLockGuard<'a, T>` is `Sync` only when `T: Sync`.
+    _marker: PhantomData<&'a mut T>,
 }
 
 impl<T> Deref for SpinLockGuard<'_, T> {

@@ -68,14 +68,20 @@ pub extern "C" fn sisu_drop_drain() {
     // The entry leaves the queue and the lock drops before the call, so the call can defer
     // again or re-enter `sisu_drop_drain` without deadlocking.
     loop {
-        let next = DEFERRED.lock().queue.pop_front();
+        let next = {
+            let mut state = DEFERRED.lock();
+            let entry = state.queue.pop_front();
+            if entry.is_none() {
+                state.draining = false;
+            }
+            entry
+        };
         let Some((block, drop)) = next else {
-            break;
+            return;
         };
         // SAFETY: `sisu_drop_defer`'s caller promised that this call is sound.
         unsafe { drop(block) };
     }
-    DEFERRED.lock().draining = false;
 }
 
 #[cfg(test)]

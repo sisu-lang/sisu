@@ -4,7 +4,7 @@
 //! a value. It runs through [`sisu_stack_grow`], so a deep value goes on to a new stack segment.
 
 use core::ffi::c_void;
-#[cfg(not(miri))]
+#[cfg(all(not(miri), not(test)))]
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// The stack that must be left for a helper to stay on the current segment. It holds the frames
@@ -19,8 +19,35 @@ const RED_ZONE: usize = 100 * 1024;
 const SEGMENT: usize = 1024 * 1024;
 
 /// Lower bound of the current stack segment (0 until initialized lazily).
-#[cfg(not(miri))]
+// shortcut: process-global stack limit assumes one thread; move to per-thread storage
+// before ADR 0063 Stage 1.
+#[cfg(all(not(miri), not(test)))]
 static STACK_LIMIT: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(all(not(miri), test))]
+std::thread_local! {
+    static TEST_STACK_LIMIT: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+#[cfg(not(miri))]
+fn load_stack_limit() -> usize {
+    #[cfg(not(test))]
+    {
+        STACK_LIMIT.load(Relaxed)
+    }
+    #[cfg(test)]
+    {
+        TEST_STACK_LIMIT.get()
+    }
+}
+
+#[cfg(not(miri))]
+fn store_stack_limit(limit: usize) {
+    #[cfg(not(test))]
+    STACK_LIMIT.store(limit, Relaxed);
+    #[cfg(test)]
+    TEST_STACK_LIMIT.set(limit);
+}
 
 #[cfg(all(not(miri), target_os = "linux"))]
 struct PthreadAttr(libc::pthread_attr_t);
@@ -108,7 +135,7 @@ struct SegmentGuard {
 #[cfg(not(miri))]
 impl Drop for SegmentGuard {
     fn drop(&mut self) {
-        STACK_LIMIT.store(self.prev_limit, Relaxed);
+        store_stack_limit(self.prev_limit);
         // SAFETY: `base` and `total` come from `mmap` and `psm::on_stack` has already returned.
         #[expect(unsafe_code, reason = "calls libc `munmap`")]
         unsafe {
@@ -129,15 +156,19 @@ unsafe fn grow_and_run(
     env: *mut c_void,
 ) {
     let ps = page_size();
-    let Some(total) = ps.checked_add(SEGMENT) else {
+    let Some(seg_size) = SEGMENT.div_ceil(ps).checked_mul(ps) else {
+        crate::os::abort()
+    };
+    let Some(total) = ps.checked_mul(2).and_then(|g| seg_size.checked_add(g)) else {
         crate::os::abort()
     };
     // SAFETY: anonymous private mapping with `total > 0` and no backing file descriptor.
+    // Reserve the whole range as `PROT_NONE` so both ends stay guarded.
     let base = unsafe {
         libc::mmap(
             core::ptr::null_mut(),
             total,
-            libc::PROT_READ | libc::PROT_WRITE,
+            libc::PROT_NONE,
             libc::MAP_PRIVATE | libc::MAP_ANON,
             -1,
             0,
@@ -146,30 +177,37 @@ unsafe fn grow_and_run(
     if base == libc::MAP_FAILED {
         crate::os::abort()
     }
-    // SAFETY: `base` is page-aligned and covers at least `ps` bytes from the `mmap` above.
-    let guard_page = unsafe { libc::mprotect(base, ps, libc::PROT_NONE) };
-    if guard_page != 0 {
+    let stack_base = base.cast::<u8>().wrapping_add(ps);
+    // SAFETY: `stack_base` is page-aligned and `[stack_base, stack_base + seg_size)` lies strictly
+    // inside the `total`-byte mapping, leaving one `PROT_NONE` guard page at each end.
+    let rw = unsafe {
+        libc::mprotect(
+            stack_base.cast(),
+            seg_size,
+            libc::PROT_READ | libc::PROT_WRITE,
+        )
+    };
+    if rw != 0 {
         // SAFETY: `base` and `total` are the mapping created above.
         unsafe {
             libc::munmap(base, total);
         }
         crate::os::abort()
     }
-    let stack_base = base.wrapping_add(ps).cast::<u8>();
     let _guard = SegmentGuard {
         base,
         total,
         prev_limit,
     };
-    STACK_LIMIT.store(stack_base.addr(), Relaxed);
+    store_stack_limit(stack_base.addr());
     let run = || {
         // SAFETY: the caller of `sisu_stack_grow` promised `body(env)` is sound.
         unsafe { body(env) };
     };
-    // SAFETY: `stack_base` and `SEGMENT` are page-aligned, backed by `mmap`, guarded below by a
-    // `PROT_NONE` page, and `body` cannot unwind (`panic = "abort"`).
+    // SAFETY: `stack_base` and `seg_size` are page-aligned, backed by writable `mmap` memory,
+    // guarded at both ends by `PROT_NONE` pages, and `body` cannot unwind (`panic = "abort"`).
     unsafe {
-        psm::on_stack(stack_base, SEGMENT, run);
+        psm::on_stack(stack_base, seg_size, run);
     }
 }
 
@@ -194,11 +232,11 @@ pub unsafe extern "C" fn sisu_stack_grow(
     }
     #[cfg(not(miri))]
     {
-        let mut limit = STACK_LIMIT.load(Relaxed);
+        let mut limit = load_stack_limit();
         if limit == 0
             && let Some(os_limit) = os_stack_limit()
         {
-            STACK_LIMIT.store(os_limit, Relaxed);
+            store_stack_limit(os_limit);
             limit = os_limit;
         }
         let sp = psm::stack_pointer().addr();

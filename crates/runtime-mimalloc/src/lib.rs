@@ -10,8 +10,8 @@ static GLOBAL: MiMalloc = MiMalloc;
 
 #[cfg(not(test))]
 #[panic_handler]
-fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
-    sisu_runtime::panic_abort()
+fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    sisu_runtime::panic_abort_with_info(info)
 }
 
 // Precompiled `alloc` and `compiler_builtins` in the sysroot carry unwind metadata referencing

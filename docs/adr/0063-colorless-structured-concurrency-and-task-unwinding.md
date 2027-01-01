@@ -325,6 +325,7 @@ fn main() -> unit | Panic {
      Stage 1 makes all shared runtime and generated state thread-safe before
      spawning OS threads: `LIVE` (`crates/runtime/src/lib.rs`), `LINES`
      (`crates/runtime/src/stdin.rs`, returning an owned copy under lock),
+     `STACK_LIMIT` (`crates/runtime/src/stack.rs`),
      `@sisu_rc.depth` and `@sisu_rc.deferred` (`crates/sisuc/src/codegen/deep.rs`),
      and the [ADR 0051](0051-a-failure-is-written-t-or-e.md) error return trace.
    - **Stage 2 (M:N work-stealing stackful scheduler + `Shared<T>`).**
@@ -476,9 +477,9 @@ fn main() -> unit | Panic {
   cleanup chains (preserving the `docs/register.md` per-local liveness debt
   row), and LLVM `invoke`/`landingpad`.
   Generated-IR raising and draining ensure no Sisu panic crosses a Rust frame.
-- Stage 1 makes `LIVE`, `LINES`, `@sisu_rc.depth`, `@sisu_rc.deferred`, and
-  error return traces thread-safe; Stage 2 moves per-thread runtime state to
-  per-task context.
+- Stage 1 makes `LIVE`, `LINES`, `STACK_LIMIT`, `@sisu_rc.depth`,
+  `@sisu_rc.deferred`, and error return traces thread-safe; Stage 2 moves
+  per-thread runtime state to per-task context.
 - Horizon 2 concurrency implementation splits into two specs with Gherkin
   acceptance scenarios and `GLOSSARY.md` updates (`Panic`, `Scope`, `Task`,
   `Channel`, `ChannelClosed`).

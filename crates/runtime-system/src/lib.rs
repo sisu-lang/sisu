@@ -2,7 +2,6 @@
 #![cfg_attr(not(test), no_std)]
 #![cfg_attr(all(coverage_nightly, test), feature(coverage_attribute))]
 
-#[cfg(not(test))]
 use core::alloc::{GlobalAlloc, Layout};
 use core::ffi::c_void;
 
@@ -22,14 +21,11 @@ const FAST_ALIGN: usize = 8;
 unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn calloc(nmemb: usize, size: usize) -> *mut c_void;
-    #[cfg(not(test))]
     fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
-    #[cfg(not(test))]
     fn posix_memalign(memptr: *mut *mut c_void, align: usize, size: usize) -> i32;
     fn free(ptr: *mut c_void);
 }
 
-#[cfg(not(test))]
 struct SystemAlloc;
 
 #[cfg(not(test))]
@@ -38,8 +34,8 @@ static GLOBAL: SystemAlloc = SystemAlloc;
 
 #[cfg(not(test))]
 #[panic_handler]
-fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
-    sisu_runtime::panic_abort()
+fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    sisu_runtime::panic_abort_with_info(info)
 }
 
 // Precompiled `alloc` and `compiler_builtins` in the sysroot carry unwind metadata referencing
@@ -54,7 +50,6 @@ extern "C" fn rust_eh_personality() -> ! {
     sisu_runtime::panic_abort()
 }
 
-#[cfg(not(test))]
 #[expect(
     unsafe_code,
     reason = "implements `GlobalAlloc` over libc allocator functions"
@@ -67,9 +62,16 @@ unsafe impl GlobalAlloc for SystemAlloc {
             // SAFETY: `GlobalAlloc::alloc` promises `layout.size() > 0`.
             return unsafe { malloc(layout.size()) }.cast::<u8>();
         }
+        const {
+            assert!(
+                FAST_ALIGN >= size_of::<*mut c_void>(),
+                "FAST_ALIGN must be at least pointer size for posix_memalign"
+            );
+        }
         let mut out = core::ptr::null_mut();
-        // SAFETY: `layout.align()` is a power of two strictly greater than `FAST_ALIGN` (8),
-        // so it is a multiple of `size_of::<*mut c_void>()` on all 64-bit Sisu targets.
+        // SAFETY: `layout.align()` is a power of two strictly greater than `FAST_ALIGN`
+        // (checked `>= size_of::<*mut c_void>()` above), so it is a multiple of
+        // `size_of::<*mut c_void>()` as `posix_memalign` requires.
         let rc = unsafe { posix_memalign(&raw mut out, layout.align(), layout.size()) };
         if rc == 0 {
             out.cast::<u8>()
@@ -286,5 +288,89 @@ mod tests {
         assert_eq!(unsafe { second.read() }, 0);
         // SAFETY: `grown` came from `sisu_realloc` above and is not used again.
         unsafe { sisu_free_fast(grown) };
+    }
+
+    #[test]
+    #[expect(
+        unsafe_code,
+        reason = "directly exercises `SystemAlloc`'s `GlobalAlloc` implementation"
+    )]
+    fn system_alloc_should_align_zero_and_preserve_bytes_on_realloc() {
+        let alloc = SystemAlloc;
+        for align in [8, 16, 64, 4096] {
+            let layout = Layout::from_size_align(64, align).expect("valid layout");
+            // SAFETY: `layout` has non-zero size.
+            let dirty = unsafe { alloc.alloc(layout) };
+            assert!(!dirty.is_null(), "alloc failed for align {align}");
+            assert!(
+                (dirty as usize).is_multiple_of(align),
+                "alloc returned misaligned pointer for align {align}"
+            );
+            // SAFETY: `dirty` points to 64 writable bytes.
+            unsafe { dirty.write_bytes(0xAA, 64) };
+            // SAFETY: `dirty` came from `alloc.alloc(layout)` and is not used again.
+            unsafe { alloc.dealloc(dirty, layout) };
+
+            // SAFETY: `layout` has non-zero size.
+            let zeroed = unsafe { alloc.alloc_zeroed(layout) };
+            assert!(!zeroed.is_null(), "alloc_zeroed failed for align {align}");
+            assert!(
+                (zeroed as usize).is_multiple_of(align),
+                "alloc_zeroed returned misaligned pointer for align {align}"
+            );
+            // SAFETY: `zeroed` points to 64 initialized bytes.
+            let bytes = unsafe { core::slice::from_raw_parts_mut(zeroed, 64) };
+            assert!(
+                bytes.iter().all(|&b| b == 0),
+                "alloc_zeroed returned non-zero byte for align {align}"
+            );
+            for (i, slot) in bytes.iter_mut().enumerate() {
+                *slot = u8::try_from(i).expect("index < 64 fits in u8");
+            }
+
+            let grown_size = 256;
+            // SAFETY: `zeroed` came from `alloc.alloc_zeroed(layout)` and `grown_size` is valid.
+            let grown = unsafe { alloc.realloc(zeroed, layout, grown_size) };
+            assert!(!grown.is_null(), "grow realloc failed for align {align}");
+            assert!(
+                (grown as usize).is_multiple_of(align),
+                "grow realloc returned misaligned pointer for align {align}"
+            );
+            // SAFETY: `grown` points to 256 bytes with the first 64 initialized.
+            let grown_bytes = unsafe { core::slice::from_raw_parts_mut(grown, grown_size) };
+            for (i, &byte) in grown_bytes[..64].iter().enumerate() {
+                assert_eq!(
+                    byte,
+                    u8::try_from(i).expect("index < 64 fits in u8"),
+                    "grow realloc lost byte {i} for align {align}"
+                );
+            }
+            for (i, slot) in grown_bytes[64..].iter_mut().enumerate() {
+                *slot = u8::try_from(i).expect("index < 192 fits in u8");
+            }
+
+            let grown_layout = Layout::from_size_align(grown_size, align).expect("valid layout");
+            let shrunk_size = 32;
+            // SAFETY: `grown` came from `alloc.realloc` with `grown_layout`.
+            let shrunk = unsafe { alloc.realloc(grown, grown_layout, shrunk_size) };
+            assert!(!shrunk.is_null(), "shrink realloc failed for align {align}");
+            assert!(
+                (shrunk as usize).is_multiple_of(align),
+                "shrink realloc returned misaligned pointer for align {align}"
+            );
+            // SAFETY: `shrunk` points to 32 bytes preserved from `grown`.
+            let shrunk_bytes = unsafe { core::slice::from_raw_parts(shrunk, shrunk_size) };
+            for (i, &byte) in shrunk_bytes.iter().enumerate() {
+                assert_eq!(
+                    byte,
+                    u8::try_from(i).expect("index < 32 fits in u8"),
+                    "shrink realloc lost byte {i} for align {align}"
+                );
+            }
+
+            let shrunk_layout = Layout::from_size_align(shrunk_size, align).expect("valid layout");
+            // SAFETY: `shrunk` came from `alloc.realloc` with `shrunk_layout`.
+            unsafe { alloc.dealloc(shrunk, shrunk_layout) };
+        }
     }
 }

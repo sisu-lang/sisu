@@ -1567,7 +1567,8 @@ fn fill_case(value: &str, len: &str, col: usize) -> (String, String) {
 ///
 /// The largest block the size checks allow, `i64::MAX` rounded down to alignment 8, passes the
 /// size check and reaches the allocator. Both `sisu_alloc_fast` and `sisu_alloc_zeroed` archives
-/// call `alloc_oom`, which calls `handle_alloc_error`. The loop keeps the allocation live at `-O2`.
+/// call `alloc_oom`, which writes the out-of-memory message to stderr and aborts. The loop keeps
+/// the allocation live at `-O2`.
 #[test]
 fn largest_array_should_reach_the_allocator_and_abort() {
     // 24 + 9_223_372_036_854_775_776 bytes is 9_223_372_036_854_775_800.

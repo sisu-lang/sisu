@@ -676,15 +676,37 @@ fn exit_with_panic(prefix: core::fmt::Arguments<'_>, payload: core::fmt::Argumen
     os::exit(101)
 }
 
-/// Aborts the process immediately. Exposed for the runtime archive crates' `#[panic_handler]`.
+/// Aborts the process immediately. Exposed for the runtime archive crates' `rust_eh_personality`.
 #[cold]
 pub fn panic_abort() -> ! {
     os::abort()
 }
 
-/// Allocates `size` bytes aligned to `align` for a Sisu object. Generated code calls this
-/// to construct a class instance.
-///
+/// Zero-allocation writer that sends formatted bytes straight to standard error.
+struct StderrWriter;
+
+impl core::fmt::Write for StderrWriter {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        // Ignore write errors so a fatal panic always reaches `abort()`.
+        let _ = os::write_all_fd(2, s.as_bytes());
+        Ok(())
+    }
+}
+
+/// Formats `info` directly to standard error without heap allocation, then aborts the process.
+/// Exposed for the runtime archive crates' `#[panic_handler]`.
+#[cold]
+pub fn panic_abort_with_info(info: &core::panic::PanicInfo<'_>) -> ! {
+    let mut stderr = StderrWriter;
+    let _ = write!(stderr, "{}", info.message());
+    if let Some(loc) = info.location() {
+        let _ = writeln!(stderr, " ({}:{}:{})", loc.file(), loc.line(), loc.column());
+    } else {
+        let _ = stderr.write_char('\n');
+    }
+    os::abort()
+}
+
 /// Validates a non-zero allocation layout, aborting on zero size or invalid alignment.
 fn checked_layout(size: usize, align: usize) -> Layout {
     let Ok(layout) = Layout::from_size_align(size, align) else {
@@ -696,6 +718,9 @@ fn checked_layout(size: usize, align: usize) -> Layout {
     layout
 }
 
+/// Allocates `size` bytes aligned to `align` for a Sisu object. Generated code calls this
+/// to construct a class instance.
+///
 /// Aborts when `size` is 0 or `align` is not a power of two, or when the layout overflows
 /// `isize`; codegen never asks for any of these. Reports out-of-memory and aborts when the
 /// allocator returns null, so the result is never null.
@@ -760,7 +785,8 @@ pub unsafe extern "C" fn sisu_free(ptr: *mut u8, size: usize, align: usize) {
 /// not change.
 ///
 /// Aborts when `new_size` is 0 or the new layout overflows `isize`, as `sisu_alloc` does.
-/// Calls `handle_alloc_error` when the allocator returns null, so the result is never null.
+/// Calls `alloc_oom` to report out-of-memory and abort when the allocator returns null, so the
+/// result is never null.
 ///
 /// # Safety
 ///
@@ -1597,10 +1623,16 @@ mod tests {
     #[test]
     fn append_bytes_should_write_each_line_when_the_sink_is_a_terminal() {
         let (mut reader, writer) = std::io::pipe().expect("a pipe should open");
+        #[expect(
+            unsafe_code,
+            reason = "transfers ownership of a raw fd from `PipeWriter`"
+        )]
+        // SAFETY: `writer.into_raw_fd()` transfers unique ownership of an open pipe descriptor.
+        let fd = unsafe { os::OwnedFd::from_raw_fd(writer.into_raw_fd()) };
         let mut out = Stdout {
             buffer: Vec::with_capacity(RESERVED),
             sink: Some(Sink {
-                file: Some(os::OwnedFd::from_raw_fd(writer.into_raw_fd())),
+                file: Some(fd),
                 line_buffered: true,
             }),
         };
