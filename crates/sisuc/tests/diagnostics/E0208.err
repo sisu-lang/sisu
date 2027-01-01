@@ -1,0 +1,10 @@
+error[E0208]: the result of `save` may be a failure and is not used
+  --> E0208.sisu:13:5
+   |
+13 |     save()
+   |     ^^^^^^ may be a failure
+   |
+   = help: ignore it on purpose: `let _ = save(...)`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0208

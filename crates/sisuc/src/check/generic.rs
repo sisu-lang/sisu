@@ -6196,6 +6196,7 @@ impl Checker<'_> {
             ty,
             raw_ty,
             open_at: None,
+            operand: scrutinee.span,
         }
     }
 

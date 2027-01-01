@@ -1,0 +1,10 @@
+// GIVEN a call `total()` that returns a result
+// WHEN `total()` is interpolated inside `print`
+// THEN W0015 says "this value" and suggests `?? ...` or `match`
+fn total() -> i64 | string {
+    Err("missing")
+}
+
+fn main() {
+    print("{total()}")
+}

@@ -273,6 +273,10 @@ impl Checker<'_> {
     /// Each value under `source` that `discard` warns about, pushed to `unused` in source order.
     /// Only the roots, `discard` and `discard_tail`, report, so an inner `if` joins its statement's
     /// fix.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per expression kind keeps unused-value collection in one dispatch"
+    )]
     fn collect(
         &mut self,
         source: &ast::Expr,
@@ -352,6 +356,8 @@ impl Checker<'_> {
                         at: label.as_ref().map_or(*keyword, |l| l.span).to(*keyword),
                         site: source.span,
                         arm,
+                        dbg: false,
+                        call: None,
                         lazy: None,
                     });
                 }
@@ -367,16 +373,19 @@ impl Checker<'_> {
                         ),
                     "the checker should lower an `if` to `If`, an `if let` to `IfSome` or `Match`, and a `match` to `Match`"
                 );
-                // `dbg` is meant to be run, so its value may go unused.
+                // `dbg` is meant to be run, so its value may go unused unless it is a result.
                 let dbg = matches!(checked.kind, ExprKind::Dbg { .. });
                 // A member of a join has the type that the join settled, not its own variable.
                 let ty = self.table.resolve(checked.ty);
-                if !dbg && !is_silent(ty) {
+                let result = self.result_args(ty).is_some();
+                if (!dbg && !is_silent(ty)) || (dbg && (result || ty.holds_infer())) {
                     unused.push(Unused {
                         ty,
                         at: source.span,
                         site: source.span,
                         arm,
+                        dbg,
+                        call: call_name(source, checked),
                         lazy: self.lazy_iterator_method(checked),
                     });
                 }
@@ -485,15 +494,30 @@ impl Checker<'_> {
         }
         #[cfg(test)]
         super::reached("Checker::emit_unused");
-        let any_lazy = unused.iter().any(|u| u.lazy.is_some());
-        let sites: Vec<_> = if !any_lazy && unused.len() <= SHARED_FIX_SITES {
-            unused.iter().map(|u| (u.site, u.arm)).collect()
+        let mut values = Vec::new();
+        for u in unused {
+            if self.result_args(u.ty).is_some() {
+                self.error(DiagnosticKind::UnusedResult {
+                    at: u.at,
+                    call: u.call.clone(),
+                    pass_up: false,
+                });
+            } else if !u.dbg {
+                values.push(u);
+            }
+        }
+        if values.is_empty() {
+            return;
+        }
+        let any_lazy = values.iter().any(|u| u.lazy.is_some());
+        let sites: Vec<_> = if !any_lazy && values.len() <= SHARED_FIX_SITES {
+            values.iter().map(|u| (u.site, u.arm)).collect()
         } else {
             Vec::new()
         };
         for &Unused {
             ty, at, arm, lazy, ..
-        } in unused
+        } in values
         {
             let lazy = lazy.map(|method| (method, self.hidden_iter_item_is_unit(ty)));
             self.warn(DiagnosticKind::UnusedValue {
@@ -2910,12 +2934,34 @@ pub(super) fn is_move_only_place_read(checker: &Checker<'_>, e: &tir::Expr) -> b
     checker.is_move_only(e.ty) && is_place_read(checker, e)
 }
 
-/// A value that `discard` warns about: its type, warning span, fix span, and arm flag. `lazy`
-/// names the prelude lazy iterator method when the outermost call is one.
+/// The callee name when `source` is a call, unwrapping `dbg(...)` so `dbg(save())` names `save`.
+fn call_name(source: &ast::Expr, checked: &tir::Expr) -> Option<String> {
+    let mut source = source;
+    let mut checked = checked;
+    while let ExprKind::Wrap(inner) | ExprKind::ToAny(inner) = &checked.kind {
+        checked = inner;
+    }
+    if let ExprKind::Dbg { .. } = &checked.kind
+        && let ast::ExprKind::Call { args, .. } = &source.kind
+        && let [arg] = args.as_slice()
+    {
+        source = &arg.value;
+    }
+    match &source.kind {
+        ast::ExprKind::Call { callee, .. } => Some(callee.name.to_string()),
+        ast::ExprKind::MethodCall { method, .. } => Some(method.name.to_string()),
+        _ => None,
+    }
+}
+
+/// A value that `discard` reports. It holds the type, reported span, fix span, and arm flag. It
+/// also tracks whether it came from `dbg`, names a call, or names a prelude lazy iterator method.
 pub(super) struct Unused {
     ty: Type,
     at: Span,
     site: Span,
     arm: bool,
+    dbg: bool,
+    call: Option<String>,
     lazy: Option<&'static str>,
 }

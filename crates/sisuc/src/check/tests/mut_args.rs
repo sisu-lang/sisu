@@ -803,12 +803,12 @@ fn stray_mut_should_be_reported_on_every_call_path() {
         (
             "Ok",
             format!("{head}let r: Result<i64, string> = Ok(mut y)\n    print(r)"),
-            &[],
+            &[Code::PrintsOptional],
         ),
         (
             "Err",
             format!("{head}let r: Result<i64, string> = Err(mut m)\n    print(r)"),
-            &[],
+            &[Code::PrintsOptional],
         ),
         (
             "push",

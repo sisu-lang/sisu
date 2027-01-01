@@ -927,7 +927,7 @@ fn f() {\n    while let Ok(Some(t)) = next() {\n        let _ = t\n    }\n}\n",
         (
             "while let short in result fn",
             "fn next() -> string | IoError { Err(IoError.NotFound(path: \"a\")) }\n\
-fn f() -> unit | IoError {\n    while let t = next() {\n        let _ = t\n    }\n    Ok(())\n}\n",
+fn f() -> unit | IoError {\n    while let t = next() {\n        let _ = t\n    }\n    Err(IoError.NotFound(path: \"a\"))\n}\n",
             "t",
             "next()",
             "Ok(t)",
@@ -976,7 +976,7 @@ fn f() -> unit | IoError {\n    while let t = next() {\n        let _ = t\n    }
     // WHEN an or-pattern covers both `Ok` and `Err` in `if let`
     // THEN E0131 offers `match` help and no broken `Ok(...)` fix
     let or_src = format!(
-        "{stand_ins}\nfn f(r: string | IoError) {{\n    if let Ok(t) | Err(t) = r {{\n        let _ = t\n    }}\n}}\nfn main() {{}}\n"
+        "{stand_ins}\nfn f(r: string | IoError) {{\n    if let Ok(_) | Err(_) = r {{\n    }}\n}}\nfn main() {{}}\n"
     );
     let (_, ds) = checked(&or_src);
     assert_eq!(ds.len(), 1, "{ds:?}");
@@ -1040,5 +1040,73 @@ fn printing_a_result_should_warn() {
     let (_, ds) = checked(precision_src);
     assert_eq!(ds.len(), 1, "{ds:?}");
     assert_eq!(ds[0].code(), Code::PrecisionNeedsF64);
-    assert_eq!(&precision_src[ds[0].span().range()], ".2");
+    assert_eq!(&precision_src[ds[0].span().range()], ":.2");
+}
+
+#[test]
+fn unused_result_should_report_its_row() {
+    // GIVEN `fn save() -> unit | string`, a local result `r`, and an optional receiver `o`
+    with_prelude();
+    let header = "\
+fn save() -> unit | string { Err(\"full\") }
+struct O {}
+extend O {
+    fn save(self) -> unit | string { Err(\"full\") }
+}
+";
+    let error_rows = [
+        (
+            "statement",
+            "fn f() {\n    save()\n    print(1)\n}\n",
+            &["save()"][..],
+        ),
+        (
+            "if branches",
+            "fn f(c: bool) {\n    if c {\n        save()\n    } else {\n        save()\n    }\n}\n",
+            &["save()", "save()"],
+        ),
+        (
+            "match arm",
+            "fn f(x: i64) {\n    match x {\n        0 => save()\n        _ => {}\n    }\n}\n",
+            &["save()"],
+        ),
+        (
+            "dbg statement",
+            "fn f() {\n    dbg(save())\n}\n",
+            &["dbg(save())"],
+        ),
+        (
+            "non-call local",
+            "fn f(r: unit | string) {\n    r\n}\n",
+            &["r"],
+        ),
+        ("body tail", "fn f() {\n    save()\n}\n", &["save()"]),
+    ];
+    // WHEN a value whose own type is a result goes unused
+    // THEN each reports E0208 without W0004, with prose help and no fix
+    for (name, body, unders) in error_rows {
+        let src = format!("{header}{body}fn main() {{}}\n");
+        let (_, ds) = checked(&src);
+        assert_eq!(ds.len(), unders.len(), "{name}: {ds:?}");
+        for (d, &under) in ds.iter().zip(unders) {
+            assert_eq!(d.code(), Code::UnusedResult, "{name}: {ds:?}");
+            assert_eq!(&src[d.span().range()], under, "{name}");
+            assert!(d.help().is_some(), "{name}: {ds:?}");
+            assert!(d.fixes().is_empty(), "{name}: {ds:?}");
+        }
+    }
+
+    // WHEN `let _ = save()` ignores the result on purpose
+    // THEN it checks without diagnostics
+    let ignored = format!("{header}fn main() {{\n    let _ = save()\n}}\n");
+    let (_, ds) = checked(&ignored);
+    assert!(ds.is_empty(), "{ds:?}");
+
+    // WHEN `o?.save()` is a statement on an optional receiver
+    // THEN it reports W0004 only because its own type is an optional of results
+    let opt_src = format!("{header}fn f(o: O?) {{\n    o?.save()\n}}\nfn main() {{}}\n");
+    let (_, ds) = checked(&opt_src);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::UnusedValue);
+    assert_eq!(&opt_src[ds[0].span().range()], "o?.save()");
 }

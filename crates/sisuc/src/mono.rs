@@ -4354,10 +4354,14 @@ mod tests {
         let src = format!(
             "enum P<T> {{\n    End\n    A(T, T)\n}}\nfn main() {{\n    let r: Result<Result<{pairs}, string>, string> = Result.Err(\"e\")\n    print(r)\n}}\n"
         );
-        // `P` is at byte 5 of line 1.
+        // `P` is at byte 5 of line 1; `print(r)` warns W0015 on the result `r`.
+        let r_at = src.rfind('r').expect("the source should print `r`");
         assert_eq!(
             front_end_reports(&src),
-            [(crate::diagnostic::Code::PayloadTooLarge, 5)]
+            [
+                (crate::diagnostic::Code::PayloadTooLarge, 5),
+                (crate::diagnostic::Code::PrintsOptional, r_at),
+            ]
         );
     }
 
@@ -4387,9 +4391,13 @@ mod tests {
         let at = src.len() + "enum ".len();
         src.push_str("enum F {\n    End\n    A(E5, E5, i64)\n}\n");
         src.push_str("extend F: Error {}\nfn main() {\n    let r: Result<F, F> = Result.Ok(F.End)\n    print(r)\n}\n");
+        let r_at = src.rfind('r').expect("the source should print `r`");
         assert_eq!(
             front_end_reports(&src),
-            [(crate::diagnostic::Code::PayloadTooLarge, at)]
+            [
+                (crate::diagnostic::Code::PayloadTooLarge, at),
+                (crate::diagnostic::Code::PrintsOptional, r_at),
+            ]
         );
     }
 

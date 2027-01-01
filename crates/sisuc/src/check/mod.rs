@@ -2162,11 +2162,20 @@ impl<'src> Checker<'src> {
             }
             for (ty, at, value) in deferred_prints {
                 let resolved = self.normalize_concrete(table.default_open(ty));
-                if matches!(resolved.kind(), TypeKind::Optional(_))
-                    && !resolved.holds_infer()
-                    && !table.reported_open(ty)
-                {
-                    self.warn(DiagnosticKind::PrintsOptional { value, at });
+                if !resolved.holds_infer() && !table.reported_open(ty) {
+                    if matches!(resolved.kind(), TypeKind::Optional(_)) {
+                        self.warn(DiagnosticKind::PrintsOptional {
+                            value,
+                            at,
+                            result: false,
+                        });
+                    } else if self.result_args(resolved).is_some() {
+                        self.warn(DiagnosticKind::PrintsOptional {
+                            value,
+                            at,
+                            result: true,
+                        });
+                    }
                 }
             }
             debug_assert!(
@@ -3511,6 +3520,20 @@ impl Checker<'_> {
     /// Whether `id` is the prelude's `Result` enum.
     pub(super) fn is_result(&self, id: tir::EnumId) -> bool {
         self.result_id() == Some(id)
+    }
+
+    /// The `(ok, err)` types when `ty` is an instance of the prelude's `Result`.
+    pub(super) fn result_args(&self, ty: Type) -> Option<(Type, Type)> {
+        let TypeKind::Enum(id, args) = ty.kind() else {
+            return None;
+        };
+        if !self.is_result(id) {
+            return None;
+        }
+        let &[ok, err] = args.get() else {
+            return None;
+        };
+        Some((ok, err))
     }
 
     /// The type that one wrapper makes a `want`: the payload of `T?`, or the success of `T | E`.

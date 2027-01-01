@@ -210,6 +210,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0205](E0205.md) | error | wrong closure parameter mode |
 | [E0206](E0206.md) | error | result with more than one error type |
 | [E0207](E0207.md) | error | `any Error` as the error type of a result |
+| [E0208](E0208.md) | error | result that is not used |
 | [W0001](W0001.md) | warning | unreachable code |
 | [W0002](W0002.md) | warning | variable that is never reassigned |
 | [W0003](W0003.md) | warning | `todo` left in the program |
