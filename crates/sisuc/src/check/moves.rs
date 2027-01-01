@@ -4425,6 +4425,11 @@ impl MoveWalker<'_, '_> {
             for (&node, &o) in &clause_gen {
                 state.set_gen_raw(node, Some(o.as_branch()), true);
             }
+            for clause in clauses {
+                for &b in clause.bindings() {
+                    state.clear_root(b);
+                }
+            }
             if let Some(eb) = else_block {
                 self.prepass_block_in(eb, state);
             }

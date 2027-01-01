@@ -241,3 +241,102 @@ fn let_chain_move_checker_should_scale_near_linearly() {
     };
     assert_near_linear_at(16, measure);
 }
+
+// GIVEN recursive functions with `let`-chains in `if` headers
+// WHEN the recursion checker runs
+// THEN short-circuited later clauses do not emit `W0010`, while unconditional recursion does
+#[test]
+fn let_chain_recursion_should_respect_short_circuiting() {
+    let cases: &[(&str, &str, bool)] = &[
+        (
+            "short-circuited later clause",
+            "\
+fn f(n: i64) -> i64? {
+    if n > 0 && let x = f(n - 1) {
+        Some(x + 1)
+    } else {
+        None
+    }
+}
+fn main() { print(f(1) == None) }",
+            false,
+        ),
+        (
+            "unconditional recursion in first clause",
+            "\
+fn g(n: i64) -> i64? {
+    if g(n - 1) == None && n > 0 {
+        Some(1)
+    } else {
+        None
+    }
+}
+fn main() { print(g(1) == None) }",
+            true,
+        ),
+        (
+            "unconditional recursion after irrefutable first clause",
+            "\
+enum Wrap {
+    One(i64)
+}
+fn k(w: Wrap, n: i64) -> i64 {
+    if let One(_) = w && k(w, n - 1) > 0 {
+        1
+    } else {
+        2
+    }
+}
+fn main() { print(k(Wrap.One(1), 1)) }",
+            true,
+        ),
+        (
+            "recursion in both then and else after refutable clause",
+            "\
+fn m(n: i64, o: i64?) -> i64 {
+    if n > 0 && let x = o {
+        m(n - 1, Some(x))
+    } else {
+        m(n - 1, o)
+    }
+}
+fn main() { print(m(1, Some(2))) }",
+            true,
+        ),
+    ];
+    for (label, src, expect_w0010) in cases {
+        let (_, diags) = check_src(src);
+        let got = diags
+            .iter()
+            .any(|d| d.code() == Code::UnconditionalRecursion);
+        assert_eq!(got, *expect_w0010, "{label}: {diags:?}");
+    }
+}
+
+// GIVEN multi-clause `if let` chains returning `.Variant` inside generic calls
+// WHEN the checker ranks and guides contextual members
+// THEN bindings stay in scope and `.Variant` resolves from the sibling argument
+#[test]
+fn let_chain_in_generic_call_should_guide_dot_variant() {
+    let src = "\
+enum Kind {
+    Plus
+    Minus
+}
+fn pair<T>(a: T, b: T) -> [T] {
+    [a, b]
+}
+fn main() {
+    let o: i64? = Some(2)
+    let p: i64? = Some(3)
+    let xs = pair(if let a = o && a > 0 { let _ = a; .Minus } else { .Plus }, Kind.Plus)
+    let ys = pair(if let Some(a) = o && let Some(b) = p { let _ = a + b; .Minus } else { .Plus }, Kind.Plus)
+    print(xs.len() + ys.len())
+}";
+    let (_, diags) = check_src(src);
+    let errors: Vec<_> = diags
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}

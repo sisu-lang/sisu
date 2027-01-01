@@ -5747,6 +5747,27 @@ impl Checker<'_> {
         }
     }
 
+    /// Binds `clauses`'s `Let` patterns in stacked scopes, invokes `f` to inspect `then_block`,
+    /// then pops those scopes before `else_block` is inspected.
+    fn with_cond_clause_scopes<R>(
+        &mut self,
+        clauses: &[ast::CondClause],
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let mark = self.body.state.scopes.len();
+        let kw = Unwrap::LetChain { is_while: false };
+        for clause in clauses {
+            if let ast::CondClause::Let { pattern, value, .. } = clause {
+                let form = self.if_let_ahead_form(pattern, value);
+                self.body.state.scopes.push(FxHashMap::default());
+                self.bind_pattern(Some(kw), &form, pattern, None);
+            }
+        }
+        let result = f(self);
+        self.body.state.scopes.truncate(mark);
+        result
+    }
+
     /// Checks or reuses `Ahead::Let` for an `if let` value, returning its `LetValue` form.
     fn if_let_ahead_form(&mut self, pattern: &ast::Pattern, value: &ast::Expr) -> LetValue {
         if let Some(&index) = self.body.memos.ahead_at.get(&(value.span, false))
@@ -5933,7 +5954,13 @@ impl Checker<'_> {
                     .iter()
                     .any(|c| matches!(c, ast::CondClause::Let { .. })) =>
                 {
-                    false
+                    let then_pure = self.with_cond_clause_scopes(clauses, |c| {
+                        c.block_is_pick_neutral(then_block)
+                            || c.block_pick_wait(then_block, |_| None) == PickWait::PureWaiting
+                    });
+                    then_pure
+                        && (self.block_is_pick_neutral(else_block)
+                            || self.block_pick_wait(else_block, |_| None) == PickWait::PureWaiting)
                 }
                 _ => {
                     let branch_pure = |c: &mut Self, b: &ast::Block| {
@@ -6291,7 +6318,30 @@ impl Checker<'_> {
                     .iter()
                     .any(|c| matches!(c, ast::CondClause::Let { .. })) =>
                 {
-                    Some(Expectation::Member)
+                    let then_ok = self.with_cond_clause_scopes(clauses, |c| {
+                        tail(then_block).filter(|t| !t.is_jump()).is_none_or(|t| {
+                            c.walk_block_takes_member(
+                                then_block.span,
+                                Some(then_block),
+                                t,
+                                carried_only,
+                                |_| None,
+                            )
+                            .is_some()
+                        })
+                    });
+                    let else_ok = then_ok
+                        && tail(else_block).filter(|t| !t.is_jump()).is_none_or(|t| {
+                            self.walk_block_takes_member(
+                                else_block.span,
+                                Some(else_block),
+                                t,
+                                carried_only,
+                                |_| None,
+                            )
+                            .is_some()
+                        });
+                    else_ok.then_some(Expectation::Member)
                 }
                 _ => {
                     let walk = |c: &mut Self, b: &ast::Block| {
@@ -8141,7 +8191,11 @@ impl Checker<'_> {
                     .iter()
                     .any(|c| matches!(c, ast::CondClause::Let { .. })) =>
                 {
-                    Ranked::CONCRETE
+                    let then_rank = self.with_cond_clause_scopes(clauses, |c| {
+                        c.block_rank(then_block, fit, |_| None)
+                    });
+                    let else_rank = self.block_rank(else_block, fit, |_| None);
+                    combine_branches([then_rank, else_rank])
                 }
                 _ => {
                     let blocks = [then_block, else_block].into_iter();

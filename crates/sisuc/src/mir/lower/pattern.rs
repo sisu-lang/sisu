@@ -1619,7 +1619,8 @@ impl Lowering<'_> {
     /// Lazily realizes the `O(n)` reverse-drop cleanup chain for committed clause bindings
     /// leading to `else_entry`.
     // shortcut: copyable counted bindings rely on `mir::drops` last-use releases on failure edges
-    // rather than explicit cleanup blocks (ADR 0067), matching nested `if let` today.
+    // rather than explicit cleanup blocks (ADR 0067), matching nested `if let` today; upgrade when
+    // custom drop blocks require deterministic reverse drop order.
     fn resolve_fail(
         &mut self,
         frames: &mut [ClauseCleanup],
