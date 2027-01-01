@@ -8539,6 +8539,1222 @@ fn open_assoc_join_should_handle_deep_nesting_on_small_stack() {
 #[test]
 #[expect(
     clippy::too_many_lines,
+    reason = "single table covering held-argument loop-break cases"
+)]
+fn held_generic_argument_with_loop_break_should_check_cleanly() {
+    let boxed = "\
+interface Boxed {
+    type Item
+}
+struct IntBox: Boxed {
+    type Item = i64
+}
+struct UnitBox: Boxed {
+    type Item = unit
+}
+fn id<T>(x: T) -> T { x }
+fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
+fn put2<T: Boxed>(_b: T?, u: T.Item, _v: T.Item) -> T.Item { u }
+fn get<T: Boxed>(_b: T?) -> T.Item { panic(\"x\") }
+fn wrap<T: Boxed>(_v: T.Item) -> T? { None }
+fn take_opt(_x: IntBox?) -> i64 { 0 }
+fn nop() {}
+struct Acc {
+    _total: i64
+    fn add<T: Boxed>(mut self, _b: T?, v: T.Item) -> T.Item {
+        self._total += 1
+        v
+    }
+}
+struct Val {
+    x: i64
+    fn get(self) -> i64 { self.x }
+}
+";
+    let with_boxed = |body: &str| format!("{boxed}fn main() {{\n{body}\n}}\n");
+    for (row, body) in [
+        (
+            "primary #1057",
+            "    let _ = IntBox()
+    let a = None
+    let r = loop {
+        let _ = put(a, if true { break 1 } else { 2 })
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "cross-loop through inner loop",
+            "    let _ = IntBox()
+    let a = None
+    let r = outer: loop {
+        loop {
+            let _ = put(a, if true { break outer 1 } else { 2 })
+            break
+        }
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "cross-loop through inner while",
+            "    let _ = IntBox()
+    let a = None
+    let flag = true
+    let r = outer: loop {
+        while flag {
+            let _ = put(a, if true { break outer 1 } else { 2 })
+        }
+        break 0
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "cross-loop through inner for",
+            "    let _ = IntBox()
+    let a = None
+    let r = outer: loop {
+        for _ in [1, 2] {
+            let _ = put(a, if true { break outer 1 } else { 2 })
+        }
+        break 0
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "cross-loop through while let",
+            "    let _ = IntBox()
+    let a = None
+    let mut opt: i64? = Some(0)
+    let r = outer: loop {
+        while let Some(_) = opt {
+            opt = None
+            let _ = put(a, if true { break outer 1 } else { 2 })
+        }
+        break 0
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "held arg inside let else",
+            "    let _ = IntBox()
+    let a = None
+    let opt: i64? = None
+    let r = loop {
+        let Some(_) = opt else {
+            let _ = put(a, if true { break 1 } else { 2 })
+            break 0
+        }
+        break 2
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "held arg inside match arm",
+            "    let _ = IntBox()
+    let a = None
+    let k = 0
+    let r = loop {
+        let _ = match k {
+            0 => put(a, if true { break 1 } else { 2 })
+            _ => 0
+        }
+        break 9
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "nested held args",
+            "    let _ = IntBox()
+    let a = None
+    let b = None
+    let r = loop {
+        let _ = put(a, put(b, if true { break 1 } else { 2 }))
+    }
+    let _: IntBox? = a
+    let _: IntBox? = b
+    print(r)",
+        ),
+        (
+            "inner held arg settled into outer held arg before loop closes",
+            "    let _ = IntBox()
+    let a = None
+    let r = loop {
+        let _ = put(a, take_opt([wrap(if true { break 1 } else { 2 }), Some(IntBox())][0]))
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "rehold preserves held id across settle_held",
+            "    let _ = IntBox()
+    let a = None
+    let r = loop {
+        let _ = if { let _ = put(a, if true { break 1 } else { 2 }); true } {
+            Some(IntBox())
+        } else {
+            a
+        }
+    }
+    print(r)",
+        ),
+        (
+            "held arg inside BreakSlot::Value same-loop",
+            "    let _ = IntBox()
+    let a = None
+    let r = loop {
+        break put(a, if true { break 1 } else { 2 })
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "held arg inside inner BreakSlot::Value targeting outer",
+            "    let _ = IntBox()
+    let a = None
+    let r = outer: loop {
+        let x = loop {
+            break put(a, if true { break outer 1 } else { 2 })
+        }
+        break x
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "held arg inside outer BreakSlot::Value targeting inner",
+            "    let _ = IntBox()
+    let a = None
+    let r = outer: loop {
+        let x = loop {
+            break outer put(a, if true { break 1 } else { 2 })
+        }
+        break x + 10
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "held arg inside inner loop inside outer break",
+            "    let _ = IntBox()
+    let a = None
+    let r = outer: loop {
+        break outer (loop {
+            let _ = put(a, if true { break 1 } else { 2 })
+        })
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "held arg inside DeferredJoin member",
+            "    let _ = IntBox()
+    let a = None
+    let b = None
+    let r = loop {
+        let _ = if false { get(a) } else { put(b, if true { break 1 } else { 2 }) }
+        break 2
+    }
+    let _: IntBox? = a
+    let _: IntBox? = b
+    print(r)",
+        ),
+        (
+            "inner loop inside held arg inside outer loop",
+            "    let _ = IntBox()
+    let a = None
+    let r = grand: loop {
+        let _ = put(a, loop {
+            if false { break 2 }
+            break grand 1
+        })
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "two breaks targeting different loops in one held arg",
+            "    let _ = IntBox()
+    let a = None
+    let c = false
+    let d = true
+    let r = outer: loop {
+        let _ = loop {
+            let _ = put(a, if c { break 1 } else if d { break outer 2 } else { 3 })
+        }
+        break 9
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "two held args in one call each holding a break",
+            "    let _ = IntBox()
+    let a = None
+    let c = false
+    let r = loop {
+        let _ = put2(a, if c { break 1 } else { 2 }, if true { break 3 } else { 4 })
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "break value is a held arg inside outer held arg",
+            "    let _ = IntBox()
+    let a = None
+    let b = None
+    let r = loop {
+        let _ = put(a, if true { break put(b, 7) } else { 2 })
+    }
+    let _: IntBox? = a
+    let _: IntBox? = b
+    print(r)",
+        ),
+        (
+            "safe mut self call with Some receiver",
+            "    let _ = IntBox()
+    let a = None
+    let mut acc: Acc? = Some(Acc(_total: 0))
+    let r = loop {
+        let _ = acc?.add(a, if true { break 5 } else { 2 })
+        break 9
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "safe mut self call with None receiver",
+            "    let _ = IntBox()
+    let a = None
+    let mut acc: Acc? = None
+    let r = loop {
+        let _ = acc?.add(a, if true { break 5 } else { 2 })
+        break 9
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "loop-as-member if-else optional wrap",
+            "    let _ = IntBox()
+    let a = None
+    let r = if true {
+        loop {
+            let _ = put(a, if true { break 1 } else { 2 })
+        }
+    } else {
+        None
+    }
+    let _: IntBox? = a
+    print(r ?? 0)",
+        ),
+        (
+            "loop-as-member array optional wrap",
+            "    let _ = IntBox()
+    let a = None
+    let xs = [loop {
+        let _ = put(a, if true { break 1 } else { 2 })
+    }, None]
+    let _: IntBox? = a
+    print(xs[0] ?? 0)",
+        ),
+        (
+            "loop-as-member any Display boxing",
+            "    let _ = IntBox()
+    let a = None
+    let r: any Display = if true {
+        loop {
+            let _ = put(a, if true { break 1 } else { 2 })
+        }
+    } else {
+        \"x\"
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "direct u8 required annotation on stashed-break loop",
+            "    let _ = IntBox()
+    let a = None
+    let r: u8 = loop {
+        let _ = put(a, if true { break 1 } else { 2 })
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "bare break in body and valued unit break in held arg",
+            "    let _ = UnitBox()
+    let a = None
+    loop {
+        if false { break }
+        let _ = put(a, if true { break nop() } else { nop() })
+    }
+    let _: UnitBox? = a",
+        ),
+        (
+            "pre-checked block statement break in held arg",
+            "    let _ = IntBox()
+    let a = None
+    let c = true
+    let r = loop {
+        let _ = put(a, {
+            if c { break 1 }
+            2
+        })
+        break 0
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "pre-checked method receiver break in held arg",
+            "    let _ = IntBox()
+    let a = None
+    let c = true
+    let r = loop {
+        let _ = put(a, (if c { break 1 } else { Val(x: 2) }).get())
+        break 0
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "pre-checked if-let scrutinee break in held arg",
+            "    let _ = IntBox()
+    let a = None
+    let c = true
+    let opt: i64? = Some(2)
+    let r = loop {
+        let _ = put(a, if let Some(x) = (if c { break 1 } else { opt }) { x } else { 3 })
+        break 0
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "nested pre-checked block breaks to same loop",
+            "    let _ = IntBox()
+    let a = None
+    let b = None
+    let c = true
+    let r = loop {
+        let _ = put(a, {
+            if c { break 1 }
+            let _ = put(b, {
+                if c { break 2 }
+                3
+            })
+            4
+        })
+        break 0
+    }
+    let _: IntBox? = a
+    let _: IntBox? = b
+    print(r)",
+        ),
+        (
+            "nested pre-checked kept forwarding to same loop",
+            "    let _ = IntBox()
+    let a = None
+    let b = None
+    let c = true
+    let r = loop {
+        let _ = put(a, {
+            if c { break 1 }
+            let _ = put(b, id({
+                if c { break 2 }
+                3
+            }))
+            4
+        })
+        break 0
+    }
+    let _: IntBox? = a
+    let _: IntBox? = b
+    print(r)",
+        ),
+        (
+            "nested pre-checked if-let scrutinee breaks to same loop",
+            "    let _ = IntBox()
+    let a = None
+    let b = None
+    let c = true
+    let opt: i64? = Some(2)
+    let r = loop {
+        let _ = put(a, {
+            if c { break 1 }
+            let _ = put(b, if let Some(x) = (if c { break 2 } else { opt }) { x } else { 3 })
+            4
+        })
+        break 0
+    }
+    let _: IntBox? = a
+    let _: IntBox? = b
+    print(r)",
+        ),
+        (
+            "nested pre-checked receiver breaks to same loop",
+            "    let _ = IntBox()
+    let a = None
+    let b = None
+    let c = true
+    let r = loop {
+        let _ = put(a, {
+            if c { break 1 }
+            let _ = put(b, (if c { break 2 } else { Val(x: 3) }).get())
+            4
+        })
+        break 0
+    }
+    let _: IntBox? = a
+    let _: IntBox? = b
+    print(r)",
+        ),
+        (
+            "nested pre-checked cross-loop breaks to same outer loop",
+            "    let _ = IntBox()
+    let a = None
+    let b = None
+    let c = true
+    let r = outer: loop {
+        loop {
+            let _ = put(a, {
+                if c { break outer 1 }
+                let _ = put(b, {
+                    if c { break outer 2 }
+                    3
+                })
+                4
+            })
+            break
+        }
+        break 0
+    }
+    let _: IntBox? = a
+    let _: IntBox? = b
+    print(r)",
+        ),
+        (
+            "nested kept forwarding inside settled inner wrap",
+            "    let _ = IntBox()
+    let a = None
+    let t = true
+    let r = loop {
+        let _ = put(a, {
+            let _ = [wrap({
+                if t { break 1 }
+                2
+            }), Some(IntBox())]
+            3
+        })
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+    ] {
+        clean_row(row, &with_boxed(body));
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single table covering stashed-break loop top conversions in TIR"
+)]
+fn stashed_break_loop_as_member_should_convert_at_loop_top_in_tir() {
+    let boxed = "\
+interface Boxed {
+    type Item
+}
+struct IntBox: Boxed {
+    type Item = i64
+}
+struct UnitBox: Boxed {
+    type Item = unit
+}
+fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
+fn nop() {}
+";
+    for (row, src, needle) in [
+        (
+            "if-else optional wrap",
+            format!(
+                "{boxed}fn main() {{
+    let _ = IntBox()
+    let a = None
+    let r = if true {{
+        loop {{
+            let _ = put(a, if true {{ break 1 }} else {{ 2 }})
+        }}
+    }} else {{
+        None
+    }}
+    let _: IntBox? = a
+    print(r ?? 0)
+}}\n"
+            ),
+            "(wrap (loop ",
+        ),
+        (
+            "array optional wrap",
+            format!(
+                "{boxed}fn main() {{
+    let _ = IntBox()
+    let a = None
+    let xs = [loop {{
+        let _ = put(a, if true {{ break 1 }} else {{ 2 }})
+    }}, None]
+    let _: IntBox? = a
+    print(xs[0] ?? 0)
+}}\n"
+            ),
+            "(wrap (loop ",
+        ),
+        (
+            "any Display boxing",
+            format!(
+                "{boxed}fn main() {{
+    let _ = IntBox()
+    let a = None
+    let r: any Display = if true {{
+        loop {{
+            let _ = put(a, if true {{ break 1 }} else {{ 2 }})
+        }}
+    }} else {{
+        \"x\"
+    }}
+    let _: IntBox? = a
+    print(r)
+}}\n"
+            ),
+            "(to-any (loop ",
+        ),
+        (
+            "bare-only unit optional wrap",
+            format!(
+                "{boxed}fn main() {{
+    let _ = UnitBox()
+    let a = None
+    let r = if true {{
+        loop {{
+            let _ = put(a, if true {{ break }} else {{ nop() }})
+        }}
+    }} else {{
+        None
+    }}
+    let _: UnitBox? = a
+    if let Some(_) = r {{ print(\"some\") }}
+}}\n"
+            ),
+            "(wrap (loop ",
+        ),
+        (
+            "BreakSlot::Value sibling optional wrap",
+            "\
+fn main() {
+    let r = outer: loop {
+        let v = if true {
+            loop {
+                break outer (if true { break 1 } else { 2 })
+            }
+        } else {
+            None
+        }
+        break v ?? 9
+    }
+    print(r)
+}
+"
+            .to_owned(),
+            "(wrap (loop ",
+        ),
+    ] {
+        let tir = lowered(&src);
+        assert!(
+            tir.contains(needle),
+            "row `{row}`: expected `{needle}` in TIR:\n{tir}"
+        );
+    }
+}
+
+#[test]
+fn held_generic_argument_bare_break_should_normalize_to_unit_in_tir() {
+    let boxed = "\
+interface Boxed {
+    type Item
+}
+struct UnitBox: Boxed {
+    type Item = unit
+}
+fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
+fn nop() {}
+";
+    for (row, body, needle) in [
+        (
+            "same-loop bare break in held arg",
+            "    let _ = UnitBox()
+    let a = None
+    loop {
+        let _ = put(a, if true { break } else { nop() })
+        if false { break nop() }
+    }
+    let _: UnitBox? = a",
+            "(break ())",
+        ),
+        (
+            "cross-loop bare break outer in held arg",
+            "    let _ = UnitBox()
+    let a = None
+    outer: loop {
+        loop {
+            let _ = put(a, if true { break outer } else { nop() })
+            break
+        }
+        if false { break nop() }
+    }
+    let _: UnitBox? = a",
+            "(break ^1 ())",
+        ),
+    ] {
+        let src = format!("{boxed}fn main() {{\n{body}\n}}\n");
+        let tir = lowered(&src);
+        assert!(
+            tir.contains(needle),
+            "row `{row}`: expected `{needle}` in TIR:\n{tir}"
+        );
+    }
+}
+
+#[test]
+fn held_generic_argument_with_loop_break_controls_should_stay_clean() {
+    let boxed = "\
+interface Boxed {
+    type Item
+}
+struct IntBox: Boxed {
+    type Item = i64
+}
+fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
+fn wrap<T: Boxed>(_v: T.Item) -> T? { None }
+fn small() -> u8 { 7 }
+";
+    for (row, body) in [
+        (
+            "loop inside held arg with no outer loop, unchanged",
+            "    let _ = IntBox()
+    let a = None
+    let r = put(a, loop { break 7 })
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "held arg settled inside join before loop closes, unchanged",
+            "    let r = loop {
+        let _ = [wrap(if true { break 1 } else { 2 }), Some(IntBox())]
+        break 3
+    }
+    print(r)",
+        ),
+        (
+            "continue inside held arg, unchanged",
+            "    let _ = IntBox()
+    let a = None
+    let mut n = 0
+    let r = loop {
+        n += 1
+        if n == 2 { break 7 }
+        let _ = put(a, if n == 1 { continue } else { 2 })
+    }
+    let _: IntBox? = a
+    print(r)",
+        ),
+        (
+            "continue inside held arg does not mark loop stashed, unchanged",
+            "    let _ = IntBox()
+    let a = None
+    let mut first = true
+    let xs = [loop {
+        let _ = put(a, if first { first = false; continue } else { 2 })
+        break 1
+    }, small()]
+    let _: IntBox? = a
+    print(xs.len())",
+        ),
+    ] {
+        clean_row(row, &format!("{boxed}fn main() {{\n{body}\n}}\n"));
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single table covering dropped and failed held-argument break errors"
+)]
+fn dropped_or_failed_held_argument_with_loop_break_should_report_errors_without_panicking() {
+    for (row, src, expected) in [
+        (
+            "dropped held arg NotBoxed",
+            "\
+interface Boxed { type Item }
+struct NotBoxed {}
+fn wrap<T: Boxed>(_v: T.Item) -> T? { None }
+fn main() {
+    let r = loop {
+        let _ = [wrap(if true { break 1 } else { 2 }), Some(NotBoxed())]
+        break 3
+    }
+    print(r)
+}
+",
+            &[(Code::NotConform, (6, 18))][..],
+        ),
+        (
+            "dropped held arg open int",
+            "\
+interface Boxed { type Item }
+fn wrap<T: Boxed>(_v: T.Item) -> T? { None }
+fn main() {
+    let r = loop {
+        let _ = [wrap(if true { break 1 } else { 2 }), 99]
+        break 3
+    }
+    print(r)
+}
+",
+            &[(Code::NotConform, (5, 18))][..],
+        ),
+        (
+            "failed join_held_member in settle_held",
+            "\
+interface Boxed { type Item }
+struct IntBox: Boxed { type Item = i64 }
+fn wrap<T: Boxed>(_v: T.Item) -> T? { None }
+fn main() {
+    let r = loop {
+        let _ = [wrap(if true { break 1 } else { \"wrong\" }), Some(IntBox())]
+        break 3
+    }
+    print(r)
+}
+",
+            &[(Code::Mismatch, (6, 23))][..],
+        ),
+        (
+            "failed join_held_member in settle_one_held_final",
+            "\
+interface Boxed { type Item }
+struct IntBox: Boxed { type Item = i64 }
+fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
+fn main() {
+    let _ = IntBox()
+    let a = None
+    let r = loop {
+        let _ = put(a, if true { break 1 } else { \"wrong\" })
+    }
+    let _: IntBox? = a
+    print(r)
+}
+",
+            &[(Code::Mismatch, (8, 24))][..],
+        ),
+        (
+            "unsettled open local",
+            "\
+interface Boxed { type Item }
+fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
+fn main() {
+    let a = None
+    let r = loop {
+        let _ = put(a, if true { break 1 } else { 2 })
+    }
+    print(r)
+}
+",
+            &[(Code::CannotInfer, (4, 13))][..],
+        ),
+        (
+            "failed held value settled unknown_var",
+            "\
+interface Boxed { type Item }
+struct IntBox: Boxed { type Item = i64 }
+fn wrap<T: Boxed>(_v: T.Item) -> T? { None }
+fn main() {
+    let r = loop {
+        let _ = [wrap({ if true { break 1 }; unknown_var }), Some(IntBox())]
+        break 3
+    }
+    print(r)
+}
+",
+            &[(Code::BindingNotFound, (6, 46))][..],
+        ),
+        (
+            "failed held value open unknown_var",
+            "\
+interface Boxed { type Item }
+struct IntBox: Boxed { type Item = i64 }
+fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
+fn main() {
+    let _ = IntBox()
+    let a = None
+    let r = loop {
+        let _ = put(a, { if true { break 1 }; unknown_var })
+    }
+    let _: IntBox? = a
+    print(r)
+}
+",
+            &[(Code::BindingNotFound, (8, 47))][..],
+        ),
+        (
+            "array u8 mismatch on stashed-break member loop",
+            "\
+interface Boxed { type Item }
+struct IntBox: Boxed { type Item = i64 }
+fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
+fn u8_val() -> u8 { 1 }
+fn main() {
+    let _ = IntBox()
+    let a = None
+    let xs = [loop {
+        let _ = put(a, if true { break 256 } else { 2 })
+    }, u8_val()]
+    let _: IntBox? = a
+    print(xs.len())
+}
+",
+            &[(Code::Mismatch, (8, 14))][..],
+        ),
+        (
+            "array u8 mismatch on stashed-break member loop with break 1",
+            "\
+interface Boxed { type Item }
+struct IntBox: Boxed { type Item = i64 }
+fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
+fn small() -> u8 { 7 }
+fn main() {
+    let _ = IntBox()
+    let a = None
+    let xs = [loop {
+        let _ = put(a, if true { break 1 } else { 2 })
+    }, small()]
+    let _: IntBox? = a
+    print(xs.len())
+}
+",
+            &[(Code::Mismatch, (8, 14))][..],
+        ),
+        (
+            "deferred E0030 cycle drops held arg with break",
+            "\
+interface I {
+    type A: I
+}
+struct Leaf: I {
+    type A = W<Leaf>
+}
+struct W<T> {
+    v: T
+}
+extend<T: I> W<T>: I {
+    type A = T.A.A
+}
+fn put_i<T: I>(_v: T.A) -> T? { None }
+fn f(t: bool, x: W<Leaf>?) {
+    let r = loop {
+        let _ = [put_i(if t { break 1 } else { 2 }), x]
+        break 3
+    }
+    print(r)
+}
+fn main() {}
+",
+            &[(Code::UnknownType, (11, 14))][..],
+        ),
+        (
+            "deferred E0030 step limit drops held arg with break",
+            "\
+interface Base {
+    type B: Base
+}
+struct Outer<T> {
+    v: T
+}
+struct W<T> {
+    v: T
+}
+extend<T: Base> Outer<T>: Base {
+    type B = W<Outer<Outer<T>>>
+}
+extend<T: Base> W<T>: Base {
+    type B = T.B.B
+}
+struct Seed: Base {
+    type B = Seed
+}
+fn put_b<T: Base>(_v: T.B) -> T? { None }
+fn f(t: bool, x: W<Outer<Seed>>?) {
+    let r = loop {
+        let _ = [put_b(if t { break 1 } else { 2 }), x]
+        break 3
+    }
+    print(r)
+}
+fn main() {}
+",
+            &[(Code::UnknownType, (14, 14))][..],
+        ),
+    ] {
+        codes_row(row, src, expected);
+    }
+}
+
+#[test]
+fn held_generic_argument_with_loop_break_error_controls_should_stay_unchanged() {
+    for (row, src, expected) in [
+        (
+            "failed call drops held arg, unchanged",
+            "\
+interface Boxed { type Item }
+struct IntBox: Boxed { type Item = i64 }
+fn put3<T: Boxed>(_b: T?, v: T.Item, _n: i64) -> T.Item { v }
+fn main() {
+    let _ = IntBox()
+    let a = None
+    let r = loop {
+        let _ = put3(a, if true { break 1 } else { 2 }, \"wrong\")
+    }
+    let _: IntBox? = a
+    print(r)
+}
+",
+            &[(Code::Mismatch, (8, 57))][..],
+        ),
+        (
+            "bare break in held arg and valued i64 break, unchanged",
+            "\
+interface Boxed { type Item }
+struct IntBox: Boxed { type Item = i64 }
+fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
+fn main() {
+    let _ = IntBox()
+    let a = None
+    let r = loop {
+        let _ = put(a, if true { break } else { 2 })
+        break 3
+    }
+    let _: IntBox? = a
+    print(r)
+}
+",
+            &[(Code::NoValue, (8, 34))][..],
+        ),
+        // Guards `frame.expected == Expectation::Member` so `Required` keeps typing `break`s.
+        (
+            "direct u8 overflow on stashed-break loop, unchanged",
+            "\
+interface Boxed { type Item }
+struct IntBox: Boxed { type Item = i64 }
+fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
+fn main() {
+    let _ = IntBox()
+    let a = None
+    let r: u8 = loop {
+        let _ = put(a, if true { break 256 } else { 2 })
+    }
+    let _: IntBox? = a
+    print(r)
+}
+",
+            &[(Code::IntegerDoesNotFit, (8, 40))][..],
+        ),
+    ] {
+        codes_row(row, src, expected);
+    }
+}
+
+#[test]
+fn held_generic_argument_loop_break_restore_should_scale_linearly() {
+    use std::fmt::Write as _;
+
+    let header = "\
+interface Boxed { type Item }
+struct IntBox: Boxed { type Item = i64 }
+fn put<T: Boxed>(_b: T?, v: T.Item) -> T.Item { v }
+";
+    let measure = |src: String| {
+        VALUE_STEPS.set(0);
+        clean(&src);
+        VALUE_STEPS.get()
+    };
+
+    // Shape 1: base 16 (8x smallest quadratic size 2; 16n = 256 is 128x).
+    assert_near_linear_for_at("unrelated held args before sequential loops: ", 16, |n| {
+        let mut src = format!("{header}fn main() {{\n    let _ = IntBox()\n    let a = None\n");
+        for _ in 0..n {
+            src.push_str("    let _ = put(a, 0)\n");
+        }
+        for _ in 0..n {
+            src.push_str("    let _ = loop { let _ = put(a, if true { break 1 } else { 2 }) }\n");
+        }
+        src.push_str("    let _: IntBox? = a\n}\n");
+        measure(src)
+    });
+
+    // Shape 2: base 8 (4x smallest quadratic size 2; 16n = 128 fits well under 1 s).
+    assert_near_linear_for_at("nested held args wrapping one break: ", 8, |n| {
+        let mut src = format!(
+            "{header}fn main() {{\n    let _ = IntBox()\n    let a = None\n    let r = loop {{\n        let _ = "
+        );
+        for _ in 0..n {
+            src.push_str("put(a, ");
+        }
+        src.push_str("if true { break 1 } else { 2 }");
+        for _ in 0..n {
+            src.push(')');
+        }
+        src.push_str("\n    }\n    let _: IntBox? = a\n    print(r)\n}\n");
+        measure(src)
+    });
+
+    // Shape 3: base 16 (8x smallest quadratic size 2; 16n = 256 is 128x).
+    assert_near_linear_for_at("many held args with breaks in one loop: ", 16, |n| {
+        let mut src = format!(
+            "{header}fn main() {{\n    let _ = IntBox()\n    let a = None\n    let c = false\n    let r = loop {{\n"
+        );
+        for _ in 0..n {
+            src.push_str("        let _ = put(a, if c { break 1 } else { 2 })\n");
+        }
+        src.push_str("        break 0\n    }\n    let _: IntBox? = a\n    print(r)\n}\n");
+        measure(src)
+    });
+
+    // Shape 4: base 16 (8x smallest quadratic size 2; 16n = 256 is 128x).
+    assert_near_linear_for_at("many breaks in one held arg: ", 16, |n| {
+        let mut src = format!(
+            "{header}fn main() {{\n    let _ = IntBox()\n    let a = None\n    let c = false\n    let r = loop {{\n        let _ = put(a, {{\n"
+        );
+        for i in 0..n {
+            let _ = writeln!(src, "            if c {{ break {i} }}");
+        }
+        src.push_str("            2\n        })\n        break 0\n    }\n    let _: IntBox? = a\n    print(r)\n}\n");
+        measure(src)
+    });
+}
+
+#[test]
+fn each_loop_break_expr_mut_should_fit_small_stack() {
+    use super::super::parts::each_loop_break_expr_mut;
+    use crate::source::Span;
+
+    // 300 nested `If` and `ArrayLit` frames overflow a 64 KiB thread stack without `ensure_stack`
+    // in `each_loop_break_expr_mut`.
+    const DEPTH: usize = 300;
+    let break_span = Span::new(10, 20);
+    let mut root = tir::Expr::new(
+        tir::ExprKind::Break {
+            depth: 0,
+            value: Some(Box::new(tir::Expr::new(
+                tir::ExprKind::None,
+                Type::NEVER,
+                break_span,
+            ))),
+        },
+        Type::NEVER,
+        break_span,
+    );
+    for i in 0..DEPTH {
+        let span = Span::new(100 + i * 2, 101 + i * 2);
+        if i % 2 == 0 {
+            let cond = Box::new(tir::Expr::new(tir::ExprKind::Bool(true), Type::BOOL, span));
+            let else_val = Box::new(tir::Expr::new(tir::ExprKind::Int(0), Type::I64, span));
+            root = tir::Expr::new(
+                tir::ExprKind::If {
+                    cond,
+                    then_block: tir::Block {
+                        stmts: Vec::new(),
+                        value: Some(Box::new(root)),
+                        ty: Type::I64,
+                    },
+                    else_block: Some(Box::new(tir::Block {
+                        stmts: Vec::new(),
+                        value: Some(else_val),
+                        ty: Type::I64,
+                    })),
+                    cover: None,
+                },
+                Type::I64,
+                span,
+            );
+        } else {
+            let arr_ty = Type::array(root.ty);
+            root = tir::Expr::new(tir::ExprKind::ArrayLit(vec![root]), arr_ty, span);
+        }
+    }
+    let handle = std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(move || {
+            let val = tir::Expr::new(tir::ExprKind::Int(42), Type::I64, break_span);
+            let mut restored = Some(val);
+            each_loop_break_expr_mut(
+                &mut root,
+                0,
+                false,
+                &mut |e, depth, _| {
+                    if let tir::ExprKind::Break {
+                        depth: target,
+                        value: Some(placeholder),
+                    } = &mut e.kind
+                        && *target == depth
+                        && matches!(placeholder.kind, tir::ExprKind::None)
+                    {
+                        **placeholder = restored
+                            .take()
+                            .expect("the single break placeholder should be visited once");
+                    }
+                },
+                &mut |_, _| {},
+                &mut || {},
+            );
+            assert!(restored.is_none());
+            root
+        })
+        .expect("small-stack test thread should spawn");
+    let mut tree = handle
+        .join()
+        .expect("deeply nested break restore should not overflow 64 KiB");
+    // Drop iteratively on the main thread so dropping does not re-enter deep recursion.
+    loop {
+        match std::mem::replace(&mut tree.kind, tir::ExprKind::Unit) {
+            tir::ExprKind::If { mut then_block, .. } => {
+                tree = *then_block
+                    .value
+                    .take()
+                    .expect("nested `If` should keep its value");
+            }
+            tir::ExprKind::ArrayLit(mut elems) => {
+                tree = elems.pop().expect("nested array should keep its element");
+            }
+            tir::ExprKind::Break {
+                value: Some(val), ..
+            } => {
+                assert!(matches!(val.kind, tir::ExprKind::Int(42)));
+                break;
+            }
+            other => panic!("leaf should be `Break(Int(42))`, found {other:?}"),
+        }
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
     reason = "covers deferred compare, equal, and assert operator edge paths"
 )]
 fn deferred_operator_compare_equal_and_assert_should_cover_edge_cases() {

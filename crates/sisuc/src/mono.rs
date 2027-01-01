@@ -1915,6 +1915,7 @@ impl Mono {
                     ty,
                 },
                 crossed: false,
+                stashed: false,
                 cover,
             },
             Type::UNIT,
@@ -3566,6 +3567,7 @@ mod tests {
                 ExprKind::Loop {
                     body: block(param),
                     crossed: false,
+                    stashed: false,
                     cover: None,
                 },
             ),

@@ -78,7 +78,12 @@ impl Checker<'_> {
                     self.collect_nested_leaf_types(val, out, seen);
                 }
             }
-            ExprKind::Loop { body, crossed, .. } => {
+            ExprKind::Loop {
+                body,
+                crossed,
+                stashed: false,
+                ..
+            } => {
                 crate::check::parts::loop_break_values(body, *crossed, &mut |val| {
                     self.collect_nested_leaf_types(val, out, seen);
                 });
@@ -133,6 +138,7 @@ impl Checker<'_> {
                 else_block: None, ..
             }
             | ExprKind::Match { .. }
+            | ExprKind::Loop { stashed: true, .. }
             | ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)

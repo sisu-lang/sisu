@@ -828,6 +828,10 @@ impl Checker<'_> {
     /// Peeks a candidate function type from `expr` through held-back join forms (`Block`, `Dbg`,
     /// `Wrap`, `If`, `IfSome`, `Match`, `Loop`). Span memoization keeps each expression at one
     /// visit.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive ExprKind match for closure join peeking"
+    )]
     fn peek_closure_expr_fn(&mut self, expr: &mut tir::Expr) -> Option<Type> {
         let inner = super::payload(self.table.resolve(expr.ty));
         if matches!(inner.kind(), TypeKind::Function(..)) {
@@ -863,7 +867,12 @@ impl Checker<'_> {
             tir::ExprKind::Match { arms, .. } => arms
                 .iter_mut()
                 .find_map(|arm| self.peek_closure_tir_block_fn(&mut arm.body)),
-            tir::ExprKind::Loop { body, crossed, .. } => {
+            tir::ExprKind::Loop {
+                body,
+                crossed,
+                stashed: false,
+                ..
+            } => {
                 let mut hit = None;
                 super::parts::loop_break_values(body, *crossed, &mut |val| {
                     if hit.is_none() {
@@ -872,7 +881,8 @@ impl Checker<'_> {
                 });
                 hit
             }
-            tir::ExprKind::Int(_)
+            tir::ExprKind::Loop { stashed: true, .. }
+            | tir::ExprKind::Int(_)
             | tir::ExprKind::Float(_)
             | tir::ExprKind::Bool(_)
             | tir::ExprKind::Char(_)

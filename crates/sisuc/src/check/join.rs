@@ -1578,7 +1578,7 @@ impl Checker<'_> {
         within: Span,
         put: &mut dyn FnMut(Span, &mut Option<tir::Expr>),
     ) {
-        let mut unplaced_join: Vec<(Span, Type, Checked)> = Vec::new();
+        let mut unplaced_join: Vec<super::infer::HeldArgument> = Vec::new();
         loop {
             let conformances = &self.conformances;
             let interfaces = &self.interfaces;
@@ -1609,24 +1609,41 @@ impl Checker<'_> {
                     self.table.poison_any(e.ty);
                 }
             }
-            for super::infer::HeldArgument { at, want, value } in batch {
+            for super::infer::HeldArgument {
+                id,
+                at,
+                want,
+                value,
+            } in batch
+            {
                 let want = self.resolve_held_want(at, want, &value);
                 if want.holds_infer() {
-                    unplaced_join.push((at, want, value));
+                    unplaced_join.push(super::infer::HeldArgument {
+                        id,
+                        at,
+                        want,
+                        value,
+                    });
                     continue;
                 }
                 let Some(value) = self.join_held_member(at, want, value) else {
+                    self.record_dropped_held(at);
                     continue;
                 };
                 let mut value = Some(value);
                 put(at, &mut value);
                 if let Some(value) = value {
-                    unplaced_join.push((at, want, Ok(value)));
+                    unplaced_join.push(super::infer::HeldArgument {
+                        id,
+                        at,
+                        want,
+                        value: Ok(value),
+                    });
                 }
             }
         }
-        for (at, want, value) in unplaced_join {
-            self.table.hold(at, want, value);
+        for held in unplaced_join {
+            self.table.rehold(held);
         }
     }
 
@@ -1637,7 +1654,12 @@ impl Checker<'_> {
         ok: bool,
         placed: &mut FxHashMap<Span, VecDeque<tir::Expr>>,
     ) {
-        let super::infer::HeldArgument { at, want, value } = held;
+        let super::infer::HeldArgument {
+            id: _,
+            at,
+            want,
+            value,
+        } = held;
         let resolved = self.resolve_held_want(at, want, &value);
         let want = if resolved.holds_infer() {
             if value.is_ok() {
@@ -1650,6 +1672,7 @@ impl Checker<'_> {
             resolved
         };
         let Some(value) = self.join_held_member(at, want, value) else {
+            self.record_dropped_held(at);
             return;
         };
         if ok {
@@ -3753,7 +3776,7 @@ impl Checker<'_> {
                 ..
             }
             | ExprKind::Block(_)
-            | ExprKind::Loop { .. }
+            | ExprKind::Loop { stashed: false, .. }
             | ExprKind::Dbg { .. } => Some((target, false, Descent::Forward)),
             ExprKind::Match { arms, .. } if !arms.iter().any(|arm| arm.made) => {
                 Some((target, false, Descent::Forward))
@@ -3775,6 +3798,7 @@ impl Checker<'_> {
             ExprKind::If { .. }
             | ExprKind::IfSome { .. }
             | ExprKind::Match { .. }
+            | ExprKind::Loop { stashed: true, .. }
             | ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
@@ -4027,7 +4051,8 @@ pub(super) fn waiting_call(table: &Table, e: &mut tir::Expr, ty: Type) -> bool {
 }
 
 /// Puts `value` in place of the `None` that a held argument at `at` left in `e` (see
-/// `Table::hold`). Returns whether it found that place, entering only nodes whose spans hold `at`.
+/// `Table::hold_with_id`). Returns whether it found that place, entering only nodes whose spans
+/// hold `at`.
 pub(super) fn put_back(e: &mut tir::Expr, at: Span, value: &mut Option<tir::Expr>) -> bool {
     #[cfg(test)]
     super::reached("put_back");
@@ -4137,11 +4162,11 @@ pub(super) fn put_back_many(e: &mut tir::Expr, pending: &mut FxHashMap<Span, Vec
 /// Calls `f` on each value position directly in `e`. These are each branch's value of an `if` or
 /// an `if let` with an `else` and of a `match`, and a block's value. They are also each element
 /// of an array literal, the fill value of `[v; n]`, the payload of a `Some` and the operand of
-/// `dbg`. In a loop, they are each `break` value that ends that loop. A block with no value gives
-/// `f` a `unit` at the span of `e`, which the block keeps only when `f` changes it. A `match`
-/// with the made arm of an `if let` without an `else` has no value, so it has no value position.
-/// Walks the same join and wrapper forms as `generic::member_walk` and
-/// `expr::{nested_join, without_value}`.
+/// `dbg`. In a loop without stashed `break`s, they are each `break` value that ends that loop; a
+/// `stashed` loop converts at its top. A block with no value gives `f` a `unit` at the span of
+/// `e`, which the block keeps only when `f` changes it. A `match` with the made arm of an `if let`
+/// without an `else` has no value, so it has no value position. Walks the same join and wrapper
+/// forms as `generic::member_walk` and `expr::{nested_join, without_value}`.
 #[expect(
     clippy::too_many_lines,
     reason = "matches every value-producing expression shape alongside loop-break walking"
@@ -4178,7 +4203,12 @@ pub(super) fn value_positions(e: &mut tir::Expr, f: &mut dyn FnMut(&mut tir::Exp
         ExprKind::ArrayFill { value, .. }
         | ExprKind::Wrap(value)
         | ExprKind::Dbg { operand: value, .. } => f(value),
-        ExprKind::Loop { body, crossed, .. } => {
+        ExprKind::Loop {
+            body,
+            crossed,
+            stashed: false,
+            ..
+        } => {
             let crossed = *crossed;
             each_loop_break_block_mut(
                 body,
@@ -4216,6 +4246,7 @@ pub(super) fn value_positions(e: &mut tir::Expr, f: &mut dyn FnMut(&mut tir::Exp
         ExprKind::If { .. }
         | ExprKind::IfSome { .. }
         | ExprKind::Match { .. }
+        | ExprKind::Loop { stashed: true, .. }
         | ExprKind::Int(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
@@ -7364,6 +7395,7 @@ fn main() {
             assert!(c.table.unify(n1, n2).is_some());
 
             let mut held_slots = vec![Some(crate::check::infer::HeldArgument {
+                id: 0,
                 at: at(10),
                 want: Type::I64,
                 value: Ok(local(v, 10)),

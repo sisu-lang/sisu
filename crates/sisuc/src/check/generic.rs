@@ -26,8 +26,8 @@ use super::reports::{Held, Reported};
 use super::stmt::BlockSoFar;
 use super::use_kind::Use;
 use super::{
-    Binding, Checked, Checker, Declared, Definition, DiagnosticKind, Expectation, Origin, Poisoned,
-    block_value, built_in_type, own_args, payload, tail, type_of,
+    Binding, BreakStashKind, Checked, Checker, Declared, Definition, DiagnosticKind, Expectation,
+    Origin, Poisoned, block_value, built_in_type, own_args, payload, tail, type_of,
 };
 use crate::ast::{self, StmtKind};
 use crate::diagnostic::{ArgumentsForm, Diagnostic, Expected, MainForm, NoValueCause, Unwrap};
@@ -3709,10 +3709,16 @@ impl Checker<'_> {
                         // Hold the argument now so `settle_held` checks it once the type settles.
                         let at = arg.value.span;
                         let range_start = self.table.held_len();
+                        let held_id = self.table.fresh_held_id();
+                        self.push_break_node(BreakStashKind::Held { id: held_id });
                         let value = self.value(&arg.value, Expectation::Member);
+                        self.pop_break_node();
+                        if value.is_err() {
+                            self.record_dropped_held(at);
+                        }
                         let exits = value.as_ref().is_ok_and(tir::Expr::exits);
                         let has_move = value.as_ref().is_ok_and(tir::Expr::has_move);
-                        self.table.hold(at, want, value);
+                        self.table.hold_with_id(held_id, at, want, value);
                         held_ranges.push(range_start..self.table.held_len());
                         Ok(tir::Expr::placeholder(want, at, exits, has_move))
                     } else {
@@ -5265,7 +5271,12 @@ impl Checker<'_> {
                 .value
                 .as_deref_mut()
                 .is_some_and(|v| self.holds_open_or_wrap(v)),
-            tir::ExprKind::Loop { body, crossed, .. } => {
+            tir::ExprKind::Loop {
+                body,
+                crossed,
+                stashed: false,
+                ..
+            } => {
                 let mut found = false;
                 super::parts::loop_break_values(body, *crossed, &mut |val| {
                     found |= self.holds_open_or_wrap(val);
@@ -5284,6 +5295,7 @@ impl Checker<'_> {
             | tir::ExprKind::IfSome {
                 else_block: None, ..
             }
+            | tir::ExprKind::Loop { stashed: true, .. }
             | tir::ExprKind::Int(_)
             | tir::ExprKind::Float(_)
             | tir::ExprKind::Bool(_)
@@ -5742,10 +5754,10 @@ impl Checker<'_> {
         {
             return form.clone();
         }
-        let ((checked, form, ()), jumped) = self.with_expr_flags(
+        let ((checked, form, ()), jumped, breaks) = self.with_expr_flags(
             |f| f.indexed = false,
             |c| {
-                c.jumps(|c| {
+                c.check_ahead(|c| {
                     let (checked, form, _) = c.let_value(Unwrap::IfLet, pattern, value);
                     (checked, form, ())
                 })
@@ -5755,6 +5767,7 @@ impl Checker<'_> {
             (value.span, false),
             Some(Ahead::Let(checked, form.clone())),
             jumped,
+            breaks,
         );
         form
     }
@@ -6063,10 +6076,10 @@ impl Checker<'_> {
         }
         self.body.state.scopes.push(FxHashMap::default());
         let mut so_far = BlockSoFar::default();
-        let (bound, jumped) = self.with_expr_flags(
+        let (bound, jumped, breaks) = self.with_expr_flags(
             |f| f.indexed = false,
             |c| {
-                c.jumps(|c| {
+                c.check_ahead(|c| {
                     let bound = bind(c);
                     if let Some(block) = block {
                         c.block_statements(
@@ -6080,7 +6093,7 @@ impl Checker<'_> {
                 })
             },
         );
-        let index = self.keep((key, true), None, jumped);
+        let index = self.keep((key, true), None, jumped, breaks);
         let found = self.takes_member_mode(tail, carried_only);
         let scope = self
             .body
@@ -6218,10 +6231,10 @@ impl Checker<'_> {
                 if (has_tail(then_block) || has_tail(else_block))
                     && !self.body.memos.ahead_at.contains_key(&(cond.span, false))
                 {
-                    let (checked, jumped) = self.with_expr_flags(
+                    let (checked, jumped, breaks) = self.with_expr_flags(
                         |f| f.indexed = false,
                         |c| {
-                            c.jumps(|c| {
+                            c.check_ahead(|c| {
                                 c.operand(
                                     cond,
                                     Expectation::Required(Type::BOOL, Origin::Condition),
@@ -6230,7 +6243,12 @@ impl Checker<'_> {
                             })
                         },
                     );
-                    self.keep((cond.span, false), Some(Ahead::Cond(checked)), jumped);
+                    self.keep(
+                        (cond.span, false),
+                        Some(Ahead::Cond(checked)),
+                        jumped,
+                        breaks,
+                    );
                 }
                 let walk = |c: &mut Self, b: &ast::Block| {
                     tail(b)
@@ -6384,6 +6402,10 @@ impl Checker<'_> {
 
     /// Closes open inner calls along the direct non-array spine of an argument at a place that
     /// names two or more decided parameters (ADR 0052 Q28).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive match over tir::ExprKind variants"
+    )]
     fn forget_open_at_closed_place(&mut self, e: &mut tir::Expr) {
         #[cfg(test)]
         FORGET_OPEN_STEPS.set(FORGET_OPEN_STEPS.get() + 1);
@@ -6426,12 +6448,18 @@ impl Checker<'_> {
                     }
                 }
             }
-            tir::ExprKind::Loop { body, crossed, .. } => {
+            tir::ExprKind::Loop {
+                body,
+                crossed,
+                stashed: false,
+                ..
+            } => {
                 super::parts::loop_break_values(body, *crossed, &mut |val| {
                     self.forget_open_at_closed_place(val);
                 });
             }
             tir::ExprKind::Block(tir::Block { value: None, .. })
+            | tir::ExprKind::Loop { stashed: true, .. }
             | tir::ExprKind::ArrayLit(_)
             | tir::ExprKind::ArrayFill { .. }
             | tir::ExprKind::Int(_)
@@ -8327,14 +8355,15 @@ impl Checker<'_> {
             form.clone()
         } else {
             // An argument is not part of the chain that an index ends.
-            let ((checked, form, _), jumped) = self.with_expr_flags(
+            let ((checked, form, _), jumped, breaks) = self.with_expr_flags(
                 |f| f.indexed = false,
-                |c| c.jumps(|c| c.let_value(Unwrap::IfLet, pattern, value)),
+                |c| c.check_ahead(|c| c.let_value(Unwrap::IfLet, pattern, value)),
             );
             self.keep(
                 (value.span, false),
                 Some(Ahead::Let(checked, form.clone())),
                 jumped,
+                breaks,
             );
             form
         };
@@ -8385,10 +8414,10 @@ impl Checker<'_> {
         self.body.state.scopes.push(FxHashMap::default());
         // Neither a pattern's guard nor a statement is part of the chain that an index ends.
         let mut so_far = BlockSoFar::default();
-        let (bound, jumped) = self.with_expr_flags(
+        let (bound, jumped, breaks) = self.with_expr_flags(
             |f| f.indexed = false,
             |c| {
-                c.jumps(|c| {
+                c.check_ahead(|c| {
                     let bound = bind(c);
                     if let Some(block) = block {
                         c.block_statements(
@@ -8403,7 +8432,7 @@ impl Checker<'_> {
             },
         );
         // Its place, held before the value's ranking keeps work of its own.
-        let index = self.keep((key, true), None, jumped);
+        let index = self.keep((key, true), None, jumped, breaks);
         let rank = self.rank_value(tail, fit);
         let scope = self
             .body
@@ -8418,27 +8447,61 @@ impl Checker<'_> {
         rank
     }
 
+    /// Runs `f`, capturing `invalid_jump` and broken `loop` targets during pre-checked `Ahead`
+    /// work. `kept` links those targets to any active stash when it consumes the work.
+    fn check_ahead<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> (R, bool, Vec<usize>) {
+        let mark = self.body.state.break_stashes.ahead_breaks.len();
+        self.body.state.break_stashes.ahead_marks.push(mark);
+        let (result, jumped) = self.jumps(f);
+        self.body.state.break_stashes.ahead_marks.pop();
+        let mut breaks = self.body.state.break_stashes.ahead_breaks.split_off(mark);
+        if breaks.len() > 1 {
+            let mut seen: FxHashSet<usize> = FxHashSet::default();
+            breaks.retain(|target| seen.insert(*target));
+        }
+        (result, jumped, breaks)
+    }
+
     /// Takes the work kept for `span` (see `Ahead`), a block's if `block`, else a receiver's,
     /// with its place in `body.memos.ahead`. If the work made an invalid jump, the flag is set
-    /// again.
+    /// again. If it broke a `loop`, each target links to the active stash, if any.
     pub(super) fn kept(&mut self, span: Span, block: bool) -> Option<(usize, Ahead)> {
         let index = *self.body.memos.ahead_at.get(&(span, block))?;
         #[cfg(test)]
         INSPECTED.set(INSPECTED.get() + 1);
-        let (_, work, jumped) = &mut self.body.memos.ahead[index];
+        let (_, work, jumped, breaks) = &mut self.body.memos.ahead[index];
         let work = work.take()?;
         // The work did its jump when ranking ran it, and the check that uses it must see that.
         // `|=`, not `=`: the flag of the window may be set already.
         self.body.state.invalid_jump |= *jumped;
+        let breaks = std::mem::take(breaks);
+        if !breaks.is_empty() {
+            let active = self.body.state.break_stashes.active.last().copied();
+            for target in breaks {
+                if let Some(super::LoopContext::Body(frame)) = self.body.state.loops.get_mut(target)
+                {
+                    if let Some(node) = active {
+                        frame.stashed.push(node);
+                    }
+                    self.body.state.break_stashes.record_ahead_break(target);
+                }
+            }
+        }
         Some((index, work))
     }
 
     /// Keeps `work` in `body.memos.ahead` for `key`, a span and whether it is a block's, and
     /// returns its place there. `jumped`: whether the work made a jump outside a loop (see
-    /// `jumps`).
-    fn keep(&mut self, key: (Span, bool), work: Option<Ahead>, jumped: bool) -> usize {
+    /// `jumps`). `breaks`: `loop` targets broken during `work`.
+    fn keep(
+        &mut self,
+        key: (Span, bool),
+        work: Option<Ahead>,
+        jumped: bool,
+        breaks: Vec<usize>,
+    ) -> usize {
         let index = self.body.memos.ahead.len();
-        self.body.memos.ahead.push((key, work, jumped));
+        self.body.memos.ahead.push((key, work, jumped, breaks));
         self.body.memos.ahead_at.insert(key, index);
         index
     }
@@ -8879,10 +8942,17 @@ impl Checker<'_> {
             return type_of(checked);
         }
         // An argument is not part of the chain that an index ends.
-        let (checked, jumped) =
-            self.with_expr_flags(|f| f.indexed = false, |c| c.jumps(|c| c.value_as(e, use_)));
+        let (checked, jumped, breaks) = self.with_expr_flags(
+            |f| f.indexed = false,
+            |c| c.check_ahead(|c| c.value_as(e, use_)),
+        );
         let ty = type_of(&checked);
-        self.keep((e.span, false), Some(Ahead::Receiver(checked)), jumped);
+        self.keep(
+            (e.span, false),
+            Some(Ahead::Receiver(checked)),
+            jumped,
+            breaks,
+        );
         ty
     }
 

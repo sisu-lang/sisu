@@ -389,9 +389,9 @@ enum Undo {
     Settled {
         at: Span,
     },
-    /// The argument at `at` was held (see `Table::hold`).
+    /// The argument with `id` was held (see `Table::hold_with_id`).
     Held {
-        at: Span,
+        id: u32,
     },
     /// The open call at `at` was dropped (`added` false) or added at the end of the list (`added`
     /// true). `was` is its index before.
@@ -502,8 +502,13 @@ pub(super) struct Table {
     open_spans: FxHashMap<Span, usize>,
     /// The span of each call node whose open form settled: its closed form's checks are stale.
     settled: FxHashSet<Span>,
-    /// The arguments held out of their calls until a join settles their types (see `Table::hold`).
+    /// The arguments held out of their calls until a join settles their types (see
+    /// `Table::hold_with_id`).
     held: Vec<HeldArgument>,
+    /// Monotonic ID counter for held arguments, matched against `BreakStashKind::Held`.
+    next_held_id: u32,
+    /// Maps each live held argument's ID to its current index in `held`.
+    held_index: FxHashMap<u32, usize>,
     /// Interned types walked by `mark_local`, with whether an owner already walked them.
     local_marked: FxHashMap<Type, LocalMark>,
     /// Deferred `(ty, owner)` propagations skipped when `local_marked` already held `Owned`.
@@ -619,6 +624,7 @@ impl Reads {
 /// and held out of its call: the call holds a `None` at its span. When a join gives `want` its
 /// type, the value meets it and goes back in place (see `Checker::settle_held`).
 pub(super) struct HeldArgument {
+    pub(super) id: u32,
     pub(super) at: Span,
     pub(super) want: Type,
     pub(super) value: Checked,
@@ -735,11 +741,16 @@ impl Table {
     }
 
     pub(super) fn drain_held(&mut self) -> Vec<HeldArgument> {
+        self.held_index.clear();
         std::mem::take(&mut self.held)
     }
 
     pub(super) fn restore_held(&mut self, held: Vec<HeldArgument>) {
+        let start = self.held.len();
         self.held.extend(held);
+        for (idx, h) in self.held.iter().enumerate().skip(start) {
+            self.held_index.insert(h.id, idx);
+        }
     }
 
     pub(super) fn active_obligations(&self) -> Vec<(usize, ObligationId, Type)> {
@@ -886,11 +897,57 @@ impl Table {
         });
     }
 
+    /// Allocates a fresh monotonic ID for a held argument.
+    pub(super) fn fresh_held_id(&mut self) -> u32 {
+        let id = self.next_held_id;
+        self.next_held_id = id
+            .checked_add(1)
+            .expect("a function body should not hold more than u32::MAX arguments");
+        id
+    }
+
+    /// Holds `value`, the argument at `at` with `id`, until `want` has a type. A rollback drops
+    /// it, with the check that made it.
+    pub(super) fn hold_with_id(&mut self, id: u32, at: Span, want: Type, value: Checked) {
+        let idx = self.held.len();
+        self.held.push(HeldArgument {
+            id,
+            at,
+            want,
+            value,
+        });
+        self.held_index.insert(id, idx);
+        self.record(Undo::Held { id });
+    }
+
     /// Holds `value`, the argument at `at`, until `want` has a type. A rollback drops it, with the
     /// check that made it.
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub(super) fn hold(&mut self, at: Span, want: Type, value: Checked) {
-        self.held.push(HeldArgument { at, want, value });
-        self.record(Undo::Held { at });
+        let id = self.fresh_held_id();
+        self.hold_with_id(id, at, want, value);
+    }
+
+    /// Re-inserts `held` keeping its original `id` so active `BreakNode` links keep resolving.
+    pub(super) fn rehold(&mut self, held: HeldArgument) {
+        let id = held.id;
+        let idx = self.held.len();
+        self.held.push(held);
+        self.held_index.insert(id, idx);
+        self.record(Undo::Held { id });
+    }
+
+    /// Returns the checked result of the live held argument with `id`, in O(1).
+    pub(super) fn held_value(&self, id: u32) -> Option<&Checked> {
+        let &idx = self.held_index.get(&id)?;
+        Some(&self.held[idx].value)
+    }
+
+    /// Returns a mutable reference to the `Ok` expression of the held argument with `id`, in O(1).
+    pub(super) fn held_expr_mut(&mut self, id: u32) -> Option<&mut tir::Expr> {
+        let &idx = self.held_index.get(&id)?;
+        self.held[idx].value.as_mut().ok()
     }
 
     /// Whether no held argument remains unplaced in the table.
@@ -929,12 +986,17 @@ impl Table {
                 next_range += 1;
             }
             if next_range < ranges.len() && idx >= ranges[next_range].start {
+                self.held_index.remove(&held.id);
                 dropped.push(held);
             } else {
                 kept.push(held);
             }
         }
+        let start = self.held.len();
         self.held.extend(kept);
+        for (idx, h) in self.held.iter().enumerate().skip(start) {
+            self.held_index.insert(h.id, idx);
+        }
         dropped
     }
 
@@ -962,14 +1024,22 @@ impl Table {
             let resolved = self.resolve(held.want);
             match ready(self, resolved) {
                 HeldReady::Ready(want) => {
+                    self.held_index.remove(&held.id);
                     held.want = want;
                     known.push(held);
                 }
-                HeldReady::Drop => dropped.push(held),
+                HeldReady::Drop => {
+                    self.held_index.remove(&held.id);
+                    dropped.push(held);
+                }
                 HeldReady::Wait => open.push(held),
             }
         }
+        let start = self.held.len();
         self.held.extend(open);
+        for (idx, h) in self.held.iter().enumerate().skip(start) {
+            self.held_index.insert(h.id, idx);
+        }
         (known, dropped)
     }
 
@@ -1435,9 +1505,12 @@ impl Table {
                 Undo::Settled { at } => {
                     self.settled.remove(&at);
                 }
-                Undo::Held { at } => {
-                    if let Some(i) = self.held.iter().rposition(|held| held.at == at) {
+                Undo::Held { id } => {
+                    if let Some(i) = self.held_index.remove(&id) {
                         self.held.remove(i);
+                        for (idx, h) in self.held.iter().enumerate().skip(i) {
+                            self.held_index.insert(h.id, idx);
+                        }
                     }
                 }
                 Undo::Open { at, was, added } => {

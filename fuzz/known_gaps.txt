@@ -198,3 +198,7 @@ check/join.rs	sisuc::check::join::pick_watch_root_from
 check/operator.rs	<sisuc::check::Checker>::is_open_deferred_type
 codegen/layout.rs	<sisuc::codegen::Codegen>::copy_memory
 codegen/layout.rs	<sisuc::codegen::Codegen>::in_memory
+## Only a held generic argument holding a `break` for an enclosing `loop` or re-held in `settle_held` reaches these helpers. The generator's `gap_put` holds an inner `loop` and settles in its array join. `held_arg_loop_break.sisu` reaches them.
+check/infer.rs	<sisuc::check::infer::Table>::held_expr_mut
+check/infer.rs	<sisuc::check::infer::Table>::held_value
+check/infer.rs	<sisuc::check::infer::Table>::rehold

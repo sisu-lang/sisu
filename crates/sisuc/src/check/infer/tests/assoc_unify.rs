@@ -1137,6 +1137,145 @@ fn drop_held_ranges_should_drop_disjoint_ranges_and_keep_gaps_and_tail() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "checks every Table mutator that keeps held_index synchronized"
+)]
+fn held_index_should_stay_synced_across_table_mutations() {
+    let mut table = Table::default();
+    let mk_expr = |n: i128, s: usize| Ok(tir::Expr::new(ExprKind::Int(n), Type::I64, at(s)));
+
+    // 1. fresh_held_id, hold_with_id, held_value, held_expr_mut
+    let id0 = table.fresh_held_id();
+    let id1 = table.fresh_held_id();
+    let id2 = table.fresh_held_id();
+    let id3 = table.fresh_held_id();
+    assert_eq!((id0, id1, id2, id3), (0, 1, 2, 3));
+
+    table.hold_with_id(id0, Span::new(0, 5), Type::I64, mk_expr(10, 0));
+    table.hold_with_id(id1, Span::new(10, 15), Type::I64, mk_expr(20, 10));
+    table.hold_with_id(id2, Span::new(20, 25), Type::I64, mk_expr(30, 20));
+    assert!(table.held_value(id0).is_some_and(Result::is_ok));
+    assert!(table.held_value(id3).is_none());
+    *table
+        .held_expr_mut(id1)
+        .expect("live held argument should be mutable") =
+        tir::Expr::new(ExprKind::Int(25), Type::I64, at(10));
+    assert!(matches!(
+        table.held_value(id1),
+        Some(Ok(tir::Expr {
+            kind: ExprKind::Int(25),
+            ..
+        }))
+    ));
+
+    // 2. Undo::Held rollback removes the rolled-back ID and keeps earlier entries indexed.
+    let snap = table.snapshot();
+    table.hold_with_id(id3, Span::new(30, 35), Type::I64, mk_expr(40, 30));
+    assert!(table.held_value(id3).is_some());
+    table.rollback(snap);
+    assert!(table.held_value(id3).is_none());
+    assert!(table.held_value(id2).is_some());
+
+    // 3. drop_held_ranges removes dropped IDs and reindexes kept entries.
+    let dropped = table.drop_held_ranges(std::slice::from_ref(&(0..1)));
+    assert_eq!(dropped.len(), 1);
+    assert_eq!(dropped[0].id, id0);
+    assert!(table.held_value(id0).is_none());
+    assert!(matches!(
+        table.held_value(id1),
+        Some(Ok(tir::Expr {
+            kind: ExprKind::Int(25),
+            ..
+        }))
+    ));
+    assert!(matches!(
+        table.held_value(id2),
+        Some(Ok(tir::Expr {
+            kind: ExprKind::Int(30),
+            ..
+        }))
+    ));
+
+    // 4. take_held_ready removes Ready/Drop entries and reindexes Wait entries; rehold keeps ID.
+    let id4 = table.fresh_held_id();
+    let id5 = table.fresh_held_id();
+    table.hold_with_id(id4, Span::new(40, 45), Type::BOOL, mk_expr(50, 40));
+    table.hold_with_id(id5, Span::new(50, 55), Type::STRING, mk_expr(60, 50));
+    let (ready, drop_batch) = table.take_held_ready(None, |_, ty| {
+        if ty == Type::BOOL {
+            HeldReady::Drop
+        } else if ty == Type::STRING {
+            HeldReady::Wait
+        } else {
+            HeldReady::Ready(ty)
+        }
+    });
+    assert_eq!(ready.len(), 2);
+    assert_eq!(drop_batch.len(), 1);
+    assert_eq!(drop_batch[0].id, id4);
+    assert!(table.held_value(id1).is_none());
+    assert!(table.held_value(id2).is_none());
+    assert!(table.held_value(id4).is_none());
+    assert!(matches!(
+        table.held_value(id5),
+        Some(Ok(tir::Expr {
+            kind: ExprKind::Int(60),
+            ..
+        }))
+    ));
+
+    let mut ready_iter = ready.into_iter();
+    let kept1 = ready_iter.next().expect("first ready entry should exist");
+    let kept2 = ready_iter.next().expect("second ready entry should exist");
+    table.rehold(kept1);
+    table.rehold(kept2);
+    assert!(matches!(
+        table.held_value(id1),
+        Some(Ok(tir::Expr {
+            kind: ExprKind::Int(25),
+            ..
+        }))
+    ));
+    assert!(matches!(
+        table.held_value(id2),
+        Some(Ok(tir::Expr {
+            kind: ExprKind::Int(30),
+            ..
+        }))
+    ));
+
+    // 5. drain_held clears the index; restore_held rebuilds it.
+    let drained = table.drain_held();
+    assert_eq!(drained.len(), 3);
+    assert!(table.held_value(id1).is_none());
+    assert!(table.held_value(id2).is_none());
+    assert!(table.held_value(id5).is_none());
+    table.restore_held(drained);
+    assert!(matches!(
+        table.held_value(id5),
+        Some(Ok(tir::Expr {
+            kind: ExprKind::Int(60),
+            ..
+        }))
+    ));
+    assert!(matches!(
+        table.held_value(id1),
+        Some(Ok(tir::Expr {
+            kind: ExprKind::Int(25),
+            ..
+        }))
+    ));
+    assert!(matches!(
+        table.held_value(id2),
+        Some(Ok(tir::Expr {
+            kind: ExprKind::Int(30),
+            ..
+        }))
+    ));
+}
+
+#[test]
 fn unify_use_normalizing_should_handle_prebound_open_and_duplicate_dag_children() {
     let tuple_id = tir::StructId(0);
     let pair_id = tir::StructId(1);
