@@ -1769,7 +1769,12 @@ mod tests {
             let source =
                 std::fs::read_to_string(path).expect("allocator archive source should read");
             let file = syn::parse_file(&source).expect("allocator archive source should parse");
-            let exports = runtime_exports(&file.items);
+            let exports: Vec<_> = runtime_exports(&file.items)
+                .into_iter()
+                // Compiler hook for sysroot `alloc`/`compiler_builtins` unwind metadata, not a
+                // Sisu runtime ABI function.
+                .filter(|sig| sig.ident != "rust_eh_personality")
+                .collect();
             let names: BTreeSet<String> = exports.iter().map(|sig| sig.ident.to_string()).collect();
             assert_eq!(names, rows, "{path}");
             for sig in exports {

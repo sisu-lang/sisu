@@ -1,6 +1,9 @@
 //! `libsisu_runtime_system.a`: the Sisu runtime, allocating through the System allocator.
+#![cfg_attr(not(test), no_std)]
 #![cfg_attr(all(coverage_nightly, test), feature(coverage_attribute))]
 
+#[cfg(not(test))]
+use core::alloc::{GlobalAlloc, Layout};
 use core::ffi::c_void;
 
 use sisu_runtime as _;
@@ -14,12 +17,103 @@ const FAST_ALIGN: usize = 8;
 
 #[expect(
     unsafe_code,
-    reason = "calls libc `malloc`, `calloc`, and `free`, matching `std::alloc::System` for alignment <= 8"
+    reason = "calls libc `malloc`, `calloc`, `realloc`, `posix_memalign`, and `free`"
 )]
 unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn calloc(nmemb: usize, size: usize) -> *mut c_void;
+    #[cfg(not(test))]
+    fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
+    #[cfg(not(test))]
+    fn posix_memalign(memptr: *mut *mut c_void, align: usize, size: usize) -> i32;
     fn free(ptr: *mut c_void);
+}
+
+#[cfg(not(test))]
+struct SystemAlloc;
+
+#[cfg(not(test))]
+#[global_allocator]
+static GLOBAL: SystemAlloc = SystemAlloc;
+
+#[cfg(not(test))]
+#[panic_handler]
+fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+    sisu_runtime::panic_abort()
+}
+
+// Precompiled `alloc` and `compiler_builtins` in the sysroot carry unwind metadata referencing
+// `rust_eh_personality` even though every Sisu binary links with `panic = "abort"`.
+#[cfg(not(test))]
+#[expect(
+    unsafe_code,
+    reason = "exports the symbol referenced by sysroot `alloc`/`compiler_builtins` unwind metadata"
+)]
+#[unsafe(no_mangle)]
+extern "C" fn rust_eh_personality() -> ! {
+    sisu_runtime::panic_abort()
+}
+
+#[cfg(not(test))]
+#[expect(
+    unsafe_code,
+    reason = "implements `GlobalAlloc` over libc allocator functions"
+)]
+// SAFETY: delegates to libc `malloc`, `calloc`, `realloc`, `posix_memalign`, and `free`,
+// honoring `GlobalAlloc`'s alignment, zeroing, and size-preservation contracts.
+unsafe impl GlobalAlloc for SystemAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if layout.align() <= FAST_ALIGN {
+            // SAFETY: `GlobalAlloc::alloc` promises `layout.size() > 0`.
+            return unsafe { malloc(layout.size()) }.cast::<u8>();
+        }
+        let mut out = core::ptr::null_mut();
+        // SAFETY: `layout.align()` is a power of two strictly greater than `FAST_ALIGN` (8),
+        // so it is a multiple of `size_of::<*mut c_void>()` on all 64-bit Sisu targets.
+        let rc = unsafe { posix_memalign(&raw mut out, layout.align(), layout.size()) };
+        if rc == 0 {
+            out.cast::<u8>()
+        } else {
+            core::ptr::null_mut()
+        }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        if layout.align() <= FAST_ALIGN {
+            // SAFETY: `GlobalAlloc::alloc_zeroed` promises `layout.size() > 0`.
+            return unsafe { calloc(1, layout.size()) }.cast::<u8>();
+        }
+        // SAFETY: caller upholds `GlobalAlloc::alloc_zeroed`'s contract, which matches `alloc`.
+        let ptr = unsafe { self.alloc(layout) };
+        if !ptr.is_null() {
+            // SAFETY: `ptr` points to `layout.size()` writable bytes just allocated above.
+            unsafe { ptr.write_bytes(0, layout.size()) };
+        }
+        ptr
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, _layout: Layout) {
+        // SAFETY: caller promises `ptr` came from this allocator and is not used again.
+        unsafe { free(ptr.cast::<c_void>()) };
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        if layout.align() <= FAST_ALIGN {
+            // SAFETY: `ptr` came from `malloc`/`calloc`/`realloc` and `new_size > 0`.
+            return unsafe { realloc(ptr.cast::<c_void>(), new_size) }.cast::<u8>();
+        }
+        // SAFETY: `GlobalAlloc::realloc` promises `new_size` is valid with `layout.align()`.
+        let new_layout = unsafe { Layout::from_size_align_unchecked(new_size, layout.align()) };
+        // SAFETY: `new_layout` is non-zero and valid.
+        let new_ptr = unsafe { self.alloc(new_layout) };
+        if !new_ptr.is_null() {
+            // SAFETY: `ptr` holds `layout.size()` bytes and `new_ptr` is disjoint with `new_size`.
+            unsafe { core::ptr::copy_nonoverlapping(ptr, new_ptr, layout.size().min(new_size)) };
+            // SAFETY: `ptr` was allocated with `layout` and is replaced by `new_ptr`.
+            unsafe { self.dealloc(ptr, layout) };
+        }
+        new_ptr
+    }
 }
 
 /// Allocates a small block (`1 <= size <= SMALL_SIZE_MAX`, alignment at most 8) directly through

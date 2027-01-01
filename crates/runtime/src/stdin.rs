@@ -1,10 +1,71 @@
 //! Reading standard input a line at a time, for Sisu's `read_line`.
 
-use std::borrow::Cow;
-use std::io::BufRead;
-use std::sync::{Mutex, PoisonError};
+use alloc::borrow::Cow;
+use alloc::vec::Vec;
 
+use crate::os::{self, OsError};
+use crate::sync::SpinLock;
 use crate::text::repair;
+
+/// Buffered byte reader interface used by [`Lines`].
+pub(crate) trait BufReadBytes {
+    /// Reads bytes into `out` until `delim` is found or end of input is reached, returning the
+    /// number of bytes appended (0 at end of input).
+    fn read_until(&mut self, delim: u8, out: &mut Vec<u8>) -> Result<usize, OsError>;
+}
+
+const STDIN_BUF_CAPACITY: usize = 8192;
+
+/// Buffered reader over a raw POSIX file descriptor, replacing `std::io::BufReader<Stdin>`.
+struct FdBufReader {
+    fd: i32,
+    buf: [u8; STDIN_BUF_CAPACITY],
+    pos: usize,
+    cap: usize,
+}
+
+impl FdBufReader {
+    const fn new(fd: i32) -> Self {
+        Self {
+            fd,
+            buf: [0; STDIN_BUF_CAPACITY],
+            pos: 0,
+            cap: 0,
+        }
+    }
+}
+
+impl BufReadBytes for FdBufReader {
+    fn read_until(&mut self, delim: u8, out: &mut Vec<u8>) -> Result<usize, OsError> {
+        let mut total = 0;
+        loop {
+            if self.pos >= self.cap {
+                // A closed standard input (`EBADF`) is end of input, matching `std`'s `/dev/null`
+                // reopening on startup.
+                let n = match os::read_fd(self.fd, &mut self.buf) {
+                    Ok(n) => n,
+                    Err(OsError(libc::EBADF)) => 0,
+                    Err(err) => return Err(err),
+                };
+                self.pos = 0;
+                self.cap = n;
+                if n == 0 {
+                    return Ok(total);
+                }
+            }
+            let avail = &self.buf[self.pos..self.cap];
+            if let Some(found) = avail.iter().position(|&b| b == delim) {
+                let take = found + 1;
+                out.extend_from_slice(&avail[..take]);
+                self.pos += take;
+                return Ok(total + take);
+            }
+            out.extend_from_slice(avail);
+            total += avail.len();
+            self.pos = self.cap;
+        }
+    }
+}
 
 /// The lines of an input, read one at a time into one reused buffer. It holds no reader, so it
 /// can live in a `static`; each call passes the reader in.
@@ -33,7 +94,10 @@ impl Lines {
     /// # Errors
     ///
     /// A failed read of `reader`, other than `Interrupted`, which `read_until` retries.
-    pub fn next<R: BufRead>(&mut self, reader: &mut R) -> std::io::Result<Option<&[u8]>> {
+    pub(crate) fn next<R: BufReadBytes>(
+        &mut self,
+        reader: &mut R,
+    ) -> Result<Option<&[u8]>, OsError> {
         if self.ended {
             return Ok(None);
         }
@@ -58,9 +122,16 @@ impl Lines {
     }
 }
 
-/// The lines of standard input. `std::io::stdin()` keeps one global buffer, so locking it
-/// again on each call loses nothing it read ahead.
-static LINES: Mutex<Lines> = Mutex::new(Lines::new());
+struct StdinState {
+    lines: Lines,
+    reader: FdBufReader,
+}
+
+/// The lines and buffer of standard input.
+static STDIN: SpinLock<StdinState> = SpinLock::new(StdinState {
+    lines: Lines::new(),
+    reader: FdBufReader::new(0),
+});
 
 /// Reads the next line of standard input. Sisu's `read_line` calls this. Writes the line's
 /// length to `len` and returns a pointer to its bytes, valid UTF-8 without the line ending; or
@@ -77,18 +148,18 @@ static LINES: Mutex<Lines> = Mutex::new(Lines::new());
 )]
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_read_line(len: *mut usize) -> *const u8 {
-    // Nothing panics while the lock is held (`panic = "abort"`), so it is never poisoned.
-    let mut lines = LINES.lock().unwrap_or_else(PoisonError::into_inner);
-    match lines.next(&mut std::io::stdin().lock()) {
+    let mut state = STDIN.lock();
+    let StdinState { lines, reader } = &mut *state;
+    match lines.next(reader) {
         Ok(Some(line)) => {
             // SAFETY: the caller promises that `len` is writable.
             unsafe { len.write(line.len()) };
-            // SAFETY of the caller's later read: the bytes live in `LINES`, a `static`, after
+            // SAFETY of the caller's later read: the bytes live in `STDIN`, a `static`, after
             // the guard is dropped. A Sisu program runs on one thread, so nothing changes
             // them until the next call, before which the caller has copied them.
             line.as_ptr()
         }
-        Ok(None) => std::ptr::null(),
+        Ok(None) => core::ptr::null(),
         Err(error) => crate::exit_with_panic(
             format_args!("sisu: panic: "),
             format_args!("standard input could not be read: {error}"),
@@ -101,10 +172,18 @@ pub unsafe extern "C" fn sisu_read_line(len: *mut usize) -> *const u8 {
 mod tests {
     use std::cell::Cell;
     use std::collections::VecDeque;
-    use std::io::{BufReader, Read};
+    use std::io::{BufRead, BufReader, Read};
     use std::rc::Rc;
 
-    use super::Lines;
+    use super::{BufReadBytes, Lines};
+    use crate::os::OsError;
+
+    impl<R: Read> BufReadBytes for BufReader<R> {
+        fn read_until(&mut self, delim: u8, out: &mut Vec<u8>) -> Result<usize, OsError> {
+            BufRead::read_until(self, delim, out)
+                .map_err(|err| OsError(err.raw_os_error().unwrap_or(libc::EIO)))
+        }
+    }
 
     /// A reader that gives its chunks in order: each `read` copies what fits from the current
     /// chunk and keeps the rest, and moves on only when it is used up. An empty chunk is one
@@ -230,15 +309,15 @@ mod tests {
 
     impl Read for Failing {
         fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-            Err(std::io::ErrorKind::IsADirectory.into())
+            Err(std::io::Error::from_raw_os_error(libc::EISDIR))
         }
     }
 
     #[test]
-    fn lines_pass_on_a_failed_read() {
+    fn lines_should_pass_on_a_failed_read() {
         let error = Lines::new()
             .next(&mut BufReader::new(Failing))
             .expect_err("a failed read should be an error");
-        assert_eq!(error.kind(), std::io::ErrorKind::IsADirectory);
+        assert_eq!(error, OsError(libc::EISDIR));
     }
 }

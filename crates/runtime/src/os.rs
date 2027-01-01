@@ -1,0 +1,208 @@
+//! Minimal POSIX OS helpers for the `#![no_std]` runtime.
+
+use core::fmt;
+
+/// Raw POSIX errno wrapper whose `Display` output matches `std::io::Error`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OsError(pub(crate) i32);
+
+impl fmt::Display for OsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        #[cfg(miri)]
+        {
+            let msg = match self.0 {
+                libc::EBADF => "Bad file descriptor",
+                libc::EISDIR => "Is a directory",
+                libc::EMFILE => "Too many open files",
+                libc::ENOSPC => "No space left on device",
+                libc::EIO => "Input/output error",
+                libc::EINTR => "Interrupted system call",
+                libc::ENOENT => "No such file or directory",
+                libc::EACCES => "Permission denied",
+                libc::EPIPE => "Broken pipe",
+                _ => "Unknown error",
+            };
+            write!(f, "{msg} (os error {})", self.0)
+        }
+        #[cfg(not(miri))]
+        {
+            let mut buf = [0_u8; 128];
+            // SAFETY: `buf` is writable for `buf.len()` bytes; XSI `strerror_r` writes a
+            // NUL-terminated error message and returns 0 on success.
+            #[expect(unsafe_code, reason = "calls libc XSI `strerror_r`")]
+            let res = unsafe { libc::strerror_r(self.0, buf.as_mut_ptr().cast(), buf.len()) };
+            if res == 0
+                && let Some(end) = buf.iter().position(|&b| b == 0)
+                && let Ok(msg) = core::str::from_utf8(&buf[..end])
+            {
+                return write!(f, "{msg} (os error {})", self.0);
+            }
+            write!(f, "Unknown error {} (os error {})", self.0, self.0)
+        }
+    }
+}
+
+/// An owned POSIX file descriptor that closes itself on drop.
+#[derive(Debug)]
+pub(crate) struct OwnedFd(i32);
+
+impl OwnedFd {
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    pub(crate) const fn from_raw_fd(fd: i32) -> Self {
+        Self(fd)
+    }
+
+    pub(crate) const fn as_raw_fd(&self) -> i32 {
+        self.0
+    }
+}
+
+impl Drop for OwnedFd {
+    fn drop(&mut self) {
+        // SAFETY: `OwnedFd` owns `self.0` exclusively and closes it once.
+        #[expect(unsafe_code, reason = "calls libc `close`")]
+        unsafe {
+            libc::close(self.0);
+        }
+    }
+}
+
+/// Reads the current thread's POSIX `errno`.
+pub(crate) fn last_os_error() -> OsError {
+    #[cfg(target_os = "linux")]
+    // SAFETY: `__errno_location` returns a valid non-null pointer to this thread's `errno`.
+    #[expect(unsafe_code, reason = "calls glibc/musl `__errno_location`")]
+    let ptr = unsafe { libc::__errno_location() };
+    #[cfg(target_os = "macos")]
+    // SAFETY: `__error` returns a valid non-null pointer to this thread's `errno`.
+    #[expect(unsafe_code, reason = "calls Darwin `__error`")]
+    let ptr = unsafe { libc::__error() };
+    // SAFETY: the pointer returned above is readable for one `c_int`.
+    #[expect(unsafe_code, reason = "reads the thread-local errno value")]
+    let code = unsafe { *ptr };
+    OsError(code)
+}
+
+/// Writes all of `bytes` to `fd`, retrying partial writes and `EINTR`.
+/// A `write` returning `0` is treated as `EIO`.
+pub(crate) fn write_all_fd(fd: i32, mut bytes: &[u8]) -> Result<(), OsError> {
+    while !bytes.is_empty() {
+        // SAFETY: `bytes` is readable for `bytes.len()` bytes.
+        #[expect(unsafe_code, reason = "calls libc `write`")]
+        let n = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
+        if n < 0 {
+            let err = last_os_error();
+            if err.0 == libc::EINTR {
+                continue;
+            }
+            return Err(err);
+        }
+        if n == 0 {
+            return Err(OsError(libc::EIO));
+        }
+        let written = n.cast_unsigned();
+        bytes = &bytes[written..];
+    }
+    Ok(())
+}
+
+/// Reads up to `buf.len()` bytes from `fd`, retrying `EINTR`.
+pub(crate) fn read_fd(fd: i32, buf: &mut [u8]) -> Result<usize, OsError> {
+    loop {
+        // SAFETY: `buf` is writable for `buf.len()` bytes.
+        #[expect(unsafe_code, reason = "calls libc `read`")]
+        let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+        if n < 0 {
+            let err = last_os_error();
+            if err.0 == libc::EINTR {
+                continue;
+            }
+            return Err(err);
+        }
+        return Ok(n.cast_unsigned());
+    }
+}
+
+/// Duplicates `fd` to a slot at or above 3. This keeps a closed stdin, stdout, or stderr
+/// descriptor from being claimed without `std`'s `/dev/null` reopening.
+pub(crate) fn dup(fd: i32) -> Result<OwnedFd, OsError> {
+    // SAFETY: `fcntl(F_DUPFD_CLOEXEC)` accepts any integer descriptor and sets errno on failure.
+    #[expect(unsafe_code, reason = "calls libc `fcntl` with `F_DUPFD_CLOEXEC`")]
+    let new_fd = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3_i32) };
+    if new_fd < 0 {
+        Err(last_os_error())
+    } else {
+        Ok(OwnedFd(new_fd))
+    }
+}
+
+/// Returns whether `fd` refers to a terminal.
+pub(crate) fn isatty(fd: i32) -> bool {
+    // SAFETY: `isatty` accepts any integer descriptor.
+    #[expect(unsafe_code, reason = "calls libc `isatty`")]
+    let res = unsafe { libc::isatty(fd) };
+    res != 0
+}
+
+/// Opens a NUL-terminated path for writing, creating or truncating it.
+pub(crate) fn open_trunc(path_cstr: &[u8]) -> Result<OwnedFd, OsError> {
+    debug_assert_eq!(
+        path_cstr.last(),
+        Some(&0),
+        "path passed to `open_trunc` must be NUL-terminated"
+    );
+    let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC | libc::O_CLOEXEC;
+    // SAFETY: `path_cstr` is a NUL-terminated byte slice and `O_CREAT` mode is passed as `c_uint`.
+    #[expect(unsafe_code, reason = "calls libc `open`")]
+    let fd = unsafe { libc::open(path_cstr.as_ptr().cast(), flags, 0o666_u32) };
+    if fd < 0 {
+        Err(last_os_error())
+    } else {
+        Ok(OwnedFd(fd))
+    }
+}
+
+/// Writes `bytes` to the NUL-terminated path `path_cstr`, creating or truncating it.
+pub(crate) fn write_file_bytes(path_cstr: &[u8], bytes: &[u8]) -> Result<(), OsError> {
+    let fd = open_trunc(path_cstr)?;
+    write_all_fd(fd.as_raw_fd(), bytes)
+}
+
+/// Ignores `SIGPIPE` so fault reports finish instead of terminating on a broken pipe.
+pub(crate) fn ignore_sigpipe() {
+    // SAFETY: `SIGPIPE` and `SIG_IGN` are valid arguments to `signal`.
+    #[expect(unsafe_code, reason = "calls libc `signal`")]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
+}
+
+/// Restores default `SIGPIPE` handling for child-process tests.
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub(crate) fn set_sigpipe_default() {
+    // SAFETY: `SIGPIPE` and `SIG_DFL` are valid arguments to `signal`.
+    #[expect(unsafe_code, reason = "calls libc `signal`")]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+
+/// Terminates the process immediately with `code`.
+pub(crate) fn exit(code: i32) -> ! {
+    // SAFETY: `_exit` terminates the process immediately without unwinding.
+    #[expect(unsafe_code, reason = "calls libc `_exit`")]
+    unsafe {
+        libc::_exit(code)
+    }
+}
+
+/// Aborts the process immediately with `SIGABRT`.
+pub(crate) fn abort() -> ! {
+    // SAFETY: `abort` raises `SIGABRT` and never returns.
+    #[expect(unsafe_code, reason = "calls libc `abort`")]
+    unsafe {
+        libc::abort()
+    }
+}

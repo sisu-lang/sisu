@@ -3,16 +3,175 @@
 //! A helper that can call itself through an array or an `any` box takes frames for each link of
 //! a value. It runs through [`sisu_stack_grow`], so a deep value goes on to a new stack segment.
 
-use std::ffi::c_void;
+use core::ffi::c_void;
+#[cfg(not(miri))]
+use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// The stack that must be left for a helper to stay on the current segment. It holds the frames
 /// between two checks. The type fixes how many frames those are, and `sisuc` has the same value
 /// for its own walks over a type. Keep it below the 256 KiB stack of the small-stack tests.
+#[cfg(not(miri))]
 const RED_ZONE: usize = 100 * 1024;
 
 /// The size of each new stack segment. A larger size makes fewer system calls, and a deep value
 /// holds about one segment for each few thousand links.
+#[cfg(not(miri))]
 const SEGMENT: usize = 1024 * 1024;
+
+/// Lower bound of the current stack segment (0 until initialized lazily).
+#[cfg(not(miri))]
+static STACK_LIMIT: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(all(not(miri), target_os = "linux"))]
+struct PthreadAttr(libc::pthread_attr_t);
+
+#[cfg(all(not(miri), target_os = "linux"))]
+impl Drop for PthreadAttr {
+    fn drop(&mut self) {
+        // SAFETY: `PthreadAttr` wraps an initialized `pthread_attr_t` destroyed once here.
+        #[expect(unsafe_code, reason = "calls libc `pthread_attr_destroy`")]
+        unsafe {
+            libc::pthread_attr_destroy(&raw mut self.0);
+        }
+    }
+}
+
+#[cfg(all(not(miri), target_os = "linux"))]
+fn os_stack_limit() -> Option<usize> {
+    let mut attr = core::mem::MaybeUninit::<libc::pthread_attr_t>::zeroed();
+    // SAFETY: `attr` is valid writable storage for `pthread_attr_t`.
+    #[expect(unsafe_code, reason = "calls libc `pthread_attr_init`")]
+    let init = unsafe { libc::pthread_attr_init(attr.as_mut_ptr()) };
+    if init != 0 {
+        return None;
+    }
+    #[expect(
+        unsafe_code,
+        reason = "assumes `pthread_attr_t` was initialized by libc"
+    )]
+    // SAFETY: `pthread_attr_init` returned 0, so `attr` is initialized.
+    let mut attr = PthreadAttr(unsafe { attr.assume_init() });
+    // SAFETY: `pthread_self` has no preconditions and returns the current thread handle.
+    #[expect(unsafe_code, reason = "calls libc `pthread_self`")]
+    let thread = unsafe { libc::pthread_self() };
+    // SAFETY: `thread` is the current thread and `attr.0` is initialized.
+    #[expect(unsafe_code, reason = "calls libc `pthread_getattr_np`")]
+    let getattr = unsafe { libc::pthread_getattr_np(thread, &raw mut attr.0) };
+    if getattr != 0 {
+        return None;
+    }
+    let mut stack_addr = core::ptr::null_mut();
+    let mut stack_size = 0;
+    // SAFETY: `attr.0` was populated by `pthread_getattr_np`; output pointers are writable.
+    #[expect(unsafe_code, reason = "calls libc `pthread_attr_getstack`")]
+    let getstack = unsafe {
+        libc::pthread_attr_getstack(&raw const attr.0, &raw mut stack_addr, &raw mut stack_size)
+    };
+    if getstack != 0 {
+        return None;
+    }
+    Some(stack_addr.addr())
+}
+
+#[cfg(all(not(miri), target_os = "macos"))]
+fn os_stack_limit() -> Option<usize> {
+    // SAFETY: `pthread_self` has no preconditions and returns the current thread handle.
+    #[expect(unsafe_code, reason = "calls libc `pthread_self`")]
+    let thread = unsafe { libc::pthread_self() };
+    // SAFETY: `thread` is the current thread handle.
+    #[expect(unsafe_code, reason = "calls libc `pthread_get_stackaddr_np`")]
+    let top = unsafe { libc::pthread_get_stackaddr_np(thread) };
+    // SAFETY: `thread` is the current thread handle.
+    #[expect(unsafe_code, reason = "calls libc `pthread_get_stacksize_np`")]
+    let size = unsafe { libc::pthread_get_stacksize_np(thread) };
+    if top.is_null() || size == 0 {
+        return None;
+    }
+    Some(top.addr().saturating_sub(size))
+}
+
+#[cfg(not(miri))]
+fn page_size() -> usize {
+    // SAFETY: `sysconf(_SC_PAGESIZE)` has no preconditions and queries the OS page size.
+    #[expect(unsafe_code, reason = "calls libc `sysconf`")]
+    let ps = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    usize::try_from(ps).ok().filter(|&n| n > 0).unwrap_or(4096)
+}
+
+#[cfg(not(miri))]
+struct SegmentGuard {
+    base: *mut c_void,
+    total: usize,
+    prev_limit: usize,
+}
+
+#[cfg(not(miri))]
+impl Drop for SegmentGuard {
+    fn drop(&mut self) {
+        STACK_LIMIT.store(self.prev_limit, Relaxed);
+        // SAFETY: `base` and `total` come from `mmap` and `psm::on_stack` has already returned.
+        #[expect(unsafe_code, reason = "calls libc `munmap`")]
+        unsafe {
+            libc::munmap(self.base, self.total);
+        }
+    }
+}
+
+#[cfg(not(miri))]
+#[cold]
+#[expect(
+    unsafe_code,
+    reason = "maps a new stack segment and switches onto it via `psm::on_stack`"
+)]
+unsafe fn grow_and_run(
+    prev_limit: usize,
+    body: unsafe extern "C" fn(*mut c_void),
+    env: *mut c_void,
+) {
+    let ps = page_size();
+    let Some(total) = ps.checked_add(SEGMENT) else {
+        crate::os::abort()
+    };
+    // SAFETY: anonymous private mapping with `total > 0` and no backing file descriptor.
+    let base = unsafe {
+        libc::mmap(
+            core::ptr::null_mut(),
+            total,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANON,
+            -1,
+            0,
+        )
+    };
+    if base == libc::MAP_FAILED {
+        crate::os::abort()
+    }
+    // SAFETY: `base` is page-aligned and covers at least `ps` bytes from the `mmap` above.
+    let guard_page = unsafe { libc::mprotect(base, ps, libc::PROT_NONE) };
+    if guard_page != 0 {
+        // SAFETY: `base` and `total` are the mapping created above.
+        unsafe {
+            libc::munmap(base, total);
+        }
+        crate::os::abort()
+    }
+    let stack_base = base.wrapping_add(ps).cast::<u8>();
+    let _guard = SegmentGuard {
+        base,
+        total,
+        prev_limit,
+    };
+    STACK_LIMIT.store(stack_base.addr(), Relaxed);
+    let run = || {
+        // SAFETY: the caller of `sisu_stack_grow` promised `body(env)` is sound.
+        unsafe { body(env) };
+    };
+    // SAFETY: `stack_base` and `SEGMENT` are page-aligned, backed by `mmap`, guarded below by a
+    // `PROT_NONE` page, and `body` cannot unwind (`panic = "abort"`).
+    unsafe {
+        psm::on_stack(stack_base, SEGMENT, run);
+    }
+}
 
 /// Runs `body(env)` on this stack, or on a new stack segment when less than `RED_ZONE` is left.
 ///
@@ -28,10 +187,29 @@ pub unsafe extern "C" fn sisu_stack_grow(
     body: unsafe extern "C" fn(*mut c_void),
     env: *mut c_void,
 ) {
-    stacker::maybe_grow(RED_ZONE, SEGMENT, || {
+    #[cfg(miri)]
+    {
         // SAFETY: the caller promised that this call is sound.
-        unsafe { body(env) }
-    });
+        unsafe { body(env) };
+    }
+    #[cfg(not(miri))]
+    {
+        let mut limit = STACK_LIMIT.load(Relaxed);
+        if limit == 0
+            && let Some(os_limit) = os_stack_limit()
+        {
+            STACK_LIMIT.store(os_limit, Relaxed);
+            limit = os_limit;
+        }
+        let sp = psm::stack_pointer().addr();
+        if limit != 0 && sp >= limit.saturating_add(RED_ZONE) {
+            // SAFETY: the caller promised that this call is sound.
+            unsafe { body(env) };
+            return;
+        }
+        // SAFETY: the caller promised that `body(env)` is sound.
+        unsafe { grow_and_run(limit, body, env) };
+    }
 }
 
 #[cfg(test)]
@@ -42,8 +220,8 @@ pub unsafe extern "C" fn sisu_stack_grow(
 )]
 mod tests {
     use super::sisu_stack_grow;
-    use std::ffi::c_void;
-    use std::hint::black_box;
+    use core::ffi::c_void;
+    use core::hint::black_box;
 
     /// Subtracts 1 from the `i64` at `env`, and calls itself until that `i64` is 0. Each call holds
     /// 16 KiB of stack while the next call runs.

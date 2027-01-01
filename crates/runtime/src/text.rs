@@ -1,25 +1,55 @@
 //! Printing, writing and comparing text: `char`s, and strings as bytes with a length. Each
 //! type has one formatter, which both `print` and interpolation use.
 
-use std::borrow::Cow;
-use std::io::Write;
+use alloc::borrow::Cow;
+use alloc::string::String;
+use core::fmt::Write;
+
+/// Writes formatted text into a fixed byte slice without heap allocation.
+pub(crate) struct BufWriter<'a> {
+    buf: &'a mut [u8],
+    len: usize,
+}
+
+impl<'a> BufWriter<'a> {
+    pub(crate) const fn new(buf: &'a mut [u8]) -> Self {
+        Self { buf, len: 0 }
+    }
+
+    pub(crate) const fn len(&self) -> usize {
+        self.len
+    }
+}
+
+impl Write for BufWriter<'_> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let bytes = s.as_bytes();
+        let space = self.buf.len().saturating_sub(self.len);
+        if bytes.len() > space {
+            return Err(core::fmt::Error);
+        }
+        self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+        self.len += bytes.len();
+        Ok(())
+    }
+}
 
 /// The longest text of an `i64` or a `u64`: `-9223372036854775808` or `18446744073709551615`.
 const INT_BYTES: usize = 20;
 
 /// `value` in decimal, in `buffer`.
 pub(crate) fn int_text(value: i64, buffer: &mut [u8; INT_BYTES]) -> &[u8] {
-    let mut rest = &mut buffer[..];
-    write!(rest, "{value}").expect("20 bytes should hold every `i64`");
-    let len = INT_BYTES - rest.len();
+    let mut writer = BufWriter::new(buffer);
+    write!(writer, "{value}").expect("20 bytes should hold every `i64`");
+    let len = writer.len();
     &buffer[..len]
 }
 
 /// `value` in decimal, in `buffer`.
 pub(crate) fn u64_text(value: u64, buffer: &mut [u8; INT_BYTES]) -> &[u8] {
-    let mut rest = &mut buffer[..];
-    write!(rest, "{value}").expect("20 bytes should hold every `u64`");
-    let len = INT_BYTES - rest.len();
+    let mut writer = BufWriter::new(buffer);
+    write!(writer, "{value}").expect("20 bytes should hold every `u64`");
+    let len = writer.len();
     &buffer[..len]
 }
 
@@ -42,7 +72,7 @@ pub(crate) fn bool_text(value: bool) -> &'static [u8] {
 fn char_text(c: u32, buffer: &mut [u8; 4]) -> &[u8] {
     match char::from_u32(c) {
         Some(c) => c.encode_utf8(buffer).as_bytes(),
-        None => std::process::abort(),
+        None => crate::os::abort(),
     }
 }
 
@@ -85,7 +115,7 @@ pub extern "C" fn sisu_eprint_char(c: u32) {
 )]
 pub(crate) unsafe fn write(text: &[u8], out: *mut u8) -> *mut u8 {
     // SAFETY: the caller promises room for `text.len()` bytes at `out`, apart from `text`.
-    unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) };
+    unsafe { core::ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) };
     out.wrapping_add(text.len())
 }
 
@@ -169,7 +199,7 @@ pub unsafe extern "C" fn sisu_write_char(c: u32, out: *mut u8) -> *mut u8 {
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_write_str(text: *const u8, len: usize, out: *mut u8) -> *mut u8 {
     // SAFETY: the caller promises `len` readable bytes at `text`.
-    let text = unsafe { std::slice::from_raw_parts(text, len) };
+    let text = unsafe { core::slice::from_raw_parts(text, len) };
     // SAFETY: the caller promises room for `len` bytes at `out`, apart from `text`.
     unsafe { write(text, out) }
 }
@@ -191,7 +221,7 @@ pub unsafe extern "C" fn sisu_write_str(text: *const u8, len: usize, out: *mut u
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_pad(text: *mut u8, len: usize, width: usize, align: u8) -> *mut u8 {
     // SAFETY: the caller promises `len` initialized bytes at `text`.
-    let bytes = unsafe { std::slice::from_raw_parts(text, len) };
+    let bytes = unsafe { core::slice::from_raw_parts(text, len) };
     // A code point is every byte but a UTF-8 continuation byte, `0b10xx_xxxx`.
     let count = bytes
         .iter()
@@ -210,13 +240,13 @@ pub unsafe extern "C" fn sisu_pad(text: *mut u8, len: usize, width: usize, align
     let moved = unsafe { text.add(left) };
     // SAFETY: the text moves right by `left` within the writable bytes, so the ranges overlap
     // and `copy` handles that.
-    unsafe { std::ptr::copy(text, moved, len) };
+    unsafe { core::ptr::copy(text, moved, len) };
     // SAFETY: `left` is at most `pad`, so the bytes before the moved text are writable.
-    unsafe { std::ptr::write_bytes(text, b' ', left) };
+    unsafe { core::ptr::write_bytes(text, b' ', left) };
     // SAFETY: the offset `left + len` is inside the writable bytes, as above.
     let tail = unsafe { text.add(left + len) };
     // SAFETY: `pad - left` bytes from `tail` end at `len + pad`, which is writable.
-    unsafe { std::ptr::write_bytes(tail, b' ', pad - left) };
+    unsafe { core::ptr::write_bytes(tail, b' ', pad - left) };
     text.wrapping_add(len + pad)
 }
 
@@ -234,9 +264,9 @@ pub unsafe extern "C" fn sisu_pad(text: *mut u8, len: usize, width: usize, align
 unsafe fn utf8<'a>(bytes: *const u8, len: usize) -> &'a str {
     // SAFETY: the caller promises `len` readable bytes at `bytes`; a string's bytes pointer is
     // never null, even for the empty string.
-    match core::str::from_utf8(unsafe { std::slice::from_raw_parts(bytes, len) }) {
+    match core::str::from_utf8(unsafe { core::slice::from_raw_parts(bytes, len) }) {
         Ok(text) => text,
-        Err(_) => std::process::abort(),
+        Err(_) => crate::os::abort(),
     }
 }
 
@@ -253,10 +283,10 @@ unsafe fn utf8<'a>(bytes: *const u8, len: usize) -> &'a str {
 unsafe fn scalars<'a>(chars: *const u32, n: usize) -> impl Iterator<Item = char> + 'a {
     // SAFETY: the caller promises `n` readable `u32`s at `chars`; an array's elements pointer
     // is never null, even for the empty array.
-    let values = unsafe { std::slice::from_raw_parts(chars, n) };
+    let values = unsafe { core::slice::from_raw_parts(chars, n) };
     values
         .iter()
-        .map(|&c| char::from_u32(c).unwrap_or_else(|| std::process::abort()))
+        .map(|&c| char::from_u32(c).unwrap_or_else(|| crate::os::abort()))
 }
 
 /// How many code points the `len` bytes at `bytes` hold, which is the length of the `[char]`
@@ -430,7 +460,7 @@ fn skip_word(bytes: &[u8], mut at: usize) -> usize {
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_words_count(bytes: *const u8, len: usize) -> usize {
     // SAFETY: the caller promises `len` readable bytes at `bytes`.
-    let bytes = unsafe { std::slice::from_raw_parts(bytes, len) };
+    let bytes = unsafe { core::slice::from_raw_parts(bytes, len) };
     debug_assert!(
         core::str::from_utf8(bytes).is_ok(),
         "a string's bytes should be valid UTF-8"
@@ -465,7 +495,7 @@ pub unsafe extern "C" fn sisu_words_scan(
     cap: usize,
 ) -> usize {
     // SAFETY: the caller promises `len` readable bytes at `bytes`.
-    let bytes = unsafe { std::slice::from_raw_parts(bytes, len) };
+    let bytes = unsafe { core::slice::from_raw_parts(bytes, len) };
     debug_assert!(
         core::str::from_utf8(bytes).is_ok(),
         "a string's bytes should be valid UTF-8"
@@ -476,7 +506,7 @@ pub unsafe extern "C" fn sisu_words_scan(
         // SAFETY: `cap > 0`, and the caller promises `out` is writable for `2 * cap` `usize`s
         // aligned as `usize`, which matches `[MaybeUninit<usize>; 2]`.
         unsafe {
-            std::slice::from_raw_parts_mut(out.cast::<[core::mem::MaybeUninit<usize>; 2]>(), cap)
+            core::slice::from_raw_parts_mut(out.cast::<[core::mem::MaybeUninit<usize>; 2]>(), cap)
         }
     };
     let (mut count, mut at) = (0, skip_spaces(bytes, 0));
@@ -517,7 +547,7 @@ pub unsafe extern "C" fn sisu_word_next(
     start: *mut usize,
 ) -> usize {
     // SAFETY: the caller promises `len` readable bytes at `bytes`.
-    let raw = unsafe { std::slice::from_raw_parts(bytes, len) };
+    let raw = unsafe { core::slice::from_raw_parts(bytes, len) };
     let first = skip_spaces(raw, from);
     // SAFETY: the caller promises `start` is writable.
     unsafe { start.write(first) };
@@ -538,7 +568,7 @@ pub unsafe extern "C" fn sisu_word_next(
 pub unsafe extern "C" fn sisu_print_str(bytes: *const u8, len: usize) {
     // SAFETY: the caller promises `len` readable bytes at `bytes`; a string's bytes pointer
     // is never null, even for the empty string.
-    crate::print_bytes(unsafe { std::slice::from_raw_parts(bytes, len) });
+    crate::print_bytes(unsafe { core::slice::from_raw_parts(bytes, len) });
 }
 
 /// Writes the `len` bytes at `bytes` and a newline to standard error. Sisu's `eprint` calls this
@@ -555,7 +585,7 @@ pub unsafe extern "C" fn sisu_print_str(bytes: *const u8, len: usize) {
 pub unsafe extern "C" fn sisu_eprint_str(bytes: *const u8, len: usize) {
     // SAFETY: the caller promises `len` readable bytes at `bytes`; a string's bytes pointer
     // is never null, even for the empty string.
-    crate::eprint_bytes(unsafe { std::slice::from_raw_parts(bytes, len) });
+    crate::eprint_bytes(unsafe { core::slice::from_raw_parts(bytes, len) });
 }
 
 /// Compares the `a_len` bytes at `a` with the `b_len` bytes at `b`, as byte slices' `Ord`
@@ -577,9 +607,9 @@ pub unsafe extern "C" fn sisu_str_compare(
     b_len: usize,
 ) -> i64 {
     // SAFETY: the caller promises that the range of `a` is readable; the pointer is not null.
-    let a = unsafe { std::slice::from_raw_parts(a, a_len) };
+    let a = unsafe { core::slice::from_raw_parts(a, a_len) };
     // SAFETY: the caller promises that the range of `b` is readable; the pointer is not null.
-    let b = unsafe { std::slice::from_raw_parts(b, b_len) };
+    let b = unsafe { core::slice::from_raw_parts(b, b_len) };
     a.cmp(b) as i64
 }
 
