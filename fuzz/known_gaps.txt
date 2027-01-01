@@ -163,11 +163,8 @@ check/branch.rs	sisuc::check::branch::optional_depth
 check/generic.rs	<sisuc::check::Checker>::block_is_pick_neutral
 check/generic.rs	<sisuc::check::Checker>::block_picks_by_context
 check/generic.rs	<sisuc::check::Checker>::call_is_pure_pick_wait
-check/generic.rs	<sisuc::check::Checker>::if_let_rank
 check/generic.rs	<sisuc::check::Checker>::is_pick_neutral
 check/generic.rs	<sisuc::check::Checker>::is_pure_pick_wait
-check/generic.rs	<sisuc::check::Checker>::meets_late
-check/generic.rs	<sisuc::check::Checker>::meets_whole
 ## Only printing an open-local field path reaches `ast::dot` on valid programs. The generator prints plain names. `open_assoc_arithmetic_settles.sisu` reaches it.
 ast.rs	sisuc::ast::dot
 ## Only a bounded generic call with an open composite argument beside a closed sibling reaches these speculative-unification helpers. The generator does not emit that shape. `bounded_open_optional_join.sisu` reaches them.
@@ -189,9 +186,10 @@ check/infer.rs	<sisuc::check::infer::Table>::default_numeric_ty
 check/infer/resolve.rs	<sisuc::check::infer::Table>::holds_open_any
 check/infer/shape.rs	sisuc::check::infer::shape::outside_roots
 check/infer/shape.rs	sisuc::check::infer::shape::push_outside_roots
-check/interface.rs	<sisuc::check::interface::AppliedBound>::watch_len
 check/join.rs	<sisuc::check::Checker>::deferred_join_mut
 check/join.rs	<sisuc::check::join::FinalKahn>::register_or_update_producer
+## Seed shifts from the `is` expression rule skip the complex-index mut-call prelude path in the fixed seeds.
+mir/lower.rs	<sisuc::mir::lower::Lowering>::prelude_operand
 check/join.rs	sisuc::check::join::cached_open_roots
 check/join.rs	sisuc::check::join::ensure_cached_open_roots
 check/join.rs	sisuc::check::join::pick_watch_root_from

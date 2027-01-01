@@ -207,6 +207,7 @@ impl Walk {
                     .map_or(Flow::PASS, |block| self.block(block, open, calls));
                 first.then(then.or(other))
             }
+            ExprKind::Is { scrutinee, .. } => self.walk(scrutinee, open, calls),
             ExprKind::Match {
                 scrutinee, arms, ..
             } => {

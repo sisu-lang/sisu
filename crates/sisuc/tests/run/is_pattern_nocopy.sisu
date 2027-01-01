@@ -1,0 +1,59 @@
+// GIVEN counted and uncounted `NoCopy` structs in locals, struct fields, array elements, and temporaries
+// WHEN `is` tests them without moving and discards an `is` on a temporary
+// THEN live values remain usable and memory safety checks report zero leaks or bad counts
+struct Handle: NoCopy {
+    name: string
+}
+
+struct Tag: NoCopy {
+    id: i64
+}
+
+struct Holder: NoCopy {
+    tag: Tag?
+}
+
+fn make(seed: string, some: bool) -> Handle? {
+    if some {
+        Some(Handle(name: seed + "t"))
+    } else {
+        None
+    }
+}
+
+fn consume(h: Handle?) {
+    if let Some(inner) = h {
+        print(inner.name) // okh
+    } else {
+        print("none") // none
+    }
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let some = seed.len() > 0
+    let h: Handle? = Some(Handle(name: seed + "h"))
+    if !(h is None) {
+        consume(move h)
+    }
+    print(make(seed, some) is Some(_)) // true
+    print(make(seed, false) is Some(_)) // false
+    let _ = make(seed, some) is Some(_)
+
+    let tag: Tag? = Some(Tag(id: 7))
+    print(tag is Some(_)) // true
+    print(tag is None) // false
+
+    let holder = Holder(tag: Some(Tag(id: 9)))
+    print(holder.tag is Some(_)) // true
+    print(holder.tag?.id ?? 0) // 9
+
+    let mut i = seed.len() - 2
+    let tags: [Tag?] = [Some(Tag(id: 1)), None]
+    print(tags[i] is Some(_)) // true
+    i += 1
+    print(tags[i] is None) // true
+    print(holder.tag is None) // false
+    let _ = tags[0] is Some(_)
+    print(seed.len() > 0) // true
+}

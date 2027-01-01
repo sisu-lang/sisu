@@ -741,6 +741,7 @@ impl<'a> Finder<'a> {
                 then_block,
                 else_block,
             } => self.visit_if_let(pattern, value, then_block, else_block.as_ref()),
+            ExprKind::Is { scrutinee, .. } => self.visit_expr(scrutinee),
             ExprKind::Match {
                 scrutinee, arms, ..
             } => self.visit_match(scrutinee, arms),

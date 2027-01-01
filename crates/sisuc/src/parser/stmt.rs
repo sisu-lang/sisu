@@ -327,7 +327,8 @@ impl<'a> Parser<'a> {
             | TokenKind::OrOr
             | TokenKind::QuestionQuestion
             | TokenKind::Dot
-            | TokenKind::QuestionDot => ClashForm::Operator { next: next.span },
+            | TokenKind::QuestionDot
+            | TokenKind::Is => ClashForm::Operator { next: next.span },
             _ => return None,
         };
         let declared = self

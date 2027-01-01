@@ -2410,6 +2410,9 @@ impl MoveWalker<'_, '_> {
                     state,
                 );
             }
+            ExprKind::Is { scrutinee, .. } => {
+                self.prepass_expr(scrutinee, state);
+            }
             ExprKind::Match {
                 scrutinee, arms, ..
             } => {
@@ -3293,6 +3296,9 @@ impl MoveWalker<'_, '_> {
                 scrutinee, arms, ..
             } => {
                 self.walk_match(scrutinee, arms, value_branch_demand(demand, expr.ty));
+            }
+            ExprKind::Is { scrutinee, .. } => {
+                self.walk_expr(scrutinee, Demand::Read);
             }
             ExprKind::Loop { body, .. } => {
                 self.walk_loop(expr, body);
@@ -4870,6 +4876,9 @@ impl UseIndexBuilder<'_> {
                         }
                         self.visit_block(&arm.body);
                     }
+                }
+                ExprKind::Is { scrutinee, .. } => {
+                    self.visit_expr(scrutinee);
                 }
                 ExprKind::Loop { body, .. } | ExprKind::Block(body) => {
                     self.visit_block(body);

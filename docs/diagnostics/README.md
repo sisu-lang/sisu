@@ -32,7 +32,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0020](E0020.md) | error | `self` that is not the first parameter |
 | [E0021](E0021.md) | error | assignment to something that is not a place |
 | [E0023](E0023.md) | error | range with a missing bound outside an index or a string's `get` |
-| [E0024](E0024.md) | error | chained `==` or `!=` |
+| [E0024](E0024.md) | error | chained `==`, `!=`, or `is` |
 | [E0025](E0025.md) | error | comparison chain that turns around |
 | [E0026](E0026.md) | error | name taken by a built-in |
 | [E0027](E0027.md) | error | struct or enum that can never be constructed |
@@ -134,7 +134,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0128](E0128.md) | error | wrong number of sub-patterns |
 | [E0129](E0129.md) | error | name bound twice in one pattern |
 | [E0130](E0130.md) | error | `match` that does not cover every value |
-| [E0131](E0131.md) | error | `if let` or `while let` that always matches |
+| [E0131](E0131.md) | error | `is`, `if let`, or `while let` that always matches |
 | [E0132](E0132.md) | error | range written another language's way |
 | [E0133](E0133.md) | error | arm split across lines |
 | [E0134](E0134.md) | error | interpolation in a string pattern |
@@ -209,6 +209,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0204](E0204.md) | error | wrong closure parameter count |
 | [E0205](E0205.md) | error | wrong closure parameter mode |
 | [E0206](E0206.md) | error | syntax from another language |
+| [E0207](E0207.md) | error | binding in `is` pattern |
 | [W0001](W0001.md) | warning | unreachable code |
 | [W0002](W0002.md) | warning | variable that is never reassigned |
 | [W0003](W0003.md) | warning | `todo` left in the program |

@@ -3846,6 +3846,7 @@ impl Checker<'_> {
             | tir::ExprKind::If { .. }
             | tir::ExprKind::IfSome { .. }
             | tir::ExprKind::Match { .. }
+            | tir::ExprKind::Is { .. }
             | tir::ExprKind::Loop { .. }
             | tir::ExprKind::Break { .. }
             | tir::ExprKind::Continue { .. }

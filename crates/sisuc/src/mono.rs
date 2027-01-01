@@ -2381,6 +2381,7 @@ impl Mono {
                     self.block(block, args);
                 }
             }
+            K::Is { scrutinee, .. } => self.expr(scrutinee, args),
             K::Match {
                 scrutinee, arms, ..
             } => {

@@ -891,6 +891,9 @@ pub(super) fn single_term(e: &ast::Expr) -> bool {
         ExprKind::Loop { body, .. } => e.span.end() != body.span.end(),
         // The keyword starts it, unless parentheses do.
         ExprKind::Match { keyword, .. } => e.span.start() != keyword.start(),
+        ExprKind::Is {
+            scrutinee, pattern, ..
+        } => e.span != scrutinee.span.to(pattern.span),
         ExprKind::If {
             then_block,
             else_block,

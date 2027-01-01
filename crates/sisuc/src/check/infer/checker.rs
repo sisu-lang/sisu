@@ -138,6 +138,7 @@ impl Checker<'_> {
                 else_block: None, ..
             }
             | ExprKind::Match { .. }
+            | ExprKind::Is { .. }
             | ExprKind::Loop { stashed: true, .. }
             | ExprKind::Int(_)
             | ExprKind::Float(_)

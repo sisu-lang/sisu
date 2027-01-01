@@ -930,6 +930,7 @@ impl Checker<'_> {
             | tir::ExprKind::Return(_)
             | tir::ExprKind::Pop { .. }
             | tir::ExprKind::MutCall { .. }
+            | tir::ExprKind::Is { .. }
             | tir::ExprKind::ByteStr(_) => None,
         };
         self.body.memos.closure_join_fns.insert(expr.span, found);

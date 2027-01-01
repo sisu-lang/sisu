@@ -1631,3 +1631,27 @@ fn closure_expr_should_pass_check_without_stage_two_gate() {
     assert!(program.is_some(), "{ds:?}");
     assert!(ds.is_empty(), "{ds:?}");
 }
+
+// GIVEN `if` headers using `is` with a body brace, a nested braced pattern, and an open range
+// WHEN the parser parses each program
+// THEN the body brace stays the `if` body, the nested braced pattern reports E0123,
+// and the open range reports E0011
+#[test]
+fn if_is_header_should_keep_body_brace_and_reject_nested_braced_pattern() {
+    let ok_src =
+        "enum S { Idle; Busy }\nfn main() {\n    let s = S.Idle\n    if s is Idle { print(1) }\n}";
+    let parsed_ok = parsed(ok_src);
+    assert!(
+        parsed_ok.diagnostics.is_empty(),
+        "{:?}",
+        parsed_ok.diagnostics
+    );
+
+    let nested_src = "enum S { Idle; Busy }\nfn main() {\n    let s = S.Idle\n    if s is Some(Rect { w, h }) { print(1) }\n}";
+    let nested_diag = parse_diagnostic(nested_src);
+    assert_eq!(nested_diag.code(), Code::PatternForm);
+
+    let range_src = "fn main() {\n    let x = 1\n    if x is 0.. { }\n}";
+    let range_diag = parse_diagnostic(range_src);
+    assert_eq!(range_diag.code(), Code::Expected);
+}

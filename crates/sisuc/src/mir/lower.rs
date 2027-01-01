@@ -2546,6 +2546,9 @@ impl<'a> Lowering<'a> {
             } => {
                 return self.match_expr(scrutinee, *temp, arms, cover.as_deref(), e.ty, dest);
             }
+            ExprKind::Is { scrutinee, pattern } => {
+                return self.lower_is(scrutinee, pattern, dest);
+            }
             ExprKind::Loop { body, .. } => return self.loop_expr(body, e.ty, dest),
             ExprKind::TypeName(_) => unreachable!("mono should fold TypeName"),
             ExprKind::Unit
@@ -2992,6 +2995,7 @@ impl<'a> Lowering<'a> {
             | ExprKind::If { .. }
             | ExprKind::IfSome { .. }
             | ExprKind::Match { .. }
+            | ExprKind::Is { .. }
             | ExprKind::Loop { .. } => {
                 unreachable!("`into` should lower control-flow expressions directly")
             }
@@ -4707,6 +4711,7 @@ fn reset_expr_let_scopes(locals: &mut [Local], expr: &Expr, scope: BlockId) {
         | ExprKind::Equal { .. }
         | ExprKind::IfSome { .. }
         | ExprKind::Match { .. }
+        | ExprKind::Is { .. }
         | ExprKind::Loop { .. }
         | ExprKind::Break { .. }
         | ExprKind::Continue { .. }
@@ -4767,6 +4772,7 @@ fn leaves_locals(expr: &Expr) -> bool {
         | ExprKind::If { .. }
         | ExprKind::IfSome { .. }
         | ExprKind::Match { .. }
+        | ExprKind::Is { .. }
         | ExprKind::Loop { .. }
         | ExprKind::Break { .. }
         | ExprKind::Continue { .. }
@@ -5044,6 +5050,7 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
                 block_mentions(else_block, found);
             }
         }
+        ExprKind::Is { scrutinee, .. } => mentions(scrutinee, found),
         ExprKind::Match {
             scrutinee, arms, ..
         } => {

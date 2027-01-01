@@ -743,6 +743,9 @@ id($.none())
 # A call of `Stone.peek`, a `mut self` method that never changes `self`: on a `let mut` that
 # nothing reads, on a `_` name, and in the argument of a generic call, which does not rank it.
 let mut pk = $; pk.peek()
+let _is_a = $ is None
+let _is_b = $ is Some(_)
+let _is_c = !$ is None
 let mut _pk = $; _pk.peek()
 let mut _pk = $; _pk.peek
 id($.peek())

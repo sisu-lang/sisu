@@ -201,6 +201,7 @@ enum Rule {
     /// `((o)?.m(...))` of an optional class object.
     SafeMethod,
     Match,
+    Is,
 }
 
 /// The `f64` methods with an exact result and no argument.
@@ -401,6 +402,14 @@ impl Gen<'_> {
             && self.scope.vars.iter().any(|var| holds(var, ty, max))
         {
             rule = Rule::SafeElement;
+        }
+        // Choose `is` from `mut_pick` so existing `Ty::Bool` seeds keep their primary byte stream.
+        if *ty == Ty::Bool
+            && !self.ctx.one_line
+            && self.nesting < MAX_NESTING
+            && self.mut_pick(16) == 0
+        {
+            rule = Rule::Is;
         }
         let start = self.w.mark();
         if debugged {
@@ -752,6 +761,7 @@ impl Gen<'_> {
             Rule::SafeField => self.field(ty, max, true),
             Rule::SafeMethod => self.safe_method(ty, max),
             Rule::Match => self.match_expr(ty, max, synth),
+            Rule::Is => self.is_expr(),
         }
     }
 
@@ -3212,6 +3222,68 @@ impl Gen<'_> {
         self.blocks -= 1;
         self.w.text(")");
         Info::of(&parts, size, true)
+    }
+
+    /// `(scrutinee is pattern)` with a refutable, binding-free pattern, drawn only from `mut_pick`
+    /// so primary seed draws stay aligned.
+    fn is_expr(&mut self) -> Info {
+        let vars: Vec<(String, Ty, bool)> = self
+            .scope
+            .vars
+            .iter()
+            .filter(|v| match &v.ty {
+                Ty::Bool | Ty::Int(_) | Ty::Char | Ty::String | Ty::Optional(_) => true,
+                Ty::Enum { id, .. } => self.scope.enums[*id].variants.len() >= 2,
+                _ => false,
+            })
+            .map(|v| (v.name.clone(), v.ty.clone(), !v.mutable))
+            .collect();
+        let (scrutinee, tested, pure) = if !vars.is_empty() && self.mut_pick(2) == 0 {
+            vars[self.mut_pick(vars.len())].clone()
+        } else {
+            let (s, t) = match self.mut_pick(5) {
+                0 => ("true".to_string(), Ty::Bool),
+                1 => ("0".to_string(), Ty::Int(IntType::I64)),
+                2 => ("'a'".to_string(), Ty::Char),
+                3 => ("\"a\"".to_string(), Ty::String),
+                _ => (
+                    "Some(1)".to_string(),
+                    Ty::Optional(Box::new(Ty::Int(IntType::I64))),
+                ),
+            };
+            (s, t, true)
+        };
+        let pat = match &tested {
+            Ty::Bool => {
+                if self.mut_pick(2) == 0 {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                }
+            }
+            Ty::Optional(_) => {
+                if self.mut_pick(2) == 0 {
+                    "None".to_string()
+                } else {
+                    "Some(_)".to_string()
+                }
+            }
+            Ty::String => "\"a\"".to_string(),
+            Ty::Char => "'a'..='z'".to_string(),
+            Ty::Enum { id, .. } => {
+                let idx = self.mut_pick(self.scope.enums[*id].variants.len());
+                let v = &self.scope.enums[*id].variants[idx];
+                if v.fields.is_empty() {
+                    v.name.clone()
+                } else {
+                    let wilds = vec!["_"; v.fields.len()].join(", ");
+                    format!("{}({wilds})", v.name)
+                }
+            }
+            _ => "0".to_string(),
+        };
+        self.w.text(&format!("(({scrutinee}) is {pat})"));
+        Info::of(&[], 0, pure)
     }
 
     fn match_scrutinee(&mut self, tested: &Ty) -> Info {

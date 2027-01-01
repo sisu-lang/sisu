@@ -1271,6 +1271,128 @@ impl Lowering<'_> {
         });
         (target, tried)
     }
+
+    /// Dedicated read-only place resolver used only by `lower_is`, accepting counted and uncounted
+    /// `NoCopy` locals, struct fields, and index places without touching `borrowed_place`.
+    fn test_place(&mut self, e: &Expr) -> BorrowedPlace {
+        let move_only = self.is_move_only(e.ty);
+        if let ExprKind::Local(local) = &e.kind {
+            if self.borrowed.get(local.0) == Some(&true) {
+                self.consulted[local.0] = true;
+                return BorrowedPlace::Place(whole(*local));
+            }
+            if self.env_locals.get(local.0) == Some(&true)
+                || move_only
+                || (self.guarded[local.0] && !self.guard.contains(local))
+            {
+                return BorrowedPlace::Place(whole(*local));
+            }
+            return BorrowedPlace::NotBorrowable;
+        }
+        if !move_only {
+            return BorrowedPlace::NotBorrowable;
+        }
+        if let ExprKind::StructField { base, index } = &e.kind {
+            let mut place = match self.test_place(base) {
+                BorrowedPlace::Place(place) => place,
+                other => return other,
+            };
+            self.push_field(&mut place, base.ty, *index);
+            return BorrowedPlace::Place(place);
+        }
+        if let ExprKind::Index { base, index } = &e.kind {
+            let mut place = match self.test_place(base) {
+                BorrowedPlace::Place(place) => place,
+                other => return other,
+            };
+            let Some(op) = self.operand(index) else {
+                return BorrowedPlace::Diverged;
+            };
+            let at = match op {
+                Operand::Read(p)
+                    if p.projections.is_empty()
+                        && p.local.0 < self.declared.len()
+                        && self.declared[p.local.0].mutable =>
+                {
+                    let t = self.temp(index.ty);
+                    self.push(Statement::Assign {
+                        dest: Some(t),
+                        value: Rvalue::Use(Operand::Read(p)),
+                    });
+                    Operand::Read(whole(t))
+                }
+                other => other,
+            };
+            place.projections.push(Projection::Index {
+                index: at,
+                span: index.span,
+            });
+            return BorrowedPlace::Place(place);
+        }
+        BorrowedPlace::NotBorrowable
+    }
+
+    /// Lowers `scrutinee is pattern` into `dest`, testing places in place and releasing any owned
+    /// temporary on both the pass and fail paths before joining.
+    pub(super) fn lower_is(&mut self, scrutinee: &Expr, pattern: &Pattern, dest: Dest) -> Lowered {
+        let (place, owned) = match self.test_place(scrutinee) {
+            BorrowedPlace::Diverged => return None,
+            BorrowedPlace::Place(place) => (place, None),
+            BorrowedPlace::NotBorrowable => {
+                let temp = self.temp_of(scrutinee)?;
+                let counted = self.locals[temp.0].counted;
+                (whole(temp), counted.then_some(temp))
+            }
+        };
+        if let Some(temp) = owned
+            && self.tracks_scope(temp)
+        {
+            self.scope.push((temp, false));
+        }
+        let dest = self.target_dest(Type::BOOL, dest);
+        let result = match dest {
+            Dest::Discard => None,
+            Dest::Local(local) => Some(local),
+            Dest::Temp => unreachable!("target_dest should resolve Dest::Temp"),
+        };
+        let fail = self.target(Kind::Fail);
+        let mut or_tried = FxHashMap::default();
+        let _retry = self.test(pattern, &place, scrutinee.ty, fail, &mut or_tried);
+        let join = self.new_block();
+        if self.current.is_some() {
+            if let Some(out) = result {
+                self.push(Statement::Assign {
+                    dest: Some(out),
+                    value: Rvalue::Use(Operand::Const(Const::Bool(true))),
+                });
+            }
+            self.release(owned);
+            self.goto(join);
+        }
+        if let Some(fail_block) = self.targets[fail.0].block {
+            self.current = Some(fail_block);
+            if let Some(out) = result {
+                self.push(Statement::Assign {
+                    dest: Some(out),
+                    value: Rvalue::Use(Operand::Const(Const::Bool(false))),
+                });
+            }
+            self.release(owned);
+            self.goto(join);
+        }
+        if let Some(temp) = owned
+            && self.tracks_scope(temp)
+        {
+            let popped = self.scope.pop();
+            debug_assert_eq!(
+                popped,
+                Some((temp, false)),
+                "the `is` scrutinee temp should top the scope stack"
+            );
+        }
+        self.current = Some(join);
+        Some(result)
+    }
 }
 
 /// The value of `tried` that names the alternative `index`.

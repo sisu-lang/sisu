@@ -707,6 +707,12 @@ pub(crate) enum ExprKind {
         arms: Vec<Arm>,
         close: Span,
     },
+    /// `scrutinee is pattern`.
+    Is {
+        scrutinee: Box<Expr>,
+        is_span: Span,
+        pattern: Box<Pattern>,
+    },
     /// `loop { body }`; `keyword` is the `loop` token's span. `breaks`: whether a `break` in the
     /// body leaves this loop, by its label or as the innermost loop.
     Loop {
@@ -1736,6 +1742,9 @@ impl fmt::Display for Expr {
                 spaced(f, arms)?;
                 f.write_str(")")
             }
+            ExprKind::Is {
+                scrutinee, pattern, ..
+            } => write!(f, "(is {scrutinee} {pattern})"),
             ExprKind::Loop { label, body, .. } => write!(f, "(loop{} {body})", Label(label)),
             ExprKind::Return { value: None, .. } => f.write_str("(return)"),
             ExprKind::Return { value: Some(e), .. } => write!(f, "(return {e})"),

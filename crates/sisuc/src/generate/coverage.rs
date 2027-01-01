@@ -3375,6 +3375,13 @@ impl Walk {
                     self.ast_block(block);
                 }
             }
+            ast::ExprKind::Is {
+                scrutinee, pattern, ..
+            } => {
+                self.mark("ast::ExprKind::Is");
+                self.ast_expr(scrutinee);
+                self.ast_pattern(pattern);
+            }
             ast::ExprKind::Match {
                 scrutinee, arms, ..
             } => {
@@ -4785,6 +4792,10 @@ impl Walk {
                 if let Some(block) = else_block {
                     self.tir_block(block);
                 }
+            }
+            tir::ExprKind::Is { scrutinee, .. } => {
+                self.mark("tir::ExprKind::Is");
+                self.tir_expr(scrutinee, Parent::Other);
             }
             tir::ExprKind::Match {
                 scrutinee, arms, ..
@@ -11455,6 +11466,7 @@ impl<'f> Lets<'f> {
                     }
                 });
             }
+            tir::ExprKind::Is { scrutinee, .. } => self.expr(scrutinee),
             tir::ExprKind::Match {
                 scrutinee, arms, ..
             } => {
@@ -11618,6 +11630,7 @@ impl<'f> Lets<'f> {
                         .as_ref()
                         .is_none_or(|block| self.pure_block(block, reads))
             }
+            tir::ExprKind::Is { scrutinee, .. } => self.pure(scrutinee, reads),
             tir::ExprKind::Match {
                 scrutinee, arms, ..
             } => {

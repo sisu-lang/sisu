@@ -238,6 +238,9 @@ impl Parser<'_> {
         base: Height,
         reach: &mut Height,
     ) -> Result<Option<Diagnostic>, Diagnostic> {
+        if self.header && self.pattern_site == PatternSite::Is {
+            return Ok(None);
+        }
         let open = self.pos;
         let mut depth = 0;
         let close = self.tokens[open..]
@@ -304,8 +307,10 @@ impl Parser<'_> {
         };
         match self.pattern_site {
             PatternSite::Sub => {
-                matches!(next, TokenKind::Comma | TokenKind::RBrace | TokenKind::Pipe)
-                    || (!line_break && next == &TokenKind::RParen)
+                matches!(
+                    next,
+                    TokenKind::Comma | TokenKind::RBracket | TokenKind::RBrace | TokenKind::Pipe
+                ) || (!line_break && next == &TokenKind::RParen)
             }
             PatternSite::Arm => {
                 matches!(next, TokenKind::FatArrow | TokenKind::Pipe)
@@ -313,6 +318,29 @@ impl Parser<'_> {
             }
             PatternSite::Let => {
                 !line_break && matches!(next, TokenKind::Eq | TokenKind::Colon | TokenKind::Pipe)
+            }
+            PatternSite::Is => {
+                matches!(
+                    kind,
+                    TokenKind::AndAnd
+                        | TokenKind::OrOr
+                        | TokenKind::EqEq
+                        | TokenKind::NotEq
+                        | TokenKind::Lt
+                        | TokenKind::Le
+                        | TokenKind::Gt
+                        | TokenKind::Ge
+                        | TokenKind::Is
+                        | TokenKind::FatArrow
+                        | TokenKind::If
+                        | TokenKind::Comma
+                        | TokenKind::RParen
+                        | TokenKind::RBracket
+                        | TokenKind::RBrace
+                        | TokenKind::Semicolon
+                        | TokenKind::Newline
+                        | TokenKind::Eof
+                ) || (self.header && kind == &TokenKind::LBrace)
             }
         }
     }

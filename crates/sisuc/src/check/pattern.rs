@@ -90,6 +90,8 @@ struct Bound<'a> {
     /// For each `|` whose later alternatives are being checked, innermost last: the locals of
     /// its first alternative, which the later ones bind again.
     alternatives: Vec<Alternatives>,
+    /// Whether this pattern site permits binding new names (`false` for `is` expressions).
+    allow_bindings: bool,
 }
 
 impl Bound<'_> {
@@ -861,7 +863,8 @@ impl Checker<'_> {
                 open_at,
             } => {
                 let snapshot = open_at.map(|_| self.table.snapshot());
-                let mut checked = self.pattern_in_scope(pattern, ty, raw_ty, word, arm, mutable);
+                let mut checked =
+                    self.pattern_in_scope(pattern, ty, raw_ty, word, arm, mutable, true);
                 if let (Some(keyword), Some(ty), Some(at), Some(snapshot), Ok(_)) =
                     (keyword, ty, open_at, snapshot, &checked)
                 {
@@ -943,9 +946,118 @@ impl Checker<'_> {
         )
     }
 
+    /// Checks an `is` pattern expression, guarding unparenthesized `!x is P` and forbidding
+    /// bindings and irrefutable patterns.
+    pub(super) fn is_expr(
+        &mut self,
+        span: Span,
+        scrutinee: &ast::Expr,
+        pattern: &ast::Pattern,
+    ) -> Checked {
+        let scrut_checked = if let ast::ExprKind::Unary {
+            op: ast::UnaryOp::Not,
+            operand,
+        } = &scrutinee.kind
+            && scrutinee.span.end() == operand.span.end()
+        {
+            let inner = self.value_kept(operand, Use::Scrutinee);
+            let inner_ty = match &inner {
+                Ok(e) => Some(self.resolved(e.ty)),
+                Err(p) => p.ty.map(|t| self.resolved(t)),
+            };
+            if let Some(ty) = inner_ty {
+                if ty == Type::BOOL || self.table.is_open_any(ty) {
+                    if self.table.is_open_any(ty) {
+                        drop(self.table.unify(ty, Type::BOOL));
+                    }
+                    match inner {
+                        Ok(op_expr) => Ok(tir::Expr::new(
+                            tir::ExprKind::Unary {
+                                op: ast::UnaryOp::Not,
+                                operand: Box::new(op_expr),
+                            },
+                            Type::BOOL,
+                            scrutinee.span,
+                        )),
+                        Err(p) => Err(p),
+                    }
+                } else {
+                    let reported = self.error(DiagnosticKind::Mismatch {
+                        want: Expected::Types(vec!["bool".to_string()]),
+                        got: self.type_name(self.table.default_open(ty)),
+                        at: operand.span,
+                        origin: Some(MismatchOrigin::NegatedIs {
+                            open: Span::new(operand.span.start(), operand.span.start()),
+                            close: Span::new(pattern.span.end(), pattern.span.end()),
+                        }),
+                        fix: None,
+                        conversion: false,
+                        layers: false,
+                        same_iterator_name: false,
+                    });
+                    return Err(Poisoned::typed(Type::BOOL, reported));
+                }
+            } else {
+                match inner {
+                    Ok(_) => unreachable!("checked ok value always has a type"),
+                    Err(p) => return Err(Poisoned::typed(Type::BOOL, p.reported)),
+                }
+            }
+        } else {
+            self.value_kept(scrutinee, Use::Scrutinee)
+        };
+        let scrut_expr = match scrut_checked {
+            Ok(e) => e,
+            Err(p) => return Err(Poisoned::typed(Type::BOOL, p.reported)),
+        };
+        let scrut_ty = self.resolved(scrut_expr.ty);
+        let open = self.table.is_open_var(scrut_ty) && !self.table.is_open_float(scrut_ty);
+        if !matchable(scrut_ty) && !open {
+            let reported = self.error(DiagnosticKind::CannotMatch {
+                ty: self.type_name(self.table.default_open(scrut_ty)),
+                at: scrutinee.span,
+            });
+            return Err(Poisoned::typed(Type::BOOL, reported));
+        }
+        let tir_pattern = match self.pattern_in_scope(
+            pattern,
+            Some(scrut_ty),
+            Some(scrut_expr.ty),
+            "is",
+            None,
+            None,
+            false,
+        ) {
+            Ok((pat, _)) => pat,
+            Err(Some(reported)) => return Err(Poisoned::typed(Type::BOOL, reported)),
+            Err(None) => unreachable!("`is_expr` always passes `Some(scrut_ty)`"),
+        };
+        let resolved_ty = self.table.default_open(self.resolved(scrut_expr.ty));
+        if !self.table.is_open_var(resolved_ty) && self.always_matches(resolved_ty, &tir_pattern) {
+            let reported = self.error(DiagnosticKind::AlwaysMatches {
+                keyword: Unwrap::Is,
+                at: pattern.span,
+                plain: Plain::No,
+            });
+            return Err(Poisoned::typed(Type::BOOL, reported));
+        }
+        Ok(tir::Expr::new(
+            tir::ExprKind::Is {
+                scrutinee: Box::new(scrut_expr),
+                pattern: Box::new(tir_pattern),
+            },
+            Type::BOOL,
+            span,
+        ))
+    }
+
     /// `pattern` at a position of type `ty` (`None` is `Error`), its names declared in the
     /// innermost scope as `keyword` binds them; `arm` is the `match` arm it starts, if any.
     /// When it failed, the token of its own error, or `None` at an `Error` position.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "forwards site metadata including allow_bindings without an extra wrapper struct"
+    )]
     fn pattern_in_scope(
         &mut self,
         pattern: &ast::Pattern,
@@ -954,6 +1066,7 @@ impl Checker<'_> {
         keyword: &'static str,
         arm: Option<&ast::Arm>,
         mutable: Option<Span>,
+        allow_bindings: bool,
     ) -> Result<(tir::Pattern, Vec<tir::LocalId>), Option<Reported>> {
         let mut bound = Bound {
             top: pattern.span,
@@ -964,6 +1077,7 @@ impl Checker<'_> {
             order: Vec::new(),
             locals: Vec::new(),
             alternatives: Vec::new(),
+            allow_bindings,
         };
         // An `Error` position matches anything; its own error is reported.
         let Some(ty) = ty else {
@@ -1462,6 +1576,10 @@ impl Checker<'_> {
     /// The name pattern `name` at a position of type `ty`: a variant of `ty`'s enum, else a
     /// binding, unless it is a constant or an upper-case name, which `ty` has no variant of. Such
     /// a name that is poisoned gives no error and hides any outer local of that name.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles variant lookup, binding rejection in `is`, and upper-case diagnostics in one flow"
+    )]
     fn name_pattern(
         &mut self,
         name: &ast::Ident,
@@ -1488,6 +1606,29 @@ impl Checker<'_> {
                 payload: true,
                 held: false,
                 at: name.span,
+            }));
+        }
+        if !bound.allow_bindings {
+            let suggest_enum = enum_id.or_else(|| {
+                if let TypeKind::Optional(inner) = ty.kind()
+                    && let TypeKind::Enum(id, _) = self.resolved(inner).kind()
+                {
+                    Some(id.0)
+                } else {
+                    None
+                }
+            });
+            let hint = suggest_enum.and_then(|id| {
+                let variants = self.enums[id]
+                    .variants
+                    .iter()
+                    .map(|v| (v.name.name.as_str(), Definition::Variant));
+                suggestion(text, variants)
+            });
+            return Err(self.error(DiagnosticKind::BindingInIs {
+                name: text.to_string(),
+                at: name.span,
+                suggestion: hint,
             }));
         }
         let answer = self.meaning(name.name, names::Site::new(Position::Pattern, false));
@@ -2139,6 +2280,7 @@ impl Checker<'_> {
                 order: Vec::new(),
                 locals: Vec::new(),
                 alternatives: Vec::new(),
+                allow_bindings: true,
             };
             for (i, field) in fields.iter().enumerate() {
                 if let Some(decl_ty) = c.enums[enum_id.0].variants[variant].fields[i]
@@ -2274,6 +2416,9 @@ impl Checker<'_> {
     /// report nothing more. An upper-case name is taken for a variant and binds nothing. A
     /// poisoned one, or a poisoned constant, hides any outer local of that name.
     fn poison(&mut self, p: &ast::Pattern, keyword: &'static str, bound: &mut Bound<'_>) {
+        if !bound.allow_bindings {
+            return;
+        }
         match &p.kind {
             ast::PatternKind::Name(name)
                 if (self.names.constant(name.name).is_some()

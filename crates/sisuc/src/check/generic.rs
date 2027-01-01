@@ -5342,6 +5342,7 @@ impl Checker<'_> {
             | tir::ExprKind::Continue { .. }
             | tir::ExprKind::Return(_)
             | tir::ExprKind::MutCall { .. }
+            | tir::ExprKind::Is { .. }
             | tir::ExprKind::Assert { .. } => false,
         })
     }
@@ -5557,6 +5558,7 @@ impl Checker<'_> {
                 self.block_mentions_ambiguous_method(then_block)
                     || self.block_mentions_ambiguous_method(else_block)
             }
+            K::Is { scrutinee, .. } => self.mentions_ambiguous_method(scrutinee),
             K::Match { arms, .. } => arms
                 .iter()
                 .any(|arm| self.arm_mentions_ambiguous_method(arm)),
@@ -5826,6 +5828,7 @@ impl Checker<'_> {
                 } => {
                     self.block_is_pick_neutral(then_block) && self.block_is_pick_neutral(else_block)
                 }
+                K::Is { scrutinee, .. } => self.is_pick_neutral(scrutinee),
                 K::Match { arms, .. } => arms.iter().all(|arm| {
                     if let K::Block(block) = &arm.body.kind {
                         self.block_is_pick_neutral(block)
@@ -5945,6 +5948,10 @@ impl Checker<'_> {
                 then_pure
                     && (self.block_is_pick_neutral(else_block)
                         || self.block_pick_wait(else_block, |_| None) == PickWait::PureWaiting)
+            }
+            K::Is { scrutinee, .. } => {
+                self.is_pick_neutral(scrutinee)
+                    || self.pick_wait(scrutinee) == PickWait::PureWaiting
             }
             K::Match {
                 scrutinee, arms, ..
@@ -6396,7 +6403,7 @@ impl Checker<'_> {
             | K::Todo { .. }
             | K::Byte(_)
             | K::ByteStr(_) => Some(Expectation::Member),
-            K::Closure(_) => None,
+            K::Is { .. } | K::Closure(_) => None,
         })
     }
 
@@ -6458,7 +6465,8 @@ impl Checker<'_> {
                     self.forget_open_at_closed_place(val);
                 });
             }
-            tir::ExprKind::Block(tir::Block { value: None, .. })
+            tir::ExprKind::Is { .. }
+            | tir::ExprKind::Block(tir::Block { value: None, .. })
             | tir::ExprKind::Loop { stashed: true, .. }
             | tir::ExprKind::ArrayLit(_)
             | tir::ExprKind::ArrayFill { .. }
@@ -8162,6 +8170,7 @@ impl Checker<'_> {
             | K::Unary { .. }
             | K::Binary { .. }
             | K::Compare { .. }
+            | K::Is { .. }
             | K::Coalesce { .. }
             | K::Index { .. }
             | K::Range(_)

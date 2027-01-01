@@ -5,7 +5,7 @@ use std::mem;
 #[cfg(test)]
 use super::CLOSURE_SCANNED;
 use super::pattern::RangeOp;
-use super::{Height, Parser, is_place};
+use super::{Height, Parser, PatternSite, is_place};
 use crate::ast::{
     Align, Arg, BinaryOp, Block, Closure, ClosureParam, CompareOp, Expr, ExprKind, FormatSpec,
     Ident, Part, Pattern, Range as RangeExpr, Stmt, StmtKind, UnaryOp,
@@ -194,6 +194,9 @@ fn is_parenthesized(e: &Expr) -> bool {
         ExprKind::Compare { operands, .. } => operands
             .last()
             .is_some_and(|last| e.span != operands[0].span.to(last.span)),
+        ExprKind::Is {
+            scrutinee, pattern, ..
+        } => e.span != scrutinee.span.to(pattern.span),
         _ => false,
     }
 }
@@ -636,6 +639,10 @@ impl<'a> Parser<'a> {
 
     /// Precedence climbing over levels 1 to 8; `min` is the lowest level to accept.
     /// Each operator adds a level: `1 + 1 + 1` builds a tree that is as deep as it is long.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "precedence climbing keeps `==`, `!=`, `is`, and infix operators in one loop"
+    )]
     fn binary(&mut self, min: u8) -> Result<Expr, Diagnostic> {
         let base = self.depth;
         let mut lhs = self.unary()?;
@@ -652,6 +659,50 @@ impl<'a> Parser<'a> {
                     return Ok(lhs);
                 }
                 return Err(self.power_operator(&lhs, base));
+            } else if *kind == TokenKind::Is {
+                if min > 3 {
+                    return Ok(lhs);
+                }
+                let wrapped = self.depth.link();
+                self.reach(wrapped)?;
+                let is_span = self.bump().span;
+                if matches!(lhs.kind, ExprKind::Compare { .. }) && !is_parenthesized(&lhs) {
+                    return Err(DiagnosticKind::EqualityChain {
+                        at: is_span,
+                        with_is: true,
+                    }
+                    .into());
+                }
+                self.depth = base.link();
+                let pattern = self.pattern_in(PatternSite::Is)?;
+                self.depth = self.depth.max(wrapped);
+                let span = lhs.span.to(pattern.span);
+                lhs = Expr {
+                    span,
+                    kind: ExprKind::Is {
+                        scrutinee: Box::new(lhs),
+                        is_span,
+                        pattern: Box::new(pattern),
+                    },
+                };
+                if compare_op(&self.peek().kind).is_some()
+                    || matches!(
+                        self.peek().kind,
+                        TokenKind::EqEq | TokenKind::NotEq | TokenKind::Is
+                    )
+                {
+                    return Err(DiagnosticKind::EqualityChain {
+                        at: self.peek().span,
+                        with_is: true,
+                    }
+                    .into());
+                }
+                // Stop higher-precedence climbing so `x is 1 + 2` does not parse as `(x is 1) + 2`.
+                if self.peek().kind == TokenKind::StarStar
+                    || infix_op(&self.peek().kind).is_some_and(|(level, _)| level > 3)
+                {
+                    return Ok(lhs);
+                }
             } else if let Some((level, op)) = infix_op(kind) {
                 if level < min {
                     return Ok(lhs);
@@ -686,7 +737,10 @@ impl<'a> Parser<'a> {
                     {
                         return Err(err);
                     }
-                    if matches!(self.peek().kind, TokenKind::EqEq | TokenKind::NotEq) {
+                    if matches!(
+                        self.peek().kind,
+                        TokenKind::EqEq | TokenKind::NotEq | TokenKind::Is
+                    ) {
                         if let Some((last, left_cmp)) = compare_edge(&rhs, false)
                             && let Some(err) =
                                 self.comparison_bracket_error(last, left_cmp, self.peek().span)
@@ -700,6 +754,7 @@ impl<'a> Parser<'a> {
                         }
                         return Err(DiagnosticKind::EqualityChain {
                             at: self.peek().span,
+                            with_is: self.peek().kind == TokenKind::Is,
                         }
                         .into());
                     }
@@ -970,6 +1025,9 @@ impl<'a> Parser<'a> {
                             stack.push(operand);
                         }
                     }
+                }
+                ExprKind::Is { scrutinee, .. } if !is_parenthesized(scrutinee) => {
+                    stack.push(scrutinee);
                 }
                 _ => {}
             }

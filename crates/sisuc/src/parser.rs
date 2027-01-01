@@ -259,6 +259,8 @@ enum PatternSite {
     Let,
     /// A pattern inside `( )` or `{ }` of another pattern.
     Sub,
+    /// The pattern on the right-hand side of an `is` expression.
+    Is,
 }
 
 #[expect(

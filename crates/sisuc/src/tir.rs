@@ -1321,6 +1321,11 @@ pub(crate) enum ExprKind {
         cover: Option<Box<BranchCover>>,
         cover_header: Option<Span>,
     },
+    /// `scrutinee is pattern`, yielding a `bool` without moving or binding.
+    Is {
+        scrutinee: Box<Expr>,
+        pattern: Box<Pattern>,
+    },
     /// `loop { body }`. `crossed` says that a `break` inside a nested loop ends this one: only
     /// then does a walk for its `break` values enter the nested loops. `stashed` says that a
     /// `break` of this loop stays in an outer stash, so outer joins convert at the loop top. Only
@@ -1880,6 +1885,7 @@ impl ExprKind {
                         .iter()
                         .any(|arm| arm.guard.as_ref().is_some_and(Expr::exits) || arm.body.exits())
             }
+            ExprKind::Is { scrutinee, .. } => scrutinee.exits(),
             ExprKind::Slice {
                 base, start, end, ..
             } => base.exits() || start.iter().chain(end).any(|bound| bound.exits()),
@@ -2009,6 +2015,7 @@ impl ExprKind {
                             || block_has_move_flag(&arm.body)
                     })
             }
+            ExprKind::Is { scrutinee, .. } => scrutinee.has_move,
             ExprKind::Slice {
                 base, start, end, ..
             } => base.has_move || start.iter().chain(end).any(|bound| bound.has_move),
@@ -2197,6 +2204,7 @@ impl Expr {
                     mode.visit_block(&mut arm.body);
                 }
             }
+            ExprKind::Is { scrutinee, .. } => mode.visit_expr(scrutinee),
             ExprKind::Slice {
                 base, start, end, ..
             } => {
@@ -2428,7 +2436,8 @@ impl Expr {
                 }
                 back.each_block_type_mut(f);
             }
-            ExprKind::Int(_)
+            ExprKind::Is { .. }
+            | ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
@@ -2694,6 +2703,10 @@ impl Expr {
                     arm.guard.iter().for_each(|g| g.visit_nodes(f));
                     arm.body.visit_nodes(f);
                 }
+            }
+            K::Is { scrutinee, pattern } => {
+                scrutinee.visit_nodes(f);
+                pattern.visit_nodes(f);
             }
             K::Slice {
                 base, start, end, ..
@@ -3246,6 +3259,13 @@ impl Printer<'_> {
                     self.block(f, &arm.body)?;
                     f.write_str(")")?;
                 }
+                f.write_str(")")
+            }
+            ExprKind::Is { scrutinee, pattern } => {
+                f.write_str("(is ")?;
+                self.expr(f, scrutinee)?;
+                f.write_str(" ")?;
+                self.pattern(f, pattern, scrutinee.ty)?;
                 f.write_str(")")
             }
             ExprKind::Loop { body, .. } => {
@@ -5349,6 +5369,7 @@ mod tests {
                 ExprKind::MutCall { .. } => 53,
                 ExprKind::ByteStr(_) => 54,
                 ExprKind::Closure { .. } => 55,
+                ExprKind::Is { .. } => 56,
             }
         }
 

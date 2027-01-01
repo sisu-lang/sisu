@@ -3798,6 +3798,7 @@ impl Checker<'_> {
             ExprKind::If { .. }
             | ExprKind::IfSome { .. }
             | ExprKind::Match { .. }
+            | ExprKind::Is { .. }
             | ExprKind::Loop { stashed: true, .. }
             | ExprKind::Int(_)
             | ExprKind::Float(_)
@@ -4246,6 +4247,7 @@ pub(super) fn value_positions(e: &mut tir::Expr, f: &mut dyn FnMut(&mut tir::Exp
         ExprKind::If { .. }
         | ExprKind::IfSome { .. }
         | ExprKind::Match { .. }
+        | ExprKind::Is { .. }
         | ExprKind::Loop { stashed: true, .. }
         | ExprKind::Int(_)
         | ExprKind::Float(_)

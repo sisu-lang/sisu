@@ -643,6 +643,10 @@ fn walk_loop_header(map: &mut CoverageMap, cover: &mut tir::LoopCover, body: &mu
             *slot = Some(header_cover);
             walk_if_blocks(map, then_block, else_block.as_deref_mut());
         }
+        tir::ExprKind::Is {
+            scrutinee,
+            pattern: _,
+        } => walk_expr(map, scrutinee),
         tir::ExprKind::Match {
             scrutinee,
             arms,
@@ -908,6 +912,10 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
             }
             walk_if_blocks(map, then_block, else_block.as_deref_mut());
         }
+        tir::ExprKind::Is {
+            scrutinee,
+            pattern: _,
+        } => walk_expr(map, scrutinee),
         tir::ExprKind::Match {
             scrutinee,
             temp: _,

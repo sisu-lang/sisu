@@ -34,6 +34,7 @@ mod function_values;
 mod generics;
 mod integer_literals;
 pub(crate) mod interfaces;
+mod is_pattern;
 mod iterators;
 pub(super) mod joins;
 mod let_else;

@@ -258,6 +258,7 @@ codes! {
     ClosureParamCount = "E0204",
     ClosureParamMode = "E0205",
     ForeignSyntax = "E0206",
+    BindingInIs = "E0207",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -733,6 +734,12 @@ pub(crate) enum DiagnosticKind {
     },
     /// A syntax habit from another language (`ForeignSyntax`).
     ForeignSyntax { form: ForeignSyntaxForm, at: Span },
+    /// A binding name inside an `is` pattern expression (`E0207`).
+    BindingInIs {
+        name: String,
+        at: Span,
+        suggestion: Option<Suggestion>,
+    },
     /// An attribute at `at` written in another way (`AttributeForm`).
     AttributeForm { at: Span, kind: AttributeFormKind },
     /// An attribute at `at` that marks no declaration (`AttributeMisplaced`). `trailing` is true
@@ -929,7 +936,7 @@ pub(crate) enum DiagnosticKind {
     /// A range at `at` where it is not allowed, in the way that `form` says.
     RangeOutsideFor { at: Span, form: RangeForm },
     /// A second `==`, `!=` or `is` at `at` in one chain.
-    EqualityChain { at: Span },
+    EqualityChain { at: Span, with_is: bool },
     /// A comparison at `at` that turns a chain around.
     ComparisonDirection { at: Span },
     /// The built-in `name`, at `at`, taken by a class, function, constant, enum, variant or
@@ -2198,6 +2205,8 @@ pub(crate) enum Unwrap {
     LetElse,
     /// A `let` with a pattern and no `else`.
     Let,
+    /// An `is` pattern expression.
+    Is,
 }
 
 impl Unwrap {
@@ -2207,6 +2216,7 @@ impl Unwrap {
             Unwrap::WhileLet => "while let",
             Unwrap::LetElse => "let ... else",
             Unwrap::Let => "let",
+            Unwrap::Is => "is",
         }
     }
 }
@@ -2608,6 +2618,8 @@ pub(crate) enum MismatchOrigin {
     Inferred { at: Span, param: String, ty: String },
     /// The rule that `!` takes a `bool`, with optional help for an integer operand.
     LogicalNot { help: Option<String> },
+    /// `!x is P` on a non-`bool` `x`, with insertion spans for `(` and `)`.
+    NegatedIs { open: Span, close: Span },
     /// The rule that a shift amount is an `i64`.
     ShiftAmount,
 }
@@ -2641,7 +2653,9 @@ impl MismatchOrigin {
                 Some(at),
                 format!("this argument gives `{param}` the type `{ty}`"),
             ),
-            Self::LogicalNot { .. } => (None, "`!` takes a `bool`".to_string()),
+            Self::LogicalNot { .. } | Self::NegatedIs { .. } => {
+                (None, "`!` takes a `bool`".to_string())
+            }
             Self::ShiftAmount => (None, "a shift amount is an `i64`".to_string()),
         }
     }
@@ -5955,6 +5969,19 @@ impl From<DiagnosticKind> for Diagnostic {
                         .with_help("write `x => body`, `(x: Type) => body` or `() => body`")
                 }
             },
+            DiagnosticKind::BindingInIs {
+                name,
+                at,
+                suggestion,
+            } => {
+                let help = match suggestion {
+                    Some(Suggestion { name: variant, .. }) => format!(
+                        "did you mean `{variant}`? Use `_` to ignore a value, or `if let` to bind it"
+                    ),
+                    None => "use `_` to ignore a value, or `if let` to bind it".to_string(),
+                };
+                Diagnostic::coded(code, at, format!("`is` cannot bind `{name}`")).with_help(help)
+            }
             DiagnosticKind::AttributeForm { at, kind } => match kind {
                 AttributeFormKind::SameLine { next, gap, indent } => {
                     Diagnostic::coded(code, at, "attribute on the same line as what follows it")
@@ -6403,9 +6430,14 @@ impl From<DiagnosticKind> for Diagnostic {
                 }
             }
             DiagnosticKind::RangeOutsideFor { at, form } => form.diagnostic(code, at),
-            DiagnosticKind::EqualityChain { at } => {
-                Diagnostic::coded(code, at, "`==`, `!=` and `is` do not chain")
-                    .with_help("join the comparisons with `&&`")
+            DiagnosticKind::EqualityChain { at, with_is } => {
+                if with_is {
+                    Diagnostic::coded(code, at, "`is` does not chain with comparisons or equality")
+                        .with_help("add parentheses")
+                } else {
+                    Diagnostic::coded(code, at, "`==` and `!=` do not chain")
+                        .with_help("join the comparisons with `&&`")
+                }
             }
             DiagnosticKind::ComparisonDirection { at } => {
                 Diagnostic::coded(code, at, "a comparison chain must go in one direction")
@@ -6578,9 +6610,29 @@ impl From<DiagnosticKind> for Diagnostic {
                     Diagnostic::coded(code, at, format!("expected {want}, found `{got}`"));
                 // A rule labels the mistake. No diagnostic points into the prelude, so a fact
                 // there is a note.
-                let not_int_help = match &origin {
-                    Some(MismatchOrigin::LogicalNot { help }) => help.clone(),
-                    _ => None,
+                let (not_int_help, negated_is_fix) = match &origin {
+                    Some(MismatchOrigin::LogicalNot { help }) => (help.clone(), None),
+                    Some(MismatchOrigin::NegatedIs { open, close }) => (
+                        Some(
+                            "`!` binds tighter than `is`; wrap the `is` expression in parentheses"
+                                .to_string(),
+                        ),
+                        Some(Fix {
+                            message: "wrap the `is` expression in parentheses".to_string(),
+                            safe: true,
+                            edits: vec![
+                                Edit {
+                                    span: *open,
+                                    replacement: "(".to_string(),
+                                },
+                                Edit {
+                                    span: *close,
+                                    replacement: ")".to_string(),
+                                },
+                            ],
+                        }),
+                    ),
+                    _ => (None, None),
                 };
                 d = match origin.map(|origin| origin.text(&want)) {
                     Some((None, text)) => d.with_label(text),
@@ -6590,6 +6642,9 @@ impl From<DiagnosticKind> for Diagnostic {
                 };
                 if let Some(help) = not_int_help {
                     d = d.with_help(help);
+                }
+                if let Some(neg_fix) = negated_is_fix {
+                    d = d.with_fix(neg_fix);
                 }
                 if conversion {
                     d = d.with_help(
@@ -8656,6 +8711,7 @@ impl From<DiagnosticKind> for Diagnostic {
                     "`while let` always matches here, so the pattern never ends the loop",
                 ),
                 Unwrap::Let => unreachable!("a `let` with no `else` reports E0174, not E0131"),
+                Unwrap::Is => Diagnostic::coded(code, at, "`is` always matches here"),
             },
             DiagnosticKind::ForeignRange { form, at } => match form {
                 ForeignRange::Exclusive { start, end, remove } => {

@@ -685,6 +685,9 @@ impl Checker<'_> {
                 arms,
                 close,
             } => self.match_expr(e.span, *keyword, *close, scrutinee, arms, expected),
+            ExprKind::Is {
+                scrutinee, pattern, ..
+            } => self.is_expr(e.span, scrutinee, pattern),
             ExprKind::Loop {
                 label,
                 keyword,
@@ -1883,7 +1886,8 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         | tir::ExprKind::Break { .. }
         | tir::ExprKind::Continue { .. }
         | tir::ExprKind::Return(_)
-        | tir::ExprKind::MutCall { .. } => None,
+        | tir::ExprKind::MutCall { .. }
+        | tir::ExprKind::Is { .. } => None,
     }
 }
 
@@ -2056,6 +2060,7 @@ impl Checker<'_> {
                 | tir::ExprKind::Continue { .. }
                 | tir::ExprKind::Return(_)
                 | tir::ExprKind::MutCall { .. }
+                | tir::ExprKind::Is { .. }
                 | tir::ExprKind::Assert { .. } => ArrayBranches::Clean,
             }
         })

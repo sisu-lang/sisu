@@ -45,6 +45,7 @@ enum Kind {
     Extend
     Type
     Match
+    Is
     NoneKw
     SelfKw
     SelfType
@@ -247,6 +248,7 @@ fn keyword(word: string) -> Kind {
         "extend" => Kind.Extend
         "type" => Kind.Type
         "match" => Kind.Match
+        "is" => Kind.Is
         "None" => Kind.NoneKw
         "self" => Kind.SelfKw
         "Self" => Kind.SelfType
@@ -572,7 +574,7 @@ fn is_word(kind: Kind) -> bool {
     match kind {
         Ident | Underscore | Fn | Let | Mut | Var | Reserved | Todo | If | Else | While | For |
         Loop | In | Return | Break | Continue | Struct | Const | Enum | Interface |
-        Extend | Type | Match | NoneKw | SelfKw | SelfType | True | False => true
+        Extend | Type | Match | Is | NoneKw | SelfKw | SelfType | True | False => true
         _ => false
     }
 }
