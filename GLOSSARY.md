@@ -584,8 +584,6 @@ _Avoid_: trait object, existential
 
 ## Functions and closures
 
-Milestone 9 adds these.
-
 **Function type**:
 The type of a function value, written `(i64, i64) -> bool`: the parameter
 types in order, then the return type. It has no labels.
@@ -611,8 +609,6 @@ The counted heap block that holds the copied captures of a closure. A named
 function or capture-free closure uses a null environment pointer.
 
 ## Iterators
-
-Milestone 9 adds these.
 
 **Iterator**:
 A value that conforms to `Iterator` and gives its elements one at a time
