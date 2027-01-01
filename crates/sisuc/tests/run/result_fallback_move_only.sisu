@@ -5,11 +5,11 @@ struct File: NoCopy {
     name: string
 }
 
-fn open_file(ok: bool) -> File | string {
+fn open_file(ok: bool, tag: string) -> File | string {
     if ok {
-        Ok(File(name: "a.txt"))
+        Ok(File(name: "a.txt:" + tag))
     } else {
-        Err("missing")
+        Err("missing:" + tag)
     }
 }
 
@@ -21,31 +21,35 @@ struct MoveErr: NoCopy, Error {
     }
 }
 
-fn open_num(ok: bool) -> i64 | MoveErr {
+fn open_num(ok: bool, tag: string) -> i64 | MoveErr {
     if ok {
         Ok(9)
     } else {
-        Err(MoveErr(msg: "no"))
+        Err(MoveErr(msg: "no:" + tag))
     }
 }
 
 fn main() {
-    let f1 = open_file(true) ?? File(name: "fb")
-    print(f1.name) // a.txt
+    let tag = read_line() ?? "ok"
+    let yes = tag == "ok"
+    let no = tag != "ok"
 
-    let r = open_file(true)
-    let f2 = (move r) ?? File(name: "fb")
-    print(f2.name) // a.txt
+    let f1 = open_file(yes, tag) ?? File(name: "fb:" + tag)
+    print(f1.name) // a.txt:ok
 
-    let f3 = open_file(false) ?? File(name: "fb")
-    print(f3.name) // fb
+    let r = open_file(yes, tag)
+    let f2 = (move r) ?? File(name: "fb:" + tag)
+    print(f2.name) // a.txt:ok
 
-    print(open_num(true) ?? 0) // 9
-    print(open_num(false) ?? 4) // 4
+    let f3 = open_file(no, tag) ?? File(name: "fb:" + tag)
+    print(f3.name) // fb:ok
 
-    let rn1 = open_num(true)
+    print(open_num(yes, tag) ?? 0) // 9
+    print(open_num(no, tag) ?? 4) // 4
+
+    let rn1 = open_num(yes, tag)
     print((move rn1) ?? 0) // 9
 
-    let rn2 = open_num(false)
+    let rn2 = open_num(no, tag)
     print(rn2 ?? 5) // 5
 }

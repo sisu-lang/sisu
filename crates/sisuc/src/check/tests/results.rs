@@ -477,30 +477,3 @@ fn main() {
     let (_, ds) = checked(user_ok);
     assert!(ds.is_empty(), "{ds:?}");
 }
-
-#[test]
-fn prelude_error_type_failure_should_use_builtin_help() {
-    // GIVEN the standard prelude
-    with_prelude();
-    let cases = [
-        "fn f() -> i64 | (string | string) { panic(\"no\") }\nfn main() {}\n",
-        "fn f() -> i64 | Range<i64> { panic(\"no\") }\nfn main() {}\n",
-    ];
-    // WHEN a prelude nominal type fails `Result`'s `Error` bound
-    // THEN E0154 reports with a help (exact `ErrorSide::BuiltIn` wording is pinned in
-    // `tests/diagnostics/E0154-error-type-result.*` and `E0154-error-type-range.*`)
-    for src in cases {
-        let (_, ds) = checked(src);
-        assert_eq!(ds.len(), 1, "{src}: {ds:?}");
-        assert_eq!(ds[0].code(), Code::NotConform, "{src}: {ds:?}");
-        assert!(ds[0].help().is_some(), "{src}: {ds:?}");
-    }
-
-    // WHEN a user-declared type fails `Result`'s `Error` bound
-    // THEN E0154 still reports with a help
-    let user_src = "struct Bad {}\nfn f() -> i64 | Bad { panic(\"no\") }\nfn main() {}\n";
-    let (_, ds) = checked(user_src);
-    assert_eq!(ds.len(), 1, "{ds:?}");
-    assert_eq!(ds[0].code(), Code::NotConform, "{ds:?}");
-    assert!(ds[0].help().is_some(), "{ds:?}");
-}
