@@ -303,25 +303,40 @@ fn regions(
     let shape = Shape::new(function, &graph, &tree);
     let clobbers = clobbers.then(|| Clobbers::new(function, &tree));
     let env_mask = function.env_mask();
-    let mut roots = FxHashMap::default();
+    let mut roots: FxHashMap<LocalId, RootKills> = FxHashMap::default();
+    let mut root_kills_buf = Vec::new();
     let mut scratch = Scratch::new(function.blocks.len());
     for (i, local) in function.locals.iter().enumerate() {
         if local.counted && wanted(LocalId(i)) {
-            let local = LocalId(i);
-            let root = root(function, local);
-            let root = root.map(|root| {
-                &*roots
-                    .entry(root)
-                    .or_insert_with(|| Kills::new(&mentions[root.0], &tree))
+            let local_id = LocalId(i);
+            root_kills_buf.clear();
+            let root = root(function, local_id).map(|root_id| {
+                let entry = roots.entry(root_id).or_insert_with(|| {
+                    RootKills::new(
+                        &mentions.events[root_id.0],
+                        &mentions.writes[root_id.0],
+                        function.locals[root_id.0].move_only,
+                        &tree,
+                    )
+                });
+                let move_only_ancestors = local.move_only && function.locals[root_id.0].move_only;
+                entry.matching(
+                    local_id,
+                    root_id,
+                    &mentions.direct_borrows,
+                    move_only_ancestors,
+                    &mut root_kills_buf,
+                );
+                (&*entry, root_kills_buf.as_slice())
             });
             let region = Region {
                 function,
                 graph: &graph,
                 tree: &tree,
                 shape: &shape,
-                local,
+                local: local_id,
                 scope: function.locals[i].scope.0,
-                events: &mentions[i],
+                events: &mentions.events[i],
                 env_mask: env_mask.as_deref(),
                 root,
                 clobbers: clobbers.as_ref().filter(|clobbers| clobbers.unstable[i]),
@@ -333,6 +348,7 @@ fn regions(
 }
 
 /// Where a binding's root is consumed, assigned, released or written.
+#[derive(Default)]
 struct Kills {
     /// In block and statement order.
     events: Vec<Event>,
@@ -341,16 +357,585 @@ struct Kills {
 }
 
 impl Kills {
-    fn new(events: &[Event], tree: &Tree) -> Self {
-        let events: Vec<Event> = events
+    fn from_events(events: Vec<Event>, tree: &Tree) -> Self {
+        let mut kills = Kills {
+            events,
+            pres: Vec::new(),
+        };
+        kills.finalize(tree);
+        kills
+    }
+
+    fn finalize(&mut self, tree: &Tree) {
+        if self.events.is_empty() {
+            return;
+        }
+        self.pres.clear();
+        self.pres
+            .extend(self.events.iter().map(|event| tree.pre(event.block)));
+        self.pres.sort_unstable();
+        self.pres.dedup();
+    }
+}
+
+/// One step along a projection path for borrow-kill overlap checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum PathStep {
+    Field(usize),
+    ConstIndex(i64),
+    AnyIndex,
+    Some,
+    Box,
+    Payload,
+}
+
+#[deny(clippy::wildcard_enum_match_arm)]
+fn path_steps(projections: &[Projection]) -> Vec<PathStep> {
+    projections
+        .iter()
+        .map(|projection| match projection {
+            Projection::StructField { index } => PathStep::Field(*index),
+            Projection::Index { index, .. } => match index_atom(index) {
+                Some(IndexAtom::Const(value)) => PathStep::ConstIndex(value),
+                Some(IndexAtom::Local(_)) | None => PathStep::AnyIndex,
+            },
+            Projection::Some => PathStep::Some,
+            Projection::Box => PathStep::Box,
+            Projection::Payload { .. } => PathStep::Payload,
+        })
+        .collect()
+}
+
+/// Stops before the first `Index`, `Box`, or `Some` because `prepare_unique` copies that
+/// container when shared.
+#[deny(clippy::wildcard_enum_match_arm)]
+fn make_unique_steps(projections: &[Projection]) -> Vec<PathStep> {
+    let mut steps = Vec::new();
+    for projection in projections {
+        match projection {
+            Projection::StructField { index } => steps.push(PathStep::Field(*index)),
+            Projection::Payload { .. } => steps.push(PathStep::Payload),
+            Projection::Index { .. } | Projection::Box | Projection::Some => break,
+        }
+    }
+    steps
+}
+
+/// Direct borrow definition recorded for one local.
+#[derive(Clone)]
+enum DirectBorrow {
+    None,
+    One {
+        parent: LocalId,
+        steps: Vec<PathStep>,
+    },
+    Whole,
+}
+
+#[derive(Clone, Copy)]
+enum CursorPos {
+    Whole,
+    At(usize),
+    Off { last_node: usize },
+}
+
+#[derive(Clone, Copy)]
+struct TrieCursor {
+    pos: CursorPos,
+    wild_head: Option<usize>,
+}
+
+#[derive(Clone, Copy)]
+enum CursorState {
+    Visiting,
+    Done(TrieCursor),
+}
+
+#[derive(Default)]
+struct KillNode {
+    /// Writes ending at this node.
+    exact: Kills,
+    /// Writes ending strictly below this node.
+    below: Kills,
+    /// Nearest strict ancestor with a non-empty `exact`.
+    parent_exact: Option<usize>,
+    fields: FxHashMap<usize, usize>,
+    const_indices: FxHashMap<i64, usize>,
+    /// Leaf summary of every write under any `ConstIndex` child.
+    any_const_index: Option<usize>,
+    any_index: Option<usize>,
+    some_child: Option<usize>,
+    box_child: Option<usize>,
+    payload_child: Option<usize>,
+}
+
+/// Per-root trie of write events keyed by projection path.
+struct KillTrie {
+    nodes: Vec<KillNode>,
+    cursors: FxHashMap<LocalId, CursorState>,
+    wild_links: Vec<(usize, Option<usize>)>,
+}
+
+impl KillTrie {
+    fn new() -> Self {
+        KillTrie {
+            nodes: vec![KillNode::default()],
+            cursors: FxHashMap::default(),
+            wild_links: Vec::new(),
+        }
+    }
+
+    fn new_node(&mut self) -> usize {
+        let id = self.nodes.len();
+        self.nodes.push(KillNode::default());
+        id
+    }
+
+    fn child_or_insert(&mut self, node: usize, step: PathStep) -> usize {
+        match step {
+            PathStep::Field(field) => {
+                if let Some(&child) = self.nodes[node].fields.get(&field) {
+                    child
+                } else {
+                    let child = self.new_node();
+                    self.nodes[node].fields.insert(field, child);
+                    child
+                }
+            }
+            PathStep::ConstIndex(index) => {
+                if let Some(&child) = self.nodes[node].const_indices.get(&index) {
+                    child
+                } else {
+                    let child = self.new_node();
+                    self.nodes[node].const_indices.insert(index, child);
+                    child
+                }
+            }
+            PathStep::AnyIndex => {
+                if let Some(child) = self.nodes[node].any_index {
+                    child
+                } else {
+                    let child = self.new_node();
+                    self.nodes[node].any_index = Some(child);
+                    child
+                }
+            }
+            PathStep::Some => {
+                if let Some(child) = self.nodes[node].some_child {
+                    child
+                } else {
+                    let child = self.new_node();
+                    self.nodes[node].some_child = Some(child);
+                    child
+                }
+            }
+            PathStep::Box => {
+                if let Some(child) = self.nodes[node].box_child {
+                    child
+                } else {
+                    let child = self.new_node();
+                    self.nodes[node].box_child = Some(child);
+                    child
+                }
+            }
+            PathStep::Payload => {
+                if let Some(child) = self.nodes[node].payload_child {
+                    child
+                } else {
+                    let child = self.new_node();
+                    self.nodes[node].payload_child = Some(child);
+                    child
+                }
+            }
+        }
+    }
+
+    fn insert(&mut self, steps: &[PathStep], event: Event) {
+        let mut node = 0;
+        for &step in steps {
+            count(1);
+            self.nodes[node].below.events.push(event);
+            if let PathStep::ConstIndex(_) = step {
+                let summary = if let Some(id) = self.nodes[node].any_const_index {
+                    id
+                } else {
+                    let id = self.new_node();
+                    self.nodes[node].any_const_index = Some(id);
+                    id
+                };
+                self.nodes[summary].exact.events.push(event);
+            }
+            node = self.child_or_insert(node, step);
+        }
+        self.nodes[node].exact.events.push(event);
+    }
+
+    fn finish(&mut self, tree: &Tree) {
+        for node in &mut self.nodes {
+            node.exact.finalize(tree);
+            node.below.finalize(tree);
+        }
+        let mut stack = vec![(0usize, None::<usize>)];
+        while let Some((node, nearest)) = stack.pop() {
+            self.nodes[node].parent_exact = nearest;
+            let next_nearest = if self.nodes[node].exact.events.is_empty() {
+                nearest
+            } else {
+                Some(node)
+            };
+            for &child in self.nodes[node].fields.values() {
+                stack.push((child, next_nearest));
+            }
+            for &child in self.nodes[node].const_indices.values() {
+                stack.push((child, next_nearest));
+            }
+            for child in [
+                self.nodes[node].any_index,
+                self.nodes[node].some_child,
+                self.nodes[node].box_child,
+                self.nodes[node].payload_child,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                stack.push((child, next_nearest));
+            }
+        }
+    }
+
+    fn advance(&mut self, mut cursor: TrieCursor, steps: &[PathStep]) -> TrieCursor {
+        for &step in steps {
+            count(1);
+            let CursorPos::At(node) = cursor.pos else {
+                break;
+            };
+            let next = match step {
+                PathStep::Field(field) => self.nodes[node].fields.get(&field).copied(),
+                PathStep::ConstIndex(index) => {
+                    if let Some(ai) = self.nodes[node].any_index {
+                        let head = self.wild_links.len();
+                        self.wild_links.push((ai, cursor.wild_head));
+                        cursor.wild_head = Some(head);
+                    }
+                    self.nodes[node].const_indices.get(&index).copied()
+                }
+                PathStep::AnyIndex => {
+                    if let Some(summary) = self.nodes[node].any_const_index {
+                        let head = self.wild_links.len();
+                        self.wild_links.push((summary, cursor.wild_head));
+                        cursor.wild_head = Some(head);
+                    }
+                    self.nodes[node].any_index
+                }
+                PathStep::Some => self.nodes[node].some_child,
+                PathStep::Box => self.nodes[node].box_child,
+                PathStep::Payload => self.nodes[node].payload_child,
+            };
+            cursor.pos = match next {
+                Some(child) => CursorPos::At(child),
+                None => CursorPos::Off { last_node: node },
+            };
+        }
+        cursor
+    }
+
+    fn cursor(&mut self, local: LocalId, root: LocalId, direct: &[DirectBorrow]) -> TrieCursor {
+        if local == root {
+            count(1);
+            return TrieCursor {
+                pos: CursorPos::At(0),
+                wild_head: None,
+            };
+        }
+        if let Some(CursorState::Done(done)) = self.cursors.get(&local) {
+            count(1);
+            return *done;
+        }
+        let mut chain = Vec::new();
+        let mut cur = local;
+        let mut resolved = loop {
+            count(1);
+            if cur == root {
+                break TrieCursor {
+                    pos: CursorPos::At(0),
+                    wild_head: None,
+                };
+            }
+            match self.cursors.get(&cur) {
+                Some(CursorState::Done(done)) => break *done,
+                Some(CursorState::Visiting) => {
+                    break TrieCursor {
+                        pos: CursorPos::Whole,
+                        wild_head: None,
+                    };
+                }
+                None => {}
+            }
+            match &direct[cur.0] {
+                DirectBorrow::One { parent, .. } => {
+                    self.cursors.insert(cur, CursorState::Visiting);
+                    chain.push(cur);
+                    cur = *parent;
+                }
+                DirectBorrow::None | DirectBorrow::Whole => {
+                    let whole = TrieCursor {
+                        pos: CursorPos::Whole,
+                        wild_head: None,
+                    };
+                    self.cursors.insert(cur, CursorState::Done(whole));
+                    break whole;
+                }
+            }
+        };
+        while let Some(node_local) = chain.pop() {
+            resolved = if matches!(resolved.pos, CursorPos::Whole) {
+                resolved
+            } else if let DirectBorrow::One { steps, .. } = &direct[node_local.0] {
+                self.advance(resolved, steps)
+            } else {
+                TrieCursor {
+                    pos: CursorPos::Whole,
+                    wild_head: None,
+                }
+            };
+            self.cursors.insert(node_local, CursorState::Done(resolved));
+        }
+        resolved
+    }
+
+    fn collect(
+        &mut self,
+        local: LocalId,
+        root: LocalId,
+        direct: &[DirectBorrow],
+        skip_ancestors: bool,
+        kind: TrieKind,
+        out: &mut Vec<KillRef>,
+    ) {
+        let cursor = self.cursor(local, root, direct);
+        count(1);
+        match cursor.pos {
+            CursorPos::Whole => {
+                if !self.nodes[0].exact.events.is_empty() {
+                    out.push(kind.exact(0));
+                }
+                if !self.nodes[0].below.events.is_empty() {
+                    out.push(kind.below(0));
+                }
+            }
+            CursorPos::At(node) => {
+                if !self.nodes[node].below.events.is_empty() {
+                    out.push(kind.below(node));
+                }
+                if !skip_ancestors {
+                    if !self.nodes[node].exact.events.is_empty() {
+                        out.push(kind.exact(node));
+                    }
+                    let mut ancestor = self.nodes[node].parent_exact;
+                    while let Some(a) = ancestor {
+                        count(1);
+                        if !self.nodes[a].exact.events.is_empty() {
+                            out.push(kind.exact(a));
+                        }
+                        ancestor = self.nodes[a].parent_exact;
+                    }
+                }
+            }
+            CursorPos::Off { last_node } => {
+                if !skip_ancestors {
+                    if !self.nodes[last_node].exact.events.is_empty() {
+                        out.push(kind.exact(last_node));
+                    }
+                    let mut ancestor = self.nodes[last_node].parent_exact;
+                    while let Some(a) = ancestor {
+                        count(1);
+                        if !self.nodes[a].exact.events.is_empty() {
+                            out.push(kind.exact(a));
+                        }
+                        ancestor = self.nodes[a].parent_exact;
+                    }
+                }
+            }
+        }
+        if !skip_ancestors && !matches!(cursor.pos, CursorPos::Whole) {
+            let mut head = cursor.wild_head;
+            while let Some(link) = head {
+                count(1);
+                let (wild_node, prev) = self.wild_links[link];
+                if !self.nodes[wild_node].exact.events.is_empty() {
+                    out.push(kind.exact(wild_node));
+                }
+                if !self.nodes[wild_node].below.events.is_empty() {
+                    out.push(kind.below(wild_node));
+                }
+                head = prev;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TrieKind {
+    Writes,
+    Unique,
+}
+
+impl TrieKind {
+    const fn exact(self, node: usize) -> KillRef {
+        match self {
+            TrieKind::Writes => KillRef::WriteExact(node),
+            TrieKind::Unique => KillRef::UniqueExact(node),
+        }
+    }
+
+    const fn below(self, node: usize) -> KillRef {
+        match self {
+            TrieKind::Writes => KillRef::WriteBelow(node),
+            TrieKind::Unique => KillRef::UniqueBelow(node),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum KillRef {
+    Flat,
+    Whole,
+    WriteExact(usize),
+    WriteBelow(usize),
+    UniqueExact(usize),
+    UniqueBelow(usize),
+}
+
+enum RootKills {
+    Flat(Kills),
+    Trie {
+        whole_kills: Kills,
+        writes: KillTrie,
+        make_unique: Option<KillTrie>,
+    },
+}
+
+impl RootKills {
+    fn new(
+        events: &[Event],
+        write_events: &[WriteEvent<'_>],
+        move_only: bool,
+        tree: &Tree,
+    ) -> Self {
+        let needs_trie = write_events.iter().any(|write| {
+            if write.is_make_unique {
+                move_only
+                    || matches!(
+                        write.place.projections.first(),
+                        Some(Projection::StructField { .. } | Projection::Payload { .. })
+                    )
+            } else {
+                !write.place.projections.is_empty()
+            }
+        });
+        if !needs_trie {
+            let flat: Vec<Event> = events
+                .iter()
+                .filter(|event| event.effect.kills() || event.effect == Effect::Write)
+                .copied()
+                .collect();
+            return RootKills::Flat(Kills::from_events(flat, tree));
+        }
+        let whole_events: Vec<Event> = events
             .iter()
-            .filter(|event| event.effect.kills() || event.effect == Effect::Write)
+            .filter(|event| event.effect.kills())
             .copied()
             .collect();
-        let mut pres: Vec<usize> = events.iter().map(|event| tree.pre(event.block)).collect();
-        pres.sort_unstable();
-        pres.dedup();
-        Kills { events, pres }
+        let whole_kills = Kills::from_events(whole_events, tree);
+        let mut writes = KillTrie::new();
+        let mut make_unique: Option<KillTrie> = None;
+        for write in write_events {
+            if write.is_make_unique {
+                let steps = make_unique_steps(&write.place.projections);
+                make_unique
+                    .get_or_insert_with(KillTrie::new)
+                    .insert(&steps, write.event);
+            } else {
+                let steps = path_steps(&write.place.projections);
+                writes.insert(&steps, write.event);
+            }
+        }
+        writes.finish(tree);
+        if let Some(unique) = &mut make_unique {
+            unique.finish(tree);
+        }
+        RootKills::Trie {
+            whole_kills,
+            writes,
+            make_unique,
+        }
+    }
+
+    fn matching(
+        &mut self,
+        local: LocalId,
+        root: LocalId,
+        direct: &[DirectBorrow],
+        move_only_ancestors: bool,
+        out: &mut Vec<KillRef>,
+    ) {
+        match self {
+            RootKills::Flat(kills) => {
+                count(1);
+                if !kills.events.is_empty() {
+                    out.push(KillRef::Flat);
+                }
+            }
+            RootKills::Trie {
+                whole_kills,
+                writes,
+                make_unique,
+            } => {
+                count(1);
+                if !whole_kills.events.is_empty() {
+                    out.push(KillRef::Whole);
+                }
+                writes.collect(local, root, direct, false, TrieKind::Writes, out);
+                if let Some(unique) = make_unique {
+                    unique.collect(
+                        local,
+                        root,
+                        direct,
+                        move_only_ancestors,
+                        TrieKind::Unique,
+                        out,
+                    );
+                }
+            }
+        }
+    }
+
+    fn get(&self, kref: KillRef) -> &Kills {
+        match (self, kref) {
+            (RootKills::Flat(kills), KillRef::Flat) => kills,
+            (RootKills::Trie { whole_kills, .. }, KillRef::Whole) => whole_kills,
+            (RootKills::Trie { writes, .. }, KillRef::WriteExact(node)) => {
+                &writes.nodes[node].exact
+            }
+            (RootKills::Trie { writes, .. }, KillRef::WriteBelow(node)) => {
+                &writes.nodes[node].below
+            }
+            (
+                RootKills::Trie {
+                    make_unique: Some(unique),
+                    ..
+                },
+                KillRef::UniqueExact(node),
+            ) => &unique.nodes[node].exact,
+            (
+                RootKills::Trie {
+                    make_unique: Some(unique),
+                    ..
+                },
+                KillRef::UniqueBelow(node),
+            ) => &unique.nodes[node].below,
+            _ => unreachable!("`RootKills::matching` should only push refs valid for `self`"),
+        }
     }
 }
 
@@ -968,17 +1553,72 @@ fn proved(function: &Function, tree: &Tree) -> Result<(), Violation> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+struct WriteEvent<'a> {
+    event: Event,
+    place: &'a Place,
+    is_make_unique: bool,
+}
+
+struct Mentions<'a> {
+    events: Vec<Vec<Event>>,
+    writes: Vec<Vec<WriteEvent<'a>>>,
+    direct_borrows: Vec<DirectBorrow>,
+}
+
+fn record_direct_borrow(direct_borrows: &mut [DirectBorrow], stmt: &Statement) {
+    let Statement::Assign {
+        dest: Some(dest),
+        value,
+    } = stmt
+    else {
+        return;
+    };
+    let Some(place) = borrowed_place(value) else {
+        return;
+    };
+    let steps = path_steps(&place.projections);
+    match &mut direct_borrows[dest.0] {
+        slot @ DirectBorrow::None => {
+            *slot = DirectBorrow::One {
+                parent: place.local,
+                steps,
+            };
+        }
+        DirectBorrow::One {
+            parent,
+            steps: existing,
+        } if *parent == place.local => {
+            let common = existing
+                .iter()
+                .zip(&steps)
+                .take_while(|(a, b)| a == b)
+                .count();
+            existing.truncate(common);
+        }
+        slot @ DirectBorrow::One { .. } => *slot = DirectBorrow::Whole,
+        DirectBorrow::Whole => {}
+    }
+}
+
 /// Each counted local's effects, in block and statement order, over the reachable blocks.
 /// A statement that reads a local in place and then kills it is an error here.
-fn mentions(function: &Function, tree: &Tree) -> Result<Vec<Vec<Event>>, Violation> {
+fn mentions<'a>(function: &'a Function, tree: &Tree) -> Result<Mentions<'a>, Violation> {
     let mut events = vec![Vec::new(); function.locals.len()];
+    let mut writes = vec![Vec::new(); function.locals.len()];
+    let mut direct_borrows = vec![DirectBorrow::None; function.locals.len()];
     let mut in_place = Vec::new();
     for (b, block) in function.blocks.iter().enumerate() {
         if !tree.reachable(b) {
             continue;
         }
         let mut found = None;
-        let mut note = |at: usize, local: LocalId, effect: Effect, in_place: &mut Vec<LocalId>| {
+        let mut note = |at: usize,
+                        local: LocalId,
+                        effect: Effect,
+                        place: Option<&'a Place>,
+                        is_make_unique: bool,
+                        in_place: &mut Vec<LocalId>| {
             if !function.locals[local.0].counted {
                 return;
             }
@@ -1001,27 +1641,53 @@ fn mentions(function: &Function, tree: &Tree) -> Result<Vec<Vec<Event>>, Violati
             if matches!(effect, Effect::ReadInPlace | Effect::Write) {
                 in_place.push(local);
             }
-            events[local.0].push(Event {
+            let event = Event {
                 block: b,
                 at,
                 effect,
-            });
+            };
+            events[local.0].push(event);
+            if effect == Effect::Write {
+                let place = place.expect("an `Effect::Write` should carry its place");
+                writes[local.0].push(WriteEvent {
+                    event,
+                    place,
+                    is_make_unique,
+                });
+            }
         };
         for (at, stmt) in block.stmts.iter().enumerate() {
+            record_direct_borrow(&mut direct_borrows, stmt);
+            let is_make_unique = matches!(stmt, Statement::MakeUnique { .. });
             in_place.clear();
-            effects::statement(stmt, MirState::Placed, &mut |local, effect, _| {
-                note(at, local, effect, &mut in_place);
+            effects::statement(stmt, MirState::Placed, &mut |local, effect, place| {
+                note(at, local, effect, place, is_make_unique, &mut in_place);
             });
         }
         in_place.clear();
-        effects::terminator(&block.term, MirState::Placed, &mut |local, effect, _| {
-            note(block.stmts.len(), local, effect, &mut in_place);
-        });
+        effects::terminator(
+            &block.term,
+            MirState::Placed,
+            &mut |local, effect, place| {
+                note(
+                    block.stmts.len(),
+                    local,
+                    effect,
+                    place,
+                    false,
+                    &mut in_place,
+                );
+            },
+        );
         if let Some(violation) = found {
             return Err(violation);
         }
     }
-    Ok(events)
+    Ok(Mentions {
+        events,
+        writes,
+        direct_borrows,
+    })
 }
 
 /// Rule 6, per reachable block: a `take` marks its place taken until the store to the same
@@ -2046,6 +2712,8 @@ struct Scratch {
     out: Vec<States>,
     queued: Vec<bool>,
     queue: BinaryHeap<Reverse<usize>>,
+    /// Per-slice active `[start, end)` ranges of root kills in the current block.
+    kill_ranges: Vec<(usize, usize)>,
 }
 
 impl Scratch {
@@ -2073,6 +2741,7 @@ impl Scratch {
             out: Vec::new(),
             queued: Vec::new(),
             queue: BinaryHeap::new(),
+            kill_ranges: Vec::new(),
         }
     }
 
@@ -2126,8 +2795,8 @@ struct Region<'a> {
     events: &'a [Event],
     /// Borrowed closure environment slots, allocated only for capturing closures.
     env_mask: Option<&'a [bool]>,
-    /// Where the root of a `match` binding is killed.
-    root: Option<&'a Kills>,
+    /// Where the root of a borrow is killed.
+    root: Option<(&'a RootKills, &'a [KillRef])>,
     /// The function's clobbers, when the local is unstable.
     clobbers: Option<&'a Clobbers>,
 }
@@ -2356,26 +3025,20 @@ impl Region<'_> {
     /// to the scope block. Checks the rules on the way.
     fn transfer(
         &self,
-        s: &Scratch,
+        s: &mut Scratch,
         i: usize,
         mut states: States,
         observe: &mut impl FnMut(&Event, States),
     ) -> Result<(States, States), Violation> {
         let block = s.blocks[i];
-        let kills = self
-            .root
-            .map_or(&[][..], |root| by_block(&root.events, block));
-        let events = &self.events[s.from[block]..s.to[block]];
-        // The kills up to the first event's statement all meet the entry set, so one test
-        // stands for them. After that, one test per gap between events finds out whether a kill
-        // lies in the gap, and a region never walks the kills one by one.
-        let skip = events
-            .first()
-            .map_or(0, |first| kills.partition_point(|kill| kill.at <= first.at));
-        if skip > 0 && states & BORROWED != 0 {
-            return Err(self.violation(block, Rule::Borrow));
+        s.kill_ranges.clear();
+        if let Some((root, refs)) = self.root {
+            for &kref in refs {
+                s.kill_ranges
+                    .push(by_block_range(&root.get(kref).events, block));
+            }
         }
-        let mut kills = &kills[skip..];
+        let events = &self.events[s.from[block]..s.to[block]];
         // Whether a clobber lies in statements `from..to`, one test per gap between events.
         let prefix = self.clobbers.map(|clobbers| &clobbers.prefix[block]);
         let clobbered = |from: usize, to: usize| {
@@ -2388,12 +3051,24 @@ impl Region<'_> {
         for event in events {
             // The root's kills in a statement come before the statement's own effects, and its
             // clobber after them: a call reads its arguments first.
-            count(1);
-            let gap = kills.partition_point(|kill| kill.at <= event.at);
-            if gap > 0 && states & BORROWED != 0 {
-                return Err(self.violation(block, Rule::Borrow));
+            if let Some((root, refs)) = self.root {
+                let mut killed = false;
+                for (idx, &kref) in refs.iter().enumerate() {
+                    let (start, end) = s.kill_ranges[idx];
+                    if start < end {
+                        count(1);
+                        let kills = &root.get(kref).events[start..end];
+                        let gap = kills.partition_point(|kill| kill.at <= event.at);
+                        if gap > 0 {
+                            killed = true;
+                            s.kill_ranges[idx].0 = start + gap;
+                        }
+                    }
+                }
+                if killed && states & BORROWED != 0 {
+                    return Err(self.violation(block, Rule::Borrow));
+                }
             }
-            kills = &kills[gap..];
             if clobbered(previous, event.at) && states & BORROWED != 0 {
                 return Err(self.violation(block, Rule::Borrow));
             }
@@ -2402,7 +3077,8 @@ impl Region<'_> {
             states = self.apply(block, event, states)?;
         }
         let end = self.function.blocks[block].stmts.len();
-        if (!kills.is_empty() || clobbered(previous, end)) && states & BORROWED != 0 {
+        let remaining_kill = s.kill_ranges.iter().any(|&(start, end)| start < end);
+        if (remaining_kill || clobbered(previous, end)) && states & BORROWED != 0 {
             return Err(self.violation(block, Rule::Borrow));
         }
         if let Terminator::Return(_) = self.function.blocks[block].term {
@@ -2444,9 +3120,13 @@ impl Region<'_> {
     /// path back to the scope block.
     fn cover(&self, from: usize, to: usize, states: States) -> Result<States, Violation> {
         if states & BORROWED != 0 {
-            let root = self.root.map(|root| &root.pres);
+            let root = self
+                .root
+                .into_iter()
+                .flat_map(|(root, refs)| refs.iter().map(move |&kref| &root.get(kref).pres));
             let clobbers = self.clobbers.map(|clobbers| &clobbers.pres);
-            for kills in root.into_iter().chain(clobbers) {
+            for kills in root.chain(clobbers) {
+                count(1);
                 let at = kills.partition_point(|&pre| pre < from);
                 if kills.get(at).is_some_and(|&pre| pre <= to) {
                     return Err(self.violation(self.tree.at(kills[at]), Rule::Borrow));
@@ -2561,9 +3241,10 @@ impl Region<'_> {
     }
 }
 
-/// The events of `block` in `events`, which are in block order.
-fn by_block(events: &[Event], block: usize) -> &[Event] {
+/// The `[start, end)` range of `block`'s events in `events`, which are in block order.
+fn by_block_range(events: &[Event], block: usize) -> (usize, usize) {
+    count(1);
     let from = events.partition_point(|event| event.block < block);
-    let to = events.partition_point(|event| event.block <= block);
-    &events[from..to]
+    let to = from + events[from..].partition_point(|event| event.block <= block);
+    (from, to)
 }
