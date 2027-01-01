@@ -851,7 +851,6 @@ impl SlotNode {
         steps: &[SlotStep],
         depth: usize,
         is_move: bool,
-        collapse_lit: bool,
     ) -> Option<&CallSlot> {
         if !self.matches_held_kind(is_move) {
             return None;
@@ -870,26 +869,18 @@ impl SlotNode {
             SlotStep::Field(f) => self
                 .fields
                 .get(&f)
-                .and_then(|c| c.find_held_overlap(steps, depth + 1, is_move, collapse_lit)),
-            SlotStep::LitIndex(_) | SlotStep::LocalIndex(_) | SlotStep::AnyIndex
-                if collapse_lit =>
-            {
-                self.dynamics
-                    .iter()
-                    .map(|(_, c)| c)
-                    .find_map(|c| c.find_held_overlap(steps, depth + 1, is_move, true))
-            }
+                .and_then(|c| c.find_held_overlap(steps, depth + 1, is_move)),
             SlotStep::LitIndex(lit) => self
                 .lit_indexes
                 .get(&lit)
                 .into_iter()
                 .chain(self.dynamics.iter().map(|(_, c)| c))
-                .find_map(|c| c.find_held_overlap(steps, depth + 1, is_move, false)),
+                .find_map(|c| c.find_held_overlap(steps, depth + 1, is_move)),
             SlotStep::LocalIndex(_) | SlotStep::AnyIndex => self
                 .lit_indexes
                 .values()
                 .chain(self.dynamics.iter().map(|(_, c)| c))
-                .find_map(|c| c.find_held_overlap(steps, depth + 1, is_move, false)),
+                .find_map(|c| c.find_held_overlap(steps, depth + 1, is_move)),
         }
     }
 
@@ -3912,7 +3903,7 @@ impl MoveWalker<'_, '_> {
     fn overlaps_any_held(&self, root: LocalId, fields: &[u32]) -> bool {
         if let Some(trie) = self.call_held_collapsed.get(&root) {
             let steps: Vec<SlotStep> = fields.iter().map(|&f| SlotStep::Field(f)).collect();
-            if trie.find_held_overlap(&steps, 0, true, true).is_some() {
+            if trie.find_held_overlap(&steps, 0, true).is_some() {
                 return true;
             }
         }
@@ -3924,12 +3915,12 @@ impl MoveWalker<'_, '_> {
         let held = self
             .call_held_collapsed
             .get(&root)
-            .and_then(|trie| trie.find_held_overlap(steps, 0, is_move, true))
+            .and_then(|trie| trie.find_held_overlap(steps, 0, is_move))
             .and_then(|hit| {
                 if steps.iter().any(|s| matches!(s, SlotStep::LitIndex(_))) {
                     self.call_held_roots
                         .get(&root)
-                        .and_then(|trie| trie.find_held_overlap(steps, 0, is_move, false))
+                        .and_then(|trie| trie.find_held_overlap(steps, 0, is_move))
                 } else {
                     Some(hit)
                 }
@@ -5000,16 +4991,16 @@ mod tests {
         trie.insert_held(mk_slot(vec![SlotStep::LitIndex(1)], false, true), 0, false);
         trie.insert_held(mk_slot(vec![SlotStep::AnyIndex], false, true), 0, false);
         // `is_move = false` skips copyable entry at root and finds move-only child in subtree.
-        assert!(trie.find_held_overlap(&[], 0, false, false).is_some());
+        assert!(trie.find_held_overlap(&[], 0, false).is_some());
         assert!(trie.find_held_in_subtree(false).is_some());
         // `is_move = true` matches counted copyable entries at root and in lit/dynamic subtrees.
-        assert!(trie.find_held_overlap(&[], 0, true, false).is_some());
+        assert!(trie.find_held_overlap(&[], 0, true).is_some());
         assert!(
-            trie.find_held_overlap(&[SlotStep::LitIndex(1)], 0, true, false)
+            trie.find_held_overlap(&[SlotStep::LitIndex(1)], 0, true)
                 .is_some()
         );
         assert!(
-            trie.find_held_overlap(&[SlotStep::AnyIndex], 0, true, false)
+            trie.find_held_overlap(&[SlotStep::AnyIndex], 0, true)
                 .is_some()
         );
         // Non-matching kind returns `None`.
@@ -5090,12 +5081,7 @@ mod tests {
         // Exact trie separates disjoint literal indexes and preserves original `LocalIndex` steps.
         assert!(
             exact
-                .find_held_overlap(
-                    &[SlotStep::LitIndex(1), SlotStep::Field(0)],
-                    0,
-                    false,
-                    false
-                )
+                .find_held_overlap(&[SlotStep::LitIndex(1), SlotStep::Field(0)], 0, false)
                 .is_some_and(|hit| hit.steps == slots[2])
         );
         assert!(
@@ -5108,29 +5094,18 @@ mod tests {
                     ],
                     0,
                     false,
-                    false,
                 )
                 .is_none()
         );
         // Collapsed trie rejects disjoint fields in `O(depth)` and keeps original `LitIndex` steps.
         assert!(
             collapsed
-                .find_held_overlap(
-                    &[SlotStep::LocalIndex(9), SlotStep::Field(1)],
-                    0,
-                    false,
-                    true
-                )
+                .find_held_overlap(&[SlotStep::LocalIndex(9), SlotStep::Field(1)], 0, false)
                 .is_none()
         );
         assert!(
             collapsed
-                .find_held_overlap(
-                    &[SlotStep::LocalIndex(9), SlotStep::Field(0)],
-                    0,
-                    false,
-                    true
-                )
+                .find_held_overlap(&[SlotStep::LocalIndex(9), SlotStep::Field(0)], 0, false)
                 .is_some_and(|hit| hit.steps == slots[0])
         );
 

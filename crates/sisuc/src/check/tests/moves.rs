@@ -2840,6 +2840,28 @@ fn interpolation_held_read_overlap_should_report_e0188() {
 }
 
 #[test]
+fn interpolation_nested_field_and_reentrant_frame_should_report_e0188() {
+    let p = INTERP_PREAMBLE;
+    let rows = [
+        (
+            "nested struct field held while mutating parent field",
+            format!(
+                "{p}\nstruct Outer: NoCopy {{ pad: i64; inner: Pair }}\nfn bump_inner(mut x: Pair) -> i64 {{ x.a.name = \"z\"; 1 }}\nfn main() {{ let mut p = Outer(pad: 0, inner: Pair(a: Token(name: \"a\" + \"b\"), b: Token(name: \"c\"))); print(\"{{p.inner.a}}:{{bump_inner(mut p.inner)}}\") }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "reentrant interpolation pops inner frame without dropping outer held read",
+            format!(
+                "{p}\nfn main() {{ let tok = Token(name: \"a\" + \"b\"); print(\"{{tok}}:{{\"{{tok}}\"}}:{{eat(move tok)}}\") }}"
+            ),
+            vec![Overlap],
+        ),
+    ];
+    check_rows("interpolation_nested_field_and_reentrant_frame", &rows);
+}
+
+#[test]
 fn interpolation_non_overlapping_reads_should_stay_clean() {
     let p = INTERP_PREAMBLE;
     let rows = [
