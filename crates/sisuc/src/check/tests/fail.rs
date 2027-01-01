@@ -711,3 +711,77 @@ fn question_dot_on_a_result_should_pass_the_failure_up() {
     assert!(pa.is_some() && pb.is_some());
     assert_eq!(lowered(&a), lowered(&b));
 }
+
+#[test]
+fn may_be_none_on_a_result_should_write_both_operators() {
+    // GIVEN a result holding an optional struct `S? | E`
+    with_prelude();
+    let src = "\
+struct S {
+    x: i64
+}
+enum E: Error {
+    Bad
+}
+fn f(r: S? | E) -> i64? | E {
+    r?.x
+}
+fn main() {}
+";
+    // WHEN `r?.x` accesses field `x` without unwrapping the optional
+    let d = single_code("S12 row 5", src, Code::MayBeNone, "r");
+    // THEN E0062 offers one safe fix that writes `(r?)?.x`, and the rewritten code checks clean
+    let fixes = d.fixes();
+    assert_eq!(fixes.len(), 1, "{fixes:?}");
+    assert!(fixes[0].safe(), "{fixes:?}");
+    let rewritten = apply_fix(src, &fixes[0]);
+    assert!(
+        rewritten.contains("(r?)?.x"),
+        "expected `(r?)?.x` in:\n{rewritten}"
+    );
+    let (_, rewritten_ds) = checked(&rewritten);
+    assert!(
+        rewritten_ds.is_empty(),
+        "rewritten={rewritten}\n{rewritten_ds:?}"
+    );
+}
+
+#[test]
+fn forgotten_question_on_a_tail_should_offer_it() {
+    // GIVEN `g() -> i64 | A` with `A: Convert<B>` and `f() -> i64 | B`
+    with_prelude();
+    let header = "\
+enum A: Error { Fail }
+enum B: Error { Wrap }
+extend A: Convert<B> {
+    fn convert(self) -> B { B.Wrap }
+}
+fn g() -> i64 | A { Err(A.Fail) }
+";
+    // WHEN `f` returns `g()` directly without `?`
+    let src = format!("{header}fn f() -> i64 | B {{\n    g()\n}}\nfn main() {{}}\n");
+    let d = single_code("S23 tail", &src, Code::Mismatch, "g()");
+    // THEN E0032 offers prose help and no fix (ADR 0054)
+    assert!(d.help().is_some(), "{d:?}");
+    assert!(d.fixes().is_empty(), "{d:?}");
+
+    // WHEN `f` returns `g()` with `?` it checks clean, and a non-convertible error gets no help
+    let no_conv = "\
+enum A: Error { Fail }
+enum C: Error { Other }
+fn g() -> i64 | A { Err(A.Fail) }
+fn f() -> i64 | C {
+    g()
+}
+fn main() {}
+";
+    let d = single_code("S23 no convert", no_conv, Code::Mismatch, "g()");
+    assert!(d.help().is_none(), "{d:?}");
+    assert!(d.fixes().is_empty(), "{d:?}");
+
+    // WHEN `f` returns a plain `i64` and `g()` returns `i64 | A`, no `?` help is offered
+    let plain_ret = format!("{header}fn f() -> i64 {{\n    g()\n}}\nfn main() {{}}\n");
+    let d = single_code("S23 plain ret", &plain_ret, Code::Mismatch, "g()");
+    assert!(d.help().is_none(), "{d:?}");
+    assert!(d.fixes().is_empty(), "{d:?}");
+}

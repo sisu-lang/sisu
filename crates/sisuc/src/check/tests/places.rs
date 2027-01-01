@@ -901,3 +901,94 @@ fn main() {
         assert_eq!(got, want, "row `{row}`: {ds:?}");
     }
 }
+
+#[test]
+fn question_result_should_be_a_temporary() {
+    // GIVEN result values holding a struct with fields, an array, and a struct with `mut self`
+    with_prelude();
+    let header = "\
+struct S {
+    count: i64
+    items: [i64]
+}
+struct M {
+    count: i64
+    fn m(mut self) {
+        self.count += 1
+    }
+}
+fn take_mut_arr(mut xs: [i64]) {
+    xs.push(1)
+}
+fn take_mut_i64(mut x: i64) {
+    x += 1
+}
+";
+    // WHEN mutating, passing `mut`, pushing, or calling `mut self` through `r?`
+    // THEN each reports the temporary-value diagnostic at `target`
+    let err_rows = [
+        (
+            "row 1: struct field write",
+            "fn f(r: S | string) -> unit | string {\n    r?.count = 1\n}\n",
+            Code::AssignToExpression,
+            "r?.count",
+        ),
+        (
+            "row 2: struct compound write",
+            "fn f(r: S | string) -> unit | string {\n    r?.count += 1\n}\n",
+            Code::AssignToExpression,
+            "r?.count",
+        ),
+        (
+            "row 3: struct field mut arg",
+            "fn f(r: S | string) -> unit | string {\n    take_mut_arr(mut r?.items)\n}\n",
+            Code::MutArgumentNotPlace,
+            "r?.items",
+        ),
+        (
+            "row 4: array push",
+            "fn f(r: [i64] | string) -> unit | string {\n    r?.push(1)\n}\n",
+            Code::AssignToExpression,
+            "r?",
+        ),
+        (
+            "row 5: array element write",
+            "fn f(r: [i64] | string) -> unit | string {\n    r?[0] = 1\n}\n",
+            Code::AssignToExpression,
+            "r?[0]",
+        ),
+        (
+            "row 6: array element mut arg",
+            "fn f(r: [i64] | string) -> unit | string {\n    take_mut_i64(mut r?[0])\n}\n",
+            Code::MutArgumentNotPlace,
+            "r?[0]",
+        ),
+        (
+            "row 7: struct mut self method",
+            "fn f(r: M | string) -> unit | string {\n    r?.m()\n}\n",
+            Code::AssignToExpression,
+            "r?",
+        ),
+    ];
+    for (name, body, code, under) in err_rows {
+        let src = format!("{header}{body}fn main() {{}}\n");
+        let (_, ds) = checked(&src);
+        assert_eq!(ds.len(), 1, "{name}: {ds:?}");
+        assert_eq!(ds[0].code(), code, "{name}: {ds:?}");
+        assert_eq!(
+            &src[ds[0].span().range()],
+            under,
+            "{name}: {:?}",
+            ds[0].span()
+        );
+        assert!(ds[0].fixes().is_empty(), "{name}: {:?}", ds[0].fixes());
+    }
+
+    // WHEN binding `let mut v = r?` and mutating `v.count`
+    // THEN it checks clean
+    let ok_src = format!(
+        "{header}fn f(r: S | string) -> unit | string {{\n    let mut v = r?\n    v.count = 1\n    let _ = v.count\n}}\nfn main() {{}}\n"
+    );
+    let (_, ds) = checked(&ok_src);
+    assert!(ds.is_empty(), "row 8: {ds:?}");
+}
