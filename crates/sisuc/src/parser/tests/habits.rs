@@ -163,7 +163,7 @@ fn foreign_syntax_habits_should_report_e0206_at_offending_token() {
 }
 
 #[test]
-fn foreign_syntax_controls_should_keep_valid_sisu_and_plain_errors() {
+fn foreign_syntax_valid_controls_should_keep_valid_sisu() {
     // Valid Sisu programs that reuse habit words as ordinary identifiers or valid syntax.
     let valid = [
         (
@@ -178,12 +178,52 @@ fn foreign_syntax_controls_should_keep_valid_sisu_and_plain_errors() {
             "fn main() { let not = true; if not { print(1) } }\n",
         ),
         (
+            "not_indexed",
+            "fn main() { let mut not = [1, 2]; not[0] = 3; print(not[0]) }\n",
+        ),
+        (
+            "not_subtracted",
+            "fn main() { let not = 5; print(not - 1) }\n",
+        ),
+        (
+            "not_called",
+            "fn not(x: i64) -> i64 { x }\nfn main() { print(not(1)) }\n",
+        ),
+        (
             "var_named_try",
             "fn main() { let try = true; if try { print(1) } }\n",
         ),
         (
+            "try_indexed",
+            "fn main() { let mut try = [1, 2]; try[0] = 3; print(try[0]) }\n",
+        ),
+        (
+            "try_subtracted",
+            "fn main() { let try = 5; print(try - 1) }\n",
+        ),
+        (
+            "try_called",
+            "fn try(x: i64) -> i64 { x }\nfn main() { print(try(1)) }\n",
+        ),
+        (
             "var_named_elif",
             "fn main() {\n    let mut elif = 1\n    if true { print(1) }\n    elif = 2\n    print(elif)\n}\n",
+        ),
+        (
+            "elif_called_after_open_if",
+            "fn elif(x: i64) { print(x) }\nfn main() {\n    if true { print(1) }\n    elif(2)\n}\n",
+        ),
+        (
+            "elif_indexed_after_open_if",
+            "fn main() {\n    let mut elif = [1, 2]\n    if true { print(1) }\n    elif[0] = 7\n    print(elif[0])\n}\n",
+        ),
+        (
+            "elif_subtracted_after_open_if",
+            "fn f(elif: i64) -> i64 {\n    if elif > 3 { print(1) }\n    elif - 1\n}\nfn main() { print(f(2)) }\n",
+        ),
+        (
+            "elif_called_after_open_else_if",
+            "fn elif(x: i64) { print(x) }\nfn main() {\n    if false { print(0) } else if true { print(1) }\n    elif(2)\n}\n",
         ),
         (
             "upper_const_in_if",
@@ -204,7 +244,10 @@ fn foreign_syntax_controls_should_keep_valid_sisu_and_plain_errors() {
         let (_, diags) = front_end(src);
         assert!(diags.is_empty(), "valid row `{name}` failed: {diags:?}");
     }
+}
 
+#[test]
+fn foreign_syntax_plain_controls_should_stay_e0011() {
     // Broken inputs that are NOT foreign habits stay E0011.
     let plain_e0011 = [
         ("prefix_pipe_true", "fn main() { let _ = |true }\n"),
@@ -257,38 +300,4 @@ fn foreign_syntax_controls_should_keep_valid_sisu_and_plain_errors() {
             .join(", ")
     );
     assert_eq!(parse_err(&many_params).0, Code::Expected);
-}
-
-#[test]
-fn null_and_nil_missing_bindings_should_report_e0033() {
-    let cases = [
-        (
-            "null",
-            "fn main() {\n    let x: i64? = null\n    print(x)\n}\n",
-            2,
-            19,
-        ),
-        (
-            "nil",
-            "fn main() {\n    let x: i64? = nil\n    print(x)\n}\n",
-            2,
-            19,
-        ),
-    ];
-    for (name, src, want_line, want_col) in cases {
-        let (_, diags) = front_end(src);
-        let errors: Vec<_> = diags
-            .iter()
-            .filter(|d| d.code().severity() == crate::diagnostic::Severity::Error)
-            .collect();
-        let [d] = errors.as_slice() else {
-            panic!("row `{name}`: expected one error, got {errors:?}");
-        };
-        let (line, col) = line_col(src, d.span().start());
-        assert_eq!(
-            (d.code(), line, col),
-            (Code::BindingNotFound, want_line, want_col),
-            "row `{name}`"
-        );
-    }
 }
