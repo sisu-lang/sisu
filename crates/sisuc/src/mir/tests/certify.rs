@@ -9828,20 +9828,25 @@ fn certify_should_report_earliest_block_across_write_and_make_unique_tries() {
     rejects(&neg, 0, x, Rule::Borrow);
     assert_eq!(certify(&pre_event(true).0), Ok(()));
 
-    // Case B: post-event `Interval` in `bb0` hits `make_unique`, before `Store` in `bb1`.
-    let post_event = |end_before: bool| {
-        let mut b = Builder::new("trie_order_post_event");
+    // Cases B and D: post-event `Interval` in `bb0` before `bb1`, in both trie orders.
+    let two_block = |name, unique_first: bool, end_before: bool| {
+        let mut b = Builder::new(name);
         let root = counted_param(&mut b, "root", object());
         let x = b.local("x", Type::STRING);
         b.owner(x, root);
+        let (first_kill, second_kill) = if unique_first {
+            (make_unique(field_elem(root)), store_int(field_at(root, 0)))
+        } else {
+            (store_int(field_at(root, 0)), make_unique(field_elem(root)))
+        };
         let mut bb0 = vec![assign(x, Rvalue::Borrow(nested_field(root)))];
         if end_before {
-            bb0.extend([Statement::End(x), make_unique(field_elem(root))]);
+            bb0.extend([Statement::End(x), first_kill]);
         } else {
-            bb0.push(make_unique(field_elem(root)));
+            bb0.push(first_kill);
         }
         b.block(bb0, goto(1));
-        let mut bb1 = vec![store_int(field_at(root, 0))];
+        let mut bb1 = vec![second_kill];
         if !end_before {
             bb1.push(Statement::End(x));
         }
@@ -9849,9 +9854,14 @@ fn certify_should_report_earliest_block_across_write_and_make_unique_tries() {
         b.block(bb1, ret());
         (b.finish(), x)
     };
-    let (neg, x) = post_event(false);
-    rejects(&neg, 0, x, Rule::Borrow);
-    assert_eq!(certify(&post_event(true).0), Ok(()));
+    for (name, unique_first) in [
+        ("trie_order_post_event", true),
+        ("trie_order_write_before_unique", false),
+    ] {
+        let (neg, x) = two_block(name, unique_first, false);
+        rejects(&neg, 0, x, Rule::Borrow);
+        assert_eq!(certify(&two_block(name, unique_first, true).0), Ok(()));
+    }
 
     // Case C: `Cover` over `bb1` hits `make_unique`, before `Store` in `bb2`.
     let cover_order = |end_before: bool| {
