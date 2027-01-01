@@ -2090,6 +2090,12 @@ pub(super) enum Ahead {
     Let(Checked, LetValue),
     /// A block's scope, and its statements before its value.
     Block(FxHashMap<Symbol, Binding>, BlockSoFar),
+    /// A multi-clause `if` condition's checked clauses, header scopes, and first error proof.
+    Clauses(
+        Option<Vec<tir::CondClause>>,
+        Vec<FxHashMap<Symbol, Binding>>,
+        Option<Reported>,
+    ),
     /// A branch with a pattern, an `if let`'s first block or a `match` arm: what the pattern
     /// bound, the arm's checked guard, the scope that holds the pattern's names and the
     /// branch's statements, and its statements before its value (none for an arm whose body
@@ -2100,6 +2106,24 @@ pub(super) enum Ahead {
         FxHashMap<Symbol, Binding>,
         BlockSoFar,
     ),
+}
+
+/// The span covering `clauses`, from the first clause's start to the last clause's end.
+pub(super) fn cond_clauses_span(clauses: &[ast::CondClause]) -> Span {
+    let first = clauses
+        .first()
+        .expect("a condition should have at least one clause");
+    let start = match first {
+        ast::CondClause::Cond(expr) => expr.span.start(),
+        ast::CondClause::Let { let_kw, .. } => let_kw.start(),
+    };
+    let end = clauses
+        .last()
+        .expect("a condition should have at least one clause")
+        .expr()
+        .span
+        .end();
+    Span::new(start, end)
 }
 
 /// How much a value needs the context of its call, from least to most (see `rank_value`). The
@@ -5810,24 +5834,47 @@ impl Checker<'_> {
         }
     }
 
-    /// Binds `clauses`'s `Let` patterns in stacked scopes, invokes `f` to inspect `then_block`,
-    /// then pops those scopes before `else_block` is inspected.
+    /// Checks `clauses` once ahead of `if_expr`, or reuses kept `Ahead::Clauses`.
+    /// Pushes their `Let` scopes while `f` inspects `then_block`, then restores those scopes
+    /// into `Ahead::Clauses` before `else_block` runs.
     fn with_cond_clause_scopes<R>(
         &mut self,
         clauses: &[ast::CondClause],
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        let mark = self.body.state.scopes.len();
-        let kw = Unwrap::LetChain { is_while: false };
-        for clause in clauses {
-            if let ast::CondClause::Let { pattern, value, .. } = clause {
-                let form = self.if_let_ahead_form(pattern, value);
-                self.body.state.scopes.push(FxHashMap::default());
-                self.bind_pattern(Some(kw), &form, pattern, None);
-            }
-        }
+        let key = (cond_clauses_span(clauses), true);
+        let index = if let Some(&index) = self.body.memos.ahead_at.get(&key)
+            && matches!(self.body.memos.ahead[index].1, Some(Ahead::Clauses(..)))
+        {
+            index
+        } else {
+            let ((checked, scopes, err), jumped, breaks) = self.with_expr_flags(
+                |f| f.indexed = false,
+                |c| c.check_ahead(|c| c.check_cond_clauses(clauses, false)),
+            );
+            self.keep(
+                key,
+                Some(Ahead::Clauses(checked, scopes, err)),
+                jumped,
+                breaks,
+            )
+        };
+        let Some(Ahead::Clauses(_, header_scopes, _)) = &mut self.body.memos.ahead[index].1 else {
+            unreachable!("the kept entry for `clauses` should be `Ahead::Clauses`");
+        };
+        let mut header_scopes = std::mem::take(header_scopes);
+        let count = header_scopes.len();
+        self.body.state.scopes.append(&mut header_scopes);
         let result = f(self);
-        self.body.state.scopes.truncate(mark);
+        let restored: Vec<_> = self
+            .body
+            .state
+            .scopes
+            .drain(self.body.state.scopes.len() - count..)
+            .collect();
+        if let Some(Ahead::Clauses(_, kept_scopes, _)) = &mut self.body.memos.ahead[index].1 {
+            *kept_scopes = restored;
+        }
         result
     }
 

@@ -1,7 +1,7 @@
 //! Branches: `if`, `if let` and the join of branch types.
 
 use super::expr::{fits, takes_unit};
-use super::generic::{Ahead, PickWait};
+use super::generic::{Ahead, PickWait, cond_clauses_span};
 use super::infer::Kind;
 use super::join::{Heading, JoinForm, JoinMember, Place};
 use super::pattern::LetPattern;
@@ -130,24 +130,20 @@ impl Checker<'_> {
             .iter()
             .any(|c| matches!(c, ast::CondClause::Let { .. }));
         let (checked_clauses, mut header_scopes, head_part) =
-            self.check_cond_clauses(clauses, false);
+            if let Some((_, Ahead::Clauses(checked, scopes, err))) =
+                self.kept(cond_clauses_span(clauses), true)
+            {
+                (checked, scopes, err)
+            } else {
+                self.check_cond_clauses(clauses, false)
+            };
         let (then, other, ty) = self.branches(
             span,
             (then_block, else_block),
             (expected, dropped, head_part.is_some()),
+            &mut header_scopes,
             |_| None,
-            |c, expected| {
-                let count = header_scopes.len();
-                c.body.state.scopes.append(&mut header_scopes);
-                let block = c.block(then_block, expected);
-                header_scopes.extend(
-                    c.body
-                        .state
-                        .scopes
-                        .drain(c.body.state.scopes.len() - count..),
-                );
-                block
-            },
+            |c, expected| c.block(then_block, expected),
         );
         for scope in header_scopes {
             self.body.state.scopes.push(scope);
@@ -202,6 +198,7 @@ impl Checker<'_> {
             span,
             (then_block, else_block),
             (expected, dropped, cond.is_err()),
+            &mut Vec::new(),
             |_| None,
             |c, expected| c.block(then_block, expected),
         );
@@ -276,6 +273,7 @@ impl Checker<'_> {
             span,
             (then_block, else_block),
             (expected, dropped, scrutinee.is_err()),
+            &mut Vec::new(),
             |c| Some(c.bind_pattern(Some(Unwrap::IfLet), &form, pattern, None)),
             |c, expected| {
                 let (bound, block) =
@@ -473,6 +471,27 @@ impl Checker<'_> {
         (checked, header_scopes, first_err)
     }
 
+    /// Pushes `header_scopes` while running `f`, then restores them into `header_scopes`.
+    fn with_header_scopes<R>(
+        &mut self,
+        header_scopes: &mut Vec<FxHashMap<crate::symbol::Symbol, super::Binding>>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let count = header_scopes.len();
+        if count == 0 {
+            return f(self);
+        }
+        self.body.state.scopes.append(header_scopes);
+        let result = f(self);
+        header_scopes.extend(
+            self.body
+                .state
+                .scopes
+                .drain(self.body.state.scopes.len() - count..),
+        );
+        result
+    }
+
     /// The blocks of the `if` or `if let` at `span`, `then` checking the first, and their type:
     /// `unit` without an `else`; else their join (see `join_blocks`). With `dropped`, no code uses
     /// the value (see `ExprFlags::dropped`). `head_failed` says that the condition or the value of
@@ -482,13 +501,18 @@ impl Checker<'_> {
         span: Span,
         (then_block, else_block): (&ast::Block, Option<&ast::Block>),
         (expected, dropped, head_failed): (Expectation, bool, bool),
+        header_scopes: &mut Vec<FxHashMap<crate::symbol::Symbol, super::Binding>>,
         bind_then: impl FnOnce(&mut Self) -> Option<(LetPattern, Option<Checked>)>,
         then: impl FnOnce(&mut Self, Expectation) -> CheckedBlock,
     ) -> (CheckedBlock, Option<CheckedBlock>, Result<Type, Poisoned>) {
         let Some(else_block) = else_block else {
             // Without an `else`, no code uses the value of the `then` block.
             self.body.hints.flags.dropped = Some(then_block.span);
-            return (then(self, Expectation::None), None, Ok(Type::UNIT));
+            return (
+                self.with_header_scopes(header_scopes, |c| then(c, Expectation::None)),
+                None,
+                Ok(Type::UNIT),
+            );
         };
         let inner = self.branches_expect(expected);
         let member_exp = branch_expectation(inner);
@@ -497,6 +521,7 @@ impl Checker<'_> {
             span,
             (then_block, else_block),
             (member_exp, dropped),
+            header_scopes,
             bind_then,
             then,
         );
@@ -541,6 +566,7 @@ impl Checker<'_> {
         span: Span,
         (then_block, else_block): (&ast::Block, &ast::Block),
         (member_exp, dropped): (Expectation, bool),
+        header_scopes: &mut Vec<FxHashMap<crate::symbol::Symbol, super::Binding>>,
         bind_then: impl FnOnce(&mut Self) -> Option<(LetPattern, Option<Checked>)>,
         then: impl FnOnce(&mut Self, Expectation) -> CheckedBlock,
     ) -> (CheckedBlock, CheckedBlock) {
@@ -566,11 +592,11 @@ impl Checker<'_> {
                     let guides = self.peek_sibling_guides_block(&mut other);
                     let ctx_exp = guides.expectation_for(need, member_exp);
                     self.body.hints.flags.dropped = dropped.then_some(then_block.span);
-                    let first = then(self, ctx_exp);
+                    let first = self.with_header_scopes(header_scopes, |c| then(c, ctx_exp));
                     return (first, other);
                 }
                 self.body.hints.flags.dropped = dropped.then_some(then_block.span);
-                let mut first = then(self, member_exp);
+                let mut first = self.with_header_scopes(header_scopes, |c| then(c, member_exp));
                 let guides = self.peek_sibling_guides_block(&mut first);
                 let else_exp = guides.expectation_for(need, member_exp);
                 self.body.hints.flags.dropped = dropped.then_some(else_block.span);
@@ -578,7 +604,7 @@ impl Checker<'_> {
                 return (first, other);
             }
             self.body.hints.flags.dropped = dropped.then_some(then_block.span);
-            let first = then(self, member_exp);
+            let first = self.with_header_scopes(header_scopes, |c| then(c, member_exp));
             self.body.hints.flags.dropped = dropped.then_some(else_block.span);
             let other = self.block(else_block, member_exp);
             return (first, other);
@@ -614,11 +640,15 @@ impl Checker<'_> {
                     );
                     let ctx_exp = guides.expectation_for(need, wait_exp);
                     c.body.hints.flags.dropped = dropped.then_some(then_block.span);
-                    let first = c.with_pick_guide(guide, |c| then(c, ctx_exp));
+                    let first = c.with_pick_guide(guide, |c| {
+                        c.with_header_scopes(header_scopes, |c| then(c, ctx_exp))
+                    });
                     (first, other)
                 } else {
                     c.body.hints.flags.dropped = dropped.then_some(then_block.span);
-                    let first = c.with_pick_guide(then_guide, |c| then(c, member_exp));
+                    let first = c.with_pick_guide(then_guide, |c| {
+                        c.with_header_scopes(header_scopes, |c| then(c, member_exp))
+                    });
                     let (mut first, early) = pick_from(c, first, value_span(then_block));
                     let guide = effective_pick_guide(early, outer_guide)
                         .map(|(ty, allow)| (else_block.span, ty, allow));
@@ -634,10 +664,13 @@ impl Checker<'_> {
             });
         }
         self.ranked(|c| {
-            let then_wait = c.block_pick_wait(then_block, bind_then);
+            let then_wait =
+                c.with_header_scopes(header_scopes, |c| c.block_pick_wait(then_block, bind_then));
             if then_wait == PickWait::Ready {
                 c.body.hints.flags.dropped = dropped.then_some(then_block.span);
-                let first = c.with_pick_guide(then_guide, |c| then(c, member_exp));
+                let first = c.with_pick_guide(then_guide, |c| {
+                    c.with_header_scopes(header_scopes, |c| then(c, member_exp))
+                });
                 let else_wait = c.block_pick_wait(else_block, |_| None);
                 if else_wait == PickWait::Ready {
                     c.body.hints.flags.dropped = dropped.then_some(else_block.span);
@@ -660,11 +693,15 @@ impl Checker<'_> {
                     let guide = effective_pick_guide(early, outer_guide)
                         .map(|(ty, allow)| (then_block.span, ty, allow));
                     c.body.hints.flags.dropped = dropped.then_some(then_block.span);
-                    let first = c.with_pick_guide(guide, |c| then(c, wait_exp));
+                    let first = c.with_pick_guide(guide, |c| {
+                        c.with_header_scopes(header_scopes, |c| then(c, wait_exp))
+                    });
                     (first, other)
                 } else if then_wait == PickWait::SelfSettling {
                     c.body.hints.flags.dropped = dropped.then_some(then_block.span);
-                    let first = c.with_pick_guide(then_guide, |c| then(c, member_exp));
+                    let first = c.with_pick_guide(then_guide, |c| {
+                        c.with_header_scopes(header_scopes, |c| then(c, member_exp))
+                    });
                     let (first, early) = pick_from(c, first, value_span(then_block));
                     let guide = effective_pick_guide(early, outer_guide)
                         .map(|(ty, allow)| (else_block.span, ty, allow));
@@ -673,7 +710,9 @@ impl Checker<'_> {
                     (first, other)
                 } else {
                     c.body.hints.flags.dropped = dropped.then_some(then_block.span);
-                    let first = c.with_pick_guide(then_guide, |c| then(c, member_exp));
+                    let first = c.with_pick_guide(then_guide, |c| {
+                        c.with_header_scopes(header_scopes, |c| then(c, member_exp))
+                    });
                     c.body.hints.flags.dropped = dropped.then_some(else_block.span);
                     let other = c.with_pick_guide(else_guide, |c| c.block(else_block, member_exp));
                     (first, other)

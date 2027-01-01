@@ -479,3 +479,152 @@ fn main() { print(f(true, true, Some(1))) }",
         assert_eq!(&got, want, "{label}: {diags:?}");
     }
 }
+
+// GIVEN a multi-clause `if let` chain in a generic call argument whose `then` block binds a
+// local from the chain bindings
+// WHEN the front end checks and lowers the program
+// THEN it emits no diagnostics and `mir::certify` accepts every function
+#[test]
+fn let_chain_in_generic_call_should_share_bindings_with_then_block() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "two let clauses with local statement in then",
+            "\
+enum Kind { Plus; Minus }
+fn pair<T>(a: T, _b: T) -> T { a }
+fn pick(o: i64?, p: i64?) -> Kind {
+    pair(
+        if let a = o && let b = p {
+            let s = a + b
+            if s == 30 { .Minus } else { .Plus }
+        } else {
+            .Plus
+        },
+        Kind.Plus
+    )
+}
+fn main() {
+    match pick(Some(10), Some(20)) {
+        Kind.Minus => print(\"minus\")
+        Kind.Plus => print(\"plus\")
+    }
+}",
+        ),
+        (
+            "cond clause between let clauses with local statement in then",
+            "\
+enum Kind { Plus; Minus }
+fn pair<T>(a: T, _b: T) -> T { a }
+fn pick(o: i64?, p: i64?) -> Kind {
+    pair(
+        if let a = o && a > 0 && let b = p {
+            let s = a + b
+            if s == 30 { .Minus } else { .Plus }
+        } else {
+            .Plus
+        },
+        Kind.Plus
+    )
+}
+fn main() {
+    match pick(Some(10), Some(20)) {
+        Kind.Minus => print(\"minus\")
+        Kind.Plus => print(\"plus\")
+    }
+}",
+        ),
+        (
+            "nested multi-clause let chains in generic call argument",
+            "\
+enum Kind { Plus; Minus }
+fn pair<T>(a: T, _b: T) -> T { a }
+fn pick(o: i64?, p: i64?, q: i64?) -> Kind {
+    pair(
+        if let a = o && let b = p {
+            let s = a + b
+            if let c = q && c > 0 {
+                let total = s + c
+                if total == 35 { .Minus } else { .Plus }
+            } else {
+                .Plus
+            }
+        } else {
+            .Plus
+        },
+        Kind.Plus
+    )
+}
+fn main() {
+    match pick(Some(10), Some(20), Some(5)) {
+        Kind.Minus => print(\"minus\")
+        Kind.Plus => print(\"plus\")
+    }
+}",
+        ),
+    ];
+    for (label, src) in cases {
+        let (program, diags) = check_src(src);
+        assert!(
+            diags.is_empty(),
+            "{label}: unexpected diagnostics: {diags:?}"
+        );
+        let program = program.expect("program should type-check");
+        drop(crate::mir::build(&program));
+    }
+}
+
+// GIVEN a multi-clause `if let` chain in a generic call argument whose `else` block reads a
+// header binding
+// WHEN the front end checks the program
+// THEN it reports `E0033` for the unbound name
+#[test]
+fn let_chain_else_in_generic_call_should_not_see_header_bindings() {
+    let else_src = "\
+enum Kind { Plus; Minus }
+fn pair<T>(a: T, _b: T) -> T { a }
+fn pick(o: i64?, p: i64?) -> Kind {
+    pair(
+        if let a = o && let b = p {
+            let s = a + b
+            if s == 30 { .Minus } else { .Plus }
+        } else {
+            print(a)
+            Kind.Plus
+        },
+        Kind.Plus
+    )
+}
+fn main() {}";
+    let (_, diags) = check_src(else_src);
+    let codes: Vec<_> = diags.iter().map(Diagnostic::code).collect();
+    assert_eq!(codes, vec![Code::BindingNotFound], "{diags:?}");
+}
+
+// GIVEN a standalone multi-clause `if let` chain in a scope with ambiguous methods
+// WHEN branch ordering inspects the `then` block
+// THEN it sees the header bindings without emitting `E0033`
+#[test]
+fn let_chain_with_ambiguous_method_should_see_header_bindings_during_pick_wait() {
+    let src = "\
+interface Tag1 { fn tag(self) -> i64 }
+interface Tag2 { fn tag(self) -> i64 }
+struct A { x: i64 }
+struct B { x: i64 }
+extend A: Tag1 { fn tag(self) -> i64 { self.x } }
+extend B: Tag2 { fn tag(self) -> i64 { self.x } }
+fn f(o: A?, p: i64?) -> i64 {
+    let r = if let a = o && let b = p {
+        let s = b + 1
+        let _s = s
+        a.tag()
+    } else {
+        B(x: 0).tag()
+    }
+    r
+}
+fn main() { print(f(Some(A(x: 1)), Some(2))) }";
+    let (program, diags) = check_src(src);
+    assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+    let program = program.expect("program should type-check");
+    drop(crate::mir::build(&program));
+}
