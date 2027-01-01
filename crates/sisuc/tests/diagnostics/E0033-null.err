@@ -14,5 +14,17 @@ error[E0033]: cannot find binding `nil`
   |
   = help: Sisu has no `nil`; use `None` for an empty optional
 
-sisu: 2 errors
+error[E0033]: cannot find binding `null`
+  --> E0033-null.sisu:13:11
+   |
+13 |     print(null)
+   |           ^^^^
+   |
+help: a binding with a similar name exists: `nul`
+   |
+13 -     print(null)
+13 +     print(nul)
+   |
+
+sisu: 3 errors
 sisu: for more on a code, run `sisu explain <code>`: E0033

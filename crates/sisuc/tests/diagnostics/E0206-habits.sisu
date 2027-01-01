@@ -62,6 +62,7 @@ fn f14() {
 fn f15() { println!("hi") }
 fn f16() { eprintln!("hi") }
 fn f17() { panic!("boom") }
+fn f17b() { unreachable!() }
 fn f18() { dbg!(1) }
 fn f19() { assert!(true) }
 fn f20() { assert_eq!(1, 1) }

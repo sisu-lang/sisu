@@ -5895,7 +5895,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 }
                 ForeignSyntaxForm::RefType { mutable: true } => {
                     Diagnostic::coded(code, at, "Sisu has no `&mut` reference types")
-                        .with_help("mark the parameter `mut`, as in `mut name: Type`")
+                        .with_help("use the type directly, or mark a parameter `mut` to change it")
                 }
                 ForeignSyntaxForm::RefType { mutable: false } => {
                     Diagnostic::coded(code, at, "Sisu has no `&` reference types")
@@ -5937,16 +5937,16 @@ impl From<DiagnosticKind> for Diagnostic {
                     .with_help("handle `Option` and `Result` with `??`, `if let`, `let ... else` or `match`"),
                 ForeignSyntaxForm::MacroBang { name } => {
                     let help = match name.as_str() {
-                        "println" | "print" => "call `print(...)` without `!`".to_string(),
-                        "eprintln" | "eprint" => "call `eprint(...)` without `!`".to_string(),
-                        "panic" => "call `panic(...)` without `!`".to_string(),
-                        "dbg" => "call `dbg(...)` without `!`".to_string(),
-                        "assert" => "call `assert(...)` without `!`".to_string(),
-                        "assert_eq" => "use `assert(a == b)`".to_string(),
-                        "assert_ne" => "use `assert(a != b)`".to_string(),
-                        "format" => "use string interpolation, such as `\"{x}\"`".to_string(),
-                        "vec" => "write an array literal, such as `[1, 2, 3]`".to_string(),
-                        other => format!("call `{other}(...)` without `!`"),
+                        "println" | "print" => "call `print(...)` without `!`",
+                        "eprintln" | "eprint" => "call `eprint(...)` without `!`",
+                        "panic" | "unreachable" => "call `panic(...)` without `!`",
+                        "dbg" => "call `dbg(...)` without `!`",
+                        "assert" => "call `assert(...)` without `!`",
+                        "assert_eq" => "use `assert(a == b)`",
+                        "assert_ne" => "use `assert(a != b)`",
+                        "format" => "use string interpolation, such as `\"{x}\"`",
+                        "vec" => "write an array literal, such as `[1, 2, 3]`",
+                        _ => "write a function call or expression without `!`",
                     };
                     Diagnostic::coded(code, at, "Sisu has no macros").with_help(help)
                 }

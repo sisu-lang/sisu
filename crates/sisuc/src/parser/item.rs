@@ -260,27 +260,23 @@ impl Parser<'_> {
                 self.checked(end, |p| Ok((Item::Const(p.constant(end)?), Vec::new())))
             }
             TokenKind::Type => self.checked(end, |p| Ok((Item::Alias(p.alias(end)?), Vec::new()))),
-            TokenKind::Ident(name) => self.checked(end, |p| {
-                let form = match name.as_str() {
-                    "func" => Some(ForeignSyntaxForm::Func),
-                    "def" => Some(ForeignSyntaxForm::Def),
-                    "impl" => Some(ForeignSyntaxForm::Impl),
-                    "trait" => Some(ForeignSyntaxForm::Trait),
-                    "async" => Some(ForeignSyntaxForm::Async),
-                    _ => None,
-                };
-                if let Some(form) = form {
+            _ => self.checked(end, |p| {
+                if let TokenKind::Ident(name) = p.peek().kind
+                    && let Some(form) = match name.as_str() {
+                        "func" => Some(ForeignSyntaxForm::Func),
+                        "def" => Some(ForeignSyntaxForm::Def),
+                        "impl" => Some(ForeignSyntaxForm::Impl),
+                        "trait" => Some(ForeignSyntaxForm::Trait),
+                        "async" => Some(ForeignSyntaxForm::Async),
+                        _ => None,
+                    }
+                {
                     return Err(DiagnosticKind::ForeignSyntax {
                         form,
                         at: p.peek().span,
                     }
                     .into());
                 }
-                Err(p.expected(
-                    "`fn`, `class`, `struct`, `enum`, `interface`, `extend`, `const` or `type`",
-                ))
-            }),
-            _ => self.checked(end, |p| {
                 Err(p.expected(
                     "`fn`, `class`, `struct`, `enum`, `interface`, `extend`, `const` or `type`",
                 ))

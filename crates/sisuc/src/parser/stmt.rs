@@ -1,6 +1,6 @@
 //! Blocks, statements, loop labels, jumps, `let`, and assignments for `Parser`.
 
-use super::expr::starts_operand;
+use super::expr::starts_word_habit_operand;
 use super::{Height, LoopPart, Parser, PatternSite, is_place, is_range_target, nested};
 use crate::ast::{
     BinaryOp, Block, Expr, ExprKind, ForSource, Ident, Pattern, PatternKind, Stmt, StmtKind,
@@ -106,7 +106,7 @@ impl<'a> Parser<'a> {
                     .last()
                     .is_some_and(|s| matches!(&s.kind, StmtKind::Expr(e) if ends_in_open_if(e)))
                 && (self.tokens[self.pos + 1].kind == TokenKind::Let
-                    || starts_operand(&self.tokens[self.pos + 1].kind))
+                    || starts_word_habit_operand(&self.tokens[self.pos + 1].kind))
             {
                 return Err(DiagnosticKind::ForeignSyntax {
                     form: ForeignSyntaxForm::Elif,

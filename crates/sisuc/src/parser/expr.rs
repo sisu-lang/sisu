@@ -297,6 +297,14 @@ fn range_end_starts(kind: &TokenKind, header: bool) -> bool {
 /// after an operator it opens the body of an `if`, `while`, `for` or `match` more often than a
 /// block operand. A fix that writes an operator before such a token would swap one error for
 /// another.
+pub(super) fn starts_word_habit_operand(kind: &TokenKind) -> bool {
+    starts_operand(kind)
+        && !matches!(
+            kind,
+            TokenKind::LParen | TokenKind::LBracket | TokenKind::Minus
+        )
+}
+
 pub(super) fn starts_operand(kind: &TokenKind) -> bool {
     match kind {
         TokenKind::Int(magnitude) => magnitude.is_some(),
@@ -1323,7 +1331,7 @@ impl<'a> Parser<'a> {
                 }
                 if written.is_none() {
                     match name.as_str() {
-                        "not" if starts_operand(&self.peek().kind) => {
+                        "not" if starts_word_habit_operand(&self.peek().kind) => {
                             return Err(DiagnosticKind::ForeignSyntax {
                                 form: ForeignSyntaxForm::LogicalWord(LogicalWord::Not),
                                 at: token.span,
@@ -1332,7 +1340,7 @@ impl<'a> Parser<'a> {
                         }
                         "try"
                             if (!self.header && self.at(&TokenKind::LBrace))
-                                || starts_operand(&self.peek().kind) =>
+                                || starts_word_habit_operand(&self.peek().kind) =>
                         {
                             return Err(DiagnosticKind::ForeignSyntax {
                                 form: ForeignSyntaxForm::Try,
@@ -1703,6 +1711,8 @@ impl<'a> Parser<'a> {
 
     /// Returns `Some(true)` for adjacent `++` or `Some(false)` for postfix `--` right after an
     /// infix `+` or `-` operator token.
+    // shortcut: a trailing `x--` before another statement reads as `x - -next` across a newline;
+    // change only if a ruling rejects `1--\n2`.
     fn postfix_inc_dec(&self, op: &Infix, op_span: Span) -> Option<bool> {
         let next = self.peek();
         if op_span.end() != next.span.start() {
@@ -1723,29 +1733,19 @@ impl<'a> Parser<'a> {
     fn foreign_infix(&self) -> Option<Diagnostic> {
         let token = self.peek();
         let form = match &token.kind {
-            TokenKind::Ident(name) => {
-                let word = match name.as_str() {
-                    "and" => LogicalWord::And,
-                    "or" => LogicalWord::Or,
-                    _ => return None,
-                };
-                // `Ident` is never `Eof`, so the token after it exists.
-                let next = &self.tokens[self.pos + 1].kind;
-                if !starts_operand(next) && (*next != TokenKind::LBrace || self.header) {
-                    return None;
-                }
-                ForeignSyntaxForm::LogicalWord(word)
-            }
-            TokenKind::Question => {
-                // `Question` is never `Eof`, so the token after it exists.
-                let next = &self.tokens[self.pos + 1].kind;
-                if !starts_operand(next) && (*next != TokenKind::LBrace || self.header) {
-                    return None;
-                }
-                ForeignSyntaxForm::Ternary
-            }
+            TokenKind::Ident(name) => match name.as_str() {
+                "and" => ForeignSyntaxForm::LogicalWord(LogicalWord::And),
+                "or" => ForeignSyntaxForm::LogicalWord(LogicalWord::Or),
+                _ => return None,
+            },
+            TokenKind::Question => ForeignSyntaxForm::Ternary,
             _ => return None,
         };
+        // Neither `Ident` nor `Question` is `Eof`, so the token after it exists.
+        let next = &self.tokens[self.pos + 1].kind;
+        if !starts_operand(next) && (*next != TokenKind::LBrace || self.header) {
+            return None;
+        }
         Some(
             DiagnosticKind::ForeignSyntax {
                 form,

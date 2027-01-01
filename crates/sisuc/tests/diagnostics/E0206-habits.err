@@ -60,7 +60,7 @@ error[E0206]: Sisu has no `&mut` reference types
 26 | fn f6(a: &mut i64) {}
    |          ^^^^
    |
-   = help: mark the parameter `mut`, as in `mut name: Type`
+   = help: use the type directly, or mark a parameter `mut` to change it
 
 error[E0206]: Sisu writes `else if`, not `elif`
   --> E0206-habits.sisu:29:26
@@ -151,68 +151,76 @@ error[E0206]: Sisu has no macros
    = help: call `panic(...)` without `!`
 
 error[E0206]: Sisu has no macros
-  --> E0206-habits.sisu:65:12
+  --> E0206-habits.sisu:65:13
    |
-65 | fn f18() { dbg!(1) }
+65 | fn f17b() { unreachable!() }
+   |             ^^^^^^^^^^^^
+   |
+   = help: call `panic(...)` without `!`
+
+error[E0206]: Sisu has no macros
+  --> E0206-habits.sisu:66:12
+   |
+66 | fn f18() { dbg!(1) }
    |            ^^^^
    |
    = help: call `dbg(...)` without `!`
 
 error[E0206]: Sisu has no macros
-  --> E0206-habits.sisu:66:12
+  --> E0206-habits.sisu:67:12
    |
-66 | fn f19() { assert!(true) }
+67 | fn f19() { assert!(true) }
    |            ^^^^^^^
    |
    = help: call `assert(...)` without `!`
 
 error[E0206]: Sisu has no macros
-  --> E0206-habits.sisu:67:12
+  --> E0206-habits.sisu:68:12
    |
-67 | fn f20() { assert_eq!(1, 1) }
+68 | fn f20() { assert_eq!(1, 1) }
    |            ^^^^^^^^^^
    |
    = help: use `assert(a == b)`
 
 error[E0206]: Sisu has no macros
-  --> E0206-habits.sisu:68:12
+  --> E0206-habits.sisu:69:12
    |
-68 | fn f21() { assert_ne!(1, 2) }
+69 | fn f21() { assert_ne!(1, 2) }
    |            ^^^^^^^^^^
    |
    = help: use `assert(a != b)`
 
 error[E0206]: Sisu has no macros
-  --> E0206-habits.sisu:69:20
+  --> E0206-habits.sisu:70:20
    |
-69 | fn f22() { let _ = format!("{}", 1) }
+70 | fn f22() { let _ = format!("{}", 1) }
    |                    ^^^^^^^
    |
    = help: use string interpolation, such as `"{x}"`
 
 error[E0206]: Sisu has no macros
-  --> E0206-habits.sisu:70:20
+  --> E0206-habits.sisu:71:20
    |
-70 | fn f23() { let _ = vec![1, 2] }
+71 | fn f23() { let _ = vec![1, 2] }
    |                    ^^^^
    |
    = help: write an array literal, such as `[1, 2, 3]`
 
 error[E0206]: Sisu has no macros
-  --> E0206-habits.sisu:71:12
+  --> E0206-habits.sisu:72:12
    |
-71 | fn f24() { foo!(1) }
+72 | fn f24() { foo!(1) }
    |            ^^^^
    |
-   = help: call `foo(...)` without `!`
+   = help: write a function call or expression without `!`
 
 error[E0206]: Sisu writes closures with `=>`, not `|...|`
-  --> E0206-habits.sisu:74:13
+  --> E0206-habits.sisu:75:13
    |
-74 |     let _ = |x: i64| x + 1
+75 |     let _ = |x: i64| x + 1
    |             ^^^^^^^^
    |
    = help: write `x => body`, `(x: Type) => body` or `() => body`
 
-sisu: 27 errors
+sisu: 28 errors
 sisu: for more on a code, run `sisu explain <code>`: E0206
