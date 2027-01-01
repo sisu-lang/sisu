@@ -1,0 +1,12 @@
+error[E0210]: `?` passes a failure up, but `f` returns `i64`
+  --> E0210-question.sisu:13:12
+   |
+12 | fn f() -> i64 {
+   |           --- `f` returns `i64`
+13 |     parse()?
+   |            ^ `f` cannot fail
+   |
+   = help: change the return type to `i64 | ParseError`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0210

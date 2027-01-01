@@ -1,0 +1,12 @@
+// GIVEN a generic error parameter `E: Error` without `Convert<LoadError>`
+// WHEN `fail e` runs inside a function returning `i64 | LoadError`
+// THEN E0213 suggests adding the bound `E: Convert<LoadError>`
+enum LoadError: Error {
+    Missing
+}
+
+fn f<E: Error>(e: E) -> i64 | LoadError {
+    fail e
+}
+
+fn main() {}

@@ -49,6 +49,22 @@ const SEED_LEN: usize = 4_096;
 /// What no generated program holds, and why.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "tir::ExprKind::Fail",
+        "temporary node replaced by lowering in milestone 12 Task 12",
+    ),
+    (
+        "tir::ExprKind::Try",
+        "temporary node replaced by lowering in milestone 12 Task 12",
+    ),
+    (
+        "tir::FailConversion::Same",
+        "temporary node replaced by lowering in milestone 12 Task 12",
+    ),
+    (
+        "tir::FailConversion::Convert",
+        "temporary node replaced by lowering in milestone 12 Task 12",
+    ),
+    (
         "tir::ChildMut::Expr",
         "a private traversal mode of `tir::Expr::each_child_with_mut`",
     ),
@@ -4954,6 +4970,9 @@ impl Walk {
                 };
                 self.tir_block(back);
                 self.any_mut_back = was;
+            }
+            tir::ExprKind::Fail { value, .. } | tir::ExprKind::Try { value, .. } => {
+                self.tir_expr(value, Parent::Other);
             }
         }
     }
@@ -11540,6 +11559,9 @@ impl<'f> Lets<'f> {
                 self.expr(call);
                 self.block(back);
             }
+            tir::ExprKind::Fail { value, .. } | tir::ExprKind::Try { value, .. } => {
+                self.expr(value);
+            }
         }
         if !self.pure(e, true) {
             self.effect = true;
@@ -11586,7 +11608,9 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Return(_)
             | tir::ExprKind::MutCall { .. }
             | tir::ExprKind::Move { .. }
-            | tir::ExprKind::Pop { .. } => false,
+            | tir::ExprKind::Pop { .. }
+            | tir::ExprKind::Fail { .. }
+            | tir::ExprKind::Try { .. } => false,
             // An `i64` negation or arithmetic whose value is not known may overflow.
             // Checked shifts may panic when the amount is out of range.
             tir::ExprKind::Unary { op, operand } => {

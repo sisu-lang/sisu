@@ -681,6 +681,8 @@ fn walk_loop_header(map: &mut CoverageMap, cover: &mut tir::LoopCover, body: &mu
         | tir::ExprKind::StructField { .. }
         | tir::ExprKind::Wrap(_)
         | tir::ExprKind::ToAny(_)
+        | tir::ExprKind::Fail { .. }
+        | tir::ExprKind::Try { .. }
         | tir::ExprKind::DynCall { .. }
         | tir::ExprKind::Convert { .. }
         | tir::ExprKind::Print { .. }
@@ -847,6 +849,14 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
         | tir::ExprKind::Panic(operand)
         | tir::ExprKind::Unary { op: _, operand }
         | tir::ExprKind::Move { operand }
+        | tir::ExprKind::Fail {
+            value: operand,
+            conv: _,
+        }
+        | tir::ExprKind::Try {
+            value: operand,
+            conv: _,
+        }
         | tir::ExprKind::Break {
             depth: _,
             value: Some(operand),

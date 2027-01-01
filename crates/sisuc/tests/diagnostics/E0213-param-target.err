@@ -1,0 +1,12 @@
+error[E0213]: `?` cannot turn `ParseError` into `F`
+  --> E0213-param-target.sisu:13:12
+   |
+12 | fn f<F: Error>() -> i64 | F {
+   |                     ------- `f` returns `i64 | F`
+13 |     parse()?
+   |            ^ fails with `ParseError`
+   |
+   = help: `match` on the result and `fail` with an `F`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0213

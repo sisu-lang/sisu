@@ -89,7 +89,7 @@ codes! {
     MainSignature = "E0029",
     UnknownType = "E0030",
     BodyHasNoValue = "E0031",
-    Mismatch | PatternMismatch | ConvertMismatch | StringGetNeedsRange | ArrayGetTakesIndex | JoinMismatch | UsesDisagree | TypeContainsItself = "E0032",
+    Mismatch | FailMismatch | PatternMismatch | ConvertMismatch | StringGetNeedsRange | ArrayGetTakesIndex | JoinMismatch | UsesDisagree | TypeContainsItself = "E0032",
     BindingNotFound = "E0033",
     DefinedTwice | InheritedRequirement = "E0034",
     ForNeedsArray = "E0035",
@@ -261,6 +261,10 @@ codes! {
     OneErrorType = "E0207",
     CatchAllSpelling = "E0208",
     UnusedResult = "E0209",
+    CannotFail = "E0210",
+    QuestionOnOptional = "E0211",
+    QuestionOnPlain = "E0212",
+    NoConversion = "E0213",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -756,6 +760,46 @@ pub(crate) enum DiagnosticKind {
         at: Span,
         call: Option<String>,
         pass_up: bool,
+    },
+    /// `fail` or `?` on a result inside a function or closure that does not return a result.
+    CannotFail {
+        question: bool,
+        at: Span,
+        target: CannotFailTarget,
+        err_ty: Option<String>,
+        returns_optional: bool,
+    },
+    /// `?` on an optional inside a function or closure that does not return an optional.
+    QuestionOnOptional {
+        found: String,
+        at: Span,
+        target: CannotFailTarget,
+        returns_result: bool,
+    },
+    /// `?` on a value that is neither a result nor an optional.
+    QuestionOnPlain {
+        found: String,
+        at: Span,
+        question: Span,
+    },
+    /// `fail` or `?` where the error type cannot convert to the enclosing function's error type.
+    NoConversion {
+        question: bool,
+        from: String,
+        to: String,
+        at: Span,
+        ret_span: Option<Span>,
+        ret_info: Option<(String, String)>,
+        help: Option<NoConversionHelp>,
+    },
+    /// `fail e` where `e` does not convert to the error type and does not conform to `Error`.
+    FailMismatch {
+        function: String,
+        want: String,
+        got: String,
+        at: Span,
+        ret: String,
+        ret_span: Option<Span>,
     },
     /// An attribute at `at` written in another way (`AttributeForm`).
     AttributeForm { at: Span, kind: AttributeFormKind },
@@ -2805,6 +2849,45 @@ pub(crate) enum JoinFix {
         at: Span,
         ty: &'static str,
         text: String,
+    },
+}
+
+/// The enclosing function or closure for `CannotFail` and `QuestionOnOptional`.
+#[derive(Clone)]
+pub(crate) enum CannotFailTarget {
+    Function {
+        name: String,
+        ret: String,
+        ret_span: Option<Span>,
+    },
+    AnnotatedClosure {
+        ret: String,
+    },
+    UnannotatedClosure,
+}
+
+/// Help variant for `NoConversion` (`E0213`).
+#[derive(Clone)]
+pub(crate) enum NoConversionHelp {
+    Bound {
+        param: String,
+        to: String,
+    },
+    ToString {
+        expr: String,
+    },
+    Variant {
+        enum_name: String,
+        variant: String,
+        label: Option<String>,
+        expr: String,
+    },
+    Extend {
+        from: String,
+        to: String,
+    },
+    MatchAndFail {
+        to: String,
     },
 }
 
@@ -7315,6 +7398,219 @@ impl From<DiagnosticKind> for Diagnostic {
                 Diagnostic::coded(code, at, message)
                     .with_label("may be a failure")
                     .with_help(help)
+            }
+            DiagnosticKind::CannotFail {
+                question,
+                at,
+                target,
+                err_ty,
+                returns_optional,
+            } => match target {
+                CannotFailTarget::UnannotatedClosure => {
+                    let message = if question {
+                        "`?` passes a failure up, but this closure has no result return type"
+                    } else {
+                        "`fail` needs a closure with a result return type"
+                    };
+                    Diagnostic::coded(code, at, message)
+                        .with_label("closure has no annotated result return type")
+                        .with_help(
+                            "annotate the closure's type so it returns a result, such as `let f: (...) -> T | E = ...`",
+                        )
+                }
+                CannotFailTarget::AnnotatedClosure { ret } => {
+                    let message = if question {
+                        format!("`?` passes a failure up, but this closure returns `{ret}`")
+                    } else {
+                        format!("`fail` needs a closure that returns a result; this closure returns `{ret}`")
+                    };
+                    let d = Diagnostic::coded(code, at, message).with_label("closure cannot fail");
+                    if question && returns_optional {
+                        d.with_help("use `??` or `if let Ok(x) = ...`")
+                    } else if let Some(err) = err_ty {
+                        d.with_help(format!("change the return type to `{ret} | {err}`"))
+                    } else {
+                        d
+                    }
+                }
+                CannotFailTarget::Function {
+                    name,
+                    ret,
+                    ret_span,
+                } => {
+                    let message = if question {
+                        format!("`?` passes a failure up, but `{name}` returns `{ret}`")
+                    } else {
+                        format!("`fail` needs a function that returns a result; `{name}` returns `{ret}`")
+                    };
+                    let mut d = Diagnostic::coded(code, at, message)
+                        .with_label(format!("`{name}` cannot fail"));
+                    if let Some(sec) = ret_span {
+                        d = d.with_secondary(sec, format!("`{name}` returns `{ret}`"));
+                    }
+                    if question && returns_optional {
+                        d.with_help("use `??` or `if let Ok(x) = ...`")
+                    } else if let Some(err) = err_ty {
+                        if ret_span.is_some() {
+                            d.with_help(format!("change the return type to `{ret} | {err}`"))
+                        } else {
+                            d.with_help(format!("change the return type to `-> {ret} | {err}`"))
+                        }
+                    } else {
+                        d
+                    }
+                }
+            },
+            DiagnosticKind::QuestionOnOptional {
+                found,
+                at,
+                target,
+                returns_result,
+            } => match target {
+                CannotFailTarget::UnannotatedClosure => Diagnostic::coded(
+                    code,
+                    at,
+                    "`?` on an optional needs a closure with an optional return type",
+                )
+                .with_label(format!("this is `{found}`"))
+                .with_help(
+                    "annotate the closure's type so it returns an optional, such as `let f: (...) -> T? = ...`",
+                ),
+                CannotFailTarget::AnnotatedClosure { ret } => {
+                    let d = Diagnostic::coded(
+                        code,
+                        at,
+                        format!("`?` on an optional needs a closure that returns an optional; this closure returns `{ret}`"),
+                    )
+                    .with_label(format!("this is `{found}`"));
+                    if returns_result {
+                        d.with_help("`x ?? fail ...` turns an empty optional into a failure")
+                    } else {
+                        d.with_help("use `??` or `if let`")
+                    }
+                }
+                CannotFailTarget::Function {
+                    name,
+                    ret,
+                    ret_span,
+                } => {
+                    let mut d = Diagnostic::coded(
+                        code,
+                        at,
+                        format!("`?` on an optional needs a function that returns an optional; `{name}` returns `{ret}`"),
+                    )
+                    .with_label(format!("this is `{found}`"));
+                    if let Some(sec) = ret_span {
+                        d = d.with_secondary(sec, format!("`{name}` returns `{ret}`"));
+                    }
+                    if returns_result {
+                        d.with_help("`x ?? fail ...` turns an empty optional into a failure")
+                    } else {
+                        d.with_help("use `??` or `if let`")
+                    }
+                }
+            },
+            DiagnosticKind::QuestionOnPlain {
+                found,
+                at,
+                question,
+            } => Diagnostic::coded(
+                code,
+                at,
+                format!("`?` works on a result or an optional, found `{found}`"),
+            )
+            .with_label(format!("this is `{found}`"))
+            .with_fix(Fix {
+                message: "remove the `?`".to_string(),
+                safe: true,
+                edits: vec![Edit {
+                    span: question,
+                    replacement: String::new(),
+                }],
+            }),
+            DiagnosticKind::NoConversion {
+                question,
+                from,
+                to,
+                at,
+                ret_span,
+                ret_info,
+                help,
+            } => {
+                let (message, label) = if question {
+                    (
+                        format!("`?` cannot turn `{from}` into `{to}`"),
+                        format!("fails with `{from}`"),
+                    )
+                } else {
+                    (
+                        format!("`fail` cannot turn `{from}` into `{to}`"),
+                        format!("this is `{from}`"),
+                    )
+                };
+                let mut d = Diagnostic::coded(code, at, message).with_label(label);
+                if let (Some(sec), Some((name, ret))) = (ret_span, ret_info) {
+                    d = d.with_secondary(sec, format!("`{name}` returns `{ret}`"));
+                }
+                match help {
+                    Some(NoConversionHelp::Bound { param, to }) => {
+                        d.with_help(format!("add the bound `{param}: Convert<{to}>`"))
+                    }
+                    Some(NoConversionHelp::ToString { expr }) => {
+                        d.with_help(format!("`fail {expr}.to_string()`"))
+                    }
+                    Some(NoConversionHelp::Variant {
+                        enum_name,
+                        variant,
+                        label: Some(label),
+                        expr,
+                    }) => d.with_help(format!("`fail {enum_name}.{variant}({label}: {expr})`")),
+                    Some(NoConversionHelp::Variant {
+                        enum_name,
+                        variant,
+                        label: None,
+                        expr,
+                    }) => d.with_help(format!("`fail {enum_name}.{variant}({expr})`")),
+                    Some(NoConversionHelp::Extend { from, to }) => d.with_help(format!(
+                        "`extend {from}: Convert<{to}> {{ fn convert(self) -> {to} {{ ... }} }}`"
+                    )),
+                    Some(NoConversionHelp::MatchAndFail { to }) => {
+                        let article = if (to.len() == 1
+                            && matches!(
+                                to.as_bytes()[0],
+                                b'A' | b'E' | b'F' | b'H' | b'I' | b'L' | b'M' | b'N' | b'O' | b'R' | b'S' | b'X'
+                            ))
+                            || to.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U'])
+                        {
+                            "an"
+                        } else {
+                            "a"
+                        };
+                        d.with_help(format!(
+                            "`match` on the result and `fail` with {article} `{to}`"
+                        ))
+                    }
+                    None => d,
+                }
+            }
+            DiagnosticKind::FailMismatch {
+                function,
+                want,
+                got,
+                at,
+                ret,
+                ret_span,
+            } => {
+                let mut d = Diagnostic::coded(
+                    code,
+                    at,
+                    format!("`{function}` fails with `{want}`, found `{got}`"),
+                )
+                .with_label(format!("this is `{got}`"));
+                if let Some(sec) = ret_span {
+                    d = d.with_secondary(sec, format!("`{function}` returns `{ret}`"));
+                }
+                d
             }
             DiagnosticKind::CannotInferResult { param, variant, at } => Diagnostic::coded(
                 code,

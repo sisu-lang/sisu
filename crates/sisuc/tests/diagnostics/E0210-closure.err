@@ -1,0 +1,10 @@
+error[E0210]: `fail` needs a closure with a result return type
+ --> E0210-closure.sisu:6:9
+  |
+6 |         fail "x"
+  |         ^^^^ closure has no annotated result return type
+  |
+  = help: annotate the closure's type so it returns a result, such as `let f: (...) -> T | E = ...`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0210

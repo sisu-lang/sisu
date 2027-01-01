@@ -695,24 +695,8 @@ impl Checker<'_> {
             ExprKind::Return { .. } | ExprKind::Break { .. } | ExprKind::Continue { .. } => {
                 failed_jump(self.jump_expr(e))
             }
-            ExprKind::Fail { keyword, operand } => {
-                drop(self.expr(operand, Expectation::None));
-                let reported = self.error(DiagnosticKind::Expected {
-                    what: "a supported expression".to_string(),
-                    found: "`fail`".to_string(),
-                    at: *keyword,
-                });
-                Err(Poisoned::untyped(reported))
-            }
-            ExprKind::Try { question, operand } => {
-                drop(self.expr(operand, Expectation::None));
-                let reported = self.error(DiagnosticKind::Expected {
-                    what: "a supported expression".to_string(),
-                    found: "`?`".to_string(),
-                    at: *question,
-                });
-                Err(Poisoned::untyped(reported))
-            }
+            ExprKind::Fail { keyword, operand } => self.check_fail(e.span, *keyword, operand),
+            ExprKind::Try { question, operand } => self.check_try(e.span, *question, operand),
             ExprKind::Block(block) => {
                 let checked = if e.span == block.span {
                     self.block(block, expected)
@@ -1932,6 +1916,8 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         | tir::ExprKind::Break { .. }
         | tir::ExprKind::Continue { .. }
         | tir::ExprKind::Return(_)
+        | tir::ExprKind::Fail { .. }
+        | tir::ExprKind::Try { .. }
         | tir::ExprKind::MutCall { .. } => None,
     }
 }
@@ -2104,6 +2090,8 @@ impl Checker<'_> {
                 | tir::ExprKind::Break { .. }
                 | tir::ExprKind::Continue { .. }
                 | tir::ExprKind::Return(_)
+                | tir::ExprKind::Fail { .. }
+                | tir::ExprKind::Try { .. }
                 | tir::ExprKind::MutCall { .. }
                 | tir::ExprKind::Assert { .. } => ArrayBranches::Clean,
             }

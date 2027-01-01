@@ -1,0 +1,9 @@
+// GIVEN an unannotated closure
+// WHEN it runs `fail "x"`
+// THEN E0210 asks to annotate the closure's type
+fn main() {
+    let a = () => {
+        fail "x"
+    }
+    let _ = a
+}

@@ -1,0 +1,472 @@
+//! Type-checking for `fail`, `?`, and `?.` on results, plus failure conversion checks.
+
+use super::unused_names::Owner;
+use super::{Checked, Checker, Expectation, Origin, Poisoned};
+use crate::ast;
+use crate::diagnostic::{CannotFailTarget, DiagnosticKind, NoConversionHelp};
+use crate::source::Span;
+use crate::tir::{self, ConformanceRef, FailConversion, Type, TypeArgs, TypeKind};
+
+/// How a failure converts from the operand's error type to the enclosing function's error type.
+pub(super) use crate::tir::FailConversion as Conversion;
+
+/// Returned by [`Checker::conversion`] when no conversion rule applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct NoConversion;
+
+/// Whether `expr` is a syntactic form that benefits from passing `err_ty` as expected type
+/// without eagerly rejecting a convertible error value before `conversion` runs.
+fn expects_error_type(expr: &ast::Expr) -> bool {
+    matches!(
+        expr.kind,
+        ast::ExprKind::Name(_)
+            | ast::ExprKind::Applied { .. }
+            | ast::ExprKind::Field { .. }
+            | ast::ExprKind::Call { .. }
+            | ast::ExprKind::MethodCall { .. }
+    )
+}
+
+impl Checker<'_> {
+    /// Checks whether a failure of type `from` converts to the enclosing error type `to`.
+    /// Rule 1 (`from == to`) passes unchanged; rule 3 uses `Convert<to>`.
+    pub(super) fn fail_conversion(
+        &mut self,
+        from: Type,
+        to: Type,
+    ) -> Result<Conversion, NoConversion> {
+        let from = self.table.resolve(from);
+        let to = self.table.resolve(to);
+        if from == to {
+            return Ok(FailConversion::Same);
+        }
+        let iface = self.lang.convert;
+        if self.conforms(from, iface, TypeArgs::intern(&[to])) {
+            return Ok(FailConversion::Convert(ConformanceRef {
+                interface: iface,
+                to,
+            }));
+        }
+        Err(NoConversion)
+    }
+
+    /// Describes the enclosing function or closure for `CannotFail`, `QuestionOnOptional`,
+    /// `NoConversion`, and `FailMismatch` diagnostics.
+    fn fail_target(&self, ret: Type) -> CannotFailTarget {
+        if self.in_closure() {
+            return CannotFailTarget::AnnotatedClosure {
+                ret: self.type_name(ret),
+            };
+        }
+        match self.body.state.owner {
+            Some(Owner::Func(id)) => {
+                let sig = &self.signatures[id.0];
+                let name = sig.name.rsplit('.').next().unwrap_or(&sig.name).to_string();
+                let (ret_text, ret_span) = match self.written_ret(id) {
+                    Some((span, text)) => (text, Some(span)),
+                    None => ("unit".to_string(), None),
+                };
+                CannotFailTarget::Function {
+                    name,
+                    ret: ret_text,
+                    ret_span,
+                }
+            }
+            _ => CannotFailTarget::AnnotatedClosure {
+                ret: self.type_name(ret),
+            },
+        }
+    }
+
+    /// Returns the written return type span of the enclosing function, if any.
+    fn enclosing_ret_span(&self) -> Option<(String, String, Option<Span>)> {
+        if self.in_closure() {
+            return None;
+        }
+        let Some(Owner::Func(id)) = self.body.state.owner else {
+            return None;
+        };
+        let sig = &self.signatures[id.0];
+        let name = sig.name.rsplit('.').next().unwrap_or(&sig.name).to_string();
+        let (ret_text, ret_span) = match self.written_ret(id) {
+            Some((span, text)) => (text, Some(span)),
+            None => ("unit".to_string(), None),
+        };
+        Some((name, ret_text, ret_span))
+    }
+
+    /// Returns a simple source label for `expr` when it is a variable or field path.
+    fn operand_label(&self, expr: &ast::Expr) -> Option<String> {
+        match expr.kind {
+            ast::ExprKind::Name(_) | ast::ExprKind::Field { .. } => {
+                let text = self.source.text(expr.span);
+                (!text.contains('\n')).then(|| text.to_string())
+            }
+            _ => None,
+        }
+    }
+
+    /// Finds a non-generic enum variant of `target` whose single payload has type `from`.
+    fn single_payload_variant(
+        &self,
+        target: Type,
+        from: Type,
+    ) -> Option<(String, String, Option<String>)> {
+        let TypeKind::Enum(id, _) = target.kind() else {
+            return None;
+        };
+        let info = &self.enums[id.0];
+        if !info.type_params.is_empty() {
+            return None;
+        }
+        for variant in &info.variants {
+            if let [Some(field_ty)] = variant.fields.as_slice()
+                && *field_ty == from
+            {
+                let label = variant
+                    .labels
+                    .first()
+                    .and_then(|l| l.as_ref())
+                    .map(ToString::to_string);
+                return Some((
+                    info.name.name.to_string(),
+                    variant.name.name.to_string(),
+                    label,
+                ));
+            }
+        }
+        None
+    }
+
+    /// Whether the program may write `extend From: Convert<To>` for `from`.
+    fn can_extend_convert(&self, from: Type) -> bool {
+        if self.is_move_only(from) {
+            return false;
+        }
+        match crate::types::nominal(from).map(|(head, _)| head) {
+            Some(crate::types::Nominal::Struct(id)) => !self.is_hidden_struct(id),
+            Some(crate::types::Nominal::Enum(id)) => !self.is_result(id),
+            Some(crate::types::Nominal::Any(_)) | None => false,
+        }
+    }
+
+    /// Builds the `NoConversion` help according to the diagnostics table priority order.
+    fn no_conversion_help(
+        &self,
+        from: Type,
+        to: Type,
+        question: bool,
+        operand: &ast::Expr,
+    ) -> Option<NoConversionHelp> {
+        if matches!(from.kind(), TypeKind::Param(..)) {
+            return Some(NoConversionHelp::Bound {
+                param: self.type_name(from),
+                to: self.type_name(to),
+            });
+        }
+        if matches!(to.kind(), TypeKind::Param(..)) {
+            return question.then(|| NoConversionHelp::MatchAndFail {
+                to: self.type_name(to),
+            });
+        }
+        if !question && to == Type::STRING {
+            let expr = self
+                .operand_label(operand)
+                .unwrap_or_else(|| "e".to_string());
+            return Some(NoConversionHelp::ToString { expr });
+        }
+        if !question
+            && let Some((enum_name, variant, label)) = self.single_payload_variant(to, from)
+        {
+            let expr = self
+                .operand_label(operand)
+                .unwrap_or_else(|| "e".to_string());
+            return Some(NoConversionHelp::Variant {
+                enum_name,
+                variant,
+                label,
+                expr,
+            });
+        }
+        if self.can_extend_convert(from) {
+            return Some(NoConversionHelp::Extend {
+                from: self.type_name(from),
+                to: self.type_name(to),
+            });
+        }
+        question.then(|| NoConversionHelp::MatchAndFail {
+            to: self.type_name(to),
+        })
+    }
+
+    /// Type-checks `fail operand`.
+    pub(super) fn check_fail(&mut self, span: Span, keyword: Span, operand: &ast::Expr) -> Checked {
+        self.body.state.exits += 1;
+        let never = |reported| Poisoned::typed(Type::NEVER, reported);
+        match (self.body.state.ret, self.body.state.infer_returns.is_some()) {
+            (None, false) => {
+                // Enclosing return type is poisoned: check operand on its own, no extra error.
+                drop(self.expr(operand, Expectation::None));
+                Err(never(self.proof(keyword)))
+            }
+            (None, true) => {
+                drop(self.expr(operand, Expectation::None));
+                let reported = self.error(DiagnosticKind::CannotFail {
+                    question: false,
+                    at: keyword,
+                    target: CannotFailTarget::UnannotatedClosure,
+                    err_ty: None,
+                    returns_optional: false,
+                });
+                Err(never(reported))
+            }
+            (Some(raw_ret), _) => {
+                let ret = self.table.resolve(raw_ret);
+                if let Some((_, target_err)) = self.result_args(ret) {
+                    let expected = if expects_error_type(operand) {
+                        Expectation::Required(target_err, Origin::None)
+                    } else {
+                        Expectation::None
+                    };
+                    let expr = self
+                        .expr(operand, expected)
+                        .map_err(|p| never(p.reported()))?;
+                    let from = self.table.resolve(expr.ty);
+                    if from == Type::NEVER {
+                        return Ok(expr);
+                    }
+                    if let Ok(conv) = self.fail_conversion(from, target_err) {
+                        Ok(tir::Expr::new(
+                            tir::ExprKind::Fail {
+                                value: Box::new(expr),
+                                conv,
+                            },
+                            Type::NEVER,
+                            span,
+                        ))
+                    } else {
+                        let is_err = self.conforms(from, self.lang.error, TypeArgs::NONE);
+                        let reported = if is_err {
+                            let target_info = self.enclosing_ret_span();
+                            let help = self.no_conversion_help(from, target_err, false, operand);
+                            self.error(DiagnosticKind::NoConversion {
+                                question: false,
+                                from: self.type_name(from),
+                                to: self.type_name(target_err),
+                                at: operand.span,
+                                ret_span: target_info.as_ref().and_then(|(_, _, s)| *s),
+                                ret_info: target_info.map(|(n, r, _)| (n, r)),
+                                help,
+                            })
+                        } else {
+                            let (function, ret_text, ret_span) =
+                                self.enclosing_ret_span().unwrap_or_else(|| {
+                                    ("closure".to_string(), self.type_name(ret), None)
+                                });
+                            self.error(DiagnosticKind::FailMismatch {
+                                function,
+                                want: self.type_name(target_err),
+                                got: self.type_name(from),
+                                at: operand.span,
+                                ret: ret_text,
+                                ret_span,
+                            })
+                        };
+                        Err(never(reported))
+                    }
+                } else {
+                    let checked = self.expr(operand, Expectation::None);
+                    let err_ty = checked
+                        .ok()
+                        .map(|expr| self.table.resolve(expr.ty))
+                        .filter(|&ty| {
+                            ty != Type::NEVER
+                                && !ty.holds_infer()
+                                && self.conforms(ty, self.lang.error, TypeArgs::NONE)
+                        })
+                        .map(|ty| self.type_name(ty));
+                    let reported = self.error(DiagnosticKind::CannotFail {
+                        question: false,
+                        at: keyword,
+                        target: self.fail_target(ret),
+                        err_ty,
+                        returns_optional: false,
+                    });
+                    Err(never(reported))
+                }
+            }
+        }
+    }
+
+    /// Type-checks `operand?`.
+    pub(super) fn check_try(&mut self, span: Span, question: Span, operand: &ast::Expr) -> Checked {
+        let scrutinee = self.expr(operand, Expectation::Member);
+        self.check_try_of(span, question, operand, scrutinee)
+    }
+
+    /// Type-checks `?` applied to an already-checked `scrutinee` (reused by `?.` on a result).
+    pub(super) fn check_try_of(
+        &mut self,
+        span: Span,
+        question: Span,
+        operand: &ast::Expr,
+        scrutinee: Checked,
+    ) -> Checked {
+        let expr = match scrutinee {
+            Ok(expr) => expr,
+            Err(poisoned) => {
+                let typed = poisoned.ty.map(|ty| {
+                    let ty = self.table.resolve(ty);
+                    if let Some((ok, _)) = self.result_args(ty) {
+                        ok
+                    } else if let TypeKind::Optional(payload) = ty.kind() {
+                        payload
+                    } else {
+                        ty
+                    }
+                });
+                return Err(Poisoned::new(typed, poisoned.reported()));
+            }
+        };
+        let op_ty = self.table.resolve(expr.ty);
+        if self.table.is_open_any(op_ty) {
+            let reported = self.report_open_use(operand.span, op_ty);
+            return Err(Poisoned::untyped(reported));
+        }
+        if let Some((ok, err)) = self.result_args(op_ty) {
+            return self.check_try_result(span, question, operand, expr, ok, err);
+        }
+        if let TypeKind::Optional(payload) = op_ty.kind() {
+            return self.check_try_optional(span, question, expr, op_ty, payload);
+        }
+        let closed_expr = self.close_open(Ok(expr), Expectation::None)?;
+        let op_ty = self.table.default_open(self.table.resolve(closed_expr.ty));
+        let reported = self.error(DiagnosticKind::QuestionOnPlain {
+            found: self.type_name(op_ty),
+            at: operand.span,
+            question,
+        });
+        Err(Poisoned::typed(op_ty, reported))
+    }
+
+    fn check_try_result(
+        &mut self,
+        span: Span,
+        question: Span,
+        operand: &ast::Expr,
+        expr: tir::Expr,
+        ok: Type,
+        err: Type,
+    ) -> Checked {
+        match (self.body.state.ret, self.body.state.infer_returns.is_some()) {
+            (None, false) => Err(Poisoned::typed(ok, self.proof(question))),
+            (None, true) => {
+                let reported = self.error(DiagnosticKind::CannotFail {
+                    question: true,
+                    at: question,
+                    target: CannotFailTarget::UnannotatedClosure,
+                    err_ty: None,
+                    returns_optional: false,
+                });
+                Err(Poisoned::typed(ok, reported))
+            }
+            (Some(raw_ret), _) => {
+                let ret = self.table.resolve(raw_ret);
+                if let Some((_, target_err)) = self.result_args(ret) {
+                    let err_resolved = self.table.resolve(err);
+                    let conv = if self.table.is_open_var(err_resolved) {
+                        if self.unify(err_resolved, target_err) {
+                            Ok(FailConversion::Same)
+                        } else {
+                            Err(NoConversion)
+                        }
+                    } else {
+                        self.fail_conversion(err_resolved, target_err)
+                    };
+                    if let Ok(conv) = conv {
+                        Ok(tir::Expr::new(
+                            tir::ExprKind::Try {
+                                value: Box::new(expr),
+                                conv,
+                            },
+                            ok,
+                            span,
+                        ))
+                    } else {
+                        let target_info = self.enclosing_ret_span();
+                        let help = self.no_conversion_help(err_resolved, target_err, true, operand);
+                        let reported = self.error(DiagnosticKind::NoConversion {
+                            question: true,
+                            from: self.type_name(err_resolved),
+                            to: self.type_name(target_err),
+                            at: question,
+                            ret_span: target_info.as_ref().and_then(|(_, _, s)| *s),
+                            ret_info: target_info.map(|(n, r, _)| (n, r)),
+                            help,
+                        });
+                        Err(Poisoned::typed(ok, reported))
+                    }
+                } else {
+                    let err_resolved = self.table.resolve(err);
+                    let err_ty = (!err_resolved.holds_infer()
+                        && self.conforms(err_resolved, self.lang.error, TypeArgs::NONE))
+                    .then(|| self.type_name(err_resolved));
+                    if err_resolved.holds_infer() {
+                        self.table.poison_any(err_resolved);
+                    }
+                    let reported = self.error(DiagnosticKind::CannotFail {
+                        question: true,
+                        at: question,
+                        target: self.fail_target(ret),
+                        err_ty,
+                        returns_optional: matches!(ret.kind(), TypeKind::Optional(_)),
+                    });
+                    Err(Poisoned::typed(ok, reported))
+                }
+            }
+        }
+    }
+
+    fn check_try_optional(
+        &mut self,
+        span: Span,
+        question: Span,
+        expr: tir::Expr,
+        opt_ty: Type,
+        payload: Type,
+    ) -> Checked {
+        match (self.body.state.ret, self.body.state.infer_returns.is_some()) {
+            (None, false) => Err(Poisoned::typed(payload, self.proof(question))),
+            (None, true) => {
+                let reported = self.error(DiagnosticKind::QuestionOnOptional {
+                    found: self.type_name(opt_ty),
+                    at: question,
+                    target: CannotFailTarget::UnannotatedClosure,
+                    returns_result: false,
+                });
+                Err(Poisoned::typed(payload, reported))
+            }
+            (Some(raw_ret), _) => {
+                let ret = self.table.resolve(raw_ret);
+                if matches!(ret.kind(), TypeKind::Optional(_)) {
+                    Ok(tir::Expr::new(
+                        tir::ExprKind::Try {
+                            value: Box::new(expr),
+                            conv: FailConversion::Same,
+                        },
+                        payload,
+                        span,
+                    ))
+                } else {
+                    let reported = self.error(DiagnosticKind::QuestionOnOptional {
+                        found: self.type_name(opt_ty),
+                        at: question,
+                        target: self.fail_target(ret),
+                        returns_result: self.result_args(ret).is_some(),
+                    });
+                    Err(Poisoned::typed(payload, reported))
+                }
+            }
+        }
+    }
+}

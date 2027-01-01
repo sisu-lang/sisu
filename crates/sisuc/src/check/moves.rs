@@ -2298,6 +2298,7 @@ impl MoveWalker<'_, '_> {
             ExprKind::StructField { base, .. }
             | ExprKind::Wrap(base)
             | ExprKind::ToAny(base)
+            | ExprKind::Try { value: base, .. }
             | ExprKind::Convert { operand: base, .. }
             | ExprKind::Print { operand: base, .. }
             | ExprKind::Dbg { operand: base, .. }
@@ -2542,6 +2543,10 @@ impl MoveWalker<'_, '_> {
                 if let Some(v) = val {
                     self.prepass_expr(v, state);
                 }
+                state.set_diverged(true);
+            }
+            ExprKind::Fail { value, .. } => {
+                self.prepass_expr(value, state);
                 state.set_diverged(true);
             }
             ExprKind::Block(block) => self.prepass_block_in(block, state),
@@ -3334,6 +3339,15 @@ impl MoveWalker<'_, '_> {
                 }
                 self.check_mut_param_exits(expr.span);
                 self.diverged = true;
+            }
+            ExprKind::Fail { value, .. } => {
+                self.walk_expr(value, Demand::Return);
+                self.check_mut_param_exits(expr.span);
+                self.diverged = true;
+            }
+            ExprKind::Try { value, .. } => {
+                self.walk_expr(value, Demand::Own);
+                self.walk_branch(|this| this.check_mut_param_exits(expr.span), |_| {});
             }
             ExprKind::Block(block) => {
                 let is_spill_block = !block.stmts.is_empty()
@@ -4775,6 +4789,8 @@ impl UseIndexBuilder<'_> {
                 | ExprKind::Panic(operand)
                 | ExprKind::Wrap(operand)
                 | ExprKind::ToAny(operand)
+                | ExprKind::Fail { value: operand, .. }
+                | ExprKind::Try { value: operand, .. }
                 | ExprKind::Len(operand)
                 | ExprKind::Chars(operand)
                 | ExprKind::Bytes(operand)

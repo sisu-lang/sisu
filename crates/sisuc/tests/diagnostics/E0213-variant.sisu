@@ -1,0 +1,16 @@
+// GIVEN an enum error type with a variant holding `ParseError` and no `Convert` conformance
+// WHEN `fail p` runs inside a function returning `i64 | LoadError`
+// THEN E0213 suggests building `LoadError.Parse(cause: p)`
+enum ParseError: Error {
+    Bad
+}
+
+enum LoadError: Error {
+    Parse(cause: ParseError)
+}
+
+fn f(p: ParseError) -> i64 | LoadError {
+    fail p
+}
+
+fn main() {}

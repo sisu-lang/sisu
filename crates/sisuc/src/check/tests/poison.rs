@@ -131,59 +131,58 @@ fn main() {
 
 #[test]
 fn rejected_failure_should_report_once() {
+    type PoisonRow<'a> = (&'a str, &'a str, &'a [(Code, (usize, usize))]);
     // GIVEN the standard prelude and `IoError` stand-ins
     with_prelude();
     let stand_ins = results::STAND_INS.join("\n");
-    let rows: &[(&str, &str, &[(&str, (usize, usize))])] = &[
+    let rows: &[PoisonRow<'_>] = &[
         (
             "row 1: calls of poisoned return type",
             "fn f() -> i64 | bool { Ok(1) }\n\
 fn g() -> i64 | IoError {\n    let _ = f()?\n    let _ = f()\n    f() ?? 0\n}\nfn main() {}\n",
-            &[("E0154", (1, 17))],
+            &[(Code::NotConform, (1, 17))],
         ),
         (
             "row 2: body of poisoned return type",
             "fn f(p: string) -> string | bool {\n    let _t = read_file(p)?\n    fail true\n}\nfn main() {}\n",
-            &[("E0154", (1, 29))],
+            &[(Code::NotConform, (1, 29))],
         ),
         (
             "row 4: rejected fail stays never and triggers W0001",
             "fn g() -> i64 {\n    fail \"x\"\n    print(1)\n    0\n}\nfn main() {}\n",
-            &[("E0210", (2, 5)), ("W0001", (3, 5))],
+            &[(Code::CannotFail, (2, 5)), (Code::UnreachableCode, (3, 5))],
         ),
         (
             "row 5: rejected ? on result stays typed",
             "fn g(p: string) -> i64 {\n    read_file(p)?.len()\n}\nfn main() {}\n",
-            &[("E0210", (2, 17))],
+            &[(Code::CannotFail, (2, 17))],
         ),
         (
             "row 6: rejected ? on optional stays typed",
             "fn g(o: string?) -> i64 {\n    (o?).len()\n}\nfn main() {}\n",
-            &[("E0211", (2, 7))],
+            &[(Code::QuestionOnOptional, (2, 7))],
         ),
         (
             "row 7: rejected ? on plain value stays typed",
             "fn g() -> i64 | string {\n    let x: i64 = 5?\n    x\n}\nfn main() {}\n",
-            &[("E0212", (2, 18))],
+            &[(Code::QuestionOnPlain, (2, 18))],
         ),
         (
             "row 8: calls of catch-all spelling return type",
             "fn f() -> i64 | any Error { Ok(1) }\n\
 fn g() -> i64 | IoError {\n    let _ = f()?\n    let _ = f()\n    f() ?? 0\n}\nfn main() {}\n",
-            &[("E0208", (1, 17))],
+            &[(Code::CatchAllSpelling, (1, 17))],
         ),
     ];
     // WHEN each program is checked
-    // THEN each reports only the expected code strings and positions
+    // THEN each reports only the expected codes and positions
     for &(name, body, want) in rows {
         let src = format!("{stand_ins}\n{body}");
         let (_, ds) = checked(&src);
-        let got: Vec<(&str, (usize, usize))> = ds
-            .iter()
-            .map(|d| (d.code().as_str(), at(&src, d.span())))
-            .collect();
+        let got: Vec<(Code, (usize, usize))> =
+            ds.iter().map(|d| (d.code(), at(&src, d.span()))).collect();
         let offset = stand_ins.lines().count() + 1;
-        let shifted: Vec<(&str, (usize, usize))> = want
+        let shifted: Vec<(Code, (usize, usize))> = want
             .iter()
             .map(|&(c, (l, col))| (c, (l + offset, col)))
             .collect();

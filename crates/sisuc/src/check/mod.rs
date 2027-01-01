@@ -18,6 +18,7 @@ mod exhaust;
 mod expectation;
 mod expr;
 mod extend;
+mod fail;
 mod generic;
 mod infer;
 #[cfg(test)]

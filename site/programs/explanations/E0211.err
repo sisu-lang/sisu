@@ -1,0 +1,12 @@
+error[E0211]: `?` on an optional needs a function that returns an optional; `first_len` returns `i64`
+ --> E0211.sisu:2:14
+  |
+1 | fn first_len(o: string?) -> i64 {
+  |                             --- `first_len` returns `i64`
+2 |     let s = o?
+  |              ^ this is `string?`
+  |
+  = help: use `??` or `if let`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0211

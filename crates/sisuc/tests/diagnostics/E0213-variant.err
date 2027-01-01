@@ -1,0 +1,12 @@
+error[E0213]: `fail` cannot turn `ParseError` into `LoadError`
+  --> E0213-variant.sisu:13:10
+   |
+12 | fn f(p: ParseError) -> i64 | LoadError {
+   |                        --------------- `f` returns `i64 | LoadError`
+13 |     fail p
+   |          ^ this is `ParseError`
+   |
+   = help: `fail LoadError.Parse(cause: p)`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0213

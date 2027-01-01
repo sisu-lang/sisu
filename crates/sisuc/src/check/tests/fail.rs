@@ -4,12 +4,12 @@ use super::results::STAND_INS;
 use super::*;
 use crate::diagnostic::Code;
 
-/// Asserts that `src` reports exactly one diagnostic with code string `code_str` at `under`.
-fn single_code(name: &str, src: &str, code_str: &str, under: &str) -> Diagnostic {
+/// Asserts that `src` reports exactly one diagnostic with `code` at `under`.
+fn single_code(name: &str, src: &str, code: Code, under: &str) -> Diagnostic {
     let (_, ds) = checked(src);
     assert_eq!(ds.len(), 1, "{name}: {ds:?}");
     let d = ds.into_iter().next().expect("length checked");
-    assert_eq!(d.code().as_str(), code_str, "{name}: {d:?}");
+    assert_eq!(d.code(), code, "{name}: {d:?}");
     assert_eq!(&src[d.span().range()], under, "{name}: {:?}", d.span());
     d
 }
@@ -25,8 +25,13 @@ fn assert_secondary(name: &str, src: &str, d: &Diagnostic, secondary_text: &str)
     assert_eq!(&src[secondary.range()], secondary_text, "{name}");
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "table-driven test covering all Stage 3 S10 rows"
+)]
 #[test]
 fn fail_should_report_its_row() {
+    type FailErrRow<'a> = (&'a str, &'a str, Code, &'a str, Option<&'a str>, bool);
     // GIVEN the standard prelude, `IoError` stand-ins, and user error types
     with_prelude();
     let stand_ins = STAND_INS.join("\n");
@@ -121,11 +126,11 @@ enum W<T>: Error {{
 
     // WHEN `fail` violates a typing rule
     // THEN each row reports its exact code, span, secondary span, help presence, and no unsafe fix
-    let err_rows: &[(&str, &str, &str, &str, Option<&str>, bool)] = &[
+    let err_rows: &[FailErrRow<'_>] = &[
         (
             "row 7: never value argument",
             "fn h(x: i64) -> i64 { x }\nfn f() -> i64 | string {\n    h(fail \"x\")\n}\nfn main() {}\n",
-            "E0043",
+            Code::NoValue,
             "fail \"x\"",
             None,
             false,
@@ -133,7 +138,7 @@ enum W<T>: Error {{
         (
             "row 10: non-error operand",
             "fn f() -> i64 | string {\n    fail 5\n}\nfn main() {}\n",
-            "E0032",
+            Code::Mismatch,
             "5",
             Some("i64 | string"),
             false,
@@ -141,7 +146,7 @@ enum W<T>: Error {{
         (
             "row 14: no conversion to string",
             "fn f(m: MyError) -> i64 | string {\n    fail m\n}\nfn main() {}\n",
-            "E0213",
+            Code::NoConversion,
             "m",
             Some("i64 | string"),
             true,
@@ -149,7 +154,7 @@ enum W<T>: Error {{
         (
             "row 15: labeled single-payload variant help",
             "fn f(io: IoError) -> i64 | CfgLabeled {\n    fail io\n}\nfn main() {}\n",
-            "E0213",
+            Code::NoConversion,
             "io",
             Some("i64 | CfgLabeled"),
             true,
@@ -157,7 +162,7 @@ enum W<T>: Error {{
         (
             "row 16: unlabeled single-payload variant help",
             "fn f(io: IoError) -> i64 | CfgUnlabeled {\n    fail io\n}\nfn main() {}\n",
-            "E0213",
+            Code::NoConversion,
             "io",
             Some("i64 | CfgUnlabeled"),
             true,
@@ -165,7 +170,7 @@ enum W<T>: Error {{
         (
             "row 17b: any Error source has no help",
             "fn f(e: any Error) -> i64 | ConfigError {\n    fail e\n}\nfn main() {}\n",
-            "E0213",
+            Code::NoConversion,
             "e",
             Some("i64 | ConfigError"),
             false,
@@ -173,7 +178,7 @@ enum W<T>: Error {{
         (
             "row 21: type-parameter source",
             "fn f<E: Error>(e: E) -> i64 | ConfigError {\n    fail e\n}\nfn main() {}\n",
-            "E0213",
+            Code::NoConversion,
             "e",
             Some("i64 | ConfigError"),
             true,
@@ -181,7 +186,7 @@ enum W<T>: Error {{
         (
             "row 22: type-parameter target",
             "fn f<F: Error>(io: IoError) -> i64 | F {\n    fail io\n}\nfn main() {}\n",
-            "E0213",
+            Code::NoConversion,
             "io",
             Some("i64 | F"),
             false,
@@ -189,7 +194,7 @@ enum W<T>: Error {{
         (
             "row 24: plain function with error operand",
             "fn f() -> i64 {\n    fail \"x\"\n}\nfn main() {}\n",
-            "E0210",
+            Code::CannotFail,
             "fail",
             Some("i64"),
             true,
@@ -197,7 +202,7 @@ enum W<T>: Error {{
         (
             "row 25: plain function with non-error operand",
             "fn f() -> i64 {\n    fail 5\n}\nfn main() {}\n",
-            "E0210",
+            Code::CannotFail,
             "fail",
             Some("i64"),
             false,
@@ -205,27 +210,32 @@ enum W<T>: Error {{
         (
             "row 26: main with no written return type",
             "fn main() {\n    fail \"x\"\n}\n",
-            "E0210",
+            Code::CannotFail,
             "fail",
             None,
             true,
         ),
     ];
-    for &(name, body, code_str, under, secondary, want_help) in err_rows {
+    for &(name, body, code, under, secondary, want_help) in err_rows {
         let src = format!("{header}{body}");
-        let d = single_code(name, &src, code_str, under);
+        let d = single_code(name, &src, code, under);
         if let Some(sec_text) = secondary {
             assert_secondary(name, &src, &d, sec_text);
         } else if name.contains("row 26") {
-            assert!(d.secondary().is_empty(), "{name}: {:?}", d.secondary());
+            assert!(d.secondary().is_empty(), "{name}: {d:?}");
         }
         assert_eq!(d.help().is_some(), want_help, "{name}: {d:?}");
         assert!(d.fixes().is_empty(), "{name}: {:?}", d.fixes());
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "table-driven test covering all Stage 3 S11 rows"
+)]
 #[test]
 fn question_should_report_its_row() {
+    type TryErrRow<'a> = (&'a str, &'a str, Code, &'a str, Option<&'a str>, bool, bool);
     // GIVEN the standard prelude, `IoError` stand-ins, and user error/move-only types
     with_prelude();
     let stand_ins = STAND_INS.join("\n");
@@ -301,11 +311,11 @@ fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
 
     // WHEN `?` fails a typing or move rule
     // THEN each row reports its exact code, span, secondary span, help, and fix contract
-    let err_rows: &[(&str, &str, &str, &str, Option<&str>, bool, bool)] = &[
+    let err_rows: &[TryErrRow<'_>] = &[
         (
             "row 3: no conversion from extendable type",
             "fn f(p: string) -> i64 | ConfigError {\n    read_file(p)?.len()\n}\nfn main() {}\n",
-            "E0213",
+            Code::NoConversion,
             "?",
             Some("i64 | ConfigError"),
             true,
@@ -314,7 +324,7 @@ fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
         (
             "row 4: no conversion from built-in string",
             "fn f(s: i64 | string) -> i64 | ConfigError {\n    s?\n}\nfn main() {}\n",
-            "E0213",
+            Code::NoConversion,
             "?",
             Some("i64 | ConfigError"),
             true,
@@ -323,7 +333,7 @@ fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
         (
             "row 5: no conversion when enum has Io(IoError) variant",
             "fn f(p: string) -> i64 | CfgWithIo {\n    read_file(p)?.len()\n}\nfn main() {}\n",
-            "E0213",
+            Code::NoConversion,
             "?",
             Some("i64 | CfgWithIo"),
             true,
@@ -332,7 +342,7 @@ fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
         (
             "row 7: type-parameter source",
             "fn f<E: Error>(r: i64 | E) -> i64 | string {\n    r?\n}\nfn main() {}\n",
-            "E0213",
+            Code::NoConversion,
             "?",
             Some("i64 | string"),
             true,
@@ -341,7 +351,7 @@ fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
         (
             "row 9: identity Convert bound requires explicit conformance",
             "fn f(p: string) -> string | IoError {\n    conv<IoError, IoError>(read_file(p))\n}\nfn main() {}\n",
-            "E0154",
+            Code::NotConform,
             "IoError",
             None,
             true,
@@ -350,7 +360,7 @@ fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
         (
             "row 12: bare r? on local move-only result",
             "fn f() -> File | IoError {\n    let r = open()\n    r?\n}\nfn main() {}\n",
-            "E0183",
+            Code::MoveRequired,
             "r",
             None,
             true,
@@ -359,7 +369,7 @@ fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
         (
             "row 14: open Any operand reports E0050",
             "fn f() -> i64 | IoError {\n    let xs = []\n    xs[0]?\n}\nfn main() {}\n",
-            "E0050",
+            Code::CannotInfer,
             "xs[0]",
             None,
             true,
@@ -368,7 +378,7 @@ fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
         (
             "row 15: type-parameter target",
             "fn f<F: Error>(p: string) -> i64 | F {\n    let _ = read_file(p)?\n    0\n}\nfn main() {}\n",
-            "E0213",
+            Code::NoConversion,
             "?",
             Some("i64 | F"),
             true,
@@ -377,7 +387,7 @@ fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
         (
             "row 18: optional in result function",
             "fn f(o: string?) -> i64 | IoError {\n    let _ = o?\n    0\n}\nfn main() {}\n",
-            "E0211",
+            Code::QuestionOnOptional,
             "?",
             Some("i64 | IoError"),
             true,
@@ -386,7 +396,7 @@ fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
         (
             "row 19: optional in plain function",
             "fn f(o: string?) -> i64 {\n    let _ = o?\n    0\n}\nfn main() {}\n",
-            "E0211",
+            Code::QuestionOnOptional,
             "?",
             Some("i64"),
             true,
@@ -395,7 +405,7 @@ fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
         (
             "row 20: result in optional function",
             "fn f(p: string) -> i64? {\n    let _ = read_file(p)?\n    None\n}\nfn main() {}\n",
-            "E0210",
+            Code::CannotFail,
             "?",
             Some("i64?"),
             true,
@@ -404,7 +414,7 @@ fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
         (
             "row 21: result in plain function",
             "fn f(p: string) -> i64 {\n    let _ = read_file(p)?\n    0\n}\nfn main() {}\n",
-            "E0210",
+            Code::CannotFail,
             "?",
             Some("i64"),
             true,
@@ -413,16 +423,16 @@ fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
         (
             "row 22: plain value with safe fix",
             "fn f() -> i64 | string {\n    let _ = 5?\n    0\n}\nfn main() {}\n",
-            "E0212",
+            Code::QuestionOnPlain,
             "5",
             None,
             false,
             true,
         ),
     ];
-    for &(name, body, code_str, under, secondary, want_help, want_safe_fix) in err_rows {
+    for &(name, body, code, under, secondary, want_help, want_safe_fix) in err_rows {
         let src = format!("{header}{body}");
-        let d = single_code(name, &src, code_str, under);
+        let d = single_code(name, &src, code, under);
         if let Some(sec_text) = secondary {
             assert_secondary(name, &src, &d, sec_text);
         }
@@ -434,7 +444,7 @@ fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
             assert_eq!(fixes[0].edits().len(), 1, "{name}: {fixes:?}");
             assert_eq!(&src[fixes[0].edits()[0].span().range()], "?", "{name}");
             assert_eq!(fixes[0].edits()[0].replacement(), "", "{name}");
-        } else if code_str != "E0183" {
+        } else if code != Code::MoveRequired {
             assert!(d.fixes().is_empty(), "{name}: {:?}", d.fixes());
         }
     }
@@ -456,7 +466,7 @@ fn parse(s: string) -> i64 | ParseError {{
 "
     );
 
-    // WHEN an annotated closure returns a result, bare `return` in `unit | string`, or statement tail
+    // WHEN an annotated closure returns a result, bare `return`, or statement tail
     // THEN each checks without diagnostics
     let clean_rows = [
         (
@@ -489,7 +499,12 @@ fn outer() -> i64 | string {{
 fn main() {{}}
 "
     );
-    let d = single_code("plain closure in failing fn", &plain_in_failing, "E0210", "fail");
+    let d = single_code(
+        "plain closure in failing fn",
+        &plain_in_failing,
+        Code::CannotFail,
+        "fail",
+    );
     assert!(d.help().is_some(), "{d:?}");
     assert!(d.fixes().is_empty(), "{d:?}");
 
@@ -499,39 +514,39 @@ fn main() {{}}
         (
             "unannotated fail",
             "fn main() {\n    let a = () => { fail \"x\" }\n    let _ = a\n}\n",
-            "E0210",
+            Code::CannotFail,
             "fail",
         ),
         (
             "unannotated result ?",
             "fn main() {\n    let b = (s: string) => {\n        let n = parse(s)?\n        n\n    }\n    let _ = b\n}\n",
-            "E0210",
+            Code::CannotFail,
             "?",
         ),
         (
             "unannotated two different result ?",
             "fn main() {\n    let c = (s: string) => {\n        let n = parse(s)?\n        let t = read_file(s)?\n        n + t.len()\n    }\n    let _ = c\n}\n",
-            "E0210",
+            Code::CannotFail,
             "?",
         ),
         (
             "open target map closure",
             "fn main() {\n    let xs = [\"a\"]\n    let _ = xs.map(s => parse(s)?)\n}\n",
-            "E0210",
+            Code::CannotFail,
             "?",
         ),
         (
             "unannotated optional ?",
             "fn main() {\n    let d = (o: i64?) => { o? }\n    let _ = d\n}\n",
-            "E0211",
+            Code::QuestionOnOptional,
             "?",
         ),
     ];
-    for (name, body, code_str, under) in err_rows {
+    for (name, body, code, under) in err_rows {
         let src = format!("{header}{body}");
         let (_, ds) = checked(&src);
-        let matches: Vec<_> = ds.iter().filter(|d| d.code().as_str() == code_str).collect();
-        assert!(!matches.is_empty(), "{name}: expected {code_str}, got {ds:?}");
+        let matches: Vec<_> = ds.iter().filter(|d| d.code() == code).collect();
+        assert!(!matches.is_empty(), "{name}: expected {code:?}, got {ds:?}");
         if name != "unannotated two different result ?" {
             assert_eq!(ds.len(), 1, "{name}: {ds:?}");
         }
@@ -541,7 +556,6 @@ fn main() {{}}
             assert!(d.fixes().is_empty(), "{name}: {:?}", d.fixes());
         }
     }
-    let _ = Code::CannotInfer;
 }
 
 #[test]

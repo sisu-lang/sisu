@@ -1,0 +1,12 @@
+error[E0213]: `?` cannot turn `string` into `LoadError`
+ --> E0213-builtin.sisu:9:6
+  |
+8 | fn f(s: i64 | string) -> i64 | LoadError {
+  |                          --------------- `f` returns `i64 | LoadError`
+9 |     s?
+  |      ^ fails with `string`
+  |
+  = help: `match` on the result and `fail` with a `LoadError`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0213

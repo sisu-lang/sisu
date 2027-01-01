@@ -1,0 +1,12 @@
+error[E0211]: `?` on an optional needs a function that returns an optional; `f` returns `i64 | string`
+ --> E0211.sisu:5:14
+  |
+4 | fn f(o: string?) -> i64 | string {
+  |                     ------------ `f` returns `i64 | string`
+5 |     let _ = o?
+  |              ^ this is `string?`
+  |
+  = help: `x ?? fail ...` turns an empty optional into a failure
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0211

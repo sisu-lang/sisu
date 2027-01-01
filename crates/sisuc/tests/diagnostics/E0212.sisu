@@ -1,0 +1,11 @@
+// GIVEN a plain integer value `5`
+// WHEN `?` is applied to it
+// THEN E0212 reports the plain value with a safe fix that removes `?`
+fn f() -> i64 | string {
+    let _ = 5?
+    0
+}
+
+fn main() {
+    print(f() ?? 0)
+}

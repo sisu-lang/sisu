@@ -2492,6 +2492,12 @@ impl Mono {
                 }
                 self.block(back, args);
             }
+            K::Fail { value, conv } | K::Try { value, conv } => {
+                self.expr(value, args);
+                if let crate::tir::FailConversion::Convert(r) = conv {
+                    r.to = r.to.subst(args.get());
+                }
+            }
         }
     }
 

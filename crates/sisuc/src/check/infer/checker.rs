@@ -175,6 +175,8 @@ impl Checker<'_> {
             | ExprKind::Math { .. }
             | ExprKind::Unary { .. }
             | ExprKind::Move { .. }
+            | ExprKind::Fail { .. }
+            | ExprKind::Try { .. }
             | ExprKind::Pop { .. }
             | ExprKind::Binary { .. }
             | ExprKind::Interpolate { .. }

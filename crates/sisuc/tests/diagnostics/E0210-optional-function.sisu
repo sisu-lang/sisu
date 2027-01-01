@@ -1,0 +1,19 @@
+// GIVEN a function returning an optional `i64?`
+// WHEN it applies `?` to a result
+// THEN E0210 suggests `??` or `if let Ok(x) = ...` with no fix
+enum ParseError: Error {
+    Bad
+}
+
+fn parse() -> i64 | ParseError {
+    Err(ParseError.Bad)
+}
+
+fn f() -> i64? {
+    let _ = parse()?
+    None
+}
+
+fn main() {
+    print(f() ?? 0)
+}

@@ -171,6 +171,24 @@ impl Checker<'_> {
         if !safe {
             return member(self, scrutinee, None, &mut safe_method);
         }
+        // On a result, `r?.member` means `(r?).member` (passes the failure up, then accesses
+        // the member on the success value as a temporary).
+        if let Some(ty) = type_of(&scrutinee)
+            && self.result_args(self.table.resolve(ty)).is_some()
+        {
+            let q_span = self
+                .source
+                .token_in_gap(Span::new(receiver.span.end(), name.span.start()), "?");
+            let tried = self.check_try_of(receiver.span.to(q_span), q_span, receiver, scrutinee);
+            return self.with_expr_flags(
+                |f| {
+                    if f.safe_call == Some(span) {
+                        f.safe_call = None;
+                    }
+                },
+                |c| member(c, tried, None, &mut safe_method),
+            );
+        }
         let payload = match self.safe_payload(&scrutinee, receiver, name) {
             Ok(payload) => payload,
             Err(failed) => {

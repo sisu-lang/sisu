@@ -1,0 +1,6 @@
+// GIVEN `main` with no written return type
+// WHEN it runs `fail "x"`
+// THEN E0210 reports `main` returns `unit` with prose help `-> unit | string`
+fn main() {
+    fail "x"
+}
