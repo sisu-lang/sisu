@@ -1272,3 +1272,339 @@ fn eval_mut_call_prelude_should_evaluate_complex_arg_after_safe_plain_before_sib
         );
     }
 }
+
+struct PlainReadCase<'a> {
+    row: &'a str,
+    src: &'a str,
+    fn_name: &'a str,
+    write_pat: &'a str,
+    read_pat: &'a str,
+    take_pat: Option<&'a str>,
+    extras: &'a [&'a str],
+}
+
+/// Checks that `fn_name` emits `write_pat` before `read_pat`, never emits `= out 0`, places any
+/// sibling `take_pat` after `read_pat`, and emits `extras` in order after `read_pat`.
+fn assert_plain_copyable_read(case: &PlainReadCase<'_>) {
+    let PlainReadCase {
+        row,
+        src,
+        fn_name,
+        write_pat,
+        read_pat,
+        take_pat,
+        extras,
+    } = *case;
+    let printed = built(src);
+    let f = function(&printed, fn_name);
+    let write_pos = f
+        .find(write_pat)
+        .unwrap_or_else(|| panic!("row `{row}` missing `{write_pat}`:\n{f}"));
+    let read_pos = f
+        .find(read_pat)
+        .unwrap_or_else(|| panic!("row `{row}` missing `{read_pat}`:\n{f}"));
+    assert!(
+        write_pos < read_pos,
+        "row `{row}` should emit `{write_pat}` before `{read_pat}`:\n{f}"
+    );
+    assert!(
+        !f.contains("= out 0"),
+        "row `{row}` should not emit `= out 0`:\n{f}"
+    );
+    if let Some(take_pat) = take_pat {
+        let take_pos = f
+            .find(take_pat)
+            .unwrap_or_else(|| panic!("row `{row}` missing `{take_pat}`:\n{f}"));
+        assert!(
+            read_pos < take_pos,
+            "row `{row}` should emit `{read_pat}` before `{take_pat}`:\n{f}"
+        );
+    }
+    let mut cursor = read_pos;
+    for pat in extras {
+        let offset = f[cursor..]
+            .find(pat)
+            .unwrap_or_else(|| panic!("row `{row}` missing `{pat}` after `{read_pat}`:\n{f}"));
+        cursor += offset + pat.len();
+    }
+}
+
+/// GIVEN generic `mut self` calls whose concrete conformances take plain `self` on copyable types
+/// WHEN later arguments mutate the receiver place, with or without sibling `mut` arguments
+/// THEN the later-argument write precedes the receiver read, copy precedes sibling `take`, and no
+/// `= out 0` is emitted
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single-rule table covering all copyable plain-receiver shapes"
+)]
+fn plain_receiver_should_read_copyable_place_after_later_args_and_before_sibling_take() {
+    let cases = [
+        PlainReadCase {
+            row: "indexed copyable repro",
+            src: "struct S { n: i64 }\n\
+                  interface I { fn val(mut self, x: i64) -> i64 }\n\
+                  extend S: I { fn val(self, x: i64) -> i64 { self.n + x } }\n\
+                  fn run<T: I>(mut a: [T], move n: T) -> i64 { a[0].val({ a[0] = move n; 5 }) }\n\
+                  fn main() { let mut a = [S(n: 200)]; print(run(mut a, S(n: 2000))) }",
+            fn_name: "run<S>",
+            write_pat: "a#0[0] = ",
+            read_pat: "= a#0[0]",
+            take_pat: None,
+            extras: &[],
+        },
+        PlainReadCase {
+            row: "sibling mut alias a[i].step(mut a[j], ...)",
+            src: "struct Named { name: string }\n\
+                  interface I { fn step(mut self, mut other: Self, x: i64) -> i64 }\n\
+                  extend Named: I {\n\
+                      fn step(self, mut other: Named, x: i64) -> i64 {\n\
+                          other.name += \"!\"\n\
+                          self.name.len() + other.name.len() + x\n\
+                      }\n\
+                  }\n\
+                  fn run<T: I>(mut a: [T], i: i64, j: i64, move n: T) -> i64 {\n\
+                      a[i].step(mut a[j], { a[0] = move n; 10 })\n\
+                  }\n\
+                  fn main() {\n\
+                      let mut a = [Named(name: \"ab\"), Named(name: \"cd\")]\n\
+                      print(run(mut a, 0, 0, Named(name: \"abcd\")))\n\
+                  }",
+            fn_name: "run<Named>",
+            write_pat: "a#0[0] = ",
+            read_pat: "= copy a#0[_]",
+            take_pat: Some("= take a#0[_]"),
+            extras: &[],
+        },
+        PlainReadCase {
+            row: "bare local copyable uncounted with NoCopy arg",
+            src: "struct Handle: NoCopy { v: i64 }\n\
+                  struct S { n: i64 }\n\
+                  interface I { fn val(mut self, h: Handle, x: i64) -> i64 }\n\
+                  extend S: I { fn val(self, h: Handle, x: i64) -> i64 { self.n + h.v + x } }\n\
+                  fn run<T: I>(mut x: T, h: Handle, move n: T) -> i64 { x.val(h, { x = move n; 5 }) }\n\
+                  fn main() { let mut x = S(n: 200); print(run(mut x, Handle(v: 10), S(n: 2000))) }",
+            fn_name: "run<S>",
+            write_pat: "x#0 = ",
+            read_pat: "= x#0",
+            take_pat: None,
+            extras: &[],
+        },
+        PlainReadCase {
+            row: "bare local copyable counted with NoCopy arg",
+            src: "struct Handle: NoCopy { v: i64 }\n\
+                  struct Named { name: string }\n\
+                  interface I { fn val(mut self, h: Handle, x: i64) -> i64 }\n\
+                  extend Named: I { fn val(self, h: Handle, x: i64) -> i64 { self.name.len() + h.v + x } }\n\
+                  fn run<T: I>(mut x: T, h: Handle, move n: T) -> i64 { x.val(h, { x = move n; 5 }) }\n\
+                  fn main() {\n\
+                      let mut x = Named(name: \"ab\")\n\
+                      print(run(mut x, Handle(v: 10), Named(name: \"abcdefghij\")))\n\
+                  }",
+            fn_name: "run<Named>",
+            write_pat: "x#0 = ",
+            read_pat: "= borrow x#0",
+            take_pat: None,
+            extras: &[],
+        },
+        PlainReadCase {
+            row: "mixed-root uncounted Plain with counted sibling mut",
+            src: "struct S { n: i64 }\n\
+                  struct Mixed<T> { v: T; xs: [i64] }\n\
+                  interface I { fn step(mut self, mut xs: [i64], x: i64) -> i64 }\n\
+                  extend S: I { fn step(self, mut xs: [i64], x: i64) -> i64 { xs.push(self.n); xs.len() + x } }\n\
+                  fn run<T: I>(mut a: [Mixed<T>], i: i64, j: i64, move n: T) -> i64 {\n\
+                      a[i].v.step(mut a[j].xs, { a[0].v = move n; 10 })\n\
+                  }\n\
+                  fn main() { let mut a = [Mixed(v: S(n: 1), xs: [5])]; print(run(mut a, 0, 0, S(n: 99))) }",
+            fn_name: "run<S>",
+            write_pat: "a#0[0].v = ",
+            read_pat: "= a#0[_].v",
+            take_pat: Some("= take a#0[_].xs"),
+            extras: &[],
+        },
+        PlainReadCase {
+            row: "direct plain-local sibling mut and non-taken field",
+            src: "struct S { n: i64 }\n\
+                  struct Ctr { c: i64 }\n\
+                  interface I { fn step(mut self, mut y: i64, mut c: i64, x: i64) -> i64 }\n\
+                  extend S: I { fn step(self, mut y: i64, mut c: i64, x: i64) -> i64 { y += 1; c += 2; self.n + y + c + x } }\n\
+                  fn run<T: I>(mut a: [T], mut y: i64, mut ctr: Ctr, move n: T) -> i64 {\n\
+                      a[0].step(mut y, mut ctr.c, { a[0] = move n; 5 })\n\
+                  }\n\
+                  fn main() {\n\
+                      let mut a = [S(n: 200)]; let mut y = 10; let mut ctr = Ctr(c: 20)\n\
+                      print(run(mut a, mut y, mut ctr, S(n: 2000))); print(y); print(ctr.c)\n\
+                  }",
+            fn_name: "run<S>",
+            write_pat: "a#0[0] = ",
+            read_pat: "= a#0[0]",
+            take_pat: None,
+            extras: &["y#1 = out 1", "= out 2", "ctr#2.c = "],
+        },
+    ];
+    for case in &cases {
+        assert_plain_copyable_read(case);
+    }
+}
+
+/// GIVEN generic `mut self` calls on bare-local `NoCopy` receivers whose conformances take plain
+/// `self`
+/// WHEN a later argument reassigns the receiver local
+/// THEN the assignment precedes the call, the call borrows `x#0` in place, and no copy or pin
+/// precedes the assignment
+#[test]
+fn plain_receiver_should_borrow_nocopy_bare_local_after_later_args() {
+    let rows = [
+        (
+            "uncounted NoCopy bare local",
+            "struct Handle: NoCopy { v: i64 }\n\
+             struct S: NoCopy { n: i64 }\n\
+             interface I { fn val(mut self, h: Handle, x: i64) -> i64 }\n\
+             extend S: I { fn val(self, h: Handle, x: i64) -> i64 { self.n + h.v + x } }\n\
+             fn run<T: I & NoCopy>(mut x: T, h: Handle, move n: T) -> i64 { x.val(h, { x = move n; 5 }) }\n\
+             fn main() { let mut x = S(n: 200); print(run(mut x, Handle(v: 10), S(n: 2000))) }",
+            "run<S>",
+            "x#0 = ",
+            "call S.I.val(x#0, ",
+        ),
+        (
+            "counted NoCopy bare local",
+            "struct Handle: NoCopy { v: i64 }\n\
+             struct S: NoCopy { name: string }\n\
+             interface I { fn val(mut self, h: Handle, x: i64) -> i64 }\n\
+             extend S: I { fn val(self, h: Handle, x: i64) -> i64 { self.name.len() + h.v + x } }\n\
+             fn run<T: I & NoCopy>(mut x: T, h: Handle, move n: T) -> i64 { x.val(h, { x = move n; 5 }) }\n\
+             fn main() { let mut x = S(name: \"ab\"); print(run(mut x, Handle(v: 10), S(name: \"abcdefghij\"))) }",
+            "run<S>",
+            "x#0 = ",
+            "call S.I.val(x#0, ",
+        ),
+    ];
+    for (row, src, fn_name, write_pat, call_pat) in rows {
+        let printed = built(src);
+        let f = raw_function(&printed, fn_name);
+        let write_pos = f
+            .find(write_pat)
+            .unwrap_or_else(|| panic!("row `{row}` missing `{write_pat}`:\n{f}"));
+        let call_pos = f
+            .find(call_pat)
+            .unwrap_or_else(|| panic!("row `{row}` missing `{call_pat}`:\n{f}"));
+        assert!(
+            write_pos < call_pos,
+            "row `{row}` should emit `{write_pat}` before `{call_pat}`:\n{f}"
+        );
+        assert!(!f.contains("copy "), "row `{row}` should not copy:\n{f}");
+        let before_write = &f[..write_pos];
+        assert!(
+            !before_write.contains("move x#0") && !before_write.contains("= x#0"),
+            "row `{row}` should not move or pin `x#0` before `{write_pat}`:\n{f}"
+        );
+    }
+}
+
+/// GIVEN generic `mut self` calls on `a[99]` whose concrete conformances take plain `self`
+/// WHEN a later argument returns early
+/// THEN the early `return` block precedes any `a#0[99]` bounds check or read
+#[test]
+fn plain_receiver_should_skip_oob_read_when_later_arg_exits() {
+    let rows = [
+        (
+            "copyable S early return with move",
+            "struct Handle: NoCopy { v: i64 }\n\
+             struct S { n: i64 }\n\
+             interface I { fn val(mut self, x: i64) -> i64 }\n\
+             extend S: I { fn val(self, x: i64) -> i64 { self.n + x } }\n\
+             fn run<T: I>(mut a: [T], early: bool, move h: Handle) -> i64 {\n\
+                 a[99].val(if early { let _ = move h; return 42 } else { h.v })\n\
+             }\n\
+             fn main() { let mut a = [S(n: 1)]; print(run(mut a, true, Handle(v: 1))) }",
+            "run<S>",
+        ),
+        (
+            "zero-sized Empty early return with move",
+            "struct Handle: NoCopy { v: i64 }\n\
+             struct Empty {}\n\
+             interface I { fn val(mut self, x: i64) -> i64 }\n\
+             extend Empty: I { fn val(self, x: i64) -> i64 { x } }\n\
+             fn run<T: I>(mut a: [T], early: bool, move h: Handle) -> i64 {\n\
+                 a[99].val(if early { let _ = move h; return 42 } else { h.v })\n\
+             }\n\
+             fn main() { let mut a = [Empty()]; print(run(mut a, true, Handle(v: 1))) }",
+            "run<Empty>",
+        ),
+        (
+            "copyable S early return with sibling mut",
+            "struct Handle: NoCopy { v: i64 }\n\
+             struct S { n: i64 }\n\
+             interface I { fn step(mut self, mut other: Self, x: i64) -> i64 }\n\
+             extend S: I { fn step(self, mut other: S, x: i64) -> i64 { other.n += 1; self.n + other.n + x } }\n\
+             fn run<T: I>(mut a: [T], early: bool, move h: Handle) -> i64 {\n\
+                 a[99].step(mut a[98], if early { let _ = move h; return 42 } else { h.v })\n\
+             }\n\
+             fn main() { let mut a = [S(n: 1)]; print(run(mut a, true, Handle(v: 1))) }",
+            "run<S>",
+        ),
+        (
+            "copyable S early return kept inline by NoCopy arg",
+            "struct Handle: NoCopy { v: i64 }\n\
+             struct S { n: i64 }\n\
+             interface I { fn val(mut self, h: Handle, x: i64) -> i64 }\n\
+             extend S: I { fn val(self, h: Handle, x: i64) -> i64 { self.n + h.v + x } }\n\
+             fn run<T: I>(mut a: [T], h: Handle, early: bool) -> i64 {\n\
+                 a[99].val(h, if early { return 42 } else { 1 })\n\
+             }\n\
+             fn main() { let mut a = [S(n: 1)]; print(run(mut a, Handle(v: 1), true)) }",
+            "run<S>",
+        ),
+    ];
+    for (row, src, fn_name) in rows {
+        let printed = built(src);
+        let f = raw_function(&printed, fn_name);
+        let ret_pos = f
+            .find("\n    return ")
+            .unwrap_or_else(|| panic!("row `{row}` missing early `return`:\n{f}"));
+        let read_pos = f
+            .find("a#0[99]")
+            .unwrap_or_else(|| panic!("row `{row}` missing `a#0[99]`:\n{f}"));
+        assert!(
+            ret_pos < read_pos,
+            "row `{row}` should emit early `return` before `a#0[99]`:\n{f}"
+        );
+    }
+}
+
+/// GIVEN a counted `NoCopy` plain-`self` receiver with a direct plain-local sibling `mut` argument
+/// WHEN MIR is built for `p.a.step(mut y)`
+/// THEN `y#1` moves directly into the call and receives `out 1` with no temporary copy
+#[test]
+fn plain_receiver_nocopy_with_direct_sibling_mut_should_keep_direct_local() {
+    let rows = [(
+        "counted NoCopy plain receiver with direct sibling mut, unchanged",
+        "struct S: NoCopy { name: string }\n\
+         struct Pair<T: NoCopy> { a: T; b: T }\n\
+         interface I { fn step(mut self, mut y: string) -> i64 }\n\
+         extend S: I { fn step(self, mut y: string) -> i64 { y += \"!\"; self.name.len() + y.len() } }\n\
+         fn run<T: I & NoCopy>(mut p: Pair<T>, mut y: string) -> i64 { p.a.step(mut y) }\n\
+         fn main() {\n\
+             let mut p = Pair<S>(a: S(name: \"hi\" + \"!\"), b: S(name: \"ok\"))\n\
+             let mut y = \"hi\" + \"xy\"\n\
+             print(run(mut p, mut y))\n\
+             print(y)\n\
+         }",
+        "run<S>",
+    )];
+    for (row, src, fn_name) in rows {
+        let printed = built(src);
+        let f = raw_function(&printed, fn_name);
+        assert!(
+            f.contains("call S.I.step(p#0.a, move y#1)"),
+            "row `{row}` should pass `y#1` directly:\n{f}"
+        );
+        assert!(
+            f.contains("y#1 = out 1"),
+            "row `{row}` should write `out 1` into `y#1`:\n{f}"
+        );
+        assert!(!f.contains("copy "), "row `{row}` should not copy:\n{f}");
+    }
+}
