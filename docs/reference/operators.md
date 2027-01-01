@@ -63,7 +63,7 @@ fn main() {
 
 The program calculates the operands of a binary operator from left to right, then applies the operator. `&&`, `||` and `??` can skip their right operand, as their sections tell.
 
-A `..` or `..=` range with both bounds is a `Range<T>` value ([Loops over iterables](statements.md#loops-over-iterables)). It binds looser than every operator, so `a + 1..b * 2` is `(a + 1)..(b * 2)`. Ranges also appear in these places:
+A `..` or `..=` range with both bounds is a `Range<i64>` value ([Loops over iterables](statements.md#loops-over-iterables)). It binds looser than every operator, so `a + 1..b * 2` is `(a + 1)..(b * 2)`. Ranges also appear in these places:
 
 - a [`for` loop](statements.md#for)
 - a [pattern](enums.md#literals-and-ranges)

@@ -560,7 +560,7 @@ fn main() {
 8
 ```
 
-A copyable iterator is copied when `for` starts, so a second loop starts again. A move-only iterator variable needs `move` in `for x in move it`. Lazy and eager iterator methods such as `map`, `filter` and `sum` work on any iterable ([Iterator methods](closures.md#iterator-methods)).
+A copyable iterator is copied when `for` starts, so a second loop starts again. A move-only iterator variable needs `move` in `for x in move it`. Lazy and eager iterator methods such as `map`, `filter` and `count` work on any iterable ([Iterator methods](closures.md#iterator-methods)).
 
 ## loop
 
