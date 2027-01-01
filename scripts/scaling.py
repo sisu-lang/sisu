@@ -170,10 +170,10 @@ KNOWN: list[tuple[str, str, int | str]] = [
     ("shift bitset -O2", "object", 612),
     # Nested `filter` adapters wrap each prior adapter type, so `mono` walks quadratic type trees.
     # Sizes 4/8/16/32 give r1=2.16, r2=2.29, r3=2.39.
-    ("filter count chain", "mono", "docs/register.md"),
+    ("filter count chain", "mono", 1069),
     # Deeply nested inlined `filter` loops trigger superlinear LLVM `-O2` optimization growth.
     # Sizes 4/8/16/32 give r1=2.86, r2=3.64, r3=4.42 (2.90G Ir at 8n).
-    ("filter count chain -O2", "optimize", "docs/register.md"),
+    ("filter count chain -O2", "optimize", 1069),
 ]
 ANNOTATE = ["callgrind_annotate", "--inclusive=yes", "--threshold=100", "--show=Ir", "--auto=no"]
 DIAGNOSTIC = re.compile(r"^(error|warning)\[([EW]\d{4})\]")
