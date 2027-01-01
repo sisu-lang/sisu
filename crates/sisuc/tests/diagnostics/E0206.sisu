@@ -1,18 +1,11 @@
-// GIVEN a result type with two error types separated by `|`
-// WHEN `sisu check` runs
-// THEN it reports E0206 at the second `|` and the type after it
-enum ReadError: Error {
-    Missing
-}
-
-enum WriteError: Error {
-    Full
-}
-
-fn copy() -> string | ReadError | WriteError {
-    Err(ReadError.Missing)
+// GIVEN a struct constructed with `{ ... }` braces instead of `( ... )`
+// WHEN `sisu check` runs on it
+// THEN it reports E0206 at the `{` (9:19) and suggests `Point(field: value)`
+struct Point {
+    x: i64
 }
 
 fn main() {
-    print(copy() ?? "none")
+    let p = Point { x: 1 }
+    print(p)
 }

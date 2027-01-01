@@ -1,14 +1,14 @@
-// GIVEN a function `save` that returns a result
-// WHEN `save()` runs as a statement and its result is ignored
-// THEN E0208 reports the unused result with prose help and no fix
-enum SaveError: Error {
-    Full
+// GIVEN a result type whose error type is `any Error`
+// WHEN `sisu check` runs
+// THEN it reports E0208 at `any Error`
+enum LoadError: Error {
+    Missing
 }
 
-fn save() -> unit | SaveError {
-    Err(SaveError.Full)
+fn load() -> i64 | any Error {
+    Err(LoadError.Missing)
 }
 
 fn main() {
-    save()
+    print(load() ?? 0)
 }

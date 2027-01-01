@@ -1,0 +1,10 @@
+error[E0209]: this result may be a failure and is not used
+  --> E0209-not-a-call.sisu:14:5
+   |
+14 |     r
+   |     ^ may be a failure
+   |
+   = help: ignore it on purpose: `let _ = ...`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0209

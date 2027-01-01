@@ -222,7 +222,6 @@ crates/sisuc/src/front_end.rs::call_to_broken_function_checks_arguments
 crates/sisuc/src/front_end.rs::const_statement_fix_passes_the_front_end
 crates/sisuc/src/front_end.rs::cut_literal_leaves_one_token
 crates/sisuc/src/front_end.rs::damaged_name_stops_the_checker
-crates/sisuc/src/front_end.rs::foreign_function_is_one_error
 crates/sisuc/src/front_end.rs::lexer_error_after_a_nested_block
 crates/sisuc/src/front_end.rs::lexer_error_hides_its_parse_error
 crates/sisuc/src/front_end.rs::line_break_ends_an_item_without_a_body
@@ -234,7 +233,6 @@ crates/sisuc/src/front_end.rs::skipped_text_after_a_constant_lies_in_it
 crates/sisuc/src/front_end.rs::spec_sample_reports_three_errors
 crates/sisuc/src/front_end.rs::spec_sample_with_quote
 crates/sisuc/src/front_end.rs::unclosed_interpolation_keeps_later_items
-crates/sisuc/src/front_end.rs::unnamed_item_stops_the_checker
 crates/sisuc/src/front_end.rs::warnings_print_beside_syntax_errors
 crates/sisuc/src/fuzz.rs::accepts_a_safe_fix_that_removes_a_diagnostic_past_a_lexer_error
 crates/sisuc/src/fuzz.rs::accepts_a_safe_fix_that_removes_only_its_diagnostic

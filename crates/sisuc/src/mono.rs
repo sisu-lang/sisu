@@ -25,8 +25,8 @@ use crate::tir::{
     Align, AnyLayout, AnyTable, Arm, AssertCompareDispatch, AssertCompareOp, AssertKind, Block,
     ChoicePlace, CompareOp, CompileMode, Conformance, Conformances, DynArgMode, Enum, EnumId, Expr,
     ExprKind, ForIterSpec, FuncId, Function, IfSomeOrigin, InterfaceId, Local, LocalId, LoopCover,
-    MutArg, Node, PatternKind, Place, Program, Stmt, Struct, StructId, Type, TypeArgs, TypeKind,
-    head_of, layout_types, propagate_move_only,
+    MutArg, MutArgMode, Node, PatternKind, Place, Program, Stmt, Struct, StructId, Type, TypeArgs,
+    TypeKind, head_of, layout_types, propagate_move_only,
 };
 use crate::types::{Head, SharedMemo, write_args_with, write_method_with, write_type};
 
@@ -547,7 +547,7 @@ impl Mono {
                 }
             }
         } else {
-            Self::plain_receiver(expr, first_mut, structs, enums);
+            Self::plain_receiver(expr, first_mut);
         }
     }
 
@@ -1888,7 +1888,7 @@ impl Mono {
                     setup: Vec::new(),
                     temp: iter_temp,
                     read: local_expr(iter_local),
-                    take: false,
+                    mode: MutArgMode::CopyIn,
                     span: source_span,
                 }],
                 back: Box::new(back),
@@ -2495,10 +2495,10 @@ impl Mono {
         }
     }
 
-    /// Rewrites `e`, a `MutCall`, when its receiver is a `mut` part and the callee that mono
-    /// picked takes plain `self`. Moves `part.setup` before the call, drops the store-back, and
-    /// keeps move-only receivers in place on `call.args[0]` so lowering borrows them.
-    fn plain_receiver(e: &mut Expr, first_mut: &[bool], structs: &[Struct], enums: &[Enum]) {
+    /// Marks `e`, a `MutCall`, when its receiver is a `mut` part and the callee that mono picked
+    /// takes plain `self`. Safe `?.` calls record `safe.plain` and drop part 0; non-safe calls
+    /// keep part 0 in `MutCall` as `MutArgMode::Plain` so `mir` lowering preserves argument order.
+    fn plain_receiver(e: &mut Expr, first_mut: &[bool]) {
         use ExprKind as K;
         let K::MutCall {
             call,
@@ -2525,17 +2525,17 @@ impl Mono {
             muts.len(),
             "the store-back should hold one statement per part"
         );
-        let part = muts.remove(0);
-        back.stmts.remove(0);
-        apart.retain_mut(|test| {
-            if test.first == 0 {
-                return false;
-            }
-            test.first -= 1;
-            test.second -= 1;
-            true
-        });
         if let Some(safe) = safe {
+            let part = muts.remove(0);
+            back.stmts.remove(0);
+            for test in apart.iter_mut() {
+                debug_assert_ne!(
+                    test.first, 0,
+                    "the checker should emit no `apart` entry for a safe receiver"
+                );
+                test.first -= 1;
+                test.second -= 1;
+            }
             debug_assert!(
                 part.setup.is_empty(),
                 "a safe receiver should bind its indexes in the outer block, not `setup`"
@@ -2543,41 +2543,9 @@ impl Mono {
             safe.plain = Some(part.temp);
             return;
         }
-        let move_only = part
-            .read
-            .ty
-            .is_move_only(|id| structs[id.0].move_only, |id| enums[id.0].move_only);
-        let (ty, span) = (e.ty, e.span);
-        let mut stmts = part.setup;
-        if move_only {
-            args[0] = part.read;
-            call.refresh_exits();
-        } else {
-            stmts.push(Stmt::Let {
-                local: part.temp,
-                init: part.read,
-            });
-        }
-        // A `MutCall` with no part left is its plain call.
-        let inner = if muts.is_empty() {
-            hole(call)
-        } else {
-            e.refresh_exits();
-            hole(e)
-        };
-        *e = if stmts.is_empty() {
-            inner
-        } else {
-            Expr::new(
-                K::Block(Block {
-                    stmts,
-                    value: Some(Box::new(inner)),
-                    ty,
-                }),
-                ty,
-                span,
-            )
-        };
+        muts[0].mode = MutArgMode::Plain;
+        back.stmts[0] = Stmt::Expr(Expr::new(K::Unit, Type::UNIT, muts[0].span));
+        apart.retain(|test| test.first != 0);
     }
 
     /// `holds` over the checked program's ids.
@@ -7268,5 +7236,165 @@ fn main() {
         // THEN mono stops with E0163
         assert_eq!(err.len(), 1, "{err:?}");
         assert_eq!(err[0].code(), crate::diagnostic::Code::TooManyInstances);
+    }
+
+    #[test]
+    fn plain_receiver_should_mark_non_safe_mut_arg_plain_and_drop_part_zero_apart() {
+        struct Case<'a> {
+            row: &'a str,
+            src: &'a str,
+            fn_name: &'a str,
+            want_apart: &'a [(usize, usize)],
+        }
+        let cases = [
+            Case {
+                row: "copyable indexed plain receiver",
+                src: "struct S { n: i64 }\n\
+                      interface I { fn val(mut self, x: i64) -> i64 }\n\
+                      extend S: I { fn val(self, x: i64) -> i64 { self.n + x } }\n\
+                      fn run<T: I>(mut a: [T], move n: T) -> i64 { a[0].val({ a[0] = move n; 5 }) }\n\
+                      fn main() { let mut a = [S(n: 1)]; print(run(mut a, S(n: 2))) }",
+                fn_name: "run<S>",
+                want_apart: &[],
+            },
+            Case {
+                row: "NoCopy bare local plain receiver",
+                src: "struct Handle: NoCopy { v: i64 }\n\
+                      struct S: NoCopy { name: string }\n\
+                      interface I { fn val(mut self, h: Handle, x: i64) -> i64 }\n\
+                      extend S: I { fn val(self, h: Handle, x: i64) -> i64 { self.name.len() + h.v + x } }\n\
+                      fn run<T: I & NoCopy>(mut x: T, h: Handle, move n: T) -> i64 {\n\
+                          x.val(h, { x = move n; 5 })\n\
+                      }\n\
+                      fn main() { let mut x = S(name: \"a\"); print(run(mut x, Handle(v: 1), S(name: \"bb\"))) }",
+                fn_name: "run<S>",
+                want_apart: &[],
+            },
+            Case {
+                row: "3-way apart plain receiver",
+                src: "struct S { xs: [i64] }\n\
+                      interface I { fn f3(mut self, mut a: Self, mut b: Self) }\n\
+                      extend S: I { fn f3(self, mut a: S, mut b: S) { a.xs.push(1); b.xs.push(2); print(self.xs) } }\n\
+                      fn run<T: I>(mut a: [T], i: i64, j: i64, k: i64) { a[i].f3(mut a[j], mut a[k]) }\n\
+                      fn main() {\n\
+                          let mut a = [S(xs: [0]), S(xs: [1]), S(xs: [2])]\n\
+                          run(mut a, 0, 1, 2)\n\
+                      }",
+                fn_name: "run<S>",
+                want_apart: &[(1, 2)],
+            },
+        ];
+        for Case {
+            row,
+            src,
+            fn_name,
+            want_apart,
+        } in cases
+        {
+            let (program, diagnostics) = check_alone(&parse_ok(src), src, &[]);
+            let program = program.unwrap_or_else(|| panic!("row `{row}`: {diagnostics:?}"));
+            let mono = Mono::new(program)
+                .run()
+                .unwrap_or_else(|found| panic!("row `{row}`: {found:?}"));
+            let func = mono
+                .functions
+                .iter()
+                .find(|f| f.name == fn_name)
+                .unwrap_or_else(|| panic!("row `{row}` missing `{fn_name}`"));
+            let mut exprs = Vec::new();
+            func.body.exprs(&mut exprs);
+            let mut calls = exprs.into_iter().filter_map(|e| match &e.kind {
+                ExprKind::MutCall {
+                    muts, back, apart, ..
+                } => Some((muts, back, apart)),
+                _ => None,
+            });
+            let (muts, back, apart) = calls
+                .next()
+                .unwrap_or_else(|| panic!("row `{row}` should keep `ExprKind::MutCall`"));
+            assert!(
+                calls.next().is_none(),
+                "row `{row}` should keep one `MutCall`"
+            );
+            assert_eq!(
+                muts[0].mode,
+                MutArgMode::Plain,
+                "row `{row}` should mark `muts[0]` as `MutArgMode::Plain`"
+            );
+            assert!(
+                matches!(
+                    back.stmts.first(),
+                    Some(Stmt::Expr(expr)) if matches!(expr.kind, ExprKind::Unit)
+                ),
+                "row `{row}` should replace `back.stmts[0]` with `Unit`"
+            );
+            let got_apart: Vec<(usize, usize)> =
+                apart.iter().map(|t| (t.first, t.second)).collect();
+            assert_eq!(
+                got_apart, want_apart,
+                "row `{row}` should drop `first == 0` and keep remaining indices unshifted"
+            );
+        }
+    }
+
+    #[test]
+    fn plain_receiver_should_shift_safe_apart_indices() {
+        // Place an uncounted `mut u: i64` between `a[i]` and `a[j]` so `apart` starts at `(1, 3)`
+        // and shifts to `(0, 2)` after part `0` leaves `muts`.
+        let src = "struct S { xs: [i64] }\n\
+                   interface I { fn f3(mut self, mut a: Self, mut u: i64, mut b: Self) }\n\
+                   extend S: I {\n\
+                       fn f3(self, mut a: S, mut u: i64, mut b: S) {\n\
+                           a.xs.push(u)\n\
+                           u += 1\n\
+                           b.xs.push(self.xs.len())\n\
+                       }\n\
+                   }\n\
+                   fn run<T: I>(mut opt: T?, mut a: [T], mut u: i64, i: i64, j: i64) {\n\
+                       let _ = opt?.f3(mut a[i], mut u, mut a[j])\n\
+                   }\n\
+                   fn main() {\n\
+                       let mut opt: S? = S(xs: [0])\n\
+                       let mut a = [S(xs: [1]), S(xs: [2])]\n\
+                       let mut u = 5\n\
+                       run(mut opt, mut a, mut u, 0, 1)\n\
+                       print(a[0].xs.len())\n\
+                   }";
+        let (program, diagnostics) = check_alone(&parse_ok(src), src, &[]);
+        let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
+        let mono = Mono::new(program)
+            .run()
+            .unwrap_or_else(|found| panic!("{found:?}"));
+        let func = mono
+            .functions
+            .iter()
+            .find(|f| f.name == "run<S>")
+            .expect("mono should emit `run<S>`");
+        let mut exprs = Vec::new();
+        func.body.exprs(&mut exprs);
+        let mut calls = exprs.into_iter().filter_map(|e| match &e.kind {
+            ExprKind::MutCall {
+                muts,
+                apart,
+                safe: Some(safe),
+                ..
+            } => Some((muts, apart, safe)),
+            _ => None,
+        });
+        let (muts, apart, safe) = calls
+            .next()
+            .expect("`run<S>` should keep one safe `MutCall`");
+        assert!(calls.next().is_none(), "`run<S>` should keep one `MutCall`");
+        assert!(
+            safe.plain.is_some(),
+            "safe plain receiver should record `safe.plain`"
+        );
+        assert_eq!(muts.len(), 3, "safe plain receiver should drop part 0");
+        let got_apart: Vec<(usize, usize)> = apart.iter().map(|t| (t.first, t.second)).collect();
+        assert_eq!(
+            got_apart,
+            vec![(0, 2)],
+            "safe plain receiver should shift `apart` indices down by one"
+        );
     }
 }

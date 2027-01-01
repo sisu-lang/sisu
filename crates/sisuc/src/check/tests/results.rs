@@ -452,7 +452,7 @@ fn catch_all_error_should_be_rejected_on_every_result_path() {
     ];
     // WHEN `Result<T, any Error>` is written directly, via an alias, or via explicit `Ok`/`Err`
     // type arguments
-    // THEN each reports E0207
+    // THEN each reports E0208
     for src in rejected {
         let (_, ds) = checked(src);
         assert_eq!(ds.len(), 1, "{src}: {ds:?}");
@@ -1163,7 +1163,7 @@ extend O {
         ("body tail", "fn f() {\n    save()\n}\n", &["save()"]),
     ];
     // WHEN a value whose own type is a result goes unused
-    // THEN each reports E0208 without W0004, with prose help and no fix
+    // THEN each reports E0209 without W0004, with prose help and no fix
     for (name, body, unders) in error_rows {
         let src = format!("{header}{body}fn main() {{}}\n");
         let (_, ds) = checked(&src);

@@ -2669,11 +2669,14 @@ fn main() {
     fn skipped_text_before_a_cut_should_lie_in_the_item() {
         // `Eof` cuts the item off after `->`; the `$` is still its own.
         assert_eq!(codes("fn main() -> $"), [(Code::Expected, (1, 13))]);
-        assert_eq!(codes("def total(xs): $"), [(Code::Expected, (1, 1))]);
+        assert_eq!(codes("def total(xs): $"), [(Code::ForeignSyntax, (1, 1))]);
         // A skip-only line before the next item still belongs to the unnamed segment.
         let src = "def total(xs):\n    return 0\n$\nfn main() {}\n";
-        assert_eq!(codes(src), [(Code::Expected, (1, 1))]);
-        assert_eq!(codes("def total(xs): x\n$"), [(Code::Expected, (1, 1))]);
+        assert_eq!(codes(src), [(Code::ForeignSyntax, (1, 1))]);
+        assert_eq!(
+            codes("def total(xs): x\n$"),
+            [(Code::ForeignSyntax, (1, 1))]
+        );
         // The class's `}` cuts the method off; the `$` breaks the method, not the class.
         let src = "struct C {\n    n: i64\n    fn m(self) -> $\n}\nfn main() {\n    let c = C(n: true)\n}\n";
         assert_eq!(
@@ -3794,7 +3797,10 @@ fn main() {
         }
         // A line that starts with `const` ends the unnamed item before it.
         let src = "def f()\nconst A = 1 2\nfn main() {}\n";
-        assert_eq!(codes(src), [(Expected, (1, 1)), (Expected, (2, 13))]);
+        assert_eq!(
+            codes(src),
+            [(Code::ForeignSyntax, (1, 1)), (Expected, (2, 13))]
+        );
     }
 
     /// The fix of a `const` statement leaves a program that passes the whole front end.
@@ -3867,9 +3873,9 @@ fn main() {
     }
 
     #[test]
-    fn unnamed_item_stops_the_checker() {
+    fn unnamed_item_should_stop_the_checker() {
         let src = "def total() {}\nfn main() {\n    let b: bool = 1\n}\n";
-        assert_eq!(codes(src), [(Code::Expected, (1, 1))]);
+        assert_eq!(codes(src), [(Code::ForeignSyntax, (1, 1))]);
     }
 
     /// A string that is not closed outside every item is an unnamed item, so the checker does
@@ -4071,9 +4077,9 @@ fn main() {
     }
 
     #[test]
-    fn foreign_function_is_one_error() {
+    fn foreign_function_should_report_one_error() {
         let src = "def total(xs):\n    s = 0\n    for x in xs:\n        s += x\n    return s\nfn main() {}\n";
-        assert_eq!(codes(src), [(Code::Expected, (1, 1))]);
+        assert_eq!(codes(src), [(Code::ForeignSyntax, (1, 1))]);
     }
 
     #[test]
@@ -4252,7 +4258,7 @@ fn main() {
         let src = "def total() {}\nfn main() {\n    let = 1\n}\n";
         assert_eq!(
             codes(src),
-            [(Code::Expected, (1, 1)), (Code::Expected, (3, 9))]
+            [(Code::ForeignSyntax, (1, 1)), (Code::Expected, (3, 9))]
         );
         // `fn` within a line does not start an item.
         let src = "export fn main() {\n    let = 1\n}\n";

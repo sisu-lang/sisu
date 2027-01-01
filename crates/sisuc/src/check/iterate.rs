@@ -347,7 +347,7 @@ impl Checker<'_> {
             setup: Vec::new(),
             temp,
             read: local(iter_local, iter_ty, span),
-            take: false,
+            mode: tir::MutArgMode::CopyIn,
             span,
         };
         tir::Expr::new(

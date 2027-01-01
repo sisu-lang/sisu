@@ -9,6 +9,7 @@ use crate::source::line_col;
 
 mod attr;
 mod expr;
+mod habits;
 mod item;
 mod pattern;
 mod stmt;

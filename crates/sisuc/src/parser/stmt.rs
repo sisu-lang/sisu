@@ -1,10 +1,13 @@
 //! Blocks, statements, loop labels, jumps, `let`, and assignments for `Parser`.
 
+use super::expr::starts_word_habit_operand;
 use super::{Height, LoopPart, Parser, PatternSite, is_place, is_range_target, nested};
 use crate::ast::{
     BinaryOp, Block, Expr, ExprKind, ForSource, Ident, Pattern, PatternKind, Stmt, StmtKind,
 };
-use crate::diagnostic::{ClashForm, Diagnostic, DiagnosticKind, ElseOf, Join, MatchIdiomForm};
+use crate::diagnostic::{
+    ClashForm, Diagnostic, DiagnosticKind, ElseOf, ForeignSyntaxForm, Join, MatchIdiomForm,
+};
 use crate::lexer::TokenKind;
 use crate::source::Span;
 use crate::symbol::Symbol;
@@ -96,6 +99,20 @@ impl<'a> Parser<'a> {
         while !self.at(&TokenKind::RBrace) {
             if self.at(&TokenKind::Else) {
                 return Err(self.else_on_new_line(stmts.last()));
+            }
+            if let TokenKind::Ident(name) = self.peek().kind
+                && name.as_str() == "elif"
+                && stmts
+                    .last()
+                    .is_some_and(|s| matches!(&s.kind, StmtKind::Expr(e) if ends_in_open_if(e)))
+                && (self.tokens[self.pos + 1].kind == TokenKind::Let
+                    || starts_word_habit_operand(&self.tokens[self.pos + 1].kind))
+            {
+                return Err(DiagnosticKind::ForeignSyntax {
+                    form: ForeignSyntaxForm::Elif,
+                    at: self.peek().span,
+                }
+                .into());
             }
             let stmt = self.child(base, &mut reach, Self::stmt)?;
             if !self.at(&TokenKind::RBrace) && !self.at(&TokenKind::Newline) {

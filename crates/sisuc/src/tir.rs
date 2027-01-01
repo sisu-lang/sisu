@@ -1416,6 +1416,27 @@ pub(crate) struct ApartTest {
     pub(crate) pairs: Vec<(Expr, Expr)>,
 }
 
+/// How lowering passes one `MutArg` into and out of a `MutCall`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MutArgMode {
+    /// Copies the place value into `temp`, reads `out`, and stores back.
+    CopyIn,
+    /// Lowering may take the place value into `temp` with no count; otherwise it copies.
+    Take,
+    /// Plain-`self` conformance receiver: reads or borrows the place with no `out` or store-back.
+    Plain,
+}
+
+impl MutArgMode {
+    pub(crate) fn is_take(self) -> bool {
+        self == Self::Take
+    }
+
+    pub(crate) fn is_plain(self) -> bool {
+        self == Self::Plain
+    }
+}
+
 /// The copy-in of one `mut` argument of a `MutCall`.
 #[derive(Clone, Debug)]
 pub(crate) struct MutArg {
@@ -1425,8 +1446,8 @@ pub(crate) struct MutArg {
     pub(crate) temp: LocalId,
     /// The place's value, read from the last kept object, or from the root.
     pub(crate) read: Expr,
-    /// Whether lowering may take the value out of its place with no count.
-    pub(crate) take: bool,
+    /// How lowering passes this argument into and out of the call.
+    pub(crate) mode: MutArgMode,
     /// The span of the `mut` argument as written (including `mut`), for diagnostics.
     pub(crate) span: Span,
 }
@@ -5178,7 +5199,7 @@ mod tests {
                         setup,
                         temp: LocalId(1),
                         read,
-                        take: false,
+                        mode: MutArgMode::CopyIn,
                         span: Span::new(0, 0),
                     }],
                     back: Box::new(back),
@@ -5771,7 +5792,7 @@ mod tests {
                         }],
                         temp: LocalId(1),
                         read: int(2),
-                        take: false,
+                        mode: MutArgMode::CopyIn,
                         span: Span::new(0, 0),
                     }],
                     back: Box::new(valued(6)),
@@ -5795,7 +5816,7 @@ mod tests {
                         }],
                         temp: LocalId(1),
                         read: int(4),
-                        take: false,
+                        mode: MutArgMode::CopyIn,
                         span: Span::new(0, 0),
                     }],
                     back: Box::new(valued(8)),

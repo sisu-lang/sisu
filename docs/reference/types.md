@@ -525,11 +525,11 @@ fn main() {
 - `T | E` is short for `Result<T: NoCopy, E: NoCopy & Error>`. `|` binds tighter than `->` and is allowed in type-argument lists.
 - A plain value of type `T` becomes `Ok(v)` (one layer) where `T | E` is expected.
 - `E` must conform to `Error`. [E0154](../diagnostics/E0154.md)
-- A result has one error type. [E0206](../diagnostics/E0206.md)
-- `any Error` cannot be an error type. [E0207](../diagnostics/E0207.md)
+- A result has one error type. [E0207](../diagnostics/E0207.md)
+- `any Error` cannot be an error type. [E0208](../diagnostics/E0208.md)
 - `match`, `if let Ok(x) = r`, `while let Ok(x) = r`, `let Ok(x) = r else { ... }`, and `r ?? d` work on a `T | E` (or `Result<T, E>`).
 - A short pattern on a result in `if let`, `while let`, or `let ... else` is an error. Write `Ok(...)` or `Err(...)`. [E0131](../diagnostics/E0131.md)
-- An unused result is an error. Write `let _ = e` to ignore it on purpose. [E0208](../diagnostics/E0208.md)
+- An unused result is an error. Write `let _ = e` to ignore it on purpose. [E0209](../diagnostics/E0209.md)
 - Printing a result directly builds with a warning. [W0015](../diagnostics/W0015.md)
 - `r?` is not built yet and reports a syntax error. [E0011](../diagnostics/E0011.md)
 - `main` cannot return a `Result` today. [E0029](../diagnostics/E0029.md)

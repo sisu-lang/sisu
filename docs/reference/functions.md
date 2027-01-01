@@ -298,7 +298,7 @@ fn main() {
 - When `T` is an optional `U?`, a `U` value becomes a `U?` ([Types](types.md#optionals)).
 - When `T` is a result `U | E`, a `U` value becomes `Ok(v)` (one layer) ([Results today](types.md#results-today)).
 - A function without a return type returns `unit`, so a call of it gives a `unit` value. Where a type other than `unit`, `unit?` or a type parameter of the called function is expected, the value is an error. [E0043](../diagnostics/E0043.md)
-- When the body of a function without a return type ends in a value, the program builds with a warning. [W0004](../diagnostics/W0004.md) An unused result is an error instead. [E0208](../diagnostics/E0208.md)
+- When the body of a function without a return type ends in a value, the program builds with a warning. [W0004](../diagnostics/W0004.md) An unused result is an error instead. [E0209](../diagnostics/E0209.md)
 - For `return`, see [return](statements.md#return).
 
 ```sisu

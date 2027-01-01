@@ -1,0 +1,14 @@
+// GIVEN a function `save` that returns a result
+// WHEN `save()` runs as a statement and its result is ignored
+// THEN E0209 reports the unused result with prose help and no fix
+enum SaveError: Error {
+    Full
+}
+
+fn save() -> unit | SaveError {
+    Err(SaveError.Full)
+}
+
+fn main() {
+    save()
+}

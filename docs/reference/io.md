@@ -98,7 +98,7 @@ example.sisu:6:17: double(21) = 42
 - `dbg` cannot take a move-only value, even with a written `Display` ([Ownership and move-only values](ownership.md)). [E0187](../diagnostics/E0187.md)
 - `dbg` runs its argument once and gives its value, so `dbg(f())` calls `f` once.
 - `dbg` gives no warning for an optional.
-- A statement `dbg(x)` suppresses the unused-value warning on non-result values. [W0004](../diagnostics/W0004.md) On a result, `dbg(save())` still reports an unused result. [E0208](../diagnostics/E0208.md)
+- A statement `dbg(x)` suppresses the unused-value warning on non-result values. [W0004](../diagnostics/W0004.md) On a result, `dbg(save())` still reports an unused result. [E0209](../diagnostics/E0209.md)
 - A local can have the name `dbg`. A top-level item cannot. [E0034](../diagnostics/E0034.md)
 
 ## read_line

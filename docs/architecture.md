@@ -120,7 +120,7 @@ line, as a `const` does. In a type, `Self` is the conforming type, and `S.Item` 
 type may stand in parentheses, `(any Shape)?`. A function type is `(T1, T2) -> R`, with optional `mut` or `move` parameter
 modes. `->` groups to the right, and an optional function type needs
 parentheses: `(() -> unit)?`. A result type is `T | E`, parsed as a flat chain
-of error types so the checker can reject a second error type (`E0206`). `|`
+of error types so the checker can reject a second error type (`E0207`). `|`
 binds tighter than `->` and is allowed inside type-argument lists. A closure parses as `x => expr`,
 `(x: T) => expr`, or `(x, y) => { ... }`. A parameter can be named `_`. `any` is
 a keyword only there, so `xs.any(...)` still names a method; `any Shape?` and
@@ -308,11 +308,11 @@ also declares the lazy adapters (`$MapIter`, `$FilterIter`, `$TakeIter`,
 and the eager `Iterable` methods (`count`, `any`, `all`, `find`, `fold`,
 `to_array`, and `sum` for all ten number types).
 For a result `T | E` (the same type as `Result<T, E>`), the checker rejects
-a second error type (`E0206`), `any Error` (`E0207`), and a non-`Error` right
+a second error type (`E0207`), `any Error` (`E0208`), and a non-`Error` right
 side (`E0154`). A plain value of type `T` lifts to one-layer `Ok`. `??`
 unwraps a result to its success or fallback (`T` or `never`). Short patterns
 in `if let`, `while let`, and `let ... else` report `E0131`. An unused result
-reports `E0208`. Printing a result directly warns with `W0015`. `print`, `eprint`, an
+reports `E0209`. Printing a result directly warns with `W0015`. `print`, `eprint`, an
 interpolation and `to_string()` use `Display`, `==` and `!=` use `Eq`, and `<`,
 `<=`, `>` and `>=` use `Ord`. The compiler generates conformances for
 numbers, `bool`, `char`, `string`, arrays, optionals, structs and enums. A type

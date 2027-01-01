@@ -257,9 +257,10 @@ codes! {
     ClosureParamType = "E0203",
     ClosureParamCount = "E0204",
     ClosureParamMode = "E0205",
-    OneErrorType = "E0206",
-    CatchAllSpelling = "E0207",
-    UnusedResult = "E0208",
+    ForeignSyntax = "E0206",
+    OneErrorType = "E0207",
+    CatchAllSpelling = "E0208",
+    UnusedResult = "E0209",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -736,6 +737,8 @@ pub(crate) enum DiagnosticKind {
         expected_ty: String,
         at: Span,
     },
+    /// A syntax habit from another language (`ForeignSyntax`).
+    ForeignSyntax { form: ForeignSyntaxForm, at: Span },
     /// A result with more than one error type, `T | A | B`: `second` is the second `|` and the
     /// type after it.
     OneErrorType { second: Span },
@@ -2973,6 +2976,33 @@ impl std::fmt::Display for Member {
             Member::Arm => "arm",
         })
     }
+}
+
+/// A logical word operator from another language (`ForeignSyntaxForm::LogicalWord`).
+#[derive(Clone, Copy)]
+pub(crate) enum LogicalWord {
+    And,
+    Or,
+    Not,
+}
+
+/// A syntax form from another language that `ForeignSyntax` reports at `at`.
+pub(crate) enum ForeignSyntaxForm {
+    Func,
+    Def,
+    Impl,
+    Trait,
+    Async,
+    ColonReturn,
+    RefType { mutable: bool },
+    Elif,
+    StructBrace { name: Symbol },
+    LogicalWord(LogicalWord),
+    IncDec { inc: bool },
+    Ternary,
+    Try,
+    MacroBang { name: Symbol },
+    PipeClosure,
 }
 
 /// The idiom of another language that a `MatchIdiom` reports, at the diagnostic's span.
@@ -5938,6 +5968,95 @@ impl From<DiagnosticKind> for Diagnostic {
                 .with_label("mode does not match expected function type")
                 .with_help(help)
             }
+            DiagnosticKind::ForeignSyntax { form, at } => match form {
+                ForeignSyntaxForm::Func => {
+                    Diagnostic::coded(code, at, "Sisu declares a function with `fn`, not `func`")
+                        .with_help("write `fn`")
+                }
+                ForeignSyntaxForm::Def => {
+                    Diagnostic::coded(code, at, "Sisu declares a function with `fn`, not `def`")
+                        .with_help("write `fn`")
+                }
+                ForeignSyntaxForm::Impl => {
+                    Diagnostic::coded(code, at, "Sisu adds methods with `extend`, not `impl`")
+                        .with_help("write `extend Type { ... }`, or `extend Type: Interface { ... }`")
+                }
+                ForeignSyntaxForm::Trait => Diagnostic::coded(
+                    code,
+                    at,
+                    "Sisu declares an interface with `interface`, not `trait`",
+                )
+                .with_help("write `interface`"),
+                ForeignSyntaxForm::Async => {
+                    Diagnostic::coded(code, at, "Sisu has no `async` functions")
+                        .with_help("write a plain `fn`")
+                }
+                ForeignSyntaxForm::ColonReturn => {
+                    Diagnostic::coded(code, at, "Sisu writes return types with `->`, not `:`")
+                        .with_help("write `-> Type`")
+                }
+                ForeignSyntaxForm::RefType { mutable: true } => {
+                    Diagnostic::coded(code, at, "Sisu has no `&mut` reference types")
+                        .with_help("use the type directly, or mark a parameter `mut` to change it")
+                }
+                ForeignSyntaxForm::RefType { mutable: false } => {
+                    Diagnostic::coded(code, at, "Sisu has no `&` reference types")
+                        .with_help("use the type directly, or mark a parameter `mut` to change it")
+                }
+                ForeignSyntaxForm::Elif => {
+                    Diagnostic::coded(code, at, "Sisu writes `else if`, not `elif`")
+                        .with_help("write `else if`")
+                }
+                ForeignSyntaxForm::StructBrace { name } => Diagnostic::coded(
+                    code,
+                    at,
+                    "Sisu builds structs with `(` and `)`, not `{` and `}`",
+                )
+                .with_help(format!("write `{name}(field: value)`")),
+                ForeignSyntaxForm::LogicalWord(LogicalWord::And) => {
+                    Diagnostic::coded(code, at, "Sisu writes logical and as `&&`, not `and`")
+                        .with_help("write `&&`")
+                }
+                ForeignSyntaxForm::LogicalWord(LogicalWord::Or) => {
+                    Diagnostic::coded(code, at, "Sisu writes logical or as `||`, not `or`")
+                        .with_help("write `||`")
+                }
+                ForeignSyntaxForm::LogicalWord(LogicalWord::Not) => {
+                    Diagnostic::coded(code, at, "Sisu writes logical not as `!`, not `not`")
+                        .with_help("write `!`")
+                }
+                ForeignSyntaxForm::IncDec { inc: true } => {
+                    Diagnostic::coded(code, at, "Sisu has no `++`").with_help("write `x += 1`")
+                }
+                ForeignSyntaxForm::IncDec { inc: false } => {
+                    Diagnostic::coded(code, at, "Sisu has no `--`").with_help("write `x -= 1`")
+                }
+                ForeignSyntaxForm::Ternary => {
+                    Diagnostic::coded(code, at, "Sisu has no `? :` conditional operator")
+                        .with_help("write `if condition { a } else { b }`")
+                }
+                ForeignSyntaxForm::Try => Diagnostic::coded(code, at, "Sisu has no `try`")
+                    .with_help("handle `Option` and `Result` with `??`, `if let`, `let ... else` or `match`"),
+                ForeignSyntaxForm::MacroBang { name } => {
+                    let help = match name.as_str() {
+                        "println" | "print" => "call `print(...)` without `!`",
+                        "eprintln" | "eprint" => "call `eprint(...)` without `!`",
+                        "panic" | "unreachable" => "call `panic(...)` without `!`",
+                        "dbg" => "call `dbg(...)` without `!`",
+                        "assert" => "call `assert(...)` without `!`",
+                        "assert_eq" => "use `assert(a == b)`",
+                        "assert_ne" => "use `assert(a != b)`",
+                        "format" => "use string interpolation, such as `\"{x}\"`",
+                        "vec" => "write an array literal, such as `[1, 2, 3]`",
+                        _ => "write a function call or expression without `!`",
+                    };
+                    Diagnostic::coded(code, at, "Sisu has no macros").with_help(help)
+                }
+                ForeignSyntaxForm::PipeClosure => {
+                    Diagnostic::coded(code, at, "Sisu writes closures with `=>`, not `|...|`")
+                        .with_help("write `x => body`, `(x: Type) => body` or `() => body`")
+                }
+            },
             DiagnosticKind::AttributeForm { at, kind } => match kind {
                 AttributeFormKind::SameLine { next, gap, indent } => {
                     Diagnostic::coded(code, at, "attribute on the same line as what follows it")
@@ -6791,12 +6910,22 @@ impl From<DiagnosticKind> for Diagnostic {
                 at,
                 suggestion,
                 wrap,
-            } => similar_label(
-                Diagnostic::coded(code, at, format!("cannot find binding `{name}`")),
-                at,
-                suggestion,
-                wrap,
-            ),
+            } => {
+                let no_suggestion = suggestion.is_none();
+                let d = similar_label(
+                    Diagnostic::coded(code, at, format!("cannot find binding `{name}`")),
+                    at,
+                    suggestion,
+                    wrap,
+                );
+                if no_suggestion && matches!(name.as_str(), "null" | "nil") {
+                    d.with_help(format!(
+                        "Sisu has no `{name}`; use `None` for an empty optional"
+                    ))
+                } else {
+                    d
+                }
+            }
             DiagnosticKind::DefinedTwice {
                 kind,
                 name,
