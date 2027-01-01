@@ -1,0 +1,63 @@
+// GIVEN results that fail or succeed, including open `?T`, `unit`, and `T? | E`
+// WHEN `??` runs with fallback values, `return`, `continue`, and a live counted string
+// THEN each fallback evaluates only on failure and the live string stays intact
+fn fail_i64(tag: string) -> i64 | string {
+    Err("err:" + tag)
+}
+
+fn ok_i64(n: i64) -> i64 | string {
+    Ok(n)
+}
+
+fn fail_opt(tag: string) -> i64? | string {
+    Err("opt:" + tag)
+}
+
+fn ok_opt_none() -> i64? | string {
+    Ok(None)
+}
+
+fn save_fail(tag: string) -> unit | string {
+    Err("save:" + tag)
+}
+
+fn pick_or_return(r: i64 | string) -> i64 {
+    let _ = r ?? return 7
+    99
+}
+
+fn loop_continue(items: [i64 | string]) -> i64 {
+    let mut sum = 0
+    for item in items {
+        let v = item ?? continue
+        sum += v
+    }
+    sum
+}
+
+fn main(args: [string]) {
+    let keep = "alive:" + "{args.len()}"
+    let r = fail_i64(keep)
+    print(r ?? 0) // 0
+    print(ok_i64(5) ?? 0) // 5
+
+    // Open `?T` settles from the default operand.
+    print(Err("x") ?? 0) // 0
+    let e = Err("x" + keep)
+    print(e ?? 0) // 0
+
+    // `return` and `continue` as `never` fallbacks.
+    print(pick_or_return(r)) // 7
+    print(loop_continue([ok_i64(2), fail_i64(keep), ok_i64(3)])) // 5
+
+    // `unit` success with `??`.
+    save_fail(keep) ?? print("no") // no
+
+    // One-layer optional lift on `T? | E`.
+    let o1: i64? = fail_opt(keep) ?? 42
+    print(o1 ?? -1) // 42
+    let o2: i64? = ok_opt_none() ?? 42
+    print(o2 ?? -1) // -1
+
+    print(keep) // alive:0
+}

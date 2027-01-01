@@ -3,9 +3,14 @@
 use super::*;
 use crate::diagnostic::Code;
 
-/// Stand-ins used by later milestone 12 tasks.
-#[expect(dead_code, reason = "Task 4 populates STAND_INS")]
-pub(super) const STAND_INS: &[&str] = &[];
+/// Stand-ins used by later milestone 12 tasks until `IoError`, `read_file`, and `write_file`
+/// land in the prelude.
+pub(super) const STAND_INS: &[&str] = &[
+    "enum IoError: Error {\n    NotFound(path: string)\n}\n",
+    "extend IoError: Convert<string> {\n    fn convert(self) -> string {\n        self.to_string()\n    }\n}\n",
+    "fn read_file(path: string) -> string | IoError {\n    Err(IoError.NotFound(path: path))\n}\n",
+    "fn write_file(path: string, text: string) -> unit | IoError {\n    Err(IoError.NotFound(path: path))\n}\n",
+];
 
 #[test]
 fn language_name_should_be_reserved() {
@@ -156,4 +161,115 @@ fn default_body_in_prelude_outside_lang_should_report_interface_body() {
     );
     assert_eq!(ds.len(), 1, "{ds:?}");
     assert_eq!(ds[0].code(), Code::InterfaceBody);
+}
+
+#[test]
+fn result_type_should_report_its_row() {
+    // GIVEN the standard prelude and the `IoError` stand-in
+    with_prelude();
+    let stand_ins = STAND_INS.join("\n");
+    let wrap = |decls: &str, ret: &str| {
+        format!("{stand_ins}\n{decls}fn f() -> {ret} {{ panic(\"no\") }}\nfn main() {{}}\n")
+    };
+    let clean_rows = [
+        ("", "i64 | string"),
+        ("", "IoError | IoError"),
+        ("", "unit | IoError"),
+        ("", "i64? | IoError"),
+        ("", "(i64 | IoError)?"),
+        (
+            "enum A: Error { X }\nenum B: Error { Y }\n",
+            "(i64 | A) | B",
+        ),
+        ("type IoResult<T> = T | IoError\n", "IoResult<i64>"),
+        ("type R<T, E> = T | E\n", "R<i64, IoError>"),
+    ];
+    // WHEN a valid result type is written as a return type
+    // THEN it checks without diagnostics
+    for (decls, ret) in clean_rows {
+        let src = wrap(decls, ret);
+        let (_, ds) = checked(&src);
+        assert!(ds.is_empty(), "{ret}: {ds:?}");
+    }
+
+    // WHEN a generic function uses `T | E` with `E: Error`
+    // THEN it checks without diagnostics
+    let generic_ok =
+        format!("{stand_ins}\nfn f<T, E: Error>() -> T | E {{ panic(\"no\") }}\nfn main() {{}}\n");
+    let (_, ds) = checked(&generic_ok);
+    assert!(ds.is_empty(), "{ds:?}");
+
+    // WHEN an invalid error type is written with `|` or `Result<...>`
+    // THEN it reports the expected code, position, and help presence
+    let error_rows = [
+        ("", "i64 | bool", Code::NotConform, "bool", true),
+        (
+            "enum E: Error { X }\n",
+            "i64 | E?",
+            Code::NotConform,
+            "E?",
+            true,
+        ),
+        ("enum P { X }\n", "i64 | P", Code::NotConform, "P", true),
+        (
+            "type R<T, E> = T | E\n",
+            "R<i64, bool>",
+            Code::NotConform,
+            "R<i64, bool>",
+            true,
+        ),
+        ("", "i64 | Error", Code::InterfaceAsType, "Error", true),
+        (
+            "",
+            "Result<i64, Error>",
+            Code::InterfaceAsType,
+            "Error",
+            true,
+        ),
+    ];
+    for (decls, ret, code, under, has_help) in error_rows {
+        let src = wrap(decls, ret);
+        let (_, ds) = checked(&src);
+        assert_eq!(ds.len(), 1, "{ret}: {ds:?}");
+        assert_eq!(ds[0].code(), code, "{ret}: {ds:?}");
+        assert_eq!(
+            &src[ds[0].span().range()],
+            under,
+            "{ret}: {:?}",
+            ds[0].span()
+        );
+        assert_eq!(ds[0].help().is_some(), has_help, "{ret}: {ds:?}");
+    }
+
+    // WHEN `T | E` uses an unbounded type parameter `E`
+    // THEN it reports `NotConform` at `E` with a help
+    let unbounded =
+        format!("{stand_ins}\nfn f<T, E>() -> T | E {{ panic(\"no\") }}\nfn main() {{}}\n");
+    let (_, ds) = checked(&unbounded);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::NotConform);
+    assert_eq!(&unbounded[ds[0].span().range()], "E");
+    assert!(ds[0].help().is_some(), "{ds:?}");
+}
+
+#[test]
+fn bar_should_bind_tighter_than_an_arrow() {
+    // GIVEN the standard prelude and the `IoError` stand-in
+    with_prelude();
+    let stand_ins = STAND_INS.join("\n");
+    // WHEN a function type writes `() -> unit | IoError` and a multi-line generic bound holds
+    // `T | E`
+    // THEN `|` binds tighter than `->` and the multi-line bound checks cleanly
+    let src = format!(
+        "{stand_ins}\n\
+fn ok_task() -> unit | IoError {{ Ok(print(\"ok\")) }}\n\
+fn run_cb(cb: () -> unit | IoError) -> unit | IoError {{ cb() }}\n\
+fn use_bound<T:\n    Convert<i64\n    | string>>(x: T) -> i64 | string {{\n\
+    x.convert()\n}}\n\
+fn main() {{\n\
+    let r: unit | IoError = run_cb(ok_task)\n\
+    r ?? print(\"err\")\n}}\n"
+    );
+    let (_, ds) = checked(&src);
+    assert!(ds.is_empty(), "{ds:?}");
 }
