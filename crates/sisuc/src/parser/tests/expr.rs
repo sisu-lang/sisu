@@ -1692,3 +1692,47 @@ fn double_question_at_the_end_of_a_line_should_suggest_parentheses() {
         assert!(diag.help().is_some(), "{src}: expected help on E0011");
     }
 }
+
+/// GIVEN `fail "a: " + t` and `x ?? fail a ?? b`
+/// WHEN the parser reads each expression
+/// THEN `fail` takes the whole remaining expression as its operand
+#[test]
+fn fail_should_take_the_rest_of_the_expression() {
+    use crate::ast::BinaryOp;
+
+    let f = first_fn(r#"fn main() { fail "a: " + t }"#);
+    let [StmtKind::Expr(e)] = f.body.stmts.iter().map(|s| &s.kind).collect::<Vec<_>>()[..] else {
+        panic!("expected one expression statement");
+    };
+    let ExprKind::Fail { operand, .. } = &e.kind else {
+        panic!("expected Fail, found {:?}", e.kind);
+    };
+    assert!(matches!(
+        &operand.kind,
+        ExprKind::Binary {
+            op: BinaryOp::Add,
+            lhs,
+            rhs,
+            ..
+        } if matches!(&lhs.kind, ExprKind::Str(s) if s == "a: ")
+            && matches!(&rhs.kind, ExprKind::Name(n) if n.as_str() == "t")
+    ));
+
+    let f = first_fn("fn main() { x ?? fail a ?? b }");
+    let [StmtKind::Expr(e)] = f.body.stmts.iter().map(|s| &s.kind).collect::<Vec<_>>()[..] else {
+        panic!("expected one expression statement");
+    };
+    let ExprKind::Coalesce { lhs, rhs, .. } = &e.kind else {
+        panic!("expected Coalesce, found {:?}", e.kind);
+    };
+    assert!(matches!(&lhs.kind, ExprKind::Name(n) if n.as_str() == "x"));
+    let ExprKind::Fail { operand, .. } = &rhs.kind else {
+        panic!("expected Fail on rhs of `??`, found {:?}", rhs.kind);
+    };
+    assert!(matches!(
+        &operand.kind,
+        ExprKind::Coalesce { lhs, rhs, .. }
+            if matches!(&lhs.kind, ExprKind::Name(n) if n.as_str() == "a")
+                && matches!(&rhs.kind, ExprKind::Name(n) if n.as_str() == "b")
+    ));
+}

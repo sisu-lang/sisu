@@ -73,7 +73,7 @@ codes! {
     DigitSeparator = "E0008",
     IntegerTooLarge = "E0009",
     UnexpectedCharacter = "E0010",
-    Expected | JumpTakesBlock | LetTakesNoType | RangeBoundMissing = "E0011",
+    Expected | JumpTakesBlock | LetTakesNoType | RangeBoundMissing | DoubleQuestion = "E0011",
     Var = "E0013",
     FieldComma = "E0015",
     FieldLet = "E0016",
@@ -475,6 +475,8 @@ pub(crate) enum DiagnosticKind {
         found: String,
         at: Span,
     },
+    /// `??` with nothing following on the line, where `(x?)?` may be meant.
+    DoubleQuestion { found: String, at: Span },
     /// The `return` or `break` `keyword` at `at`, at the end of the header of an `if`, a `while`,
     /// a `for` or a `match`, which took the `{ ... }` of the body as its value. `grouped` is the
     /// header through the jump, for the help that puts it in `( )`; it is `None` for a `break`
@@ -4438,6 +4440,10 @@ impl From<DiagnosticKind> for Diagnostic {
             }
             DiagnosticKind::Expected { what, found, at } => {
                 Diagnostic::coded(code, at, format!("expected {what}, found {found}"))
+            }
+            DiagnosticKind::DoubleQuestion { found, at } => {
+                Diagnostic::coded(code, at, format!("expected an expression, found {found}"))
+                    .with_help("to apply `?` twice, write `(x?)?`")
             }
             DiagnosticKind::JumpTakesBlock {
                 keyword,

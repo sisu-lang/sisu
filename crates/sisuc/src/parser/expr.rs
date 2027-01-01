@@ -273,13 +273,22 @@ fn parenthesised(tokens: &[Token]) -> bool {
     true
 }
 
-/// Whether `kind` begins a postfix link (`.`, `?.` or `[`); `postfix` and `at_int_literal`
+/// Whether `kind` begins a postfix link (`.`, `?.`, `?` or `[`); `postfix` and `at_int_literal`
 /// share it.
 fn starts_postfix(kind: &TokenKind) -> bool {
     matches!(
         kind,
-        TokenKind::Dot | TokenKind::QuestionDot | TokenKind::LBracket
+        TokenKind::Dot | TokenKind::QuestionDot | TokenKind::Question | TokenKind::LBracket
     )
+}
+
+/// Index of the `.` token after a `?` when only `Newline` tokens separate them.
+fn question_dot_pos(tokens: &[Token], after_question: usize) -> Option<usize> {
+    let mut i = after_question;
+    while tokens[i].kind == TokenKind::Newline {
+        i += 1;
+    }
+    (tokens[i].kind == TokenKind::Dot).then_some(i)
 }
 
 /// Whether an end follows the `..` or `..=` that was just read, when the next token is `kind`:
@@ -328,6 +337,7 @@ pub(super) fn starts_operand(kind: &TokenKind) -> bool {
                 | TokenKind::Loop
                 | TokenKind::Match
                 | TokenKind::Return
+                | TokenKind::Fail
                 | TokenKind::Break
                 | TokenKind::Continue
                 | TokenKind::Minus
@@ -676,7 +686,9 @@ impl<'a> Parser<'a> {
                 self.depth = base.link();
                 // `??` is right-associative: its right side starts at its own level.
                 let rhs = if matches!(op, Infix::Coalesce) {
-                    self.binary(level)?
+                    let start_pos = self.pos;
+                    self.binary(level)
+                        .map_err(|error| self.double_question_error(start_pos, op_span, error))?
                 } else {
                     self.binary(level + 1)?
                 };
@@ -1111,13 +1123,38 @@ impl<'a> Parser<'a> {
                 }
                 continue;
             }
-            // `[` was handled above, so only `.` and `?.` reach here.
+            // `[` was handled above, so only `.`, `?.` and `?` reach here.
             if !starts_postfix(&self.peek().kind) {
+                return Ok(expr);
+            }
+            if self.at(&TokenKind::Question)
+                && question_dot_pos(self.tokens, self.pos + 1).is_none()
+                && self.starts_ternary()
+            {
                 return Ok(expr);
             }
             self.reach(wrapped)?;
             let access = self.bump();
-            let safe = access.kind == TokenKind::QuestionDot;
+            let safe = match access.kind {
+                TokenKind::QuestionDot => true,
+                TokenKind::Question => {
+                    if let Some(dot_pos) = question_dot_pos(self.tokens, self.pos) {
+                        self.pos = dot_pos;
+                        let _dot = self.bump();
+                        true
+                    } else {
+                        expr = Expr {
+                            span: expr.span.to(access.span),
+                            kind: ExprKind::Try {
+                                question: access.span,
+                                operand: Box::new(expr),
+                            },
+                        };
+                        continue;
+                    }
+                }
+                _ => false,
+            };
             // `Option.None` names the variant of the prelude's `Option`; the checker rejects the
             // `None` member of anything else.
             let name = if !safe && self.at(&TokenKind::NoneKw) {
@@ -1371,6 +1408,20 @@ impl<'a> Parser<'a> {
                 let jump = self.jump(base, &mut reach)?;
                 self.depth = reach;
                 return Ok(jump);
+            }
+            TokenKind::Fail => {
+                let base = self.depth;
+                let mut reach = base;
+                let keyword = self.bump().span;
+                let operand = self.child(base, &mut reach, Self::expr)?;
+                self.depth = reach;
+                return Ok(Expr {
+                    span: keyword.to(self.last_span()),
+                    kind: ExprKind::Fail {
+                        keyword,
+                        operand: Box::new(operand),
+                    },
+                });
             }
             TokenKind::LParen => {
                 self.bump();
@@ -1727,6 +1778,57 @@ impl<'a> Parser<'a> {
             }
             _ => None,
         }
+    }
+
+    /// Whether `?` here starts a foreign ternary (`cond ? a : b`) instead of postfix `Try`.
+    fn starts_ternary(&self) -> bool {
+        // `Question` is never `Eof`, so the token after it exists.
+        let next = &self.tokens[self.pos + 1].kind;
+        // Leave `x? - 1` as subtraction on `Try`.
+        *next != TokenKind::Minus
+            && (starts_operand(next) || (*next == TokenKind::LBrace && !self.header))
+    }
+
+    /// Rewrites an immediate `E0011` after `??` at the end of a line to add the `(x?)?` help.
+    fn double_question_error(
+        &self,
+        start_pos: usize,
+        op_span: Span,
+        error: Diagnostic,
+    ) -> Diagnostic {
+        if self.pos == start_pos
+            && error.code() == diagnostic::Code::Expected
+            && self.double_question_ends(op_span)
+            && let Some(found) = error
+                .message()
+                .strip_prefix("expected an expression, found ")
+        {
+            return DiagnosticKind::DoubleQuestion {
+                found: found.to_string(),
+                at: error.span(),
+            }
+            .into();
+        }
+        error
+    }
+
+    /// Whether nothing follows the `??` at `op_span` on its line.
+    fn double_question_ends(&self, op_span: Span) -> bool {
+        matches!(
+            self.peek().kind,
+            TokenKind::Newline
+                | TokenKind::Semicolon
+                | TokenKind::RBrace
+                | TokenKind::RParen
+                | TokenKind::RBracket
+                | TokenKind::Comma
+                | TokenKind::Eof
+        ) || !self.same_line(op_span.end(), self.peek().span.start())
+    }
+
+    fn same_line(&self, from: usize, to: usize) -> bool {
+        let at = self.breaks.partition_point(|&b| b < from);
+        self.breaks.get(at).is_none_or(|&b| b >= to)
     }
 
     /// Reports a foreign-language infix form (`and`, `or`, or `? :`) when one follows `lhs`.

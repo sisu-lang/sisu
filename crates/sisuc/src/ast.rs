@@ -746,6 +746,17 @@ pub(crate) enum ExprKind {
         keyword: Span,
         value: Option<Box<Expr>>,
     },
+    /// `fail operand`, which returns a failure from the enclosing function.
+    /// `keyword` is the `fail` token's span, which parentheses around the expression do not widen.
+    Fail {
+        keyword: Span,
+        operand: Box<Expr>,
+    },
+    /// `operand?`, postfix try operator at call strength.
+    Try {
+        question: Span,
+        operand: Box<Expr>,
+    },
     /// `break`, or `break value`, which only a `loop` takes. `keyword` is the `break` token's
     /// span, which parentheses around the expression do not widen.
     Break {
@@ -1788,6 +1799,8 @@ impl fmt::Display for Expr {
             ExprKind::Loop { label, body, .. } => write!(f, "(loop{} {body})", Label(label)),
             ExprKind::Return { value: None, .. } => f.write_str("(return)"),
             ExprKind::Return { value: Some(e), .. } => write!(f, "(return {e})"),
+            ExprKind::Fail { operand, .. } => write!(f, "(fail {operand})"),
+            ExprKind::Try { operand, .. } => write!(f, "(try {operand})"),
             ExprKind::Break {
                 label, value: None, ..
             } => write!(f, "(break{})", Label(label)),

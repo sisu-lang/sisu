@@ -5680,6 +5680,8 @@ impl Checker<'_> {
             }
             | K::Loop { .. }
             | K::Return { .. }
+            | K::Fail { .. }
+            | K::Try { .. }
             | K::Break { .. }
             | K::Continue { .. }
             | K::Todo { .. }
@@ -5936,6 +5938,8 @@ impl Checker<'_> {
                 }
                 | K::Byte(_)
                 | K::ByteStr(_)
+                | K::Fail { .. }
+                | K::Try { .. }
                 | K::Closure(_) => false,
             }
         });
@@ -6098,6 +6102,8 @@ impl Checker<'_> {
             }
             | K::Loop { .. }
             | K::Return { .. }
+            | K::Fail { .. }
+            | K::Try { .. }
             | K::Break { .. }
             | K::Continue { .. }
             | K::Todo { .. }
@@ -6460,7 +6466,7 @@ impl Checker<'_> {
             | K::Todo { .. }
             | K::Byte(_)
             | K::ByteStr(_) => Some(Expectation::Member),
-            K::Closure(_) => None,
+            K::Closure(_) | K::Fail { .. } | K::Try { .. } => None,
         })
     }
 
@@ -8268,6 +8274,8 @@ impl Checker<'_> {
                 else_block: None, ..
             }
             | K::Return { .. }
+            | K::Fail { .. }
+            | K::Try { .. }
             | K::Break { .. }
             | K::Continue { .. }
             | K::Byte(_)

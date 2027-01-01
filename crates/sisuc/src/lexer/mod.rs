@@ -57,6 +57,7 @@ pub(crate) enum TokenKind {
     Loop,
     In,
     Return,
+    Fail,
     Break,
     Continue,
     Struct,
@@ -175,6 +176,7 @@ impl TokenKind {
             TokenKind::Loop => "Loop",
             TokenKind::In => "In",
             TokenKind::Return => "Return",
+            TokenKind::Fail => "Fail",
             TokenKind::Break => "Break",
             TokenKind::Continue => "Continue",
             TokenKind::Struct => "Struct",
@@ -271,6 +273,7 @@ impl TokenKind {
             TokenKind::Loop => "loop",
             TokenKind::In => "in",
             TokenKind::Return => "return",
+            TokenKind::Fail => "fail",
             TokenKind::Break => "break",
             TokenKind::Continue => "continue",
             TokenKind::Struct => "struct",
@@ -945,6 +948,7 @@ pub(crate) fn is_word(kind: &TokenKind) -> bool {
             | TokenKind::Loop
             | TokenKind::In
             | TokenKind::Return
+            | TokenKind::Fail
             | TokenKind::Break
             | TokenKind::Continue
             | TokenKind::Struct
@@ -2220,6 +2224,7 @@ pub(crate) fn keyword(text: &str) -> Option<TokenKind> {
         "loop" => TokenKind::Loop,
         "in" => TokenKind::In,
         "return" => TokenKind::Return,
+        "fail" => TokenKind::Fail,
         "break" => TokenKind::Break,
         "continue" => TokenKind::Continue,
         "class" => TokenKind::Reserved("class"),
@@ -2465,6 +2470,14 @@ mod tests {
         );
     }
 
+    #[test]
+    fn fail_should_lex_as_keyword() {
+        assert_eq!(
+            kinds("fail fails"),
+            [TokenKind::Fail, ident("fails"), TokenKind::Eof]
+        );
+    }
+
     /// The place of a kind in the list of kinds. The `match` has no wildcard arm, so a new
     /// variant does not build until it has a place, and then a row in the file.
     fn slot(kind: &TokenKind) -> usize {
@@ -2561,11 +2574,12 @@ mod tests {
             TokenKind::ShrEq => 89,
             TokenKind::Byte(_) => 90,
             TokenKind::ByteStr(_) => 91,
+            TokenKind::Fail => 92,
         }
     }
 
     /// How many kinds `slot` has.
-    const KINDS: usize = 92;
+    const KINDS: usize = 93;
 
     /// The file that the check of `selfhost/lexer.sisu` lexes holds a token of each kind and each
     /// reserved word, so that the check sees every one. The reserved words are listed by hand, as

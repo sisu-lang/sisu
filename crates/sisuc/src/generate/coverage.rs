@@ -99,6 +99,14 @@ const EXCLUDED: &[(&str, &str)] = &[
     ("ast::AttrValue::Word", "only a mistake has one"),
     ("ast::AttrValue::Bool", "no attribute takes one yet"),
     (
+        "ast::ExprKind::Fail",
+        "rejected by the checker until Milestone 12 Task 10",
+    ),
+    (
+        "ast::ExprKind::Try",
+        "rejected by the checker until Milestone 12 Task 10",
+    ),
+    (
         "types::Step::FnRest",
         "a private worklist item of `types::write_steps`, which is no type",
     ),
@@ -3203,6 +3211,14 @@ impl Walk {
             }
             ast::ExprKind::Move { operand, .. } => {
                 self.mark("ast::ExprKind::Move");
+                self.ast_expr(operand);
+            }
+            ast::ExprKind::Fail { operand, .. } => {
+                self.mark("ast::ExprKind::Fail");
+                self.ast_expr(operand);
+            }
+            ast::ExprKind::Try { operand, .. } => {
+                self.mark("ast::ExprKind::Try");
                 self.ast_expr(operand);
             }
             ast::ExprKind::Binary { op, lhs, rhs, .. } => {

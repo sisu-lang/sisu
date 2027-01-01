@@ -261,7 +261,6 @@ fn foreign_syntax_plain_controls_should_stay_e0011() {
         ),
         ("pipe_bad_inner_token", "fn main() { let _ = |x + y| 1 }\n"),
         ("dangling_and", "fn main() { let _ = true and }\n"),
-        ("dangling_question", "fn main() { let _ = true ? }\n"),
         ("spaced_plus_plus", "fn main() { let _ = 1 + + 2 }\n"),
         ("unary_spaced_plus_plus", "fn main() { let _ = + + 1 }\n"),
         ("spaced_macro_bang", "fn main() { println !(\"hi\") }\n"),
@@ -272,10 +271,6 @@ fn foreign_syntax_plain_controls_should_stay_e0011() {
         (
             "and_before_header_brace",
             "fn main() { if true and { print(1) } }\n",
-        ),
-        (
-            "question_before_header_brace",
-            "fn main() { if true ? { print(1) } }\n",
         ),
         (
             "elif_after_non_if",

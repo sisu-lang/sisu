@@ -886,6 +886,8 @@ pub(super) fn single_term(e: &ast::Expr) -> bool {
         ExprKind::Unary { operand, .. } | ExprKind::Move { operand, .. } => {
             e.span.end() != operand.span.end()
         }
+        ExprKind::Fail { operand, .. } => e.span.end() != operand.span.end(),
+        ExprKind::Try { question, .. } => e.span.end() != question.end(),
         ExprKind::Range(range) => e.span != range.span,
         ExprKind::Block(block) => e.span != block.span,
         ExprKind::Loop { body, .. } => e.span.end() != body.span.end(),

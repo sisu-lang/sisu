@@ -1,0 +1,7 @@
+// GIVEN `x??` with nothing following on the line
+// WHEN `sisu check` runs on it
+// THEN it reports E0011 with help to write `(x?)?`
+fn main() {
+    let x: i64?? = None
+    x??
+}

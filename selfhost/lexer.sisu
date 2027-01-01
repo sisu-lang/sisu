@@ -35,6 +35,7 @@ enum Kind {
     Loop
     In
     Return
+    Fail
     Break
     Continue
     Struct
@@ -238,6 +239,7 @@ fn keyword(word: string) -> Kind {
         "loop" => Kind.Loop
         "in" => Kind.In
         "return" => Kind.Return
+        "fail" => Kind.Fail
         "break" => Kind.Break
         "continue" => Kind.Continue
         "struct" => Kind.Struct
@@ -571,7 +573,7 @@ fn opens_list(prev: Kind, tokens: i64) -> bool {
 fn is_word(kind: Kind) -> bool {
     match kind {
         Ident | Underscore | Fn | Let | Mut | Var | Reserved | Todo | If | Else | While | For |
-        Loop | In | Return | Break | Continue | Struct | Const | Enum | Interface |
+        Loop | In | Return | Fail | Break | Continue | Struct | Const | Enum | Interface |
         Extend | Type | Match | NoneKw | SelfKw | SelfType | True | False => true
         _ => false
     }
