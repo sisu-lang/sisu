@@ -2925,3 +2925,290 @@ fn main() {
         .collect();
     assert!(errs.len() >= 2, "bad iface batch3: {ds:?}");
 }
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "one row for each case of the table")]
+fn inherited_interface_should_reject_associated_type_alias_arguments() {
+    let prelude = "\
+interface Source {
+    type Val
+}
+interface Has<U> {}
+type It<T> = T.Val
+struct Good: Source {
+    type Val = i64
+    n: i64
+}
+";
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "primary repro",
+            format!(
+                "{prelude}\
+interface Child: Has<It<Good>> {{}}
+struct ItemBox: Child {{}}
+fn needs_i64<T: Has<i64>>(x: T) {{
+    let _ = x
+}}
+fn main() {{
+    needs_i64(ItemBox())
+}}
+"
+            ),
+            vec![
+                (Code::InheritedArgument, (10, 22)),
+                (Code::NotConform, (16, 15)),
+            ],
+        ),
+        (
+            "enum conformance",
+            format!(
+                "{prelude}\
+interface Child: Has<It<Good>> {{}}
+enum E: Child {{
+    A
+}}
+fn main() {{}}
+"
+            ),
+            vec![(Code::InheritedArgument, (10, 22))],
+        ),
+        (
+            "transitive inheritance",
+            format!(
+                "{prelude}\
+interface Mid: Has<It<Good>> {{}}
+interface Child: Mid {{}}
+struct ItemBox: Child {{}}
+fn main() {{}}
+"
+            ),
+            vec![(Code::InheritedArgument, (10, 20))],
+        ),
+        (
+            "nested alias",
+            "\
+interface Source {
+    type Val
+}
+interface Has<U> {}
+type It<T> = [T.Val]
+struct Good: Source {
+    type Val = i64
+    n: i64
+}
+interface Child: Has<It<Good>> {}
+struct ItemBox: Child {}
+fn main() {}
+"
+            .to_owned(),
+            vec![(Code::InheritedArgument, (10, 22))],
+        ),
+        (
+            "wrapped optional alias",
+            format!(
+                "{prelude}\
+interface Child: Has<It<Good>?> {{}}
+struct ItemBox: Child {{}}
+fn main() {{}}
+"
+            ),
+            vec![(Code::InheritedArgument, (10, 22))],
+        ),
+        (
+            "wrapped generic struct alias",
+            format!(
+                "{prelude}\
+struct Box<T> {{ v: T }}
+interface Child: Has<Box<It<Good>>> {{}}
+struct ItemBox: Child {{}}
+fn main() {{}}
+"
+            ),
+            vec![(Code::InheritedArgument, (11, 22))],
+        ),
+        (
+            "non-conforming base",
+            format!(
+                "{prelude}\
+struct Bad {{ n: i64 }}
+interface Child: Has<It<Bad>> {{}}
+struct ItemBox: Child {{}}
+fn main() {{}}
+"
+            ),
+            vec![
+                (Code::InheritedArgument, (11, 22)),
+                (Code::NotConform, (11, 22)),
+            ],
+        ),
+        (
+            "cyclic associated type",
+            format!(
+                "{prelude}\
+struct Loop: Source {{
+    type Val = It<Loop>
+}}
+interface Child: Has<It<Loop>> {{}}
+struct ItemBox: Child {{}}
+fn main() {{}}
+"
+            ),
+            vec![
+                (Code::UnknownType, (11, 16)),
+                (Code::InheritedArgument, (13, 22)),
+            ],
+        ),
+        (
+            "extend conformance",
+            format!(
+                "{prelude}\
+interface Child: Has<It<Good>> {{}}
+struct ItemBox {{}}
+extend ItemBox: Has<i64> {{}}
+extend ItemBox: Child {{}}
+fn main() {{}}
+"
+            ),
+            vec![(Code::InheritedArgument, (10, 22))],
+        ),
+        (
+            "generic bound and any",
+            format!(
+                "{prelude}\
+interface Child: Has<It<Good>> {{}}
+fn needs_i64<T: Has<i64>>(x: T) {{ let _ = x }}
+fn f<T: Child>(x: T) {{ needs_i64(x) }}
+fn g(x: any Child) -> any Has<i64> {{ x }}
+fn main() {{}}
+"
+            ),
+            vec![(Code::InheritedArgument, (10, 22))],
+        ),
+        (
+            "mixed valid then invalid inheritance",
+            format!(
+                "{prelude}\
+interface Other {{}}
+interface Child: Other, Has<It<Good>> {{}}
+struct ItemBox: Child {{}}
+fn needs_other<T: Other>(x: T) {{ let _ = x }}
+fn main() {{ needs_other(ItemBox()) }}
+"
+            ),
+            vec![(Code::InheritedArgument, (11, 29))],
+        ),
+        (
+            "mixed invalid then valid inheritance",
+            format!(
+                "{prelude}\
+interface Other {{}}
+interface Child: Has<It<Good>>, Other {{}}
+struct ItemBox: Child {{}}
+fn needs_other<T: Other>(x: T) {{ let _ = x }}
+fn main() {{ needs_other(ItemBox()) }}
+"
+            ),
+            vec![(Code::InheritedArgument, (11, 22))],
+        ),
+        (
+            "overlapping direct and inherited conformance",
+            format!(
+                "{prelude}\
+interface Child: Has<It<Good>> {{}}
+struct ItemBox: Has<i64>, Child {{}}
+fn main() {{}}
+"
+            ),
+            vec![(Code::InheritedArgument, (10, 22))],
+        ),
+        (
+            "two bad arguments on generic interface",
+            format!(
+                "{prelude}\
+interface Pair<A, B> {{}}
+interface Child<T>: Pair<It<Good>, [T]> {{}}
+fn main() {{}}
+"
+            ),
+            vec![
+                (Code::InheritedArgument, (11, 26)),
+                (Code::InheritedArgument, (11, 36)),
+            ],
+        ),
+        (
+            "generic interface with associated-type alias",
+            format!(
+                "{prelude}\
+interface GenericChild<U>: Has<It<Good>> {{}}
+fn main() {{}}
+"
+            ),
+            vec![(Code::InheritedArgument, (10, 32))],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn inherited_interface_alias_controls_should_keep_existing_behavior() {
+    let prelude = "\
+interface Source {
+    type Val
+}
+interface Has<U> {}
+type It<T> = T.Val
+struct Good: Source {
+    type Val = i64
+    n: i64
+}
+";
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "valid non-associated alias, unchanged",
+            "\
+interface Has<U> {}
+type Num = i64
+interface Child: Has<Num> {}
+struct ItemBox: Child {}
+fn needs_i64<T: Has<i64>>(x: T) { let _ = x }
+fn main() { needs_i64(ItemBox()) }
+"
+            .to_owned(),
+            Vec::new(),
+        ),
+        (
+            "valid bare parameter, unchanged",
+            "\
+interface Has<U> {}
+interface Child<T>: Has<T> {}
+struct ItemBox: Child<i64> {}
+fn needs_i64<T: Has<i64>>(x: T) { let _ = x }
+fn main() { needs_i64(ItemBox()) }
+"
+            .to_owned(),
+            Vec::new(),
+        ),
+        (
+            "parameterized associated-type alias, unchanged",
+            format!(
+                "{prelude}\
+interface Child<T: Source>: Has<It<T>> {{}}
+fn main() {{}}
+"
+            ),
+            vec![(Code::InheritedArgument, (10, 33))],
+        ),
+        (
+            "direct struct conformance with associated-type alias, unchanged",
+            format!(
+                "{prelude}\
+struct ItemBox: Has<It<Good>> {{}}
+fn main() {{}}
+"
+            ),
+            vec![(Code::CannotExtend, (10, 17))],
+        ),
+    ];
+    error_rows(&rows);
+}

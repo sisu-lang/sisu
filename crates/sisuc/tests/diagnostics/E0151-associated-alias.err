@@ -1,0 +1,18 @@
+error[E0151]: `It<Good>` cannot be an argument of an inherited interface
+  --> E0151-associated-alias.sisu:16:22
+   |
+16 | interface Child: Has<It<Good>> {}
+   |                      ^^^^^^^^
+   |
+   = help: write a concrete type with no associated type. Inheritance and conformance lookup do not expand associated types.
+
+error[E0151]: `It<Good>` cannot be an argument of an inherited interface
+  --> E0151-associated-alias.sisu:17:32
+   |
+17 | interface GenericChild<U>: Has<It<Good>> {}
+   |                                ^^^^^^^^
+   |
+   = help: write a type parameter of `GenericChild` alone, or a concrete type with no associated type. Inheritance and conformance lookup do not expand associated types.
+
+sisu: 2 errors
+sisu: for more on a code, run `sisu explain <code>`: E0151

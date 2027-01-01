@@ -1,0 +1,19 @@
+// GIVEN a non-generic interface and a generic interface whose inheritance lists name an associated-type alias
+// WHEN `sisu check` runs on it
+// THEN it reports E0151 at 16:22 and 17:32
+interface Source {
+    type Val
+}
+
+interface Has<U> {}
+
+type It<T> = T.Val
+
+struct Good: Source {
+    type Val = i64
+}
+
+interface Child: Has<It<Good>> {}
+interface GenericChild<U>: Has<It<Good>> {}
+
+fn main() {}
