@@ -3080,7 +3080,8 @@ impl Gen<'_> {
                 let (pattern, name) = self.let_pattern(&payload, true);
                 self.w.text(&format!("let {pattern} = "));
                 self.ctx.synth = true;
-                let value = self.expr(&Ty::Optional(Box::new(payload.clone())), MAX_SIZE);
+                let value = self
+                    .conditionally(|g| g.expr(&Ty::Optional(Box::new(payload.clone())), MAX_SIZE));
                 let loops = self.cost.depth();
                 let binding = name.map(|name| Var::new(name, payload, false, value.size, 0, loops));
                 return (value, binding, true);
@@ -3103,7 +3104,7 @@ impl Gen<'_> {
             if let Some(var) = binding {
                 self.scope.vars.push(var);
             }
-            self.in_header(|g| g.expr(&Ty::Bool, 0));
+            self.conditionally(|g| g.in_header(|g| g.expr(&Ty::Bool, 0)));
             let binding = if pushed { self.scope.vars.pop() } else { None };
             self.w.text(")");
             return (value, binding, true);
@@ -4886,5 +4887,112 @@ mod tests {
             }
         }
         assert!(saw_local, "Negate should pick local i64 variable");
+    }
+
+    fn top_level_split<'a>(text: &'a str, needle: &str) -> Option<(&'a str, &'a str)> {
+        let mut depth = 0usize;
+        for (idx, ch) in text.char_indices() {
+            if ch == '(' {
+                depth += 1;
+            } else if ch == ')' {
+                depth = depth.saturating_sub(1);
+            }
+            if depth == 0 && text[idx..].starts_with(needle) {
+                return Some((&text[..idx], &text[idx + needle.len()..]));
+            }
+        }
+        None
+    }
+
+    fn contains_ident(haystack: &str, ident: &str) -> bool {
+        let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let mut from = 0;
+        while let Some(rel) = haystack[from..].find(ident) {
+            let (start, end) = (from + rel, from + rel + ident.len());
+            if haystack[..start]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !is_word(c))
+                && haystack[end..].chars().next().is_none_or(|c| !is_word(c))
+            {
+                return true;
+            }
+            from = end;
+        }
+        false
+    }
+
+    #[test]
+    fn let_chain_should_not_hoist_later_clause() {
+        // GIVEN seeds that emit both 2-clause `let`-chain shapes inside a statement
+        let (mut saw_let_then_cond, mut saw_cond_then_let, mut saw_hoisted_in_clause0) =
+            (false, false, false);
+        for n in 0u64..1024 {
+            let mut rng = n.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(1);
+            let mut next_byte = || {
+                rng = rng
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                (rng >> 33).to_le_bytes()[0]
+            };
+            let bytes = [(); 64].map(|()| next_byte());
+            let rbytes = [(); 64].map(|()| next_byte());
+            let mut g = Gen::new(&bytes);
+            g.ru = Unstructured::new(&rbytes);
+            g.scope
+                .vars
+                .push(Var::new("flag".to_string(), Ty::Bool, false, 0, 0, 0));
+            let mark = g.w.begin();
+            let (_info, binding, has_let) = g.condition();
+            let bound_name = binding.as_ref().map(|v| v.name.clone());
+            g.w.end(mark, false);
+            if !has_let {
+                continue;
+            }
+            let (prog, rew) = (&g.w.out.program, &g.w.out.rewritten);
+            // WHEN splitting hoisted `let r<n>` lines from the condition body
+            let (needle, marker, is_let_first) =
+                if prog.starts_with("let ") && top_level_split(prog, " && (").is_some() {
+                    saw_let_then_cond = true;
+                    (" && (", "\nlet ", true)
+                } else if top_level_split(prog, ") && let ").is_some() {
+                    saw_cond_then_let = true;
+                    (") && let ", "\n(", false)
+                } else {
+                    continue;
+                };
+            let (hoisted, body) = match rew.rfind(marker) {
+                Some(at) => (&rew[..at], &rew[at + 1..]),
+                None => ("", rew.as_str()),
+            };
+            let (clause0, clause2) = top_level_split(body, needle)
+                .expect("rewritten condition should keep both clauses");
+            // THEN no `let r<n>` is hoisted from clause 2 (nor references the chain binding)
+            for line in hoisted.lines() {
+                let Some(rest) = line.strip_prefix("let ") else {
+                    continue;
+                };
+                let name = rest.split(':').next().unwrap_or("").trim();
+                assert!(
+                    !contains_ident(clause2, name),
+                    "rewritten hoisted `{name}` from clause 2 (let_first={is_let_first}) on seed {n}:\nprogram: {prog}\nrewritten: {rew}"
+                );
+                if contains_ident(clause0, name) {
+                    saw_hoisted_in_clause0 = true;
+                }
+            }
+            if let Some(name) = bound_name {
+                assert!(
+                    !contains_ident(hoisted, &name),
+                    "rewritten hoisted chain binding `{name}` on seed {n}:\nprogram: {prog}\nrewritten: {rew}"
+                );
+            }
+        }
+        assert!(saw_let_then_cond, "sweep should hit `let p = e && (c)`");
+        assert!(saw_cond_then_let, "sweep should hit `(c) && let p = e`");
+        assert!(
+            saw_hoisted_in_clause0,
+            "sweep should exercise `Rewrite::Let` in clause 0"
+        );
     }
 }

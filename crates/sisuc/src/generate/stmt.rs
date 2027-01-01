@@ -1677,7 +1677,7 @@ impl Gen<'_> {
                     g.scope.vars.push(var);
                 }
                 g.cost.enter_condition(bound);
-                g.in_header(|g| g.expr(&Ty::Bool, 0));
+                g.conditionally(|g| g.in_header(|g| g.expr(&Ty::Bool, 0)));
                 g.cost.exit_loop();
                 binding = if pushed { g.scope.vars.pop() } else { None };
                 g.w.text(")");
