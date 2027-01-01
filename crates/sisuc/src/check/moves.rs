@@ -3132,18 +3132,17 @@ impl MoveWalker<'_, '_> {
                 self.walk_expr(rhs, Demand::Read);
                 self.pop_call_frame();
             }
-            ExprKind::Compare { operands, .. } | ExprKind::Math { operands, .. } => {
+            ExprKind::Compare { operands, .. }
+            | ExprKind::Math { operands, .. }
+            | ExprKind::Interpolate {
+                parts: operands, ..
+            } => {
                 self.push_call_frame();
                 for op in operands {
                     self.walk_expr(op, Demand::Read);
                     self.push_call_held(op);
                 }
                 self.pop_call_frame();
-            }
-            ExprKind::Interpolate { parts, .. } => {
-                for part in parts {
-                    self.walk_expr(part, Demand::Read);
-                }
             }
             ExprKind::Binary { op, lhs, rhs, .. } => {
                 if matches!(op, tir::BinaryOp::And | tir::BinaryOp::Or) {
