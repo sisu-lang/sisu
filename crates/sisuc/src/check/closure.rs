@@ -213,18 +213,27 @@ pub(super) struct SiblingGuides {
     pub(super) function: Option<Type>,
     pub(super) enum_: Option<Type>,
     pub(super) optional: Option<Type>,
+    optional_open: Option<Type>,
 }
 
 impl SiblingGuides {
-    /// Records one checked sibling type into any unfilled guide slot.
+    /// Records one checked sibling type into any unfilled guide slot. An `Option<?0>` whose
+    /// payload is an open `Any` stays in `optional_open` so a concrete optional or enum wins.
     pub(super) fn record_type(&mut self, table: &Table, ty: Type) {
         let resolved = table.resolve(ty);
         let inner = super::payload(resolved);
         if self.function.is_none() && matches!(inner.kind(), TypeKind::Function(..)) {
             self.function = Some(inner);
         }
-        if self.optional.is_none() && matches!(resolved.kind(), TypeKind::Optional(_)) {
-            self.optional = Some(resolved);
+        if let TypeKind::Optional(payload) = resolved.kind() {
+            let inner_resolved = table.resolve(payload);
+            if table.is_open_any(inner_resolved) {
+                if self.optional_open.is_none() {
+                    self.optional_open = Some(resolved);
+                }
+            } else if self.optional.is_none() {
+                self.optional = Some(resolved);
+            }
         }
         if self.enum_.is_none() && matches!(inner.kind(), TypeKind::Enum(..)) {
             self.enum_ = Some(inner);
@@ -242,6 +251,9 @@ impl SiblingGuides {
         if self.optional.is_none() {
             self.optional = other.optional;
         }
+        if self.optional_open.is_none() {
+            self.optional_open = other.optional_open;
+        }
     }
 
     /// Selects the expectation for a member with contextual `need`, or `fallback` if unguided.
@@ -253,9 +265,10 @@ impl SiblingGuides {
         let guide = match need {
             ContextualNeed::Fn => self.function,
             ContextualNeed::Enum => self.enum_,
-            ContextualNeed::OptionVariant => {
-                self.optional.or_else(|| self.enum_.map(super::optional_of))
-            }
+            ContextualNeed::OptionVariant => self
+                .optional
+                .or_else(|| self.enum_.map(super::optional_of))
+                .or(self.optional_open),
         };
         guide.map_or(fallback, |ty| Expectation::Required(ty, Origin::None))
     }
@@ -856,6 +869,8 @@ impl Checker<'_> {
         if let Some(&cached) = self.body.memos.contextual_needs.get(&expr.span) {
             return cached;
         }
+        #[cfg(test)]
+        super::join::VALUE_STEPS.set(super::join::VALUE_STEPS.get() + 1);
         let result = match &expr.kind {
             ast::ExprKind::Closure(_) => Some(ContextualNeed::Fn),
             ast::ExprKind::DotVariant { name, .. } => {

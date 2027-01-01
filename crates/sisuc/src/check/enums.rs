@@ -604,15 +604,19 @@ impl Checker<'_> {
     ) -> Checked {
         self.stray(args);
         let enums = self.enums_with_variant(name.name);
+        let src = if dot.in_prelude() {
+            &self.source.prelude
+        } else {
+            &self.source.user
+        };
         let safe = enums.len() == 1
             && self.body.state.in_constant.is_none()
-            && !(dot.start() > self.source.user.start()
-                && self
-                    .source
-                    .text(Span::new(dot.start() - 1, dot.start()))
-                    .bytes()
-                    .next()
-                    .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_'));
+            && !(dot.start() > src.start()
+                && src
+                    .slice(src.start()..dot.start())
+                    .as_bytes()
+                    .last()
+                    .is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'_'));
         let reported = self.error(DiagnosticKind::DotVariantNeedsEnum {
             form: crate::diagnostic::DotVariantForm::Unknown {
                 name: name.name.to_string(),

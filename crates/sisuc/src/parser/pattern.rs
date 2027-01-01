@@ -227,12 +227,13 @@ impl Parser<'_> {
             {
                 let dot = self.bump().span;
                 let next_start = self.peek().span.start();
-                let fuses = dot
-                    .start()
-                    .checked_sub(1)
-                    .filter(|&prev| prev >= self.source.start())
-                    .and_then(|prev| self.source.slice(prev..dot.start()).bytes().next())
-                    .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_');
+                let fuses = dot.start() > self.source.start()
+                    && self
+                        .source
+                        .slice(self.source.start()..dot.start())
+                        .as_bytes()
+                        .last()
+                        .is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'_');
                 let comment_in_gap = self.removal_end(dot.start(), next_start) != next_start;
                 return Err(DiagnosticKind::PatternForm {
                     form: ForeignPattern::LeadingDot {

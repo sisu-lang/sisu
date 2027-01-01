@@ -4635,7 +4635,9 @@ impl Checker<'_> {
             let origin = call.declarer.origin(i);
             return mark(self.operand(e, Expectation::Required(filled, origin)));
         }
-        if matches!(e.kind, ast::ExprKind::DotVariant { .. })
+        if self
+            .contextual_need(e)
+            .is_some_and(|n| n != super::closure::ContextualNeed::Fn)
             && (matches!(filled.kind(), TypeKind::Optional(_))
                 || matches!(payload(filled).kind(), TypeKind::Enum(..)))
         {

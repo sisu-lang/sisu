@@ -209,24 +209,28 @@ fn dot_variant_and_pattern_fixes_should_guard_token_fusion() {
             "return.X",
             "enum A { X }\nfn f() { return.X }",
             Code::DotVariantNeedsEnum,
+            false,
         ),
         (
             "break.X",
             "enum A { X }\nfn f() { loop { break.X } }",
             Code::DotVariantNeedsEnum,
+            false,
         ),
         (
             "move.X",
             "enum A { X }\nfn f() { let _ = move.X }",
             Code::DotVariantNeedsEnum,
+            false,
         ),
         (
             "is.X",
             "enum A { X }\nfn f(a: A) { let _ = a is.X }",
             Code::PatternForm,
+            false,
         ),
     ];
-    for &(label, src, want_code) in rows {
+    for &(label, src, want_code, want_safe) in rows {
         let (_, ds) = check_with_prelude(src);
         let d = ds
             .iter()
@@ -236,7 +240,55 @@ fn dot_variant_and_pattern_fixes_should_guard_token_fusion() {
             .fixes()
             .first()
             .unwrap_or_else(|| panic!("{label}: expected fix, got {d:?}"));
-        assert!(!fix.safe(), "{label}: fix should be unsafe: {d:?}");
+        assert_eq!(fix.safe(), want_safe, "{label}: fix safety mismatch: {d:?}");
+    }
+
+    // Multi-byte UTF-8 characters directly before `.` must not panic when checking token fusion.
+    let prelude = prelude_program(PRELUDE_SOURCE);
+    for (label, pad) in [("non-ascii letter", "   ä"), ("nbsp", "   \u{00A0}")] {
+        assert_eq!(pad.len(), "     ".len());
+        let expr_template = "enum A { X }\nfn main() { let _ =      .X }";
+        let expr_src = expr_template.replace("     ", pad);
+        let lexed = crate::lexer::lex(expr_template).expect("template should lex");
+        let parsed = crate::parser::parse(lexed, false);
+        let (_, ds) = check_with_mode(
+            &parsed.program,
+            &prelude,
+            &expr_src,
+            &[],
+            tir::CompileMode::Program,
+            false,
+        );
+        let d = ds
+            .iter()
+            .find(|d| d.code() == Code::DotVariantNeedsEnum)
+            .unwrap_or_else(|| panic!("{label} expr: expected E0209, got {ds:?}"));
+        let fix = d
+            .fixes()
+            .first()
+            .unwrap_or_else(|| panic!("{label} expr: expected fix, got {d:?}"));
+        assert!(fix.safe(), "{label} expr: fix should be safe: {d:?}");
+
+        let pat_template = "enum A { X }\nfn main() { let a = A.X\nlet _ = a is      .X }";
+        let pat_src = pat_template.replace("     ", pad);
+        let mut pat_lexed = crate::lexer::lex(pat_template).expect("pattern template should lex");
+        pat_lexed.source = source::Source::new(&pat_src, 0);
+        let pat_parsed = crate::parser::parse(pat_lexed, false);
+        let d = pat_parsed
+            .diagnostics
+            .iter()
+            .find(|d| d.code() == Code::PatternForm)
+            .unwrap_or_else(|| {
+                panic!(
+                    "{label} pattern: expected E0123, got {:?}",
+                    pat_parsed.diagnostics
+                )
+            });
+        let fix = d
+            .fixes()
+            .first()
+            .unwrap_or_else(|| panic!("{label} pattern: expected fix, got {d:?}"));
+        assert!(fix.safe(), "{label} pattern: fix should be safe: {d:?}");
     }
 }
 
@@ -271,7 +323,7 @@ fn main() {{
             "\
 fn main() {{
     let _c = true
-    let xs: [i64?] = [{body}]
+    let xs = [Some(1), {body}]
     let _ = xs
 }}
 "

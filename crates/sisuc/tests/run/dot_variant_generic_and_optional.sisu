@@ -24,6 +24,7 @@ fn main() {
     let b2: Boxed<i64> = .Empty
     print(b2) // Empty
     print(id(.One(5))) // One(5)
+    print(id(if true { .One(1) } else { .Empty })) // One(1)
     let mut r = Boxed.Empty
     r = if true { .One(1) } else { .Empty }
     print(r) // One(1)

@@ -6,6 +6,11 @@ enum Kind {
     Minus
 }
 
+enum Boxed<T> {
+    One(T)
+    Empty
+}
+
 fn pair<T>(a: T, b: T) -> [T] {
     [a, b]
 }
@@ -77,4 +82,14 @@ fn main() {
 
     print(pair(Kind.Plus, .Minus)) // [Plus, Minus]
     print(pair(.Minus, Kind.Plus)) // [Minus, Plus]
+    print(pair(Boxed.Empty, if true { .One(1) } else { .Empty })) // [Empty, One(1)]
+
+    let n1 = [None, Some(Kind.Plus), .Some(.Minus)]
+    print(n1.len()) // 3
+    let n2 = [None, Kind.Plus, if true { .Minus } else { .None }]
+    print(n2.len()) // 3
+    let n3 = [Kind.Plus, if true { .Minus } else { .None }, None]
+    print(n3.len()) // 3
+    let n4 = [None, Kind.Plus, .Some(.Minus)]
+    print(n4.len()) // 3
 }
