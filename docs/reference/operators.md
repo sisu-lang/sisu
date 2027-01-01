@@ -465,7 +465,7 @@ fn main() {
 **Rules**
 
 - `is` takes any matchable value: an enum, an optional, an integer, a `bool`, a `char` or a `string`. [E0124](../diagnostics/E0124.md)
-- A pattern in `is` cannot bind a name. Use `_` to ignore a value, or `if let` to bind it. [E0207](../diagnostics/E0207.md)
+- A pattern in `is` cannot bind a name. Use `_` to ignore a value, or `if let` to bind it. [E0210](../diagnostics/E0210.md)
 - A pattern that always matches is an error. [E0131](../diagnostics/E0131.md)
 - `is` follows the optional peeling rule of `match`: `None` and `Some(p)` test the optional, while a literal, range or variant tests the value inside.
 - On a place (including a `NoCopy` value), `is` borrows and tests in place without moving.
@@ -476,7 +476,7 @@ fn main() {
 ```sisu
 fn main() {
     let o: i64? = Some(1)
-    print(o is Some(v))          // error[E0207]
+    print(o is Some(v))          // error[E0210]
 }
 ```
 

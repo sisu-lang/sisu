@@ -1,6 +1,6 @@
 // GIVEN a `.Variant` expression with written type arguments `.One<i64>(1)`
 // WHEN `sisu check` runs
-// THEN it reports E0209 (`TypeArgs`) on `<i64>` with a safe fix deleting `<i64>`
+// THEN it reports E0212 (`TypeArgs`) on `<i64>` with a safe fix deleting `<i64>`
 enum Boxed<T> {
     One(T)
 }

@@ -1,6 +1,6 @@
 // GIVEN an untyped binding initialized with `.Ident` when one enum declares `Ident`
 // WHEN `sisu check` runs
-// THEN it reports E0209 on `.Ident` with a safe fix replacing `.` with `Kind.`
+// THEN it reports E0212 on `.Ident` with a safe fix replacing `.` with `Kind.`
 enum Kind {
     Ident
     Num(i64)

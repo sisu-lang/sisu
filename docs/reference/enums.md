@@ -188,9 +188,9 @@ fn main() {
 **Rules**
 
 - On `T?`, `.Some(v)` and `.None` build `Option.Some(v)` and `Option.None`.
-- On `E?`, `.Variant` wraps `E.Variant` in `Some`. On `E??`, it is an error. [E0209](../diagnostics/E0209.md)
+- On `E?`, `.Variant` wraps `E.Variant` in `Some`. On `E??`, it is an error. [E0212](../diagnostics/E0212.md)
 - Sibling types guide `.Variant` in either order across `==`, `!=`, `??`, `if`, `match`, array literals and generic call arguments.
-- An untyped use, a non-enum target, an unannotated `loop` `break`, or written type arguments on `.Variant` are errors. [E0209](../diagnostics/E0209.md)
+- An untyped use, a non-enum target, an unannotated `loop` `break`, or written type arguments on `.Variant` are errors. [E0212](../diagnostics/E0212.md)
 - A line that starts with `.` still continues the previous line ([Line continuation](lexical.md#line-continuation)). Write `Enum.Variant` there.
 - Patterns never start with `.`. Write `Ident`, not `.Ident`. [E0123](../diagnostics/E0123.md)
 
@@ -200,7 +200,7 @@ enum Kind {
 }
 
 fn main() {
-    let k = .Ident               // error[E0209]
+    let k = .Ident               // error[E0212]
 }
 ```
 

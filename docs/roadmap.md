@@ -95,7 +95,7 @@ before milestone 9.
   labeled fields (`Rect(w: i64, h: i64)`) or unlabeled ones (`Num(i64)`);
   `Expr.Num(2)` builds a value. Contextual `.Num(2)` does the same where the
   expected type supplies the enum (`.Some(x)` and `.None` work on `T?`, and
-  `.Variant` wraps one `E?` layer; `E0209`). An enum has methods and compares
+  `.Variant` wraps one `E?` layer; `E0212`). An enum has methods and compares
   with `==`. A recursive enum such as `Add(Expr, Expr)` needs no annotation,
   and stores recursive fields behind counted boxes. Enum values never change
 - structs, declared with `struct`. A struct value holds its fields inline. It is
@@ -219,8 +219,8 @@ before milestone 9.
   `n if n > 0 =>`; a `match` that misses a value does not compile and names
   one it misses, such as `Mul(_, _)`. An arm that no value reaches warns
   (`W0006`). `value is pattern` tests a pattern as a `bool` with no bindings
-  (`E0207`, `E0131`). `if` and `while` chain `let` clauses and `bool`
-  expressions with `&&` (`E0208`)
+  (`E0210`, `E0131`). `if` and `while` chain `let` clauses and `bool`
+  expressions with `&&` (`E0211`)
   ([ADR 0067](adr/0067-pattern-expressions-let-chains-and-array-patterns.md)).
   `if let` and `while let` take the same patterns on an enum
 - `f64`, written `2.5`, `1e-3` or `3.0e8`, with IEEE 754 arithmetic and

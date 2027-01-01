@@ -1,5 +1,5 @@
-error[E0207]: `is` cannot bind `v`
- --> E0207.sisu:3:18
+error[E0210]: `is` cannot bind `v`
+ --> E0210.sisu:3:18
   |
 3 |     if o is Some(v) {
   |                  ^
@@ -7,4 +7,4 @@ error[E0207]: `is` cannot bind `v`
   = help: use `_` to ignore a value, or `if let` to bind it
 
 sisu: 1 error
-sisu: for more on a code, run `sisu explain <code>`: E0207
+sisu: for more on a code, run `sisu explain <code>`: E0210

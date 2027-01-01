@@ -83,7 +83,7 @@ variants, and a `match` must cover all of them.
   literals, and generic call arguments in any order
   ([ADR 0052](0052-a-join-takes-the-type-of-one-of-its-members.md)). Written
   type arguments on `.Variant`, untyped uses, non-enum targets, and
-  unannotated `loop` `break`s report `E0209`. A line that starts with `.`
+  unannotated `loop` `break`s report `E0212`. A line that starts with `.`
   still continues the previous line ([ADR 0001](0001-newline-terminated-statements.md)),
   so write `E.V` there. Patterns stay dot-free; a leading `.` in a pattern
   reports `E0123`.

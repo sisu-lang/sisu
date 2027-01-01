@@ -262,7 +262,7 @@ fn dot_variant_and_pattern_fixes_should_guard_token_fusion() {
         let d = ds
             .iter()
             .find(|d| d.code() == Code::DotVariantNeedsEnum)
-            .unwrap_or_else(|| panic!("{label} expr: expected E0209, got {ds:?}"));
+            .unwrap_or_else(|| panic!("{label} expr: expected E0212, got {ds:?}"));
         let fix = d
             .fixes()
             .first()

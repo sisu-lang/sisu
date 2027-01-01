@@ -1,6 +1,6 @@
 // GIVEN an `is` expression whose pattern binds a variable name
 // WHEN the compiler checks the program
-// THEN it reports E0207 on the binding name with no autofix
+// THEN it reports E0210 on the binding name with no autofix
 fn main() {
     let o: i64? = Some(1)
     if o is Some(v) {

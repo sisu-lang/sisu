@@ -1,6 +1,6 @@
 // GIVEN an `if` condition mixing unparenthesized `||` with a `let` clause
 // WHEN the compiler checks the program
-// THEN it reports E0208 on `||` with no autofix
+// THEN it reports E0211 on `||` with no autofix
 fn check(a: bool, b: bool, o: i64?) -> i64 {
     if a || b && let x = o {
         return x

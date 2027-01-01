@@ -144,7 +144,7 @@ fn main() {
 
 **Rules**
 
-- A header with any `let` clause cannot mix unparenthesized `||` with it. Put parentheses around `||` groups. [E0208](../diagnostics/E0208.md)
+- A header with any `let` clause cannot mix unparenthesized `||` with it. Put parentheses around `||` groups. [E0211](../diagnostics/E0211.md)
 - A jump such as `return` inside a `let` clause value needs parentheses before `&&`.
 - An irrefutable `let` clause is allowed beside a `bool` or refutable clause. If every clause always matches, it is an error. [E0131](../diagnostics/E0131.md)
 - `let pattern = value` is only allowed in `if` and `while` `&&` headers, not inside `||`, `!`, parentheses or `match` guards. [E0011](../diagnostics/E0011.md)
@@ -152,7 +152,7 @@ fn main() {
 ```sisu
 fn main() {
     let o: i64? = Some(1)
-    if true || let x = o {       // error[E0208]
+    if true || let x = o {       // error[E0211]
         print(x)
     }
 }

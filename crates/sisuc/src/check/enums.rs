@@ -594,7 +594,7 @@ impl Checker<'_> {
         self.enum_variant_checked(span, (id, variant), name, call, site, through.as_ref())
     }
 
-    /// Reports `E0209` (`Unknown`) for a `.Variant` with no known enum type.
+    /// Reports `E0212` (`Unknown`) for a `.Variant` with no known enum type.
     fn dot_variant_unknown(
         &mut self,
         span: Span,
@@ -629,7 +629,7 @@ impl Checker<'_> {
         Err(Poisoned::untyped(reported))
     }
 
-    /// Reports `E0209` (`NotEnum`) for a `.Variant` whose expected type is not an enum.
+    /// Reports `E0212` (`NotEnum`) for a `.Variant` whose expected type is not an enum.
     fn dot_variant_not_enum(
         &mut self,
         span: Span,

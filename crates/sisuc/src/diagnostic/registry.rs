@@ -258,9 +258,9 @@ codes! {
     ClosureParamCount = "E0204",
     ClosureParamMode = "E0205",
     ForeignSyntax = "E0206",
-    BindingInIs = "E0207",
-    LetChainOr = "E0208",
-    DotVariantNeedsEnum = "E0209",
+    BindingInIs = "E0210",
+    LetChainOr = "E0211",
+    DotVariantNeedsEnum = "E0212",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -736,16 +736,16 @@ pub(crate) enum DiagnosticKind {
     },
     /// A syntax habit from another language (`ForeignSyntax`).
     ForeignSyntax { form: ForeignSyntaxForm, at: Span },
-    /// A binding name inside an `is` pattern expression (`E0207`).
+    /// A binding name inside an `is` pattern expression (`E0210`).
     BindingInIs {
         name: String,
         at: Span,
         suggestion: Option<Suggestion>,
     },
-    /// An unparenthesized `||` mixed with `let` in an `if` or `while` condition (`E0208`).
+    /// An unparenthesized `||` mixed with `let` in an `if` or `while` condition (`E0211`).
     LetChainOr { at: Span },
     /// A `.Variant` expression that cannot resolve an enum type, expects a non-enum, or writes
-    /// type arguments (`E0209`).
+    /// type arguments (`E0212`).
     DotVariantNeedsEnum { form: DotVariantForm, at: Span },
     /// An attribute at `at` written in another way (`AttributeForm`).
     AttributeForm { at: Span, kind: AttributeFormKind },
@@ -3030,7 +3030,7 @@ pub(crate) enum ForeignPattern {
     LeadingDot { remove: Span, safe: bool },
 }
 
-/// The three error forms of `E0209` (`DotVariantNeedsEnum`).
+/// The three error forms of `E0212` (`DotVariantNeedsEnum`).
 pub(crate) enum DotVariantForm {
     /// No concrete enum or optional type is available at the expression site.
     Unknown {

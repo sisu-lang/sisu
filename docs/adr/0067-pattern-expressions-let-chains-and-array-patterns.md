@@ -420,7 +420,7 @@ Checked against primary sources via GitHits on 2026-12-30.
   Horizon 1 right after Milestone 9, and keeps array patterns in Horizon 2.
   ADR 0068 supersedes conditional compilation (`@cfg`).
 - Horizon 1 diagnostics for `is` and `let`-chains use `E0024`, `E0032`,
-  `E0123`, `E0131`, `E0142`, `E0195`, `E0207`, and `E0208` (and `E0209` for
+  `E0123`, `E0131`, `E0142`, `E0195`, `E0210`, and `E0211` (and `E0212` for
   contextual `.Variant`). Codes for array patterns and `NoCopy` `[T]` or
   `FixedArray<T, N>` bindings wait for the Horizon 2 spec.
 
