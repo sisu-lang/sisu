@@ -1476,6 +1476,10 @@ fn mismatch_iterator_help_should_apply_only_to_top_level_distinct_iterators() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "inline table holds five self-contained iterator and iterable field cases"
+)]
 fn function_field_on_iterator_or_iterable_should_beat_missing_extension_fallback() {
     let cases = [
         (
@@ -1544,7 +1548,7 @@ fn main() {
 ",
         ),
         (
-            "Iterable struct with count field",
+            "move-only Iterable struct with count field",
             "\
 struct Words: Iterator {
     type Item = string
@@ -1555,7 +1559,7 @@ struct Words: Iterator {
         \"a\"
     }
 }
-struct WordBag: Iterable {
+struct WordBag: NoCopy, Iterable {
     type Item = string
     type Iter = Words
     count: () -> i64
@@ -1565,6 +1569,22 @@ fn five() -> i64 { 5 }
 fn main() {
     let b = WordBag(count: five)
     print(b.count())
+}
+",
+        ),
+        (
+            "move-only Iterable struct with sum field",
+            "\
+struct NumBag: NoCopy, Iterable {
+    type Item = i64
+    type Iter = Range<i64>
+    sum: () -> i64
+    fn iter(self) -> Range<i64> { 0..1 }
+}
+fn five() -> i64 { 5 }
+fn main() {
+    let b = NumBag(sum: five)
+    print(b.sum())
 }
 ",
         ),
@@ -1598,5 +1618,47 @@ fn undirected_join_mismatch_iterator_help_should_fire_for_distinct_iterators() {
             !d.span().in_prelude(),
             "row: {name}; diagnostic should not point into prelude: {ds:?}"
         );
+    }
+}
+
+#[test]
+fn for_iter_move_then_jump_should_not_report_use_after_move() {
+    let header = "\
+struct Docs: Iterator {
+    type Item = string
+    left: i64
+    fn next(mut self) -> string? {
+        if self.left == 0 { return None }
+        self.left -= 1
+        \"hi\"
+    }
+}
+struct Bag: Iterable {
+    type Item = string
+    type Iter = Docs
+    fn iter(self) -> Docs { Docs(left: 2) }
+}
+fn take(move s: string) {
+    print(s)
+}
+";
+    let cases = [
+        (
+            "move then continue",
+            "fn main() {\n    let bag = Bag()\n    for s in bag {\n        if s == \"hi\" { take(move s); continue }\n        take(move s)\n    }\n}\n",
+        ),
+        (
+            "move then break in nested loop",
+            "fn main() {\n    let bag = Bag()\n    for _ in 0..2 {\n        for s in bag {\n            take(move s)\n            break\n        }\n    }\n}\n",
+        ),
+        (
+            "move then continue outer loop",
+            "fn main() {\n    let bag = Bag()\n    outer: for _ in 0..2 {\n        for s in bag {\n            take(move s)\n            continue outer\n        }\n    }\n}\n",
+        ),
+    ];
+    for (name, body) in cases {
+        let src = format!("{header}{body}");
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        assert!(ds.is_empty(), "row: {name}; diags: {ds:?}");
     }
 }
