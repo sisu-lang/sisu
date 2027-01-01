@@ -694,7 +694,7 @@ pub(crate) enum Statement {
         place: Place,
         start: UniqueStart,
     },
-    /// The bounds check of the place's last index.
+    /// Checks bounds along `place` up to and including its last index.
     Check(Place),
     /// A borrow ends.
     End(LocalId),
