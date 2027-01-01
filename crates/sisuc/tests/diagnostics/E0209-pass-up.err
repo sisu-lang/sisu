@@ -1,0 +1,10 @@
+error[E0209]: the result of `save` may be a failure and is not used
+  --> E0209-pass-up.sisu:13:5
+   |
+13 |     save()
+   |     ^^^^^^ may be a failure
+   |
+   = help: pass the failure up with `?`, or ignore it on purpose: `let _ = save(...)`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0209

@@ -632,7 +632,7 @@ pub(crate) enum DiagnosticKind {
         receiver: Option<(Symbol, ReceiverForm)>,
     },
     /// The `else` block of a `let ... else`, whose `}` is at `at`, which can reach its end.
-    LetElseCanFinish { at: Span },
+    LetElseCanFinish { at: Span, in_result: bool },
     /// The value at `at` of a `let ... else`, which ends in `}`.
     LetElseValueEndsInBrace { at: Span },
     /// The pattern at `at`, written `shown`, of a `let` that has no `else`. It can fail to match,
@@ -756,10 +756,13 @@ pub(crate) enum DiagnosticKind {
     )]
     CatchAllSpelling { at: Span, alias_use: bool },
     /// An unused value at `at` whose own type is a result. `call` names the callee when the
-    /// expression is a call. `pass_up` is true when `?` would type-check at `at`.
+    /// expression is a call. `bare_method` is true when `call` is a method name whose receiver is
+    /// not a simple path, so the help writes `let _ = ...`. `pass_up` is true when `?` would
+    /// type-check at `at`.
     UnusedResult {
         at: Span,
         call: Option<String>,
+        bare_method: bool,
         pass_up: bool,
     },
     /// `fail` or `?` on a result inside a function or closure that does not return a result.
@@ -1334,6 +1337,9 @@ pub(crate) enum DiagnosticKind {
         write: bool,
         /// For a `?.` on an optional of an optional: the optional it leaves, which has no members.
         peel: Option<Peel>,
+        /// For a `?.` on `S? | E`: the `?` span of the result operator, so the safe fix wraps
+        /// `r?` in parentheses before `?.`.
+        result_q: Option<Span>,
         /// What the help says to unwrap.
         unwrap: UnwrapHelp,
     },
@@ -1504,6 +1510,7 @@ pub(crate) enum DiagnosticKind {
         value: Option<String>,
         at: Span,
         result: bool,
+        pass_up: bool,
     },
     /// The write at `at` to the local declared at `copy`, a copy of the place `place`, which
     /// nothing reads; `help` names what the root of the place allows. A `place` that spans lines
@@ -2296,13 +2303,15 @@ pub(crate) enum Plain {
     RemoveElse { span: Span, safe: bool },
     /// A short pattern on a result: binds the whole `ty`, whose operand is at `operand`. `name`
     /// is the pattern as written. `optional` is true when the success type is `U?`. `mutable` is
-    /// true for `let mut name = r else { ... }`.
+    /// true for `let mut name = r else { ... }`. `pass_up` holds the operand followed by `?` when
+    /// `?` would type-check there.
     Result {
         ty: String,
         operand: Span,
         name: String,
         optional: bool,
         mutable: bool,
+        pass_up: Option<String>,
     },
 }
 
@@ -2918,6 +2927,9 @@ pub(crate) enum MismatchFix {
     /// A named function that mismatches an expected function type when wrapping it in a closure
     /// would type-check.
     WrapInClosure(String),
+    /// A result value where its payload (or another result that `?` converts to) is expected:
+    /// prose help offering `?` with no unsafe fix (ADR 0054).
+    PassUp(Option<String>),
 }
 
 /// An operand of a `+` that interpolation joins: where it is written, and whether it is a
@@ -5501,13 +5513,20 @@ impl From<DiagnosticKind> for Diagnostic {
                     .with_label("passed again here")
                     .with_secondary(first, "first passed here")
             }
-            DiagnosticKind::LetElseCanFinish { at } => Diagnostic::coded(
-                code,
-                at,
-                "the `else` block of a `let ... else` must not finish",
-            )
-            .with_label("the block can finish here")
-            .with_help("end the block with `return`, `break`, `continue` or `panic(...)`"),
+            DiagnosticKind::LetElseCanFinish { at, in_result } => {
+                let help = if in_result {
+                    "end the block with `fail`, `return`, `break`, `continue` or `panic(...)`"
+                } else {
+                    "end the block with `return`, `break`, `continue` or `panic(...)`"
+                };
+                Diagnostic::coded(
+                    code,
+                    at,
+                    "the `else` block of a `let ... else` must not finish",
+                )
+                .with_label("the block can finish here")
+                .with_help(help)
+            }
             DiagnosticKind::LetElseValueEndsInBrace { at } => Diagnostic::coded(
                 code,
                 at,
@@ -6825,6 +6844,12 @@ impl From<DiagnosticKind> for Diagnostic {
                     Some(MismatchFix::WrapInClosure(text)) => {
                         d.with_help(format!("wrap it in a closure: {text}"))
                     }
+                    Some(MismatchFix::PassUp(Some(text))) => {
+                        d.with_help(format!("pass the failure up with `?`: `{text}`"))
+                    }
+                    Some(MismatchFix::PassUp(None)) => {
+                        d.with_help("pass the failure up with `?`")
+                    }
                     Some(MismatchFix::Interpolate { lhs, rhs }) => {
                         // The text between the operands goes, with a literal's quote beside it;
                         // any other operand is wrapped in braces, and the outer ones get quotes.
@@ -7400,8 +7425,17 @@ impl From<DiagnosticKind> for Diagnostic {
                         "declare an enum that conforms to `Error`, or use a type parameter `E: Error`",
                     )
             }
-            DiagnosticKind::UnusedResult { at, call, pass_up } => {
+            DiagnosticKind::UnusedResult {
+                at,
+                call,
+                bare_method,
+                pass_up,
+            } => {
                 let (message, ignore) = match call {
+                    Some(name) if bare_method => (
+                        format!("the result of `{name}` may be a failure and is not used"),
+                        "`let _ = ...`".to_string(),
+                    ),
                     Some(name) => (
                         format!("the result of `{name}` may be a failure and is not used"),
                         format!("`let _ = {name}(...)`"),
@@ -7915,6 +7949,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 at,
                 access,
                 write,
+                result_q,
                 unwrap,
                 ..
             } => {
@@ -7923,8 +7958,23 @@ impl From<DiagnosticKind> for Diagnostic {
                     Some(help) => d.with_help(help),
                     None => d,
                 };
-                match access {
-                    Some(access) => {
+                match (access, result_q) {
+                    (Some(_), Some(q_span)) => d.with_fix(Fix {
+                        message: "if a `None` result is fine, pass the failure up first"
+                            .to_string(),
+                        safe: true,
+                        edits: vec![
+                            Edit {
+                                span: Span::new(at.start(), at.start()),
+                                replacement: "(".to_string(),
+                            },
+                            Edit {
+                                span: Span::new(q_span.end(), q_span.end()),
+                                replacement: ")?".to_string(),
+                            },
+                        ],
+                    }),
+                    (Some(access), None) => {
                         let fix = if write {
                             "to do nothing when it is `None`, use `?.`"
                         } else {
@@ -7932,7 +7982,7 @@ impl From<DiagnosticKind> for Diagnostic {
                         };
                         d.with_fix(unsafe_fix(fix, access, "?."))
                     }
-                    None => d,
+                    (None, _) => d,
                 }
             }
             DiagnosticKind::NoMember {
@@ -8468,22 +8518,28 @@ impl From<DiagnosticKind> for Diagnostic {
                 value,
                 at,
                 result: true,
+                pass_up,
             } => {
-                let (subject, fallback) = match value {
-                    Some(path) => (format!("`{path}`"), format!("`{path} ?? ...`")),
-                    None => ("this value".to_string(), "`?? ...`".to_string()),
+                let (subject, help) = match (value, pass_up) {
+                    (Some(path), true) => (format!("`{path}`"), format!("`{path}?`")),
+                    (None, true) => ("this value".to_string(), "`?`".to_string()),
+                    (Some(path), false) => {
+                        (format!("`{path}`"), format!("`{path} ?? ...` or `match`"))
+                    }
+                    (None, false) => ("this value".to_string(), "`?? ...` or `match`".to_string()),
                 };
                 Diagnostic::coded(
                     code,
                     at,
                     format!("{subject} is a result, so this writes `Ok(...)` or `Err(...)`"),
                 )
-                .with_help(format!("{fallback} or `match`"))
+                .with_help(help)
             }
             DiagnosticKind::PrintsOptional {
                 value,
                 at,
                 result: false,
+                ..
             } => {
                 let (subject, call) = match value {
                     Some(path) => (format!("`{path}`"), format!("`{path}.to_string()`")),
@@ -9134,6 +9190,7 @@ impl From<DiagnosticKind> for Diagnostic {
                         name,
                         optional,
                         mutable,
+                        pass_up,
                     },
                 ) => {
                     let d = Diagnostic::coded(
@@ -9153,25 +9210,51 @@ impl From<DiagnosticKind> for Diagnostic {
                             Unwrap::LetElse => "to run the `else` on `None`",
                             Unwrap::Let => unreachable!(),
                         };
+                        let extra = match pass_up {
+                            Some(op) => match keyword {
+                                Unwrap::WhileLet => {
+                                    format!(", or pass it up: `while let {name} = {op}`")
+                                }
+                                Unwrap::IfLet => {
+                                    format!(", or pass it up: `if let {name} = {op}`")
+                                }
+                                Unwrap::LetElse => {
+                                    format!(", or pass it up: `let {name} = {op} else {{ ... }}`")
+                                }
+                                Unwrap::Let => unreachable!(),
+                            },
+                            None => String::new(),
+                        };
                         if mutable {
                             d.with_help(format!(
-                                "bind with `let Ok(Some({name})) = ... else {{ ... }}` without `mut` {why}, or `let Ok({name}) = ...` to keep `None`"
+                                "bind with `let Ok(Some({name})) = ... else {{ ... }}` without `mut` {why}, or `let Ok({name}) = ...` to keep `None`{extra}"
                             ))
                         } else {
                             d.with_help(format!(
-                                "write `Ok(Some({name}))` {why}, or `Ok({name})` to keep `None`"
+                                "write `Ok(Some({name}))` {why}, or `Ok({name})` to keep `None`{extra}"
                             ))
                         }
                     } else if mutable {
-                        d.with_help(format!(
-                            "bind with `let Ok({name}) = ... else {{ ... }}` without `mut`, or use `match`"
-                        ))
+                        match pass_up {
+                            Some(op) => d.with_help(format!(
+                                "bind with `let Ok({name}) = ... else {{ ... }}` without `mut`, use `match`, or pass it up: `let {name} = {op}`"
+                            )),
+                            None => d.with_help(format!(
+                                "bind with `let Ok({name}) = ... else {{ ... }}` without `mut`, or use `match`"
+                            )),
+                        }
                     } else {
-                        d.with_fix(safe_fix(
+                        let d = d.with_fix(safe_fix(
                             &format!("to ignore a failure on purpose, write `Ok({name})`"),
                             at,
                             &format!("Ok({name})"),
-                        ))
+                        ));
+                        match pass_up {
+                            Some(op) => {
+                                d.with_help(format!("or pass it up: `let {name} = {op}`"))
+                            }
+                            None => d,
+                        }
                     }
                 }
                 (Unwrap::IfLet | Unwrap::LetElse, plain) => {

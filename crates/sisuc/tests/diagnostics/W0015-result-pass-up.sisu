@@ -1,0 +1,14 @@
+// GIVEN a local result `r: i64 | ParseError` inside a function returning `unit | ParseError`
+// WHEN `print("{r}")` interpolates `r`
+// THEN W0015 warns and offers `r?`
+enum ParseError: Error {
+    Bad
+}
+
+fn f(r: i64 | ParseError) -> unit | ParseError {
+    print("{r}")
+}
+
+fn main() {
+    let _ = f(Err(ParseError.Bad))
+}

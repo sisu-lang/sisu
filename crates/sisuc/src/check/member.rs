@@ -180,11 +180,24 @@ impl Checker<'_> {
                 .source
                 .token_in_gap(Span::new(receiver.span.end(), name.span.start()), "?");
             let tried = self.check_try_of(receiver.span.to(q_span), q_span, receiver, scrutinee);
+            let result_try_q = tried.is_ok().then_some((receiver.span, q_span));
+            if self.take_parked(receiver).is_some() {
+                let temp_place = match &tried {
+                    Ok(expr) => super::place::CheckedPlace::temporary_push(
+                        expr.ty,
+                        receiver.span.to(q_span),
+                        name.name,
+                    ),
+                    Err(failed) => super::place::CheckedPlace::failed(Some(failed.reported())),
+                };
+                self.set_parked(receiver.span, temp_place);
+            }
             return self.with_expr_flags(
                 |f| {
                     if f.safe_call == Some(span) {
                         f.safe_call = None;
                     }
+                    f.result_try_q = result_try_q;
                 },
                 |c| member(c, tried, None, &mut safe_method),
             );
@@ -331,6 +344,7 @@ impl Checker<'_> {
                     layers: optional_layers(payload),
                     help: !pushes_array(name, innermost(payload)),
                 }),
+                result_q: None,
                 unwrap: UnwrapHelp::It,
             };
             let reported = self.diagnostics.error(kind);
@@ -515,9 +529,13 @@ impl Checker<'_> {
         let inner = innermost(payload);
         if self.table.is_open_any(inner) {
             self.table.poison(inner);
-            let reported =
-                self.diagnostics
-                    .error(may_be_none(receiver, name, false, false, UnwrapHelp::It));
+            let reported = self.diagnostics.error(self.may_be_none(
+                receiver,
+                name,
+                false,
+                false,
+                UnwrapHelp::It,
+            ));
             return Err(reported);
         }
         let found = self.find_field(inner, receiver, name, access)?;
@@ -559,7 +577,7 @@ impl Checker<'_> {
             } else {
                 self.peel_or(payload, (receiver, name), UnwrapHelp::It)
             };
-            return (self.diagnostics).error(may_be_none(receiver, name, fix, write, unwrap));
+            return (self.diagnostics).error(self.may_be_none(receiver, name, fix, write, unwrap));
         }
         let fix = !mutable && payload_fix(payload, self.body.hints.flags.indexed);
         let unwrap = if write {
@@ -568,7 +586,7 @@ impl Checker<'_> {
         } else {
             UnwrapHelp::Nothing
         };
-        let d = may_be_none(receiver, name, fix, write, unwrap);
+        let d = self.may_be_none(receiver, name, fix, write, unwrap);
         self.diagnostics.error(d)
     }
 
@@ -1160,7 +1178,7 @@ impl Checker<'_> {
             self.table.poison(inner);
             self.labels(args);
             self.stray(args);
-            let d = may_be_none(receiver, site.name, false, false, UnwrapHelp::It);
+            let d = self.may_be_none(receiver, site.name, false, false, UnwrapHelp::It);
             return Err(Poisoned::untyped(self.diagnostics.error(d)));
         }
         // The report of `value`, else the E0062 below or the failed lookup of the name. No list
@@ -1208,7 +1226,7 @@ impl Checker<'_> {
         };
         let fix = payload_fix(payload, indexed)
             && !(name.name.as_str() == "pop" && matches!(inner.kind(), TypeKind::Array(_)));
-        let d = may_be_none(receiver, name, fix, write, unwrap);
+        let d = self.may_be_none(receiver, name, fix, write, unwrap);
         Err(Poisoned::untyped(self.diagnostics.error(d)))
     }
 
@@ -1580,6 +1598,35 @@ impl Checker<'_> {
             drop(self.expr(&arg.value, Expectation::Poisoned));
         }
     }
+
+    /// "`node` may be `None`", at the optional `receiver` of a `.` before `name`. With `fix`, a
+    /// `?.` may take the `.`'s place, or for `r?.member` on `S? | E`, wrap `r?` in parentheses.
+    /// `write` when `name` is the field that an assignment or a `push` changes, or the `push`
+    /// itself. `unwrap` says which unwrap help fits.
+    fn may_be_none(
+        &self,
+        receiver: &ast::Expr,
+        name: &ast::Ident,
+        fix: bool,
+        write: bool,
+        unwrap: UnwrapHelp,
+    ) -> Diagnostic {
+        let result_q = (fix && !write)
+            .then_some(self.body.hints.flags.result_try_q)
+            .flatten()
+            .filter(|&(recv, _)| recv == receiver.span)
+            .map(|(_, q)| q);
+        DiagnosticKind::MayBeNone {
+            value: path(receiver),
+            at: receiver.span,
+            access: fix.then(|| Span::new(receiver.span.end(), name.span.start())),
+            write,
+            peel: None,
+            result_q,
+            unwrap,
+        }
+        .into()
+    }
 }
 
 /// The results of the candidates of a call, each with its place. The passes over them read through
@@ -1610,27 +1657,6 @@ fn optional_layers(mut ty: Type) -> usize {
 /// The `payload` is no optional: `?.` takes one layer only.
 fn payload_fix(payload: Type, indexed: bool) -> bool {
     !indexed && !matches!(payload.kind(), TypeKind::Optional(_))
-}
-
-/// "`node` may be `None`", at the optional `receiver` of a `.` before `name`. With `fix`, a
-/// `?.` may take the `.`'s place. `write` when `name` is the field that an assignment or a `push`
-/// changes, or the `push` itself. `unwrap` says which unwrap help fits.
-fn may_be_none(
-    receiver: &ast::Expr,
-    name: &ast::Ident,
-    fix: bool,
-    write: bool,
-    unwrap: UnwrapHelp,
-) -> Diagnostic {
-    DiagnosticKind::MayBeNone {
-        value: path(receiver),
-        at: receiver.span,
-        access: fix.then(|| Span::new(receiver.span.end(), name.span.start())),
-        write,
-        peel: None,
-        unwrap,
-    }
-    .into()
 }
 
 /// `receiver?.name`, whose `member` was checked on `bind`, the payload of `scrutinee`: its type

@@ -120,12 +120,14 @@ pub(super) enum LetValue {
     },
     /// Tests the value, of type `ty` (`None` is `Error`), against the pattern. `raw_ty` preserves
     /// inference variables from the scrutinee local. `open_at` holds the scrutinee span when `ty`
-    /// started as a bare open `Any`. `operand` is the span of the tested value.
+    /// started as a bare open `Any`. `operand` is the span of the tested value, and
+    /// `operand_postfix` is true when `?` can follow it without parentheses.
     Match {
         ty: Option<Type>,
         raw_ty: Option<Type>,
         open_at: Option<Span>,
         operand: Span,
+        operand_postfix: bool,
     },
 }
 
@@ -273,6 +275,7 @@ impl Checker<'_> {
             raw_ty: raw_scrutinee,
             open_at: None,
             operand: scrutinee.span,
+            operand_postfix: super::expr::postfix(scrutinee),
         };
         let mut check_arm = |c: &mut Self, i: usize, expected: Expectation| {
             let arm = &arms[i];
@@ -749,6 +752,7 @@ impl Checker<'_> {
                     raw_ty,
                     open_at: Some(value.span),
                     operand: value.span,
+                    operand_postfix: super::expr::postfix(value),
                 },
                 false,
             ),
@@ -759,6 +763,7 @@ impl Checker<'_> {
                     raw_ty,
                     open_at: None,
                     operand: value.span,
+                    operand_postfix: super::expr::postfix(value),
                 },
                 false,
             ),
@@ -785,6 +790,7 @@ impl Checker<'_> {
                         raw_ty: None,
                         open_at: None,
                         operand: value.span,
+                        operand_postfix: false,
                     },
                     true,
                 )
@@ -865,6 +871,7 @@ impl Checker<'_> {
                 raw_ty,
                 open_at,
                 operand,
+                operand_postfix,
             } => {
                 let snapshot = open_at.map(|_| self.table.snapshot());
                 let mut checked = self.pattern_in_scope(pattern, ty, raw_ty, word, arm, mutable);
@@ -909,17 +916,14 @@ impl Checker<'_> {
                         pattern.kind,
                         tir::PatternKind::Bind(_) | tir::PatternKind::Wild
                     );
-                    let plain = if short && let Some((ok, _)) = self.result_args(ty) {
-                        Plain::Result {
-                            ty: self.type_name(ty),
-                            operand,
-                            name: self.source.text(pattern.span).to_string(),
-                            optional: matches!(
-                                self.table.resolve(ok).kind(),
-                                TypeKind::Optional(_)
-                            ),
-                            mutable: mutable.is_some(),
-                        }
+                    let plain = if short && self.result_args(ty).is_some() {
+                        self.plain_result(
+                            ty,
+                            keyword,
+                            (operand, operand_postfix),
+                            pattern.span,
+                            mutable,
+                        )
                     } else if short {
                         // A name or `_` takes nothing apart, so a plain `let` does the same. A
                         // bare variant is a name in the `ast` and a variant here.
@@ -944,6 +948,42 @@ impl Checker<'_> {
             .and_then(|arm| arm.guard.as_ref())
             .map(|guard| self.expect(guard, Expectation::Required(Type::BOOL, Origin::None)));
         (bound, guard)
+    }
+
+    /// Builds `Plain::Result` for a short pattern on a result value, adding the `?` help text
+    /// when passing the failure up type-checks in the enclosing function.
+    fn plain_result(
+        &mut self,
+        ty: Type,
+        keyword: Unwrap,
+        (operand, operand_postfix): (Span, bool),
+        pattern_span: Span,
+        mutable: Option<Span>,
+    ) -> Plain {
+        let Some((ok, _)) = self.result_args(ty) else {
+            unreachable!("caller checked that `ty` is a result");
+        };
+        let optional = matches!(self.table.resolve(ok).kind(), TypeKind::Optional(_));
+        let pass_up =
+            if (optional || !matches!(keyword, Unwrap::WhileLet)) && self.would_pass_up(ty) {
+                self.source.quote(operand).map(|text| {
+                    if operand_postfix {
+                        format!("{text}?")
+                    } else {
+                        format!("({text})?")
+                    }
+                })
+            } else {
+                None
+            };
+        Plain::Result {
+            ty: self.type_name(ty),
+            operand,
+            name: self.source.text(pattern_span).to_string(),
+            optional,
+            mutable: mutable.is_some(),
+            pass_up,
+        }
     }
 
     /// Whether `pattern`, checked at a position of the enum or optional type `ty`, matches every

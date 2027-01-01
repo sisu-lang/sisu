@@ -358,6 +358,7 @@ impl Checker<'_> {
                         arm,
                         dbg: false,
                         call: None,
+                        bare_method: false,
                         lazy: None,
                     });
                 }
@@ -379,13 +380,15 @@ impl Checker<'_> {
                 let ty = self.table.resolve(checked.ty);
                 let result = self.result_args(ty).is_some();
                 if (!dbg && !is_silent(ty)) || (dbg && (result || ty.holds_infer())) {
+                    let (call, bare_method) = call_name(source, checked);
                     unused.push(Unused {
                         ty,
                         at: source.span,
                         site: source.span,
                         arm,
                         dbg,
-                        call: call_name(source, checked),
+                        call,
+                        bare_method,
                         lazy: self.lazy_iterator_method(checked),
                     });
                 }
@@ -497,10 +500,12 @@ impl Checker<'_> {
         let mut values = Vec::new();
         for u in unused {
             if self.result_args(u.ty).is_some() {
+                let pass_up = self.would_pass_up(u.ty);
                 self.error(DiagnosticKind::UnusedResult {
                     at: u.at,
                     call: u.call.clone(),
-                    pass_up: false,
+                    bare_method: u.bare_method,
+                    pass_up,
                 });
             } else if !u.dbg {
                 values.push(u);
@@ -869,8 +874,14 @@ impl Checker<'_> {
             && block.ty != Type::NEVER
         {
             let close = else_block.span.end();
+            let in_result = self
+                .body
+                .state
+                .ret
+                .is_some_and(|ret| self.result_args(self.table.resolve(ret)).is_some());
             self.error(DiagnosticKind::LetElseCanFinish {
                 at: Span::new(close - 1, close),
+                in_result,
             });
         }
         let removal = Span::new(value.span.end(), else_block.span.end());
@@ -2935,7 +2946,9 @@ pub(super) fn is_move_only_place_read(checker: &Checker<'_>, e: &tir::Expr) -> b
 }
 
 /// The callee name when `source` is a call, unwrapping `dbg(...)` so `dbg(save())` names `save`.
-fn call_name(source: &ast::Expr, checked: &tir::Expr) -> Option<String> {
+/// Includes the receiver path on method calls (`s.save`); sets the flag when a method call's
+/// receiver is not a simple path.
+fn call_name(source: &ast::Expr, checked: &tir::Expr) -> (Option<String>, bool) {
     let mut source = source;
     let mut checked = checked;
     while let ExprKind::Wrap(inner) | ExprKind::ToAny(inner) = &checked.kind {
@@ -2948,14 +2961,25 @@ fn call_name(source: &ast::Expr, checked: &tir::Expr) -> Option<String> {
         source = &arg.value;
     }
     match &source.kind {
-        ast::ExprKind::Call { callee, .. } => Some(callee.name.to_string()),
-        ast::ExprKind::MethodCall { method, .. } => Some(method.name.to_string()),
-        _ => None,
+        ast::ExprKind::Call { callee, .. } => (Some(callee.name.to_string()), false),
+        ast::ExprKind::MethodCall {
+            receiver,
+            safe,
+            method,
+            ..
+        } => match super::expr::path(receiver) {
+            Some(recv) => (
+                Some(format!("{recv}{}{}", ast::dot(*safe), method.name)),
+                false,
+            ),
+            None => (Some(method.name.to_string()), true),
+        },
+        _ => (None, false),
     }
 }
 
-/// A value that `discard` reports. It holds the type, reported span, fix span, and arm flag. It
-/// also tracks whether it came from `dbg`, names a call, or names a prelude lazy iterator method.
+/// A value that `discard` reports. It holds the type, reported span, fix span, and arm flag.
+/// It also stores `dbg`, call text, the bare-method flag, and any lazy iterator method name.
 pub(super) struct Unused {
     ty: Type,
     at: Span,
@@ -2963,5 +2987,6 @@ pub(super) struct Unused {
     arm: bool,
     dbg: bool,
     call: Option<String>,
+    bare_method: bool,
     lazy: Option<&'static str>,
 }

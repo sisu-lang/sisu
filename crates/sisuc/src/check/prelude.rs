@@ -293,10 +293,12 @@ impl Checker<'_> {
                         .deferred_prints
                         .push((ty, value.span, path(value)));
                 } else {
+                    let pass_up = result && self.would_pass_up(ty);
                     self.warn(DiagnosticKind::PrintsOptional {
                         value: path(value),
                         at: value.span,
                         result,
+                        pass_up,
                     });
                 }
             } else if self.table.is_open_any(ty)

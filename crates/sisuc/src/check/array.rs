@@ -927,6 +927,7 @@ pub(super) fn must_unwrap(base: &ast::Expr, unwrap: UnwrapHelp) -> Diagnostic {
         access: None,
         write: false,
         peel: None,
+        result_q: None,
         unwrap,
     }
     .into()

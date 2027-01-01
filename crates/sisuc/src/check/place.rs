@@ -282,6 +282,19 @@ pub(super) struct Chain {
 }
 
 impl CheckedPlace {
+    /// A temporary place whose `push` or `mut self` call reports E0021 at `at`.
+    pub(super) fn temporary_push(ty: Type, at: Span, method: Symbol) -> Self {
+        Self {
+            ty: Some(ty),
+            held: Some(DiagnosticKind::PushToTemporary {
+                at,
+                range: None,
+                method: Some(method),
+            }),
+            ..Self::failed(None)
+        }
+    }
+
     /// A place that failed, by the error `reported` when it gave one.
     pub(super) fn failed(reported: Option<Reported>) -> Self {
         Self {
@@ -595,6 +608,11 @@ impl Checker<'_> {
         };
         self.body.hints.pushed = Some((receiver.span, place));
         read
+    }
+
+    /// Keeps `place` at `span` in `body.hints.pushed` for the method call that follows.
+    pub(super) fn set_parked(&mut self, span: Span, place: CheckedPlace) {
+        self.body.hints.pushed = Some((span, place));
     }
 
     /// Takes the place that `push_receiver` checked for `receiver`.
@@ -1933,6 +1951,21 @@ impl Checker<'_> {
             },
             |c| c.value_as(base, Use::of_change(change)),
         );
+        // On a result, `base?.name` means `(base?).name`: a temporary value, never a place.
+        if safe
+            && let Some(ty) = type_of(&checked)
+            && self.result_args(self.table.resolve(ty)).is_some()
+        {
+            let q_span = self
+                .source
+                .token_in_gap(Span::new(base.span.end(), name.span.start()), "?");
+            let tried = self.check_try_of(base.span.to(q_span), q_span, base, checked);
+            if type_of(&tried).is_some_and(|ty| is_struct(innermost(ty))) {
+                return self.struct_place(span, target, (base, name), tried, change);
+            }
+            let reported = tried.as_ref().err().map(Poisoned::reported);
+            return CheckedPlace::failed(reported);
+        }
         // A `?.` on a base that failed, such as the `?.` of a write before it, reports nothing
         // more.
         if (!safe || checked.is_err())

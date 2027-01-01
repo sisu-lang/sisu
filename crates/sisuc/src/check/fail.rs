@@ -38,6 +38,30 @@ impl Checker<'_> {
         Err(NoConversion)
     }
 
+    /// Whether `?` on `ty` type-checks in the enclosing function or closure.
+    /// Returns true when the return type is `U | F` and `ty`'s error converts to `F`.
+    pub(super) fn would_pass_up(&mut self, ty: Type) -> bool {
+        let ty = self.table.resolve(ty);
+        let Some((_, err)) = self.result_args(ty) else {
+            return false;
+        };
+        let err = self.table.resolve(err);
+        if err.holds_infer() {
+            return false;
+        }
+        let Some(raw_ret) = self.body.state.ret else {
+            return false;
+        };
+        let ret = self.table.resolve(raw_ret);
+        let Some((_, target_err)) = self.result_args(ret) else {
+            return false;
+        };
+        if self.in_closure() && target_err.holds_infer() {
+            return false;
+        }
+        self.fail_conversion(err, target_err).is_ok()
+    }
+
     /// Describes the enclosing function or closure for `CannotFail`, `QuestionOnOptional`,
     /// `NoConversion`, and `FailMismatch` diagnostics.
     fn fail_target(&self, ret: Type) -> CannotFailTarget {

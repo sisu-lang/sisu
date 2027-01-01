@@ -1,0 +1,17 @@
+error[E0131]: `if let` on a result needs `Ok(...)` or `Err(...)`
+ --> E0131-result-pass-up.sisu:9:12
+  |
+9 |     if let t = r {
+  |            ^   - this is `string | LoadError`
+  |            |
+  |            this binds the whole `string | LoadError`
+  |
+  = help: or pass it up: `let t = r?`
+help: to ignore a failure on purpose, write `Ok(t)`
+  |
+9 -     if let t = r {
+9 +     if let Ok(t) = r {
+  |
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0131

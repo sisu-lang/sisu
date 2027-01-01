@@ -1,0 +1,17 @@
+// GIVEN a result `string | LoadError` inside a function returning `unit | LoadError`
+// WHEN `if let` uses a short pattern `t`
+// THEN E0131 offers the safe `Ok(t)` fix and prose `?` help
+enum LoadError: Error {
+    Missing
+}
+
+fn f(r: string | LoadError) -> unit | LoadError {
+    if let t = r {
+        let _ = t
+    }
+    Ok(print("done"))
+}
+
+fn main() {
+    let _ = f(Err(LoadError.Missing))
+}

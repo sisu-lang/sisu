@@ -1,0 +1,19 @@
+// GIVEN a call `total(p)` returning `i64 | ParseError` inside a function returning `unit | ParseError`
+// WHEN `print("{total(p)}")` interpolates the call
+// THEN W0015 warns and offers `?`
+enum ParseError: Error {
+    Bad
+}
+
+fn total(p: string) -> i64 | ParseError {
+    let _ = p
+    Err(ParseError.Bad)
+}
+
+fn f(p: string) -> unit | ParseError {
+    print("{total(p)}")
+}
+
+fn main() {
+    let _ = f("a")
+}

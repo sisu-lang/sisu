@@ -6205,6 +6205,7 @@ impl Checker<'_> {
             raw_ty,
             open_at: None,
             operand: scrutinee.span,
+            operand_postfix: super::expr::postfix(scrutinee),
         }
     }
 

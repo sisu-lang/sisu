@@ -972,7 +972,7 @@ fn take_mut_i64(mut x: i64) {
     ];
     for (name, body, code, under) in err_rows {
         let src = format!("{header}{body}fn main() {{}}\n");
-        let (_, ds) = checked(&src);
+        let (_, ds) = crate::front_end::checked(&src);
         assert_eq!(ds.len(), 1, "{name}: {ds:?}");
         assert_eq!(ds[0].code(), code, "{name}: {ds:?}");
         assert_eq!(

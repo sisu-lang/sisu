@@ -1585,6 +1585,9 @@ pub(super) struct BodyState {
 pub(super) struct ExprFlags {
     /// The safe method call being checked: `receiver?.method(...)` at this span.
     safe_call: Option<Span>,
+    /// For `r?.member` where `r` is a result `S? | E`: `(receiver.span, q_span)`, so E0062 writes
+    /// the safe fix `(r?)?.member` instead of replacing `?.` with `?.`.
+    result_try_q: Option<(Span, Span)>,
     /// The `Some(...)` call span and direct payload span currently being checked.
     pub(super) some_payload: Option<(Span, Span)>,
     /// The argument that its call checks late at a place that is not a bare type parameter. A part
@@ -2169,12 +2172,15 @@ impl<'src> Checker<'src> {
                             value,
                             at,
                             result: false,
+                            pass_up: false,
                         });
                     } else if self.result_args(resolved).is_some() {
+                        let pass_up = self.would_pass_up(resolved);
                         self.warn(DiagnosticKind::PrintsOptional {
                             value,
                             at,
                             result: true,
+                            pass_up,
                         });
                     }
                 }
@@ -4365,6 +4371,21 @@ impl Checker<'_> {
                 },
                 value: e.span,
             });
+        let pass_up = self
+            .result_args(got)
+            .filter(|&(ok, _)| ok == want || self.one_layer(want) == Some(ok))
+            .filter(|_| self.would_pass_up(got))
+            .map(|_| {
+                let text = source.and_then(|e| {
+                    let quoted = self.source.quote(e.span)?;
+                    Some(if expr::postfix(e) {
+                        format!("{quoted}?")
+                    } else {
+                        format!("({quoted})?")
+                    })
+                });
+                MismatchFix::PassUp(text)
+            });
         DiagnosticKind::Mismatch {
             want: Expected::Types(vec![want_name]),
             got: got_name,
@@ -4383,7 +4404,8 @@ impl Checker<'_> {
                     format_conversion(self.source, to, e.span).map(MismatchFix::Convert)
                 })
                 .or(wrap)
-                .or_else(|| self.wrap_in_closure_help(source, want, got)),
+                .or_else(|| self.wrap_in_closure_help(source, want, got))
+                .or(pass_up),
             conversion,
             layers: beyond_one_layer(want, got),
             same_iterator_name,

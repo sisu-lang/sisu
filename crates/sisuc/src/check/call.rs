@@ -1036,6 +1036,7 @@ impl Checker<'_> {
                         access: None,
                         write: false,
                         peel: None,
+                        result_q: None,
                         unwrap: crate::diagnostic::UnwrapHelp::It,
                     }),
                     Err(failed) => {
