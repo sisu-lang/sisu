@@ -1588,11 +1588,51 @@ fn main() {
 }
 ",
         ),
+        (
+            "generic move-only Iterable struct with open type arg and count field",
+            "\
+struct Bag<T>: NoCopy, Iterable {
+    type Item = i64
+    type Iter = Range<i64>
+    count: () -> i64
+    tag: T?
+    fn iter(self) -> Range<i64> { 0..1 }
+}
+fn five() -> i64 { 5 }
+fn use_i64(b: Bag<i64>) {}
+fn main() {
+    let b = Bag(count: five, tag: None)
+    print(b.count())
+    use_i64(b)
+}
+",
+        ),
     ];
     for (name, src) in cases {
         let (_, ds) = checked_with(PRELUDE_SOURCE, src);
         assert!(ds.is_empty(), "row: {name}; diags: {ds:?}");
     }
+}
+
+#[test]
+fn open_move_only_iterable_without_field_should_still_report_move_only_needs_copy() {
+    let src = "\
+struct Bag<T>: NoCopy, Iterable {
+    type Item = i64
+    type Iter = Range<i64>
+    tag: T?
+    fn iter(self) -> Range<i64> { 0..1 }
+}
+fn use_i64(b: Bag<i64>) {}
+fn main() {
+    let b = Bag(tag: None)
+    print(b.count())
+    use_i64(b)
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+    let found: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(found, [Code::MoveOnlyNeedsCopy], "{ds:?}");
 }
 
 #[test]
