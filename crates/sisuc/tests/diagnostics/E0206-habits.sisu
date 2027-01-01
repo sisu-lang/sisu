@@ -1,0 +1,77 @@
+// GIVEN foreign-language syntax habits across items, types, and expressions
+// WHEN `sisu check` runs on them
+// THEN each reports E0206 with help naming the Sisu spelling
+func f1() {}
+
+fn sep1() {}
+
+def f2() {}
+
+fn sep2() {}
+
+impl S {}
+
+fn sep3() {}
+
+trait T {}
+
+fn sep4() {}
+
+async fn f3() {}
+
+fn f4(): i64 { 1 }
+
+fn f5(a: &i64) {}
+
+fn f6(a: &mut i64) {}
+
+fn f7() {
+    if true { print(1) } elif false { print(2) }
+}
+
+fn f8() {
+    if true and false { print(1) }
+}
+
+fn f9() {
+    if true or false { print(1) }
+}
+
+fn f10() {
+    if not false { print(1) }
+}
+
+fn f11() {
+    let mut x = 0
+    x++
+}
+
+fn f12() {
+    let mut x = 1
+    x--
+}
+
+fn f13() {
+    let x = true ? 1 : 2
+}
+
+fn f14() {
+    try { print(1) }
+}
+
+fn f15() { println!("hi") }
+fn f16() { eprintln!("hi") }
+fn f17() { panic!("boom") }
+fn f18() { dbg!(1) }
+fn f19() { assert!(true) }
+fn f20() { assert_eq!(1, 1) }
+fn f21() { assert_ne!(1, 2) }
+fn f22() { let _ = format!("{}", 1) }
+fn f23() { let _ = vec![1, 2] }
+fn f24() { foo!(1) }
+
+fn f25() {
+    let _ = |x: i64| x + 1
+}
+
+fn main() {}

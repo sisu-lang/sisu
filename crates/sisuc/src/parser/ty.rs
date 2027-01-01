@@ -6,7 +6,7 @@ use super::{Height, MAX_DEPTH, Parser};
 use crate::ast::{
     Applied, AssocBinding, FnParamType, Ident, ParamMode, TypeExpr, TypeKind, TypeParam,
 };
-use crate::diagnostic::{AnyFormKind, Diagnostic, DiagnosticKind};
+use crate::diagnostic::{AnyFormKind, Diagnostic, DiagnosticKind, ForeignSyntaxForm};
 use crate::lexer::TokenKind;
 use crate::source::Span;
 
@@ -64,6 +64,18 @@ impl<'a> Parser<'a> {
             }
         } else if let Some(token) = self.eat(&TokenKind::SelfType) {
             (TypeKind::SelfType, token.span)
+        } else if self.at(&TokenKind::Amp) {
+            let amp = self.bump().span;
+            let (mutable, at) = if let Some(mut_tok) = self.eat(&TokenKind::Mut) {
+                (true, amp.to(mut_tok.span))
+            } else {
+                (false, amp)
+            };
+            return Err(DiagnosticKind::ForeignSyntax {
+                form: ForeignSyntaxForm::RefType { mutable },
+                at,
+            }
+            .into());
         } else if self.at_any() {
             return self.parse_any();
         } else {

@@ -1,0 +1,9 @@
+// GIVEN `null` and `nil` used where no binding with those names is in scope
+// WHEN `sisu check` runs on them
+// THEN each reports E0033 (5:19, 6:19) with help pointing to `None`
+fn main() {
+    let a: i64? = null
+    let b: i64? = nil
+    print(a ?? 0)
+    print(b ?? 0)
+}

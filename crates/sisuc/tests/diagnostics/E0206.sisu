@@ -1,0 +1,11 @@
+// GIVEN a struct constructed with `{ ... }` braces instead of `( ... )`
+// WHEN `sisu check` runs on it
+// THEN it reports E0206 at the `{` (9:19) and suggests `Point(field: value)`
+struct Point {
+    x: i64
+}
+
+fn main() {
+    let p = Point { x: 1 }
+    print(p)
+}

@@ -1,8 +1,10 @@
-error[E0011]: expected `fn`, `class`, `struct`, `enum`, `interface`, `extend`, `const` or `type`, found `def`
+error[E0206]: Sisu declares a function with `fn`, not `def`
  --> recovery-unnamed.sisu:1:1
   |
 1 | def total(xs):
   | ^^^
+  |
+  = help: write `fn`
 
 sisu: 1 error
-sisu: for more on a code, run `sisu explain <code>`: E0011
+sisu: for more on a code, run `sisu explain <code>`: E0206

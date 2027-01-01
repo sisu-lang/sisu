@@ -14,7 +14,8 @@ use crate::ast::{
     Requirement, Struct, TypeExpr, TypeParam, Variant,
 };
 use crate::diagnostic::{
-    self, BuiltIn, Diagnostic, DiagnosticKind, InterfaceBodyForm, LetField, MatchIdiomForm,
+    self, BuiltIn, Diagnostic, DiagnosticKind, ForeignSyntaxForm, InterfaceBodyForm, LetField,
+    MatchIdiomForm,
 };
 use crate::lexer::TokenKind;
 use crate::source::Span;
@@ -259,6 +260,26 @@ impl Parser<'_> {
                 self.checked(end, |p| Ok((Item::Const(p.constant(end)?), Vec::new())))
             }
             TokenKind::Type => self.checked(end, |p| Ok((Item::Alias(p.alias(end)?), Vec::new()))),
+            TokenKind::Ident(name) => self.checked(end, |p| {
+                let form = match name.as_str() {
+                    "func" => Some(ForeignSyntaxForm::Func),
+                    "def" => Some(ForeignSyntaxForm::Def),
+                    "impl" => Some(ForeignSyntaxForm::Impl),
+                    "trait" => Some(ForeignSyntaxForm::Trait),
+                    "async" => Some(ForeignSyntaxForm::Async),
+                    _ => None,
+                };
+                if let Some(form) = form {
+                    return Err(DiagnosticKind::ForeignSyntax {
+                        form,
+                        at: p.peek().span,
+                    }
+                    .into());
+                }
+                Err(p.expected(
+                    "`fn`, `class`, `struct`, `enum`, `interface`, `extend`, `const` or `type`",
+                ))
+            }),
             _ => self.checked(end, |p| {
                 Err(p.expected(
                     "`fn`, `class`, `struct`, `enum`, `interface`, `extend`, `const` or `type`",
@@ -1069,6 +1090,10 @@ impl Parser<'_> {
     }
 
     /// A function's signature, from its `fn` through its return type.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "parses receiver, parameter list, and return type in one sequence"
+    )]
     fn signature(&mut self, kind: Receiver) -> Result<Signature, Diagnostic> {
         let fn_token = self.expect(&TokenKind::Fn)?;
         let name = self.name("a function name")?;
@@ -1156,6 +1181,13 @@ impl Parser<'_> {
             }
         }
         self.expect(&TokenKind::RParen)?;
+        if self.at(&TokenKind::Colon) {
+            return Err(DiagnosticKind::ForeignSyntax {
+                form: ForeignSyntaxForm::ColonReturn,
+                at: self.peek().span,
+            }
+            .into());
+        }
         let ret = match self.eat(&TokenKind::Arrow) {
             Some(_) => Some(self.parse_type()?),
             None => None,

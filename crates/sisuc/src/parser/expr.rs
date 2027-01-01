@@ -11,7 +11,8 @@ use crate::ast::{
     Ident, Part, Pattern, Range as RangeExpr, Stmt, StmtKind, UnaryOp,
 };
 use crate::diagnostic::{
-    self, ColonBound, Diagnostic, DiagnosticKind, ForeignRange, PowerFix, SpecForm, SpecLimit,
+    self, ColonBound, Diagnostic, DiagnosticKind, ForeignRange, ForeignSyntaxForm, LogicalWord,
+    PowerFix, SpecForm, SpecLimit,
 };
 use crate::lexer::{Token, TokenKind};
 use crate::source::Span;
@@ -296,7 +297,7 @@ fn range_end_starts(kind: &TokenKind, header: bool) -> bool {
 /// after an operator it opens the body of an `if`, `while`, `for` or `match` more often than a
 /// block operand. A fix that writes an operator before such a token would swap one error for
 /// another.
-fn starts_operand(kind: &TokenKind) -> bool {
+pub(super) fn starts_operand(kind: &TokenKind) -> bool {
     match kind {
         TokenKind::Int(magnitude) => magnitude.is_some(),
         _ => matches!(
@@ -651,6 +652,13 @@ impl<'a> Parser<'a> {
                 let wrapped = self.depth.link();
                 self.reach(wrapped)?;
                 let op_span = self.bump().span;
+                if let Some(inc) = self.postfix_inc_dec(&op, op_span) {
+                    return Err(DiagnosticKind::ForeignSyntax {
+                        form: ForeignSyntaxForm::IncDec { inc },
+                        at: op_span.to(self.peek().span),
+                    }
+                    .into());
+                }
                 if level == 3
                     && let Some((last, left_cmp)) = compare_edge(&lhs, false)
                     && let Some(err) = self.comparison_bracket_error(last, left_cmp, op_span)
@@ -708,6 +716,11 @@ impl<'a> Parser<'a> {
                     },
                 };
             } else {
+                if min == 1
+                    && let Some(error) = self.foreign_infix()
+                {
+                    return Err(error);
+                }
                 return Ok(lhs);
             }
         }
@@ -1001,6 +1014,17 @@ impl<'a> Parser<'a> {
             TokenKind::Minus => UnaryOp::Neg,
             TokenKind::Bang => UnaryOp::Not,
             TokenKind::Tilde => UnaryOp::BitNot,
+            TokenKind::Plus
+                if self.tokens[self.pos + 1].kind == TokenKind::Plus
+                    && self.peek().span.end() == self.tokens[self.pos + 1].span.start() =>
+            {
+                let at = self.peek().span.to(self.tokens[self.pos + 1].span);
+                return Err(DiagnosticKind::ForeignSyntax {
+                    form: ForeignSyntaxForm::IncDec { inc: true },
+                    at,
+                }
+                .into());
+            }
             TokenKind::Mut => return Err(self.mut_not_argument(false)),
             TokenKind::Move => {
                 self.reach(self.depth.link())?;
@@ -1245,6 +1269,19 @@ impl<'a> Parser<'a> {
                 if let Some(error) = self.path_idiom(token.span) {
                     return Err(error);
                 }
+                if self.at(&TokenKind::Bang)
+                    && self.peek().span.start() == token.span.end()
+                    && matches!(
+                        self.tokens[self.pos + 1].kind,
+                        TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace
+                    )
+                {
+                    return Err(DiagnosticKind::ForeignSyntax {
+                        form: ForeignSyntaxForm::MacroBang { name },
+                        at: token.span.to(self.peek().span),
+                    }
+                    .into());
+                }
                 // The type arguments and the value arguments are siblings: each starts at the
                 // callee's level and only the deepest counts.
                 let base = self.depth;
@@ -1273,6 +1310,38 @@ impl<'a> Parser<'a> {
                             args,
                         },
                     });
+                }
+                if !self.header
+                    && self.at(&TokenKind::LBrace)
+                    && name.as_str().starts_with(|c: char| c.is_ascii_uppercase())
+                {
+                    return Err(DiagnosticKind::ForeignSyntax {
+                        form: ForeignSyntaxForm::StructBrace { name },
+                        at: self.peek().span,
+                    }
+                    .into());
+                }
+                if written.is_none() {
+                    match name.as_str() {
+                        "not" if starts_operand(&self.peek().kind) => {
+                            return Err(DiagnosticKind::ForeignSyntax {
+                                form: ForeignSyntaxForm::LogicalWord(LogicalWord::Not),
+                                at: token.span,
+                            }
+                            .into());
+                        }
+                        "try"
+                            if (!self.header && self.at(&TokenKind::LBrace))
+                                || starts_operand(&self.peek().kind) =>
+                        {
+                            return Err(DiagnosticKind::ForeignSyntax {
+                                form: ForeignSyntaxForm::Try,
+                                at: token.span,
+                            }
+                            .into());
+                        }
+                        _ => {}
+                    }
                 }
                 // A plain name holds no list to drop.
                 if let Some((types, angles)) = written {
@@ -1328,6 +1397,16 @@ impl<'a> Parser<'a> {
                     bind: false,
                 }
                 .into());
+            }
+            TokenKind::Pipe | TokenKind::OrOr => {
+                if let Some(at) = self.rust_closure_follows() {
+                    return Err(DiagnosticKind::ForeignSyntax {
+                        form: ForeignSyntaxForm::PipeClosure,
+                        at,
+                    }
+                    .into());
+                }
+                return Err(self.expected("an expression"));
             }
             _ => {
                 debug_assert!(
@@ -1565,6 +1644,14 @@ impl<'a> Parser<'a> {
             };
             end = block.span;
             Some(block)
+        } else if let TokenKind::Ident(name) = self.peek().kind
+            && name.as_str() == "elif"
+        {
+            return Err(DiagnosticKind::ForeignSyntax {
+                form: ForeignSyntaxForm::Elif,
+                at: self.peek().span,
+            }
+            .into());
         } else {
             None
         };
@@ -1612,6 +1699,117 @@ impl<'a> Parser<'a> {
                 breaks,
             },
         })
+    }
+
+    /// Returns `Some(true)` for adjacent `++` or `Some(false)` for postfix `--` right after an
+    /// infix `+` or `-` operator token.
+    fn postfix_inc_dec(&self, op: &Infix, op_span: Span) -> Option<bool> {
+        let next = self.peek();
+        if op_span.end() != next.span.start() {
+            return None;
+        }
+        match (op, &next.kind) {
+            (Infix::Binary(BinaryOp::Add), TokenKind::Plus) => Some(true),
+            (Infix::Binary(BinaryOp::Sub), TokenKind::Minus) => {
+                // `Minus` is never `Eof`, so the token after it exists.
+                let after = &self.tokens[self.pos + 1].kind;
+                (!starts_operand(after) && *after != TokenKind::LBrace).then_some(false)
+            }
+            _ => None,
+        }
+    }
+
+    /// Reports a foreign-language infix form (`and`, `or`, or `? :`) when one follows `lhs`.
+    fn foreign_infix(&self) -> Option<Diagnostic> {
+        let token = self.peek();
+        let form = match &token.kind {
+            TokenKind::Ident(name) => {
+                let word = match name.as_str() {
+                    "and" => LogicalWord::And,
+                    "or" => LogicalWord::Or,
+                    _ => return None,
+                };
+                // `Ident` is never `Eof`, so the token after it exists.
+                let next = &self.tokens[self.pos + 1].kind;
+                if !starts_operand(next) && (*next != TokenKind::LBrace || self.header) {
+                    return None;
+                }
+                ForeignSyntaxForm::LogicalWord(word)
+            }
+            TokenKind::Question => {
+                // `Question` is never `Eof`, so the token after it exists.
+                let next = &self.tokens[self.pos + 1].kind;
+                if !starts_operand(next) && (*next != TokenKind::LBrace || self.header) {
+                    return None;
+                }
+                ForeignSyntaxForm::Ternary
+            }
+            _ => return None,
+        };
+        Some(
+            DiagnosticKind::ForeignSyntax {
+                form,
+                at: token.span,
+            }
+            .into(),
+        )
+    }
+
+    /// Returns the `|...|` or `||` span when a Rust-style closure starts here.
+    fn rust_closure_follows(&self) -> Option<Span> {
+        if self.at(&TokenKind::OrOr) {
+            // `OrOr` is never `Eof`, so the token after it exists.
+            let next = &self.tokens[self.pos + 1].kind;
+            return (starts_operand(next) || matches!(next, TokenKind::LBrace | TokenKind::Arrow))
+                .then(|| self.peek().span);
+        }
+        // `Pipe` is never `Eof`, so the token after it exists.
+        if !matches!(
+            self.tokens[self.pos + 1].kind,
+            TokenKind::Ident(_)
+                | TokenKind::Underscore
+                | TokenKind::Mut
+                | TokenKind::Move
+                | TokenKind::Pipe
+        ) {
+            return None;
+        }
+        let limit = (self.pos + 65).min(self.tokens.len());
+        let mut depth = 0usize;
+        for i in (self.pos + 1)..limit {
+            let kind = &self.tokens[i].kind;
+            if depth == 0 && *kind == TokenKind::Pipe {
+                let after = &self.tokens[i + 1].kind;
+                return (starts_operand(after)
+                    || matches!(after, TokenKind::LBrace | TokenKind::Arrow))
+                .then(|| self.peek().span.to(self.tokens[i].span));
+            }
+            match kind {
+                TokenKind::LParen | TokenKind::LBracket | TokenKind::Lt => {
+                    depth += 1;
+                    if depth > 8 {
+                        return None;
+                    }
+                }
+                TokenKind::RParen | TokenKind::RBracket | TokenKind::Gt => {
+                    depth = depth.checked_sub(1)?;
+                }
+                TokenKind::Ident(_)
+                | TokenKind::Underscore
+                | TokenKind::Mut
+                | TokenKind::Move
+                | TokenKind::Colon
+                | TokenKind::Comma
+                | TokenKind::Question
+                | TokenKind::QuestionQuestion
+                | TokenKind::Dot
+                | TokenKind::SelfType
+                | TokenKind::Amp
+                | TokenKind::Arrow => {}
+                _ => return None,
+            }
+        }
+        None
     }
 }
 
