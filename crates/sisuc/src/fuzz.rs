@@ -601,7 +601,11 @@ mod tests {
         let mut ds = crate::front_end::front_end(CHECKED).1;
         let mutable = CHECKED.find("mut ").expect("CHECKED has a `mut`");
         let q = CHECKED.find('Q').expect("CHECKED calls `Q`");
-        ds[0] = ds[0]
+        let d = ds
+            .iter_mut()
+            .find(|d| d.code() == Code::NeverReassigned)
+            .expect("CHECKED should report NeverReassigned");
+        *d = d
             .clone()
             .with_safe_fix_for_test(&[(span(mutable, mutable + 4), ""), (span(q, q + 1), "print")]);
         assert_safe_fixes(CHECKED, &ds);
@@ -645,9 +649,13 @@ mod tests {
     /// `sound_fixes` shows most checker fixes unjudged, so the fuzz target judges them.
     #[test]
     #[should_panic(expected = "NeverReassigned: a fix breaks the syntax")]
-    fn rejects_a_checker_fix_that_breaks_the_syntax() {
+    fn assert_fixes_keep_syntax_should_reject_checker_fix_that_breaks_syntax() {
         let mut ds = crate::front_end::front_end(CHECKED).1;
-        ds[0] = ds[0].clone().with_safe_fix_for_test(&[(span(0, 0), "(")]);
+        let d = ds
+            .iter_mut()
+            .find(|d| d.code() == Code::NeverReassigned)
+            .expect("CHECKED should report NeverReassigned");
+        *d = d.clone().with_safe_fix_for_test(&[(span(0, 0), "(")]);
         assert_fixes_keep_syntax(CHECKED, &crate::front_end::sound_fixes(CHECKED, &ds));
     }
 

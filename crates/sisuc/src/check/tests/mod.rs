@@ -1482,25 +1482,25 @@ fn fixed_sources(src: &str, code: Code) -> Vec<String> {
 /// E0033 does not offer a binding of that name.
 #[test]
 fn unknown_name_after_break_should_not_offer_a_label_name() {
-    let head = "fn main() {\n    let n = \"abc\"\n";
+    let head = "fn main() {\n    let na = \"abc\"\n";
     let fixes = fixed_sources(
-        &format!("{head}    n: loop {{ break l.len() }}\n}}"),
+        &format!("{head}    na: loop {{ break nb.len() }}\n}}"),
         Code::BindingNotFound,
     );
     assert_eq!(fixes, Vec::<String>::new());
     // The fix replaces a parenthesized name with its parentheses, so it starts the value too.
     let fixes = fixed_sources(
-        &format!("{head}    n: loop {{ break (l).len() }}\n}}"),
+        &format!("{head}    na: loop {{ break (nb).len() }}\n}}"),
         Code::BindingNotFound,
     );
     assert_eq!(fixes, Vec::<String>::new());
     // Another binding is offered in its place.
     let fixes = fixed_sources(
-        &format!("{head}    let m = \"abc\"\n    n: loop {{ break l.len() }}\n}}"),
+        &format!("{head}    let nc = \"abc\"\n    na: loop {{ break nb.len() }}\n}}"),
         Code::BindingNotFound,
     );
     assert_eq!(fixes.len(), 1);
-    assert!(fixes[0].contains("break m.len()"), "{fixes:?}");
+    assert!(fixes[0].contains("break nc.len()"), "{fixes:?}");
 }
 
 /// A loop that holds `body`, where `o` is an optional `bool` and the loop label is `outer`.
@@ -1576,13 +1576,13 @@ fn label_fix_outside_a_head_should_not_add_parentheses() {
 /// label stays offered.
 #[test]
 fn unknown_name_after_break_should_offer_a_name_the_parser_does_not_read_as_a_label() {
-    let head = "fn main() {\n    let n = \"abc\"\n    m: loop { ";
-    for value in ["break m l.len()", "break (l).len()"] {
+    let head = "fn main() {\n    let na = \"abc\"\n    ma: loop { ";
+    for value in ["break ma nb.len()", "break (nb).len()"] {
         let fixes = fixed_sources(&format!("{head}{value} }}\n}}"), Code::BindingNotFound);
         assert_eq!(fixes.len(), 1, "{value}");
     }
     // A name that is not a label stays offered.
-    let src = "fn main() {\n    let n = \"abc\"\n    loop { break l.len() }\n}";
+    let src = "fn main() {\n    let na = \"abc\"\n    loop { break nb.len() }\n}";
     assert_eq!(fixed_sources(src, Code::BindingNotFound).len(), 1);
 }
 
@@ -1627,17 +1627,17 @@ fn alias_after_break_should_not_offer_a_label_name() {
 /// not elsewhere in the value, not for another name, and not for a labeled `break`.
 #[test]
 fn fixes_after_break_should_exclude_only_a_label_name_at_the_value_start() {
-    let n = "fn main() {\n    let n = \"abc\"\n";
+    let n = "fn main() {\n    let na = \"abc\"\n";
     let enum_ = "enum E {\n    Red\n    Blue\n}\nfn main() {\n";
     let foo = "fn foo(x: i64) -> i64 { x }\nfn main() {\n";
     for (src, code) in [
         // A label name later in the value, and a labeled `break`.
         (
-            format!("{n}    n: loop {{ break 0 * l.len() }}\n}}"),
+            format!("{n}    na: loop {{ break 0 * nb.len() }}\n}}"),
             Code::BindingNotFound,
         ),
         (
-            format!("{n}    n: loop {{ m: loop {{ break m l.len() }} }}\n}}"),
+            format!("{n}    na: loop {{ ma: loop {{ break ma nb.len() }} }}\n}}"),
             Code::BindingNotFound,
         ),
         (
@@ -3633,6 +3633,31 @@ fn missing_function_should_suggest_a_type_builtin_or_conversion() {
         );
         suggests(&src, Code::FunctionNotFound, (6, 5, name), candidate);
     }
+}
+
+#[test]
+fn missing_function_should_not_suggest_struct_for_unlabeled_call_or_language_struct() {
+    suggests_nothing(
+        "fn main() {\n    for i in range(3) {\n        print(i)\n    }\n}",
+        Code::FunctionNotFound,
+        (2, 14, "range"),
+    );
+    suggests_nothing(
+        "fn main() {\n    let _ = range()\n}",
+        Code::FunctionNotFound,
+        (2, 13, "range"),
+    );
+    suggests_nothing(
+        "struct Widget {\n    x: i64\n}\nfn main() {\n    let _ = widget(1)\n}",
+        Code::FunctionNotFound,
+        (5, 13, "widget"),
+    );
+    suggests(
+        "struct Widget {\n    x: i64\n}\nfn main() {\n    let _ = widget(x: 1)\n}",
+        Code::FunctionNotFound,
+        (5, 13, "widget"),
+        "Widget",
+    );
 }
 
 #[test]

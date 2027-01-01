@@ -617,8 +617,8 @@ impl Parser<'_> {
         end: Option<Span>,
         fixable: bool,
     ) -> Diagnostic {
-        let start_text = start.map(|start| self.line_text(start).into_owned());
-        let end_text = end.map(|end| self.line_text(end).into_owned());
+        let start_text = start.and_then(|start| self.quote(start));
+        let end_text = end.and_then(|end| self.quote(end));
         let form = match lt {
             Some(lt) => ForeignRange::Exclusive {
                 start: start_text,

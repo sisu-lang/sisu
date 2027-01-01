@@ -82,14 +82,6 @@ error[E0032]: the `break` values of this loop have different types
 52 |         break { while c {}; loop { break "x" } }
    |                                          --- `string`
 
-warning[W0011]: the condition of this `while` never changes
-  --> E0032-origin-outer-loop.sisu:52:23
-   |
-52 |         break { while c {}; loop { break "x" } }
-   |                       ^ nothing in the loop changes `c`
-   |
-   = help: `c` can't change, so leave the loop with `break`; write `if` to run the body once, or `loop` to run it forever
-
 error[E0032]: the `break` values of this loop have different types
   --> E0032-origin-outer-loop.sisu:56:14
    |
@@ -111,12 +103,6 @@ error[E0032]: the `break` values of this loop have different types
 65 |         break "x"
    |               --- `string`
 
-warning[W0001]: unreachable code
-  --> E0032-origin-outer-loop.sisu:65:9
-   |
-65 |         break "x"
-   |         ^^^^^^^^^
-
 error[E0032]: the `break` values of this loop have different types
   --> E0032-origin-outer-loop.sisu:69:21
    |
@@ -136,6 +122,20 @@ error[E0032]: the `break` values of this loop have different types
    |                           - `i64?`
 77 |         break Some(loop { break "x" })
    |                                 --- `string?`
+
+warning[W0011]: the condition of this `while` never changes
+  --> E0032-origin-outer-loop.sisu:52:23
+   |
+52 |         break { while c {}; loop { break "x" } }
+   |                       ^ nothing in the loop changes `c`
+   |
+   = help: `c` can't change, so leave the loop with `break`; write `if` to run the body once, or `loop` to run it forever
+
+warning[W0001]: unreachable code
+  --> E0032-origin-outer-loop.sisu:65:9
+   |
+65 |         break "x"
+   |         ^^^^^^^^^
 
 sisu: 12 errors, 2 warnings
 sisu: for more on a code, run `sisu explain <code>`: E0032, W0001, W0011

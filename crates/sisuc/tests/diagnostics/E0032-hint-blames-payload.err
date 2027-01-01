@@ -30,22 +30,6 @@ error[E0032]: expected `[u8]`, found `[i64]`
 30 |     let x: u8? = first(ys)
    |                        ^^
 
-warning[W0015]: `x` can be `None`, and then this writes the word "None"
-  --> E0032-hint-blames-payload.sisu:31:11
-   |
-31 |     print(x)
-   |           ^
-   |
-   = help: use `if let`, give a default with `??`, or call `x.to_string()` to write "None" on purpose
-
-warning[W0015]: `x` can be `None`, and then this writes the word "None"
-  --> E0032-hint-blames-payload.sisu:42:11
-   |
-42 |     print(x)
-   |           ^
-   |
-   = help: use `if let`, give a default with `??`, or call `x.to_string()` to write "None" on purpose
-
 error[E0032]: the operands of this comparison have different types
   --> E0032-hint-blames-payload.sisu:48:15
    |
@@ -117,14 +101,6 @@ error[E0032]: expected `i64?`, found `u8?`
 101 |     let x: i64? = id(o)
     |                      ^
 
-warning[W0015]: `x` can be `None`, and then this writes the word "None"
-   --> E0032-hint-blames-payload.sisu:102:11
-    |
-102 |     print(x)
-    |           ^
-    |
-    = help: use `if let`, give a default with `??`, or call `x.to_string()` to write "None" on purpose
-
 error[E0032]: expected `[u8?]`, found `[i64?]`
    --> E0032-hint-blames-payload.sisu:107:24
     |
@@ -132,14 +108,6 @@ error[E0032]: expected `[u8?]`, found `[i64?]`
     |            ---         ^^^^^^^^^
     |            |
     |            declared as `u8?` here
-
-warning[W0015]: `x` can be `None`, and then this writes the word "None"
-   --> E0032-hint-blames-payload.sisu:108:11
-    |
-108 |     print(x)
-    |           ^
-    |
-    = help: use `if let`, give a default with `??`, or call `x.to_string()` to write "None" on purpose
 
 error[E0032]: the operands of this comparison have different types
    --> E0032-hint-blames-payload.sisu:114:15
@@ -157,6 +125,50 @@ error[E0032]: expected `i64`, found `u8`
     |
     = help: if the types are right, convert it with `i64(v)`
 
+error[E0032]: expected `i64`, found `u8`
+   --> E0032-hint-blames-payload.sisu:131:19
+    |
+131 |     let x: i64? = pick(v, ao)
+    |                   ^^^^^^^^^^^
+
+error[E0032]: expected `i64?`, found `u8? | string`
+   --> E0032-hint-blames-payload.sisu:137:22
+    |
+137 |     let x: i64? = id(rr)
+    |                      ^^
+
+warning[W0015]: `x` can be `None`, and then this writes the word "None"
+  --> E0032-hint-blames-payload.sisu:31:11
+   |
+31 |     print(x)
+   |           ^
+   |
+   = help: use `if let`, give a default with `??`, or call `x.to_string()` to write "None" on purpose
+
+warning[W0015]: `x` can be `None`, and then this writes the word "None"
+  --> E0032-hint-blames-payload.sisu:42:11
+   |
+42 |     print(x)
+   |           ^
+   |
+   = help: use `if let`, give a default with `??`, or call `x.to_string()` to write "None" on purpose
+
+warning[W0015]: `x` can be `None`, and then this writes the word "None"
+   --> E0032-hint-blames-payload.sisu:102:11
+    |
+102 |     print(x)
+    |           ^
+    |
+    = help: use `if let`, give a default with `??`, or call `x.to_string()` to write "None" on purpose
+
+warning[W0015]: `x` can be `None`, and then this writes the word "None"
+   --> E0032-hint-blames-payload.sisu:108:11
+    |
+108 |     print(x)
+    |           ^
+    |
+    = help: use `if let`, give a default with `??`, or call `x.to_string()` to write "None" on purpose
+
 warning[W0015]: `x` can be `None`, and then this writes the word "None"
    --> E0032-hint-blames-payload.sisu:121:11
     |
@@ -165,12 +177,6 @@ warning[W0015]: `x` can be `None`, and then this writes the word "None"
     |
     = help: use `if let`, give a default with `??`, or call `x.to_string()` to write "None" on purpose
 
-error[E0032]: expected `i64`, found `u8`
-   --> E0032-hint-blames-payload.sisu:131:19
-    |
-131 |     let x: i64? = pick(v, ao)
-    |                   ^^^^^^^^^^^
-
 warning[W0015]: `x` can be `None`, and then this writes the word "None"
    --> E0032-hint-blames-payload.sisu:132:11
     |
@@ -178,12 +184,6 @@ warning[W0015]: `x` can be `None`, and then this writes the word "None"
     |           ^
     |
     = help: use `if let`, give a default with `??`, or call `x.to_string()` to write "None" on purpose
-
-error[E0032]: expected `i64?`, found `u8? | string`
-   --> E0032-hint-blames-payload.sisu:137:22
-    |
-137 |     let x: i64? = id(rr)
-    |                      ^^
 
 warning[W0015]: `x` can be `None`, and then this writes the word "None"
    --> E0032-hint-blames-payload.sisu:138:11

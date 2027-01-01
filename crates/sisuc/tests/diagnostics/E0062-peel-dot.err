@@ -58,12 +58,6 @@ error[E0062]: `c` may be `None`
    |
    = help: peel the extra layers first: `((c ?? None) ?? None)?.v`
 
-warning[W0002]: `x` is never reassigned, so its `mut` changes nothing for the caller
-  --> E0062-peel-dot.sisu:68:26
-   |
-68 |     fn putg<U>(self, mut x: U) {}
-   |                          ^ never reassigned
-
 error[E0070]: `bumpm` is a method, not a function
   --> E0062-peel-dot.sisu:72:9
    |
@@ -1033,12 +1027,6 @@ error[E0062]: `c` may be `None`
     |
     = help: peel the extra layer first: `(c ?? None)?.m`
 
-warning[W0002]: `y` is never reassigned, so its `mut` changes nothing for the caller
-   --> E0062-peel-dot.sisu:407:30
-    |
-407 |     fn put(self, x: i64, mut y: i64) {}
-    |                              ^ never reassigned
-
 error[E0070]: `put` is a method, not a function
    --> E0062-peel-dot.sisu:409:9
     |
@@ -1058,12 +1046,6 @@ error[E0062]: `c` may be `None`
     |                ^
     |
     = help: peel the extra layer first: `(c ?? None)?.m`
-
-warning[W0002]: `x` is never reassigned, so its `mut` changes nothing for the caller
-   --> E0062-peel-dot.sisu:414:24
-    |
-414 |     fn bumpm(self, mut x: Tree, y: i64) {}
-    |                        ^ never reassigned
 
 error[E0070]: `bumpm` is a method, not a function
    --> E0062-peel-dot.sisu:416:9
@@ -1145,12 +1127,6 @@ error[E0062]: `c` may be `None`
     |
     = help: peel the extra layer first: `(c ?? None)?.m`
 
-warning[W0002]: `x` is never reassigned, so its `mut` changes nothing for the caller
-   --> E0062-peel-dot.sisu:442:21
-    |
-442 |     fn em(self, mut x: i64) {}
-    |                     ^ never reassigned
-
 error[E0070]: `em` is a method, not a function
    --> E0062-peel-dot.sisu:444:9
     |
@@ -1189,6 +1165,30 @@ error[E0062]: `c` may be `None`
     |           ^
     |
     = help: unwrap it with `if let`, `let ... else` or `?? return`
+
+warning[W0002]: `x` is never reassigned, so its `mut` changes nothing for the caller
+  --> E0062-peel-dot.sisu:68:26
+   |
+68 |     fn putg<U>(self, mut x: U) {}
+   |                          ^ never reassigned
+
+warning[W0002]: `y` is never reassigned, so its `mut` changes nothing for the caller
+   --> E0062-peel-dot.sisu:407:30
+    |
+407 |     fn put(self, x: i64, mut y: i64) {}
+    |                              ^ never reassigned
+
+warning[W0002]: `x` is never reassigned, so its `mut` changes nothing for the caller
+   --> E0062-peel-dot.sisu:414:24
+    |
+414 |     fn bumpm(self, mut x: Tree, y: i64) {}
+    |                        ^ never reassigned
+
+warning[W0002]: `x` is never reassigned, so its `mut` changes nothing for the caller
+   --> E0062-peel-dot.sisu:442:21
+    |
+442 |     fn em(self, mut x: i64) {}
+    |                     ^ never reassigned
 
 sisu: 145 errors, 4 warnings
 sisu: for more on a code, run `sisu explain <code>`: E0052, E0053, E0055, E0062, E0063, E0070, E0105, E0120, E0137, E0156, E0166, E0167, W0002

@@ -2461,20 +2461,20 @@ fn method_not_field_on_mut_self_should_stamp_receiver_and_keep_safe_fix_sound() 
             format!(
                 "{p_decl}fn f(mut ps: [P]) {{\n    ps[0..1][0].set\n}}\nfn main() {{\n    let mut ps = [P(x: 0)]\n    f(mut ps)\n    print(ps[0].x)\n}}\n"
             ),
-            vec![(NeverReassigned, (5, 10)), (MethodNotField, (6, 17))],
+            vec![(MethodNotField, (6, 17)), (NeverReassigned, (5, 10))],
         ),
         (
             "plain self, unchanged",
             "struct P {\n    x: i64\n    fn get(self) -> i64 { self.x }\n}\n\
              fn f(mut p: P) {\n    let _ = p.get\n}\nfn main() {\n    let mut p = P(x: 0)\n    f(mut p)\n    print(p.x)\n}\n"
                 .to_string(),
-            vec![(NeverReassigned, (5, 10)), (MethodNotField, (6, 15))],
+            vec![(MethodNotField, (6, 15)), (NeverReassigned, (5, 10))],
         ),
         (
             "array len, unchanged",
             "fn main() {\n    let mut xs = [1]\n    let _ = xs.len\n    print(xs.len())\n}\n"
                 .to_string(),
-            vec![(NeverReassigned, (2, 13)), (MethodNotField, (3, 16))],
+            vec![(MethodNotField, (3, 16)), (NeverReassigned, (2, 13))],
         ),
         (
             "unmet-bound plain extend, unchanged",
@@ -2482,7 +2482,7 @@ fn method_not_field_on_mut_self_should_stamp_receiver_and_keep_safe_fix_sound() 
              extend<T: Eq> Box<T> {\n    fn set(mut self) { self.n = 1 }\n}\n\
              fn f(mut b: Box<Rock>) {\n    b.set\n}\nfn main() {\n    let mut b = Box(v: Rock(d: 1), n: 0)\n    f(mut b)\n    print(b.n)\n}\n"
                 .to_string(),
-            vec![(NeverReassigned, (9, 10)), (MethodNotField, (10, 7))],
+            vec![(MethodNotField, (10, 7)), (NeverReassigned, (9, 10))],
         ),
         (
             "immutable let, unchanged",
@@ -2581,7 +2581,7 @@ fn method_not_field_on_mut_self_should_stamp_receiver_and_keep_safe_fix_sound() 
             "struct Stone {\n    fn peek(mut self) { print(1) }\n}\n\
              fn f(mut s: Stone) {\n    s.peek\n}\nfn main() {\n    let mut s = Stone()\n    f(mut s)\n    print(s)\n}\n"
                 .to_string(),
-            vec![(NeverReassigned, (2, 17)), (MethodNotField, (5, 7))],
+            vec![(MethodNotField, (5, 7)), (NeverReassigned, (2, 17))],
         ),
         (
             "broken struct mut self method",
@@ -2631,33 +2631,33 @@ fn misspelled_mutating_method_should_suppress_never_reassigned() {
             format!(
                 "{p_decl}fn main() {{\n    let mut ps = [P(x: 0)]\n    ps[0..1][0].incc()\n    print(ps[0].x)\n}}\n"
             ),
-            vec![(NeverReassigned, (6, 13)), (NoMember, (7, 17))],
+            vec![(NoMember, (7, 17)), (NeverReassigned, (6, 13))],
         ),
         (
             "range slice array typo, unchanged",
             "fn main() {\n    let mut xs = [1]\n    xs[0..1].pussh(2)\n    print(xs.len())\n}\n"
                 .to_string(),
-            vec![(NeverReassigned, (2, 13)), (NoMember, (3, 14))],
+            vec![(NoMember, (3, 14)), (NeverReassigned, (2, 13))],
         ),
         (
             "array len typo, unchanged",
             "fn main() {\n    let mut xs = [1]\n    let _ = xs.lenn()\n    print(xs.len())\n}\n"
                 .to_string(),
-            vec![(NeverReassigned, (2, 13)), (NoMember, (3, 16))],
+            vec![(NoMember, (3, 16)), (NeverReassigned, (2, 13))],
         ),
         (
             "plain self typo, unchanged",
             "struct P {\n    x: i64\n    fn show(self) { print(self.x) }\n    fn inc(mut self) { self.x += 1 }\n}\n\
              fn main() {\n    let mut p = P(x: 0)\n    p.showw()\n    print(p.x)\n}\n"
                 .to_string(),
-            vec![(NeverReassigned, (7, 13)), (NoMember, (8, 7))],
+            vec![(NoMember, (8, 7)), (NeverReassigned, (7, 13))],
         ),
         (
             "unrelated nonexistent method, unchanged",
             format!(
                 "{p_decl}fn main() {{\n    let mut p = P(x: 0)\n    p.zzzz()\n    print(p.x)\n}}\n"
             ),
-            vec![(NeverReassigned, (6, 13)), (NoMember, (7, 7))],
+            vec![(NoMember, (7, 7)), (NeverReassigned, (6, 13))],
         ),
     ];
     for (row, src, wanted) in &unchanged_rows {
@@ -2774,5 +2774,32 @@ fn misspelled_mutating_method_should_suppress_never_reassigned() {
         "{} red rows:\n{}",
         red.len(),
         red.join("\n")
+    );
+}
+
+/// GIVEN an unknown method call on a `let mut` array place versus a range slice.
+/// WHEN `sisu check` runs.
+/// THEN the place call suppresses W0002 while the range slice keeps W0002.
+#[test]
+fn unknown_array_method_should_suppress_never_reassigned_on_place_array() {
+    let place_src = "fn main() {\n    let mut a = [1]\n    a.append(2)\n    print(a.len())\n}\n";
+    let ds = crate::front_end::front_end(place_src).1;
+    let found: Vec<Wanted> = ds
+        .iter()
+        .map(|d| (d.code(), at(place_src, d.span())))
+        .collect();
+    assert_eq!(found, [(NoMember, (3, 7))], "{ds:?}");
+
+    let slice_src =
+        "fn main() {\n    let mut a = [1]\n    a[0..1].append(2)\n    print(a.len())\n}\n";
+    let ds = crate::front_end::front_end(slice_src).1;
+    let found: Vec<Wanted> = ds
+        .iter()
+        .map(|d| (d.code(), at(slice_src, d.span())))
+        .collect();
+    assert_eq!(
+        found,
+        [(NoMember, (3, 13)), (NeverReassigned, (2, 13))],
+        "{ds:?}"
     );
 }

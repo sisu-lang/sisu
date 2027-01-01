@@ -346,7 +346,7 @@ impl Checker<'_> {
             return Err(Poisoned::untyped(reported));
         }
         let (owner, index, ty) =
-            (self.find_field(ty, receiver, name, Access::Read)).map_err(Poisoned::untyped)?;
+            (self.find_field(ty, None, receiver, name, Access::Read)).map_err(Poisoned::untyped)?;
         self.record(owner.used(index), span);
         match (base, ty) {
             (Ok(base), Some(ty)) => {
@@ -390,6 +390,7 @@ impl Checker<'_> {
     pub(super) fn find_field(
         &mut self,
         ty: Type,
+        outer: Option<Type>,
         receiver: &ast::Expr,
         name: &ast::Ident,
         access: Access,
@@ -430,7 +431,8 @@ impl Checker<'_> {
             } else {
                 let info = self.owner_info(owner);
                 let fields = info.fields.iter().map(|f| f.name.name.as_str());
-                no_member(Definition::Field, self.type_name(shown_ty), name, fields)
+                let owner_ty = outer.unwrap_or(shown_ty);
+                no_member(Definition::Field, self.type_name(owner_ty), name, fields)
             }
         } else {
             match ty.kind() {
@@ -472,7 +474,8 @@ impl Checker<'_> {
                     if ty.holds_infer() {
                         self.table.poison(ty);
                     }
-                    no_member(Definition::Field, self.type_name(shown), name, [])
+                    let owner_ty = outer.unwrap_or(shown);
+                    no_member(Definition::Field, self.type_name(owner_ty), name, [])
                 }
             }
         };
@@ -502,7 +505,8 @@ impl Checker<'_> {
                     .error(may_be_none(receiver, name, false, false, UnwrapHelp::It));
             return Err(reported);
         }
-        let found = self.find_field(inner, receiver, name, access)?;
+        let outer = Type::optional(payload);
+        let found = self.find_field(inner, Some(outer), receiver, name, access)?;
         Ok((
             found,
             self.struct_may_be_none(payload, receiver, name, access),
@@ -999,6 +1003,7 @@ impl Checker<'_> {
             field_hit.is_some_and(|(_, _, ft)| ft.is_some_and(|ft| self.is_optional_fn(ft)));
         Err(self.missing_method(
             ty,
+            dot,
             receiver_span,
             site,
             nullary,
@@ -1025,6 +1030,7 @@ impl Checker<'_> {
     fn missing_method(
         &mut self,
         ty: Type,
+        dot: Dot,
         receiver_span: Span,
         site: Site<'_>,
         nullary: bool,
@@ -1032,6 +1038,7 @@ impl Checker<'_> {
     ) -> (Reported, Option<Symbol>) {
         let name = site.name;
         let extra = self.default_method_names(ty);
+        let owner_name = self.type_name(dot.owner(ty));
         // A class and a struct name a field that a call writes as a method alike.
         let in_fields = |info: &ClassInfo| {
             if is_field {
@@ -1059,7 +1066,7 @@ impl Checker<'_> {
                     .keys()
                     .map(|m| m.as_str())
                     .chain(extra.iter().map(|m| m.as_str()));
-                no_member_suggested(Definition::Method, self.type_name(ty), name, methods)
+                no_member_suggested(Definition::Method, owner_name.clone(), name, methods)
             }
         };
         let (d, suggested) = if let Some((owner, _)) = FieldOwner::of(ty) {
@@ -1086,13 +1093,10 @@ impl Checker<'_> {
                             .keys()
                             .map(|m| m.as_str())
                             .chain(extra.iter().map(|m| m.as_str()));
-                        no_member_suggested(Definition::Method, self.type_name(ty), name, methods)
+                        no_member_suggested(Definition::Method, owner_name, name, methods)
                     }
                 }
-                _ => (
-                    no_member(Definition::Method, self.type_name(ty), name, []),
-                    None,
-                ),
+                _ => (no_member(Definition::Method, owner_name, name, []), None),
             }
         };
         (self.report_lookup_failure(d, name), suggested)
@@ -1156,6 +1160,7 @@ impl Checker<'_> {
         // because this call's value is discarded and will not bind an open local.
         let dot = Dot::Payload {
             failed: value.is_err(),
+            outer: Type::optional(payload),
         };
         let mut safe_method = SafeMethod::Pending;
         self.with_open_let(None, |c| {

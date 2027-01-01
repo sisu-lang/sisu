@@ -384,7 +384,7 @@ error[E0033]: cannot find binding `nope`
 137 |     xs.push(nope)
     |             ^^^^
 
-error[E0063]: `i64` has no method `push`
+error[E0063]: `i64?` has no method `push`
    --> E0062-push-on-payload.sisu:141:10
     |
 141 |     c?.v.push(1)
@@ -395,12 +395,6 @@ error[E0063]: `Node` has no field `q`
     |
 145 |     c?.q.push(1)
     |        ^
-    |
-help: a field with a similar name exists: `v`
-    |
-145 -     c?.q.push(1)
-145 +     c?.v.push(1)
-    |
 
 error[E0049]: `n` is not optional
    --> E0062-push-on-payload.sisu:149:5
@@ -422,13 +416,13 @@ error[E0062]: `c?.` leaves a `Node?`, which may be `None`
     |
     = help: peel the other layer first: `(c ?? None)?.ys`
 
-error[E0063]: `U` has no method `push`
+error[E0063]: `U?` has no method `push`
    --> E0062-push-on-payload.sisu:157:7
     |
 157 |     u.push(1)
     |       ^^^^
 
-error[E0063]: `string` has no method `push`
+error[E0063]: `string?` has no method `push`
    --> E0062-push-on-payload.sisu:161:7
     |
 161 |     s.push(1)

@@ -1,8 +1,16 @@
-// GIVEN a colon slice on a multiline string literal
-// WHEN checked
-// THEN E0132 keeps the multiline string across lines in its suggestion
+// GIVEN colon slices with a multiline base or multiline bound at 7:10, 10:9, and 15:17
+// WHEN `sisu check` runs on it
+// THEN each E0132 stays on one line without leaking multiline text into its title
 fn main() {
     let _ = """
     a
     """[0:1]
+    let _ = """
+    a
+    """[-1:]
+    let xs = [1, 2, 3]
+    let _ = xs[if true {
+        let y = 0
+        y
+    } else { 1 }:2]
 }

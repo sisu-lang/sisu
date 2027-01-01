@@ -726,10 +726,10 @@ fn a_default_of_a_value_that_is_not_optional_should_offer_its_removal() {
         ),
         row(
             "C5",
-            "print(a ?? b)",
+            "print(a ?? aa)",
             vec![
                 none(("print(", "a")),
-                Report::new(Code::BindingNotFound, ("?? ", "b")).fix(false, 1, ("?? b", "?? a")),
+                Report::new(Code::BindingNotFound, ("?? ", "aa")).fix(false, 1, ("?? aa", "?? a")),
             ],
         ),
         // `??` groups to the right: the outer E0048 holds the inner one, so only the inner one

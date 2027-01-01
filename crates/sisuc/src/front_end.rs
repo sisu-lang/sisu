@@ -100,7 +100,8 @@ pub(crate) fn front_end_with_coverage(
     }
 }
 
-/// Drops liveness warnings judged before `mono` failed, adds `found`, and sorts by span start.
+/// Drops liveness warnings judged before `mono` failed, adds `found`, and sorts errors before
+/// warnings in span-start order.
 pub(crate) fn merge_mono_errors(
     mut diagnostics: Vec<Diagnostic>,
     found: Vec<Diagnostic>,
@@ -108,7 +109,7 @@ pub(crate) fn merge_mono_errors(
     // The checker judged liveness on a program that fails, as it does not for an error.
     diagnostics.retain(|d| !check::is_judged(d));
     diagnostics.extend(found);
-    diagnostics.sort_by_key(|d| d.span().start());
+    diagnostics.sort_by_key(|d| (d.severity() != Severity::Error, d.span().start()));
     diagnostics
 }
 
@@ -170,7 +171,7 @@ pub(crate) fn checked_timed_with_mode(
     }
     let mut diagnostics = parsed.diagnostics;
     diagnostics.extend(checked);
-    diagnostics.sort_by_key(|d| d.span().start());
+    diagnostics.sort_by_key(|d| (d.severity() != Severity::Error, d.span().start()));
     let failed = diagnostics.iter().any(|d| d.severity() == Severity::Error);
     (program.filter(|_| !failed), diagnostics)
 }
@@ -3936,11 +3937,11 @@ fn main() {
         assert_eq!(
             codes(src),
             [
-                (Code::RedundantSemicolon, (3, 2)),
-                (Code::Mismatch, (5, 19))
+                (Code::Mismatch, (5, 19)),
+                (Code::RedundantSemicolon, (3, 2))
             ]
         );
-        let d = &front_end(src).1[0];
+        let d = &front_end(src).1[1];
         assert!(fix_edits(d).is_some_and(|(safe, _)| safe));
         let fixed = apply_fix(src, d);
         assert_eq!(codes(&fixed), [(Code::Mismatch, (5, 19))]);
@@ -3960,12 +3961,26 @@ fn main() {
 
     /// The warning survives the item it stands in, which is broken.
     #[test]
-    fn redundant_semicolon_in_a_broken_item() {
+    fn redundant_semicolon_should_survive_in_a_broken_item() {
         assert_eq!(
             codes("fn helper();\nfn main() {}\n"),
             [
-                (Code::RedundantSemicolon, (1, 12)),
-                (Code::Expected, (1, 13))
+                (Code::Expected, (1, 13)),
+                (Code::RedundantSemicolon, (1, 12))
+            ]
+        );
+    }
+
+    #[test]
+    fn diagnostics_should_order_errors_before_warnings() {
+        let src = "fn main() {\n    let mut a = 0;\n    print(missing1)\n    print(missing2)\n}\n";
+        assert_eq!(
+            codes(src),
+            [
+                (Code::BindingNotFound, (3, 11)),
+                (Code::BindingNotFound, (4, 11)),
+                (Code::NeverReassigned, (2, 13)),
+                (Code::RedundantSemicolon, (2, 18)),
             ]
         );
     }

@@ -3,12 +3,6 @@ error[E0063]: `Point` has no field `y`
   |
 6 |     let p = Point(y: 1)
   |                   ^
-  |
-help: a field with a similar name exists: `x`
-  |
-6 -     let p = Point(y: 1)
-6 +     let p = Point(x: 1)
-  |
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0063

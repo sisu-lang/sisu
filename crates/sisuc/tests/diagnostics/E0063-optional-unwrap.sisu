@@ -1,0 +1,14 @@
+// GIVEN optional values with missing method calls at 5:15, 11:13, and 13:15
+// WHEN `sisu check` runs on it
+// THEN each E0063 names the optional receiver type instead of its unwrapped payload
+fn check_generic<T>(x: T?) {
+    let _ = x.unwrap()
+}
+
+fn main() {
+    let a: i64? = 1
+    let f: f32? = 1.0
+    print(a.unwrap())
+    check_generic<i64>(a)
+    let _ = f.from_bits(1)
+}
