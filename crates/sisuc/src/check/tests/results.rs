@@ -931,8 +931,14 @@ fn f() {\n    while let Ok(t) = next() {\n        let _ = t\n    }\n}\n",
 fn f() {\n    while let Ok(Some(t)) = next() {\n        let _ = t\n    }\n}\n",
         ),
         (
-            "let Ok else return",
-            "fn f(r: string | IoError) {\n    let Ok(t) = r else { return }\n    let _ = t\n}\n",
+            "while let short with ?",
+            "fn next() -> string? | IoError { Ok(None) }\n\
+fn f() -> unit | IoError {\n    while let t = next()? {\n        let _ = t\n    }\n}\n",
+        ),
+        (
+            "let Ok else fail",
+            "enum E: Error { Missing }\n\
+fn f(r: string | IoError) -> unit | E {\n    let Ok(t) = r else { fail E.Missing }\n    let _ = t\n}\n",
         ),
     ];
     // WHEN a pattern handles `Ok(...)` (or `Ok(Some(...))`) on a result
