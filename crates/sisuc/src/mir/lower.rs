@@ -1524,7 +1524,7 @@ impl<'a> Lowering<'a> {
         take_direct: &mut impl FnMut(&Expr) -> Option<LocalId>,
     ) -> Option<Operand> {
         match pt {
-            ArgPrelude::Temp(t) => Some(self.owned(*t)),
+            ArgPrelude::Temp(t) => Some(self.read(*t)),
             ArgPrelude::IndexTemps(idx_temps) => {
                 Some(Operand::Read(self.prelude_place_operand(arg, idx_temps)?))
             }
