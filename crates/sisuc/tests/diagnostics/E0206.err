@@ -1,0 +1,10 @@
+error[E0206]: Sisu builds structs with `(` and `)`, not `{` and `}`
+ --> E0206.sisu:9:19
+  |
+9 |     let p = Point { x: 1 }
+  |                   ^
+  |
+  = help: write `Point(field: value)`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0206
