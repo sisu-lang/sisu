@@ -819,3 +819,46 @@ fn main() {}
     // THEN `==` does not bypass `Eq` for a `Result` (no false `None` presence test)
     codes(no_eq, &[(Code::NoOperator, (1, 44))]);
 }
+
+#[test]
+fn leaf_part_should_keep_some_leaves_under_result_params() {
+    // GIVEN generic functions taking `T??`, `T? | string`, and `T | string`
+    with_prelude();
+    let src = "\
+fn m_opt<T>(x: T??) -> T?? { x }
+fn m_res<T>(x: T? | string) -> T? | string { x }
+fn m_res_bare<T>(x: T | string) -> T | string { x }
+fn main() {
+    let a: u8 = 1
+    let _1 = m_opt(Some(if true { a } else { 1 }))
+    let _2 = m_res(Some(if true { a } else { 1 }))
+    let _3 = m_res_bare(Some(if true { a } else { 1 }))
+}
+";
+    // WHEN each is called with `Some(if true { a } else { 1 })`
+    // THEN all three infer `u8` (or `u8?`) cleanly
+    let (_, ds) = checked(src);
+    assert!(ds.is_empty(), "{ds:?}");
+}
+
+#[test]
+fn unannotated_none_and_err_join_should_be_order_independent() {
+    // GIVEN unannotated array and `if` joins of `None` and `Err(\"x\")` in both orders
+    with_prelude();
+    let src = "\
+fn main() {
+    let xs = [None, Err(\"x\")]
+    let ys = [Err(\"x\"), None]
+    let _a: [i64? | string] = xs
+    let _b: [i64? | string] = ys
+    let v = if true { None } else { Err(\"x\") }
+    let _c: i64? | string = v
+    let w = if true { Err(\"x\") } else { None }
+    let _d: i64? | string = w
+}
+";
+    // WHEN checked
+    // THEN both orders join to `?T? | string` and accept `i64? | string`
+    let (_, ds) = checked(src);
+    assert!(ds.is_empty(), "{ds:?}");
+}
