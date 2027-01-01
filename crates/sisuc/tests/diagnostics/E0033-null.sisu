@@ -1,0 +1,14 @@
+// GIVEN `null` and `nil` with no similar binding, plus `null` with `nul` in scope
+// WHEN `sisu check` runs on them
+// THEN `null` (5:19) and `nil` (6:19) suggest `None`, while `null` (13:11) suggests `nul` only
+fn main() {
+    let a: i64? = null
+    let b: i64? = nil
+    print(a ?? 0)
+    print(b ?? 0)
+}
+
+fn near() {
+    let nul = 1
+    print(null)
+}
