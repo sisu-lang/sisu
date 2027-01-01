@@ -157,8 +157,10 @@ pub(crate) fn certify_in(function: &Function, functions: &[Function]) -> Result<
         function,
         |_| true,
         true,
-        |region, scratch| region.check(scratch, &mut |_, _| {}),
-    )
+        true,
+        |_, region, scratch, dfs| region.check(scratch, dfs, &mut |_, _| {}),
+    )?;
+    Ok(())
 }
 
 /// Each `out` marks the returned ownership of a `mut` argument of the call just before it. The
@@ -256,43 +258,62 @@ pub(super) fn scope_release_states(
         return states;
     }
     let mut seen = FxHashMap::default();
+    let mut deferred = Vec::new();
     // `takes` and `mentions` fail only on mir the certifier rejects; then no region runs, and
     // every `release?` would stay unelaborated without a sign.
     let built = regions(
         function,
         |local| named[local.0],
         false,
-        |region, scratch| {
+        false,
+        |local, region, scratch, dfs| {
             seen.clear();
-            let observed = region.check(scratch, &mut |event, set| {
+            let has_dfs = dfs.is_some();
+            let observed = region.check(scratch, dfs, &mut |event, set| {
                 if matches!(event.effect, Effect::ScopeRelease | Effect::Free) {
                     *seen.entry((BlockId(event.block), event.at)).or_insert(0) |= set;
                 }
             });
             if observed.is_ok() {
-                states.extend(seen.drain());
+                if has_dfs {
+                    deferred.push((local, std::mem::take(&mut seen)));
+                } else {
+                    states.extend(seen.drain());
+                }
             }
-            Ok(())
+            observed
         },
     );
     debug_assert!(
         built.is_ok(),
         "the elaboration should see mir that breaks no rule of `takes` or `mentions`: {built:?}"
     );
+    if let Ok(dfs_violations) = built {
+        for (local, local_seen) in deferred {
+            if !dfs_violations.contains_key(&local) {
+                states.extend(local_seen);
+            }
+        }
+    }
     states
 }
 
 /// Builds what the regions share, then runs `each` on the region of each counted local that
-/// `wanted` takes, in order, up to its first error. Only with `clobbers` does a region check
-/// rule 3's clobbers, and does `regions` check the proofs of the writes through `Some`. Only
-/// `certify` asks for them, so the elaboration, which runs in release builds too, skips their
-/// cost.
+/// `wanted` takes, in order. Only with `clobbers` does a region check rule 3's clobbers, and
+/// does `regions` check the proofs of the writes through `Some`. Only `certify` asks for them,
+/// so the elaboration, which runs in release builds too, skips their cost.
 fn regions(
     function: &Function,
     wanted: impl Fn(LocalId) -> bool,
     clobbers: bool,
-    mut each: impl FnMut(&Region<'_>, &mut Scratch) -> Result<(), Violation>,
-) -> Result<(), Violation> {
+    stop_on_err: bool,
+    mut each: impl FnMut(
+        LocalId,
+        &Region<'_>,
+        &mut Scratch,
+        Option<&mut Vec<BorrowQuery>>,
+    ) -> Result<(), CheckError>,
+) -> Result<FxHashMap<LocalId, (usize, BlockId)>, Violation> {
     let graph = Graph::new(function);
     let tree = Tree::new(&graph);
     if clobbers {
@@ -305,12 +326,17 @@ fn regions(
     let env_mask = function.env_mask();
     let mut roots: FxHashMap<LocalId, RootKills> = FxHashMap::default();
     let mut root_kills_buf = Vec::new();
+    let mut dfs_targets: Vec<(TrieKind, CursorPos)> = Vec::new();
+    let mut all_queries: Vec<BorrowQuery> = Vec::new();
     let mut scratch = Scratch::new(function.blocks.len());
+    let mut first_inline_err: Option<CheckError> = None;
     for (i, local) in function.locals.iter().enumerate() {
         if local.counted && wanted(LocalId(i)) {
             let local_id = LocalId(i);
             root_kills_buf.clear();
-            let root = root(function, local_id).map(|root_id| {
+            dfs_targets.clear();
+            let root_id = root(function, local_id);
+            let root = root_id.map(|root_id| {
                 let entry = roots.entry(root_id).or_insert_with(|| {
                     RootKills::new(
                         &mentions.events[root_id.0],
@@ -320,16 +346,17 @@ fn regions(
                     )
                 });
                 let move_only_ancestors = local.move_only && function.locals[root_id.0].move_only;
-                let query = BorrowQuery {
-                    local: local_id,
-                    root: root_id,
-                    direct: &mentions.direct_borrows,
-                    borrow_events: mentions.events[local_id.0].len().max(1),
-                    tree: &tree,
-                };
-                entry.matching(query, move_only_ancestors, &mut root_kills_buf);
+                entry.matching(
+                    local_id,
+                    root_id,
+                    &mentions.direct_borrows,
+                    move_only_ancestors,
+                    &mut root_kills_buf,
+                    &mut dfs_targets,
+                );
                 (&*entry, root_kills_buf.as_slice())
             });
+            let query_start = all_queries.len();
             let region = Region {
                 function,
                 graph: &graph,
@@ -342,10 +369,79 @@ fn regions(
                 root,
                 clobbers: clobbers.as_ref().filter(|clobbers| clobbers.unstable[i]),
             };
-            each(&region, &mut scratch)?;
+            let dfs_buf = (!dfs_targets.is_empty()).then_some(&mut all_queries);
+            let res = each(local_id, &region, &mut scratch, dfs_buf);
+            let query_end = all_queries.len();
+            let attach = res.is_ok() || stop_on_err;
+            if attach
+                && query_end > query_start
+                && let Some(root_id) = root_id
+            {
+                let entry = roots
+                    .get_mut(&root_id)
+                    .expect("a root resolved before region check should exist in `roots`");
+                let slice = LocalQuerySlice {
+                    local: local_id,
+                    start: query_start,
+                    end: query_end,
+                };
+                for &(kind, pos) in &dfs_targets {
+                    entry.attach_dfs(kind, pos, slice);
+                }
+            } else if !attach {
+                all_queries.truncate(query_start);
+            }
+            if let Err(err) = res
+                && stop_on_err
+            {
+                first_inline_err = Some(err);
+                break;
+            }
         }
     }
-    Ok(())
+    let mut dfs_violations: FxHashMap<LocalId, (usize, BlockId)> = FxHashMap::default();
+    if !all_queries.is_empty() {
+        for root_kills in roots.values_mut() {
+            root_kills.run_dfs(&all_queries, &tree, &mut dfs_violations);
+        }
+    }
+    if !stop_on_err {
+        return Ok(dfs_violations);
+    }
+    first_violation(&dfs_violations, first_inline_err)?;
+    Ok(dfs_violations)
+}
+
+fn first_violation(
+    dfs_violations: &FxHashMap<LocalId, (usize, BlockId)>,
+    first_inline_err: Option<CheckError>,
+) -> Result<(), Violation> {
+    let earliest_dfs = dfs_violations
+        .iter()
+        .min_by_key(|&(&local, &(seq, _))| (local.0, seq))
+        .map(|(&local, &(seq, block))| (local, seq, block));
+    match (earliest_dfs, first_inline_err) {
+        (Some((local, dfs_seq, block)), Some(inline)) => {
+            if local.0 < inline.violation.local.0
+                || (local.0 == inline.violation.local.0 && dfs_seq <= inline.seq)
+            {
+                Err(Violation {
+                    block,
+                    local,
+                    rule: Rule::Borrow,
+                })
+            } else {
+                Err(inline.violation)
+            }
+        }
+        (Some((local, _, block)), None) => Err(Violation {
+            block,
+            local,
+            rule: Rule::Borrow,
+        }),
+        (None, Some(inline)) => Err(inline.violation),
+        (None, None) => Ok(()),
+    }
 }
 
 /// Where a binding's root is consumed, assigned, released or written.
@@ -437,25 +533,37 @@ enum DirectBorrow<'a> {
 }
 
 #[derive(Clone, Copy)]
-struct BorrowQuery<'a> {
+enum BorrowQuery {
+    /// Same-block check: any kill in `block` with `lo <= kill.at <= hi` violates `Rule::Borrow`.
+    Interval {
+        seq: usize,
+        block: usize,
+        lo: usize,
+        hi: usize,
+    },
+    /// Dominated-block cover check: any kill with `from <= pre <= to` violates `Rule::Borrow`.
+    Cover { seq: usize, from: usize, to: usize },
+}
+
+#[derive(Clone, Copy)]
+struct LocalQuerySlice {
     local: LocalId,
-    root: LocalId,
-    direct: &'a [DirectBorrow<'a>],
-    borrow_events: usize,
-    tree: &'a Tree,
+    start: usize,
+    end: usize,
 }
 
 #[derive(Clone, Copy)]
 enum CursorPos {
     Whole,
     At(usize),
-    Off { last_node: usize },
+    OffPlain(usize),
+    OffConst(usize),
+    OffAny(usize),
 }
 
 #[derive(Clone, Copy)]
 struct TrieCursor {
     pos: CursorPos,
-    wild_head: Option<usize>,
     fixed: bool,
 }
 
@@ -465,22 +573,18 @@ enum CursorState {
     Done(TrieCursor),
 }
 
+struct PendingDfs {
+    at_and_plain: Vec<Vec<LocalQuerySlice>>,
+    off_const: Vec<Vec<LocalQuerySlice>>,
+    off_any: Vec<Vec<LocalQuerySlice>>,
+}
+
 #[derive(Default)]
 struct KillNode {
     /// Writes ending at this node.
     exact: Kills,
     /// Writes ending strictly below this node.
     below: Kills,
-    /// Nearest strict ancestor with a non-empty `exact`.
-    parent_exact: Option<usize>,
-    /// Total `exact` events along this node and its `parent_exact` chain.
-    chain_events: usize,
-    /// Number of non-empty `exact` nodes along this node and its `parent_exact` chain.
-    chain_len: usize,
-    /// Accumulated ancestor-query work at this node before merging its chain.
-    ancestor_work: usize,
-    /// Lazily merged `exact` kills along this node and its `parent_exact` chain.
-    ancestors: Option<Kills>,
     children: FxHashMap<PathStep, usize>,
     /// Leaf summary of every write under any `ConstIndex` child.
     // shortcut: mixed constant and dynamic array indexes stop before later fields, upgrade if
@@ -492,7 +596,107 @@ struct KillNode {
 struct KillTrie {
     nodes: Vec<KillNode>,
     cursors: FxHashMap<LocalId, CursorState>,
-    wild_links: Vec<(usize, Option<usize>)>,
+    pending: Option<PendingDfs>,
+}
+
+enum DfsStep {
+    Enter(usize),
+    ExitRemoveExact(usize),
+    EnterConstGroup(usize),
+    EnterAnyGroup(usize),
+    ExitRemoveWild {
+        node: usize,
+        exact: bool,
+        below: bool,
+    },
+}
+
+fn add_kills(
+    kills: &Kills,
+    active_by_block: &mut BTreeMap<(usize, usize), usize>,
+    active_pres: &mut BTreeMap<usize, usize>,
+) {
+    count(kills.events.len() + kills.pres.len());
+    for event in &kills.events {
+        *active_by_block.entry((event.block, event.at)).or_insert(0) += 1;
+    }
+    for &pre in &kills.pres {
+        *active_pres.entry(pre).or_insert(0) += 1;
+    }
+}
+
+fn remove_kills(
+    kills: &Kills,
+    active_by_block: &mut BTreeMap<(usize, usize), usize>,
+    active_pres: &mut BTreeMap<usize, usize>,
+) {
+    count(kills.events.len() + kills.pres.len());
+    for event in &kills.events {
+        let key = (event.block, event.at);
+        if let std::collections::btree_map::Entry::Occupied(mut entry) = active_by_block.entry(key)
+        {
+            if *entry.get() == 1 {
+                entry.remove();
+            } else {
+                *entry.get_mut() -= 1;
+            }
+        } else {
+            unreachable!("`KillTrie::check_dfs` should remove only kill events it added");
+        }
+    }
+    for &pre in &kills.pres {
+        if let std::collections::btree_map::Entry::Occupied(mut entry) = active_pres.entry(pre) {
+            if *entry.get() == 1 {
+                entry.remove();
+            } else {
+                *entry.get_mut() -= 1;
+            }
+        } else {
+            unreachable!(
+                "`KillTrie::check_dfs` should remove only kill pre-order numbers it added"
+            );
+        }
+    }
+}
+
+fn run_queries(
+    slices: &[LocalQuerySlice],
+    queries: &[BorrowQuery],
+    active_by_block: &BTreeMap<(usize, usize), usize>,
+    active_pres: &BTreeMap<usize, usize>,
+    tree: &Tree,
+    violations: &mut FxHashMap<LocalId, (usize, BlockId)>,
+) {
+    for slice in slices {
+        for &query in &queries[slice.start..slice.end] {
+            count(1);
+            let hit = match query {
+                BorrowQuery::Interval { seq, block, lo, hi } => active_by_block
+                    .range((block, lo)..=(block, hi))
+                    .next()
+                    .map(|_| (seq, BlockId(block))),
+                BorrowQuery::Cover { seq, from, to } => active_pres
+                    .range(from..=to)
+                    .next()
+                    .map(|(&pre, _)| (seq, BlockId(tree.at(pre)))),
+            };
+            if let Some((seq, block)) = hit {
+                match violations.entry(slice.local) {
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert((seq, block));
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut entry) => {
+                        if seq < entry.get().0 {
+                            *entry.get_mut() = (seq, block);
+                        }
+                    }
+                }
+                // `queries[slice.start..slice.end]` is emitted in ascending `seq` order, so
+                // the first hit for `slice.local` gives its least `seq` in this trie.
+                break;
+            }
+        }
+    }
 }
 
 impl KillTrie {
@@ -500,7 +704,7 @@ impl KillTrie {
         KillTrie {
             nodes: vec![KillNode::default()],
             cursors: FxHashMap::default(),
-            wild_links: Vec::new(),
+            pending: None,
         }
     }
 
@@ -549,28 +753,11 @@ impl KillTrie {
             node.exact.finalize(tree);
             node.below.finalize(tree);
         }
-        let mut stack = vec![(0usize, None::<usize>)];
-        while let Some((node, nearest)) = stack.pop() {
-            self.nodes[node].parent_exact = nearest;
-            let (parent_events, parent_len) = nearest.map_or((0, 0), |parent| {
-                (
-                    self.nodes[parent].chain_events,
-                    self.nodes[parent].chain_len,
-                )
-            });
-            let exact_len = self.nodes[node].exact.events.len();
-            self.nodes[node].chain_events = parent_events + exact_len;
-            self.nodes[node].chain_len = parent_len + usize::from(exact_len > 0);
-            let next_nearest = if exact_len == 0 { nearest } else { Some(node) };
-            for &child in self.nodes[node].children.values() {
-                stack.push((child, next_nearest));
-            }
-        }
     }
 
     #[deny(clippy::wildcard_enum_match_arm)]
     fn advance(
-        &mut self,
+        &self,
         mut cursor: TrieCursor,
         projections: &[Projection],
         merged: bool,
@@ -584,26 +771,15 @@ impl KillTrie {
                 break;
             };
             let step = path_step(projection);
-            match step {
-                PathStep::ConstIndex(_) => {
-                    if let Some(&ai) = self.nodes[node].children.get(&PathStep::AnyIndex) {
-                        let head = self.wild_links.len();
-                        self.wild_links.push((ai, cursor.wild_head));
-                        cursor.wild_head = Some(head);
-                    }
-                }
-                PathStep::AnyIndex => {
-                    if let Some(summary) = self.nodes[node].any_const_index {
-                        let head = self.wild_links.len();
-                        self.wild_links.push((summary, cursor.wild_head));
-                        cursor.wild_head = Some(head);
-                    }
-                }
-                PathStep::Field(_) | PathStep::Some | PathStep::Box | PathStep::Payload => {}
-            }
             cursor.pos = match self.nodes[node].children.get(&step).copied() {
                 Some(child) => CursorPos::At(child),
-                None => CursorPos::Off { last_node: node },
+                None => match step {
+                    PathStep::ConstIndex(_) => CursorPos::OffConst(node),
+                    PathStep::AnyIndex => CursorPos::OffAny(node),
+                    PathStep::Field(_) | PathStep::Some | PathStep::Box | PathStep::Payload => {
+                        CursorPos::OffPlain(node)
+                    }
+                },
             };
             if step == PathStep::Payload {
                 cursor.fixed = true;
@@ -631,7 +807,6 @@ impl KillTrie {
             if cur == root {
                 break TrieCursor {
                     pos: CursorPos::At(0),
-                    wild_head: None,
                     fixed: false,
                 };
             }
@@ -640,7 +815,6 @@ impl KillTrie {
                 Some(CursorState::Visiting) => {
                     break TrieCursor {
                         pos: CursorPos::Whole,
-                        wild_head: None,
                         fixed: true,
                     };
                 }
@@ -660,7 +834,6 @@ impl KillTrie {
                 DirectBorrow::None | DirectBorrow::Whole => {
                     let whole = TrieCursor {
                         pos: CursorPos::Whole,
-                        wild_head: None,
                         fixed: true,
                     };
                     self.cursors.insert(cur, CursorState::Done(whole));
@@ -675,62 +848,17 @@ impl KillTrie {
         resolved
     }
 
-    fn push_ancestors(
-        &mut self,
-        start: usize,
-        borrow_events: usize,
-        kind: TrieKind,
-        tree: &Tree,
-        out: &mut Vec<KillRef>,
-    ) {
-        let top = if !self.nodes[start].exact.events.is_empty() {
-            start
-        } else if let Some(parent) = self.nodes[start].parent_exact {
-            parent
-        } else {
-            return;
-        };
-        if self.nodes[top].parent_exact.is_none() {
-            out.push(KillRef::Exact(kind, top));
-            return;
-        }
-        if self.nodes[top].ancestors.is_some() {
-            count(1);
-            out.push(KillRef::Ancestors(kind, top));
-            return;
-        }
-        self.nodes[top].ancestor_work = self.nodes[top]
-            .ancestor_work
-            .saturating_add(self.nodes[top].chain_len.saturating_mul(borrow_events));
-        if self.nodes[top].ancestor_work >= self.nodes[top].chain_events {
-            let mut merged = Vec::with_capacity(self.nodes[top].chain_events);
-            let mut cur = Some(top);
-            while let Some(node) = cur {
-                merged.extend_from_slice(&self.nodes[node].exact.events);
-                cur = self.nodes[node].parent_exact;
-            }
-            merged.sort_unstable_by_key(|event| (event.block, event.at));
-            count(merged.len());
-            self.nodes[top].ancestors = Some(Kills::from_events(merged, tree));
-            out.push(KillRef::Ancestors(kind, top));
-            return;
-        }
-        let mut cur = Some(top);
-        while let Some(node) = cur {
-            count(1);
-            out.push(KillRef::Exact(kind, node));
-            cur = self.nodes[node].parent_exact;
-        }
-    }
-
+    #[deny(clippy::wildcard_enum_match_arm)]
     fn collect(
         &mut self,
-        query: BorrowQuery<'_>,
-        skip_ancestors: bool,
+        local: LocalId,
+        root: LocalId,
+        direct: &[DirectBorrow<'_>],
         kind: TrieKind,
         out: &mut Vec<KillRef>,
+        dfs_targets: &mut Vec<(TrieKind, CursorPos)>,
     ) {
-        let cursor = self.cursor(query.local, query.root, query.direct);
+        let cursor = self.cursor(local, root, direct);
         count(1);
         match cursor.pos {
             CursorPos::Whole => {
@@ -745,30 +873,226 @@ impl KillTrie {
                 if !self.nodes[node].below.events.is_empty() {
                     out.push(KillRef::Below(kind, node));
                 }
-                if !skip_ancestors {
-                    self.push_ancestors(node, query.borrow_events, kind, query.tree, out);
+                dfs_targets.push((kind, cursor.pos));
+            }
+            CursorPos::OffPlain(_) | CursorPos::OffConst(_) | CursorPos::OffAny(_) => {
+                dfs_targets.push((kind, cursor.pos));
+            }
+        }
+    }
+
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn attach_dfs(&mut self, pos: CursorPos, slice: LocalQuerySlice) {
+        let node_count = self.nodes.len();
+        let pending = self.pending.get_or_insert_with(|| PendingDfs {
+            at_and_plain: vec![Vec::new(); node_count],
+            off_const: vec![Vec::new(); node_count],
+            off_any: vec![Vec::new(); node_count],
+        });
+        match pos {
+            CursorPos::Whole => {}
+            CursorPos::At(node) | CursorPos::OffPlain(node) => {
+                pending.at_and_plain[node].push(slice);
+            }
+            CursorPos::OffConst(node) => {
+                pending.off_const[node].push(slice);
+            }
+            CursorPos::OffAny(node) => {
+                pending.off_any[node].push(slice);
+            }
+        }
+    }
+
+    fn active_subtrees(&self, pending: &PendingDfs) -> Vec<bool> {
+        let mut has_queries = vec![false; self.nodes.len()];
+        for node in (0..self.nodes.len()).rev() {
+            let mut active = !pending.at_and_plain[node].is_empty()
+                || !pending.off_const[node].is_empty()
+                || !pending.off_any[node].is_empty();
+            if !active {
+                for &child in self.nodes[node].children.values() {
+                    debug_assert!(
+                        child > node,
+                        "trie children should have larger ids than their parents"
+                    );
+                    if has_queries[child] {
+                        active = true;
+                        break;
+                    }
                 }
             }
-            CursorPos::Off { last_node } => {
-                if !skip_ancestors {
-                    self.push_ancestors(last_node, query.borrow_events, kind, query.tree, out);
+            has_queries[node] = active;
+        }
+        has_queries
+    }
+
+    fn push_wild_kills(
+        &self,
+        wild: usize,
+        skip_ancestors: bool,
+        active_by_block: &mut BTreeMap<(usize, usize), usize>,
+        active_pres: &mut BTreeMap<usize, usize>,
+        stack: &mut Vec<DfsStep>,
+    ) {
+        let add_exact = !skip_ancestors && !self.nodes[wild].exact.events.is_empty();
+        let add_below = !self.nodes[wild].below.events.is_empty();
+        if add_exact {
+            add_kills(&self.nodes[wild].exact, active_by_block, active_pres);
+        }
+        if add_below {
+            add_kills(&self.nodes[wild].below, active_by_block, active_pres);
+        }
+        if add_exact || add_below {
+            stack.push(DfsStep::ExitRemoveWild {
+                node: wild,
+                exact: add_exact,
+                below: add_below,
+            });
+        }
+    }
+
+    /// Runs one iterative DFS over `self` while maintaining ref-counted active kills.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps the five iterative DFS state transitions together in one loop"
+    )]
+    fn check_dfs(
+        &self,
+        skip_ancestors: bool,
+        queries: &[BorrowQuery],
+        tree: &Tree,
+        violations: &mut FxHashMap<LocalId, (usize, BlockId)>,
+    ) {
+        let Some(pending) = self.pending.as_ref() else {
+            return;
+        };
+        let has_queries = self.active_subtrees(pending);
+        if !has_queries[0] {
+            return;
+        }
+        let mut active_by_block: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        let mut active_pres: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut stack = vec![DfsStep::Enter(0)];
+        while let Some(step) = stack.pop() {
+            match step {
+                DfsStep::Enter(node) => {
+                    if !skip_ancestors && !self.nodes[node].exact.events.is_empty() {
+                        add_kills(
+                            &self.nodes[node].exact,
+                            &mut active_by_block,
+                            &mut active_pres,
+                        );
+                        stack.push(DfsStep::ExitRemoveExact(node));
+                    }
+                    run_queries(
+                        &pending.at_and_plain[node],
+                        queries,
+                        &active_by_block,
+                        &active_pres,
+                        tree,
+                        violations,
+                    );
+                    let any_child_active = self.nodes[node]
+                        .children
+                        .get(&PathStep::AnyIndex)
+                        .is_some_and(|&ai| has_queries[ai]);
+                    if !pending.off_any[node].is_empty() || any_child_active {
+                        stack.push(DfsStep::EnterAnyGroup(node));
+                    }
+                    let const_child_active =
+                        self.nodes[node].children.iter().any(|(&st, &child)| {
+                            matches!(st, PathStep::ConstIndex(_)) && has_queries[child]
+                        });
+                    if !pending.off_const[node].is_empty() || const_child_active {
+                        stack.push(DfsStep::EnterConstGroup(node));
+                    }
+                    for (&st, &child) in &self.nodes[node].children {
+                        if matches!(
+                            st,
+                            PathStep::Field(_) | PathStep::Some | PathStep::Box | PathStep::Payload
+                        ) && has_queries[child]
+                        {
+                            stack.push(DfsStep::Enter(child));
+                        }
+                    }
+                }
+                DfsStep::EnterConstGroup(node) => {
+                    if let Some(&ai) = self.nodes[node].children.get(&PathStep::AnyIndex) {
+                        self.push_wild_kills(
+                            ai,
+                            skip_ancestors,
+                            &mut active_by_block,
+                            &mut active_pres,
+                            &mut stack,
+                        );
+                    }
+                    run_queries(
+                        &pending.off_const[node],
+                        queries,
+                        &active_by_block,
+                        &active_pres,
+                        tree,
+                        violations,
+                    );
+                    for (&st, &child) in &self.nodes[node].children {
+                        if matches!(st, PathStep::ConstIndex(_)) && has_queries[child] {
+                            stack.push(DfsStep::Enter(child));
+                        }
+                    }
+                }
+                DfsStep::EnterAnyGroup(node) => {
+                    if let Some(summary) = self.nodes[node].any_const_index {
+                        self.push_wild_kills(
+                            summary,
+                            skip_ancestors,
+                            &mut active_by_block,
+                            &mut active_pres,
+                            &mut stack,
+                        );
+                    }
+                    run_queries(
+                        &pending.off_any[node],
+                        queries,
+                        &active_by_block,
+                        &active_pres,
+                        tree,
+                        violations,
+                    );
+                    if let Some(&ai) = self.nodes[node].children.get(&PathStep::AnyIndex)
+                        && has_queries[ai]
+                    {
+                        stack.push(DfsStep::Enter(ai));
+                    }
+                }
+                DfsStep::ExitRemoveWild { node, exact, below } => {
+                    if below {
+                        remove_kills(
+                            &self.nodes[node].below,
+                            &mut active_by_block,
+                            &mut active_pres,
+                        );
+                    }
+                    if exact {
+                        remove_kills(
+                            &self.nodes[node].exact,
+                            &mut active_by_block,
+                            &mut active_pres,
+                        );
+                    }
+                }
+                DfsStep::ExitRemoveExact(node) => {
+                    remove_kills(
+                        &self.nodes[node].exact,
+                        &mut active_by_block,
+                        &mut active_pres,
+                    );
                 }
             }
         }
-        if !matches!(cursor.pos, CursorPos::Whole) {
-            let mut head = cursor.wild_head;
-            while let Some(link) = head {
-                count(1);
-                let (wild_node, prev) = self.wild_links[link];
-                if !skip_ancestors && !self.nodes[wild_node].exact.events.is_empty() {
-                    out.push(KillRef::Exact(kind, wild_node));
-                }
-                if !self.nodes[wild_node].below.events.is_empty() {
-                    out.push(KillRef::Below(kind, wild_node));
-                }
-                head = prev;
-            }
-        }
+        debug_assert!(
+            active_by_block.is_empty() && active_pres.is_empty(),
+            "`KillTrie::check_dfs` should leave active kill maps empty after DFS"
+        );
     }
 }
 
@@ -785,7 +1109,6 @@ enum KillRef {
     Whole,
     Exact(TrieKind, usize),
     Below(TrieKind, usize),
-    Ancestors(TrieKind, usize),
 }
 
 struct TrieKills {
@@ -869,9 +1192,12 @@ impl RootKills {
 
     fn matching(
         &mut self,
-        query: BorrowQuery<'_>,
+        local: LocalId,
+        root: LocalId,
+        direct: &[DirectBorrow<'_>],
         move_only_ancestors: bool,
         out: &mut Vec<KillRef>,
+        dfs_targets: &mut Vec<(TrieKind, CursorPos)>,
     ) {
         match self {
             RootKills::Flat(kills) => {
@@ -885,15 +1211,62 @@ impl RootKills {
                 if !trie.whole_kills.events.is_empty() {
                     out.push(KillRef::Whole);
                 }
-                trie.writes.collect(query, false, TrieKind::Writes, out);
+                trie.writes
+                    .collect(local, root, direct, TrieKind::Writes, out, dfs_targets);
                 if move_only_ancestors {
                     if let Some(unique_full) = &mut trie.make_unique_full {
-                        unique_full.collect(query, true, TrieKind::UniqueFull, out);
+                        unique_full.collect(
+                            local,
+                            root,
+                            direct,
+                            TrieKind::UniqueFull,
+                            out,
+                            dfs_targets,
+                        );
                     }
                 } else if let Some(unique) = &mut trie.make_unique {
-                    unique.collect(query, false, TrieKind::Unique, out);
+                    unique.collect(local, root, direct, TrieKind::Unique, out, dfs_targets);
                 }
             }
+        }
+    }
+
+    fn attach_dfs(&mut self, kind: TrieKind, pos: CursorPos, slice: LocalQuerySlice) {
+        let RootKills::Trie(kills) = self else {
+            unreachable!(
+                "`RootKills::matching` should only queue DFS targets for `RootKills::Trie`"
+            );
+        };
+        match kind {
+            TrieKind::Writes => kills.writes.attach_dfs(pos, slice),
+            TrieKind::Unique => kills
+                .make_unique
+                .as_mut()
+                .expect("`RootKills::matching` should only queue `Unique` when present")
+                .attach_dfs(pos, slice),
+            TrieKind::UniqueFull => kills
+                .make_unique_full
+                .as_mut()
+                .expect("`RootKills::matching` should only queue `UniqueFull` when present")
+                .attach_dfs(pos, slice),
+        }
+    }
+
+    fn run_dfs(
+        &self,
+        queries: &[BorrowQuery],
+        tree: &Tree,
+        violations: &mut FxHashMap<LocalId, (usize, BlockId)>,
+    ) {
+        let RootKills::Trie(kills) = self else {
+            return;
+        };
+        kills.writes.check_dfs(false, queries, tree, violations);
+        if let Some(unique) = &kills.make_unique {
+            unique.check_dfs(false, queries, tree, violations);
+        }
+        if let Some(unique_full) = &kills.make_unique_full {
+            unique_full.check_dfs(true, queries, tree, violations);
         }
     }
 
@@ -920,10 +1293,6 @@ impl RootKills {
             (RootKills::Trie(trie), KillRef::Whole) => &trie.whole_kills,
             (_, KillRef::Exact(kind, node)) => &self.trie(kind).nodes[node].exact,
             (_, KillRef::Below(kind, node)) => &self.trie(kind).nodes[node].below,
-            (_, KillRef::Ancestors(kind, node)) => self.trie(kind).nodes[node]
-                .ancestors
-                .as_ref()
-                .expect("`push_ancestors` should populate `ancestors` before returning its ref"),
             _ => unreachable!("`RootKills::matching` should only push refs valid for `self`"),
         }
     }
@@ -1014,7 +1383,8 @@ impl Clobbers {
 thread_local! {
     /// How much of the function's structure the certifier has touched on this thread.
     /// Counts each control-flow edge, dominator tree read, range table entry, and wavelet step.
-    /// Also counts each root-kill trie step, cursor step, ancestor-merge step, and `return` read.
+    /// Also counts each trie insert, cursor step, DFS map insert or remove, DFS query, and
+    /// `return` read.
     /// Reads of `Shape` vectors (`component`, `join_at`) that pair with a counted edge are not
     /// counted again.
     pub(super) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -2790,6 +3160,11 @@ fn group<T: Copy + Default>(
     at[0] = 0;
 }
 
+struct CheckError {
+    violation: Violation,
+    seq: usize,
+}
+
 /// One local's region.
 struct Region<'a> {
     function: &'a Function,
@@ -2820,8 +3195,9 @@ impl Region<'_> {
     fn check(
         &self,
         scratch: &mut Scratch,
+        mut dfs_queries: Option<&mut Vec<BorrowQuery>>,
         observe: &mut impl FnMut(&Event, States),
-    ) -> Result<(), Violation> {
+    ) -> Result<(), CheckError> {
         let param = self.local.0 < self.function.params;
         if self.events.is_empty() && !param {
             // Lowering never reached the local: dead code after a `return`.
@@ -2829,7 +3205,10 @@ impl Region<'_> {
         }
         for event in self.events {
             if !self.tree.reachable(self.scope) || !self.tree.dominates(self.scope, event.block) {
-                return Err(self.violation(event.block, Rule::Scope));
+                return Err(CheckError {
+                    violation: self.violation(event.block, Rule::Scope),
+                    seq: 0,
+                });
             }
         }
         let outside = self.nodes(scratch);
@@ -2852,6 +3231,7 @@ impl Region<'_> {
         s.queue.clear();
         s.queue.push(Reverse(0));
         s.queued[0] = true;
+        let mut seq = 0;
         while let Some(Reverse(i)) = s.queue.pop() {
             s.queued[i] = false;
             let block = s.blocks[i];
@@ -2862,7 +3242,8 @@ impl Region<'_> {
             for &(from, pred) in &s.inputs[s.input_at[i]..s.input_at[i + 1]] {
                 states |= self.edge(s.blocks[from], s.out[from], pred, block);
             }
-            let (out, back) = self.transfer(s, i, states, observe)?;
+            let (out, back) =
+                self.transfer(s, i, states, &mut seq, dfs_queries.as_deref_mut(), observe)?;
             if back & ENDED != 0 && from_outside & ENDED == 0 {
                 from_outside |= ENDED;
                 // The queue takes the least node first, so the scope block is never queued here.
@@ -3029,13 +3410,19 @@ impl Region<'_> {
     /// Node `i`'s set at its end, and the states that leave the region from it or from the
     /// blocks it covers (those of its subtree outside its node children's) along a path back
     /// to the scope block. Checks the rules on the way.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps one block's event loop, kill checks, and subtree covers together"
+    )]
     fn transfer(
         &self,
         s: &mut Scratch,
         i: usize,
         mut states: States,
+        seq: &mut usize,
+        mut dfs_queries: Option<&mut Vec<BorrowQuery>>,
         observe: &mut impl FnMut(&Event, States),
-    ) -> Result<(States, States), Violation> {
+    ) -> Result<(States, States), CheckError> {
         let block = s.blocks[i];
         s.kill_ranges.clear();
         if let Some((root, refs)) = self.root {
@@ -3056,7 +3443,26 @@ impl Region<'_> {
             })
         };
         let mut previous = 0;
+        let mut prev_checked_end: Option<usize> = None;
         for event in events {
+            let gap = match prev_checked_end {
+                None => Some((0, event.at)),
+                Some(prev) if prev < event.at => Some((prev + 1, event.at)),
+                Some(_) => None,
+            };
+            prev_checked_end = Some(event.at);
+            if states & BORROWED != 0
+                && let Some((lo, hi)) = gap
+                && let Some(queries) = dfs_queries.as_deref_mut()
+            {
+                queries.push(BorrowQuery::Interval {
+                    seq: *seq,
+                    block,
+                    lo,
+                    hi,
+                });
+                *seq += 1;
+            }
             // The root's kills in a statement come before the statement's own effects, and its
             // clobber after them: a call reads its arguments first.
             if let Some((root, _)) = self.root {
@@ -3073,29 +3479,62 @@ impl Region<'_> {
                     }
                 }
                 if killed && states & BORROWED != 0 {
-                    return Err(self.violation(block, Rule::Borrow));
+                    return Err(CheckError {
+                        violation: self.violation(block, Rule::Borrow),
+                        seq: *seq,
+                    });
                 }
             }
             if clobbered(previous, event.at) && states & BORROWED != 0 {
-                return Err(self.violation(block, Rule::Borrow));
+                return Err(CheckError {
+                    violation: self.violation(block, Rule::Borrow),
+                    seq: *seq,
+                });
             }
             previous = event.at;
             observe(event, states);
-            states = self.apply(block, event, states)?;
+            states = self
+                .apply(block, event, states)
+                .map_err(|violation| CheckError {
+                    violation,
+                    seq: *seq,
+                })?;
+        }
+        if states & BORROWED != 0
+            && let Some(queries) = dfs_queries.as_deref_mut()
+        {
+            let lo = prev_checked_end.map_or(0, |prev| prev + 1);
+            queries.push(BorrowQuery::Interval {
+                seq: *seq,
+                block,
+                lo,
+                hi: usize::MAX,
+            });
+            *seq += 1;
         }
         let end = self.function.blocks[block].stmts.len();
         let remaining_kill = s.kill_ranges.iter().any(|&(_, start, end)| start < end);
         if (remaining_kill || clobbered(previous, end)) && states & BORROWED != 0 {
-            return Err(self.violation(block, Rule::Borrow));
+            return Err(CheckError {
+                violation: self.violation(block, Rule::Borrow),
+                seq: *seq,
+            });
         }
         if let Terminator::Return(_) = self.function.blocks[block].term {
-            self.at_return(block, states)?;
+            self.at_return(block, states)
+                .map_err(|violation| CheckError {
+                    violation,
+                    seq: *seq,
+                })?;
         }
         let mut back = 0;
         for &to in self.graph.succs(block) {
             if !self.tree.dominates(self.scope, to) {
                 let states = self.edge(block, states, block, to);
-                self.leave(block, states)?;
+                self.leave(block, states).map_err(|violation| CheckError {
+                    violation,
+                    seq: *seq,
+                })?;
                 if self.shape.component[to] == self.shape.component[block] {
                     back |= states;
                 }
@@ -3111,7 +3550,7 @@ impl Region<'_> {
                 tree.last(block) + 1
             };
             if from < to {
-                back |= self.cover(from, to - 1, states)?;
+                back |= self.cover(from, to - 1, states, seq, dfs_queries.as_deref_mut())?;
             }
             if child >= s.end[i] {
                 break;
@@ -3125,18 +3564,45 @@ impl Region<'_> {
     /// Checks the blocks at pre-order `from..=to`, which hold `states` throughout: the root's
     /// kills, the returns and the exits. The states that leave the region from them along a
     /// path back to the scope block.
-    fn cover(&self, from: usize, to: usize, states: States) -> Result<States, Violation> {
+    fn cover(
+        &self,
+        from: usize,
+        to: usize,
+        states: States,
+        seq: &mut usize,
+        dfs_queries: Option<&mut Vec<BorrowQuery>>,
+    ) -> Result<States, CheckError> {
         if states & BORROWED != 0 {
-            let root = self
-                .root
-                .into_iter()
-                .flat_map(|(root, refs)| refs.iter().map(move |&kref| &root.get(kref).pres));
-            let clobbers = self.clobbers.map(|clobbers| &clobbers.pres);
-            for kills in root.chain(clobbers) {
+            if let Some((root, refs)) = self.root {
+                for &kref in refs {
+                    let kills = &root.get(kref).pres;
+                    count(1);
+                    let at = kills.partition_point(|&pre| pre < from);
+                    if kills.get(at).is_some_and(|&pre| pre <= to) {
+                        return Err(CheckError {
+                            violation: self.violation(self.tree.at(kills[at]), Rule::Borrow),
+                            seq: *seq,
+                        });
+                    }
+                }
+            }
+            if let Some(queries) = dfs_queries {
+                queries.push(BorrowQuery::Cover {
+                    seq: *seq,
+                    from,
+                    to,
+                });
+                *seq += 1;
+            }
+            if let Some(clobbers) = self.clobbers {
+                let kills = &clobbers.pres;
                 count(1);
                 let at = kills.partition_point(|&pre| pre < from);
                 if kills.get(at).is_some_and(|&pre| pre <= to) {
-                    return Err(self.violation(self.tree.at(kills[at]), Rule::Borrow));
+                    return Err(CheckError {
+                        violation: self.violation(self.tree.at(kills[at]), Rule::Borrow),
+                        seq: *seq,
+                    });
                 }
             }
         }
@@ -3146,14 +3612,22 @@ impl Region<'_> {
             let at = (from..=to)
                 .find(|&pre| self.shape.returns(pre, pre))
                 .expect("a range with a return should hold a return block");
-            self.at_return(self.tree.at(at), states)?;
+            self.at_return(self.tree.at(at), states)
+                .map_err(|violation| CheckError {
+                    violation,
+                    seq: *seq,
+                })?;
         }
         let depth = self.tree.depth(self.scope);
         let at = self.shape.meet.argmin(from, to);
         if self.shape.meet.get(at) as usize >= depth {
             return Ok(0);
         }
-        self.leave(self.tree.at(at), states)?;
+        self.leave(self.tree.at(at), states)
+            .map_err(|violation| CheckError {
+                violation,
+                seq: *seq,
+            })?;
         if (self.shape.back.min(from, to) as usize) < depth {
             Ok(states)
         } else {

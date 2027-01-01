@@ -7596,7 +7596,7 @@ fn certify_should_scale_linearly_on_live_borrows_across_disjoint_writes() {
 fn overlapping_writes_under_live_borrow_should_stay_rejected() {
     // Each builder takes `end_before` (false = negative violation, true = positive twin).
     type Row = (&'static str, fn(bool) -> (Function, Violation));
-    let rows: [Row; 29] = [
+    let rows: [Row; 30] = [
         (
             "pairs shortcut overlapping write, unchanged",
             |end_before| {
@@ -8145,20 +8145,27 @@ fn overlapping_writes_under_live_borrow_should_stay_rejected() {
                 let root = counted_param(&mut b, "root", object());
                 let x = b.local("x", Type::STRING);
                 b.owner(x, root);
+                let deep = place_with(
+                    root,
+                    vec![
+                        Projection::StructField { index: 0 },
+                        Projection::StructField { index: 0 },
+                    ],
+                );
                 // Chain `bb0 -> bb2 -> bb1` gives `pre(bb2) < pre(bb1)` while block index has
-                // `1 < 2`, so `bb1`'s write enters `pres` before `bb2`'s.
+                // `1 < 2`, so `bb1`'s write enters `below.pres` before `bb2`'s.
                 b.block(vec![assign(x, Rvalue::Borrow(field_at(root, 0)))], goto(2));
                 let mut bb1 = Vec::new();
                 if !end_before {
                     bb1.push(Statement::End(x));
                 }
-                bb1.extend([store_int(field_at(root, 0)), Statement::Release(root)]);
+                bb1.extend([store_int(deep.clone()), Statement::Release(root)]);
                 b.block(bb1, ret());
                 let mut bb2 = Vec::new();
                 if end_before {
                     bb2.push(Statement::End(x));
                 }
-                bb2.push(store_int(field_at(root, 0)));
+                bb2.push(store_int(deep));
                 b.block(bb2, goto(1));
                 (
                     b.finish(),
@@ -8600,9 +8607,9 @@ fn overlapping_writes_under_live_borrow_should_stay_rejected() {
             },
         ),
         (
-            "unmaterialized ancestor chain rejects ancestor write under live borrow, unchanged",
+            "repeated ancestor writes reject live descendant borrow, unchanged",
             |end_before| {
-                let mut b = Builder::new("unmaterialized_ancestor_chain");
+                let mut b = Builder::new("repeated_ancestor_writes");
                 let root = counted_param(&mut b, "root", object());
                 let t = b.local("t", Type::STRING);
                 b.owner(t, root);
@@ -8623,7 +8630,6 @@ fn overlapping_writes_under_live_borrow_should_stay_rejected() {
                         Statement::End(t),
                     ]);
                 }
-                // Extra ancestor writes keep `chain_events` above `ancestor_work` for one borrow.
                 for _ in 0..9 {
                     stmts.push(store_int(field_at(root, 0)));
                 }
@@ -8632,6 +8638,41 @@ fn overlapping_writes_under_live_borrow_should_stay_rejected() {
                 b.block(stmts, ret());
                 (
                     b.finish(),
+                    Violation {
+                        block: BlockId(0),
+                        local: t,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
+        (
+            "const-index descendant write while dynamic index borrowed, unchanged",
+            |end_before| {
+                let mut b = Builder::new("const_descendant_dyn_borrow");
+                let xs = b.param("xs", Type::array(object()));
+                let i = b.param("i", Type::I64);
+                let t = counted_local(&mut b, "t", object());
+                b.owner(t, xs);
+                let mut stmts = vec![assign(
+                    t,
+                    Rvalue::Borrow(place_with(xs, vec![local_index(i)])),
+                )];
+                let write = store_int(place_with(
+                    xs,
+                    vec![const_index(0), Projection::StructField { index: 0 }],
+                ));
+                if end_before {
+                    stmts.extend([Statement::End(t), write]);
+                } else {
+                    stmts.extend([write, show(read(t)), Statement::End(t)]);
+                }
+                stmts.push(Statement::Release(xs));
+                b.block(stmts, ret());
+                let mut f = b.finish();
+                mark_move_only(&mut f, &[xs, t]);
+                (
+                    f,
                     Violation {
                         block: BlockId(0),
                         local: t,
@@ -8689,11 +8730,11 @@ fn overlapping_writes_under_live_borrow_should_stay_rejected() {
 #[test]
 #[expect(
     clippy::too_many_lines,
-    reason = "four merged-path and payload-projection soundness cases with positive twins"
+    reason = "five merged-path and payload-projection soundness cases with positive twins"
 )]
 fn merged_and_payload_borrow_writes_should_be_rejected() {
     type Row = (&'static str, fn(bool) -> (Function, Violation));
-    let rows: [Row; 4] = [
+    let rows: [Row; 5] = [
         (
             "chained borrow after root-merged field borrow overlaps branch field write",
             |end_before| {
@@ -8915,6 +8956,57 @@ fn merged_and_payload_borrow_writes_should_be_rejected() {
                 )
             },
         ),
+        (
+            "chained borrow after shorter-then-longer merged path overlaps deeper field write",
+            |end_before| {
+                let mut b = Builder::new("merged_shorter_then_longer_overlap");
+                let c = b.param("c", Type::BOOL);
+                let root = counted_param(&mut b, "root", object());
+                let t = counted_local(&mut b, "t", object());
+                let u = b.local("u", Type::STRING);
+                b.owner(t, root);
+                b.owner(u, root);
+                b.block(vec![], branch(c, 1, 2));
+                b.block(vec![assign(t, Rvalue::Borrow(field_at(root, 0)))], goto(3));
+                b.block(
+                    vec![assign(
+                        t,
+                        Rvalue::Borrow(place_with(
+                            root,
+                            vec![
+                                Projection::StructField { index: 0 },
+                                Projection::StructField { index: 1 },
+                            ],
+                        )),
+                    )],
+                    goto(3),
+                );
+                let write = store_int(place_with(
+                    root,
+                    vec![
+                        Projection::StructField { index: 0 },
+                        Projection::StructField { index: 1 },
+                        Projection::StructField { index: 2 },
+                    ],
+                ));
+                let mut exit = vec![assign(u, Rvalue::Borrow(field_at(t, 2))), Statement::End(t)];
+                if end_before {
+                    exit.extend([Statement::End(u), write]);
+                } else {
+                    exit.extend([write, show(read(u)), Statement::End(u)]);
+                }
+                exit.push(Statement::Release(root));
+                b.block(exit, ret());
+                (
+                    b.finish(),
+                    Violation {
+                        block: BlockId(3),
+                        local: u,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
     ];
     let mut failures = Vec::new();
     for (label, build) in rows {
@@ -8936,11 +9028,11 @@ fn merged_and_payload_borrow_writes_should_be_rejected() {
 #[test]
 #[expect(
     clippy::too_many_lines,
-    reason = "five move-only descendant make_unique soundness cases with positive twins"
+    reason = "six move-only descendant make_unique soundness cases with positive twins"
 )]
 fn move_only_descendant_make_unique_writes_should_be_rejected() {
     type Row = (&'static str, fn(bool) -> (Function, Violation));
-    let rows: [Row; 5] = [
+    let rows: [Row; 6] = [
         (
             "move-only whole array borrow overlaps descendant make_unique through index",
             |end_before| {
@@ -9124,6 +9216,45 @@ fn move_only_descendant_make_unique_writes_should_be_rejected() {
                     xs,
                     vec![
                         local_index(i),
+                        Projection::StructField { index: 0 },
+                        const_index(0),
+                    ],
+                ));
+                if end_before {
+                    stmts.extend([Statement::End(x), write]);
+                } else {
+                    stmts.extend([write, show(read(x)), Statement::End(x)]);
+                }
+                stmts.push(Statement::Release(xs));
+                b.block(stmts, ret());
+                let mut f = b.finish();
+                mark_move_only(&mut f, &[xs, x]);
+                (
+                    f,
+                    Violation {
+                        block: BlockId(0),
+                        local: x,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
+        (
+            "move-only dynamic-index borrow overlaps const-index descendant make_unique",
+            |end_before| {
+                let mut b = Builder::new("mo_dyn_borrow_const_descendant_mu");
+                let xs = b.param("xs", Type::array(object()));
+                let i = b.param("i", Type::I64);
+                let x = counted_local(&mut b, "x", object());
+                b.owner(x, xs);
+                let mut stmts = vec![assign(
+                    x,
+                    Rvalue::Borrow(place_with(xs, vec![local_index(i)])),
+                )];
+                let write = make_unique(place_with(
+                    xs,
+                    vec![
+                        const_index(0),
                         Projection::StructField { index: 0 },
                         const_index(0),
                     ],
@@ -9362,4 +9493,198 @@ fn certify_should_scale_linearly_on_wild_head_dynamic_index_chains() {
             READS.get()
         },
     );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "checks cross-local ordering, same-local ordering, DFS cover, and scope release filtering"
+)]
+fn certify_should_preserve_violation_order_for_deferred_trie_borrow_kills() {
+    // 1. Earlier local's DFS `Rule::Borrow` beats later local's inline `Rule::Return`.
+    let cross_local = |end_borrow_early: bool, release_owned: bool| {
+        let mut builder = Builder::new("cross_local_dfs_vs_inline");
+        let root = counted_param(&mut builder, "root", object());
+        let borrow_local = builder.local("x", Type::STRING);
+        let owned_local = builder.local("y", Type::STRING);
+        builder.owner(borrow_local, root);
+        let mut stmts = vec![assign(borrow_local, Rvalue::Borrow(field_at(root, 0)))];
+        if end_borrow_early {
+            stmts.extend([Statement::End(borrow_local), store_int(field_at(root, 0))]);
+        } else {
+            stmts.extend([
+                store_int(field_at(root, 0)),
+                show(read(borrow_local)),
+                Statement::End(borrow_local),
+            ]);
+        }
+        stmts.push(fresh(owned_local));
+        if release_owned {
+            stmts.push(Statement::Release(owned_local));
+        }
+        stmts.push(Statement::Release(root));
+        builder.block(stmts, ret());
+        (builder.finish(), borrow_local, owned_local)
+    };
+    let (func, borrow_local, _) = cross_local(false, false);
+    rejects(&func, 0, borrow_local, Rule::Borrow);
+    let (func, _, owned_local) = cross_local(true, false);
+    rejects(&func, 0, owned_local, Rule::Return);
+    let (func, _, _) = cross_local(true, true);
+    assert_eq!(certify(&func), Ok(()));
+
+    // 2. Same local's earlier DFS `Rule::Borrow` beats its later inline `Rule::Return`.
+    let same_local = |commit_early: bool, release_local: bool| {
+        let mut builder = Builder::new("same_local_dfs_vs_inline");
+        let root = counted_param(&mut builder, "root", object());
+        let borrow_local = builder.local("x", Type::STRING);
+        builder.owner(borrow_local, root);
+        let mut stmts = vec![assign(borrow_local, Rvalue::Borrow(field_at(root, 0)))];
+        if commit_early {
+            stmts.extend([commit(borrow_local), store_int(field_at(root, 0))]);
+        } else {
+            stmts.extend([store_int(field_at(root, 0)), commit(borrow_local)]);
+        }
+        if release_local {
+            stmts.push(Statement::Release(borrow_local));
+        }
+        stmts.push(Statement::Release(root));
+        builder.block(stmts, ret());
+        (builder.finish(), borrow_local)
+    };
+    let (func, borrow_local) = same_local(false, false);
+    rejects(&func, 0, borrow_local, Rule::Borrow);
+    let (func, borrow_local) = same_local(true, false);
+    rejects(&func, 0, borrow_local, Rule::Return);
+    let (func, _) = same_local(true, true);
+    assert_eq!(certify(&func), Ok(()));
+
+    // 3. Dominated-block DFS `Cover` catches an exact root write in a covered block.
+    let dfs_cover = |end_before: bool| {
+        let mut builder = Builder::new("dfs_dominated_cover");
+        let root = counted_param(&mut builder, "root", object());
+        let borrow_local = builder.local("x", Type::STRING);
+        builder.owner(borrow_local, root);
+        builder.block(
+            vec![assign(borrow_local, Rvalue::Borrow(field_at(root, 0)))],
+            goto(2),
+        );
+        let mut bb1 = Vec::new();
+        if !end_before {
+            bb1.push(Statement::End(borrow_local));
+        }
+        bb1.push(Statement::Release(root));
+        builder.block(bb1, ret());
+        let mut bb2 = Vec::new();
+        if end_before {
+            bb2.push(Statement::End(borrow_local));
+        }
+        bb2.push(store_int(field_at(root, 0)));
+        builder.block(bb2, goto(1));
+        (builder.finish(), borrow_local)
+    };
+    let (func, borrow_local) = dfs_cover(false);
+    rejects(&func, 2, borrow_local, Rule::Borrow);
+    assert_eq!(certify(&dfs_cover(true).0), Ok(()));
+
+    // 4. `scope_release_states` omits a named local that fails deferred DFS borrow checks.
+    let scope_filter = |end_before: bool| {
+        let mut builder = Builder::new("scope_release_dfs_filter");
+        let cond = builder.param("c", Type::BOOL);
+        let root = counted_param(&mut builder, "root", object());
+        let borrow_local = builder.local("x", Type::STRING);
+        builder.owner(borrow_local, root);
+        builder.block(vec![], branch(cond, 1, 2));
+        let mut bb1 = vec![assign(borrow_local, Rvalue::Borrow(field_at(root, 0)))];
+        if end_before {
+            bb1.extend([commit(borrow_local), store_int(field_at(root, 0))]);
+        } else {
+            bb1.extend([store_int(field_at(root, 0)), commit(borrow_local)]);
+        }
+        builder.block(bb1, goto(3));
+        builder.block(vec![], goto(3));
+        builder.block(
+            vec![
+                Statement::ScopeRelease(borrow_local),
+                Statement::Release(root),
+            ],
+            ret(),
+        );
+        (builder.finish(), borrow_local)
+    };
+    let (bad, borrow_local) = scope_filter(false);
+    let named: Vec<bool> = (0..bad.locals.len()).map(|i| i == borrow_local.0).collect();
+    assert_eq!(
+        scope_release_states(&bad, &named).get(&(BlockId(3), 0)),
+        None
+    );
+    let (good, borrow_local) = scope_filter(true);
+    assert_eq!(certify(&good), Ok(()));
+    let named: Vec<bool> = (0..good.locals.len())
+        .map(|i| i == borrow_local.0)
+        .collect();
+    assert_eq!(
+        scope_release_states(&good, &named).get(&(BlockId(3), 0)),
+        Some(&(OWNED | EMPTY))
+    );
+}
+
+#[test]
+fn certify_should_check_deep_trie_dfs_without_overflowing_small_stack() {
+    // Depth 128 is 8x a shallow 16-level nesting and exercises the iterative DFS on 64 KiB.
+    const DEPTH: usize = 128;
+    let build_deep = |end_before: bool| {
+        let mut b = Builder::new("deep_trie_dfs");
+        let root = counted_param(&mut b, "root", object());
+        let mut stmts = Vec::with_capacity(2 * DEPTH + 5);
+        let mut chain = Vec::with_capacity(DEPTH);
+        let mut parent = root;
+        for i in 0..DEPTH {
+            let node = counted_local(&mut b, &format!("b{i}"), object());
+            b.owner(node, root);
+            stmts.push(assign(node, Rvalue::Borrow(field_at(parent, 0))));
+            chain.push(node);
+            parent = node;
+        }
+        let leaf = b.local("u", Type::STRING);
+        b.owner(leaf, root);
+        stmts.push(assign(leaf, Rvalue::Borrow(field_at(parent, 1))));
+        let ancestor_store = store_int(field_at(root, 0));
+        let leaf_store = store_int(place_with(
+            root,
+            vec![Projection::StructField { index: 0 }; DEPTH],
+        ));
+        if end_before {
+            stmts.push(Statement::End(leaf));
+            for &node in chain.iter().rev() {
+                stmts.push(Statement::End(node));
+            }
+            stmts.extend([ancestor_store, leaf_store]);
+        } else {
+            for &node in chain.iter().rev() {
+                stmts.push(Statement::End(node));
+            }
+            stmts.extend([
+                ancestor_store,
+                leaf_store,
+                show(read(leaf)),
+                Statement::End(leaf),
+            ]);
+        }
+        stmts.push(Statement::Release(root));
+        b.block(stmts, ret());
+        (b.finish(), leaf)
+    };
+    let (neg, leaf) = build_deep(false);
+    let (pos, _) = build_deep(true);
+    let handle = std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(move || {
+            rejects(&neg, 0, leaf, Rule::Borrow);
+            assert_eq!(certify(&pos), Ok(()));
+        })
+        .expect("spawning a 64 KiB test thread should succeed");
+    handle
+        .join()
+        .expect("iterative trie DFS should finish within a 64 KiB stack");
 }
