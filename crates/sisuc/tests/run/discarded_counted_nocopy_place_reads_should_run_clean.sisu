@@ -1,0 +1,315 @@
+// GIVEN counted `NoCopy` places discarded across locals, fields, indices, branches, loops, closures, generics, and control shapes
+// WHEN the compiled program runs with runtime-seeded heap strings and branch flags
+// THEN every discarded read leaves live values intact and releases temporary values without leaks
+struct Token: NoCopy {
+    name: string
+}
+
+struct Tag: NoCopy {
+    _id: i64
+}
+
+struct Holder: NoCopy {
+    t: Token
+}
+
+struct Pair: NoCopy {
+    a: Token
+    b: Token
+}
+
+struct TempHolder: NoCopy {
+    t: Token
+    xs: [Token]
+}
+
+struct Node: NoCopy {
+    next: Node?
+    t: Token
+}
+
+struct A: NoCopy {
+    b: B
+    t: Token
+}
+
+struct B: NoCopy {
+    _a: A?
+    t: Token
+    xs: [Token]
+}
+
+enum Choice {
+    First(Token)
+    Second(Token)
+    Empty
+}
+
+enum BoxArr {
+    Has([Token])
+    Empty
+}
+
+fn make_temp(seed: string) -> TempHolder {
+    TempHolder(
+        t: Token(name: seed + "t"),
+        xs: [Token(name: seed + "x")]
+    )
+}
+
+fn make_opt(some: bool, seed: string) -> Token? {
+    if some {
+        Some(Token(name: seed + "o"))
+    } else {
+        None
+    }
+}
+
+fn make_choice(first: bool, seed: string) -> Choice {
+    if first {
+        Choice.First(Token(name: seed + "e"))
+    } else {
+        Choice.Empty
+    }
+}
+
+fn discard_branches(c: bool, seed: string) {
+    let xs = [Token(name: seed + "0"), Token(name: seed + "1")]
+    let b = Holder(t: Token(name: seed + "h"))
+    let tok = Token(name: seed + "k")
+    let _ = if c { xs[0] } else { xs[1] }
+    if c { xs[0] }
+    let _ = if c { b.t } else { Token(name: seed + "m") }
+    let _ = if c { tok } else { Token(name: seed + "n") }
+    print(xs[0].name + b.t.name + tok.name) // ok0okhokk
+}
+
+fn discard_else_if(n: i64, seed: string) {
+    let xs = [Token(name: seed + "a")]
+    let b = Holder(t: Token(name: seed + "b"))
+    let tok = Token(name: seed + "c")
+    let _ = if n == 0 {
+        b.t
+    } else if n == 1 {
+        xs[0]
+    } else if n == 2 {
+        tok
+    } else {
+        Token(name: seed + "d")
+    }
+    print(xs[0].name + b.t.name + tok.name) // okaokbokc
+}
+
+fn discard_if_let(opt: Token?, seed: string) {
+    let _ = if let Some(x) = opt { x } else { Token(name: seed + "f") }
+    if let Some(x) = opt {
+        print(x.name) // okp
+    } else {
+        print("none") // none
+    }
+}
+
+fn discard_match_or(e: Choice, c: bool, seed: string) {
+    let xs = [Token(name: seed + "m")]
+    let _ = match e {
+        Choice.First(t) | Choice.Second(t) if { let _ = xs[0]; c } => t
+        Choice.First(_) | Choice.Second(_) => xs[0]
+        Choice.Empty => Token(name: seed + "z")
+    }
+    print(xs[0].name) // okm
+}
+
+fn discard_params(xs: [Token], mut ys: [Token], seed: string) {
+    let _ = xs[0]
+    let _ = ys[0]
+    ys.push(Token(name: seed + "2"))
+    print(xs[0].name + ys[1].name) // ok0ok2
+}
+
+fn discard_let_else(opt: [Token]?) {
+    let Some(xs) = opt else { return }
+    let _ = xs[0]
+    print(xs[0].name) // okq
+}
+
+fn discard_diverge(c: bool, seed: string) {
+    let mut xs = [Token(name: seed + "a"), Token(name: seed + "b")]
+    let _ = (if c { xs[0] } else { xs[1] })
+    let _ = if c { return } else { xs[0] }
+    xs.push(Token(name: seed + "c"))
+    print(xs[0].name + xs[2].name) // okaokc
+}
+
+fn discard_temp_return(c: bool, seed: string) {
+    let _ = [Token(name: seed + "r")][if c { return } else { 0 }]
+    print("temp_ok") // temp_ok
+}
+
+fn discard_move_branch(c: bool, seed: string) {
+    let tok = Token(name: seed + "v")
+    let _ = if c { move tok } else { Token(name: seed + "w") }
+}
+
+fn touch<T: NoCopy>(xs: [T]) {
+    let _ = xs[0]
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let t = seed.len() > 0
+    let f = seed.len() == 0
+
+    let xs = [Token(name: seed + "0"), Token(name: seed + "1")]
+    let b = Holder(t: Token(name: seed + "h"))
+    let _ = xs[0]
+    let _ = b.t
+    xs[0]
+    b.t
+    let _ = { b.t }
+    let _ = {
+        let x = 1
+        print(x) // 1
+        b.t
+    }
+    print(xs[0].name + b.t.name) // ok0okh
+
+    discard_branches(t, seed)
+    discard_branches(f, seed)
+
+    discard_else_if(0, seed)
+    discard_else_if(1, seed)
+    discard_else_if(2, seed)
+    discard_else_if(3, seed)
+
+    let p = Pair(a: Token(name: seed + "a"), b: Token(name: seed + "b"))
+    let _ = match seed.len() {
+        2 => p.a
+        _ => p.b
+    }
+    let _ = match seed.len() {
+        0 => p.a
+        _ => p.b
+    }
+    print(p.a.name + p.b.name) // okaokb
+
+    discard_if_let(Some(Token(name: seed + "p")), seed)
+    discard_if_let(None, seed)
+
+    discard_match_or(Choice.First(Token(name: seed + "1")), t, seed)
+    discard_match_or(Choice.Second(Token(name: seed + "2")), f, seed)
+    discard_match_or(Choice.Empty, f, seed)
+
+    for _ in [1] { xs[0] }
+    let mut i = 0
+    while i < 1 {
+        i += 1
+        xs[0]
+    }
+    let mut j = 0
+    loop {
+        if j >= 2 { break }
+        j += 1
+        xs[0]
+    }
+    let opt_tok: Token? = Some(Token(name: seed + "u"))
+    if let Some(v) = opt_tok { v }
+    if let Some(_) = opt_tok { xs[0] }
+
+    let mut ys = [Token(name: seed + "1")]
+    discard_params(xs, mut ys, seed)
+
+    let cl = (arr: [Token], flag: bool) => {
+        let tok = Token(name: seed + "c")
+        let _ = arr[0]
+        let _ = if flag { tok } else { Token(name: seed + "x") }
+        print(arr[0].name + tok.name) // ok1okc
+    }
+    cl(ys, t)
+    cl(ys, f)
+
+    let hs = [Holder(t: Token(name: seed + "g"))]
+    for h in hs {
+        let _ = h.t
+        print(h.t.name) // okg
+    }
+    let opt_arr: [Token]? = Some([Token(name: seed + "q")])
+    if let Some(arr) = opt_arr {
+        let _ = arr[0]
+        print(arr[0].name) // okq
+    }
+    discard_let_else(opt_arr)
+    discard_let_else(None)
+    let boxed_arr = if t { BoxArr.Has([Token(name: seed + "r")]) } else { BoxArr.Empty }
+    match boxed_arr {
+        BoxArr.Has(arr) => {
+            let _ = arr[0]
+            print(arr[0].name) // okr
+        }
+        BoxArr.Empty => {}
+    }
+
+    let _ = hs[0].t
+    let grid = [[Token(name: seed + "d")]]
+    let _ = grid[0][0]
+    let mut idx = 0
+    let _ = grid[idx][{ idx = 99; 0 }]
+    print(grid[0][0].name) // okd
+    print(idx) // 99
+
+    let n = Node(
+        next: Some(Node(next: None, t: Token(name: seed + "1"))),
+        t: Token(name: seed + "2")
+    )
+    let _ = n.next
+    print(n.t.name) // ok2
+
+    let a = A(
+        b: B(_a: None, t: Token(name: seed + "b"), xs: [Token(name: seed + "x")]),
+        t: Token(name: seed + "a")
+    )
+    let _ = a.b.t
+    let _ = a.b.xs[0]
+    print(a.t.name + a.b.t.name + a.b.xs[0].name) // okaokbokx
+
+    discard_diverge(t, seed)
+    discard_diverge(f, seed)
+
+    let last_xs = [Token(name: seed + "l")]
+    let _ = last_xs[0]
+
+    touch([Token(name: seed + "t")])
+    touch([Tag(_id: 1)])
+    touch([seed + "s"])
+    touch([1])
+
+    let mtok = Token(name: seed + "m")
+    let _ = move mtok
+    let mpair = Pair(a: Token(name: seed + "1"), b: Token(name: seed + "2"))
+    let _ = move mpair.a
+    print(mpair.b.name) // ok2
+    discard_move_branch(t, seed)
+    discard_move_branch(f, seed)
+
+    let _ = make_temp(seed).t
+    let _ = [Token(name: seed + "z")][0]
+    let _ = make_temp(seed).xs[0]
+    discard_temp_return(t, seed)
+    discard_temp_return(f, seed)
+
+    let live = Token(name: seed + "v")
+    let _ = if let Some(x) = make_opt(t, seed) { x } else { live }
+    let _ = if let Some(x) = make_opt(f, seed) { x } else { live }
+    let _ = match make_choice(t, seed) { Choice.First(x) => x; Choice.Second(x) => x; Choice.Empty => live }
+    let _ = match make_choice(f, seed) { Choice.First(x) => x; Choice.Second(x) => x; Choice.Empty => live }
+    let _ = { let x = Token(name: seed + "y"); x }
+    let _ = { let s = seed + "s"; s }
+    print(live.name) // okv
+
+    let mut copy_xs = [10]
+    let _ = copy_xs[{ copy_xs = [1, 2]; 0 }]
+    print(copy_xs[0]) // 1
+
+    let ltok = Token(name: seed + "b")
+    let _ = loop { break move ltok }
+    print("done") // done
+}

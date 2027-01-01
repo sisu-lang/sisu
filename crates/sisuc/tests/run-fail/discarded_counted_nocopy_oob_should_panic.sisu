@@ -1,0 +1,12 @@
+// GIVEN an array of one counted `NoCopy` struct
+// WHEN a discarded index expression reads element 99
+// THEN the compiled program panics with index 99 out of bounds at the index span
+struct Token: NoCopy {
+    name: string
+}
+
+fn main() {
+    let xs = [Token(name: "a" + "b")]
+    let _ = xs[99]
+    print(xs[0].name)
+}
