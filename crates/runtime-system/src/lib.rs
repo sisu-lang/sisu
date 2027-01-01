@@ -154,6 +154,13 @@ mod tests {
     )]
     fn zeroed_allocator_should_return_zeroed_aligned_blocks_and_interop() {
         for size in [1, 24, SMALL_SIZE_MAX, SMALL_SIZE_MAX + 64, 1 << 20] {
+            let dirty = sisu_alloc_fast(size);
+            assert!(!dirty.is_null());
+            // SAFETY: `dirty` points to `size` writable bytes allocated above.
+            unsafe { dirty.write_bytes(0xAA, size) };
+            // SAFETY: `dirty` came from `sisu_alloc_fast` and is not used again.
+            unsafe { sisu_free_fast(dirty) };
+
             let ptr = sisu_alloc_zeroed(size);
             assert!(!ptr.is_null());
             assert!((ptr as usize).is_multiple_of(FAST_ALIGN));

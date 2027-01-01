@@ -4986,8 +4986,8 @@ fn a_barred_partition_should_make_its_array_unique_once() {
     assert!(bounds <= 2, "{bounds} bounds checks in\n{partition}");
 }
 
-/// `[true; n]` and `[b; n]` fill with one `memset` at `-O2`, as `[0; n]` does: the fill stores
-/// a byte, which LLVM's loop-idiom pass turns into a `memset`, and an `i1` store it does not.
+/// `[true; n]` and `[b; n]` fill with one `memset` at `-O2`: the non-zero fill path stores a byte,
+/// which LLVM's loop-idiom pass turns into a `memset`, and an `i1` store it does not.
 #[test]
 fn a_bool_fill_should_be_a_memset_at_o2() {
     let context = Context::create();
@@ -8837,9 +8837,10 @@ fn fast_alloc_should_pick_small_for_bounded_constants_and_fast_for_large_or_dyna
 }
 
 /// GIVEN functions filling scalar arrays (`[i64]`, `[f64]`, `[f32]`, `[bool]`, `[char]`)
+///   and a non-scalar array (`[string]`)
 /// WHEN compiled without `--rc-checks`
-/// THEN each fill helper branches on all-zero bits and calls `@sisu_alloc_zeroed` with no fill
-///   loop.
+/// THEN each scalar fill helper branches on all-zero bits and calls `@sisu_alloc_zeroed` with no
+///   fill loop, while `[string]` does not call `@sisu_alloc_zeroed`.
 /// Float fills bitcast before comparing, so `-0.0` stays on the loop path.
 /// The declaration carries `allockind("alloc,zeroed")` and `"alloc-family"="sisu-fast"`.
 /// AND under `--rc-checks`, no call to `@sisu_alloc_zeroed` is emitted
@@ -8852,6 +8853,7 @@ fn f64s(n: i64) -> [f64] { [0.0; n] }
 fn f32s(n: i64) -> [f32] { [0.0; n] }
 fn bools(n: i64) -> [bool] { [false; n] }
 fn chars(n: i64) -> [char] { ['\\0'; n] }
+fn strings(n: i64) -> [string] { [\"\"; n] }
 fn main() {}
 ";
     let ir = compiled(&context, src).print_to_string().to_string();
@@ -8901,6 +8903,20 @@ fn main() {}
             "{symbol}: fill.zero should not contain a fill loop:\n{zero_block}"
         );
     }
+
+    let strings_header = ir
+        .lines()
+        .find(|line| line.starts_with("define ") && line.contains("@\"sisu_rc.fill.[string]\"("))
+        .unwrap_or_else(|| panic!("missing @\"sisu_rc.fill.[string]\" in\n{ir}"));
+    let strings_body = function_body(&ir, strings_header);
+    assert!(
+        !strings_body.contains("@sisu_alloc_zeroed("),
+        "non-scalar [string] fill must not call @sisu_alloc_zeroed:\n{strings_body}"
+    );
+    assert!(
+        strings_body.contains("call ptr @sisu_alloc_fast("),
+        "non-scalar [string] fill should call @sisu_alloc_fast:\n{strings_body}"
+    );
 
     let checked = compiled_with(&context, src, true)
         .print_to_string()
@@ -11096,12 +11112,15 @@ fn main() {
 
 #[test]
 fn array_fill_should_reuse_count_without_smax_and_assume_largest() {
-    // GIVEN a function that fills an `[i64]` array with `[0; n]` and a function that computes
-    // `c * 2` for an index bounded by an `[i64]` array's length
-    // WHEN compiled at `-O0` (for raw fill IR) and `-O2` (for overflow elimination)
-    // THEN fill emits no `llvm.smax`, assumes `count ule largest()`, and `-O2` drops overflow panic
+    // GIVEN functions that fill `[i64]` with `[0; n]` and compare `[0; n].len() == n`, and a
+    // function that computes `c * 2` for an index bounded by an `[i64]` array's length
+    // WHEN compiled at `-O0` (for raw fill IR) and `-O2` (for length folding and overflow removal)
+    // THEN fill emits no `llvm.smax`, reuses `count` without extracting word 2 of `%filled`,
+    // assumes `count ule largest()`, `[0; n].len() == n` folds to `ret i1 true`, and `-O2` drops
+    // the overflow panic
     let fill_src = "fn build(n: i64) -> [i64] {\n    [0; n]\n}\n\
-fn main(args: [string]) {\n    print(build(args.len()).len())\n}\n";
+fn same(n: i64) -> bool {\n    [0; n].len() == n\n}\n\
+fn main(args: [string]) {\n    print(build(args.len()).len())\n    print(same(args.len()))\n}\n";
     let context = Context::create();
     let raw = compiled_at(&context, fill_src, OptLevel::O0)
         .print_to_string()
@@ -11112,13 +11131,48 @@ fn main(args: [string]) {\n    print(build(args.len()).len())\n}\n";
         "array_fill should not emit llvm.smax:\n{build}"
     );
     assert!(
+        !build.contains("extractvalue { ptr, ptr, i64 } %filled, 2"),
+        "array_fill should reuse count instead of extracting word 2 of %filled:\n{build}"
+    );
+    assert!(
         build.contains("@llvm.assume("),
         "array_fill should emit llvm.assume for count range:\n{build}"
     );
     // `i64` elements: `largest() = (i64::MAX - 7 - 24) / 8 = 1152921504606846972`.
+    let fill_call = build
+        .lines()
+        .find(|line| line.contains("@\"sisu_rc.fill.[i64]\"("))
+        .unwrap_or_else(|| panic!("missing fill call in\n{build}"));
+    let fill_args = fill_call
+        .split_once("@\"sisu_rc.fill.[i64]\"(")
+        .map_or_else(
+            || panic!("missing fill arg list in {fill_call}"),
+            |(_, args)| args,
+        );
+    let count_arg = fill_args
+        .split("i64 ")
+        .nth(2)
+        .and_then(|rest| rest.split(',').next())
+        .map_or_else(|| panic!("missing count arg in {fill_call}"), str::trim);
+    let expected_cmp = format!("icmp ule i64 {count_arg}, 1152921504606846972");
     assert!(
-        build.contains("icmp ule i64 ") && build.contains("1152921504606846972"),
-        "array_fill should assume count <= largest() for [i64]:\n{build}"
+        build.contains(&expected_cmp),
+        "array_fill should pass {count_arg} directly into {expected_cmp}:\n{build}"
+    );
+
+    let same_opt = optimized_after(&context, fill_src, OptLevel::O2, |module| {
+        keep_functions(module, "same");
+        module
+            .get_function("sisu.same")
+            .expect("the module should define `sisu.same`")
+            .set_linkage(Linkage::External);
+    })
+    .print_to_string()
+    .to_string();
+    let same = function_body(&same_opt, "@sisu.same(");
+    assert!(
+        same.contains("ret i1 true"),
+        "[0; n].len() == n should fold to ret i1 true at -O2:\n{same}"
     );
 
     let overflow_src = "fn twice(xs: [i64], c: i64) -> i64 {\n    if c >= 0 && c < xs.len() {\n        c * 2\n    } else {\n        0\n    }\n}\n\

@@ -18,6 +18,7 @@ use super::abi::{
 use super::layout::{BYTES, HeapBlock};
 use super::rc::{Helper, counted_core, param};
 use super::{Codegen, POSITIONED};
+use crate::number::FloatType;
 use crate::source::Span;
 use crate::tir::{Type, TypeKind};
 
@@ -38,25 +39,17 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.target_data.get_abi_size(&ty)
     }
 
-    /// A block with count 1, and length and capacity `len`; `array_value` makes the value that
-    /// covers it. A literal passes a constant length,
-    /// and `unique` a run-time length that already passed the checks; `[v; n]` gets them at
-    /// `span`. A length taken from an existing string, as `chars()` and `bytes()` do, needs no
-    /// check.
-    pub(super) fn alloc_array(
-        &self,
-        element: Type,
-        len: IntValue<'ctx>,
-        span: Option<Span>,
-    ) -> PointerValue<'ctx> {
+    /// Allocates a block with count 1, and length and capacity `len`; `array_value` makes the
+    /// value that covers it. Each caller passes a length `<= layout.largest()`. Literals pass a
+    /// constant length. `array_unique`, `define_array_trim`, `array_pop`, and `array_push` pass a
+    /// checked or existing length. `chars()`, `bytes()`, `words()`, `args`, and byte encoding pass
+    /// a bounded run-time length.
+    pub(super) fn alloc_array(&self, element: Type, len: IntValue<'ctx>) -> PointerValue<'ctx> {
         let layout = self.array_layout(element);
-        let (size, align) = match span {
-            Some(span) => self.checked_array_size(&layout, len, span),
-            None => self.heap_size(&HeapBlock::Array {
-                layout: &layout,
-                cap: len,
-            }),
-        };
+        let (size, align) = self.heap_size(&HeapBlock::Array {
+            layout: &layout,
+            cap: len,
+        });
         let array = self.emit_alloc(size, align, "array");
         self.init_array_header(array, len);
         array
@@ -71,8 +64,9 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     /// The length in the header of the block `array` of `element`s, marked
-    /// `!range [0, largest() + 1)` and `!noundef`. `alloc_array`, `array_push` and `array_pop` are
-    /// the only writers of a length, in a header or in a value. Neither writes a negative one.
+    /// `!range [0, largest() + 1)` and `!noundef`. `init_array_header` (called by `alloc_array`
+    /// and `define_array_fill`), `array_push`, and `array_pop` are the only writers of a length,
+    /// in a header or in a value. None writes a negative length or one past `largest()`.
     /// `array_push` stores `len + 1` only after it checks that this many elements fit, and
     /// `array_pop` stores `len - 1` only when `len > 0`. A new write of a length must keep this
     /// true.
@@ -534,7 +528,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.builder.build_return(Some(&old)).expect(POSITIONED);
 
         self.builder.position_at_end(copying);
-        let copy = self.alloc_array(element, len, None);
+        let copy = self.alloc_array(element, len);
         let copy_data = self.array_data(element, copy);
         self.copy_elements(element, data, copy_data, len);
         let trimmed = self.make_value(copy, copy_data, len);
@@ -714,7 +708,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             .build_select(covers, needed, roomy, "room")
             .expect(POSITIONED)
             .into_int_value();
-        let fresh = self.alloc_array(element, room, None);
+        let fresh = self.alloc_array(element, room);
         let fresh_data = self.array_data(element, fresh);
         self.copy_elements(element, data, fresh_data, len);
         self.store_block(slot, element, fresh);
@@ -857,7 +851,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             self.retain(popped, element);
         }
         self.store(dest_slot, self.wrap(dest_ty, popped));
-        let fresh = self.alloc_array(element, new_len, None);
+        let fresh = self.alloc_array(element, new_len);
         let fresh_data = self.array_data(element, fresh);
         self.copy_elements(element, data, fresh_data, new_len);
         self.store(slot, self.make_value(fresh, fresh_data, new_len));
@@ -904,7 +898,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         let len = u64::try_from(values.len())
             .expect("an array literal should have fewer than 2^64 elements");
         let len = i64_type.const_int(len, false);
-        let array = self.alloc_array(element, len, None);
+        let array = self.alloc_array(element, len);
         let data = self.array_data(element, array);
         for (index, value) in (0..).zip(values) {
             self.cut_long_block();
@@ -920,7 +914,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         let len = u64::try_from(bytes.len())
             .expect("a byte string literal should have fewer than 2^64 bytes");
         let len_const = i64_type.const_int(len, false);
-        let array = self.alloc_array(Type::U8, len_const, None);
+        let array = self.alloc_array(Type::U8, len_const);
         let data = self.array_data(Type::U8, array);
         if !bytes.is_empty() {
             let init = self.context.const_string(bytes, false);
@@ -960,9 +954,8 @@ impl<'ctx> Codegen<'ctx, '_> {
             .expect("`@sisu_rc.fill.[T]` should return the value, as `helper` declares it");
         // `@sisu_rc.fill.[T]` panics when `count < 0` or `count > layout.largest()`. Keep `count`
         // as the single length SSA value and assume its exact range.
-        let value = self.make_value(self.value_block(result), self.value_data(result), count);
-        self.assume_len(ty, value);
-        value
+        self.assume_len_value(ty, count);
+        self.make_value(self.value_block(result), self.value_data(result), count)
     }
 
     /// `@sisu_rc.fill.[T](filler, count, at, at_len)`: allocates and fills an array of `count`
@@ -1002,10 +995,9 @@ impl<'ctx> Codegen<'ctx, '_> {
             self.builder.build_return(Some(&value)).expect(POSITIONED);
             return;
         }
-        let is_zeroed_scalar = (element.is_number() || matches!(element, Type::BOOL | Type::CHAR))
-            && self.uses_fast_alloc(align);
-        if is_zeroed_scalar {
-            let is_zero = self.scalar_is_zero_bits(element, filler);
+        if self.uses_fast_alloc(align)
+            && let Some(is_zero) = self.scalar_zero_flag(element, filler)
+        {
             let zero_block = self.context.append_basic_block(function, "fill.zero");
             let nonzero_block = self.context.append_basic_block(function, "fill.nonzero");
             self.builder
@@ -1054,23 +1046,42 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.builder.build_return(Some(&value)).expect(POSITIONED);
     }
 
-    /// Returns whether `filler` has all-zero bits for a scalar `element` type. Floats bitcast to
-    /// an integer so `+0.0` matches while `-0.0` keeps its sign bit.
-    fn scalar_is_zero_bits(&self, element: Type, filler: BasicValueEnum<'ctx>) -> IntValue<'ctx> {
-        let bits = match element {
-            Type::F32 => self
+    /// Returns an `i1` flag that is true when `filler` has all-zero bits for a scalar `element`
+    /// type, or `None` when `element` is not a scalar. Floats bitcast to an integer so `+0.0`
+    /// matches while `-0.0` keeps its sign bit.
+    fn scalar_zero_flag(
+        &self,
+        element: Type,
+        filler: BasicValueEnum<'ctx>,
+    ) -> Option<IntValue<'ctx>> {
+        let bits = match element.kind() {
+            TypeKind::Float(FloatType::F32) => self
                 .builder
                 .build_bit_cast(filler, self.context.i32_type(), "fill.bits")
                 .expect(POSITIONED)
                 .into_int_value(),
-            Type::F64 => self
+            TypeKind::Float(FloatType::F64) => self
                 .builder
                 .build_bit_cast(filler, self.context.i64_type(), "fill.bits")
                 .expect(POSITIONED)
                 .into_int_value(),
-            _ => filler.into_int_value(),
+            TypeKind::Int(_) | TypeKind::Bool | TypeKind::Char => filler.into_int_value(),
+            TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Struct(_, _)
+            | TypeKind::Enum(_, _)
+            | TypeKind::Param(_, _)
+            | TypeKind::Array(_)
+            | TypeKind::Optional(_)
+            | TypeKind::Assoc(_, _, _, _)
+            | TypeKind::Any(_, _)
+            | TypeKind::Function(_, _, _) => return None,
+            TypeKind::Infer(_) => {
+                unreachable!("the checker's write_back should leave no inference variable")
+            }
         };
-        self.int_compare(IntPredicate::EQ, bits, bits.get_type().const_zero())
+        Some(self.int_compare(IntPredicate::EQ, bits, bits.get_type().const_zero()))
     }
 
     /// Gives `filler`, stored into `count` slots, one reference per slot. Adds `count - 1` when
@@ -1297,7 +1308,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         // `a_barred_partition_should_make_its_array_unique_once`.
         self.add_to_count(array, i64_type.const_int((-1_i64).cast_unsigned(), false));
         // The length fit once, so the new block needs no size check.
-        let copy = self.alloc_array(element, len, None);
+        let copy = self.alloc_array(element, len);
         let copy_data = self.array_data(element, copy);
         self.copy_elements(element, data, copy_data, len);
         self.store(slot, self.make_value(copy, copy_data, len));

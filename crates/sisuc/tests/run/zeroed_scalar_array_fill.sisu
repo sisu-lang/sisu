@@ -1,0 +1,38 @@
+// args: a b c d
+// GIVEN a runtime count `n` from `args.len()` and scalar fills (`i64`, `f64`, `f32`, `bool`,
+//   `char`), plus `-0.0`, dynamic `0`/`7`, `[0; 0]`, and `push`/`pop`
+// WHEN compiled and run
+// THEN zero values stay zeroed and `-0.0` keeps its sign bit. Dynamic fillers match, `[0; 0]`
+//   has length 0, and `push`/`pop` keeps its elements.
+fn fill_dynamic(v: i64, n: i64) -> [i64] { [v; n] }
+fn fill_f64(v: f64, n: i64) -> [f64] { [v; n] }
+fn fill_f32(v: f32, n: i64) -> [f32] { [v; n] }
+fn main(args: [string]) {
+    let n = args.len()
+    let mut zi = [0; n]
+    let zf64 = [0.0; n]
+    let nf64 = fill_f64(-0.0, n)
+    let zf32: [f32] = [0.0; n]
+    let nf32 = fill_f32(-0.0, n)
+    let zb = [false; n]
+    let zc = ['\0'; n]
+    let di = fill_dynamic(0, n)
+    let ni = fill_dynamic(7, n)
+    let empty = [0; 0]
+    print(zi[0] + zi[n - 1] + di[2] + ni[0] + ni[n - 1] + empty.len())
+    print(zf64[0].to_bits())
+    print(nf64[0].to_bits())
+    print(nf64[n - 1].to_bits())
+    print(zf32[0].to_bits())
+    print(nf32[0].to_bits())
+    print(nf32[n - 1].to_bits())
+    print(zb[0])
+    print(zb[n - 1])
+    print(zc[0] == '\0')
+    print(zc[n - 1] == '\0')
+    zi.push(99)
+    print(zi.len())
+    print(zi[n])
+    print(zi.pop() ?? -1)
+    print(zi.len())
+}

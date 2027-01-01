@@ -1101,6 +1101,10 @@ impl<'ctx> Codegen<'ctx, '_> {
 
     /// Marks `len`, a load of a length, `!range [0, max_inclusive]` and `!noundef`.
     pub(super) fn mark_len_range(&self, len: IntValue<'ctx>, max_inclusive: u64) {
+        debug_assert!(
+            max_inclusive <= i64::MAX.cast_unsigned(),
+            "length range upper bound must fit in i64: {max_inclusive}"
+        );
         let i64_type = self.context.i64_type();
         let load: InstructionValue<'ctx> = len
             .as_instruction_value()

@@ -95,8 +95,9 @@ thread_local! {
     static TAIL_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
-/// The largest alignment that `sisu_alloc_small`, `sisu_alloc_fast`, and `sisu_free_fast`
-/// support: every supported allocator guarantees at least 8-byte alignment for non-zero blocks.
+/// The largest alignment that `sisu_alloc_small`, `sisu_alloc_fast`, `sisu_alloc_zeroed`, and
+/// `sisu_free_fast` support: every supported allocator guarantees at least 8-byte alignment for
+/// non-zero blocks.
 const FAST_ALLOC_MAX_ALIGN: u64 = 8;
 
 /// Word multiple of `TargetData` pointer width that `sisu_alloc_small` accepts (`128 * ptr_size`,

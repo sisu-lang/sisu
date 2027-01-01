@@ -201,7 +201,7 @@ const ALLOC_FAST_ZEROED: Attrs = Attrs {
     memory: Some(INACCESSIBLE_AND_ERRNO),
     ..NOUNWIND
 };
-/// `sisu_free_fast`: frees a pointer from `ALLOC_FAST` without aborting.
+/// `sisu_free_fast`: frees a pointer from `ALLOC_FAST` or `ALLOC_FAST_ZEROED` without aborting.
 const FREE_FAST: Attrs = Attrs {
     allocator: Allocator::Free("sisu-fast"),
     willreturn: true,
@@ -902,7 +902,11 @@ impl<'ctx> Codegen<'ctx, '_> {
         if !three_words(ty) {
             return;
         }
-        let len = self.value_len(value);
+        self.assume_len_value(ty, self.value_len(value));
+    }
+
+    /// Assumes that `len` is within `0..=self.len_max_inclusive(ty)` for a three-word type `ty`.
+    pub(super) fn assume_len_value(&self, ty: Type, len: IntValue<'ctx>) {
         let max = self
             .context
             .i64_type()
@@ -1198,6 +1202,10 @@ impl<'ctx> Codegen<'ctx, '_> {
 )]
 fn len_range_attr<'ctx>(context: &impl AsContextRef<'ctx>, max_inclusive: u64) -> Attribute {
     const BITS: u32 = 64;
+    debug_assert!(
+        max_inclusive <= i64::MAX.cast_unsigned(),
+        "length range upper bound must fit in i64: {max_inclusive}"
+    );
     let lower = [0_u64];
     // The upper bound is exclusive and wraps: for `i64::MAX`, `1 << 63` is 2^63, which LLVM prints
     // as `i64 -9223372036854775808`.

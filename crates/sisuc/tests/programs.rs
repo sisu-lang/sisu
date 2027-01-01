@@ -1561,85 +1561,41 @@ fn fill_case(value: &str, len: &str, col: usize) -> (String, String) {
 
 /// GIVEN a program that makes the largest array that the size checks allow
 /// WHEN it is built and run with mimalloc (`-O0` and `-O2`) and with `--allocator system`
+///   for both `[false; ...]` (`sisu_alloc_zeroed`) and `[true; ...]` (`sisu_alloc_fast`)
 /// THEN it dies by signal 6 and its first stderr line says that the allocation of
 /// 9223372036854775800 bytes failed
 ///
 /// The largest block the size checks allow, `i64::MAX` rounded down to alignment 8, passes the
-/// size check and reaches the allocator. Both `sisu_alloc_fast` archives call `alloc_oom`, which
-/// calls `handle_alloc_error`. The loop keeps the allocation live at `-O2`.
+/// size check and reaches the allocator. Both `sisu_alloc_fast` and `sisu_alloc_zeroed` archives
+/// call `alloc_oom`, which calls `handle_alloc_error`. The loop keeps the allocation live at `-O2`.
 #[test]
 fn largest_array_should_reach_the_allocator_and_abort() {
     // 24 + 9_223_372_036_854_775_776 bytes is 9_223_372_036_854_775_800.
-    let source = "fn main() {\n    let xs = [false; 9_223_372_036_854_775_776]\n    let mut k = 0\n    for x in xs { if x { k += 1 } }\n    print(k)\n}\n";
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    fs::write(dir.join("largest_array_system.sisu"), source).expect("writes");
-    let system = dir.join("largest_array_system");
-    support::compile(
-        dir,
-        "largest_array_system",
-        &system,
-        &["--allocator", "system"],
-    );
-    for exe in [
-        compile_tmp("largest_array", source, false),
-        compile_tmp("largest_array", source, true),
-        system,
-    ] {
-        let out = Command::new(exe).output().expect("the program starts");
-        assert_eq!(out.status.signal(), Some(6), "{:?}", out.status);
-        // A backtrace note may follow, depending on `RUST_BACKTRACE`.
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(
-            stderr.lines().next(),
-            Some("memory allocation of 9223372036854775800 bytes failed"),
-            "{stderr}"
+    for (label, filler) in [("zeroed", "false"), ("nonzero", "true")] {
+        let source = format!(
+            "fn main() {{\n    let xs = [{filler}; 9_223_372_036_854_775_776]\n    let mut k = 0\n    for x in xs {{ if x {{ k += 1 }} }}\n    print(k)\n}}\n"
         );
+        let name = format!("largest_array_{label}_system");
+        fs::write(dir.join(format!("{name}.sisu")), &source).expect("writes");
+        let system = dir.join(&name);
+        support::compile(dir, &name, &system, &["--allocator", "system"]);
+        for exe in [
+            compile_tmp(&format!("largest_array_{label}"), &source, false),
+            compile_tmp(&format!("largest_array_{label}"), &source, true),
+            system,
+        ] {
+            let out = Command::new(exe).output().expect("the program starts");
+            assert_eq!(out.status.signal(), Some(6), "{label}: {:?}", out.status);
+            // A backtrace note may follow, depending on `RUST_BACKTRACE`.
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(
+                stderr.lines().next(),
+                Some("memory allocation of 9223372036854775800 bytes failed"),
+                "{label}: {stderr}"
+            );
+        }
     }
-}
-
-/// GIVEN zeroed scalar array fills (`[0; 4]`, `[0.0; 4]`, `[-0.0; 4]`, `[false; 4]`, dynamic `0`
-///   vs non-zero filler, and `[0; 0]`)
-/// WHEN compiled and run
-/// THEN zero values are zeroed, `-0.0` preserves its negative sign bit, dynamic fillers match, and
-///   negative length `[0; -1]` panics with `array length is negative`
-#[test]
-fn zeroed_scalar_array_fill_should_preserve_values_and_negative_zero() {
-    let source = "\
-fn fill_dynamic(v: i64, n: i64) -> [i64] { [v; n] }
-fn fill_float(v: f64, n: i64) -> [f64] { [v; n] }
-fn main() {
-    let zi = [0; 4]
-    let zf = [0.0; 4]
-    let nf = fill_float(-0.0, 4)
-    let zb = [false; 4]
-    let di = fill_dynamic(0, 4)
-    let ni = fill_dynamic(7, 4)
-    let empty = [0; 0]
-    print(zi[0] + zi[3] + di[2] + ni[0] + ni[3] + empty.len())
-    print(zf[0].to_bits())
-    print(nf[0].to_bits())
-    print(nf[3].to_bits())
-    print(zb[0])
-    print(zb[3])
-}
-";
-    let expected = "14\n0\n9223372036854775808\n9223372036854775808\nfalse\nfalse\n";
-    for o2 in [false, true] {
-        let exe = compile_tmp("zeroed_scalar_fill", source, o2);
-        let out = Command::new(&exe).output().expect("the program starts");
-        assert!(out.status.success(), "{:?}", out.status);
-        assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
-    }
-
-    let neg = "fn main() {\n    let xs = [0; -1]\n    print(xs.len())\n}\n";
-    let exe = compile_tmp("zeroed_scalar_fill_neg", neg, false);
-    let out = Command::new(&exe).output().expect("the program starts");
-    assert!(!out.status.success(), "expected panic for [0; -1]");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("array length is negative"),
-        "unexpected stderr: {stderr}"
-    );
 }
 
 /// GIVEN a program built by default and a program built with `--allocator system`

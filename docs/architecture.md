@@ -504,8 +504,8 @@ for `crates/runtime`, and `ALLOCATOR_RUNTIME` for the fast allocator symbols in
 both allocator archives. Unit tests read all three crates and fail when an
 export has no row or a row's types differ from its signature. Without
 `--rc-checks`, blocks aligned to at most 8 bytes call `sisu_alloc_small` (for
-constant sizes up to 128 pointer words), `sisu_alloc_fast`, and
-`sisu_free_fast`. With `--rc-checks` or higher alignment, codegen calls
+constant sizes up to 128 pointer words), `sisu_alloc_fast`, `sisu_alloc_zeroed`,
+and `sisu_free_fast`. With `--rc-checks` or higher alignment, codegen calls
 `sisu_alloc` and `sisu_free`. Both families carry LLVM's allocator attributes
 as matched pairs. At `-O2`, LLVM may delete an allocation and its free when it
 can compute every read without the heap block. For example, it can fold an
@@ -616,8 +616,9 @@ length. An array value is three words, `{ block, data, len }`: the block, its
 first element and its length. A value that covers its whole block has `data` at
 the block's first element and `len` equal to the header's `len`. A function
 takes an array as three scalar parameters, and its length parameter carries
-`noundef` and `range(i64 0, 2^63)`. A function returns the three words, and its
-caller asserts with `llvm.assume` that the returned length is not negative. A
+`noundef` and `range(i64 0, largest() + 1)` (`range(i64 0, 2^63)` for a string).
+A function returns the three words, and its caller assumes with `llvm.assume`
+that the returned length is in that range. A
 `[T]?` keeps its `None` in a null `block`. Each array type gets the same helpers, such as
 `sisu_rc.release.[i64]`, plus `sisu_rc.unique.[i64]`, which copies the block
 before a write when another holder shares it. A loop makes the arrays it
@@ -627,11 +628,13 @@ bounds calls `sisu_panic_bounds`. Codegen tags the loads and stores of an
 array's count, length and capacity, and every count update and check, with
 one TBAA tag, and those of an array element with another, so LLVM knows that
 writing an element changes none of them. A length load also carries `!range`
-and `!noundef`, so LLVM knows that a length is never negative; `xs.len()` reads
-the length word of the value, with no load. `alloc_array` and
-`array_push` are the only writers of a length. `array_push` stores `len + 1` only
-after it checks that this many elements fit. Equality on `[u8]`, `[i64]`,
-`[char]` and `[bool]` arrays compares their bytes with `memcmp`.
+and `!noundef`, so LLVM knows that an array length is in `[0, largest()]`
+(and a string length is in `[0, 2^63)`); `xs.len()` reads the length word of
+the value, with no load. `init_array_header` (called by `alloc_array` and
+`define_array_fill`), `array_push`, and `array_pop` are the only writers of a
+length. `array_push` stores `len + 1` only after it checks that this many
+elements fit, and `array_pop` stores `len - 1` only when `len > 0`. Equality on
+`[u8]`, `[i64]`, `[char]` and `[bool]` arrays compares their bytes with `memcmp`.
 
 A string is one counted block with a header of three `i64`s: the count, the
 length and the capacity, then the UTF-8 bytes. A string value is three words
@@ -734,10 +737,11 @@ lines, to panic and to allocate and free boxes, arrays and strings:
 `sisu_flush_stdout`, `sisu_panic`, `sisu_panic_message`, `sisu_panic_bounds`, `sisu_panic_shift`,
 `sisu_panic_assert`, `sisu_panic_assert_cmp`,
 `sisu_alloc`, `sisu_realloc` and `sisu_free`. Each allocator archive also
-exports `sisu_alloc_small`, `sisu_alloc_fast`, and `sisu_free_fast` for the
-default fast path: `sisu-runtime-mimalloc` forwards them to `mi_malloc_small`,
-`mi_malloc`, and `mi_free`, and `sisu-runtime-system` forwards them to `malloc`
-and `free`. Text lives in `text.rs`:
+exports `sisu_alloc_small`, `sisu_alloc_fast`, `sisu_alloc_zeroed`, and
+`sisu_free_fast` for the default fast path: `sisu-runtime-mimalloc` forwards
+them to `mi_malloc_small`, `mi_malloc`, `mi_zalloc`, and `mi_free`, and
+`sisu-runtime-system` forwards them to `malloc`, `calloc`, and `free`. Text
+lives in `text.rs`:
 `sisu_print_char`, `sisu_print_str`, `sisu_eprint_char`, `sisu_eprint_str` and
 `sisu_str_compare`. Interpolation calls `sisu_write_int`, `sisu_write_u64`, `sisu_write_bool`,
 `sisu_write_char` and `sisu_write_str` (`float.rs` adds `sisu_write_f32` for an
