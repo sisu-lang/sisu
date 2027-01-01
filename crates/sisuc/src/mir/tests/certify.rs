@@ -7091,7 +7091,7 @@ fn mark_move_only(f: &mut Function, locals: &[LocalId]) {
 )]
 fn disjoint_field_writes_under_live_borrow_should_certify() {
     type Row = (&'static str, fn() -> Function);
-    let rows: [Row; 11] = [
+    let rows: [Row; 12] = [
         ("same-block disjoint struct field write", || {
             let mut b = Builder::new("same_block_disjoint");
             let root = counted_param(&mut b, "root", object());
@@ -7388,6 +7388,30 @@ fn disjoint_field_writes_under_live_borrow_should_certify() {
                 b.finish()
             },
         ),
+        (
+            "disjoint field write on root with no whole-root kill before panic",
+            || {
+                let mut b = Builder::new("no_whole_kills_panic");
+                let root = counted_param(&mut b, "root", object());
+                let t = b.local("t", Type::STRING);
+                let msg = b.local("msg", Type::STRING);
+                b.owner(t, root);
+                b.block(
+                    vec![
+                        assign(t, Rvalue::Borrow(field_at(root, 0))),
+                        store_int(field_at(root, 1)),
+                        show(read(t)),
+                        Statement::End(t),
+                        literal(msg),
+                    ],
+                    Terminator::Panic {
+                        message: Operand::Move(msg),
+                        span: Span::new(0, 0),
+                    },
+                );
+                b.finish()
+            },
+        ),
     ];
     for (label, build) in rows {
         let f = build();
@@ -7401,7 +7425,7 @@ fn disjoint_field_writes_under_live_borrow_should_certify() {
     reason = "five scaling shapes for path-aware borrow kill queries"
 )]
 fn certify_should_scale_linearly_on_live_borrows_across_disjoint_writes() {
-    // Base 16 is roughly 10x the smallest non-trivial size (2) so linear and superlinear growth
+    // Base 16 is 8x the smallest non-trivial size (2) so linear and superlinear growth
     // separate cleanly.
     assert_near_linear_for_at(
         "same-block live borrows across disjoint writes: ",
@@ -7433,7 +7457,7 @@ fn certify_should_scale_linearly_on_live_borrows_across_disjoint_writes() {
         },
     );
 
-    // Base 16 is roughly 10x the smallest two-block cover chain (2).
+    // Base 16 is 8x the smallest two-block cover chain (2).
     assert_near_linear_for_at(
         "dominated-block live borrows across disjoint writes: ",
         16,
@@ -7466,7 +7490,7 @@ fn certify_should_scale_linearly_on_live_borrows_across_disjoint_writes() {
         },
     );
 
-    // Base 16 is roughly 10x the smallest interleaved pair (2).
+    // Base 16 is 8x the smallest interleaved pair (2).
     assert_near_linear_for_at(
         "same-block ended borrows across overlapping writes: ",
         16,
@@ -7491,7 +7515,7 @@ fn certify_should_scale_linearly_on_live_borrows_across_disjoint_writes() {
         },
     );
 
-    // Base 16 is roughly 10x the smallest chain of depth 2.
+    // Base 16 is 8x the smallest chain of depth 2.
     assert_near_linear_for_at(
         "deep borrow chain with top-level disjoint write: ",
         16,
@@ -7522,7 +7546,7 @@ fn certify_should_scale_linearly_on_live_borrows_across_disjoint_writes() {
         },
     );
 
-    // Base 16 is roughly 10x the smallest chain of depth 2 with a deep write.
+    // Base 16 is 8x the smallest chain of depth 2 with a deep write.
     assert_near_linear_for_at(
         "deep borrow chain with leaf borrows and deep disjoint write: ",
         16,
@@ -7572,7 +7596,7 @@ fn certify_should_scale_linearly_on_live_borrows_across_disjoint_writes() {
 fn overlapping_writes_under_live_borrow_should_stay_rejected() {
     // Each builder takes `end_before` (false = negative violation, true = positive twin).
     type Row = (&'static str, fn(bool) -> (Function, Violation));
-    let rows: [Row; 21] = [
+    let rows: [Row; 29] = [
         (
             "pairs shortcut overlapping write, unchanged",
             |end_before| {
@@ -8118,28 +8142,24 @@ fn overlapping_writes_under_live_borrow_should_stay_rejected() {
             "out-of-preorder dominated cover overlapping write, unchanged",
             |end_before| {
                 let mut b = Builder::new("out_of_preorder_cover");
-                let c = b.param("c", Type::BOOL);
                 let root = counted_param(&mut b, "root", object());
                 let x = b.local("x", Type::STRING);
                 b.owner(x, root);
-                // Successors `[2, 1]` give `pre(bb2) < pre(bb1)` while block index has `1 < 2`.
-                b.block(
-                    vec![assign(x, Rvalue::Borrow(field_at(root, 0)))],
-                    branch(c, 2, 1),
-                );
-                b.block(
-                    vec![Statement::End(x), store_int(field_at(root, 0))],
-                    goto(3),
-                );
-                if end_before {
-                    b.block(
-                        vec![Statement::End(x), store_int(field_at(root, 0))],
-                        goto(3),
-                    );
-                } else {
-                    b.block(vec![store_int(field_at(root, 0))], goto(3));
+                // Chain `bb0 -> bb2 -> bb1` gives `pre(bb2) < pre(bb1)` while block index has
+                // `1 < 2`, so `bb1`'s write enters `pres` before `bb2`'s.
+                b.block(vec![assign(x, Rvalue::Borrow(field_at(root, 0)))], goto(2));
+                let mut bb1 = Vec::new();
+                if !end_before {
+                    bb1.push(Statement::End(x));
                 }
-                b.block(vec![Statement::End(x), Statement::Release(root)], ret());
+                bb1.extend([store_int(field_at(root, 0)), Statement::Release(root)]);
+                b.block(bb1, ret());
+                let mut bb2 = Vec::new();
+                if end_before {
+                    bb2.push(Statement::End(x));
+                }
+                bb2.push(store_int(field_at(root, 0)));
+                b.block(bb2, goto(1));
                 (
                     b.finish(),
                     Violation {
@@ -8262,41 +8282,359 @@ fn overlapping_writes_under_live_borrow_should_stay_rejected() {
                 )
             },
         ),
+        ("borrow cycle fallback, unchanged", |end_before| {
+            let mut b = Builder::new("cycle_and_missing");
+            let root = counted_param(&mut b, "root", object());
+            let a = counted_param(&mut b, "a", object());
+            let other = counted_param(&mut b, "other", object());
+            b.borrowed(a);
+            b.borrowed(other);
+            b.owner(a, root);
+            b.owner(other, root);
+            let mut stmts = vec![
+                assign(a, Rvalue::Borrow(field_at(other, 0))),
+                assign(other, Rvalue::Borrow(field_at(a, 0))),
+            ];
+            if end_before {
+                stmts.extend([
+                    Statement::End(a),
+                    Statement::End(other),
+                    store_int(field_at(root, 1)),
+                ]);
+            } else {
+                stmts.extend([
+                    store_int(field_at(root, 1)),
+                    Statement::End(a),
+                    Statement::End(other),
+                ]);
+            }
+            stmts.push(Statement::Release(root));
+            b.block(stmts, ret());
+            (
+                b.finish(),
+                Violation {
+                    block: BlockId(0),
+                    local: a,
+                    rule: Rule::Borrow,
+                },
+            )
+        }),
         (
-            "borrow cycle and missing borrow def fall back to whole root, unchanged",
+            "three conflicting borrow parents stay whole-root fallback, unchanged",
             |end_before| {
-                let mut b = Builder::new("cycle_and_missing");
-                let root = counted_param(&mut b, "root", object());
-                let a = counted_param(&mut b, "a", object());
-                let other = counted_param(&mut b, "other", object());
-                b.borrowed(a);
-                b.borrowed(other);
-                b.owner(a, root);
-                b.owner(other, root);
-                let mut stmts = vec![
-                    assign(a, Rvalue::Borrow(field_at(other, 0))),
-                    assign(other, Rvalue::Borrow(field_at(a, 0))),
-                ];
+                let mut b = Builder::new("three_conflicting_parents");
+                let cond_a = b.param("c1", Type::BOOL);
+                let cond_b = b.param("c2", Type::BOOL);
+                let first_root = counted_param(&mut b, "a", object());
+                let second_root = counted_param(&mut b, "other", object());
+                let third_root = counted_param(&mut b, "third", object());
+                let t = b.local("t", Type::STRING);
+                b.owner(t, first_root);
+                b.block(vec![], branch(cond_a, 1, 2));
+                b.block(
+                    vec![assign(t, Rvalue::Borrow(field_at(first_root, 0)))],
+                    goto(5),
+                );
+                b.block(vec![], branch(cond_b, 3, 4));
+                b.block(
+                    vec![assign(t, Rvalue::Borrow(field_at(second_root, 0)))],
+                    goto(5),
+                );
+                b.block(
+                    vec![assign(t, Rvalue::Borrow(field_at(third_root, 0)))],
+                    goto(5),
+                );
+                let mut exit = Vec::new();
                 if end_before {
-                    stmts.extend([
-                        Statement::End(a),
-                        Statement::End(other),
-                        store_int(field_at(root, 1)),
-                    ]);
+                    exit.extend([Statement::End(t), store_int(field_at(first_root, 1))]);
                 } else {
-                    stmts.extend([
-                        store_int(field_at(root, 1)),
-                        Statement::End(a),
-                        Statement::End(other),
+                    exit.extend([
+                        store_int(field_at(first_root, 1)),
+                        show(read(t)),
+                        Statement::End(t),
                     ]);
                 }
+                exit.extend([
+                    Statement::Release(first_root),
+                    Statement::Release(second_root),
+                    Statement::Release(third_root),
+                ]);
+                b.block(exit, ret());
+                (
+                    b.finish(),
+                    Violation {
+                        block: BlockId(5),
+                        local: t,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
+        (
+            "move-only root with copyable borrow rejects sibling make_unique, unchanged",
+            |end_before| {
+                let mut b = Builder::new("mo_root_copyable_local_mu");
+                let root = counted_param(&mut b, "root", object());
+                let t = b.local("t", Type::STRING);
+                b.owner(t, root);
+                let mut stmts = vec![assign(
+                    t,
+                    Rvalue::Borrow(place_with(
+                        root,
+                        vec![Projection::StructField { index: 0 }, const_index(0)],
+                    )),
+                )];
+                let write = make_unique(place_with(
+                    root,
+                    vec![Projection::StructField { index: 0 }, const_index(1)],
+                ));
+                if end_before {
+                    stmts.extend([Statement::End(t), write]);
+                } else {
+                    stmts.extend([write, show(read(t)), Statement::End(t)]);
+                }
+                stmts.push(Statement::Release(root));
+                b.block(stmts, ret());
+                let mut f = b.finish();
+                mark_move_only(&mut f, &[root]);
+                (
+                    f,
+                    Violation {
+                        block: BlockId(0),
+                        local: t,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
+        (
+            "copyable root with move-only borrow rejects sibling make_unique, unchanged",
+            |end_before| {
+                let mut b = Builder::new("copyable_root_mo_local_mu");
+                let root = counted_param(&mut b, "root", object());
+                let t = counted_local(&mut b, "t", object());
+                b.owner(t, root);
+                let mut stmts = vec![assign(
+                    t,
+                    Rvalue::Borrow(place_with(
+                        root,
+                        vec![Projection::StructField { index: 0 }, const_index(0)],
+                    )),
+                )];
+                let write = make_unique(place_with(
+                    root,
+                    vec![Projection::StructField { index: 0 }, const_index(1)],
+                ));
+                if end_before {
+                    stmts.extend([Statement::End(t), write]);
+                } else {
+                    stmts.extend([write, show(read(t)), Statement::End(t)]);
+                }
+                stmts.push(Statement::Release(root));
+                b.block(stmts, ret());
+                let mut f = b.finish();
+                mark_move_only(&mut f, &[t]);
+                (
+                    f,
+                    Violation {
+                        block: BlockId(0),
+                        local: t,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
+        (
+            "missing borrow def rejects whole-root push under trie, unchanged",
+            |end_before| {
+                let mut b = Builder::new("whole_cursor_exact_root_push");
+                let root = counted_param(&mut b, "root", object());
+                let t = b.param("t", Type::STRING);
+                b.borrowed(t);
+                b.owner(t, root);
+                let push = pushing(whole(root), Operand::Const(Const::Int(1, Type::I64)));
+                let mut stmts = Vec::new();
+                if end_before {
+                    stmts.extend([Statement::End(t), push]);
+                } else {
+                    stmts.extend([push, Statement::End(t)]);
+                }
+                stmts.extend([store_int(field_at(root, 1)), Statement::Release(root)]);
+                b.block(stmts, ret());
+                (
+                    b.finish(),
+                    Violation {
+                        block: BlockId(0),
+                        local: t,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
+        (
+            "at-cursor far ancestor write under live borrow, unchanged",
+            |end_before| {
+                let mut b = Builder::new("at_cursor_far_ancestor");
+                let root = counted_param(&mut b, "root", object());
+                let t = b.local("t", Type::STRING);
+                b.owner(t, root);
+                let mut stmts = vec![assign(
+                    t,
+                    Rvalue::Borrow(place_with(
+                        root,
+                        vec![
+                            Projection::StructField { index: 0 },
+                            Projection::StructField { index: 0 },
+                        ],
+                    )),
+                )];
+                if end_before {
+                    stmts.extend([Statement::End(t), store_int(field_at(root, 0))]);
+                } else {
+                    stmts.extend([
+                        store_int(field_at(root, 0)),
+                        show(read(t)),
+                        Statement::End(t),
+                    ]);
+                }
+                stmts.push(store_int(place_with(
+                    root,
+                    vec![
+                        Projection::StructField { index: 0 },
+                        Projection::StructField { index: 0 },
+                        Projection::StructField { index: 1 },
+                    ],
+                )));
                 stmts.push(Statement::Release(root));
                 b.block(stmts, ret());
                 (
                     b.finish(),
                     Violation {
                         block: BlockId(0),
-                        local: a,
+                        local: t,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
+        (
+            "off-cursor far ancestor write under live borrow, unchanged",
+            |end_before| {
+                let mut b = Builder::new("off_cursor_far_ancestor");
+                let root = counted_param(&mut b, "root", object());
+                let t = b.local("t", Type::STRING);
+                b.owner(t, root);
+                let mut stmts = vec![assign(
+                    t,
+                    Rvalue::Borrow(place_with(
+                        root,
+                        vec![
+                            Projection::StructField { index: 0 },
+                            Projection::StructField { index: 0 },
+                            Projection::StructField { index: 0 },
+                        ],
+                    )),
+                )];
+                if end_before {
+                    stmts.extend([Statement::End(t), store_int(field_at(root, 0))]);
+                } else {
+                    stmts.extend([
+                        store_int(field_at(root, 0)),
+                        show(read(t)),
+                        Statement::End(t),
+                    ]);
+                }
+                stmts.push(store_int(place_with(
+                    root,
+                    vec![
+                        Projection::StructField { index: 0 },
+                        Projection::StructField { index: 0 },
+                        Projection::StructField { index: 1 },
+                    ],
+                )));
+                stmts.push(Statement::Release(root));
+                b.block(stmts, ret());
+                (
+                    b.finish(),
+                    Violation {
+                        block: BlockId(0),
+                        local: t,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
+        (
+            "dynamic-index descendant write while const index borrowed, unchanged",
+            |end_before| {
+                let mut b = Builder::new("dyn_descendant_const_borrow");
+                let xs = b.param("xs", Type::array(object()));
+                let i = b.param("i", Type::I64);
+                let t = counted_local(&mut b, "t", object());
+                b.owner(t, xs);
+                let mut stmts = vec![assign(
+                    t,
+                    Rvalue::Borrow(place_with(xs, vec![const_index(0)])),
+                )];
+                let write = store_int(place_with(
+                    xs,
+                    vec![local_index(i), Projection::StructField { index: 0 }],
+                ));
+                if end_before {
+                    stmts.extend([Statement::End(t), write]);
+                } else {
+                    stmts.extend([write, show(read(t)), Statement::End(t)]);
+                }
+                stmts.push(Statement::Release(xs));
+                b.block(stmts, ret());
+                let mut f = b.finish();
+                mark_move_only(&mut f, &[xs, t]);
+                (
+                    f,
+                    Violation {
+                        block: BlockId(0),
+                        local: t,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
+        (
+            "unmaterialized ancestor chain rejects ancestor write under live borrow, unchanged",
+            |end_before| {
+                let mut b = Builder::new("unmaterialized_ancestor_chain");
+                let root = counted_param(&mut b, "root", object());
+                let t = b.local("t", Type::STRING);
+                b.owner(t, root);
+                let nested = place_with(
+                    root,
+                    vec![
+                        Projection::StructField { index: 0 },
+                        Projection::StructField { index: 0 },
+                    ],
+                );
+                let mut stmts = vec![assign(t, Rvalue::Borrow(nested.clone()))];
+                if end_before {
+                    stmts.extend([Statement::End(t), store_int(field_at(root, 0))]);
+                } else {
+                    stmts.extend([
+                        store_int(field_at(root, 0)),
+                        show(read(t)),
+                        Statement::End(t),
+                    ]);
+                }
+                // Extra ancestor writes keep `chain_events` above `ancestor_work` for one borrow.
+                for _ in 0..9 {
+                    stmts.push(store_int(field_at(root, 0)));
+                }
+                stmts.push(store_int(nested));
+                stmts.push(Statement::Release(root));
+                b.block(stmts, ret());
+                (
+                    b.finish(),
+                    Violation {
+                        block: BlockId(0),
+                        local: t,
                         rule: Rule::Borrow,
                     },
                 )
