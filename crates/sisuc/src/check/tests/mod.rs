@@ -57,6 +57,7 @@ mod prelude;
 mod ranges;
 mod recursion;
 mod reports;
+mod results;
 mod shadowing;
 mod strings;
 mod structs;
