@@ -1736,3 +1736,63 @@ fn fail_should_take_the_rest_of_the_expression() {
                 && matches!(&rhs.kind, ExprKind::Name(n) if n.as_str() == "b")
     ));
 }
+
+/// GIVEN `r?[0]` and `r?[0..1]`
+/// WHEN the parser reads each expression
+/// THEN postfix `?` binds inside the index or slice instead of starting a ternary
+#[test]
+fn postfix_index_and_slice_after_question_should_parse_as_try() {
+    let f = first_fn("fn f(r: [i64] | string) -> i64 | string { r?[0] }");
+    let [StmtKind::Expr(e)] = f.body.stmts.iter().map(|s| &s.kind).collect::<Vec<_>>()[..] else {
+        panic!("expected one expression statement");
+    };
+    let ExprKind::Index { base, index } = &e.kind else {
+        panic!("expected Index, found {:?}", e.kind);
+    };
+    assert!(
+        matches!(&base.kind, ExprKind::Try { operand, .. } if matches!(&operand.kind, ExprKind::Name(n) if n.as_str() == "r")),
+        "expected Try base, found {:?}",
+        base.kind
+    );
+    assert!(matches!(
+        &index.kind,
+        ExprKind::Int {
+            magnitude: Some(0),
+            negative: None,
+            ..
+        }
+    ));
+
+    let f = first_fn("fn f(r: [i64] | string) -> [i64] | string { r?[0..1] }");
+    let [StmtKind::Expr(e)] = f.body.stmts.iter().map(|s| &s.kind).collect::<Vec<_>>()[..] else {
+        panic!("expected one expression statement");
+    };
+    let ExprKind::Index { base, index } = &e.kind else {
+        panic!("expected Index, found {:?}", e.kind);
+    };
+    assert!(
+        matches!(&base.kind, ExprKind::Try { operand, .. } if matches!(&operand.kind, ExprKind::Name(n) if n.as_str() == "r")),
+        "expected Try base, found {:?}",
+        base.kind
+    );
+    let ExprKind::Range(range) = &index.kind else {
+        panic!("expected Range index, found {:?}", index.kind);
+    };
+    assert!(!range.inclusive);
+    assert!(matches!(
+        range.start.as_deref().map(|s| &s.kind),
+        Some(ExprKind::Int {
+            magnitude: Some(0),
+            negative: None,
+            ..
+        })
+    ));
+    assert!(matches!(
+        range.end.as_deref().map(|e| &e.kind),
+        Some(ExprKind::Int {
+            magnitude: Some(1),
+            negative: None,
+            ..
+        })
+    ));
+}

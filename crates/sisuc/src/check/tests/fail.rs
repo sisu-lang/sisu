@@ -25,6 +25,17 @@ fn assert_secondary(name: &str, src: &str, d: &Diagnostic, secondary_text: &str)
     assert_eq!(&src[secondary.range()], secondary_text, "{name}");
 }
 
+/// Applies the edits of a single fix to `src`.
+fn apply_fix(src: &str, fix: &Fix) -> String {
+    let mut out = src.to_string();
+    let mut edits = fix.edits().to_vec();
+    edits.sort_by_key(|e| Reverse(e.span().start()));
+    for edit in edits {
+        out.replace_range(edit.span().range(), edit.replacement());
+    }
+    out
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "table-driven test covering all Stage 3 S10 rows"
@@ -59,6 +70,13 @@ enum W<T>: Error {{
     Inner(T)
     Empty
 }}
+struct BoxErr {{
+    a: IoError
+}}
+extend BoxErr {{
+    fn get<T>(self, x: T) -> T {{ x }}
+}}
+fn id_err<T>(x: T) -> T {{ x }}
 "
     );
 
@@ -112,6 +130,22 @@ enum W<T>: Error {{
         (
             "row 20: expected type infers generic variant",
             "fn f() -> i64 | W<i64> {\n    fail W.Empty\n}\n",
+        ),
+        (
+            "row 20b: generic call returning convertible error",
+            "fn f(a: IoError) -> i64 | ConfigError {\n    fail id_err(a)\n}\n",
+        ),
+        (
+            "row 20c: generic method returning convertible error",
+            "fn f(b: BoxErr) -> i64 | ConfigError {\n    fail b.get(b.a)\n}\n",
+        ),
+        (
+            "row 20d: block returning generic error variant",
+            "fn f() -> i64 | W<i64> {\n    fail { W.Empty }\n}\n",
+        ),
+        (
+            "row 20e: if returning generic error variant",
+            "fn f(c: bool) -> i64 | W<i64> {\n    fail if c { W.Empty } else { W.Empty }\n}\n",
         ),
         (
             "row 23: rule 1 with type parameter",
@@ -256,6 +290,10 @@ fn open() -> File | IoError {{
 fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
     r?
 }}
+enum W<T>: Error {{
+    Inner(T)
+    Empty
+}}
 "
     );
 
@@ -289,6 +327,14 @@ fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
         (
             "row 13b: let r = Ok(1); r? unifies open ?E",
             "fn f() -> i64 | IoError {\n    let r = Ok(1)\n    r?\n}\n",
+        ),
+        (
+            "row 13c: Err(W.Empty)? unifies open generic error",
+            "fn f() -> i64 | W<i64> {\n    Err(W.Empty)?\n}\n",
+        ),
+        (
+            "row 13d: let r = Err(W.Empty); r? unifies open generic error",
+            "fn f() -> i64 | W<i64> {\n    let r = Err(W.Empty)\n    r?\n}\n",
         ),
         (
             "row 16: o?.len() optional chaining",
@@ -376,6 +422,15 @@ fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
             false,
         ),
         (
+            "row 14b: mismatched open generic error reports E0050",
+            "fn f() -> i64 | string {\n    Err(W.Empty)?\n}\nfn main() {}\n",
+            Code::CannotInfer,
+            "W.Empty",
+            None,
+            true,
+            false,
+        ),
+        (
             "row 15: type-parameter target",
             "fn f<F: Error>(p: string) -> i64 | F {\n    let _ = read_file(p)?\n    0\n}\nfn main() {}\n",
             Code::NoConversion,
@@ -444,12 +499,26 @@ fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
             assert_eq!(fixes[0].edits().len(), 1, "{name}: {fixes:?}");
             assert_eq!(&src[fixes[0].edits()[0].span().range()], "?", "{name}");
             assert_eq!(fixes[0].edits()[0].replacement(), "", "{name}");
-        } else if code != Code::MoveRequired {
+        } else if code == Code::MoveRequired {
+            let fixes = d.fixes();
+            assert_eq!(fixes.len(), 1, "{name}: {fixes:?}");
+            assert!(fixes[0].safe(), "{name}: {fixes:?}");
+            let rewritten = apply_fix(&src, &fixes[0]);
+            let (_, rewritten_ds) = checked(&rewritten);
+            assert!(
+                rewritten_ds.is_empty(),
+                "{name}: rewritten={rewritten}\n{rewritten_ds:?}"
+            );
+        } else {
             assert!(d.fixes().is_empty(), "{name}: {:?}", d.fixes());
         }
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "table-driven test covering ADR 0061 closure fail and ? rows"
+)]
 #[test]
 fn closure_fail_and_question_should_target_closure_return_type() {
     // GIVEN the standard prelude, `IoError` stand-ins, and `ParseError`/`parse`
@@ -462,6 +531,12 @@ struct ParseError: Error {{
 }}
 fn parse(s: string) -> i64 | ParseError {{
     Ok(s.len())
+}}
+fn apply_res<E: Error>(f: () -> i64 | E) -> i64 | E {{
+    f()
+}}
+fn load_str() -> i64 | string {{
+    Ok(1)
 }}
 "
     );
@@ -541,6 +616,18 @@ fn main() {{}}
             Code::QuestionOnOptional,
             "?",
         ),
+        (
+            "closure open target error fail",
+            "fn main() {\n    let _ = apply_res(() => { fail \"x\" })\n}\n",
+            Code::CannotFail,
+            "fail",
+        ),
+        (
+            "closure open target error ?",
+            "fn main() {\n    let _ = apply_res(() => { load_str()? })\n}\n",
+            Code::CannotFail,
+            "?",
+        ),
     ];
     for (name, body, code, under) in err_rows {
         let src = format!("{header}{body}");
@@ -555,6 +642,52 @@ fn main() {{}}
             assert!(d.help().is_some(), "{name}: {d:?}");
             assert!(d.fixes().is_empty(), "{name}: {:?}", d.fixes());
         }
+    }
+}
+
+#[test]
+fn move_required_fix_on_try_and_qdot_should_wrap_in_parens() {
+    // GIVEN move-only results and optionals
+    with_prelude();
+    let header = "struct File: NoCopy { name: string }\nfn open() -> File | string { Ok(File(name: \"a\")) }\n";
+    let cases = [
+        (
+            "bare result ?",
+            "fn f() -> File | string {\n    let r = open()\n    r?\n}\nfn main() {}\n",
+            "r",
+            "(move r)?",
+        ),
+        (
+            "bare optional ?",
+            "fn f() -> File? {\n    let o: File? = Some(File(name: \"a\"))\n    o?\n}\nfn main() {}\n",
+            "o",
+            "(move o)?",
+        ),
+        (
+            "bare result ?.",
+            "fn f() -> string | string {\n    let r = open()\n    r?.name\n}\nfn main() {}\n",
+            "r",
+            "(move r)?.name",
+        ),
+    ];
+    for (name, body, under, want_snippet) in cases {
+        let src = format!("{header}{body}");
+        // WHEN checking the unmoved postfix use
+        let d = single_code(name, &src, Code::MoveRequired, under);
+        // THEN the safe fix wraps the place in `(move ...)` and the fixed code checks clean
+        let fixes = d.fixes();
+        assert_eq!(fixes.len(), 1, "{name}: {fixes:?}");
+        assert!(fixes[0].safe(), "{name}: {fixes:?}");
+        let rewritten = apply_fix(&src, &fixes[0]);
+        assert!(
+            rewritten.contains(want_snippet),
+            "{name}: expected `{want_snippet}` in:\n{rewritten}"
+        );
+        let (_, rewritten_ds) = checked(&rewritten);
+        assert!(
+            rewritten_ds.is_empty(),
+            "{name}: rewritten={rewritten}\n{rewritten_ds:?}"
+        );
     }
 }
 
