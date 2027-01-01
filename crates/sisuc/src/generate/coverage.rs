@@ -1514,6 +1514,15 @@ impl Walk {
                         }
                     }
                 }
+                if let tir::ExprKind::MutCall { muts, .. } = &e.kind {
+                    for m in muts {
+                        match m.mode {
+                            tir::MutArgMode::CopyIn => self.mark("tir::MutArgMode::CopyIn"),
+                            tir::MutArgMode::Take => self.mark("tir::MutArgMode::Take"),
+                            tir::MutArgMode::Plain => self.mark("tir::MutArgMode::Plain"),
+                        }
+                    }
+                }
             }
             if exprs.iter().any(|e| {
                 matches!(
@@ -4866,7 +4875,7 @@ impl Walk {
                         };
                         self.tir_block(&block);
                     }
-                    if m.take && self.through_box(&m.read) {
+                    if m.mode.is_take() && self.through_box(&m.read) {
                         self.mark("reach: a `mut` argument through a box");
                     }
                     if let tir::ExprKind::Index { base, .. } = &m.read.kind {
@@ -4877,7 +4886,9 @@ impl Walk {
                                     "reach: a `mut` argument names an element of an array field at depth 2",
                                 );
                             }
-                        } else if m.take && matches!(base.kind, tir::ExprKind::Index { .. }) {
+                        } else if m.mode.is_take()
+                            && matches!(base.kind, tir::ExprKind::Index { .. })
+                        {
                             self.mark("reach: a `mut` argument names an element of an element");
                         }
                     }

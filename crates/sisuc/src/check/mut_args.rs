@@ -1679,7 +1679,7 @@ impl Checker<'_> {
                     setup: Vec::new(),
                     temp,
                     read,
-                    take: false,
+                    mode: tir::MutArgMode::CopyIn,
                     span: arg_span,
                 });
                 rebound.push(arg);
@@ -1741,7 +1741,7 @@ impl Checker<'_> {
                 setup,
                 temp,
                 read,
-                take: false,
+                mode: tir::MutArgMode::CopyIn,
                 span: arg_span,
             });
             rebound.push(arg);
@@ -1888,7 +1888,7 @@ fn mark_taken_parts(
         let copyable_take = ok && indices.len() <= 6;
         for &idx in indices {
             if copyable_take || move_only_parts[idx] {
-                muts[idx].take = true;
+                muts[idx].mode = tir::MutArgMode::Take;
             }
         }
         if !copyable_take {
@@ -1911,7 +1911,7 @@ fn mark_taken_parts(
     }
     for (idx, m) in muts.iter_mut().enumerate() {
         if move_only_parts[idx] {
-            m.take = true;
+            m.mode = tir::MutArgMode::Take;
         }
     }
     apart

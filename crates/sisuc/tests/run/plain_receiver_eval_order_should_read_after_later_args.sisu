@@ -1,0 +1,748 @@
+// GIVEN generic `mut self` calls whose concrete conformances take plain `self`
+// WHEN later arguments mutate the receiver, populate an empty array, or exit early
+// THEN receiver operands run first, later arguments run left-to-right, and the receiver reads last
+
+struct Handle: NoCopy {
+    v: i64
+}
+
+struct Buf: NoCopy {
+    xs: [i64]
+}
+
+struct BorrowH: NoCopy {
+    tag: string
+}
+
+struct S {
+    n: i64
+}
+
+struct Named {
+    name: string
+}
+
+struct Counted {
+    n: i64
+    tag: string
+}
+
+struct Empty {}
+
+struct Ctr {
+    c: i64
+}
+
+struct Holder<T> {
+    item: T
+}
+
+struct Mixed<T> {
+    v: T
+    xs: [i64]
+}
+
+struct NcS: NoCopy {
+    n: i64
+}
+
+struct NcNamed: NoCopy {
+    name: string
+}
+
+struct PairNc<T: NoCopy> {
+    a: T
+    b: T
+}
+
+enum Tag {
+    Small
+    Big(string)
+}
+
+interface IVal {
+    fn val(mut self, x: i64) -> i64
+}
+
+interface IStepMut {
+    fn step(mut self, mut other: Self, x: i64) -> i64
+}
+
+interface IF3 {
+    fn f3(mut self, mut a: Self, mut b: Self, d: i64) -> i64
+}
+
+interface IStepDirect {
+    fn step_d(mut self, mut y: i64, mut c: i64, x: i64) -> i64
+}
+
+interface IClone {
+    fn clone_with(mut self, x: i64) -> Self
+}
+
+interface ITouch {
+    fn touch(mut self, x: i64)
+    fn touch3(mut self, mut a: Self, mut b: Self, x: i64)
+}
+
+interface IPushSelf {
+    fn push_self(mut self, mut xs: [i64], x: i64) -> i64
+}
+
+interface IValH {
+    fn val_h(mut self, h: Handle, x: i64) -> i64
+}
+
+interface IStepStr {
+    fn step_s(mut self, mut y: string) -> i64
+}
+
+interface IStepSame {
+    fn step_same(mut self, mut other: Self) -> i64
+}
+
+interface IAbsorb3 {
+    fn absorb3(mut self, mut a: Self, mut b: Self, move buf: Buf) -> Buf
+}
+
+interface ISafeApart {
+    fn safe_f3(mut self, mut a: Self, mut u: i64, mut b: Self) -> i64
+}
+
+interface IBorrowBuf {
+    fn borrow_buf(mut self, h: BorrowH, move buf: Buf) -> Buf
+}
+
+interface IBorrowApart {
+    fn borrow_apart(mut self, mut a: Self, mut b: Self, h: BorrowH, move buf: Buf) -> Buf
+}
+
+extend S: IVal {
+    fn val(self, x: i64) -> i64 {
+        self.n + x
+    }
+}
+
+extend Named: IVal {
+    fn val(self, x: i64) -> i64 {
+        self.name.len() + x
+    }
+}
+
+extend Tag: IVal {
+    fn val(self, x: i64) -> i64 {
+        match self {
+            Tag.Small => 1 + x
+            Tag.Big(s) => s.len() + x
+        }
+    }
+}
+
+extend Empty: IVal {
+    fn val(self, x: i64) -> i64 {
+        x
+    }
+}
+
+extend S: IStepMut {
+    fn step(self, mut other: S, x: i64) -> i64 {
+        other.n += 1
+        self.n + other.n + x
+    }
+}
+
+extend Counted: IF3 {
+    fn f3(self, mut a: Counted, mut b: Counted, d: i64) -> i64 {
+        a.n += 1
+        a.tag += "!"
+        b.n += 1
+        b.tag += "?"
+        self.n + a.n + b.n + d
+    }
+}
+
+extend Counted: IAbsorb3 {
+    fn absorb3(self, mut a: Counted, mut b: Counted, move buf: Buf) -> Buf {
+        a.n += 1
+        a.tag += "!"
+        b.n += 2
+        b.tag += "?"
+        let mut c = move buf
+        c.xs.push(self.n + a.n + b.n)
+        c
+    }
+}
+
+extend Counted: ISafeApart {
+    fn safe_f3(self, mut a: Counted, mut u: i64, mut b: Counted) -> i64 {
+        a.n += 1
+        a.tag += "!"
+        u += 1
+        b.n += 10
+        b.tag += "?"
+        self.n + a.n + u + b.n
+    }
+}
+
+extend S: IStepDirect {
+    fn step_d(self, mut y: i64, mut c: i64, x: i64) -> i64 {
+        y += 1
+        c += 2
+        self.n + y + c + x
+    }
+}
+
+extend Named: IClone {
+    fn clone_with(self, x: i64) -> Named {
+        let _ = x
+        self
+    }
+}
+
+extend Counted: ITouch {
+    fn touch(self, x: i64) {
+        print(self.n + x)
+    }
+
+    fn touch3(self, mut a: Counted, mut b: Counted, x: i64) {
+        a.n += 1
+        a.tag += "!"
+        b.n += 1
+        b.tag += "?"
+        print(self.n + a.n + b.n + x)
+    }
+}
+
+extend S: IPushSelf {
+    fn push_self(self, mut xs: [i64], x: i64) -> i64 {
+        xs.push(self.n)
+        xs.len() + x
+    }
+}
+
+extend S: IValH {
+    fn val_h(self, h: Handle, x: i64) -> i64 {
+        self.n + h.v + x
+    }
+}
+
+extend Named: IValH {
+    fn val_h(self, h: Handle, x: i64) -> i64 {
+        self.name.len() + h.v + x
+    }
+}
+
+extend NcS: IValH {
+    fn val_h(self, h: Handle, x: i64) -> i64 {
+        self.n + h.v + x
+    }
+}
+
+extend NcNamed: IValH {
+    fn val_h(self, h: Handle, x: i64) -> i64 {
+        self.name.len() + h.v + x
+    }
+}
+
+extend NcNamed: IStepStr {
+    fn step_s(self, mut y: string) -> i64 {
+        y += "!"
+        self.name.len() + y.len()
+    }
+}
+
+extend NcNamed: IStepSame {
+    fn step_same(self, mut other: NcNamed) -> i64 {
+        other.name += "!"
+        self.name.len() + other.name.len()
+    }
+}
+
+extend S: IBorrowBuf {
+    fn borrow_buf(self, h: BorrowH, move buf: Buf) -> Buf {
+        let mut c = move buf
+        c.xs.push(self.n + h.tag.len())
+        c
+    }
+}
+
+extend Counted: IBorrowApart {
+    fn borrow_apart(self, mut a: Counted, mut b: Counted, h: BorrowH, move buf: Buf) -> Buf {
+        a.n += 1
+        a.tag += "!"
+        b.n += 2
+        b.tag += "?"
+        let mut c = move buf
+        c.xs.push(self.n + a.n + b.n + h.tag.len())
+        c
+    }
+}
+
+extend NcNamed {
+    fn take_with_h(move self, mut other: NcNamed, h: BorrowH) -> i64 {
+        other.name += "!"
+        self.name.len() + other.name.len() + h.tag.len()
+    }
+}
+
+fn mix_borrow_h(a: BorrowH, mut xs: [i64], b: BorrowH) -> i64 {
+    xs.push(a.tag.len() + b.tag.len())
+    xs.len()
+}
+
+fn side(tag: string) -> i64 {
+    print(tag)
+    0
+}
+
+fn run_indexed_val<T: IVal>(mut a: [T], move n: T) -> i64 {
+    a[0].val({
+        a[0] = move n
+        5
+    })
+}
+
+fn run_field_val<T: IVal>(mut h: Holder<T>, move n: T) -> i64 {
+    h.item.val({
+        h.item = move n
+        5
+    })
+}
+
+fn run_side_val<T: IVal>(mut a: [T], move n: T) -> i64 {
+    a[side("recv")].val({
+        print("arg")
+        a[0] = move n
+        5
+    })
+}
+
+fn run_mut_idx_val<T: IVal>(mut a: [T], mut idx: i64, move n: T) -> i64 {
+    a[idx].val({
+        idx = 1
+        a[0] = move n
+        5
+    })
+}
+
+fn run_alias_step<T: IStepMut>(mut a: [T], i: i64, j: i64, move n: T) -> i64 {
+    a[i].step(mut a[j], {
+        a[0] = move n
+        10
+    })
+}
+
+fn run_f3<T: IF3>(mut a: [T], i: i64, j: i64, k: i64, move n: T) -> i64 {
+    a[i].f3(mut a[j], mut a[k], {
+        a[0] = move n
+        1
+    })
+}
+
+fn run_direct_step<T: IStepDirect>(mut a: [T], mut y: i64, mut ctr: Ctr, move n: T) -> i64 {
+    a[0].step_d(mut y, mut ctr.c, {
+        a[0] = move n
+        5
+    })
+}
+
+fn run_clone<T: IClone>(mut a: [T], move n: T) -> T {
+    a[0].clone_with({
+        a[0] = move n
+        5
+    })
+}
+
+fn run_touch<T: ITouch>(mut a: [T], move n: T) {
+    a[0].touch({
+        a[0] = move n
+        5
+    })
+}
+
+fn run_touch3<T: ITouch>(mut a: [T], i: i64, j: i64, k: i64, move n: T) {
+    a[i].touch3(mut a[j], mut a[k], {
+        a[0] = move n
+        1
+    })
+}
+
+fn run_mixed<T: IPushSelf>(mut a: [Mixed<T>], i: i64, j: i64, move n: T) -> i64 {
+    a[i].v.push_self(mut a[j].xs, {
+        a[0].v = move n
+        10
+    })
+}
+
+fn run_local_h<T: IValH>(mut x: T, h: Handle, move n: T) -> i64 {
+    x.val_h(h, {
+        x = move n
+        5
+    })
+}
+
+fn run_local_nc<T: IValH & NoCopy>(mut x: T, h: Handle, move n: T) -> i64 {
+    x.val_h(h, {
+        x = move n
+        5
+    })
+}
+
+fn run_nested_copy<T: IVal>(mut a: [T], move n1: T, move n2: T) -> i64 {
+    a[0].val(
+        a[0].val({
+            a[0] = move n1
+            5
+        }) + {
+            a[0] = move n2
+            10
+        }
+    )
+}
+
+fn run_nested_nc<T: IValH & NoCopy>(mut x: T, h: Handle, move n1: T, move n2: T) -> i64 {
+    x.val_h(
+        h,
+        x.val_h(h, {
+            x = move n1
+            1
+        }) + {
+            x = move n2
+            2
+        }
+    )
+}
+
+fn run_empty_push<T: IVal>(move n: T) -> i64 {
+    let mut a: [T] = []
+    a[0].val({
+        a.push(move n)
+        5
+    })
+}
+
+fn run_early_move<T: IVal>(mut a: [T], early: bool, move h: Handle) -> i64 {
+    a[99].val(if early {
+        let _ = move h
+        return 42
+    } else {
+        h.v
+    })
+}
+
+fn run_early_mut<T: IStepMut>(mut a: [T], i: i64, j: i64, early: bool, move h: Handle) -> i64 {
+    a[i].step(mut a[j], if early {
+        let _ = move h
+        return 42
+    } else {
+        h.v
+    })
+}
+
+fn run_early_nocopy_arg<T: IValH>(mut a: [T], h: Handle, early: bool) -> i64 {
+    a[99].val_h(h, if early {
+        return 42
+    } else {
+        1
+    })
+}
+
+fn run_pair_direct<T: IStepStr & NoCopy>(mut p: PairNc<T>, mut y: string) -> i64 {
+    p.a.step_s(mut y)
+}
+
+fn run_const_idx<T: IStepSame & NoCopy>(mut a: [T]) -> i64 {
+    a[0].step_same(mut a[1])
+}
+
+fn run_safe_indexed<T: IVal>(mut a: [T?], move n: T) -> i64? {
+    a[0]?.val({
+        a[0] = move n
+        5
+    })
+}
+
+fn run_safe_local<T: IValH & NoCopy>(mut x: T?, h: Handle, move n: T) -> i64? {
+    x?.val_h(h, {
+        x = move n
+        5
+    })
+}
+
+fn run_absorb3<T: IAbsorb3>(mut a: [T], i: i64, j: i64, k: i64, move buf: Buf) -> Buf {
+    a[i].absorb3(mut a[j], mut a[k], move buf)
+}
+
+fn run_safe_apart<T: ISafeApart>(mut opt: T?, mut a: [T], mut u: i64, i: i64, j: i64) -> i64? {
+    opt?.safe_f3(mut a[i], mut u, mut a[j])
+}
+
+fn run_borrow_buf<T: IBorrowBuf>(mut a: [T], seed: string, move buf: Buf) -> Buf {
+    a[0].borrow_buf({ BorrowH(tag: "{seed}1") }, move buf)
+}
+
+fn run_borrow_apart3<T: IBorrowApart>(mut a: [T], i: i64, j: i64, k: i64, seed: string, move buf: Buf) -> Buf {
+    a[i].borrow_apart(mut a[j], mut a[k], { BorrowH(tag: "{seed}1") }, move buf)
+}
+
+fn run_safe_borrow_apart<T: IBorrowApart>(mut opt: T?, mut a: [T], i: i64, j: i64, seed: string, move buf: Buf) -> Buf? {
+    opt?.borrow_apart(mut a[i], mut a[j], { BorrowH(tag: "{seed}1") }, move buf)
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let zero = seed.len() - 2
+    let one = seed.len() - 1
+    let two = seed.len()
+    let yes = seed.len() > 0
+
+    // Copyable indexed receiver mutated by later arg.
+    let mut a1 = [S(n: 200)]
+    print(run_indexed_val(mut a1, S(n: 2000))) // 2005
+
+    // Copyable counted indexed receiver mutated by later arg.
+    let mut a2 = [Named(name: "{seed}")]
+    print(run_indexed_val(mut a2, Named(name: "{seed}12345678"))) // 15
+
+    // Copyable counted enum indexed receiver mutated by later arg.
+    let mut a3 = [Tag.Small]
+    print(run_indexed_val(mut a3, Tag.Big("{seed}12345678"))) // 15
+
+    // Copyable struct field receiver mutated by later arg.
+    let mut h4 = Holder(item: S(n: 200))
+    print(run_field_val(mut h4, S(n: 2000))) // 2005
+
+    // Copyable indexed receiver with side-effecting index setup.
+    let mut a5 = [S(n: 200)]
+    print(run_side_val(mut a5, S(n: 2000))) // recv, arg, 2005
+
+    // Copyable index mutated and element mutated in same later arg.
+    let mut a6 = [S(n: 200), S(n: 999)]
+    let mut idx6 = zero
+    print(run_mut_idx_val(mut a6, mut idx6, S(n: 2000))) // 2005
+    print(idx6) // 1
+
+    // Copyable receiver aliasing sibling mut and late mutation (i == j and i != j).
+    let mut a7 = [S(n: 1), S(n: 1)]
+    print(run_alias_step(mut a7, zero, zero, S(n: 3))) // 17
+    let mut a8 = [S(n: 1), S(n: 1)]
+    print(run_alias_step(mut a8, zero, one, S(n: 3))) // 15
+
+    // Copyable 3-way apart (j != k and j == k) with late mutation.
+    let mut a9a = [
+        Counted(n: 100, tag: "{seed}0"),
+        Counted(n: 10, tag: "{seed}1"),
+        Counted(n: 10, tag: "{seed}2"),
+    ]
+    print(run_f3(mut a9a, zero, one, two, Counted(n: 400, tag: "{seed}n"))) // 423
+    let mut a9b = [
+        Counted(n: 100, tag: "{seed}0"),
+        Counted(n: 10, tag: "{seed}1"),
+        Counted(n: 10, tag: "{seed}2"),
+    ]
+    print(run_f3(mut a9b, zero, one, one, Counted(n: 400, tag: "{seed}n"))) // 423
+
+    // Copyable plain receiver with direct plain-local sibling mut and non-taken field.
+    let mut a10 = [S(n: 200)]
+    let mut y10 = 10
+    let mut ctr10 = Ctr(c: 20)
+    print(run_direct_step(mut a10, mut y10, mut ctr10, S(n: 2000))) // 2038
+    print(y10) // 11
+    print(ctr10.c) // 22
+
+    // Copyable plain receiver consuming and returning self.
+    let mut a11 = [Named(name: "{seed}")]
+    let c11 = run_clone(mut a11, Named(name: "{seed}12345678"))
+    print(c11.name.len()) // 10
+
+    // Unit-returning plain receiver (straight-line and 3-way apart).
+    let mut a12a = [Counted(n: 1, tag: "{seed}a")]
+    run_touch(mut a12a, Counted(n: 3, tag: "{seed}b")) // 8
+    assert(a12a[0].n == 3)
+    let mut a12b = [
+        Counted(n: 100, tag: "{seed}0"),
+        Counted(n: 10, tag: "{seed}1"),
+        Counted(n: 10, tag: "{seed}2"),
+    ]
+    run_touch3(mut a12b, zero, one, two, Counted(n: 400, tag: "{seed}n")) // 423
+    assert(a12b[1].n == 11)
+
+    // Generic mixed root: uncounted Plain receiver with counted sibling mut.
+    let mut a13 = [Mixed(v: S(n: 1), xs: [5])]
+    print(run_mixed(mut a13, zero, zero, S(n: 99))) // 12
+    print(a13[0].xs) // [5, 99]
+
+    // Copyable bare local with NoCopy arg (uncounted and counted).
+    let mut x14a = S(n: 200)
+    print(run_local_h(mut x14a, Handle(v: 10), S(n: 2000))) // 2015
+    let mut x14b = Named(name: "{seed}")
+    print(run_local_h(mut x14b, Handle(v: 10), Named(name: "{seed}12345678"))) // 25
+    print(x14b.name.len()) // 10
+
+    // Uncounted NoCopy bare local with NoCopy arg.
+    let mut x15 = NcS(n: 200)
+    print(run_local_nc(mut x15, Handle(v: 10), NcS(n: 2000))) // 2015
+
+    // Counted NoCopy bare local with NoCopy arg.
+    let mut x16 = NcNamed(name: "{seed}")
+    print(run_local_nc(mut x16, Handle(v: 10), NcNamed(name: "{seed}12345678"))) // 25
+
+    // Nested copyable plain-receiver calls.
+    let mut a17 = [S(n: 1)]
+    print(run_nested_copy(mut a17, S(n: 100), S(n: 1000))) // 1115
+
+    // Nested NoCopy bare-local plain-receiver calls.
+    let mut x18 = NcNamed(name: "{seed}")
+    print(
+        run_nested_nc(
+            mut x18,
+            Handle(v: 6),
+            NcNamed(name: "{seed}1234"),
+            NcNamed(name: "{seed}12345678")
+        )
+    ) // 31
+
+    // Empty array populated by later arg.
+    print(run_empty_push(S(n: 2000))) // 2005
+
+    // Copyable a[99] early return with move.
+    let mut a20 = [S(n: 1)]
+    print(run_early_move(mut a20, yes, Handle(v: 1))) // 42
+
+    // Zero-sized copyable Empty a[99] early return with move.
+    let mut a21 = [Empty()]
+    print(run_early_move(mut a21, yes, Handle(v: 1))) // 42
+
+    // Copyable a[99] early return with sibling mut.
+    let mut a22 = [S(n: 1)]
+    print(run_early_mut(mut a22, 99, 99, yes, Handle(v: 1))) // 42
+
+    // Copyable a[99] early return kept inline by NoCopy arg without move.
+    let mut a23 = [S(n: 1)]
+    print(run_early_nocopy_arg(mut a23, Handle(v: 1), yes)) // 42
+
+    // Unchanged control: counted NoCopy plain receiver with direct sibling mut.
+    let hi = if yes { "h" } else { "x" } + "i"
+    let mut p24 = PairNc(a: NcNamed(name: "{seed}!"), b: NcNamed(name: "{seed}"))
+    let mut y24 = "{hi}xy"
+    print(run_pair_direct(mut p24, mut y24)) // 8
+    print(y24) // hixy!
+    assert(p24.b.name == seed)
+
+    // Unchanged control: counted NoCopy distinct constant indexes.
+    let mut a25 = [NcNamed(name: "{seed}"), NcNamed(name: "{seed}")]
+    print(run_const_idx(mut a25)) // 5
+
+    // Unchanged control: safe plain receiver.
+    let mut a26a: [S?] = [S(n: 200)]
+    print(run_safe_indexed(mut a26a, S(n: 2000)) ?? -1) // 2005
+    let mut x26b: NcNamed? = NcNamed(name: "{seed}")
+    print(run_safe_local(mut x26b, Handle(v: 10), NcNamed(name: "{seed}12345678")) ?? -1) // 25
+
+    // Unchanged control: any I dynamic call.
+    let mut da27: [any IVal] = [S(n: 200)]
+    print(
+        da27[0].val({
+            da27[0] = S(n: 2000)
+            5
+        })
+    ) // 2005
+
+    // 3-way apart plain receiver with moved NoCopy buffer (j != k and j == k).
+    let mut a28a = [
+        Counted(n: 100, tag: "{seed}0"),
+        Counted(n: 10, tag: "{seed}1"),
+        Counted(n: 20, tag: "{seed}2"),
+    ]
+    let mut buf28a = Buf(xs: [1])
+    buf28a = run_absorb3(mut a28a, zero, one, two, move buf28a)
+    print(buf28a.xs) // [1, 133]
+    assert(a28a[1].n == 11 && a28a[2].n == 22)
+    let mut a28b = [
+        Counted(n: 100, tag: "{seed}0"),
+        Counted(n: 10, tag: "{seed}1"),
+        Counted(n: 20, tag: "{seed}2"),
+    ]
+    let mut buf28b = Buf(xs: [2])
+    buf28b = run_absorb3(mut a28b, zero, one, one, move buf28b)
+    print(buf28b.xs) // [2, 123]
+    assert(a28b[1].n == 12)
+
+    // Safe plain receiver with apart siblings separated by an uncounted mut (i == j and i != j).
+    let mut opt29a: Counted? = Counted(n: 100, tag: "{seed}r")
+    let mut a29a = [
+        Counted(n: 10, tag: "{seed}a"),
+        Counted(n: 20, tag: "{seed}b"),
+    ]
+    let mut u29a = 5
+    print(run_safe_apart(mut opt29a, mut a29a, mut u29a, zero, zero) ?? -1) // 137
+    print(u29a) // 6
+    assert(a29a[0].n == 20 && a29a[0].tag == "{seed}a?")
+    let mut opt29b: Counted? = Counted(n: 100, tag: "{seed}r")
+    let mut a29b = [
+        Counted(n: 10, tag: "{seed}a"),
+        Counted(n: 20, tag: "{seed}b"),
+    ]
+    let mut u29b = 5
+    print(run_safe_apart(mut opt29b, mut a29b, mut u29b, zero, one) ?? -1) // 147
+    print(u29b) // 6
+    assert(a29b[0].n == 11 && a29b[1].n == 30)
+
+    // Plain mut call with borrowed counted NoCopy prelude temp.
+    let h30 = BorrowH(tag: "{seed}1")
+    let mut xs30 = [0]
+    print(mix_borrow_h(h30, mut xs30, BorrowH(tag: "{seed}2"))) // 2
+    print(xs30) // [0, 6]
+
+    // Non-safe plain receiver with borrowed counted NoCopy prelude temp and move buf.
+    let mut a31 = [S(n: 10)]
+    let mut buf31 = Buf(xs: [1])
+    buf31 = run_borrow_buf(mut a31, seed, move buf31)
+    print(buf31.xs) // [1, 13]
+
+    // 3-way apart plain receiver with borrowed counted NoCopy prelude temp and move buf.
+    let mut a32a = [
+        Counted(n: 100, tag: "{seed}0"),
+        Counted(n: 10, tag: "{seed}1"),
+        Counted(n: 20, tag: "{seed}2"),
+    ]
+    let mut buf32a = Buf(xs: [1])
+    buf32a = run_borrow_apart3(mut a32a, zero, one, two, seed, move buf32a)
+    print(buf32a.xs) // [1, 136]
+    assert(a32a[1].n == 11 && a32a[2].n == 22)
+    let mut a32b = [
+        Counted(n: 100, tag: "{seed}0"),
+        Counted(n: 10, tag: "{seed}1"),
+        Counted(n: 20, tag: "{seed}2"),
+    ]
+    let mut buf32b = Buf(xs: [2])
+    buf32b = run_borrow_apart3(mut a32b, zero, one, one, seed, move buf32b)
+    print(buf32b.xs) // [2, 126]
+    assert(a32b[1].n == 12)
+
+    // Safe apart plain receiver with borrowed counted NoCopy prelude temp and move buf.
+    let mut opt33a: Counted? = Counted(n: 100, tag: "{seed}r")
+    let mut a33a = [
+        Counted(n: 10, tag: "{seed}a"),
+        Counted(n: 20, tag: "{seed}b"),
+    ]
+    let buf33a = Buf(xs: [3])
+    let res33a = run_safe_borrow_apart(mut opt33a, mut a33a, zero, one, seed, move buf33a)
+    print(res33a?.xs ?? [-1]) // [3, 136]
+    assert(a33a[0].n == 11 && a33a[1].n == 22)
+    let mut opt33b: Counted? = Counted(n: 100, tag: "{seed}r")
+    let mut a33b = [
+        Counted(n: 10, tag: "{seed}a"),
+        Counted(n: 20, tag: "{seed}b"),
+    ]
+    let buf33b = Buf(xs: [4])
+    let res33b = run_safe_borrow_apart(mut opt33b, mut a33b, zero, zero, seed, move buf33b)
+    print(res33b?.xs ?? [-1]) // [4, 126]
+    assert(a33b[0].n == 12)
+
+    // NoCopy move self with borrowed counted NoCopy prelude temp.
+    let snc34 = NcNamed(name: "{seed}a")
+    let mut a34 = [NcNamed(name: "{seed}b")]
+    print(snc34.take_with_h(mut a34[zero], BorrowH(tag: "{seed}c"))) // 10
+    assert(a34[0].name == "{seed}b!")
+}

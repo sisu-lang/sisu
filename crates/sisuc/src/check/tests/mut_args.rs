@@ -4138,7 +4138,9 @@ fn mut_call_takes(program: &tir::Program, name: &str) -> Vec<bool> {
     let mut all = Vec::new();
     function.body.exprs(&mut all);
     let mut calls = all.into_iter().filter_map(|e| match &e.kind {
-        tir::ExprKind::MutCall { muts, .. } => Some(muts.iter().map(|m| m.take).collect()),
+        tir::ExprKind::MutCall { muts, .. } => {
+            Some(muts.iter().map(|m| m.mode.is_take()).collect())
+        }
         _ => None,
     });
     let takes = calls.next().expect("the function should hold a `MutCall`");
@@ -4237,7 +4239,7 @@ fn mut_call_takes_and_apart(program: &tir::Program, name: &str) -> (Vec<bool>, V
     function.body.exprs(&mut all);
     let mut calls = all.into_iter().filter_map(|e| match &e.kind {
         tir::ExprKind::MutCall { muts, apart, .. } => Some((
-            muts.iter().map(|m| m.take).collect(),
+            muts.iter().map(|m| m.mode.is_take()).collect(),
             apart.iter().map(|test| test.pairs.len()).collect(),
         )),
         _ => None,
