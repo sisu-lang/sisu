@@ -1556,14 +1556,20 @@ ADRs:
   `extern struct` cannot declare `where`, update syntax checks the invariant,
   and whole-value replacement stays legal.
 - **Function contracts and offline formal verifier (separate Horizon 3 ADR,
-  decided 2026-12-31):** functions can declare pure, side-effect-free `input {}`
-  preconditions and `output {}` postconditions. `input {}` rejects constant
-  violations at compile time and always panics on dynamic programmer bugs (no
-  build-mode toggle). `sisu test` and `sisu verify` run `output {}`, while
-  executables from `sisu build` omit it. Alongside `@checkfree` and `@noalloc`,
-  the offline Z3 verifier checks `input {}` and `output {}` over
-  `--emit mir-json` up to a loop bound. Normal `sisu build` and `sisu check`
-  never depend on Z3.
+  decided 2026-12-31, amended 2027-01-01):** functions can declare pure,
+  side-effect-free `input {}` preconditions and `output {}` postconditions.
+  `input {}` rejects constant violations at compile time and always panics on
+  dynamic programmer bugs (no build-mode toggle). `sisu test` and `sisu verify`
+  run `output {}`, while executables from `sisu build` omit it. Alongside
+  `@checkfree` and `@noalloc`, the offline Z3 verifier checks `input {}` and
+  `output {}` over `--emit mir-json` up to a loop bound. Normal `sisu build`
+  and `sisu check` never depend on Z3. Proofs never remove run-time checks, and
+  `@checkfree` audits only. The obligation generator is trusted code with a
+  written threat model. Every `mut` argument, `mut self`, and loop-written
+  place becomes unknown across calls or loops. The verifier never assumes
+  `output {}` across direct or mutual recursion cycles. Unsupported forms
+  report `not proved`, and bounded runs report `no counterexample up to bound N`,
+  never `verified`. A false-claims test suite lands before the verifier.
 
 ### Compile-time evaluation and static reflection
 
