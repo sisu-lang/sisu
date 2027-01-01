@@ -21,7 +21,7 @@ pub(crate) mod coverage;
 use arbitrary::Unstructured;
 use rustc_hash::FxHashSet;
 
-use scope::{Scope, Ty};
+use scope::{RESULT, Scope, Ty};
 use writer::Writer;
 
 use crate::diagnostic::Diagnostic;
@@ -528,12 +528,38 @@ impl<'a> Gen<'a> {
             Ty::Optional(payload) => {
                 let payload = self.spell(payload);
                 if self.pick(2) == 0 {
-                    format!("{payload}?")
+                    if payload.contains('|') {
+                        format!("({payload})?")
+                    } else {
+                        format!("{payload}?")
+                    }
                 } else {
                     format!("Option<{payload}>")
                 }
             }
             Ty::Array(element) => format!("[{}]", self.spell(element)),
+            Ty::Enum {
+                applied: Some(applied),
+                ..
+            } if applied.generic == RESULT => {
+                let ok = self.spell(&applied.args[0]);
+                let err = self.spell(&applied.args[1]);
+                if self.pick(2) == 0 {
+                    let ok = if ok.contains('|') {
+                        format!("({ok})")
+                    } else {
+                        ok
+                    };
+                    let err = if err.contains('|') {
+                        format!("({err})")
+                    } else {
+                        err
+                    };
+                    format!("{ok} | {err}")
+                } else {
+                    format!("Result<{ok}, {err}>")
+                }
+            }
             _ => ty.to_string(),
         }
     }

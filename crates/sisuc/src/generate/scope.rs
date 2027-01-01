@@ -681,6 +681,16 @@ impl Scope {
         }
     }
 
+    /// The declared enums that list `Error` in their header.
+    pub(crate) fn error_enums(&self) -> Vec<Ty> {
+        self.enums
+            .iter()
+            .enumerate()
+            .filter(|(id, e)| e.applied.is_none() && !id.is_multiple_of(2))
+            .map(|(id, e)| Ty::enumeration(id, e.least))
+            .collect()
+    }
+
     /// A name that no other `fresh` call makes, and that names no built-in type: `prefix` and a
     /// number. See [`fresh_name`].
     pub(crate) fn fresh(&mut self, prefix: &str) -> String {

@@ -12605,7 +12605,7 @@ fn generated_shapes_should_call_every_requirement_of_a_conformed_interface() {
             let written = interface.to_string();
             let name = written.split('<').next().unwrap_or_default();
             // The language interfaces are the prelude's, and the program declares none.
-            if ["Display", "Eq", "Ord"].contains(&name) {
+            if ["Display", "Eq", "Ord", "Error", "Convert"].contains(&name) {
                 continue;
             }
             let requirements = program.items.iter().find_map(|item| match item {
@@ -13160,9 +13160,8 @@ fn generated_programs_should_name_each_language_interface() {
         }
         let lines = || text.lines();
         class |= lines().any(|l| l.starts_with("struct S") && l.contains(": Display {"));
-        enumeration |= lines().any(|l| {
-            l.starts_with("enum E") && (l.contains(": Eq {") || l.contains(": Display {"))
-        });
+        enumeration |= lines()
+            .any(|l| l.starts_with("enum E") && (l.contains(": Eq") || l.contains(": Display")));
         error_enum |= lines().any(|l| {
             l.starts_with("enum E") && (l.contains(": Error {") || l.contains(", Error {"))
         });
@@ -13346,11 +13345,11 @@ fn declarations_should_name_the_conformances_the_compiler_writes() {
         headers,
         [
             "enum E0: Eq {",
-            "enum E1: Display {",
+            "enum E1: Display, Error {",
             "enum E2: Eq {",
-            "enum E3 {",
+            "enum E3: Error {",
             "enum E4: Eq {",
-            "enum E5 {"
+            "enum E5: Error {"
         ]
     );
 }
