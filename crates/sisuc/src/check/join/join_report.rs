@@ -998,15 +998,18 @@ impl Checker<'_> {
                 });
             }
         }
-        let typed_names: Vec<(Type, String)> = (shown.iter().map(|one| one.ty))
-            .chain(parts.iter().map(|&(_, ty)| ty))
-            .map(|ty| (ty, self.open_name(ty)))
-            .collect();
-        let same_iterator_name = typed_names.iter().enumerate().any(|(i, (left_ty, left))| {
-            typed_names[i + 1..]
-                .iter()
-                .any(|(right_ty, right)| self.same_iterator_name(*left_ty, *right_ty, left, right))
-        });
+        let mut seen_iterators: FxHashMap<String, Type> = FxHashMap::default();
+        let mut same_iterator_name = false;
+        for ty in (shown.iter().map(|one| one.ty)).chain(parts.iter().map(|&(_, ty)| ty)) {
+            if !self.is_hidden_iterator(ty) {
+                continue;
+            }
+            let first = *seen_iterators.entry(self.open_name(ty)).or_insert(ty);
+            if first != ty {
+                same_iterator_name = true;
+                break;
+            }
+        }
         DiagnosticKind::JoinMismatch {
             form: self.form_name(site),
             head: site.heading.head,

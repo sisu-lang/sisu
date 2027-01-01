@@ -1359,6 +1359,13 @@ impl PreState {
         }
     }
 
+    fn root_local(&self, mut node: u32) -> LocalId {
+        while self.nodes[node as usize].parent != NO_NODE {
+            node = self.nodes[node as usize].parent;
+        }
+        LocalId(self.nodes[node as usize].field as usize)
+    }
+
     fn field_path(&self, mut node: u32) -> FieldPath {
         let mut fields = Vec::new();
         while self.nodes[node as usize].parent != NO_NODE {
@@ -2002,7 +2009,7 @@ impl MoveWalker<'_, '_> {
         state.rollback(entry_mark);
         state.history.truncate(entry_hist);
         state.current_loop_id = saved_loop_id;
-        self.finalize_loop(key, frame, turn_gens, is_for_array, state);
+        self.finalize_loop(key, frame, turn_gens, clear_item, is_for_array, state);
     }
 
     fn prepass_place_ops(&mut self, place: &Place, state: &mut PreState) {
@@ -2088,11 +2095,27 @@ impl MoveWalker<'_, '_> {
     fn finalize_loop(
         &mut self,
         key: usize,
-        frame: PreLoopFrame,
+        mut frame: PreLoopFrame,
         turn_gens: Vec<(u32, MoveOrigin)>,
+        clear_item: Option<LocalId>,
         is_for_array: bool,
         outer: &mut PreState,
     ) {
+        if let Some(item) = clear_item {
+            frame
+                .continue_target
+                .emptied
+                .retain(|&node, _| outer.root_local(node) != item);
+            frame
+                .break_target
+                .emptied
+                .retain(|&node, _| outer.root_local(node) != item);
+            for target in frame.escaped.values_mut() {
+                target
+                    .emptied
+                    .retain(|&node, _| outer.root_local(node) != item);
+            }
+        }
         // Pass 1: finalize `may_empty` from normal turn end and ALL `continue` jumps first.
         let mut may_empty: FxHashMap<u32, MoveOrigin> = FxHashMap::default();
         for (node, o) in turn_gens {
@@ -2867,6 +2890,10 @@ impl MoveWalker<'_, '_> {
         self.walk_expr(iterable, Demand::Read);
         let key = std::ptr::from_ref(stmt) as usize;
         self.apply_loop_summary(key);
+        let item_root = self.empty.get_root(item);
+        if item_root != NO_NODE {
+            self.empty.clear_subtree(item_root);
+        }
         let item_ty = self.func.locals[item.0].ty;
         let held = if is_array
             && self.is_move_only(item_ty)

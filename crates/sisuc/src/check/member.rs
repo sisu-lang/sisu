@@ -809,6 +809,7 @@ impl Checker<'_> {
         let ty = known_type(value).map_err(|reported| (reported, None))?;
         let name = site.name;
         let mut masked = None;
+        let mut deferred_move_only_extend = false;
         match self.own_method(ty, name.name) {
             Some(Declared::Known(func)) if self.plain_block_holds(func, ty) => {
                 self.deprecated_use(name.span, super::attribute::DeprecatedDecl::Func(func));
@@ -830,25 +831,26 @@ impl Checker<'_> {
                     match self.lookup_interface_extension(ty, name.name) {
                         super::extend::ExtensionLookup::None => {}
                         super::extend::ExtensionLookup::One(hit) => {
-                            if let Some(reported) = self.reject_move_only_extend(ty, span) {
-                                return Err((reported, None));
+                            if !ty.holds_infer() && self.is_move_only(ty) {
+                                deferred_move_only_extend = true;
+                            } else {
+                                if !self.block_holds(hit.at, hit.stands) {
+                                    return Err((
+                                        self.report_extension_bound(
+                                            hit.at,
+                                            hit.stands,
+                                            span,
+                                            name.name.as_str(),
+                                        ),
+                                        None,
+                                    ));
+                                }
+                                self.deprecated_use(
+                                    name.span,
+                                    super::attribute::DeprecatedDecl::Func(hit.func),
+                                );
+                                return Ok(Found::Extension(hit));
                             }
-                            if !self.block_holds(hit.at, hit.stands) {
-                                return Err((
-                                    self.report_extension_bound(
-                                        hit.at,
-                                        hit.stands,
-                                        span,
-                                        name.name.as_str(),
-                                    ),
-                                    None,
-                                ));
-                            }
-                            self.deprecated_use(
-                                name.span,
-                                super::attribute::DeprecatedDecl::Func(hit.func),
-                            );
-                            return Ok(Found::Extension(hit));
                         }
                         super::extend::ExtensionLookup::Ambiguous(hits) => {
                             let interfaces = hits
@@ -887,7 +889,8 @@ impl Checker<'_> {
                     let listed = masked.is_some_and(|func| self.signatures[func.0].own == 0);
                     return Ok(Found::GeneratedDisplay { listed });
                 }
-                if name.name.as_str() == "iter"
+                if !deferred_move_only_extend
+                    && name.name.as_str() == "iter"
                     && self.broken_block(ty).is_none()
                     && self.is_iterator(self.lang.iterator)
                     && self.conforms(ty, self.lang.iterator, TypeArgs::NONE)
@@ -956,6 +959,10 @@ impl Checker<'_> {
                 ret,
                 modes,
             });
+        }
+        if deferred_move_only_extend && let Some(reported) = self.reject_move_only_extend(ty, span)
+        {
+            return Err((reported, None));
         }
         if let Some(reported) = self.missing_extension_fallback(ty, receiver_expr, dot, name, span)
         {
