@@ -182,10 +182,9 @@ state = "works"
 notes = [["ADR 0061", "docs/adr/0061-closures-capture-by-copy.md"], ["Reference: closures", "docs/reference/closures.md"]]
 
 [[area.feature]]
-text = "Lazy iterator methods, such as <code>map</code> and <code>filter</code>"
-state = "planned"
-horizon = "horizon-1"
-notes = [["ADR 0065", "docs/adr/0065-interface-extensions-and-iterators.md"], ["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]
+text = "Lazy and eager iterator methods, such as <code>map</code>, <code>filter</code> and <code>sum</code>"
+state = "works"
+notes = [["ADR 0065", "docs/adr/0065-interface-extensions-and-iterators.md"], ["Reference: closures", "docs/reference/closures.md#iterator-methods"]]
 
 [[area.feature]]
 text = "Errors with <code>T | E</code> (<code>Result</code>) and <code>?</code>"

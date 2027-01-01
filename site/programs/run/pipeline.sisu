@@ -1,0 +1,22 @@
+struct Counter: Iterator {
+    type Item = i64
+    at: i64
+
+    fn next(mut self) -> i64? {
+        let v = self.at
+        self.at += 1
+        Some(v)
+    }
+}
+
+fn main() {
+    let limit = 3
+    let words = ["sisu", "is", "fast", "and", "safe"]
+    let long = words.filter(w => w.len() > limit).count()
+    let total = (0..10).filter(x => x % 2 == 0).map(x => x * x).sum()
+    let first_three = Counter(at: 10).take(3).to_array()
+
+    print(long)
+    print(total)
+    print(first_three)
+}

@@ -120,7 +120,8 @@ line, as a `const` does. In a type, `Self` is the conforming type, and `S.Item` 
 type may stand in parentheses, `(any Shape)?`. A
 function type is `(T1, T2) -> R`, with optional `mut` or `move` parameter
 modes. `->` groups to the right, and an optional function type needs
-parentheses: `(() -> unit)?`. A parameter can be named `_`. `any` is
+parentheses: `(() -> unit)?`. A closure parses as `x => expr`,
+`(x: T) => expr`, or `(x, y) => { ... }`. A parameter can be named `_`. `any` is
 a keyword only there, so `xs.any(...)` still names a method; `any Shape?` and
 `any A & B` are E0165. In an expression, a `<` after a name starts type
 arguments only when the tokens up to its `>` read as types and a `(` or `.`
@@ -161,8 +162,8 @@ value that is not an `f32` or `f64` is an error. A method on an `f32` or `f64`, 
 `x.sqrt()` or `x.max(y)`, becomes a `Math` node, and a constant such as
 `f64.pi` becomes a literal. The prelude file may extend a built-in type or a prelude or language interface,
 and a user's file may not (E0155). So the integer types' `min`, `max`, `clamp` and
-signed `abs` are Sisu functions in the prelude. The `sum` of `[T]` for any
-number type, and `contains` on `[T]` for `T: Eq`, are too. A call of
+signed `abs` are Sisu functions in the prelude. The `contains` method on `[T]`
+for `T: Eq` is too. A call of
 one is a call of that function. `check/enums.rs` declares each enum and rejects
 an enum or a struct that no value can be built of. `check/structs.rs` declares
 each struct with its table indexed by `StructId`. One rule checks a write to a
@@ -264,14 +265,15 @@ requirements and inherited interfaces, and reads each bound. A bound gives
 the interfaces it names and every interface they inherit. `check/conform.rs`
 records the conformances of structs, enums and `extend` blocks. It checks that
 each meets its requirements and the
-conformances it needs (E0152, E0154). `check/extend.rs` finds the methods of
-`check/extend.rs` finds the methods of an `extend` block and checks
+conformances it needs (E0152, E0154). `check/extend.rs` finds the methods of an `extend` block and checks
 head-disjoint associated-type overloads. It also handles `extend I` blocks,
 which add static methods to every conforming type (and `any I`). `check/assoc.rs` resolves
 associated types and associated-type bindings (E0197 for disallowed
 projections): it replaces an associated type of a known type with the type its
-conformance chose. `check/iterate.rs` lowers `for` loops over `Iterator` and
-`Iterable` values to a hidden `let mut` iterator local and a `while let` loop.
+conformance chose. `check/closure.rs` checks closure expressions, infers
+parameter types from context, and collects copy captures. `check/iterate.rs` lowers an `Iterator` loop to a hidden `let mut` local and a
+`while let` loop. It emits `Stmt::ForIter` for any other `Iterable`, and keeps
+`Stmt::ForArray` for arrays.
 `check/bound.rs` checks a method call on a value
 of type `T`: the name is a requirement of the interfaces of `T`'s bounds, and
 the call becomes an `InterfaceCall` node in `tir`. `conformance.rs` finds the
@@ -294,9 +296,14 @@ follow the depth of a type grow the call stack when it is low (`stacker`), so a
 deep type does not overflow it. A type argument that does not conform to a bound is an error at the call (E0154).
 The interfaces `Display`, `Eq`, `Ord`, `NoCopy`, `Iterator` and `Iterable`, and
 the struct `Range<T>`, are in `lang.sisu`, which the front end checks before
-the prelude. `hidden.sisu` loads right after `lang.sisu` at `PRELUDE_BASE`; its
-names start with `$`, which user source cannot lex, and it declares
-`$ArrayIter<T>`, `extend<T> [T]: Iterable` and the `Range` conformances. `print`, `eprint`, an
+the prelude. `hidden.sisu` loads right after `lang.sisu` at `PRELUDE_BASE`. Its
+type names start with `$`, which user source cannot lex. It declares
+`$ArrayIter<T>`, `extend<T> [T]: Iterable`, and the `Range` conformances. It
+also declares the lazy adapters (`$MapIter`, `$FilterIter`, `$TakeIter`,
+`$TakeWhileIter`, `$FilterSomeIter`) and lazy `Iterable` methods (`map`,
+`filter`, `take`, `take_while`, `filter_some`). `prelude.sisu` declares the
+eager `Iterable` methods (`count`, `any`, `all`, `find`, `fold`, `to_array`, and
+`sum` for all ten number types). `print`, `eprint`, an
 interpolation and `to_string()` use `Display`, `==` and `!=` use `Eq`, and `<`,
 `<=`, `>` and `>=` use `Ord`. The compiler generates conformances for
 numbers, `bool`, `char`, `string`, arrays, optionals, structs and enums. A type
@@ -363,7 +370,9 @@ The first line of `--emit tir` says whether `mono` took this fast path.
 A requirement can take `mut self` while the method that `mono` picks takes
 plain `self`. Then `mono` rewrites the call. The receiver is no `mut` part any
 more: its value is read before the call, and nothing is stored back.
-`mono` starts from the user's functions only. In `CompileMode::Program`, it
+`mono` starts from the user's functions only. It lowers `Stmt::ForIter` to a
+`while let` loop, or directly to `Stmt::ForArray` when a type argument
+resolves to `[T]`. In `CompileMode::Program`, it
 omits `@test` bodies while keeping `FuncId`s remapped. In `Test` and `Verify`
 modes, it roots at `@test` functions. A prelude function joins the program when a function that the program has calls it. `--emit tir` prints the
 program after `mono`, with the prelude functions that it reaches.
