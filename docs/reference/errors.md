@@ -1,6 +1,6 @@
 # Errors and Result
 
-This page describes a planned feature. `sisu` does not build these examples yet. See [Results today](types.md#results-today) for what works now.
+Parts of this page are built today: `Error`, `Convert`, `T | E`, `??` on results, plain values as one-layer `Ok`, result patterns ([E0131](../diagnostics/E0131.md)), one-error-type checks ([E0206](../diagnostics/E0206.md), [E0207](../diagnostics/E0207.md)), unused results ([E0208](../diagnostics/E0208.md)), and print warnings ([W0015](../diagnostics/W0015.md)). The `sisu pending` examples below still need `fail`, `?`, `read_file`, `write_file`, `IoError`, `AnyError`, `.context()`, error return traces, `@from`, or `main() -> unit | E`. See [Results today](types.md#results-today) for examples that run today.
 
 A function that can fail says so in its return type. The type `T | E` holds a *success* of the type `T`, or a *failure* of the *error type* `E`. A value of that type is a *result*.
 
@@ -283,7 +283,7 @@ fn main() {
 
 ## An unused result
 
-A result that the program does not use is an error. It replaces the warning for an unused value ([W0004](../diagnostics/W0004.md)). To ignore a result on purpose, write `let _ = e`.
+A result that the program does not use is an error ([E0208](../diagnostics/E0208.md)). It replaces the warning for an unused value ([W0004](../diagnostics/W0004.md)). To ignore a result on purpose, write `let _ = e`.
 
 ```sisu pending
 fn save(path: string, text: string) -> unit | IoError {

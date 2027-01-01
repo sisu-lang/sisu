@@ -742,7 +742,7 @@ fn main() {
 
 ### Display, Eq and Ord
 
-`Display`, `Eq`, `Ord`, `NoCopy`, `Iterator` and `Iterable` are interfaces of the language. A program cannot declare its own top-level interface with one of those names ([E0026](../diagnostics/E0026.md)). `print` and interpolation use `Display`. `==` and `!=` use `Eq`. `<`, `<=`, `>` and `>=` use `Ord`. [Ownership and move-only values](ownership.md) covers `NoCopy`. [Iterators](closures.md#iterators) covers `Iterator` and `Iterable`.
+`Display`, `Eq`, `Ord`, `NoCopy`, `Iterator`, `Iterable`, `Error` and `Convert` are interfaces of the language. A program cannot declare its own top-level interface with one of those names ([E0026](../diagnostics/E0026.md)). `print` and interpolation use `Display`. `==` and `!=` use `Eq`. `<`, `<=`, `>` and `>=` use `Ord`. [Ownership and move-only values](ownership.md) covers `NoCopy`. [Iterators](closures.md#iterators) covers `Iterator` and `Iterable`. [Errors and Result](errors.md) covers `Error` and `Convert`.
 
 ```sisu
 struct Point {

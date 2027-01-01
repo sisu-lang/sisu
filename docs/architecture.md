@@ -62,10 +62,10 @@ a line's end ends the statement when it closes a type annotation, as in
 there lets the line go on: a comparison, a header's type parameters, or a
 call's type arguments. Function-type parameter lists stay open across newlines,
 and a leading `->` continues a header or annotation. After a `)`, an identifier
-does not continue a parameter list. A `??` at a line's end follows the same rule: it ends
-the statement in `b: i64??`, and otherwise the line goes on to the operand of
-`??`. The lexer decodes a `char` literal and its escapes into one scalar value, and a string
-literal into its text, so later stages never see the escape text. An integer
+does not continue a parameter list. A `??` at a line's end follows the same rule. It ends
+the statement in `b: i64??`. Otherwise the line goes on to the operand of
+`??`. A `|` (not `||` or `|=`) continues a type-argument or parameter list,
+so multi-line `T | E` types stay open. The lexer decodes a `char` literal and its escapes into one scalar value. It decodes a string literal into its text, so later stages never see the escape text. An integer
 literal's token holds only its value; a diagnostic that quotes the literal as
 written slices the source with its span. A string with `{expr}` parts
 becomes a `StrHead` token, the expression's tokens, and `StrMiddle` or
@@ -117,10 +117,11 @@ target. A `type Name<A, B> = T` item, a type alias, parses into its name, its
 parameter names, which take no bounds, and the type it names; it ends at its
 line, as a `const` does. In a type, `Self` is the conforming type, and `S.Item` is an associated type.
 `any` before an interface name makes an interface value type, `any Shape`. A
-type may stand in parentheses, `(any Shape)?`. A
-function type is `(T1, T2) -> R`, with optional `mut` or `move` parameter
+type may stand in parentheses, `(any Shape)?`. A function type is `(T1, T2) -> R`, with optional `mut` or `move` parameter
 modes. `->` groups to the right, and an optional function type needs
-parentheses: `(() -> unit)?`. A closure parses as `x => expr`,
+parentheses: `(() -> unit)?`. A result type is `T | E`, parsed as a flat chain
+of error types so the checker can reject a second error type (`E0206`). `|`
+binds tighter than `->` and is allowed inside type-argument lists. A closure parses as `x => expr`,
 `(x: T) => expr`, or `(x, y) => { ... }`. A parameter can be named `_`. `any` is
 a keyword only there, so `xs.any(...)` still names a method; `any Shape?` and
 `any A & B` are E0165. In an expression, a `<` after a name starts type
@@ -294,16 +295,24 @@ to `Display`; a program cannot write or replace that conformance (E0155), and
 `InterfaceCall`, as through a bound. The walks that
 follow the depth of a type grow the call stack when it is low (`stacker`), so a
 deep type does not overflow it. A type argument that does not conform to a bound is an error at the call (E0154).
-The interfaces `Display`, `Eq`, `Ord`, `NoCopy`, `Iterator` and `Iterable`, and
-the struct `Range<T>`, are in `lang.sisu`, which the front end checks before
-the prelude. `hidden.sisu` loads right after `lang.sisu` at `PRELUDE_BASE`. Its
+`lang.sisu` holds `Range<T>` and the language interfaces `Display`, `Eq`,
+`Ord`, `NoCopy`, `Iterator`, `Iterable`, `Error` and `Convert<T>`. `Error`
+has a default `source` method that returns `None`. The front end checks
+`lang.sisu` before the prelude. `hidden.sisu` loads right after `lang.sisu` at `PRELUDE_BASE`. Its
 type names start with `$`, which user source cannot lex. It declares
 `$ArrayIter<T>`, `extend<T> [T]: Iterable`, and the `Range` conformances. It
 also declares the lazy adapters (`$MapIter`, `$FilterIter`, `$TakeIter`,
 `$TakeWhileIter`, `$FilterSomeIter`) and lazy `Iterable` methods (`map`,
-`filter`, `take`, `take_while`, `filter_some`). `prelude.sisu` declares the
-eager `Iterable` methods (`count`, `any`, `all`, `find`, `fold`, `to_array`, and
-`sum` for all ten number types). `print`, `eprint`, an
+`filter`, `take`, `take_while`, `filter_some`). `prelude.sisu` declares
+`Option<T>`, `Result<T: NoCopy, E: NoCopy & Error>`, `extend string: Error {}`,
+and the eager `Iterable` methods (`count`, `any`, `all`, `find`, `fold`,
+`to_array`, and `sum` for all ten number types).
+For a result `T | E` (the same type as `Result<T, E>`), the checker rejects
+a second error type (`E0206`), `any Error` (`E0207`), and a non-`Error` right
+side (`E0154`). A plain value of type `T` lifts to one-layer `Ok`. `??`
+unwraps a result to its success or fallback (`T` or `never`). Short patterns
+in `if let`, `while let`, and `let ... else` report `E0131`. An unused result
+reports `E0208`. Printing a result directly warns with `W0015`. `print`, `eprint`, an
 interpolation and `to_string()` use `Display`, `==` and `!=` use `Eq`, and `<`,
 `<=`, `>` and `>=` use `Ord`. The compiler generates conformances for
 numbers, `bool`, `char`, `string`, arrays, optionals, structs and enums. A type

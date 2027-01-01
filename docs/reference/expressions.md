@@ -473,7 +473,7 @@ fn main() {
 
 ## Expressions as statements
 
-An expression can stand as a statement, such as a call of `print`. When its value is not used, the program builds with a warning ([W0004](../diagnostics/W0004.md)). There is no warning for the types `unit`, `unit?` and `never`, or for a call of `dbg`. For an `if`, an `if let` or a `match`, the check applies to the value of each branch.
+An expression can stand as a statement, such as a call of `print`. When its value is not used, the program builds with a warning ([W0004](../diagnostics/W0004.md)). An unused result (`T | E`) is an error instead ([E0208](../diagnostics/E0208.md)). There is no warning for the types `unit`, `unit?` and `never`, or for a call of `dbg`. For an `if`, an `if let` or a `match`, the check applies to the value of each branch.
 
 ```sisu
 fn main() {

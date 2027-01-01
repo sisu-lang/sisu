@@ -38,7 +38,7 @@ fn double(n: i64) -> i64 {
 **Names**
 
 - Functions, structs, enums, interfaces, type aliases and constants share one set of names. Each name is declared once. [E0034](../diagnostics/E0034.md)
-- A function cannot take the name of a built-in type, such as `i64`, or `Option`, `Result`, `Some`, `Ok` or `Err`. [E0026](../diagnostics/E0026.md)
+- A function cannot take the name of a built-in type, such as `i64`, `Option`, `Result`, `Some`, `Ok` or `Err`. Language interfaces such as `Error` and `Convert` are reserved too. [E0026](../diagnostics/E0026.md)
 - A function cannot take the name `print`, `eprint`, `panic`, `read_line`, `dbg`, `exchange` or `assert` ([Input and output](io.md), [Testing and verification](testing.md)). The section [Files](errors.md#files) is in development, and it changes this rule. [E0034](../diagnostics/E0034.md)
 - A function cannot be named `_`. [E0080](../diagnostics/E0080.md)
 - A binding or a parameter can take the name of a function or a struct. In a call, the innermost binding hides the function or the struct ([Shadowing](statements.md#shadowing)).
@@ -296,8 +296,9 @@ fn main() {
 - Each path through the body must end in a value or in a statement that never finishes ([Reachability](statements.md#the-end-of-a-function)). [E0031](../diagnostics/E0031.md)
 - The value must have the type `T`. [E0032](../diagnostics/E0032.md)
 - When `T` is an optional `U?`, a `U` value becomes a `U?` ([Types](types.md#optionals)).
+- When `T` is a result `U | E`, a `U` value becomes `Ok(v)` (one layer) ([Results today](types.md#results-today)).
 - A function without a return type returns `unit`, so a call of it gives a `unit` value. Where a type other than `unit`, `unit?` or a type parameter of the called function is expected, the value is an error. [E0043](../diagnostics/E0043.md)
-- When the body of a function without a return type ends in a value, the program builds with a warning. [W0004](../diagnostics/W0004.md)
+- When the body of a function without a return type ends in a value, the program builds with a warning. [W0004](../diagnostics/W0004.md) An unused result is an error instead. [E0208](../diagnostics/E0208.md)
 - For `return`, see [return](statements.md#return).
 
 ```sisu

@@ -57,7 +57,7 @@ The forms of a type name:
 
 - A built-in type, such as `i64` or `unit`.
 - The name of a struct, an enum or a type alias that the program declares. A generic declaration takes type arguments, such as `Stack<i64>` ([Generics](generics.md#type-arguments)).
-- `Option<T>` and `Result<T, E>` ([Option and Result](#option-and-result)).
+- `Option<T>`, `Result<T, E>` and `T | E` ([Option and Result](#option-and-result)).
 - A type parameter, such as `T`, or `Self` inside a type, interface or `extend` block.
 - An associated type, such as `S.Item` ([Associated types](generics.md#associated-types)).
 - `[T]`, an array of elements of the type `T`.
@@ -497,14 +497,14 @@ fn main() {
 
 ### Results today
 
-`Result<T, E>` works today as a prelude enum. The planned `T | E` spelling, `fail` and `?` are in development ([Errors and Result](errors.md)).
+`T | E` and `Result<T, E>` work today, with `Error` (with default `source` returning `None`) and `Convert<T>` in `lang.sisu`, and `extend string: Error {}` in the prelude. `fail`, `?`, `read_file`, `write_file`, `IoError`, `AnyError`, `.context()`, error return traces, `@from`, and `main() -> unit | E` are still planned ([Errors and Result](errors.md)).
 
 ```sisu
-fn divide(a: i64, b: i64) -> Result<i64, string> {
+fn divide(a: i64, b: i64) -> i64 | string {
     if b == 0 {
         return Err("division by zero")
     }
-    Ok(a / b)
+    a / b
 }
 
 fn doubled(a: i64, b: i64) -> i64 {
@@ -522,9 +522,16 @@ fn main() {
 
 **Rules**
 
-- `match`, `if let Ok(x) = r`, `let Ok(x) = r else { ... }`, and `r ?? d` work on a `T | E` (or `Result<T, E>`).
+- `T | E` is short for `Result<T, E: NoCopy & Error>`. `|` binds tighter than `->` and is allowed in type-argument lists.
+- A plain value of type `T` becomes `Ok(v)` (one layer) where `T | E` is expected.
+- `E` must conform to `Error`. [E0154](../diagnostics/E0154.md)
+- A result has one error type. [E0206](../diagnostics/E0206.md)
+- `any Error` cannot be an error type. [E0207](../diagnostics/E0207.md)
+- `match`, `if let Ok(x) = r`, `while let Ok(x) = r`, `let Ok(x) = r else { ... }`, and `r ?? d` work on a `T | E` (or `Result<T, E>`).
+- A short pattern on a result in `if let`, `while let`, or `let ... else` is an error. Write `Ok(...)` or `Err(...)`. [E0131](../diagnostics/E0131.md)
+- An unused result is an error. Write `let _ = e` to ignore it on purpose. [E0208](../diagnostics/E0208.md)
+- Printing a result directly builds with a warning. [W0015](../diagnostics/W0015.md)
 - `r?` is not built yet and reports a syntax error. [E0011](../diagnostics/E0011.md)
-- An unused `Result` builds with a warning today. [W0004](../diagnostics/W0004.md)
 - `main` cannot return a `Result` today. [E0029](../diagnostics/E0029.md)
 
 ```sisu
