@@ -1503,6 +1503,8 @@ pub(super) struct SpanMemos {
 pub(super) struct BodyState {
     /// The function, method or constant whose body this is; `None` for none, such as a signature.
     owner: Option<Owner>,
+    /// Whether this body belongs to the prelude or hidden prelude.
+    prelude: bool,
     scopes: Vec<FxHashMap<Symbol, Binding>>,
     locals: Vec<tir::Local>,
     /// `None` is `Error`.
@@ -3378,7 +3380,13 @@ impl Checker<'_> {
             }
             c.type_args(&ident(), &[], args, angles).map(|_| ty)
         };
-        let answer = self.meaning(name, names::Site::new(Position::Type, false));
+        let answer = if ident().span.in_prelude()
+            && let Some(ty) = built_in_type(name.as_str())
+        {
+            Resolved::BuiltinType(ty)
+        } else {
+            self.meaning(name, names::Site::new(Position::Type, false))
+        };
         self.deprecated_item(ident().span, answer);
         match answer {
             Resolved::TypeParam(i) => {
@@ -3536,6 +3544,7 @@ impl Checker<'_> {
             },
             state: BodyState {
                 owner: Some(Owner::Func(id)),
+                prelude,
                 ret,
                 ret_shown,
                 self_mode,
@@ -3919,21 +3928,39 @@ impl Checker<'_> {
             .is_some_and(crate::number::can_fail_to)
     }
 
+    fn is_hidden_struct(&self, id: tir::StructId) -> bool {
+        self.structs
+            .get(id.0)
+            .is_some_and(|s| s.name.span.in_prelude() && s.name.name.as_str().starts_with('$'))
+    }
+
+    fn is_hidden_iterator(&self, ty: Type) -> bool {
+        matches!(
+            ty.kind(),
+            TypeKind::Struct(id, args) if self.is_hidden_struct(id) && !args.get().is_empty()
+        )
+    }
+
+    pub(super) fn same_iterator_name(
+        &self,
+        want: Type,
+        got: Type,
+        want_name: &str,
+        got_name: &str,
+    ) -> bool {
+        want != got
+            && self.is_hidden_iterator(want)
+            && self.is_hidden_iterator(got)
+            && want_name == got_name
+    }
+
     fn type_name(&self, ty: Type) -> String {
-        let is_hidden = |id: tir::StructId| {
-            self.structs
-                .get(id.0)
-                .is_some_and(|s| s.name.span.in_prelude() && s.name.name.as_str().starts_with('$'))
-        };
+        let is_hidden = |id: tir::StructId| self.is_hidden_struct(id);
         crate::types::format_shown_type(ty, &|head| self.head(head), &is_hidden)
     }
 
     fn holds_hidden_name(&self, ty: Type) -> bool {
-        let is_hidden = |id: tir::StructId| {
-            self.structs
-                .get(id.0)
-                .is_some_and(|s| s.name.span.in_prelude() && s.name.name.as_str().starts_with('$'))
-        };
+        let is_hidden = |id: tir::StructId| self.is_hidden_struct(id);
         crate::types::holds_hidden_name(ty, &is_hidden)
     }
 
@@ -3991,9 +4018,12 @@ impl Checker<'_> {
         let got = self.table.default_open(got);
         let conversion = matches!(got.kind(), TypeKind::Optional(p) if p == want)
             && source.is_some_and(|e| self.can_fail(e));
+        let want_name = self.want_name(span, want);
+        let got_name = self.type_name(got);
+        let same_iterator_name = self.same_iterator_name(want, got, &want_name, &got_name);
         DiagnosticKind::Mismatch {
-            want: Expected::Types(vec![self.want_name(span, want)]),
-            got: self.type_name(got),
+            want: Expected::Types(vec![want_name]),
+            got: got_name,
             at: span,
             origin: self.origin_fact(origin),
             fix: crate::number::widening_conversion(want, got)
@@ -4011,6 +4041,7 @@ impl Checker<'_> {
                 .or_else(|| self.wrap_in_closure_help(source, want, got)),
             conversion,
             layers: beyond_one_layer(want, got),
+            same_iterator_name,
         }
         .into()
     }

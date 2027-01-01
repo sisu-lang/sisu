@@ -695,6 +695,99 @@ impl Checker<'_> {
         peeled && matches!(cur.kind(), TypeKind::Function(..))
     }
 
+    /// Reports `MoveOnlyNeedsCopy` for a prelude `Iterable` method called on a move-only
+    /// `Iterator`, with receiver-aware help (`for` / `while let` / none) when `dot == Dot::Plain`.
+    /// Records the lookup failure so `method_of_payload` suppresses a spurious `E0062`.
+    fn reject_move_only_iterator_method(
+        &mut self,
+        ty: Type,
+        receiver_expr: &ast::Expr,
+        dot: Dot,
+        name: &ast::Ident,
+        at: Span,
+    ) -> Reported {
+        let help = (dot == Dot::Plain)
+            .then(|| match &receiver_expr.kind {
+                ast::ExprKind::Name(var) => match self.lookup(*var) {
+                    Some(b) if b.kind == super::BindingKind::Var && b.mut_param => {
+                        Some(crate::diagnostic::IterableMethodHelp::MutParam {
+                            name: var.to_string(),
+                        })
+                    }
+                    Some(b) if b.kind == super::BindingKind::Var => {
+                        Some(crate::diagnostic::IterableMethodHelp::LetMut {
+                            name: var.to_string(),
+                        })
+                    }
+                    Some(b)
+                        if matches!(
+                            b.kind,
+                            super::BindingKind::Let | super::BindingKind::MoveParam
+                        ) =>
+                    {
+                        Some(crate::diagnostic::IterableMethodHelp::Let {
+                            name: var.to_string(),
+                        })
+                    }
+                    _ => None,
+                },
+                ast::ExprKind::Field { .. }
+                | ast::ExprKind::Index { .. }
+                | ast::ExprKind::SelfValue => None,
+                _ => Some(crate::diagnostic::IterableMethodHelp::Temporary),
+            })
+            .flatten();
+        let d = DiagnosticKind::MoveOnlyNeedsCopy {
+            ty: self.type_name(ty),
+            at,
+            reason: crate::diagnostic::MoveOnlyReason::IterableMethod { help },
+        }
+        .into();
+        self.report_lookup_failure(d, name)
+    }
+
+    /// Handles `ExtensionLookup::None` for prelude `Iterable` methods on move-only `Iterator`s
+    /// (`E0187`) and numeric-element `Iterable` methods (`E0069`) on `Iterable`/`Iterator`
+    /// receivers. Shared by `find_method` and `bound_method`.
+    pub(super) fn missing_extension_fallback(
+        &mut self,
+        ty: Type,
+        receiver_expr: &ast::Expr,
+        dot: Dot,
+        name: &ast::Ident,
+        span: Span,
+    ) -> Option<Reported> {
+        let is_iter = self.is_iterator(self.lang.iterator)
+            && self.conforms(ty, self.lang.iterator, TypeArgs::NONE);
+        if !ty.holds_infer()
+            && self.is_move_only(ty)
+            && is_iter
+            && self.is_prelude_iterable_method(name.name)
+        {
+            return Some(self.reject_move_only_iterator_method(ty, receiver_expr, dot, name, span));
+        }
+        let is_iterable = self.is_iterable(self.lang.iterable)
+            && self.conforms(ty, self.lang.iterable, TypeArgs::NONE);
+        if self.is_numeric_iterable_method(name.name) && (is_iter || is_iterable) {
+            let iface = if is_iter {
+                self.lang.iterator
+            } else {
+                self.lang.iterable
+            };
+            let item_assoc = Type::intern(TypeKind::Assoc(ty, iface, TypeArgs::NONE, 0));
+            let item_ty = self.normalize_iter_assoc(item_assoc);
+            let d = DiagnosticKind::SumNeedsNumbers {
+                method: name.name.to_string(),
+                ty: self.type_name(item_ty),
+                at: name.span,
+                function: false,
+            }
+            .into();
+            return Some(self.report_lookup_failure(d, name));
+        }
+        None
+    }
+
     /// The method named by `site` of `receiver`, whose checked value is `value`, in the call that
     /// starts at `span`. The type's own method wins; else the method of the one conformance block
     /// that has one, or the one that the call's context picks (`pick_conforming`). `Err` with
@@ -707,13 +800,16 @@ impl Checker<'_> {
     pub(super) fn find_method(
         &mut self,
         value: &Checked,
-        receiver_span: Span,
+        receiver_expr: &ast::Expr,
+        dot: Dot,
         site: Site<'_>,
         (span, nullary): (Span, bool),
     ) -> Result<Found, (Reported, Option<Symbol>)> {
+        let receiver_span = receiver_expr.span;
         let ty = known_type(value).map_err(|reported| (reported, None))?;
         let name = site.name;
         let mut masked = None;
+        let mut deferred_move_only_extend = None;
         match self.own_method(ty, name.name) {
             Some(Declared::Known(func)) if self.plain_block_holds(func, ty) => {
                 self.deprecated_use(name.span, super::attribute::DeprecatedDecl::Func(func));
@@ -735,25 +831,13 @@ impl Checker<'_> {
                     match self.lookup_interface_extension(ty, name.name) {
                         super::extend::ExtensionLookup::None => {}
                         super::extend::ExtensionLookup::One(hit) => {
-                            if let Some(reported) = self.reject_move_only_extend(ty, span) {
-                                return Err((reported, None));
+                            if self.is_move_only(ty) {
+                                deferred_move_only_extend = Some(hit);
+                            } else {
+                                return self
+                                    .finish_extension_hit(hit, name, span)
+                                    .map_err(|reported| (reported, None));
                             }
-                            if !self.block_holds(hit.at, hit.stands) {
-                                return Err((
-                                    self.report_extension_bound(
-                                        hit.at,
-                                        hit.stands,
-                                        span,
-                                        name.name.as_str(),
-                                    ),
-                                    None,
-                                ));
-                            }
-                            self.deprecated_use(
-                                name.span,
-                                super::attribute::DeprecatedDecl::Func(hit.func),
-                            );
-                            return Ok(Found::Extension(hit));
                         }
                         super::extend::ExtensionLookup::Ambiguous(hits) => {
                             let interfaces = hits
@@ -792,7 +876,8 @@ impl Checker<'_> {
                     let listed = masked.is_some_and(|func| self.signatures[func.0].own == 0);
                     return Ok(Found::GeneratedDisplay { listed });
                 }
-                if name.name.as_str() == "iter"
+                if deferred_move_only_extend.is_none()
+                    && name.name.as_str() == "iter"
                     && self.broken_block(ty).is_none()
                     && self.is_iterator(self.lang.iterator)
                     && self.conforms(ty, self.lang.iterator, TypeArgs::NONE)
@@ -862,6 +947,18 @@ impl Checker<'_> {
                 modes,
             });
         }
+        if let Some(hit) = deferred_move_only_extend {
+            if let Some(reported) = self.reject_move_only_extend(ty, span) {
+                return Err((reported, None));
+            }
+            return self
+                .finish_extension_hit(hit, name, span)
+                .map_err(|reported| (reported, None));
+        }
+        if let Some(reported) = self.missing_extension_fallback(ty, receiver_expr, dot, name, span)
+        {
+            return Err((reported, None));
+        }
         let optional_fn =
             field_hit.is_some_and(|(_, _, ft)| ft.is_some_and(|ft| self.is_optional_fn(ft)));
         Err(self.missing_method(
@@ -871,6 +968,20 @@ impl Checker<'_> {
             nullary,
             (field_hit.is_some(), optional_fn),
         ))
+    }
+
+    /// Checks the bounds and deprecation of an interface extension hit and returns it.
+    fn finish_extension_hit(
+        &mut self,
+        hit: super::extend::ExtensionHit,
+        name: &ast::Ident,
+        span: Span,
+    ) -> Result<Found, Reported> {
+        if !self.block_holds(hit.at, hit.stands) {
+            return Err(self.report_extension_bound(hit.at, hit.stands, span, name.name.as_str()));
+        }
+        self.deprecated_use(name.span, super::attribute::DeprecatedDecl::Func(hit.func));
+        Ok(Found::Extension(hit))
     }
 
     /// Reports that `ty` has no method `site.name`, and returns its proof and any suggested method
@@ -1126,21 +1237,15 @@ impl Checker<'_> {
             .filter(|&&(h, _, at)| Some(h) == holder && self.covers(at, ty).is_some())
             .map(|&(_, name, _)| name.as_str())
             .collect();
+        if let TypeKind::Array(elem) = ty.kind()
+            && !self.is_move_only(elem)
+        {
+            names.extend(self.prelude_iterable_names_for_array(elem));
+        }
         // Two blocks may give the same name.
         names.sort_unstable();
         names.dedup();
         names
-    }
-
-    /// The array types that the prelude's `extend` blocks give a method `name`, in source order:
-    /// what a receiver needs to have it.
-    pub(super) fn prelude_targets(&self, name: Symbol) -> Vec<Type> {
-        let mut targets: Vec<Type> = (self.builtin_methods.iter())
-            .filter(|&&(holder, method, _)| holder == Holder::Array && method == name)
-            .map(|&(_, _, at)| self.extensions[at].target)
-            .collect();
-        targets.dedup();
-        targets
     }
 
     /// Whether the bounds of the block of the method `func`, which a plain block gives or the

@@ -346,7 +346,8 @@ impl Walk {
                 let other = self.block(else_block, open && !first.recurses, calls);
                 first.then(other.or(Flow::PASS))
             }
-            tir::Stmt::ForArray { iterable, body, .. } => {
+            tir::Stmt::ForArray { iterable, body, .. }
+            | tir::Stmt::ForIter { iterable, body, .. } => {
                 let first = self.walk(iterable, open, calls);
                 let body = self.block(body, open && !first.recurses, calls);
                 first.then(body.or(Flow::PASS))

@@ -449,6 +449,7 @@ mod tests {
             fix: None,
             conversion: false,
             layers: false,
+            same_iterator_name: false,
         }
         .into();
         let line = diagnostic(&d, "a.sisu", source, &LineIndex::new(source));
@@ -468,6 +469,7 @@ mod tests {
             fix: None,
             conversion: false,
             layers: false,
+            same_iterator_name: false,
         }
         .into();
         d.notes = Some(Box::new(vec!["`min` declares `other` as `i64`".into()]));

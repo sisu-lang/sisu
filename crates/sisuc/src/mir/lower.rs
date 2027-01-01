@@ -2025,6 +2025,9 @@ impl<'a> Lowering<'a> {
                 span,
                 cover,
             } => self.for_array(*item, iterable, body, *span, cover.as_deref())?,
+            Stmt::ForIter { .. } => {
+                unreachable!("`mono` should lower every `ForIter` before MIR")
+            }
             Stmt::Expr(e) => {
                 let value = self.into(e, None)?;
                 self.discard(value);
@@ -4470,8 +4473,8 @@ fn reset_block_let_scopes(locals: &mut [Local], block: &Block, scope: BlockId) {
                 span: _,
                 cover: _,
             } => reset_expr_let_scopes(locals, value, scope),
-            Stmt::LetElse { .. } | Stmt::ForArray { .. } => {
-                unreachable!("`MutCall.back` should hold no `LetElse` or `ForArray`")
+            Stmt::LetElse { .. } | Stmt::ForArray { .. } | Stmt::ForIter { .. } => {
+                unreachable!("`MutCall.back` should hold no `LetElse`, `ForArray`, or `ForIter`")
             }
             Stmt::Expr(expr) => reset_expr_let_scopes(locals, expr, scope),
         }
@@ -4997,7 +5000,7 @@ fn stmt_mentions(stmt: &Stmt, found: &mut Mentions) {
             mentions(scrutinee, found);
             block_mentions(else_block, found);
         }
-        Stmt::ForArray { iterable, body, .. } => {
+        Stmt::ForArray { iterable, body, .. } | Stmt::ForIter { iterable, body, .. } => {
             mentions(iterable, found);
             block_mentions(body, found);
         }

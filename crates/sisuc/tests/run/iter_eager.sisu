@@ -1,0 +1,99 @@
+// GIVEN arrays, ranges, and user iterables/iterators
+// WHEN eager iterator methods run on non-empty, empty, short-circuiting, open, and Tally-bounded values
+// THEN every method returns the expected value, keeps open element types open on count, and prefers Tally.count over Iterable.count
+
+struct Counted: Iterator {
+    type Item = i64
+    cur: i64
+    end: i64
+    fn next(mut self) -> i64? {
+        if self.cur >= self.end {
+            return None
+        }
+        let v = self.cur
+        self.cur += 1
+        print("poll {v}")
+        v
+    }
+}
+
+interface Tally {
+    fn count(self) -> i64
+}
+
+struct Three: Iterable, Tally {
+    type Item = i64
+    type Iter = Range<i64>
+    fn iter(self) -> Range<i64> {
+        0..3
+    }
+    fn count(self) -> i64 {
+        99
+    }
+}
+
+fn tally_count<T: Iterable & Tally>(x: T) -> i64 {
+    x.count()
+}
+
+fn main() {
+    let xs = [1, 2, 3, 4]
+    let empty: [i64] = []
+
+    print(xs.count())
+    print(empty.count())
+    print((0..5).count())
+    print((5..5).count())
+
+    print(xs.any(x => x == 3))
+    print(xs.any(x => x == 9))
+    print(empty.any(_ => true))
+
+    print(xs.all(x => x > 0))
+    print(xs.all(x => x < 3))
+    print(empty.all(_ => false))
+
+    print(xs.find(x => x > 2) ?? -1)
+    print(xs.find(x => x > 9) ?? -1)
+    print(empty.find(_ => true) ?? -1)
+
+    print(xs.fold(0, (acc, x) => acc + x))
+    print(empty.fold(7, (acc, x) => acc + x))
+    print((1..=4).fold(1, (acc, x) => acc * x))
+
+    print(xs.to_array())
+    print(empty.to_array())
+    print((2..5).to_array())
+
+    let a_i8: [i8] = [1, 2, 3]
+    let a_i16: [i16] = [1, 2, 3]
+    let a_i32: [i32] = [1, 2, 3]
+    let a_i64: [i64] = [1, 2, 3]
+    let a_u8: [u8] = [1, 2, 3]
+    let a_u16: [u16] = [1, 2, 3]
+    let a_u32: [u32] = [1, 2, 3]
+    let a_u64: [u64] = [1, 2, 3]
+    let a_f32: [f32] = [1.5, 2.5]
+    let a_f64: [f64] = [1.5, 2.5]
+    print("{a_i8.sum()} {a_i16.sum()} {a_i32.sum()} {a_i64.sum()}")
+    print("{a_u8.sum()} {a_u16.sum()} {a_u32.sum()} {a_u64.sum()}")
+    print("{a_f32.sum()} {a_f64.sum()}")
+    let e_f64: [f64] = []
+    print(e_f64.sum())
+    print((1..=5).sum())
+
+    // Short-circuiting check: only needed elements are polled.
+    print(Counted(cur: 0, end: 5).any(x => x == 1))
+    print(Counted(cur: 0, end: 5).all(x => x < 1))
+    print(Counted(cur: 0, end: 5).find(x => x == 2) ?? -1)
+
+    // `count` leaves open array element types open.
+    let open = [1, 2]
+    print(open.count())
+    let b: u8 = open[0]
+    print(b)
+
+    // Requirement on `Tally` beats extension method on `Iterable`.
+    print(tally_count(Three()))
+    print(Three().count())
+}

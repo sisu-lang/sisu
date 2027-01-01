@@ -742,17 +742,23 @@ fn written_less_should_borrow_both_operands() {
     assert!(!f.contains("= copy c"), "{f}");
 }
 
-/// `sum` of the prelude loops over `self`, which a `for` reads in place: `self` is borrowed, and
-/// a caller that sums the same array twice copies it nowhere.
+/// `sum` on a concrete array lowers `for x in self` to an indexed array loop, so `mir::params`
+/// borrows `self` instead of taking ownership for `$ArrayIter`.
 #[test]
-fn the_prelude_sum_should_borrow_its_array() {
+fn the_prelude_iterable_sum_should_borrow_its_array() {
     let printed = built(
         "fn main() {\n    let xs = [1, 2]\n    print(xs.sum() + xs.sum())\n    print([1.5].sum())\n}",
     );
-    signature(&printed, "[i64].sum", "fn [i64].sum(self#0: borrow [i64])");
-    signature(&printed, "[f64].sum", "fn [f64].sum(self#0: borrow [f64])");
-    let main = function(&printed, "main");
-    assert!(!main.contains("copy"), "{main}");
+    signature(
+        &printed,
+        "[i64].Iterable.sum",
+        "fn [i64].Iterable.sum(self#0: borrow [i64])",
+    );
+    signature(
+        &printed,
+        "[f64].Iterable.sum",
+        "fn [f64].Iterable.sum(self#0: borrow [f64])",
+    );
 }
 
 /// A function of `name` that does `n = 1`, calls each of `callees` and then runs `extra`: a

@@ -382,17 +382,17 @@ impl Checker<'_> {
             _ => first.ty,
         };
         let name = callee.name.as_str();
-        let targets = self.prelude_targets(callee.name);
-        if !matches!(ty.kind(), TypeKind::Array(_))
-            || targets.is_empty()
+        let TypeKind::Array(elem) = ty.kind() else {
+            return Ok(());
+        };
+        if !self.is_numeric_iterable_method(callee.name)
             || self.prelude_method_names(ty).contains(&name)
         {
             return Ok(());
         }
         let reported = self.error(DiagnosticKind::SumNeedsNumbers {
             method: name.to_string(),
-            ty: self.type_name(first.ty),
-            targets: targets.into_iter().map(|t| self.type_name(t)).collect(),
+            ty: self.type_name(elem),
             at: callee.span,
             function: true,
         });
@@ -402,7 +402,7 @@ impl Checker<'_> {
 
     /// The type of the first parameter of the method `name` of `self`. `None` unless the method
     /// takes `count` arguments and has no type parameters of its own.
-    fn self_parameter(&self, name: Symbol, count: usize) -> Option<Type> {
+    fn self_parameter(&mut self, name: Symbol, count: usize) -> Option<Type> {
         let Some(Idiom::Method(func, owner)) = self
             .body
             .types
@@ -427,7 +427,7 @@ impl Checker<'_> {
     /// How the method `name` belongs to a receiver of type `ty`: a built-in array or `f64`
     /// method, or a method that the program or the prelude writes. Such a method is of a class,
     /// a struct, an enum, an array or an `i64`. `None` when the type has no such method.
-    fn idiom_of(&self, name: Symbol, ty: Type) -> Option<Idiom> {
+    fn idiom_of(&mut self, name: Symbol, ty: Type) -> Option<Idiom> {
         match ty.kind() {
             TypeKind::Array(_) if name.as_str() == "len" => {
                 return Some(Idiom::Built);
@@ -438,7 +438,12 @@ impl Checker<'_> {
         }
         match self.own_method(ty, name) {
             Some(Declared::Known(func)) => Some(Idiom::Method(func, self.owner_args(func, ty))),
-            _ => None,
+            _ => match self.lookup_interface_extension(ty, name) {
+                super::extend::ExtensionLookup::One(hit) => {
+                    Some(Idiom::Method(hit.func, hit.stands))
+                }
+                _ => None,
+            },
         }
     }
 
@@ -1134,7 +1139,12 @@ impl Checker<'_> {
                         }
                         _ => {}
                     }
-                    if !open || matches!(method.name.as_str(), "len" | "is_empty") {
+                    if (!open || matches!(method.name.as_str(), "len" | "is_empty"))
+                        && matches!(
+                            self.lookup_interface_extension(ty, method.name),
+                            super::extend::ExtensionLookup::None
+                        )
+                    {
                         self.read_parked_for(parked.take(), &receiver, receiver_expr, safe_method);
                         self.refuse_builtin(receiver_expr, ty, method, args);
                         let result =
@@ -1193,8 +1203,12 @@ impl Checker<'_> {
             {
                 // Keep an open receiver open when its own method answers directly.
                 // Also keep it open for one unambiguous conformance or interface extension.
-                let has_open_method =
-                    matches!(ty.kind(), TypeKind::Struct(..) | TypeKind::Enum(..))
+                let has_open_method = (matches!(ty.kind(), TypeKind::Array(_))
+                    && matches!(
+                        self.lookup_interface_extension(ty, method.name),
+                        super::extend::ExtensionLookup::One(_)
+                    ))
+                    || (matches!(ty.kind(), TypeKind::Struct(..) | TypeKind::Enum(..))
                         && (self.own_method(ty, method.name).is_some()
                             || self.function_field(ty, method.name).is_some()
                             || {
@@ -1215,7 +1229,7 @@ impl Checker<'_> {
                             || matches!(
                                 self.lookup_interface_extension(ty, method.name),
                                 super::extend::ExtensionLookup::One(_)
-                            ));
+                            )));
                 if !has_open_method {
                     let closed = self.table.default_open(ty);
                     if closed.holds_infer() {
@@ -1235,7 +1249,7 @@ impl Checker<'_> {
             }
             let ty = type_of(&receiver);
             let found =
-                self.find_method(&receiver, receiver_expr.span, site, (span, args.is_empty()));
+                self.find_method(&receiver, receiver_expr, dot, site, (span, args.is_empty()));
             if let Some((orig, closed)) = defaulted {
                 if found.is_ok() {
                     let _ = self.unify_use(orig, closed, span);
@@ -1795,7 +1809,9 @@ impl Checker<'_> {
         site: Site<'_>,
         args: &[ast::Arg],
     ) -> Checked {
-        self.instantiates = true;
+        if !span.in_prelude() {
+            self.instantiates = true;
+        }
         let labeled = self.labels(args);
         let param_list = params.get();
         let mode_list = modes.get();

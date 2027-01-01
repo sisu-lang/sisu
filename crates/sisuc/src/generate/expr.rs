@@ -1002,8 +1002,8 @@ impl Gen<'_> {
         self.ctx.synth = true;
         let receiver = self.expr(&Ty::Array(Box::new(ty.clone())), MAX_SIZE);
         self.w.text(").sum())");
-        // An integer sum may overflow.
-        Info::of(&[receiver], 0, matches!(ty, Ty::Float(_)))
+        // No `Iterable` method is pure (user `next` can have side effects).
+        Info::of(&[receiver], 0, false)
     }
 
     /// `((a).contains(v))`.

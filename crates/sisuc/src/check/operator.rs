@@ -1759,6 +1759,7 @@ impl Checker<'_> {
             fix: None,
             conversion: false,
             layers: false,
+            same_iterator_name: false,
         }
         .into()
     }
@@ -2894,6 +2895,7 @@ impl Checker<'_> {
             integer_literal: None,
             interfaces: Vec::new(),
             fix: None,
+            same_iterator_name: false,
         };
         self.diagnostics.error(d);
     }
@@ -3055,6 +3057,7 @@ impl Checker<'_> {
                     integer_literal: None,
                     interfaces: Vec::new(),
                     fix: None,
+                    same_iterator_name: false,
                 };
                 self.diagnostics.error(d);
             }
@@ -3221,6 +3224,7 @@ impl Checker<'_> {
                     integer_literal: None,
                     interfaces: Vec::new(),
                     fix: None,
+                    same_iterator_name: false,
                 };
                 self.diagnostics.error(d);
             } else {

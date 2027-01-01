@@ -694,20 +694,26 @@ fn failing_leaf_should_follow_a_deep_chain_on_a_small_stack() {
     // With no stack guard in `leaf`, 39 levels abort on this stack and 38 do not: 400 levels
     // are about ten times that.
     let levels = 400;
+    let src = "struct Node { d: any Display }\nenum O<T> {\n    End\n    S(T)\n}\nfn probe<T>(x: O<i64>) {}\n".to_string();
+    let lexed = crate::lexer::lex(&src).expect("the source should lex");
+    let program = crate::parser::parse(lexed, false).program;
+    let prelude = prelude_program("");
     let leaf = std::thread::Builder::new()
         .stack_size(STACK)
         .spawn(move || {
-            let decls = "struct Node { d: any Display }\nenum O<T> {\n    End\n    S(T)\n}\n";
-            with_probe(decls, ("T", "O<i64>"), "Eq", |checker, _, eq| {
-                let node = Type::intern(TypeKind::Struct(
-                    class_named(checker, "Node"),
-                    TypeArgs::NONE,
-                ));
-                let ty = nested(checker, "O", levels, node);
-                assert!(!checker.conforms(ty, eq, TypeArgs::NONE), "`Node` fails");
-                let leaf = checker.failing_leaf(ty, eq, TypeArgs::NONE);
-                checker.type_name(leaf)
-            })
+            let mut checker = Checker::new(&program, &src, &prelude.text);
+            let items: Vec<&ast::Item> =
+                program.items.iter().chain(&prelude.program.items).collect();
+            checker.declare_items(&items, program.items.len(), &program.broken);
+            let eq = checker.lang.eq;
+            let node = Type::intern(TypeKind::Struct(
+                class_named(&checker, "Node"),
+                TypeArgs::NONE,
+            ));
+            let ty = nested(&checker, "O", levels, node);
+            assert!(!checker.conforms(ty, eq, TypeArgs::NONE), "`Node` fails");
+            let leaf = checker.failing_leaf(ty, eq, TypeArgs::NONE);
+            checker.type_name(leaf)
         })
         .expect("the thread should start")
         .join()
@@ -1419,14 +1425,14 @@ fn lang_path_should_find_the_to_string_of_a_plain_block_as_the_display() {
                 .to_string(),
             "C",
             "Display",
-            LangPath::Written(2),
+            LangPath::Written(7),
         ),
         (
             "plain block with to_string",
             "struct C {}\nextend C {\n    fn to_string(self) -> string { \"c\" }\n}\n".to_string(),
             "C",
             "Display",
-            LangPath::Written(2),
+            LangPath::Written(7),
         ),
         (
             "listed Display of an enum and a plain block with to_string",
@@ -1434,7 +1440,7 @@ fn lang_path_should_find_the_to_string_of_a_plain_block_as_the_display() {
                 .to_string(),
             "E",
             "Display",
-            LangPath::Written(2),
+            LangPath::Written(7),
         ),
         (
             "listed Display with no method",
@@ -1770,10 +1776,11 @@ fn dbg_should_read_no_argument_of_an_enum_with_a_written_display() {
         cycle::DBG_VISITS.get() - base
     };
     let written = "extend<U> Slot<U>: Display {\n    fn to_string(self) -> string {\n        \"slot\"\n    }\n}\n";
-    // The operand `Outer<Hold<T>>` and the payload `U` in the node of `Slot`, not `Hold<T>`.
-    assert_eq!(reads(written), 5, "a written Display shows no argument");
+    // The operand `Outer<Hold<T>>` and the payload `U` in the node of `Slot`, not `Hold<T>`,
+    // plus the hidden `$` iterator structs in `hidden.sisu`.
+    assert_eq!(reads(written), 13, "a written Display shows no argument");
     // The same, and `Hold<T>`, and the payload `Slot<U>` of `Outer` with its argument.
-    assert_eq!(reads(""), 9, "a generated Display shows the argument");
+    assert_eq!(reads(""), 17, "a generated Display shows the argument");
 }
 
 /// The reads of a `dbg` follow its operands and the enums it reaches, not their product. A chain

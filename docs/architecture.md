@@ -648,8 +648,9 @@ unit discards the names of values, such as `%call`. Only the IR text shows
 them, so `--emit ir` and `--emit ir-raw` keep them. A debug build of `sisu` verifies the module first; a release
 build does not. Runs `always-inline,mem2reg` (`always-inline,function(mem2reg),asan`
 with `--sanitize address`). That pipeline inlines `@inline` functions and turns
-stack slots into registers. With `-O2` or `-O3`, it runs `default<O2>` or
-`default<O3>`. At `-O0`, after the first size check, it checks for any remaining
+stack slots into registers. With `-O2` or `-O3`, it runs `default<O2>` or `default<O3>`. Then it splits
+small struct `phi` nodes into scalar `phi`s and cleans up each changed
+function. At `-O0`, after the first size check, it checks for any remaining
 `alwaysinline` definition. If it finds one, it runs `always-inline` alone, runs
 the size check again, and then runs the rest of the pipeline. Then it
 emits object code for the machine `sisu` runs on, x86-64 or ARM64. Four

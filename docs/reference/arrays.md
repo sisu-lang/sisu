@@ -314,9 +314,9 @@ fn main() {
 
 ### Iterator methods
 
-An array will also have the [iterator methods](closures.md#iterator-methods).
+An array also has the [iterator methods](closures.md#iterator-methods).
 
-```sisu pending
+```sisu
 fn main() {
     let xs = [1, 2, 3]
     print(xs.map(x => x * 2).sum())    // 12

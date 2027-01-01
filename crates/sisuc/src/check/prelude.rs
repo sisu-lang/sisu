@@ -456,6 +456,7 @@ impl Checker<'_> {
                 .then_some(MismatchFix::WrapInString(arg.span)),
             conversion: false,
             layers: false,
+            same_iterator_name: false,
         });
         Err(Poisoned::untyped(reported))
     }

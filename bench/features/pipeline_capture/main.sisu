@@ -1,0 +1,8 @@
+// GIVEN a range 0..1_000_000 and a lazy pipeline whose filter captures `step`
+// WHEN main prints the total
+// THEN it prints 111111277777611111 with the closure environment elided at -O2
+fn main() {
+    let step = 3
+    let total = (0..1_000_000).filter(x => x % step == 0).map(x => x * x).sum()
+    print(total)
+}

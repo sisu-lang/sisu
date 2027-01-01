@@ -967,6 +967,8 @@ pub(crate) enum DiagnosticKind {
     /// points at it. `conversion` is whether the value is a conversion that can fail, whose
     /// optional stands where its payload is expected. `layers` is whether `got` is `want` with
     /// two or more `?` layers taken off: a value converts through one `?` only.
+    /// `same_iterator_name` is whether both top-level types are distinct prelude iterators with
+    /// equal shown names.
     Mismatch {
         want: Expected,
         got: String,
@@ -975,6 +977,7 @@ pub(crate) enum DiagnosticKind {
         fix: Option<MismatchFix>,
         conversion: bool,
         layers: bool,
+        same_iterator_name: bool,
     },
     /// The members of the join `form`, at `head`, have no one type that each converts to. Each of
     /// `groups` is a type, as written, with the values that have it. Each of `parts` is an
@@ -982,7 +985,8 @@ pub(crate) enum DiagnosticKind {
     /// parameter. Each of `uses` is an earlier settling use of a local in the join, with the whole
     /// type that use gave the local. `integer_literal` is the closed integer literal of a local
     /// beside an `f64` operand. `interfaces` are the interfaces of the program that each member
-    /// fits, and `fix` is the rewrite that would join the members.
+    /// fits, and `fix` is the rewrite that would join the members. `same_iterator_name` is whether
+    /// two distinct top-level prelude iterators share a shown name.
     JoinMismatch {
         form: JoinFormName,
         head: Span,
@@ -992,6 +996,7 @@ pub(crate) enum DiagnosticKind {
         integer_literal: Option<Span>,
         interfaces: Vec<String>,
         fix: Option<JoinFix>,
+        same_iterator_name: bool,
     },
     /// The uses of the open local `name` give it different types. `at` is the first use that
     /// disagrees, with the whole type `ty` that it gives the local; `others` holds the earlier
@@ -1310,14 +1315,12 @@ pub(crate) enum DiagnosticKind {
     /// The range at `at`, given to an array's `get`, which takes an `i64`. `base` is the receiver
     /// as written, when `base[a..b]` is the help: the receiver is an array and the call is `.`.
     ArrayGetTakesIndex { at: Span, base: Option<String> },
-    /// The method `method` at `at`, called on an array of type `ty`. The prelude gives the method
-    /// to the array types `targets`, and none of them is `ty`. `function` is whether the call
-    /// writes the method as a function, `method(xs)`, and the label then says it is a method: it
-    /// states the cause, so it is not a help.
+    /// The method `method` at `at`, called on an array or iterable whose element type is `ty`.
+    /// Every prelude `Iterable` block that defines `method` binds `Item` to a number type.
+    /// `function` is whether the call writes the method as a function, `method(xs)`.
     SumNeedsNumbers {
         method: String,
         ty: String,
-        targets: Vec<String>,
         at: Span,
         function: bool,
     },
@@ -1454,11 +1457,14 @@ pub(crate) enum DiagnosticKind {
     /// `sites` are the values the fix drops, `at` among them, each with its own `arm`: those of
     /// the whole statement, since a branch with no value beside one with a value is an error.
     /// Empty when the statement has too many values for one fix to list; then there is no fix.
+    /// `lazy` is `Some((method, unit_item))` when the call resolves to a prelude lazy iterator
+    /// method; `unit_item` is whether its `Item` type is `unit`.
     UnusedValue {
         ty: String,
         at: Span,
         arm: bool,
         sites: Vec<(Span, bool)>,
+        lazy: Option<(&'static str, bool)>,
     },
     /// The built-in type or class `name`, at `at`, read as a value. A type alias `name` that
     /// names the type `alias` is read as one that has none: it has no constructor.
@@ -2254,19 +2260,6 @@ fn cycle_listed(names: &[String]) -> String {
     }
     let shown: Vec<_> = shown.iter().map(|name| format!("`{name}`")).collect();
     format!("{} and {more} more", shown.join(", "))
-}
-
-/// `types` in backticks, each after "an", with "or" before the last one: "an `[i64]`",
-/// "an `[i64]` or an `[f64]`", "an `[i64]`, an `[f64]` or an `[u8]`".
-fn one_of(types: &[String]) -> String {
-    let types: Vec<_> = types.iter().map(|t| format!("an `{t}`")).collect();
-    let (end, rest) = types
-        .split_last()
-        .expect("a list should hold at least one type");
-    if rest.is_empty() {
-        return end.clone();
-    }
-    format!("{} or {end}", rest.join(", "))
 }
 
 /// `n` with a comma before each group of three digits: `100000` is `100,000`.
@@ -3380,6 +3373,8 @@ pub(crate) enum MoveOnlyReason {
     },
     /// A method of a plain `extend<T>` block called on a move-only instantiation.
     ExtendNeedsCopy { param: String },
+    /// A prelude `Iterable` method called on a move-only `Iterator`.
+    IterableMethod { help: Option<IterableMethodHelp> },
     /// An associated type choice.
     AssocType,
     /// A slice of a move-only array.
@@ -3390,6 +3385,15 @@ pub(crate) enum MoveOnlyReason {
     Dbg,
     /// A move-only value captured by a closure.
     ClosureCapture,
+}
+
+/// Receiver-aware help for a prelude `Iterable` method called on a move-only `Iterator`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum IterableMethodHelp {
+    LetMut { name: String },
+    Let { name: String },
+    MutParam { name: String },
+    Temporary,
 }
 
 /// The help offered for a plain type parameter rejected by `MoveOnlyNeedsCopy`.
@@ -5576,6 +5580,24 @@ impl From<DiagnosticKind> for Diagnostic {
                     MoveOnlyReason::ExtendNeedsCopy { param } => {
                         d.with_label(format!("this method needs a `{param}` that can be copied"))
                     }
+                    MoveOnlyReason::IterableMethod { help } => {
+                        let d = d.with_label("this method needs a `Self` that can be copied");
+                        match help {
+                            Some(IterableMethodHelp::LetMut { name }) => d.with_help(format!(
+                                "write `for x in move {name}` to consume it, or `while let x = {name}.next()` to keep it"
+                            )),
+                            Some(IterableMethodHelp::Let { name }) => {
+                                d.with_help(format!("write `for x in move {name}` to consume it"))
+                            }
+                            Some(IterableMethodHelp::MutParam { name }) => {
+                                d.with_help(format!("write `while let x = {name}.next()`"))
+                            }
+                            Some(IterableMethodHelp::Temporary) => {
+                                d.with_help("use `for x in ...` to iterate over it")
+                            }
+                            None => d,
+                        }
+                    }
                     MoveOnlyReason::AssocType => d.with_label("an associated type can be copied"),
                     MoveOnlyReason::Slice => d
                         .with_label("a slice shares its elements")
@@ -6430,6 +6452,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 fix,
                 conversion,
                 layers,
+                same_iterator_name,
             } => {
                 let want = want.text();
                 let mut d =
@@ -6457,6 +6480,11 @@ impl From<DiagnosticKind> for Diagnostic {
                 if layers {
                     d = d.with_help(
                         "a value converts through one `?` only: wrap it in `Some(...)` for each further layer",
+                    );
+                }
+                if same_iterator_name {
+                    d = d.with_help(
+                        "each iterator method returns its own type, so one variable cannot hold both",
                     );
                 }
                 match fix {
@@ -6545,6 +6573,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 integer_literal,
                 interfaces,
                 fix,
+                same_iterator_name,
             } => {
                 let mut d = Diagnostic::coded(code, head, form.headline());
                 // The labels follow the source: a report is the same in each order of members.
@@ -6585,6 +6614,11 @@ impl From<DiagnosticKind> for Diagnostic {
                             listed(&each, "and")
                         ),
                     });
+                }
+                if same_iterator_name {
+                    d = d.with_help(
+                        "each iterator method returns its own type, so one variable cannot hold both",
+                    );
                 }
                 match fix {
                     Some(JoinFix::Convert(text)) => {
@@ -7415,15 +7449,16 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::SumNeedsNumbers {
                 method,
                 ty,
-                targets,
                 at,
                 function,
             } => {
-                let targets = one_of(&targets);
-                let d =
-                    Diagnostic::coded(code, at, format!("`{method}` needs {targets}, found `{ty}`"));
+                let d = Diagnostic::coded(
+                    code,
+                    at,
+                    format!("`{method}` needs elements of a number type, found `{ty}`"),
+                );
                 if function {
-                    d.with_label(format!("`{method}` is a method of {targets}, not a function"))
+                    d.with_label(format!("`{method}` is a method, not a function"))
                 } else {
                     d
                 }
@@ -7907,8 +7942,28 @@ impl From<DiagnosticKind> for Diagnostic {
                     None => d,
                 }
             }
-            DiagnosticKind::UnusedValue { ty, at, arm, sites } => {
+            DiagnosticKind::UnusedValue {
+                ty,
+                at,
+                arm,
+                sites,
+                lazy,
+            } => {
                 let d = Diagnostic::coded(code, at, format!("unused value of type `{ty}`"));
+                if let Some((method, unit_item)) = lazy {
+                    let d = d
+                        .with_note(format!(
+                            "`{method}` is lazy: nothing runs until a `for` or an eager method runs the iterator"
+                        ))
+                        .with_help(
+                            "loop over it with `for`, or run it with an eager method such as `count` or `to_array`",
+                        );
+                    return if unit_item {
+                        d.with_note("to run code for each element, use `for`")
+                    } else {
+                        d
+                    };
+                }
                 let help = if arm {
                     "use it, or write `{ let _ = ... }` to drop it on purpose"
                 } else {
@@ -9335,21 +9390,6 @@ fn insert_mut(message: &str, declared: Span) -> Fix {
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
-
-    /// One, two and three types read as "an `A`", "an `A` or an `B`" and "an `A`, an `B` or an
-    /// `C`".
-    #[test]
-    fn one_of_should_join_types_with_or() {
-        let types = |n: usize| -> Vec<String> {
-            ["[i64]", "[f64]", "[u8]"][..n]
-                .iter()
-                .map(|t| (*t).to_owned())
-                .collect()
-        };
-        assert_eq!(one_of(&types(1)), "an `[i64]`");
-        assert_eq!(one_of(&types(2)), "an `[i64]` or an `[f64]`");
-        assert_eq!(one_of(&types(3)), "an `[i64]`, an `[f64]` or an `[u8]`");
-    }
 
     /// A cycle of up to `CYCLE_SHOWN + 1` entries shows all of them: "and 1 more" is no shorter
     /// than the entry. A longer one shows `CYCLE_SHOWN` and counts the rest.

@@ -1,0 +1,12 @@
+// GIVEN a range 0..1_000_000 and a hand-written for loop matching `pipeline`
+// WHEN main prints the total
+// THEN it prints 111111277777611111 as the speed-gate baseline
+fn main() {
+    let mut total = 0
+    for x in 0..1_000_000 {
+        if x % 3 == 0 {
+            total += x * x
+        }
+    }
+    print(total)
+}

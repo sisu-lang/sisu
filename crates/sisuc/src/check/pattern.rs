@@ -2228,10 +2228,10 @@ impl Checker<'_> {
                     if got.holds_infer() {
                         self.table.poison(got);
                     }
-                    let (want, got) = (
-                        self.type_name(self.table.default_open(want)),
-                        self.type_name(self.table.default_open(got)),
-                    );
+                    let (want_ty, got_ty) =
+                        (self.table.default_open(want), self.table.default_open(got));
+                    let (want, got) = (self.type_name(want_ty), self.type_name(got_ty));
+                    let same_iterator_name = self.same_iterator_name(want_ty, got_ty, &want, &got);
                     misfit = Some(self.error(DiagnosticKind::Mismatch {
                         want: Expected::Types(vec![want]),
                         got,
@@ -2243,6 +2243,7 @@ impl Checker<'_> {
                         fix: None,
                         conversion: false,
                         layers: false,
+                        same_iterator_name,
                     }));
                 }
                 local

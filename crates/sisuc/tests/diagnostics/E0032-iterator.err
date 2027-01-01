@@ -1,0 +1,12 @@
+error[E0032]: expected `<iterator of i64>`, found `<iterator of i64>`
+ --> E0032-iterator.sisu:7:10
+  |
+6 |     let mut it = xs.filter(x => x > 0)
+  |             -- `it` has the type `<iterator of i64>`
+7 |     it = xs.map(x => x)
+  |          ^^^^^^^^^^^^^^
+  |
+  = help: each iterator method returns its own type, so one variable cannot hold both
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

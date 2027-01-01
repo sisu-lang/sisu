@@ -635,14 +635,17 @@ impl Checker<'_> {
         } else {
             self.want_name(at, want)
         };
+        let got_text = self.open_name(got);
+        let same_iterator_name = self.same_iterator_name(want, got, &want_text, &got_text);
         DiagnosticKind::Mismatch {
             want: Expected::Types(vec![want_text]),
-            got: self.open_name(got),
+            got: got_text,
             at,
             origin: self.origin_fact(origin),
             fix: fix.map(MismatchFix::Convert),
             conversion,
             layers: beyond_one_layer(want, got),
+            same_iterator_name,
         }
     }
 
@@ -995,6 +998,18 @@ impl Checker<'_> {
                 });
             }
         }
+        let mut seen_iterators: FxHashMap<String, Type> = FxHashMap::default();
+        let mut same_iterator_name = false;
+        for ty in (shown.iter().map(|one| one.ty)).chain(parts.iter().map(|&(_, ty)| ty)) {
+            if !self.is_hidden_iterator(ty) {
+                continue;
+            }
+            let first = *seen_iterators.entry(self.open_name(ty)).or_insert(ty);
+            if first != ty {
+                same_iterator_name = true;
+                break;
+            }
+        }
         DiagnosticKind::JoinMismatch {
             form: self.form_name(site),
             head: site.heading.head,
@@ -1008,6 +1023,7 @@ impl Checker<'_> {
             integer_literal,
             interfaces: interfaces.into_iter().map(|(_, name)| name).collect(),
             fix,
+            same_iterator_name,
         }
     }
 

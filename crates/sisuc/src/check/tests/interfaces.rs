@@ -352,9 +352,43 @@ fn conformances_should_list_their_methods_in_the_order_of_the_requirements() {
             want("Both", "Circle", &["Circle.area", "Circle.perimeter"]),
             want("Both", "Disc", &["Disc.area", "Disc.perimeter"]),
             want("Display", "$ArrayIter<T>", &["<iterator of T>.to_string"]),
+            want(
+                "Display",
+                "$FilterIter<T, I>",
+                &["<iterator of T>.to_string"]
+            ),
+            want(
+                "Display",
+                "$FilterSomeIter<T, I>",
+                &["<iterator of T>.to_string"]
+            ),
+            want(
+                "Display",
+                "$MapIter<U, T, I>",
+                &["<iterator of U>.to_string"]
+            ),
+            want("Display", "$TakeIter<T, I>", &["<iterator of T>.to_string"]),
+            want(
+                "Display",
+                "$TakeWhileIter<T, I>",
+                &["<iterator of T>.to_string"]
+            ),
             want("Display", "Range<T>", &["Range<T>.to_string"]),
             want("Iterable", "[T]", &["[T].iter"]),
             want("Iterator", "$ArrayIter<T>", &["<iterator of T>.next"]),
+            want("Iterator", "$FilterIter<T, I>", &["<iterator of T>.next"]),
+            want(
+                "Iterator",
+                "$FilterSomeIter<T, I>",
+                &["<iterator of T>.next"]
+            ),
+            want("Iterator", "$MapIter<U, T, I>", &["<iterator of U>.next"]),
+            want("Iterator", "$TakeIter<T, I>", &["<iterator of T>.next"]),
+            want(
+                "Iterator",
+                "$TakeWhileIter<T, I>",
+                &["<iterator of T>.next"]
+            ),
             want("Iterator", "Range<i64>", &["Range<i64>.next"]),
             want("Named", "Ball", &["Ball.name"]),
             want("Named", "Cube", &["Cube.name"]),
@@ -1337,14 +1371,23 @@ fn interface_edges_should_stay_linear() {
         .expect("writing to a `String` should succeed");
     }
     src += "fn main() {\n    go0(Leaf())\n}";
+    let (base_edges, base_relaxed) = graph_cost("fn main() {}");
+    cycle::SEARCHED.set((0, 0));
     let (edges, relaxed) = graph_cost(&src);
-    assert!(edges <= 6 * N + 14, "{edges} edges");
+    assert!(
+        edges - base_edges <= 6 * N + 14,
+        "{edges} edges (base {base_edges})"
+    );
     // One component of all the functions and the hub, with no weight above 0: the first pass
     // changes nothing, so Bellman–Ford reads each edge of the component once. The edges into
     // the parameters' second nodes lead nowhere in this graph, so they are outside it.
     let (_, searched) = cycle::SEARCHED.get();
     assert!(searched >= 3 * N, "{searched} edges in the component");
-    assert_eq!(relaxed, searched, "{relaxed} steps");
+    assert_eq!(
+        relaxed - base_relaxed,
+        searched,
+        "{relaxed} steps (base {base_relaxed})"
+    );
     // A requirement with a type parameter of its own: the calls pass their own argument, and the
     // conformances take it, through a hub for the parameter that costs an edge for each.
     let mut src = String::from("interface Keep {\n    fn keep<U>(self, x: U) -> U\n}\n");
@@ -1357,7 +1400,10 @@ fn interface_edges_should_stay_linear() {
     }
     src += "fn main() {\n    print(call0(C0(v: 1), 2))\n}";
     let (edges, _) = graph_cost(&src);
-    assert!(edges <= 6 * N + 14, "{edges} edges");
+    assert!(
+        edges - base_edges <= 6 * N + 14,
+        "{edges} edges (base {base_edges})"
+    );
 }
 
 /// The worst input of the search for a cycle: one component that holds every function and the hub,
@@ -1387,17 +1433,19 @@ fn a_cycle_in_a_large_component_should_cost_the_nodes_times_the_edges() {
         .expect("writing to a `String` should succeed");
     }
     src += "fn main() {\n    go0(Leaf())\n}";
+    let (base_edges, base_relaxed) = graph_cost("fn main() {}");
     cycle::EDGES.set(0);
     cycle::BELLMAN_FORD_STEPS.set(0);
+    cycle::SEARCHED.set((0, 0));
     let found: Vec<_> = checked(&src).1.iter().map(Diagnostic::code).collect();
     assert_eq!(found, [Code::InstantiationCycle]);
     // The edges of `3n + 3`, and one more for each call's argument, into the second node of the
     // parameter that it gives.
-    assert_eq!(cycle::EDGES.get(), 6 * N + 5 + 14);
+    assert_eq!(cycle::EDGES.get() - base_edges, 6 * N + 5);
     // The contract of the search: at most one pass for each node and one more, of the edges inside
     // the component. The search ran, and the size is the component's, not the graph's.
     let (nodes, edges) = cycle::SEARCHED.get();
-    let steps = cycle::BELLMAN_FORD_STEPS.get();
+    let steps = cycle::BELLMAN_FORD_STEPS.get() - base_relaxed;
     assert!(nodes > N && edges > N, "{nodes} nodes, {edges} edges");
     assert!(steps > 0, "the search should run");
     assert!(
@@ -1452,6 +1500,7 @@ fn an_inherited_interface_with_arguments_should_have_help() {
 /// and the cost stays that of the walk that builds the graph.
 #[test]
 fn a_component_without_a_negative_weight_should_not_be_searched() {
+    let (_, base_steps) = graph_cost("fn main() {}");
     for src in [
         "fn nest<T>(x: T, n: i64) {\n    if n > 0 {\n        nest([x], n - 1)\n    }\n}\nfn main() {\n    nest(1, 3)\n}",
         "fn f<T>(x: T) {\n    g([x])\n}\nfn g<T>(x: T) {\n    f(x)\n}\nfn main() {}",
@@ -1459,7 +1508,7 @@ fn a_component_without_a_negative_weight_should_not_be_searched() {
         cycle::BELLMAN_FORD_STEPS.set(0);
         let found: Vec<_> = checked(src).1.iter().map(Diagnostic::code).collect();
         assert_eq!(found, [Code::InstantiationCycle], "{src}");
-        assert_eq!(cycle::BELLMAN_FORD_STEPS.get(), 0, "{src}");
+        assert_eq!(cycle::BELLMAN_FORD_STEPS.get(), base_steps, "{src}");
     }
 }
 

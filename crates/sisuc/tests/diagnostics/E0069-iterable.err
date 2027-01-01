@@ -1,0 +1,8 @@
+error[E0069]: `sum` needs elements of a number type, found `string`
+  --> E0069-iterable.sisu:18:17
+   |
+18 |     print(words.sum())
+   |                 ^^^
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0069

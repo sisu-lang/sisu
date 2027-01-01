@@ -4169,22 +4169,26 @@ fn integer_min_max_clamp_should_be_smin_and_smax_at_o2() {
 }
 
 /// The names of the two hidden last parameters of the function that starts with `header` in
-/// `ir`, a location pointer and its length, after its one array parameter, which is three: the
-/// block, the data and the length, whose `range` attribute the names skip.
+/// `ir`, a location pointer and its length.
 fn hidden_location(ir: &str, header: &str) -> (String, String) {
     let (_, rest) = ir
         .split_once(header)
         .unwrap_or_else(|| panic!("no {header} in\n{ir}"));
-    let rest = rest.replace(" range(i64 0, -9223372036854775808)", "");
-    let (params, _) = rest.split_once(')').expect("the header should close");
-    let names: Vec<&str> = params
-        .split(", ")
-        .map(|param| param.rsplit(' ').next().expect("a parameter has a name"))
-        .collect();
-    let [_, _, _, at, at_len] = names[..] else {
-        panic!("the function should take its array and the location: {params}");
+    let line = rest.lines().next().expect("the header should have a line");
+    let (params, _) = line.rsplit_once(')').expect("the header should close");
+    let parts: Vec<&str> = params.split(", ").collect();
+    let [.., at_param, len_param] = parts[..] else {
+        panic!("the function should end with location parameters: {params}");
     };
-    assert!(params.contains("ptr") && params.contains("i64"), "{params}");
+    assert!(
+        at_param.starts_with("ptr ") && len_param.starts_with("i64 "),
+        "location parameters should be (ptr, i64): {params}"
+    );
+    let at = at_param.rsplit(' ').next().expect("a parameter has a name");
+    let at_len = len_param
+        .rsplit(' ')
+        .next()
+        .expect("a parameter has a name");
     (at.to_string(), at_len.to_string())
 }
 
@@ -4194,16 +4198,37 @@ fn hidden_location(ir: &str, header: &str) -> (String, String) {
 #[test]
 fn a_prelude_function_should_report_the_location_it_got_from_its_caller() {
     let context = Context::create();
-    let module = compiled(&context, "fn main() {\n    print([1, 2].sum())\n}");
+    let module = compiled(
+        &context,
+        "fn main() {\n    print([1, 2].sum() + [1, 2].iter().sum())\n}",
+    );
     let ir = module.print_to_string().to_string();
-    let header = "define internal i64 @\"sisu.[i64].sum\"(";
+    let header = "define internal i64 @\"sisu.[i64].Iterable.sum\"(";
     let (at, at_len) = hidden_location(&ir, header);
     let sum = function_body(&ir, header);
     let overflow =
         format!("call void @sisu_panic_message(ptr {at}, i64 {at_len}, ptr @report.text");
-    assert!(sum.contains(&overflow), "{overflow} in\n{sum}");
     let bounds = format!("call void @sisu_panic_bounds(ptr {at}, i64 {at_len}, i64 ");
+    assert!(sum.contains(&overflow), "{overflow} in\n{sum}");
     assert!(sum.contains(&bounds), "{bounds} in\n{sum}");
+    let iter_sum_header = "define internal i64 @\"sisu.$ArrayIter<i64>.Iterable.sum\"(";
+    let (iter_at, iter_at_len) = hidden_location(&ir, iter_sum_header);
+    let iter_sum = function_body(&ir, iter_sum_header);
+    let next_call = format!(", ptr {iter_at}, i64 {iter_at_len})");
+    assert!(
+        iter_sum.contains("@\"sisu.$ArrayIter<i64>.Iterator.next\"(")
+            && iter_sum.contains(&next_call),
+        "{next_call} in\n{iter_sum}"
+    );
+    let next_header = "define internal { i1, i64 } @\"sisu.$ArrayIter<i64>.Iterator.next\"(";
+    let (next_at, next_at_len) = hidden_location(&ir, next_header);
+    let next_body = function_body(&ir, next_header);
+    let next_bounds =
+        format!("call void @sisu_panic_bounds(ptr {next_at}, i64 {next_at_len}, i64 ");
+    assert!(
+        next_body.contains(&next_bounds),
+        "{next_bounds} in\n{next_body}"
+    );
     // The call starts at the `[` on line 2, column 11 of the source.
     let location = "test.sisu:2:11";
     let constant = format!("c\"{location}\\00\"");
@@ -4215,7 +4240,7 @@ fn a_prelude_function_should_report_the_location_it_got_from_its_caller() {
     let main = function_body(&ir, "define internal void @sisu.main(");
     let call = format!(", ptr {global}, i64 {})", location.len());
     assert!(
-        main.contains("call i64 @\"sisu.[i64].sum\"(ptr ") && main.contains(&call),
+        main.contains("call i64 @\"sisu.[i64].Iterable.sum\"(ptr ") && main.contains(&call),
         "{call} in\n{main}"
     );
 }
@@ -4390,8 +4415,10 @@ fn sum_should_be_inlined_at_o2() {
         OptLevel::O2,
     );
     let ir = module.print_to_string().to_string();
-    assert!(!ir.contains("[i64].sum"), "{ir}");
+    assert!(!ir.contains("Iterable"), "{ir}");
+    assert!(!ir.contains(".sum"), "{ir}");
     assert!(!ir.contains("sisu_panic_message"), "{ir}");
+    assert!(!ir.contains("sisu_alloc"), "{ir}");
 }
 
 /// A swap in a loop, as quicksort's partition does it, makes its array unique once: `-O2` keeps
@@ -10505,6 +10532,31 @@ fn main() {
     assert_eq!(empty.matches("@llvm.memcpy.").count(), 0, "empty:\n{empty}");
 }
 
+/// Counts `phi` instructions of struct type in `function`.
+fn struct_phi_count(function: FunctionValue<'_>) -> usize {
+    function
+        .get_basic_blocks()
+        .into_iter()
+        .flat_map(BasicBlock::get_instructions)
+        .filter(|instr| {
+            instr.get_opcode() == InstructionOpcode::Phi
+                && matches!(instr.get_type(), AnyTypeEnum::StructType(_))
+        })
+        .count()
+}
+
+/// Checks that every `call` line in `body` targets a direct `@symbol` callee.
+fn assert_no_indirect_calls(body: &str) {
+    for line in body.lines().filter(|line| line.contains("call ")) {
+        assert!(
+            line.split('(')
+                .next()
+                .is_some_and(|head| head.contains('@')),
+            "unexpected indirect call: {line}"
+        );
+    }
+}
+
 #[test]
 fn mut_self_large_struct_should_mutate_in_place_without_memcpy() {
     // GIVEN a struct over 256 bytes with two `@noinline` `mut self` methods and a caller
@@ -10575,6 +10627,229 @@ fn main() {{
             "{name} should not copy the 288-byte struct:\n{body}"
         );
     }
+}
+
+/// Hand-written iterator adapters returning `i64?` must not leave aggregate `phi` nodes in
+/// `-O2` IR, because those block jump threading and loop optimization.
+#[test]
+fn iterator_adapter_pipeline_should_eliminate_struct_phis_at_o2() {
+    let src = "\
+struct Filter<I: Iterator<Item = i64>> {
+    inner: I
+}
+extend<I: Iterator<Item = i64>> Filter<I>: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? {
+        while let x = self.inner.next() {
+            if x % 3 == 0 {
+                return x
+            }
+        }
+        None
+    }
+}
+struct Map<I: Iterator<Item = i64>> {
+    inner: I
+}
+extend<I: Iterator<Item = i64>> Map<I>: Iterator {
+    type Item = i64
+    fn next(mut self) -> i64? {
+        if let x = self.inner.next() {
+            return x * x
+        }
+        None
+    }
+}
+fn sum_iter<I: Iterator<Item = i64>>(move it: I) -> i64 {
+    let mut s = it
+    let mut total = 0
+    while let x = s.next() {
+        total += x
+    }
+    total
+}
+fn main() {
+    let m = Map(inner: Filter(inner: 0..1_000_000))
+    print(sum_iter(move m))
+}";
+    let context = Context::create();
+    let module = optimized_at(&context, src, OptLevel::O2);
+    let main = module
+        .get_function("main")
+        .expect("the module should define `main`");
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@main(");
+    assert_eq!(struct_phi_count(main), 0, "{body}");
+    assert!(!body.contains("@sisu_alloc"), "{body}");
+    assert_no_indirect_calls(body);
+}
+
+/// Summing an array through a generic `Iterable` bound must lower without struct `phi` nodes,
+/// bounds-check panics, or un-unrolled loop bodies at `-O2`.
+#[test]
+fn iterable_sum_should_eliminate_bounds_checks_and_struct_phis_at_o2() {
+    let src = "\
+fn total<S: Iterable<Item = i64>>(s: S) -> i64 {
+    let mut it = s.iter()
+    let mut acc = 0
+    while let x = it.next() {
+        acc += x
+    }
+    acc
+}
+fn main() {
+    let mut xs = [0; 1_000_000]
+    for i in 0..1_000_000 { xs[i] = i }
+    print(total(xs))
+}";
+    let context = Context::create();
+    let module = optimized_at(&context, src, OptLevel::O2);
+    let main = module
+        .get_function("main")
+        .expect("the module should define `main`");
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@main(");
+    assert_eq!(struct_phi_count(main), 0, "{body}");
+    assert!(!body.contains("call void @sisu_panic_bounds("), "{body}");
+    assert!(
+        body.matches("@llvm.sadd.with.overflow.i64(").count() >= 2,
+        "sum loop should unroll at least 2x:\n{body}"
+    );
+}
+
+/// GIVEN a tail-recursive function that swaps two small structs across a self-loop
+/// WHEN compiled at `-O2`
+/// THEN `scalarize_struct_phis` preserves SSA dominance and module verification passes
+#[test]
+fn self_looping_struct_phis_should_preserve_dominance_at_o2() {
+    let src = "\
+struct Pair {
+    a: i64
+    b: i64
+}
+fn spin(
+    b0: bool, b1: bool, b2: bool, b3: bool, b4: bool,
+    b5: bool, b6: bool, b7: bool, b8: bool, b9: bool,
+    p: Pair, q: Pair
+) -> Pair {
+    if b0 {
+        return spin(b1, b2, b3, b4, b5, b6, b7, b8, b9, b0, q, p)
+    }
+    p
+}
+fn main() {
+    let out = spin(
+        true, false, true, false, true,
+        false, true, false, true, false,
+        Pair(a: 1, b: 2), Pair(a: 3, b: 4)
+    )
+    print(out.a)
+}";
+    let context = Context::create();
+    let module = optimized_after(&context, src, OptLevel::O2, |m| keep_functions(m, "spin"));
+    module
+        .verify()
+        .expect("optimized module should pass verification");
+}
+
+/// GIVEN synthetic IR with a single self-loop, a nested struct self-loop, duplicate switch edges
+/// to the same block, and an untouched function
+/// WHEN `scalarize_struct_phis` runs
+/// THEN the module verifies, zero struct phis remain, and only changed functions are returned
+#[test]
+fn scalarize_struct_phis_should_handle_self_loops_and_duplicate_edges() {
+    fn build_self_loop<'ctx>(
+        context: &'ctx Context,
+        module: &Module<'ctx>,
+        builder: &Builder<'ctx>,
+        name: &str,
+        ty: StructType<'ctx>,
+        dup_switch: bool,
+    ) -> FunctionValue<'ctx> {
+        let i64_ty = context.i64_type();
+        let f = module.add_function(name, ty.fn_type(&[i64_ty.into(), ty.into()], false), None);
+        let entry = context.append_basic_block(f, "entry");
+        let loop_bb = context.append_basic_block(f, "loop");
+        let exit = context.append_basic_block(f, "exit");
+        let tag = f
+            .get_nth_param(0)
+            .expect("tag param should exist")
+            .into_int_value();
+        let init = f
+            .get_nth_param(1)
+            .expect("init param should exist")
+            .into_struct_value();
+        builder.position_at_end(entry);
+        builder
+            .build_unconditional_branch(loop_bb)
+            .expect("entry branch should build");
+        builder.position_at_end(loop_bb);
+        let phi = builder.build_phi(ty, "p").expect("struct phi should build");
+        let self_val = phi.as_basic_value();
+        phi.add_incoming(&[(&init, entry), (&self_val, loop_bb)]);
+        if dup_switch {
+            phi.add_incoming(&[(&self_val, loop_bb)]);
+            let cases = [
+                (i64_ty.const_int(0, false), loop_bb),
+                (i64_ty.const_int(1, false), loop_bb),
+            ];
+            builder
+                .build_switch(tag, exit, &cases)
+                .expect("switch should build");
+        } else {
+            let cond = builder
+                .build_int_compare(IntPredicate::NE, tag, i64_ty.const_zero(), "cond")
+                .expect("cond should build");
+            builder
+                .build_conditional_branch(cond, loop_bb, exit)
+                .expect("cond branch should build");
+        }
+        builder.position_at_end(exit);
+        builder
+            .build_return(Some(&self_val))
+            .expect("return should build");
+        f
+    }
+
+    let context = Context::create();
+    let module = context.create_module("scalarize_cases");
+    let builder = context.create_builder();
+    let i64_ty = context.i64_type();
+    let inner_ty = context.struct_type(&[i64_ty.into(), i64_ty.into()], false);
+    let outer_ty = context.struct_type(&[inner_ty.into(), i64_ty.into()], false);
+
+    let f_single = build_self_loop(&context, &module, &builder, "single_self", inner_ty, false);
+    let f_nested = build_self_loop(
+        &context,
+        &module,
+        &builder,
+        "nested_dup_switch",
+        outer_ty,
+        true,
+    );
+    let f_untouched =
+        module.add_function("untouched", i64_ty.fn_type(&[i64_ty.into()], false), None);
+    let entry3 = context.append_basic_block(f_untouched, "entry");
+    builder.position_at_end(entry3);
+    let arg3 = f_untouched
+        .get_nth_param(0)
+        .expect("arg param should exist");
+    builder
+        .build_return(Some(&arg3))
+        .expect("return should build");
+
+    module.verify().expect("input module should verify");
+    let changed = scalarize_struct_phis(&module);
+    module
+        .verify()
+        .expect("scalarized module should pass verification");
+    let changed_names: Vec<_> = changed
+        .iter()
+        .map(|f| f.get_name().to_str().expect("name should be utf-8"))
+        .collect();
+    assert_eq!(changed_names, vec!["single_self", "nested_dup_switch"]);
+    assert_eq!(struct_phi_count(f_single), 0);
+    assert_eq!(struct_phi_count(f_nested), 0);
 }
 
 #[test]

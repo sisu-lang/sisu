@@ -1,0 +1,11 @@
+warning[W0004]: unused value of type `<iterator of i64>`
+ --> W0004-lazy.sisu:6:5
+  |
+6 |     xs.filter(x => x > 0)
+  |     ^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `filter` is lazy: nothing runs until a `for` or an eager method runs the iterator
+  = help: loop over it with `for`, or run it with an eager method such as `count` or `to_array`
+
+sisu: 1 warning
+sisu: for more on a code, run `sisu explain <code>`: W0004

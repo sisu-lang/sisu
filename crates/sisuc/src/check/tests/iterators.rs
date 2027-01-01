@@ -956,3 +956,749 @@ fn main() {}
     assert_eq!(found, [Code::DefinedTwice]);
     assert!(ds.iter().all(|d| !d.span().in_prelude()));
 }
+
+#[test]
+fn prelude_iterable_method_on_move_only_iterator_should_report_move_only_needs_copy() {
+    let cases = [
+        (
+            "let mut local",
+            "fn main() {\n    let mut lines = open_lines()\n    let _ = lines.count()\n}",
+            (move_iter_line(3), 13),
+            true,
+        ),
+        (
+            "let local",
+            "fn main() {\n    let lines = open_lines()\n    let _ = lines.count()\n}",
+            (move_iter_line(3), 13),
+            true,
+        ),
+        (
+            "mut parameter",
+            "fn read(mut lines: Lines) {\n    let _ = lines.count()\n}\nfn main() {}",
+            (move_iter_line(2), 13),
+            true,
+        ),
+        (
+            "plain parameter",
+            "fn read(lines: Lines) {\n    let _ = lines.count()\n}\nfn main() {}",
+            (move_iter_line(2), 13),
+            false,
+        ),
+        (
+            "plain self",
+            "extend Lines {\n    fn bad(self) -> i64 {\n        self.count()\n    }\n}\nfn main() {}",
+            (move_iter_line(3), 9),
+            false,
+        ),
+        (
+            "temporary",
+            "fn main() {\n    let _ = open_lines().count()\n}",
+            (move_iter_line(2), 13),
+            true,
+        ),
+    ];
+    for (name, body, want_pos, want_help) in cases {
+        let src = format!("{MOVE_ONLY_ITER_PRELUDE}\n{body}\n");
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        let errors: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .collect();
+        let got: Vec<_> = errors
+            .iter()
+            .map(|d| (d.code(), line_col(&src, d.span().start())))
+            .collect();
+        assert_eq!(
+            got,
+            vec![(Code::MoveOnlyNeedsCopy, want_pos)],
+            "row: {name}; diags: {ds:?}"
+        );
+        assert_eq!(
+            errors[0].help().is_some(),
+            want_help,
+            "row: {name}; help presence mismatch: {:?}",
+            errors[0]
+        );
+        assert!(ds.iter().all(|d| !d.span().in_prelude()), "row: {name}");
+    }
+}
+
+#[test]
+fn implied_iterable_should_resolve_count_on_iterator_bound() {
+    let src = "\
+fn total<I: Iterator>(it: I) -> i64 {
+    it.count()
+}
+
+fn main() {
+    print(total(0..3))
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+    assert!(ds.is_empty(), "{ds:?}");
+}
+
+#[test]
+fn sum_should_cover_all_active_numbers_and_leave_non_sum_open() {
+    for num in crate::number::NumberType::ACTIVE {
+        let name = num.name();
+        let src =
+            format!("fn main() {{\n    let xs: [{name}] = []\n    let _: {name} = xs.sum()\n}}\n");
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        assert!(ds.is_empty(), "{name}: {ds:?}");
+    }
+
+    for (name, call) in [
+        ("count", "xs.count()"),
+        ("map", "xs.map(x => x).to_array()"),
+        ("filter", "xs.filter(x => x == 1).to_array()"),
+        ("take", "xs.take(1).to_array()"),
+        ("take_while", "xs.take_while(x => x == 1).to_array()"),
+        ("any", "xs.any(x => x == 1)"),
+        ("all", "xs.all(x => x == 1)"),
+        ("find", "xs.find(x => x == 1)"),
+        ("fold", "xs.fold(0, (a, _) => a + 1)"),
+        ("to_array", "xs.to_array()"),
+    ] {
+        let src = format!(
+            "fn main() {{\n    let xs = [1, 2]\n    let _ = {call}\n    let b: u8 = xs[0]\n    print(b)\n}}\n"
+        );
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        assert!(ds.is_empty(), "{name}: {ds:?}");
+    }
+
+    let filter_some_open = "\
+fn main() {
+    let xs: [i64?] = [Some(1), None]
+    let _ = xs.filter_some().to_array()
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, filter_some_open);
+    assert!(ds.is_empty(), "{ds:?}");
+
+    let filter_some_infer_open = "\
+fn main() {
+    let xs = [Some(1), None]
+    let _ = xs.filter_some().to_array()
+    let b: u8 = xs[0] ?? 0
+    print(b)
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, filter_some_infer_open);
+    assert!(ds.is_empty(), "{ds:?}");
+
+    let sum_defaults_int = "\
+fn main() {
+    let xs = [1, 2]
+    let _ = xs.sum()
+    let b: u8 = xs[0]
+    print(b)
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, sum_defaults_int);
+    assert_eq!(
+        ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+        vec![Code::Mismatch],
+        "{ds:?}"
+    );
+
+    let sum_defaults_float = "\
+fn main() {
+    let xs = [1.0, 2.0]
+    let _ = xs.sum()
+    let b: f32 = xs[0]
+    print(b)
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, sum_defaults_float);
+    assert_eq!(
+        ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+        vec![Code::Mismatch],
+        "{ds:?}"
+    );
+}
+
+#[test]
+fn filter_some_on_non_optional_elements_should_report_no_member() {
+    for (name, call) in [
+        ("array", "[1, 2].filter_some()"),
+        ("array iter", "[1, 2].iter().filter_some()"),
+    ] {
+        let src = format!("fn main() {{\n    let _ = {call}\n}}\n");
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        assert_eq!(
+            ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+            vec![Code::NoMember],
+            "{name}: {ds:?}"
+        );
+    }
+}
+
+#[test]
+fn sum_function_form_on_numeric_array_should_report_method_as_function() {
+    let src = "\
+fn main() {
+    let xs: [i64] = [1, 2]
+    let _ = sum(xs)
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+    assert_eq!(
+        ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+        vec![Code::MethodAsFunction],
+        "{ds:?}"
+    );
+}
+
+#[test]
+fn move_only_array_should_reject_iterable_methods_without_panic_or_false_suggestion() {
+    let cases = [
+        (
+            "move-only count",
+            "struct File: NoCopy {\n    fd: i64\n}\nfn main() {\n    let files = [File(fd: 1)]\n    let _ = files.count()\n}\n",
+            Code::NoMember,
+        ),
+        (
+            "optional move-only filter_some",
+            "struct File: NoCopy {\n    fd: i64\n}\nfn main() {\n    let files: [File?] = [File(fd: 1)]\n    let _ = files.filter_some()\n}\n",
+            Code::NoMember,
+        ),
+        (
+            "generic NoCopy array count",
+            "fn g<T: NoCopy>(xs: [T]) {\n    let _ = xs.count()\n}\nfn main() {}\n",
+            Code::NoMember,
+        ),
+    ];
+    for (name, src, want) in cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let errors: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(errors, vec![want], "row: {name}; diags: {ds:?}");
+    }
+
+    let typo_src = "struct File: NoCopy {\n    fd: i64\n}\nfn main() {\n    let files = [File(fd: 1)]\n    let _ = files.coun()\n}\n";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, typo_src);
+    let err = ds
+        .iter()
+        .find(|d| d.severity() == Severity::Error)
+        .expect("should report NoMember for files.coun()");
+    assert_eq!(err.code(), Code::NoMember, "{ds:?}");
+    assert!(
+        err.fixes().is_empty() && err.help().is_none(),
+        "move-only array typo should not suggest `count`: {err:?}"
+    );
+}
+
+#[test]
+fn prelude_name_steps_should_scale_linearly_with_user_interface_extensions() {
+    let measure = |n: usize| {
+        let mut src = String::from("interface I {}\n");
+        for i in 0..n {
+            use std::fmt::Write;
+            writeln!(
+                src,
+                "extend I {{\n    fn ext_{i}(self) -> i64 {{ {i} }}\n}}"
+            )
+            .expect("writing to String should succeed");
+        }
+        src.push_str("fn main() {\n    let xs: [i64] = [1]\n");
+        for i in 0..n {
+            use std::fmt::Write;
+            writeln!(src, "    let _ = xs.missing_{i}()")
+                .expect("writing to String should succeed");
+        }
+        src.push_str("}\n");
+        PRELUDE_NAME_STEPS.set(0);
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        assert_eq!(ds.len(), n, "each missing call should report NoMember");
+        PRELUDE_NAME_STEPS.get()
+    };
+    let s1 = measure(20);
+    let s2 = measure(40);
+    let per_call_1 = s1 / 20;
+    let per_call_2 = s2 / 40;
+    assert_eq!(
+        per_call_1, per_call_2,
+        "steps per lookup should stay constant (s1={s1}, s2={s2})"
+    );
+}
+
+#[test]
+fn move_only_optional_iterator_should_omit_help_and_suppress_e0062() {
+    let opt_prelude =
+        format!("{MOVE_ONLY_ITER_PRELUDE}\nfn opt_lines() -> Lines? {{\n    open_lines()\n}}\n");
+    let cases = [
+        (
+            "safe chain on let mut optional",
+            "fn main() {\n    let mut m = opt_lines()\n    let _ = m?.count()\n}\n",
+        ),
+        (
+            "plain dot on let optional",
+            "fn main() {\n    let maybe = opt_lines()\n    let _ = maybe.count()\n}\n",
+        ),
+    ];
+    for (name, body) in cases {
+        let src = format!("{opt_prelude}{body}");
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        let errors: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .collect();
+        assert_eq!(
+            errors.iter().map(|d| d.code()).collect::<Vec<_>>(),
+            vec![Code::MoveOnlyNeedsCopy],
+            "row: {name}; diags: {ds:?}"
+        );
+        assert!(
+            errors[0].help().is_none(),
+            "row: {name}; optional receiver should omit help: {:?}",
+            errors[0]
+        );
+    }
+}
+
+#[test]
+fn bounded_iterable_and_iterator_should_report_e0069_and_e0187() {
+    let cases = [
+        (
+            "Iterable<Item = string> sum",
+            "fn f<S: Iterable<Item = string>>(s: S) {\n    let _ = s.sum()\n}\nfn main() {}\n",
+            Code::SumNeedsNumbers,
+        ),
+        (
+            "Iterator<Item = string> sum",
+            "fn g<I: Iterator<Item = string>>(it: I) {\n    let _ = it.sum()\n}\nfn main() {}\n",
+            Code::SumNeedsNumbers,
+        ),
+        (
+            "unconstrained Iterable sum",
+            "fn h<S: Iterable>(s: S) {\n    let _ = s.sum()\n}\nfn main() {}\n",
+            Code::SumNeedsNumbers,
+        ),
+        (
+            "NoCopy Iterator count",
+            "fn k<I: NoCopy & Iterator>(it: I) {\n    let _ = it.count()\n}\nfn main() {}\n",
+            Code::MoveOnlyNeedsCopy,
+        ),
+    ];
+    for (name, src, want) in cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let errors: Vec<_> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(errors, vec![want], "row: {name}; diags: {ds:?}");
+    }
+}
+
+#[test]
+fn unused_lazy_iterator_and_unit_map_should_emit_lazy_w0004() {
+    let cases = [
+        (
+            "filter",
+            "fn main() {\n    let xs: [i64] = [1, 2]\n    xs.filter(x => x > 0)\n}\n",
+            vec![1],
+        ),
+        (
+            "map returning unit",
+            "fn main() {\n    let xs: [i64] = [1, 2]\n    xs.map(x => print(x))\n}\n",
+            vec![2],
+        ),
+        (
+            "array iter",
+            "fn main() {\n    let xs = [1]\n    xs.iter()\n}\n",
+            vec![1],
+        ),
+        (
+            "deferred open-type map",
+            "fn main() {\n    let xs = [1]\n    xs.map(x => x)\n}\n",
+            vec![1],
+        ),
+        (
+            "deferred open-type unit map",
+            "fn main() {\n    let xs = [1]\n    xs.map(x => print(x))\n}\n",
+            vec![2],
+        ),
+        (
+            "take",
+            "fn main() {\n    let xs: [i64] = [1, 2]\n    xs.take(1)\n}\n",
+            vec![1],
+        ),
+        (
+            "take_while",
+            "fn main() {\n    let xs: [i64] = [1, 2]\n    xs.take_while(x => x > 0)\n}\n",
+            vec![1],
+        ),
+        (
+            "filter_some",
+            "fn main() {\n    let xs: [i64?] = [Some(1), None]\n    xs.filter_some()\n}\n",
+            vec![1],
+        ),
+        (
+            "filter_some on unit optional",
+            "fn main() {\n    let xs: [unit?] = [None]\n    xs.filter_some()\n}\n",
+            vec![2],
+        ),
+        (
+            "array iter on unit array",
+            "fn main() {\n    let xs: [unit] = []\n    xs.iter()\n}\n",
+            vec![2],
+        ),
+        (
+            "mixed branch if with one lazy branch",
+            "fn main() {\n    let c = true\n    let xs: [i64] = [1, 2]\n    let it = xs.filter(x => x > 0)\n    if c {\n        xs.filter(x => x < 0)\n    } else {\n        it\n    }\n}\n",
+            vec![1, 0],
+        ),
+    ];
+    for (name, src, want_notes) in cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let got_notes: Vec<_> = ds
+            .iter()
+            .filter(|d| d.code() == Code::UnusedValue)
+            .map(|d| d.notes().len())
+            .collect();
+        assert_eq!(ds.len(), want_notes.len(), "row: {name}; diags: {ds:?}");
+        assert_eq!(got_notes, want_notes, "row: {name}; diags: {ds:?}");
+        assert!(
+            ds.iter().all(|d| d.help().is_some()),
+            "row: {name}; expected help: {ds:?}"
+        );
+        assert!(
+            ds.iter().all(|d| d.fixes().is_empty()),
+            "row: {name}; lazy statement should omit fixes: {ds:?}"
+        );
+        assert!(
+            ds.iter().all(|d| !d.span().in_prelude()),
+            "row: {name}; diagnostic should not point into prelude: {ds:?}"
+        );
+    }
+}
+
+#[test]
+fn eager_method_returning_iterator_should_keep_plain_w0004() {
+    let cases = [
+        (
+            "find returning range",
+            "fn main() {\n    let rs = [0..2, 2..4]\n    rs.find(_ => true)\n}\n",
+        ),
+        (
+            "fold returning array iterator",
+            "fn main() {\n    let xs: [i64] = [1, 2]\n    xs.fold(xs.iter(), (a, _) => a)\n}\n",
+        ),
+        (
+            "exchange returning array iterator",
+            "fn main() {\n    let xs: [i64] = [1]\n    let ys: [i64] = [2]\n    let mut it = xs.iter()\n    exchange(mut it, ys.iter())\n    print(it.count())\n}\n",
+        ),
+        ("range literal", "fn main() {\n    0..3\n}\n"),
+        (
+            "user iterator constructor",
+            "struct Fib: Iterator {\n    type Item = i64\n    a: i64\n    b: i64\n    fn next(mut self) -> i64? {\n        let out = self.a\n        self.a = self.b\n        self.b = out + self.b\n        Some(out)\n    }\n}\nfn main() {\n    Fib(a: 0, b: 1)\n}\n",
+        ),
+        (
+            "generated iter on range",
+            "fn main() {\n    let r = 0..3\n    r.iter()\n}\n",
+        ),
+        (
+            "user iterable iter",
+            "struct Bag: Iterable {\n    type Item = i64\n    type Iter = Range<i64>\n    n: i64\n    fn iter(self) -> Range<i64> {\n        0..self.n\n    }\n}\nfn main() {\n    let b = Bag(n: 2)\n    b.iter()\n}\n",
+        ),
+    ];
+    for (name, src) in cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let [d] = ds.as_slice() else {
+            panic!("row: {name}; expected one diagnostic: {ds:?}");
+        };
+        assert_eq!(d.code(), Code::UnusedValue, "row: {name}; {ds:?}");
+        assert!(d.notes().is_empty(), "row: {name}; {ds:?}");
+        assert!(!d.fixes().is_empty(), "row: {name}; expected fix: {ds:?}");
+        assert!(
+            !d.span().in_prelude(),
+            "row: {name}; diagnostic should not point into prelude: {ds:?}"
+        );
+    }
+}
+
+#[test]
+fn mismatch_iterator_help_should_apply_only_to_top_level_distinct_iterators() {
+    let cases = [
+        (
+            "filter and map with equal shown name",
+            "fn main() {\n    let xs = [1, 2]\n    let mut it = xs.filter(x => x > 0)\n    it = xs.map(x => x)\n    print(it.count())\n}\n",
+            true,
+        ),
+        (
+            "two map iterators with different inner iterators",
+            "fn main() {\n    let xs = [1, 2]\n    let mut it = xs.map(x => x)\n    it = xs.filter(x => x > 0).map(x => x)\n    print(it.count())\n}\n",
+            true,
+        ),
+        (
+            "nested iterator arrays with equal shown name",
+            "fn main() {\n    let xs = [1, 2]\n    let mut a = [xs.filter(x => x > 0)]\n    let b = [xs.map(x => x)]\n    a = b\n    print(a.len())\n}\n",
+            false,
+        ),
+        (
+            "nested iterator optionals with equal shown name",
+            "fn main() {\n    let xs = [1, 2]\n    let mut o = Some(xs.filter(x => x > 0))\n    let o2 = Some(xs.map(x => x))\n    o = o2\n    print(o != None)\n}\n",
+            false,
+        ),
+        (
+            "directed if mismatch with equal shown iterator name",
+            "fn main() {\n    let xs: [i64] = [1, 2, 3]\n    let c = true\n    let mut it = xs.filter(x => x > 0)\n    it = if c {\n        xs.filter(x => x < 0)\n    } else {\n        xs.map(x => x)\n    }\n    print(it.count())\n}\n",
+            true,
+        ),
+        (
+            "distinct iterators with different shown element types",
+            "fn main() {\n    let xs = [1, 2]\n    let mut it = xs.filter(x => x > 0)\n    it = xs.map(x => \"{x}\")\n    print(it.count())\n}\n",
+            false,
+        ),
+        (
+            "non-iterator mismatch",
+            "fn main() {\n    let xs = [1, 2]\n    let mut n: i64 = 0\n    n = xs.filter(x => x > 0)\n    print(n)\n}\n",
+            false,
+        ),
+    ];
+    for (name, src, want_help) in cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let [d] = ds.as_slice() else {
+            panic!("row: {name}; expected one diagnostic: {ds:?}");
+        };
+        assert_eq!(d.code(), Code::Mismatch, "row: {name}; {ds:?}");
+        assert_eq!(d.help().is_some(), want_help, "row: {name}; {ds:?}");
+        assert!(
+            !d.span().in_prelude(),
+            "row: {name}; diagnostic should not point into prelude: {ds:?}"
+        );
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "inline table holds five self-contained iterator and iterable field cases"
+)]
+fn function_field_on_iterator_or_iterable_should_beat_missing_extension_fallback() {
+    let cases = [
+        (
+            "copyable Iterator with sum field",
+            "\
+struct Words: Iterator {
+    type Item = string
+    left: i64
+    sum: () -> i64
+    fn next(mut self) -> string? {
+        if self.left == 0 { return None }
+        self.left -= 1
+        \"a\"
+    }
+}
+fn five() -> i64 { 5 }
+fn main() {
+    let w = Words(left: 1, sum: five)
+    print(w.sum())
+}
+",
+        ),
+        (
+            "move-only Iterator with count field",
+            "\
+struct Lines: NoCopy, Iterator {
+    type Item = string
+    left: i64
+    count: () -> i64
+    fn next(mut self) -> string? {
+        if self.left == 0 { return None }
+        self.left -= 1
+        \"a\"
+    }
+}
+fn five() -> i64 { 5 }
+fn main() {
+    let w = Lines(left: 1, count: five)
+    print(w.count())
+}
+",
+        ),
+        (
+            "Iterable struct with sum field",
+            "\
+struct Words: Iterator {
+    type Item = string
+    left: i64
+    fn next(mut self) -> string? {
+        if self.left == 0 { return None }
+        self.left -= 1
+        \"a\"
+    }
+}
+struct WordBag: Iterable {
+    type Item = string
+    type Iter = Words
+    sum: () -> i64
+    fn iter(self) -> Words { Words(left: 1) }
+}
+fn five() -> i64 { 5 }
+fn main() {
+    let b = WordBag(sum: five)
+    print(b.sum())
+}
+",
+        ),
+        (
+            "move-only Iterable struct with count field",
+            "\
+struct Words: Iterator {
+    type Item = string
+    left: i64
+    fn next(mut self) -> string? {
+        if self.left == 0 { return None }
+        self.left -= 1
+        \"a\"
+    }
+}
+struct WordBag: NoCopy, Iterable {
+    type Item = string
+    type Iter = Words
+    count: () -> i64
+    fn iter(self) -> Words { Words(left: 1) }
+}
+fn five() -> i64 { 5 }
+fn main() {
+    let b = WordBag(count: five)
+    print(b.count())
+}
+",
+        ),
+        (
+            "move-only Iterable struct with sum field",
+            "\
+struct NumBag: NoCopy, Iterable {
+    type Item = i64
+    type Iter = Range<i64>
+    sum: () -> i64
+    fn iter(self) -> Range<i64> { 0..1 }
+}
+fn five() -> i64 { 5 }
+fn main() {
+    let b = NumBag(sum: five)
+    print(b.sum())
+}
+",
+        ),
+        (
+            "generic move-only Iterable struct with open type arg and count field",
+            "\
+struct Bag<T>: NoCopy, Iterable {
+    type Item = i64
+    type Iter = Range<i64>
+    count: () -> i64
+    tag: T?
+    fn iter(self) -> Range<i64> { 0..1 }
+}
+fn five() -> i64 { 5 }
+fn use_i64(b: Bag<i64>) { print(b.tag ?? 0) }
+fn main() {
+    let b = Bag(count: five, tag: None)
+    print(b.count())
+    use_i64(b)
+}
+",
+        ),
+    ];
+    for (name, src) in cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        assert!(ds.is_empty(), "row: {name}; diags: {ds:?}");
+    }
+}
+
+#[test]
+fn open_move_only_iterable_without_field_should_still_report_move_only_needs_copy() {
+    let src = "\
+struct Bag<T>: NoCopy, Iterable {
+    type Item = i64
+    type Iter = Range<i64>
+    tag: T?
+    fn iter(self) -> Range<i64> { 0..1 }
+}
+fn use_i64(b: Bag<i64>) { print(b.tag ?? 0) }
+fn main() {
+    let b = Bag(tag: None)
+    print(b.count())
+    use_i64(b)
+}
+";
+    let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+    let found: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(found, [Code::MoveOnlyNeedsCopy], "{ds:?}");
+}
+
+#[test]
+fn undirected_join_mismatch_iterator_help_should_fire_for_distinct_iterators() {
+    let cases = [
+        (
+            "if with filter and map",
+            "fn main() {\n    let xs = [1, 2]\n    let c = true\n    let it = if c { xs.filter(x => x > 0) } else { xs.map(x => x) }\n    print(it.count())\n}\n",
+        ),
+        (
+            "array with filter and map",
+            "fn main() {\n    let xs = [1, 2]\n    let a = [xs.filter(x => x > 0), xs.map(x => x)]\n    print(a.len())\n}\n",
+        ),
+    ];
+    for (name, src) in cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let [d] = ds.as_slice() else {
+            panic!("row: {name}; expected one diagnostic: {ds:?}");
+        };
+        assert_eq!(d.code(), Code::Mismatch, "row: {name}; {ds:?}");
+        assert!(d.help().is_some(), "row: {name}; {ds:?}");
+        assert!(
+            !d.span().in_prelude(),
+            "row: {name}; diagnostic should not point into prelude: {ds:?}"
+        );
+    }
+}
+
+#[test]
+fn for_iter_move_then_jump_should_not_report_use_after_move() {
+    let header = "\
+struct Docs: Iterator {
+    type Item = string
+    left: i64
+    fn next(mut self) -> string? {
+        if self.left == 0 { return None }
+        self.left -= 1
+        \"hi\"
+    }
+}
+struct Bag: Iterable {
+    type Item = string
+    type Iter = Docs
+    fn iter(self) -> Docs { Docs(left: 2) }
+}
+fn take(move s: string) {
+    print(s)
+}
+";
+    let cases = [
+        (
+            "move then continue",
+            "fn main() {\n    let bag = Bag()\n    for s in bag {\n        if s == \"hi\" { take(move s); continue }\n        take(move s)\n    }\n}\n",
+        ),
+        (
+            "move then break in nested loop",
+            "fn main() {\n    let bag = Bag()\n    for _ in 0..2 {\n        for s in bag {\n            take(move s)\n            break\n        }\n    }\n}\n",
+        ),
+        (
+            "move then continue outer loop",
+            "fn main() {\n    let bag = Bag()\n    outer: for _ in 0..2 {\n        for s in bag {\n            take(move s)\n            continue outer\n        }\n    }\n}\n",
+        ),
+    ];
+    for (name, body) in cases {
+        let src = format!("{header}{body}");
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        assert!(ds.is_empty(), "row: {name}; diags: {ds:?}");
+    }
+}

@@ -24,8 +24,9 @@ use crate::source::Span;
 use crate::tir::{
     Align, AnyLayout, AnyTable, Arm, AssertCompareDispatch, AssertCompareOp, AssertKind, Block,
     ChoicePlace, CompareOp, CompileMode, Conformance, Conformances, DynArgMode, Enum, EnumId, Expr,
-    ExprKind, FuncId, Function, InterfaceId, Local, Node, PatternKind, Place, Program, Stmt,
-    Struct, StructId, Type, TypeArgs, TypeKind, head_of, layout_types, propagate_move_only,
+    ExprKind, ForIterSpec, FuncId, Function, IfSomeOrigin, InterfaceId, Local, LocalId, LoopCover,
+    MutArg, Node, PatternKind, Place, Program, Stmt, Struct, StructId, Type, TypeArgs, TypeKind,
+    head_of, layout_types, propagate_move_only,
 };
 use crate::types::{Head, SharedMemo, write_args_with, write_method_with, write_type};
 
@@ -1748,6 +1749,48 @@ impl Mono {
                     self.expr(iterable, args);
                     self.block(body, args);
                 }
+                Stmt::ForIter { .. } => {
+                    let Stmt::ForIter {
+                        item,
+                        mut iterable,
+                        mut body,
+                        spec,
+                        span,
+                        cover,
+                    } = mem::replace(
+                        stmt,
+                        Stmt::Expr(Expr::new(ExprKind::Unit, Type::UNIT, Span::new(0, 0))),
+                    )
+                    else {
+                        unreachable!("matched `Stmt::ForIter`");
+                    };
+                    let raw_source_ty = iterable.ty;
+                    let mono_source_ty = self.ty(raw_source_ty, args);
+                    if matches!(mono_source_ty.kind(), TypeKind::Array(_)) {
+                        self.expr(&mut iterable, args);
+                        self.block(&mut body, args);
+                        *stmt = Stmt::ForArray {
+                            item,
+                            iterable,
+                            body,
+                            span,
+                            cover,
+                        };
+                    } else {
+                        let mut lowered = self.lower_for_iter(
+                            item,
+                            iterable,
+                            body,
+                            *spec,
+                            raw_source_ty,
+                            span,
+                            cover,
+                            args,
+                        );
+                        self.expr(&mut lowered, args);
+                        *stmt = Stmt::Expr(lowered);
+                    }
+                }
             }
         }
         if self.failed() {
@@ -1756,6 +1799,139 @@ impl Mono {
         if let Some(value) = &mut block.value {
             self.expr(value, args);
         }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "forwards all `Stmt::ForIter` fields into the lowered iterator loop IR in one place"
+    )]
+    fn lower_for_iter(
+        &mut self,
+        item: LocalId,
+        iterable: Expr,
+        body: Block,
+        spec: ForIterSpec,
+        raw_source_ty: Type,
+        span: Span,
+        cover: Option<Box<LoopCover>>,
+        args: TypeArgs,
+    ) -> Expr {
+        let mono_iter_ty = self.ty(spec.iter_ty, args);
+        let iter_local = LocalId(self.locals.len());
+        self.locals.push(Local {
+            name: None,
+            ty: mono_iter_ty,
+            mutable: true,
+        });
+        let iter_temp = LocalId(self.locals.len());
+        self.locals.push(Local {
+            name: None,
+            ty: mono_iter_ty,
+            mutable: true,
+        });
+        let source_span = iterable.span;
+        let local_expr = |id| Expr::new(ExprKind::Local(id), spec.iter_ty, source_span);
+        let init = Expr::new(
+            ExprKind::InterfaceCall {
+                interface: spec.iterable_interface,
+                iargs: TypeArgs::intern(&[raw_source_ty]),
+                method: spec.iter_method,
+                types: TypeArgs::NONE,
+                args: vec![iterable],
+            },
+            spec.iter_ty,
+            source_span,
+        );
+        let opt_ty = Type::optional(spec.item_ty);
+        let next_call = Expr::new(
+            ExprKind::InterfaceCall {
+                interface: spec.iterator_interface,
+                iargs: TypeArgs::intern(&[spec.iter_ty]),
+                method: spec.next_method,
+                types: TypeArgs::NONE,
+                args: vec![local_expr(iter_temp)],
+            },
+            opt_ty,
+            source_span,
+        );
+        let back = Block {
+            stmts: vec![Stmt::Assign {
+                place: Place::Local(iter_local),
+                value: local_expr(iter_temp),
+                span: source_span,
+                cover: Vec::new(),
+            }],
+            value: None,
+            ty: Type::UNIT,
+        };
+        let next_expr = Expr::new(
+            ExprKind::MutCall {
+                call: Box::new(next_call),
+                muts: vec![MutArg {
+                    setup: Vec::new(),
+                    temp: iter_temp,
+                    read: local_expr(iter_local),
+                    take: false,
+                    span: source_span,
+                }],
+                back: Box::new(back),
+                apart: Vec::new(),
+                safe: None,
+            },
+            opt_ty,
+            source_span,
+        );
+        let exit = Block {
+            stmts: vec![Stmt::Expr(Expr::new(
+                ExprKind::Break {
+                    depth: 0,
+                    value: None,
+                },
+                Type::NEVER,
+                span,
+            ))],
+            value: None,
+            ty: Type::NEVER,
+        };
+        let ty = body.ty;
+        let branch = Expr::new(
+            ExprKind::IfSome {
+                origin: Box::new(IfSomeOrigin::IfLet),
+                bind: item,
+                scrutinee: Box::new(next_expr),
+                then_block: body,
+                else_block: Some(Box::new(exit)),
+                cover: None,
+            },
+            ty,
+            span,
+        );
+        let looped = Expr::new(
+            ExprKind::Loop {
+                body: Block {
+                    stmts: Vec::new(),
+                    value: Some(Box::new(branch)),
+                    ty,
+                },
+                crossed: false,
+                cover,
+            },
+            Type::UNIT,
+            span,
+        );
+        Expr::new(
+            ExprKind::Block(Block {
+                stmts: vec![Stmt::Let {
+                    local: iter_local,
+                    init,
+                }],
+                value: Some(Box::new(looped)),
+                ty: Type::UNIT,
+            }),
+            Type::UNIT,
+            span,
+        )
     }
 
     fn place(&mut self, place: &mut Place, args: TypeArgs) {
@@ -3140,9 +3316,9 @@ mod tests {
             [
                 "main",
                 "fill<i64>",
-                "[i64].sum",
+                "[i64].Iterable.sum",
                 "i64.min",
-                "[i64].contains"
+                "[i64].contains",
             ]
         );
         assert_eq!(struct_names(&program), ["Box<i64>"]);
@@ -3333,7 +3509,7 @@ mod tests {
         };
         let cond = || Box::new(Expr::new(ExprKind::Bool(true), Type::BOOL, span));
         let if_some = |then_block| ExprKind::IfSome {
-            origin: Box::new(crate::tir::IfSomeOrigin::IfLet),
+            origin: Box::new(IfSomeOrigin::IfLet),
             bind: LocalId(0),
             scrutinee: Box::new(Expr::new(ExprKind::None, Type::optional(Type::I64), span)),
             then_block,
@@ -5216,9 +5392,7 @@ mod tests {
         for i in 0..40 {
             writeln!(src, "    let v{i} = {i} + 1").expect("writing to a `String` should succeed");
         }
-        src.push_str(
-            "    a.sum() + 5.min(3) + c.len() + v39\n}\nfn main() {\n    print(work())\n}\n",
-        );
+        src.push_str("    5.min(3) + c.len() + v39\n}\nfn main() {\n    print(work())\n}\n");
         let tight = Limits {
             instances: INSTANCE_LIMIT,
             arrays: 1,
@@ -5857,11 +6031,11 @@ mod tests {
             )
             .expect("writing to a `String` should succeed");
         }
-        src.push_str("fn main() {\n    print(g6<i64>(0) + [1].sum())\n}\n");
+        src.push_str("fn main() {\n    print(g6<i64>(0) + 5.min(3))\n}\n");
 
         assert!(
             mono_with_limit(&src, 63).run().is_ok(),
-            "63 generic instances plus non-generic `[1].sum()` should pass limit 63"
+            "63 generic instances plus non-generic `5.min(3)` should pass limit 63"
         );
         let mut over = mono_with_limit(&src, 62);
         over.expand();

@@ -523,6 +523,14 @@ fn walk_stmt(map: &mut CoverageMap, stmt: &mut tir::Stmt) {
             body,
             span: _,
             cover,
+        }
+        | tir::Stmt::ForIter {
+            item: _,
+            iterable,
+            body,
+            spec: _,
+            span: _,
+            cover,
         } => {
             walk_expr(map, iterable);
             if let Some(cover) = cover {

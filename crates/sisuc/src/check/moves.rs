@@ -1378,6 +1378,13 @@ impl PreState {
         }
     }
 
+    fn root_local(&self, mut node: u32) -> LocalId {
+        while self.nodes[node as usize].parent != NO_NODE {
+            node = self.nodes[node as usize].parent;
+        }
+        LocalId(self.nodes[node as usize].field as usize)
+    }
+
     fn field_path(&self, mut node: u32) -> FieldPath {
         let mut fields = Vec::new();
         while self.nodes[node as usize].parent != NO_NODE {
@@ -1971,6 +1978,12 @@ impl MoveWalker<'_, '_> {
                 iterable,
                 body,
                 ..
+            }
+            | Stmt::ForIter {
+                item,
+                iterable,
+                body,
+                ..
             } => {
                 self.prepass_expr(iterable, state);
                 let key = std::ptr::from_ref(stmt) as usize;
@@ -2018,7 +2031,7 @@ impl MoveWalker<'_, '_> {
         state.rollback(entry_mark);
         state.history.truncate(entry_hist);
         state.current_loop_id = saved_loop_id;
-        self.finalize_loop(key, frame, turn_gens, is_for_array, state);
+        self.finalize_loop(key, frame, turn_gens, clear_item, is_for_array, state);
     }
 
     fn prepass_place_ops(&mut self, place: &Place, state: &mut PreState) {
@@ -2104,11 +2117,27 @@ impl MoveWalker<'_, '_> {
     fn finalize_loop(
         &mut self,
         key: usize,
-        frame: PreLoopFrame,
+        mut frame: PreLoopFrame,
         turn_gens: Vec<(u32, MoveOrigin)>,
+        clear_item: Option<LocalId>,
         is_for_array: bool,
         outer: &mut PreState,
     ) {
+        if let Some(item) = clear_item {
+            frame
+                .continue_target
+                .emptied
+                .retain(|&node, _| outer.root_local(node) != item);
+            frame
+                .break_target
+                .emptied
+                .retain(|&node, _| outer.root_local(node) != item);
+            for target in frame.escaped.values_mut() {
+                target
+                    .emptied
+                    .retain(|&node, _| outer.root_local(node) != item);
+            }
+        }
         // Pass 1: finalize `may_empty` from normal turn end and ALL `continue` jumps first.
         let mut may_empty: FxHashMap<u32, MoveOrigin> = FxHashMap::default();
         for (node, o) in turn_gens {
@@ -2694,6 +2723,7 @@ impl MoveWalker<'_, '_> {
                     | Stmt::Assign { .. }
                     | Stmt::LetElse { .. }
                     | Stmt::ForArray { .. }
+                    | Stmt::ForIter { .. }
                     | Stmt::Expr(_) => value.span,
                 };
                 let (root, steps, _) = self.extract_place_access(place);
@@ -2720,6 +2750,15 @@ impl MoveWalker<'_, '_> {
                 ..
             } => {
                 self.walk_for_array(*item, iterable, body, *span, stmt);
+            }
+            Stmt::ForIter {
+                item,
+                iterable,
+                body,
+                span,
+                ..
+            } => {
+                self.walk_for_loop(*item, iterable, body, *span, stmt, false);
             }
             Stmt::Expr(e) => {
                 self.walk_expr(e, Demand::Discard);
@@ -2853,12 +2892,33 @@ impl MoveWalker<'_, '_> {
             });
             return;
         }
-        let iter_access = self.extract_access_path(iterable);
+        self.walk_for_loop(item, iterable, body, span, stmt, true);
+    }
+
+    fn walk_for_loop(
+        &mut self,
+        item: LocalId,
+        iterable: &Expr,
+        body: &Block,
+        span: Span,
+        stmt: &Stmt,
+        is_array: bool,
+    ) {
+        let iter_access = if is_array {
+            self.extract_access_path(iterable)
+        } else {
+            None
+        };
         self.walk_expr(iterable, Demand::Read);
         let key = std::ptr::from_ref(stmt) as usize;
         self.apply_loop_summary(key);
+        let item_root = self.empty.get_root(item);
+        if item_root != NO_NODE {
+            self.empty.clear_subtree(item_root);
+        }
         let item_ty = self.func.locals[item.0].ty;
-        let held = if self.is_move_only(item_ty)
+        let held = if is_array
+            && self.is_move_only(item_ty)
             && let Some((root, ref steps)) = iter_access
         {
             let fields = Self::truncated_fields(steps);
@@ -2873,12 +2933,16 @@ impl MoveWalker<'_, '_> {
         } else {
             None
         };
-        self.roles[item.0] = LocalRole::ReadBinding {
-            scrutinee: self.source_text(iterable.span),
-            is_for: true,
-            is_guard: false,
-            is_safe_access: false,
-            fix_target: None,
+        self.roles[item.0] = if is_array {
+            LocalRole::ReadBinding {
+                scrutinee: self.source_text(iterable.span),
+                is_for: true,
+                is_guard: false,
+                is_safe_access: false,
+                fix_target: None,
+            }
+        } else {
+            LocalRole::OwnedBinding
         };
         self.loop_depth += 1;
         let entry_hist = self.empty.history.len();
@@ -4630,7 +4694,7 @@ impl UseIndexBuilder<'_> {
                 self.visit_expr(scrutinee);
                 self.visit_block(else_block);
             }
-            Stmt::ForArray { iterable, body, .. } => {
+            Stmt::ForArray { iterable, body, .. } | Stmt::ForIter { iterable, body, .. } => {
                 self.visit_expr(iterable);
                 self.visit_block(body);
             }

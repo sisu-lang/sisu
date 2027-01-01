@@ -1,0 +1,7 @@
+// GIVEN an array and a call to `map` whose closure returns `unit`
+// WHEN checking the program
+// THEN W0004 reports the lazy note, the unit note, and the help with no fix
+fn main() {
+    let xs = [1, 2, 3]
+    xs.map(x => print(x))
+}

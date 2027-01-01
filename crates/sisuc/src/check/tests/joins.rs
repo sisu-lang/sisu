@@ -3543,12 +3543,12 @@ fn pick_join_nesting_and_width_should_scale_near_linearly() {
 fn member_walk_should_survive_deep_nesting_on_small_stack() {
     let run_on_small_stack = |expr: &str, classify: bool| {
         let src = context_pick_program(expr);
-        // Parse on the main thread because the parser uses more than 64 KiB at depth 200.
+        // Parse on the main thread because parsing exceeds 64 KiB at depth 200.
         let program = parse_ok(&src);
+        let prelude = prelude_program("");
         let handle = std::thread::Builder::new()
             .stack_size(64 * 1024)
             .spawn(move || {
-                let prelude = prelude_program("");
                 let mut checker = Checker::new(&program, &src, &prelude.text);
                 let items: Vec<&ast::Item> =
                     program.items.iter().chain(&prelude.program.items).collect();
@@ -6925,12 +6925,12 @@ fn coalesce_lhs_pick_wait_should_scale_near_linearly() {
 fn coalesce_lhs_pick_wait_should_survive_small_stack() {
     let run_on_small_stack = |expr: &str| {
         let src = coalesce_lhs_pick_program("", expr);
-        // Parse on the main thread because the parser uses more than 64 KiB at depth 120.
+        // Parse on the main thread because parsing exceeds 64 KiB at depth 120.
         let program = parse_ok(&src);
+        let prelude = prelude_program("");
         let handle = std::thread::Builder::new()
             .stack_size(64 * 1024)
             .spawn(move || {
-                let prelude = prelude_program("");
                 let mut checker = Checker::new(&program, &src, &prelude.text);
                 let items: Vec<&ast::Item> =
                     program.items.iter().chain(&prelude.program.items).collect();
