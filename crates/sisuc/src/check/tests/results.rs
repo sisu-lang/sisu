@@ -378,7 +378,10 @@ fn bar_in_a_comparison_should_keep_e0195() {
         assert_eq!(&src[ds[0].span().range()], primary, "{src}");
         assert!(ds[0].help().is_some(), "{src}: {ds:?}");
         let [(left, _), (right, _)] = ds[0].secondary() else {
-            panic!("{src}: expected two secondary spans, got {:?}", ds[0].secondary());
+            panic!(
+                "{src}: expected two secondary spans, got {:?}",
+                ds[0].secondary()
+            );
         };
         assert_eq!(&src[left.range()], left_cmp, "{src}");
         assert_eq!(&src[right.range()], right_cmp, "{src}");

@@ -1087,7 +1087,7 @@ fn bar_in_a_type_argument_list_should_scan() {
     let crate::ast::TypeKind::Function { params, ret } = &types[0].kind else {
         panic!("expected Function type arg for id<() -> i64 | string>(f)");
     };
-    assert!(params.is_empty());
+    assert_eq!(params.as_slice(), []);
     let crate::ast::TypeKind::Result { ok, errs } = &ret.kind else {
         panic!("expected Result return type for id<() -> i64 | string>(f)");
     };

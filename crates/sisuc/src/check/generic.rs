@@ -30,7 +30,9 @@ use super::{
     Origin, Poisoned, block_value, built_in_type, own_args, payload, tail, type_of,
 };
 use crate::ast::{self, StmtKind};
-use crate::diagnostic::{ArgumentsForm, Diagnostic, Expected, MainForm, NoValueCause, Unwrap};
+use crate::diagnostic::{
+    ArgumentsForm, Diagnostic, Expected, MainForm, NeedsParenthesesForm, NoValueCause, Unwrap,
+};
 use crate::lexer::{TokenKind, lex};
 use crate::parser::is_place;
 use crate::source::Span;
@@ -9275,28 +9277,69 @@ impl Checker<'_> {
     }
 
     /// Reports `name<...>`, a value with type arguments in `angles`: the `<` and `>` were
-    /// comparisons. `name` is the value as written, a name or a field, and `first` the first
-    /// type argument, which the help puts in parentheses with `name`, when a `(` follows the list
-    /// and `first` could be a value: a name that is not a built-in type, with no `?`.
-    pub(super) fn misread(&mut self, name: Span, first: Option<&ast::TypeExpr>) -> Poisoned {
-        let first = first.filter(|first| self.could_be_value(first));
+    /// comparisons. `name` is the value as written, a name or a field, and `call_types` holds the
+    /// type arguments when a `(` follows the list. A single value-like `|` result reports ADR
+    /// 0059's `E0195`; otherwise `E0137` puts the first value-like argument in parentheses.
+    pub(super) fn misread(
+        &mut self,
+        name: Span,
+        angles: Span,
+        call_types: Option<&[ast::TypeExpr]>,
+    ) -> Poisoned {
+        if let Some([only]) = call_types
+            && let ast::TypeKind::Result { ok, errs } = &only.kind
+            && self.could_be_value(only)
+            && let Some(&(_, bar_span)) = errs.first()
+        {
+            let detail = if let [(rhs, _)] = errs.as_slice() {
+                let lhs_text = self.source.slice(ok.span.range());
+                let rhs_text = self.source.slice(rhs.span.range());
+                (!lhs_text.contains('\n') && !rhs_text.contains('\n'))
+                    .then(|| (lhs_text.to_owned(), rhs_text.to_owned()))
+            } else {
+                None
+            };
+            let reported = self.error(DiagnosticKind::NeedsParentheses {
+                at: bar_span,
+                form: NeedsParenthesesForm::BetweenComparisons {
+                    op: "|",
+                    left_cmp: Span::new(angles.start(), angles.start() + 1),
+                    right_cmp: Span::new(angles.end() - 1, angles.end()),
+                    detail,
+                },
+            });
+            self.body.memos.misread.insert(name.start(), reported);
+            return Poisoned::untyped(reported);
+        }
+        let first = call_types
+            .and_then(<[_]>::first)
+            .filter(|first| self.could_be_value(first));
         let compare = first.map(|first| self.source.slice(name.start()..first.span.end()).into());
         self.misread_as(name, compare)
     }
 
-    /// Whether the type argument `arg` could be a value: a local, or a name that names no type.
+    /// Whether the type argument `arg` could be a value: a local, a name that names no type, a
+    /// member access on one, or a `|` result whose operands could all be values.
     pub(super) fn could_be_value(&self, arg: &ast::TypeExpr) -> bool {
-        let ast::TypeKind::Name(n) = arg.kind else {
-            return false;
-        };
-        arg.optional == 0
-            && self
-                .body
-                .state
-                .scopes
-                .iter()
-                .any(|scope| scope.contains_key(&n))
-            || self.names_no_type(arg)
+        match &arg.kind {
+            ast::TypeKind::Name(n) => {
+                arg.optional == 0
+                    && self
+                        .body
+                        .state
+                        .scopes
+                        .iter()
+                        .any(|scope| scope.contains_key(n))
+                    || self.names_no_type(arg)
+            }
+            ast::TypeKind::Member { base, .. } => arg.optional == 0 && self.could_be_value(base),
+            ast::TypeKind::Result { ok, errs } => {
+                arg.optional == 0
+                    && self.could_be_value(ok)
+                    && errs.iter().all(|(err, _)| self.could_be_value(err))
+            }
+            _ => false,
+        }
     }
 
     /// Whether the type argument `arg` is a name, with no `?`, that is no built-in type, class,
@@ -9357,7 +9400,9 @@ impl Checker<'_> {
         angles: Span,
         call: bool,
     ) -> Option<Poisoned> {
-        let first = types.first()?;
+        if types.is_empty() {
+            return None;
+        }
         let n = name.name;
         if let Some(binding) = self.lookup(n) {
             let hides = binding.hides_name;
@@ -9391,7 +9436,7 @@ impl Checker<'_> {
             None if self.lookup(n).is_some()
                 || matches!(self.names.constant(n), Some(Declared::Known(_))) =>
             {
-                return Some(self.misread(name.span, call.then_some(first)));
+                return Some(self.misread(name.span, angles, call.then_some(types)));
             }
             // A generic's call or use checks them; a broken or unknown name's use reports it.
             _ => {}
@@ -9454,7 +9499,7 @@ impl Checker<'_> {
         receiver: &Checked,
         receiver_expr: &ast::Expr,
         method: &ast::Ident,
-        first: &ast::TypeExpr,
+        types: &[ast::TypeExpr],
         angles: Span,
     ) -> Option<Poisoned> {
         // The members of an optional are those of its payload.
@@ -9472,7 +9517,7 @@ impl Checker<'_> {
             Some(Declared::Known(func)) if self.signatures[func.0].own > 0 => {}
             Some(Declared::Known(_)) => self.not_generic(method.name, angles),
             None if field => {
-                return Some(self.misread(receiver_expr.span.to(method.span), Some(first)));
+                return Some(self.misread(receiver_expr.span.to(method.span), angles, Some(types)));
             }
             _ => {}
         }

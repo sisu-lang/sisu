@@ -774,7 +774,7 @@ impl Checker<'_> {
         }
         if path && self.type_member_value(receiver, method) {
             self.stray(args);
-            return Err(self.misread(receiver.span.to(method.span), types.first()));
+            return Err(self.misread(receiver.span.to(method.span), angles, Some(types)));
         }
         // Whether the list is reported only once the member is found: a path's, or a built-in's.
         let mut deferred = path;
@@ -812,7 +812,7 @@ impl Checker<'_> {
                             safe_method: &mut SafeMethod|
              -> Checked {
                 if !path && let Some((first, _)) = types.split_first() {
-                    if let Some(value) = c.method_args(&checked, receiver, method, first, angles) {
+                    if let Some(value) = c.method_args(&checked, receiver, method, types, angles) {
                         // A field read as a comparison reads the receiver.
                         let parked = c.take_parked(receiver);
                         c.read_parked(parked, &checked, receiver);
