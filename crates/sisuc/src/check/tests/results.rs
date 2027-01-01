@@ -102,16 +102,17 @@ fn main() {
 
     // GIVEN a turbofish call on the default `source` method
     // WHEN the program is checked
-    // THEN it rejects the type arguments
-    let turbo = "\
-enum P: Error { A }
-fn main() {
-    let _ = P.A.source<i64>()
-}
-";
-    let (_, ds) = checked(turbo);
-    assert_eq!(ds.len(), 1, "{ds:?}");
-    assert_eq!(ds[0].code(), Code::TypeArguments);
+    // THEN each shape rejects the type arguments once
+    let turbo_cases = [
+        "enum P: Error { A }\nfn main() {\n    let _ = P.A.source<i64>()\n}\n",
+        "fn main() {\n    let _ = \"x\".source<i64>()\n}\n",
+        "fn main() {\n    let s: string? = Some(\"x\")\n    let _ = s?.source<i64>()\n}\n",
+    ];
+    for turbo in turbo_cases {
+        let (_, ds) = checked(turbo);
+        assert_eq!(ds.len(), 1, "{turbo}: {ds:?}");
+        assert_eq!(ds[0].code(), Code::TypeArguments, "{turbo}: {ds:?}");
+    }
 
     // GIVEN duplicate `extend P: Error` blocks
     // WHEN the program is checked
