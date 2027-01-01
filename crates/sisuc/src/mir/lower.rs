@@ -638,6 +638,11 @@ impl<'a> Lowering<'a> {
         (whole(local), steps)
     }
 
+    /// Reports whether `m` is a plain-`self` receiver on a move-only type.
+    fn is_plain_move_only(&self, m: &tir::MutArg) -> bool {
+        m.mode.is_plain() && self.locals[m.temp.0].move_only
+    }
+
     /// Copies an unmarked `mut` argument's value into its temporary.
     fn copy_in_part(&mut self, m: &tir::MutArg) {
         self.locals[m.temp.0].scope = self.here();
@@ -648,7 +653,7 @@ impl<'a> Lowering<'a> {
     /// Take flags for a fallback copy path: copyable parts fall back, move-only parts stay taken.
     fn no_take_flags(&self, muts: &[tir::MutArg]) -> Vec<bool> {
         muts.iter()
-            .map(|m| m.take && self.locals[m.temp.0].move_only)
+            .map(|m| m.mode.is_take() && self.locals[m.temp.0].move_only)
             .collect()
     }
 
@@ -672,7 +677,10 @@ impl<'a> Lowering<'a> {
         };
         let mut demoted: FxHashSet<LocalId> = FxHashSet::default();
         for (i, m) in muts.iter().enumerate() {
-            if m.take && !self.locals[m.temp.0].counted && !self.locals[m.temp.0].move_only {
+            if m.mode.is_take()
+                && !self.locals[m.temp.0].counted
+                && !self.locals[m.temp.0].move_only
+            {
                 demoted.insert(part_root(i, m));
             }
         }
@@ -680,9 +688,9 @@ impl<'a> Lowering<'a> {
             .enumerate()
             .map(|(i, m)| {
                 if self.locals[m.temp.0].move_only {
-                    m.take
+                    m.mode.is_take()
                 } else {
-                    m.take && !demoted.contains(&part_root(i, m))
+                    m.mode.is_take() && !demoted.contains(&part_root(i, m))
                 }
             })
             .collect()
@@ -1316,7 +1324,12 @@ impl<'a> Lowering<'a> {
         dest: Option<LocalId>,
     ) -> Lowered {
         let has_direct = direct.iter().any(Option::is_some);
-        if prelude_temps.callee.is_none() && prelude_temps.args.is_empty() && !has_direct {
+        let plain_move_only = muts.first().filter(|m| self.is_plain_move_only(m));
+        if prelude_temps.callee.is_none()
+            && prelude_temps.args.is_empty()
+            && !has_direct
+            && plain_move_only.is_none()
+        {
             return self.into(call, dest);
         }
         let mut next_direct = muts.iter().zip(direct).peekable();
@@ -1353,6 +1366,13 @@ impl<'a> Lowering<'a> {
                 };
             } else {
                 for (i, arg) in args.iter().enumerate() {
+                    if i == 0
+                        && let Some(m) = plain_move_only
+                    {
+                        let _ = take_direct(arg);
+                        ops.push(self.operand(&m.read)?);
+                        continue;
+                    }
                     let pt = prelude_temps.args.get(i).unwrap_or(&ArgPrelude::None);
                     ops.push(self.lower_mut_call_arg(arg, pt, &mut take_direct)?);
                 }
@@ -1741,7 +1761,7 @@ impl<'a> Lowering<'a> {
     ) -> Vec<Option<LocalId>> {
         let mut direct = vec![None; muts.len()];
         for (i, m) in muts.iter().enumerate() {
-            if take_flags[i] || !m.setup.is_empty() {
+            if m.mode.is_plain() || take_flags[i] || !m.setup.is_empty() {
                 continue;
             }
             let ExprKind::Local(v) = m.read.kind else {
@@ -1804,7 +1824,7 @@ impl<'a> Lowering<'a> {
                     let (root, steps) = self.taken_place(&m.read);
                     walked.push(Some(self.walk(root, &steps, false)));
                 } else {
-                    if direct_local.is_none() {
+                    if direct_local.is_none() && !self.is_plain_move_only(m) {
                         self.copy_in_part(m);
                     }
                     walked.push(None);
@@ -1825,7 +1845,7 @@ impl<'a> Lowering<'a> {
             }
         } else {
             for (m, &direct_local) in muts.iter().zip(&direct) {
-                if direct_local.is_none() {
+                if direct_local.is_none() && !self.is_plain_move_only(m) {
                     self.copy_in_part(m);
                 }
             }
@@ -1840,6 +1860,7 @@ impl<'a> Lowering<'a> {
             OUT_STEPS.set(OUT_STEPS.get() + 1);
             // A `unit` temporary holds no value, so no final value comes back into it.
             if let Some((m, &direct_local)) = rest.next_if(|(m, _)| local_of(arg) == Some(m.temp))
+                && !m.mode.is_plain()
                 && valued(self.locals[m.temp.0].ty)
             {
                 self.push(Statement::Assign {
@@ -1874,8 +1895,10 @@ impl<'a> Lowering<'a> {
                 muts.len(),
                 "the store-back should hold one statement per part"
             );
-            for ((place, &direct_local), stmt) in walked.iter().zip(&direct).zip(&back.stmts) {
-                if place.is_none() && direct_local.is_none() {
+            for (((m, place), &direct_local), stmt) in
+                muts.iter().zip(&walked).zip(&direct).zip(&back.stmts)
+            {
+                if !m.mode.is_plain() && place.is_none() && direct_local.is_none() {
                     self.stmt(stmt)?;
                 }
             }
@@ -1885,8 +1908,8 @@ impl<'a> Lowering<'a> {
                 muts.len(),
                 "the store-back should hold one statement per part"
             );
-            for (&direct_local, stmt) in direct.iter().zip(&back.stmts) {
-                if direct_local.is_none() {
+            for ((m, &direct_local), stmt) in muts.iter().zip(&direct).zip(&back.stmts) {
+                if !m.mode.is_plain() && direct_local.is_none() {
                     self.stmt(stmt)?;
                 }
             }
@@ -1899,6 +1922,7 @@ impl<'a> Lowering<'a> {
             if direct[i].is_none()
                 && (!take || walked[i].is_none())
                 && self.locals[m.temp.0].counted
+                && !self.is_plain_move_only(m)
             {
                 self.push(Statement::ScopeRelease(m.temp));
             }
