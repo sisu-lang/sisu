@@ -64,8 +64,8 @@ call's type arguments. Function-type parameter lists stay open across newlines,
 and a leading `->` continues a header or annotation. After a `)`, an identifier
 does not continue a parameter list. A `??` at a line's end follows the same rule. It ends
 the statement in `b: i64??`. Otherwise the line goes on to the operand of
-`??`. A `|` (not `||` or `|=`) continues a type-argument or parameter list,
-so multi-line `T | E` types stay open. The lexer decodes a `char` literal and its escapes into one scalar value. It decodes a string literal into its text, so later stages never see the escape text. An integer
+`??`. A `|` (not `||` or `|=`) continues a parameter list or the type arguments of a call,
+so multi-line `T | E` types stay open there. The lexer decodes a `char` literal and its escapes into one scalar value. It decodes a string literal into its text, so later stages never see the escape text. An integer
 literal's token holds only its value; a diagnostic that quotes the literal as
 written slices the source with its span. A string with `{expr}` parts
 becomes a `StrHead` token, the expression's tokens, and `StrMiddle` or

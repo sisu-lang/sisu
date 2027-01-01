@@ -489,7 +489,7 @@ fn main() {
 
 - The left operand must be an optional or a result. [E0048](../diagnostics/E0048.md)
 - On an optional, the payload of `a` and `b` are the members of a [join](expressions.md#joins). When `a` is a `T?` and `b` is a `T`, the result is a `T`. When `b` is a `T?` too, the result is a `T?`. So `a ?? b ?? 0` tries `a`, then `b`, then gives `0`.
-- On a result `T | E`, `b` must have type `T` or `never`, and the result is `T`. A result or optional `b` is an error ([E0032](../diagnostics/E0032.md)).
+- On a result `T | E`, `b` must convert to `T` or have type `never`, and the result is `T`. Unlike optionals, `??` on a result does not chain a second `T | E` on the right ([E0032](../diagnostics/E0032.md)).
 - `b` can be an expression that never finishes, such as `panic("...")` ([Types](types.md#never)). Then the result is a `T`.
 - `b` can be a `return`, a `break` or a `continue`, with its value or loop label. Then `a ?? return b` gives the value of `a`, or leaves the function with `b` ([return, break and continue](expressions.md#return-break-and-continue)).
 - `return`, `break` and `continue` take everything to their right.

@@ -522,7 +522,7 @@ fn main() {
 
 **Rules**
 
-- `T | E` is short for `Result<T, E: NoCopy & Error>`. `|` binds tighter than `->` and is allowed in type-argument lists.
+- `T | E` is short for `Result<T: NoCopy, E: NoCopy & Error>`. `|` binds tighter than `->` and is allowed in type-argument lists.
 - A plain value of type `T` becomes `Ok(v)` (one layer) where `T | E` is expected.
 - `E` must conform to `Error`. [E0154](../diagnostics/E0154.md)
 - A result has one error type. [E0206](../diagnostics/E0206.md)
