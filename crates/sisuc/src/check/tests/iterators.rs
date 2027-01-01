@@ -1599,7 +1599,7 @@ struct Bag<T>: NoCopy, Iterable {
     fn iter(self) -> Range<i64> { 0..1 }
 }
 fn five() -> i64 { 5 }
-fn use_i64(b: Bag<i64>) {}
+fn use_i64(b: Bag<i64>) { print(b.tag ?? 0) }
 fn main() {
     let b = Bag(count: five, tag: None)
     print(b.count())
@@ -1623,7 +1623,7 @@ struct Bag<T>: NoCopy, Iterable {
     tag: T?
     fn iter(self) -> Range<i64> { 0..1 }
 }
-fn use_i64(b: Bag<i64>) {}
+fn use_i64(b: Bag<i64>) { print(b.tag ?? 0) }
 fn main() {
     let b = Bag(tag: None)
     print(b.count())

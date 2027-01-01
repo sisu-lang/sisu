@@ -809,7 +809,7 @@ impl Checker<'_> {
         let ty = known_type(value).map_err(|reported| (reported, None))?;
         let name = site.name;
         let mut masked = None;
-        let mut deferred_move_only_extend = false;
+        let mut deferred_move_only_extend = None;
         match self.own_method(ty, name.name) {
             Some(Declared::Known(func)) if self.plain_block_holds(func, ty) => {
                 self.deprecated_use(name.span, super::attribute::DeprecatedDecl::Func(func));
@@ -831,25 +831,12 @@ impl Checker<'_> {
                     match self.lookup_interface_extension(ty, name.name) {
                         super::extend::ExtensionLookup::None => {}
                         super::extend::ExtensionLookup::One(hit) => {
-                            if !ty.holds_infer() && self.is_move_only(ty) {
-                                deferred_move_only_extend = true;
+                            if self.is_move_only(ty) {
+                                deferred_move_only_extend = Some(hit);
                             } else {
-                                if !self.block_holds(hit.at, hit.stands) {
-                                    return Err((
-                                        self.report_extension_bound(
-                                            hit.at,
-                                            hit.stands,
-                                            span,
-                                            name.name.as_str(),
-                                        ),
-                                        None,
-                                    ));
-                                }
-                                self.deprecated_use(
-                                    name.span,
-                                    super::attribute::DeprecatedDecl::Func(hit.func),
-                                );
-                                return Ok(Found::Extension(hit));
+                                return self
+                                    .finish_extension_hit(hit, name, span)
+                                    .map_err(|reported| (reported, None));
                             }
                         }
                         super::extend::ExtensionLookup::Ambiguous(hits) => {
@@ -889,7 +876,7 @@ impl Checker<'_> {
                     let listed = masked.is_some_and(|func| self.signatures[func.0].own == 0);
                     return Ok(Found::GeneratedDisplay { listed });
                 }
-                if !deferred_move_only_extend
+                if deferred_move_only_extend.is_none()
                     && name.name.as_str() == "iter"
                     && self.broken_block(ty).is_none()
                     && self.is_iterator(self.lang.iterator)
@@ -960,9 +947,13 @@ impl Checker<'_> {
                 modes,
             });
         }
-        if deferred_move_only_extend && let Some(reported) = self.reject_move_only_extend(ty, span)
-        {
-            return Err((reported, None));
+        if let Some(hit) = deferred_move_only_extend {
+            if let Some(reported) = self.reject_move_only_extend(ty, span) {
+                return Err((reported, None));
+            }
+            return self
+                .finish_extension_hit(hit, name, span)
+                .map_err(|reported| (reported, None));
         }
         if let Some(reported) = self.missing_extension_fallback(ty, receiver_expr, dot, name, span)
         {
@@ -977,6 +968,20 @@ impl Checker<'_> {
             nullary,
             (field_hit.is_some(), optional_fn),
         ))
+    }
+
+    /// Checks the bounds and deprecation of an interface extension hit and returns it.
+    fn finish_extension_hit(
+        &mut self,
+        hit: super::extend::ExtensionHit,
+        name: &ast::Ident,
+        span: Span,
+    ) -> Result<Found, Reported> {
+        if !self.block_holds(hit.at, hit.stands) {
+            return Err(self.report_extension_bound(hit.at, hit.stands, span, name.name.as_str()));
+        }
+        self.deprecated_use(name.span, super::attribute::DeprecatedDecl::Func(hit.func));
+        Ok(Found::Extension(hit))
     }
 
     /// Reports that `ty` has no method `site.name`, and returns its proof and any suggested method
