@@ -638,6 +638,9 @@ pub(in crate::check) fn leaf_part(
                 TypeKind::Array(theirs) => {
                     leaf_part_array(table, result, ours, hole, ty, theirs, depth)
                 }
+                TypeKind::Optional(theirs) => {
+                    leaf_part_optional(table, result, ours, hole, ty, theirs, depth)
+                }
                 TypeKind::Int(_)
                 | TypeKind::Float(_)
                 | TypeKind::Bool
@@ -645,7 +648,6 @@ pub(in crate::check) fn leaf_part(
                 | TypeKind::String
                 | TypeKind::Unit
                 | TypeKind::Never
-                | TypeKind::Optional(_)
                 | TypeKind::Struct(..)
                 | TypeKind::Enum(..)
                 | TypeKind::Any(..)
@@ -693,6 +695,37 @@ fn leaf_part_array(
         | TypeKind::Unit
         | TypeKind::Never
         | TypeKind::Optional(_)
+        | TypeKind::Struct(..)
+        | TypeKind::Enum(..)
+        | TypeKind::Any(..)
+        | TypeKind::Param(..)
+        | TypeKind::Assoc(..)
+        | TypeKind::Function(..)
+        | TypeKind::Infer(_) => None,
+    }
+}
+
+/// Matches an optional `theirs` against `ours` inside a result layer of `leaf_part`.
+fn leaf_part_optional(
+    table: &Table,
+    result: Option<tir::EnumId>,
+    ours: Type,
+    hole: Symbol,
+    ty: Type,
+    theirs: Type,
+    depth: usize,
+) -> Option<Type> {
+    match ours.kind() {
+        TypeKind::Param(name, MARK_INDEX) if name == hole => Some(ty),
+        TypeKind::Optional(inner) => leaf_part(table, result, inner, hole, theirs, depth - 1),
+        TypeKind::Int(_)
+        | TypeKind::Float(_)
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Array(_)
         | TypeKind::Struct(..)
         | TypeKind::Enum(..)
         | TypeKind::Any(..)

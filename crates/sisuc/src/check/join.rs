@@ -2609,10 +2609,27 @@ impl Checker<'_> {
         }
         let holds = required.is_some() || self.ready_bounds_hold(mark.table);
         self.rollback_candidate(mark);
+        let result = self.result_id();
+        let head_rank = |ty: Type| {
+            let kind = self.table.shallow(ty).kind();
+            if matches!(kind, TypeKind::Enum(id, _) if result == Some(id)) {
+                0u8
+            } else if matches!(kind, TypeKind::Optional(_)) {
+                1u8
+            } else {
+                2u8
+            }
+        };
         let choice = if holds { best } else { broken };
         if let Some(wraps) = wraps
             && choice.is_none_or(|(least, prev)| {
-                wraps < least || (wraps == least && prev.holds_infer() && !candidate.holds_infer())
+                wraps < least
+                    || (wraps == least
+                        && (prev.holds_infer() && !candidate.holds_infer()
+                            // Prefer `Result` over `Optional` so ties stay order-independent.
+                            || (prev.holds_infer()
+                                && candidate.holds_infer()
+                                && head_rank(candidate) < head_rank(prev))))
             })
         {
             *choice = Some((wraps, candidate));
