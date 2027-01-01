@@ -2865,6 +2865,20 @@ fn interpolation_non_overlapping_reads_should_stay_clean() {
             vec![],
         ),
         (
+            "disjoint literal array struct fields mutate, unchanged",
+            format!(
+                "{p}\nfn main() {{ let mut ps = [Pair(a: Token(name: \"a\"), b: Token(name: \"b\")), Pair(a: Token(name: \"c\"), b: Token(name: \"d\"))]; print(\"{{ps[0].a}}:{{bump(mut ps[1].a)}}\") }}"
+            ),
+            vec![],
+        ),
+        (
+            "disjoint 2D mixed literal and dynamic indexes, unchanged",
+            format!(
+                "{p}\nfn main() {{ let mut grid = [[Pair(a: Token(name: \"a\"), b: Token(name: \"b\")), Pair(a: Token(name: \"c\"), b: Token(name: \"d\"))]]; let i = 0; print(\"{{grid[0][1].a}}:{{bump(mut grid[i][0].a)}}\"); print(\"{{grid[i][0].a}}:{{bump(mut grid[0][1].a)}}\") }}"
+            ),
+            vec![],
+        ),
+        (
             "same NoCopy local read twice, unchanged",
             format!(
                 "{p}\nfn main() {{ let tok = Token(name: \"a\" + \"b\"); print(\"{{tok}}:{{tok}}\") }}"
@@ -2904,11 +2918,77 @@ fn interpolation_non_overlapping_reads_should_stay_clean() {
 }
 
 #[test]
+fn interpolation_indexed_field_overlap_should_report_exact_spans() {
+    let p = INTERP_PREAMBLE;
+    let span_rows = [
+        (
+            "literal read vs dynamic same-field mut, unchanged",
+            format!(
+                "{p}\nfn main() {{ let mut ps = [Pair(a: Token(name: \"a\"), b: Token(name: \"b\"))]; let j = 0; print(\"{{ps[0].a}}:{{bump(mut ps[j].a)}}\") }}"
+            ),
+            "mut ps[j].a",
+            "ps[0].a",
+        ),
+        (
+            "dynamic read vs literal same-field mut, unchanged",
+            format!(
+                "{p}\nfn main() {{ let mut ps = [Pair(a: Token(name: \"a\"), b: Token(name: \"b\"))]; let i = 0; print(\"{{ps[i].a}}:{{bump(mut ps[0].a)}}\") }}"
+            ),
+            "mut ps[0].a",
+            "ps[i].a",
+        ),
+        (
+            "2D mixed index same-field conflict, unchanged",
+            format!(
+                "{p}\nfn main() {{ let mut grid = [[Pair(a: Token(name: \"a\"), b: Token(name: \"b\"))]]; let i = 0; print(\"{{grid[0][0].a}}:{{bump(mut grid[i][0].a)}}\") }}"
+            ),
+            "mut grid[i][0].a",
+            "grid[0][0].a",
+        ),
+    ];
+    for (label, src, want_primary, want_secondary) in span_rows {
+        let (_, ds) = checked(&src);
+        let errs: Vec<&Diagnostic> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .collect();
+        assert_eq!(errs.len(), 1, "row `{label}`: {ds:?}");
+        assert_eq!(errs[0].code(), Overlap, "row `{label}`: {ds:?}");
+        assert_eq!(
+            &src[errs[0].span().range()],
+            want_primary,
+            "row `{label}` primary span"
+        );
+        let sec: Vec<&str> = errs[0]
+            .secondary()
+            .iter()
+            .map(|(span, _)| &src[span.range()])
+            .collect();
+        assert_eq!(sec, vec![want_secondary], "row `{label}` secondary span");
+    }
+}
+
+#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "exhaustive classification over every tir::ExprKind variant with live overlap probes"
 )]
 fn every_multi_operand_read_expr_kind_should_be_classified_for_held_overlap() {
+    const HELD_READ_KINDS: &[&str] = &[
+        "Interpolate",
+        "Compare",
+        "Concat",
+        "Equal",
+        "Index",
+        "Slice",
+        "Assert",
+        "Call",
+        "CallValue",
+        "InterfaceCall",
+        "DynCall",
+        "MutCall",
+    ];
+
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum HeldReadClass {
         MultiOperandHeldRead(&'static str),
@@ -2918,22 +2998,32 @@ fn every_multi_operand_read_expr_kind_should_be_classified_for_held_overlap() {
         SingleOrLeaf,
     }
 
+    fn held_read(name: &'static str) -> HeldReadClass {
+        assert!(
+            HELD_READ_KINDS.contains(&name),
+            "classified held-read kind `{name}` should appear in HELD_READ_KINDS"
+        );
+        HeldReadClass::MultiOperandHeldRead(name)
+    }
+
     fn classify_expr_kind(kind: &tir::ExprKind) -> HeldReadClass {
         use tir::ExprKind;
         match kind {
-            ExprKind::Interpolate { .. } => HeldReadClass::MultiOperandHeldRead("Interpolate"),
-            ExprKind::Compare { .. } => HeldReadClass::MultiOperandHeldRead("Compare"),
-            ExprKind::Concat { .. } => HeldReadClass::MultiOperandHeldRead("Concat"),
-            ExprKind::Equal { .. } => HeldReadClass::MultiOperandHeldRead("Equal"),
-            ExprKind::Index { .. } => HeldReadClass::MultiOperandHeldRead("Index"),
-            ExprKind::Slice { .. } => HeldReadClass::MultiOperandHeldRead("Slice"),
-            ExprKind::Assert { .. } => HeldReadClass::MultiOperandHeldRead("Assert"),
-            ExprKind::Call { .. } => HeldReadClass::MultiOperandHeldRead("Call"),
-            ExprKind::CallValue { .. } => HeldReadClass::MultiOperandHeldRead("CallValue"),
-            ExprKind::InterfaceCall { .. } => HeldReadClass::MultiOperandHeldRead("InterfaceCall"),
-            ExprKind::DynCall { .. } => HeldReadClass::MultiOperandHeldRead("DynCall"),
-            ExprKind::MutCall { .. } => HeldReadClass::MultiOperandHeldRead("MutCall"),
-            ExprKind::Math { .. } => HeldReadClass::MultiOperandPrimitiveRead,
+            ExprKind::Interpolate { .. } => held_read("Interpolate"),
+            ExprKind::Compare { .. } => held_read("Compare"),
+            ExprKind::Concat { .. } => held_read("Concat"),
+            ExprKind::Equal { .. } => held_read("Equal"),
+            ExprKind::Index { .. } => held_read("Index"),
+            ExprKind::Slice { .. } => held_read("Slice"),
+            ExprKind::Assert { .. } => held_read("Assert"),
+            ExprKind::Call { .. } => held_read("Call"),
+            ExprKind::CallValue { .. } => held_read("CallValue"),
+            ExprKind::InterfaceCall { .. } => held_read("InterfaceCall"),
+            ExprKind::DynCall { .. } => held_read("DynCall"),
+            ExprKind::MutCall { .. } => held_read("MutCall"),
+            ExprKind::Math { .. } | ExprKind::Binary { .. } => {
+                HeldReadClass::MultiOperandPrimitiveRead
+            }
             ExprKind::If { .. }
             | ExprKind::IfSome { .. }
             | ExprKind::Match { .. }
@@ -2972,7 +3062,6 @@ fn every_multi_operand_read_expr_kind_should_be_classified_for_held_overlap() {
             | ExprKind::FromChars(_)
             | ExprKind::Unary { .. }
             | ExprKind::Move { .. }
-            | ExprKind::Binary { .. }
             | ExprKind::Break { .. }
             | ExprKind::Continue { .. }
             | ExprKind::Return(_)
@@ -3035,21 +3124,12 @@ fn main() {{\n\
         }
     }
     assert!(saw_math, "valid probe should lower an ExprKind::Math node");
-    // `DynCall` is lowered from `InterfaceCall` during monomorphization, so `check` emits
+    // `DynCall` lowers from `InterfaceCall` in monomorphization, so `check` emits
     // `InterfaceCall` for `any Reader` calls.
-    for want in [
-        "Interpolate",
-        "Compare",
-        "Concat",
-        "Equal",
-        "Index",
-        "Slice",
-        "Assert",
-        "Call",
-        "CallValue",
-        "InterfaceCall",
-        "MutCall",
-    ] {
+    for &want in HELD_READ_KINDS {
+        if want == "DynCall" {
+            continue;
+        }
         assert!(
             seen.contains(&want),
             "valid probe should lower an ExprKind::{want} node, saw {seen:?}"
@@ -3142,6 +3222,11 @@ fn main() {{\n\
             vec![Overlap],
         ),
     ];
+    let probe_labels: Vec<&str> = probes.iter().map(|(label, _, _)| *label).collect();
+    assert_eq!(
+        probe_labels, HELD_READ_KINDS,
+        "every HELD_READ_KINDS entry should have a matching probe row"
+    );
     check_rows("multi_operand_read_expr_kind_overlap", &probes);
 }
 
@@ -3180,6 +3265,71 @@ fn interpolation_held_read_should_scale_linearly() {
         }
         for _ in 0..n {
             s.push_str("{bump_str(mut v)}");
+        }
+        s.push_str("\")\n}");
+        measure_steps(&s)
+    });
+
+    // Base 16 grows 16x to 256 literal-index reads followed by 256 dynamic-index mutations.
+    assert_near_linear_at(16, |n| {
+        let mut s = String::from(
+            "struct Token: NoCopy { name: string }\n\
+             extend Token: Display { fn to_string(self) -> string { self.name } }\n\
+             struct Pair: NoCopy { a: Token; b: Token }\n\
+             fn bump(mut t: Token) -> i64 { t.name = \"z\"; 1 }\n\
+             fn main() {\n\
+             let mut ps = [Pair(a: Token(name: \"a\"), b: Token(name: \"b\"))]\n\
+             let j = 0\n\
+             print(\"",
+        );
+        for k in 0..n {
+            let _ = write!(s, "{{ps[{k}].a}}");
+        }
+        for _ in 0..n {
+            s.push_str("{bump(mut ps[j].b)}");
+        }
+        s.push_str("\")\n}");
+        measure_steps(&s)
+    });
+
+    // Base 16 grows 16x to 256 distinct dynamic-index reads on one array.
+    assert_near_linear_at(16, |n| {
+        let mut s = String::from(
+            "struct Keep: NoCopy {}\n\
+             fn main() {\n\
+             let _keep = Keep()\n\
+             let xs = [\"a\" + \"b\"]\n",
+        );
+        for k in 0..n {
+            let _ = writeln!(s, "let i{k} = 0");
+        }
+        s.push_str("print(\"");
+        for k in 0..n {
+            let _ = write!(s, "{{xs[i{k}]}}");
+        }
+        s.push_str("\")\n}");
+        measure_steps(&s)
+    });
+
+    // Base 16 grows 16x to 256 dynamic-index field reads and 256 disjoint mutations.
+    assert_near_linear_at(16, |n| {
+        let mut s = String::from(
+            "struct Token: NoCopy { name: string }\n\
+             extend Token: Display { fn to_string(self) -> string { self.name } }\n\
+             struct Pair: NoCopy { a: Token; b: Token }\n\
+             fn bump(mut t: Token) -> i64 { t.name = \"z\"; 1 }\n\
+             fn main() {\n\
+             let mut ps = [Pair(a: Token(name: \"a\"), b: Token(name: \"b\"))]\n",
+        );
+        for k in 0..n {
+            let _ = writeln!(s, "let i{k} = 0");
+        }
+        s.push_str("print(\"");
+        for k in 0..n {
+            let _ = write!(s, "{{ps[i{k}].a}}");
+        }
+        for k in 0..n {
+            let _ = write!(s, "{{bump(mut ps[i{k}].b)}}");
         }
         s.push_str("\")\n}");
         measure_steps(&s)
