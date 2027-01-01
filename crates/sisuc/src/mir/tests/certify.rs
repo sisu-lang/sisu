@@ -7091,7 +7091,7 @@ fn mark_move_only(f: &mut Function, locals: &[LocalId]) {
 )]
 fn disjoint_field_writes_under_live_borrow_should_certify() {
     type Row = (&'static str, fn() -> Function);
-    let rows: [Row; 12] = [
+    let rows: [Row; 14] = [
         ("same-block disjoint struct field write", || {
             let mut b = Builder::new("same_block_disjoint");
             let root = counted_param(&mut b, "root", object());
@@ -7408,6 +7408,69 @@ fn disjoint_field_writes_under_live_borrow_should_certify() {
                         message: Operand::Move(msg),
                         span: Span::new(0, 0),
                     },
+                );
+                b.finish()
+            },
+        ),
+        (
+            "move-only make_unique on const index while dynamic-index child field borrowed",
+            || {
+                let mut b = Builder::new("mo_const_mu_dyn_child_borrow");
+                let xs = b.param("xs", Type::array(object()));
+                let i = b.param("i", Type::I64);
+                let x = counted_local(&mut b, "x", object());
+                b.owner(x, xs);
+                b.block(
+                    vec![
+                        assign(
+                            x,
+                            Rvalue::Borrow(place_with(
+                                xs,
+                                vec![local_index(i), Projection::StructField { index: 0 }],
+                            )),
+                        ),
+                        make_unique(place_with(xs, vec![const_index(0)])),
+                        show(read(x)),
+                        Statement::End(x),
+                        Statement::Release(xs),
+                    ],
+                    ret(),
+                );
+                let mut f = b.finish();
+                mark_move_only(&mut f, &[xs, x]);
+                f
+            },
+        ),
+        (
+            "dynamic-index field borrow stays disjoint when ended const-index borrow enters const group",
+            || {
+                let mut b = Builder::new("dyn_field_borrow_with_const_group");
+                let xs = b.param("xs", Type::array(object()));
+                let i = b.param("i", Type::I64);
+                let b1 = b.local("b1", Type::STRING);
+                let b2 = b.local("b2", Type::STRING);
+                b.owner(b1, xs);
+                b.owner(b2, xs);
+                b.block(
+                    vec![
+                        assign(b1, Rvalue::Borrow(place_with(xs, vec![const_index(0)]))),
+                        Statement::End(b1),
+                        assign(
+                            b2,
+                            Rvalue::Borrow(place_with(
+                                xs,
+                                vec![local_index(i), Projection::StructField { index: 1 }],
+                            )),
+                        ),
+                        store_int(place_with(
+                            xs,
+                            vec![local_index(i), Projection::StructField { index: 0 }],
+                        )),
+                        show(read(b2)),
+                        Statement::End(b2),
+                        Statement::Release(xs),
+                    ],
+                    ret(),
                 );
                 b.finish()
             },
@@ -9687,4 +9750,131 @@ fn certify_should_check_deep_trie_dfs_without_overflowing_small_stack() {
     handle
         .join()
         .expect("iterative trie DFS should finish within a 64 KiB stack");
+}
+
+#[test]
+fn certify_should_reject_dynamic_index_borrow_below_leaf_field_write() {
+    // Write only `root.0` so its trie node has zero children while `root.0[i]` lands in `off_any`.
+    let build = |end_before: bool| {
+        let mut b = Builder::new("off_any_leaf_field_write");
+        let root = counted_param(&mut b, "root", object());
+        let i = b.param("i", Type::I64);
+        let x = b.local("x", Type::STRING);
+        b.owner(x, root);
+        let mut stmts = vec![assign(
+            x,
+            Rvalue::Borrow(place_with(
+                root,
+                vec![Projection::StructField { index: 0 }, local_index(i)],
+            )),
+        )];
+        let write = store_int(field_at(root, 0));
+        if end_before {
+            stmts.extend([Statement::End(x), write]);
+        } else {
+            stmts.extend([write, show(read(x)), Statement::End(x)]);
+        }
+        stmts.push(Statement::Release(root));
+        b.block(stmts, ret());
+        (b.finish(), x)
+    };
+    let (neg, x) = build(false);
+    rejects(&neg, 0, x, Rule::Borrow);
+    assert_eq!(certify(&build(true).0), Ok(()));
+}
+
+#[test]
+fn certify_should_report_earliest_block_across_write_and_make_unique_tries() {
+    let nested_field = |root| {
+        place_with(
+            root,
+            vec![
+                Projection::StructField { index: 0 },
+                Projection::StructField { index: 0 },
+            ],
+        )
+    };
+    let field_elem = |root| {
+        place_with(
+            root,
+            vec![Projection::StructField { index: 0 }, const_index(0)],
+        )
+    };
+
+    // Case A: pre-event `Interval` in `bb0` hits `make_unique`, before `Store` in `bb1`.
+    let pre_event = |end_before: bool| {
+        let mut b = Builder::new("trie_order_pre_event");
+        let root = counted_param(&mut b, "root", object());
+        let x = b.local("x", Type::STRING);
+        b.owner(x, root);
+        let mut bb0 = vec![assign(x, Rvalue::Borrow(nested_field(root)))];
+        if end_before {
+            bb0.extend([Statement::End(x), make_unique(field_elem(root))]);
+        } else {
+            bb0.extend([make_unique(field_elem(root)), Statement::End(x)]);
+        }
+        b.block(bb0, goto(1));
+        let mut bb1 = vec![assign(x, Rvalue::Borrow(nested_field(root)))];
+        if end_before {
+            bb1.extend([Statement::End(x), store_int(field_at(root, 0))]);
+        } else {
+            bb1.extend([store_int(field_at(root, 0)), Statement::End(x)]);
+        }
+        bb1.push(Statement::Release(root));
+        b.block(bb1, ret());
+        (b.finish(), x)
+    };
+    let (neg, x) = pre_event(false);
+    rejects(&neg, 0, x, Rule::Borrow);
+    assert_eq!(certify(&pre_event(true).0), Ok(()));
+
+    // Case B: post-event `Interval` in `bb0` hits `make_unique`, before `Store` in `bb1`.
+    let post_event = |end_before: bool| {
+        let mut b = Builder::new("trie_order_post_event");
+        let root = counted_param(&mut b, "root", object());
+        let x = b.local("x", Type::STRING);
+        b.owner(x, root);
+        let mut bb0 = vec![assign(x, Rvalue::Borrow(nested_field(root)))];
+        if end_before {
+            bb0.extend([Statement::End(x), make_unique(field_elem(root))]);
+        } else {
+            bb0.push(make_unique(field_elem(root)));
+        }
+        b.block(bb0, goto(1));
+        let mut bb1 = vec![store_int(field_at(root, 0))];
+        if !end_before {
+            bb1.push(Statement::End(x));
+        }
+        bb1.push(Statement::Release(root));
+        b.block(bb1, ret());
+        (b.finish(), x)
+    };
+    let (neg, x) = post_event(false);
+    rejects(&neg, 0, x, Rule::Borrow);
+    assert_eq!(certify(&post_event(true).0), Ok(()));
+
+    // Case C: `Cover` over `bb1` hits `make_unique`, before `Store` in `bb2`.
+    let cover_order = |end_before: bool| {
+        let mut b = Builder::new("trie_order_cover");
+        let cond = b.param("c", Type::BOOL);
+        let root = counted_param(&mut b, "root", object());
+        let x = b.local("x", Type::STRING);
+        b.owner(x, root);
+        let mut bb0 = vec![assign(x, Rvalue::Borrow(nested_field(root)))];
+        if end_before {
+            bb0.push(Statement::End(x));
+        }
+        b.block(bb0, branch(cond, 1, 2));
+        b.block(vec![make_unique(field_elem(root))], goto(2));
+        let mut bb2 = vec![store_int(field_at(root, 0))];
+        if !end_before {
+            bb2.push(Statement::End(x));
+        }
+        bb2.push(Statement::Release(root));
+        b.block(bb2, ret());
+        (b.finish(), x)
+    };
+    let (neg, x) = cover_order(false);
+    rejects(&neg, 1, x, Rule::Borrow);
+    assert_eq!(certify(&cover_order(true).0), Ok(()));
 }

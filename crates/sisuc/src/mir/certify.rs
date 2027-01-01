@@ -23,7 +23,7 @@
 //! consumed.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::fmt;
 
 use crate::tir;
@@ -312,7 +312,7 @@ fn regions(
         &Region<'_>,
         &mut Scratch,
         Option<&mut Vec<BorrowQuery>>,
-    ) -> Result<(), CheckError>,
+    ) -> Result<(), Violation>,
 ) -> Result<FxHashMap<LocalId, (usize, BlockId)>, Violation> {
     let graph = Graph::new(function);
     let tree = Tree::new(&graph);
@@ -329,7 +329,7 @@ fn regions(
     let mut dfs_targets: Vec<(TrieKind, CursorPos)> = Vec::new();
     let mut all_queries: Vec<BorrowQuery> = Vec::new();
     let mut scratch = Scratch::new(function.blocks.len());
-    let mut first_inline_err: Option<CheckError> = None;
+    let mut first_inline_err: Option<Violation> = None;
     for (i, local) in function.locals.iter().enumerate() {
         if local.counted && wanted(LocalId(i)) {
             let local_id = LocalId(i);
@@ -414,34 +414,21 @@ fn regions(
 
 fn first_violation(
     dfs_violations: &FxHashMap<LocalId, (usize, BlockId)>,
-    first_inline_err: Option<CheckError>,
+    first_inline_err: Option<Violation>,
 ) -> Result<(), Violation> {
-    let earliest_dfs = dfs_violations
+    // Every DFS violation belongs to a local at or before `first_inline_err`, and its queries
+    // queue before any inline error returns.
+    if let Some((&local, &(_, block))) = dfs_violations
         .iter()
         .min_by_key(|&(&local, &(seq, _))| (local.0, seq))
-        .map(|(&local, &(seq, block))| (local, seq, block));
-    match (earliest_dfs, first_inline_err) {
-        (Some((local, dfs_seq, block)), Some(inline)) => {
-            if local.0 < inline.violation.local.0
-                || (local.0 == inline.violation.local.0 && dfs_seq <= inline.seq)
-            {
-                Err(Violation {
-                    block,
-                    local,
-                    rule: Rule::Borrow,
-                })
-            } else {
-                Err(inline.violation)
-            }
-        }
-        (Some((local, _, block)), None) => Err(Violation {
+    {
+        return Err(Violation {
             block,
             local,
             rule: Rule::Borrow,
-        }),
-        (None, Some(inline)) => Err(inline.violation),
-        (None, None) => Ok(()),
+        });
     }
+    first_inline_err.map_or(Ok(()), Err)
 }
 
 /// Where a binding's root is consumed, assigned, released or written.
@@ -613,12 +600,16 @@ enum DfsStep {
 
 fn add_kills(
     kills: &Kills,
-    active_by_block: &mut BTreeMap<(usize, usize), usize>,
+    active_by_block: &mut BTreeSet<(usize, usize)>,
     active_pres: &mut BTreeMap<usize, usize>,
 ) {
     count(kills.events.len() + kills.pres.len());
     for event in &kills.events {
-        *active_by_block.entry((event.block, event.at)).or_insert(0) += 1;
+        let inserted = active_by_block.insert((event.block, event.at));
+        debug_assert!(
+            inserted,
+            "`KillTrie::check_dfs` should add each write event at most once on a DFS path"
+        );
     }
     for &pre in &kills.pres {
         *active_pres.entry(pre).or_insert(0) += 1;
@@ -627,22 +618,16 @@ fn add_kills(
 
 fn remove_kills(
     kills: &Kills,
-    active_by_block: &mut BTreeMap<(usize, usize), usize>,
+    active_by_block: &mut BTreeSet<(usize, usize)>,
     active_pres: &mut BTreeMap<usize, usize>,
 ) {
     count(kills.events.len() + kills.pres.len());
     for event in &kills.events {
-        let key = (event.block, event.at);
-        if let std::collections::btree_map::Entry::Occupied(mut entry) = active_by_block.entry(key)
-        {
-            if *entry.get() == 1 {
-                entry.remove();
-            } else {
-                *entry.get_mut() -= 1;
-            }
-        } else {
-            unreachable!("`KillTrie::check_dfs` should remove only kill events it added");
-        }
+        let removed = active_by_block.remove(&(event.block, event.at));
+        debug_assert!(
+            removed,
+            "`KillTrie::check_dfs` should remove only kill events it added"
+        );
     }
     for &pre in &kills.pres {
         if let std::collections::btree_map::Entry::Occupied(mut entry) = active_pres.entry(pre) {
@@ -662,7 +647,7 @@ fn remove_kills(
 fn run_queries(
     slices: &[LocalQuerySlice],
     queries: &[BorrowQuery],
-    active_by_block: &BTreeMap<(usize, usize), usize>,
+    active_by_block: &BTreeSet<(usize, usize)>,
     active_pres: &BTreeMap<usize, usize>,
     tree: &Tree,
     violations: &mut FxHashMap<LocalId, (usize, BlockId)>,
@@ -930,7 +915,7 @@ impl KillTrie {
         &self,
         wild: usize,
         skip_ancestors: bool,
-        active_by_block: &mut BTreeMap<(usize, usize), usize>,
+        active_by_block: &mut BTreeSet<(usize, usize)>,
         active_pres: &mut BTreeMap<usize, usize>,
         stack: &mut Vec<DfsStep>,
     ) {
@@ -951,7 +936,7 @@ impl KillTrie {
         }
     }
 
-    /// Runs one iterative DFS over `self` while maintaining ref-counted active kills.
+    /// Runs one iterative DFS over `self` while tracking active write events and pre-order counts.
     #[expect(
         clippy::too_many_lines,
         reason = "keeps the five iterative DFS state transitions together in one loop"
@@ -970,7 +955,7 @@ impl KillTrie {
         if !has_queries[0] {
             return;
         }
-        let mut active_by_block: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        let mut active_by_block: BTreeSet<(usize, usize)> = BTreeSet::new();
         let mut active_pres: BTreeMap<usize, usize> = BTreeMap::new();
         let mut stack = vec![DfsStep::Enter(0)];
         while let Some(step) = stack.pop() {
@@ -1091,7 +1076,7 @@ impl KillTrie {
         }
         debug_assert!(
             active_by_block.is_empty() && active_pres.is_empty(),
-            "`KillTrie::check_dfs` should leave active kill maps empty after DFS"
+            "`KillTrie::check_dfs` should leave active kill sets empty after DFS"
         );
     }
 }
@@ -1383,8 +1368,8 @@ impl Clobbers {
 thread_local! {
     /// How much of the function's structure the certifier has touched on this thread.
     /// Counts each control-flow edge, dominator tree read, range table entry, and wavelet step.
-    /// Also counts each trie insert, cursor step, DFS map insert or remove, DFS query, and
-    /// `return` read.
+    /// Also counts each trie insert, cursor step, DFS active-kill insert or remove, DFS query,
+    /// and `return` read.
     /// Reads of `Shape` vectors (`component`, `join_at`) that pair with a counted edge are not
     /// counted again.
     pub(super) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -3160,11 +3145,6 @@ fn group<T: Copy + Default>(
     at[0] = 0;
 }
 
-struct CheckError {
-    violation: Violation,
-    seq: usize,
-}
-
 /// One local's region.
 struct Region<'a> {
     function: &'a Function,
@@ -3197,7 +3177,7 @@ impl Region<'_> {
         scratch: &mut Scratch,
         mut dfs_queries: Option<&mut Vec<BorrowQuery>>,
         observe: &mut impl FnMut(&Event, States),
-    ) -> Result<(), CheckError> {
+    ) -> Result<(), Violation> {
         let param = self.local.0 < self.function.params;
         if self.events.is_empty() && !param {
             // Lowering never reached the local: dead code after a `return`.
@@ -3205,10 +3185,7 @@ impl Region<'_> {
         }
         for event in self.events {
             if !self.tree.reachable(self.scope) || !self.tree.dominates(self.scope, event.block) {
-                return Err(CheckError {
-                    violation: self.violation(event.block, Rule::Scope),
-                    seq: 0,
-                });
+                return Err(self.violation(event.block, Rule::Scope));
             }
         }
         let outside = self.nodes(scratch);
@@ -3422,7 +3399,7 @@ impl Region<'_> {
         seq: &mut usize,
         mut dfs_queries: Option<&mut Vec<BorrowQuery>>,
         observe: &mut impl FnMut(&Event, States),
-    ) -> Result<(States, States), CheckError> {
+    ) -> Result<(States, States), Violation> {
         let block = s.blocks[i];
         s.kill_ranges.clear();
         if let Some((root, refs)) = self.root {
@@ -3479,26 +3456,15 @@ impl Region<'_> {
                     }
                 }
                 if killed && states & BORROWED != 0 {
-                    return Err(CheckError {
-                        violation: self.violation(block, Rule::Borrow),
-                        seq: *seq,
-                    });
+                    return Err(self.violation(block, Rule::Borrow));
                 }
             }
             if clobbered(previous, event.at) && states & BORROWED != 0 {
-                return Err(CheckError {
-                    violation: self.violation(block, Rule::Borrow),
-                    seq: *seq,
-                });
+                return Err(self.violation(block, Rule::Borrow));
             }
             previous = event.at;
             observe(event, states);
-            states = self
-                .apply(block, event, states)
-                .map_err(|violation| CheckError {
-                    violation,
-                    seq: *seq,
-                })?;
+            states = self.apply(block, event, states)?;
         }
         if states & BORROWED != 0
             && let Some(queries) = dfs_queries.as_deref_mut()
@@ -3515,26 +3481,16 @@ impl Region<'_> {
         let end = self.function.blocks[block].stmts.len();
         let remaining_kill = s.kill_ranges.iter().any(|&(_, start, end)| start < end);
         if (remaining_kill || clobbered(previous, end)) && states & BORROWED != 0 {
-            return Err(CheckError {
-                violation: self.violation(block, Rule::Borrow),
-                seq: *seq,
-            });
+            return Err(self.violation(block, Rule::Borrow));
         }
         if let Terminator::Return(_) = self.function.blocks[block].term {
-            self.at_return(block, states)
-                .map_err(|violation| CheckError {
-                    violation,
-                    seq: *seq,
-                })?;
+            self.at_return(block, states)?;
         }
         let mut back = 0;
         for &to in self.graph.succs(block) {
             if !self.tree.dominates(self.scope, to) {
                 let states = self.edge(block, states, block, to);
-                self.leave(block, states).map_err(|violation| CheckError {
-                    violation,
-                    seq: *seq,
-                })?;
+                self.leave(block, states)?;
                 if self.shape.component[to] == self.shape.component[block] {
                     back |= states;
                 }
@@ -3571,7 +3527,7 @@ impl Region<'_> {
         states: States,
         seq: &mut usize,
         dfs_queries: Option<&mut Vec<BorrowQuery>>,
-    ) -> Result<States, CheckError> {
+    ) -> Result<States, Violation> {
         if states & BORROWED != 0 {
             if let Some((root, refs)) = self.root {
                 for &kref in refs {
@@ -3579,10 +3535,7 @@ impl Region<'_> {
                     count(1);
                     let at = kills.partition_point(|&pre| pre < from);
                     if kills.get(at).is_some_and(|&pre| pre <= to) {
-                        return Err(CheckError {
-                            violation: self.violation(self.tree.at(kills[at]), Rule::Borrow),
-                            seq: *seq,
-                        });
+                        return Err(self.violation(self.tree.at(kills[at]), Rule::Borrow));
                     }
                 }
             }
@@ -3599,10 +3552,7 @@ impl Region<'_> {
                 count(1);
                 let at = kills.partition_point(|&pre| pre < from);
                 if kills.get(at).is_some_and(|&pre| pre <= to) {
-                    return Err(CheckError {
-                        violation: self.violation(self.tree.at(kills[at]), Rule::Borrow),
-                        seq: *seq,
-                    });
+                    return Err(self.violation(self.tree.at(kills[at]), Rule::Borrow));
                 }
             }
         }
@@ -3612,22 +3562,14 @@ impl Region<'_> {
             let at = (from..=to)
                 .find(|&pre| self.shape.returns(pre, pre))
                 .expect("a range with a return should hold a return block");
-            self.at_return(self.tree.at(at), states)
-                .map_err(|violation| CheckError {
-                    violation,
-                    seq: *seq,
-                })?;
+            self.at_return(self.tree.at(at), states)?;
         }
         let depth = self.tree.depth(self.scope);
         let at = self.shape.meet.argmin(from, to);
         if self.shape.meet.get(at) as usize >= depth {
             return Ok(0);
         }
-        self.leave(self.tree.at(at), states)
-            .map_err(|violation| CheckError {
-                violation,
-                seq: *seq,
-            })?;
+        self.leave(self.tree.at(at), states)?;
         if (self.shape.back.min(from, to) as usize) < depth {
             Ok(states)
         } else {
