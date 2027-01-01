@@ -806,8 +806,8 @@ Bug fixes run continuously alongside feature work.
 | Ergonomics and agent tools | Short contextual `.Variant`, `is` patterns and `let`-chains ([ADR 0067](adr/0067-pattern-expressions-let-chains-and-array-patterns.md)), in-place `for a in mut accounts` loops, `sisu fix`, and built-in `sisu guide` | `selfhost/lexer.sisu` drops boilerplate `match` predicates and `Kind.` prefixes, `for a in mut xs` updates elements in place, `sisu fix` applies safe fixes, and `sisu guide` prints a tested quick guide | Planned |
 | 12 | Error handling: `T \| E` (`Result<T, E>`), `?`, `fail`, `AnyError`, `@from`, `.context(string)`, and basic file functions ([ADR 0051](adr/0051-a-failure-is-written-t-or-e.md)) | File I/O code has no nested error checks | Planned |
 | Resource cleanup | Implicit `drop { ... }` blocks on move-only `NoCopy` structs ([ADR 0057](adr/0057-move-only-structs.md), [ADR 0062](adr/0062-nocopy-structs-use-implicit-drop-blocks.md)), with no `defer` keyword | A `NoCopy` wrapper closes its handle automatically on scope exit, overwrite, and early return | Planned |
-| 10 | Named arguments, default parameters, label shorthand (`name:`), named patterns (`Rect(h:, w:)`), tuples, newtypes with opt-in forwarding, update syntax, `p as name`, and generated `Ord` (with `Hash` once `Hash` lands in milestone 11) | Named arguments, defaults, label shorthand, tuples, newtypes, and update syntax run cleanly | Planned |
-| Core completeness | Default interface methods, and done: raw/multiline strings (`r"..."`, `"""..."""`), byte literals (`b'a'`, `b"..."`, `br"..."`), checked/saturating/wrapping integer ops, float bit conversions, and endian byte conversions (`to_le_bytes`, `from_be_bytes`) | Default interface methods and binary/text helpers compile cleanly | In progress |
+| 10 | Named arguments, default parameters, label shorthand (`name:`), named patterns (`Rect(h:, w:)`), tuples, newtypes with opt-in forwarding, update syntax, `p as name`, operator interfaces, and generated `Ord` and `Hash` | Named arguments, defaults, label shorthand, tuples, newtypes, update syntax, operators, and `Hash` run cleanly | Planned |
+| Core completeness | Bitwise operator interfaces on user types, and done: raw/multiline strings (`r"..."`, `"""..."""`), byte literals (`b'a'`, `b"..."`, `br"..."`), checked/saturating/wrapping integer ops, float bit conversions, and endian byte conversions (`to_le_bytes`, `from_be_bytes`) | Bitwise operator interfaces and binary/text helpers compile cleanly | In progress |
 | 11 | Modules and `pub` ([ADR 0035](adr/0035-a-file-is-a-module-and-its-names-are-private-unless-pub.md)) shaped for incremental checking and LSP from day 1, `--emit api` ([ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)), plus early core primitives: everyday `string` methods (`split`, `trim`, `find`, `replace`, `starts_with`, `ends_with`, `from_utf8`), `Map` (insertion-ordered), `Set`, `Deque`, `Heap`, sorting, and `Bytes`/`ByteBuf` | Two modules with same-named structs build cleanly, `--emit api` prints compact public signatures, and Advent of Code style word/graph tools read like Python | Planned |
 
 Every milestone's "Done when" also includes generator rules for its features ([ADR 0033](adr/0033-every-language-feature-has-a-generator-rule.md)).
@@ -1939,7 +1939,7 @@ on real systems software and self-hosting:
   - Floats: [ADR 0017](adr/0017-floats-follow-ieee-754.md) settles them. `f32`
     and `f64` conform to `Eq` and `Ord` with IEEE semantics, so NaN is not equal to
     itself and `-0.0 == 0.0`, and it gets no `Hash`.
-  - `Hash`'s shape is decided for milestone 11:
+  - `Hash`'s shape is decided for milestone 10:
     `interface Hash: Eq { fn hash(self, mut h: Hasher) }`.
   - Function values: no `==` (`E0047`), and they print as `<(T1, T2) -> R>`
     (milestone 9).
