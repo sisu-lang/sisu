@@ -1,8 +1,9 @@
 // GIVEN an equality or order operation on a type without `Eq`
 // WHEN `sisu check` runs on it
 // THEN it reports `E0159`
-struct Node {
+struct Node: Error {
     d: any Display
+    fn to_string(self) -> string { "node" }
 }
 
 enum Mix<T> {
@@ -23,7 +24,7 @@ fn last<T>(a: Flip<T>, b: Flip<T>) -> bool {
     a == b
 }
 
-fn result<T>(a: Result<T, Node>, b: Result<Node, T>) -> bool {
+fn result<T: Error>(a: Result<T, Node>, b: Result<Node, T>) -> bool {
     a == a && b == b
 }
 

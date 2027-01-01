@@ -171,9 +171,6 @@ interface Keep {
 === expect codes ===
 === case a_conformance_without_an_inherited_conformance_should_be_reported [4] ===
 === source ===
-interface Convert<T> {
-    fn convert(self) -> T
-}
 interface Wide: Convert<i64> {
     fn wide(self) -> f64
 }
@@ -207,7 +204,7 @@ interface Keep {
 }
 
 === expect codes ===
-E0154 10:16
+E0154 7:16
 === case a_conformance_without_an_inherited_conformance_should_be_reported [5] ===
 === source ===
 enum Dir {
@@ -981,9 +978,6 @@ interface Keep {
 E0148 4:16
 === case an_extend_target_that_is_no_class_or_enum_should_be_reported [8] ===
 === source ===
-interface Convert<T> {
-    fn convert(self) -> T
-}
 extend Convert<i64>: Convert<i64> {
 }
 fn main() {}
@@ -1010,7 +1004,7 @@ interface Keep {
 }
 
 === expect codes ===
-E0147 4:8
+E0147 1:8
 === case an_extend_target_that_is_no_class_or_enum_should_be_reported [9] ===
 === source ===
 interface Plain {}
@@ -3999,9 +3993,6 @@ fn main() {}
 E0154 3:7
 === case bound_violations_should_be_reported_once_at_the_call [12] ===
 === source ===
-interface Convert<T> {
-    fn convert(self) -> T
-}
 fn f<T: Convert<i64>>(x: T) {}
 fn g(n: Node) {
     f(n)
@@ -4057,7 +4048,7 @@ enum Pick<T: Same> {
 }
 fn main() {}
 === expect codes ===
-E0154 6:7
+E0154 3:7
 === case bound_violations_should_be_reported_once_at_the_call [13] ===
 === source ===
 fn f<T>(s: Sorted<T>) {}
@@ -4356,9 +4347,6 @@ fn main() {}
 E0063 5:7
 === case a_method_that_no_bound_gives_should_be_reported [3] ===
 === source ===
-interface Convert<T> {
-    fn convert(self) -> T
-}
 fn f<T>(x: T) -> f64 {
     x.convert()
 }
@@ -4413,7 +4401,7 @@ enum Pick<T: Same> {
 }
 fn main() {}
 === expect codes ===
-E0063 5:7
+E0063 2:7
 === case a_method_that_no_bound_gives_should_be_reported [4] ===
 === source ===
 fn f<T>(x: T) -> f64 {
@@ -5152,15 +5140,12 @@ fn main() {}
 E0063 9:12
 === case a_method_that_two_bounds_require_should_be_ambiguous_without_a_context [11] ===
 === source ===
-interface Convert<T> {
-    fn convert(self) -> T
-}
 fn f<T: Convert<i64> & Convert<f64>>(x: T) {
     let n = x.convert()
 }
 fn main() {}
 === expect codes ===
-E0156 5:15
+E0156 2:15
 === case a_method_that_two_bounds_require_should_be_ambiguous_without_a_context [12] ===
 === source ===
 interface A {

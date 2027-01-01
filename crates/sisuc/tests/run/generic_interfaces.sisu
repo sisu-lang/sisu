@@ -7,10 +7,6 @@
 // with it, wait for the type of a sibling argument, or go through a bound or through two bounds
 // pick one conformance each
 // THEN every call runs the conversion that its context names, and the degrees print
-interface Convert<T> {
-    fn convert(self) -> T
-}
-
 interface Convert1<T> {
     fn convert_by(self, by: f64) -> T
 }

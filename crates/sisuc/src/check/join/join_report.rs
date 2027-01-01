@@ -242,7 +242,7 @@ impl Checker<'_> {
         if got == required {
             return None;
         }
-        if any_target(required).is_some()
+        if any_target(required, self.result_id()).is_some()
             && can_convert(got)
             && self.table.default_open(got).holds_infer()
         {
@@ -311,7 +311,14 @@ impl Checker<'_> {
                 let own = self.table.resolve(ty);
                 (
                     argument,
-                    part_at(&self.table, self.table.resolve(place), param, own).unwrap_or(own),
+                    part_at(
+                        &self.table,
+                        self.result_id(),
+                        self.table.resolve(place),
+                        param,
+                        own,
+                    )
+                    .unwrap_or(own),
                 )
             }
             Place::Split { part, argument } => (argument, self.table.resolve(part)),
@@ -337,7 +344,14 @@ impl Checker<'_> {
             let (at, ty) = match member.at {
                 Place::Part { place, argument } => (
                     argument,
-                    part_at(&self.table, self.table.resolve(place), param, own).unwrap_or(own),
+                    part_at(
+                        &self.table,
+                        self.result_id(),
+                        self.table.resolve(place),
+                        param,
+                        own,
+                    )
+                    .unwrap_or(own),
                 ),
                 Place::Split { part, argument } => (argument, self.table.resolve(part)),
                 Place::Whole => (member.label, own),
@@ -545,6 +559,7 @@ impl Checker<'_> {
                 if whole.holds_infer() {
                     let part = part_at(
                         &self.table,
+                        self.result_id(),
                         self.table.resolve(place),
                         hole,
                         self.table.resolve(got),
@@ -608,7 +623,7 @@ impl Checker<'_> {
         conversion: bool,
     ) -> Reported {
         let (want, got) = types;
-        if any_target(want).is_some()
+        if any_target(want, self.result_id()).is_some()
             && can_convert(got)
             && self.table.default_open(got).holds_infer()
         {

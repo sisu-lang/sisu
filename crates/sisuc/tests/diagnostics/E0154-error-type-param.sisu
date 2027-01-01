@@ -1,0 +1,10 @@
+// GIVEN a result type with an unbounded type parameter as its error type
+// WHEN `sisu check` runs
+// THEN it reports E0154 suggesting `E: Error`
+fn load<T, E>() -> T | E {
+    panic("no")
+}
+
+fn main() {
+    let _ = load<i64, string>()
+}

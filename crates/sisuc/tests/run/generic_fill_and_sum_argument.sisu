@@ -11,43 +11,48 @@ enum Bx<T> {
     B(v: T)
 }
 
+enum Either<A, B> {
+    Left(A)
+    Right(B)
+}
+
 fn main() {
     let v: u8 = 7
     let c = 1
 
     // An array fill takes the written element type.
-    let a: Result<[u8], bool> = Ok([5; 2])
-    if let Ok(x) = a { print(x[1]) }                             // 5
-    let b: Result<bool, [u8]> = Err([5; 2])
-    if let Err(x) = b { print(x[0]) }                            // 5
+    let a: Either<[u8], bool> = Either.Left([5; 2])
+    if let Either.Left(x) = a { print(x[1]) }                    // 5
+    let b: Either<bool, [u8]> = Either.Right([5; 2])
+    if let Either.Right(x) = b { print(x[0]) }                   // 5
     let d: [u8] = id([5; 2])
     print(d[1])                                                  // 5
-    let e: Result<[[u8]], bool> = Ok([[5; 2]; 3])
-    if let Ok(x) = e { print(x[2][1]) }                          // 5
-    let f: Result<[u8?], bool> = Ok([None; 2])
-    if let Ok(x) = f { print(x[0] ?? 9) }                        // 9
+    let e: Either<[[u8]], bool> = Either.Left([[5; 2]; 3])
+    if let Either.Left(x) = e { print(x[2][1]) }                 // 5
+    let f: Either<[u8?], bool> = Either.Left([None; 2])
+    if let Either.Left(x) = f { print(x[0] ?? 9) }               // 9
 
     // A side of an arithmetic operator takes it too.
-    let g: Result<u8, i64> = Ok(1 + loop { if c == 1 { break 2 }; break v })
-    if let Ok(x) = g { print(x) }                                // 3
-    let h: Result<u8, i64> = Ok(loop { break 2 } + v)
-    if let Ok(x) = h { print(x) }                                // 9
-    let i: Result<u8, i64> = Ok(1 + id(2))
-    if let Ok(x) = i { print(x) }                                // 3
-    let j: Result<u8, i64> = Ok(1 + 2 * loop { break 2 })
-    if let Ok(x) = j { print(x) }                                // 5
+    let g: Either<u8, i64> = Either.Left(1 + loop { if c == 1 { break 2 }; break v })
+    if let Either.Left(x) = g { print(x) }                       // 3
+    let h: Either<u8, i64> = Either.Left(loop { break 2 } + v)
+    if let Either.Left(x) = h { print(x) }                       // 9
+    let i: Either<u8, i64> = Either.Left(1 + id(2))
+    if let Either.Left(x) = i { print(x) }                       // 3
+    let j: Either<u8, i64> = Either.Left(1 + 2 * loop { break 2 })
+    if let Either.Left(x) = j { print(x) }                       // 5
 
     // A loop in a later element, a constructor and a call that returns its argument.
-    let k: Result<[u8], i64> = Ok([v, loop { break 2 }])
-    if let Ok(x) = k { print(x[1]) }                             // 2
+    let k: Either<[u8], i64> = Either.Left([v, loop { break 2 }])
+    if let Either.Left(x) = k { print(x[1]) }                    // 2
     let m: Bx<u8> = Bx.B(v: 1 + loop { break 2 })
     match m { Bx.B(x) => print(x) }                              // 3
     let n: u8 = id(1 + loop { break 2 })
     print(n)                                                     // 3
 
     // A generic call inside a generic call.
-    let p: Result<Result<[u8], bool>, bool> = Ok(Ok([5; 2]))
-    if let Ok(Ok(x)) = p { print(x[0]) }                         // 5
-    let q: Result<u8, i64> = Ok(id(1 + loop { break 2 }))
-    if let Ok(x) = q { print(x) }                                // 3
+    let p: Either<Either<[u8], bool>, bool> = Either.Left(Either.Left([5; 2]))
+    if let Either.Left(Either.Left(x)) = p { print(x[0]) }       // 5
+    let q: Either<u8, i64> = Either.Left(id(1 + loop { break 2 }))
+    if let Either.Left(x) = q { print(x) }                       // 3
 }

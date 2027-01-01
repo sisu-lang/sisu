@@ -1,21 +1,21 @@
 error[E0156]: `convert` on `Celsius` could come from `Convert<Fahrenheit>`, `Convert<Kelvin>` or `Convert<Rankine>`
-  --> E0156-three.sisu:41:15
+  --> E0156-three.sisu:37:15
    |
-41 |     let x = c.convert()
+37 |     let x = c.convert()
    |               ^^^^^^^
    |
    = help: `Convert<Fahrenheit>` gives `Fahrenheit`, `Convert<Kelvin>` gives `Kelvin` and `Convert<Rankine>` gives `Rankine`; write the type of the result to pick one
 help: write `: Fahrenheit` to pick `Convert<Fahrenheit>`
    |
-41 |     let x: Fahrenheit = c.convert()
+37 |     let x: Fahrenheit = c.convert()
    |          ++++++++++++
 help: write `: Kelvin` to pick `Convert<Kelvin>`
    |
-41 |     let x: Kelvin = c.convert()
+37 |     let x: Kelvin = c.convert()
    |          ++++++++
 help: write `: Rankine` to pick `Convert<Rankine>`
    |
-41 |     let x: Rankine = c.convert()
+37 |     let x: Rankine = c.convert()
    |          +++++++++
 
 sisu: 1 error

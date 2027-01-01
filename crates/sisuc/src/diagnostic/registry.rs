@@ -258,6 +258,9 @@ codes! {
     ClosureParamCount = "E0204",
     ClosureParamMode = "E0205",
     ForeignSyntax = "E0206",
+    OneErrorType = "E0207",
+    CatchAllSpelling = "E0208",
+    UnusedResult = "E0209",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -519,6 +522,9 @@ pub(crate) enum DiagnosticKind {
         /// Whether the name is in the body of a type alias, which takes no bound: the help then
         /// offers `any` only.
         alias: bool,
+        /// Whether the name is `Error` as the error type of a result, which an enum or a type
+        /// parameter must replace: `any` is no help there.
+        error_type: bool,
     },
     /// The type `written` at `at`, which is a `kind` and no interface, where a bound, a
     /// conformance or an inherited interface belongs.
@@ -733,6 +739,22 @@ pub(crate) enum DiagnosticKind {
     },
     /// A syntax habit from another language (`ForeignSyntax`).
     ForeignSyntax { form: ForeignSyntaxForm, at: Span },
+    /// A result with more than one error type, `T | A | B`: `second` is the second `|` and the
+    /// type after it.
+    OneErrorType { second: Span },
+    /// `any Error`, written or by an alias, as the error type of a result, at `at`.
+    #[expect(
+        dead_code,
+        reason = "Stage 5 reads alias_use to place the AnyError fix"
+    )]
+    CatchAllSpelling { at: Span, alias_use: bool },
+    /// An unused value at `at` whose own type is a result. `call` names the callee when the
+    /// expression is a call. `pass_up` is true when `?` would type-check at `at`.
+    UnusedResult {
+        at: Span,
+        call: Option<String>,
+        pass_up: bool,
+    },
     /// An attribute at `at` written in another way (`AttributeForm`).
     AttributeForm { at: Span, kind: AttributeFormKind },
     /// An attribute at `at` that marks no declaration (`AttributeMisplaced`). `trailing` is true
@@ -1430,9 +1452,13 @@ pub(crate) enum DiagnosticKind {
     EmptyInterpolation { at: Span },
     /// The `//` at `at`, inside an interpolation.
     CommentInInterpolation { at: Span },
-    /// The printed or interpolated optional at `at`, which may print `None`. `value` is its path
-    /// as written, when it has one.
-    PrintsOptional { value: Option<String>, at: Span },
+    /// The printed or interpolated optional or result at `at`. An optional may print `None`, and
+    /// a result prints `Ok(...)` or `Err(...)`. `value` is its path as written, when it has one.
+    PrintsOptional {
+        value: Option<String>,
+        at: Span,
+        result: bool,
+    },
     /// The write at `at` to the local declared at `copy`, a copy of the place `place`, which
     /// nothing reads; `help` names what the root of the place allows. A `place` that spans lines
     /// or holds a comment is `None`, and the diagnostic names only the `root`.
@@ -2212,8 +2238,8 @@ impl Unwrap {
     }
 }
 
-/// What a plain `let` does for an always-matching pattern (E0131).
-#[derive(Clone, Copy)]
+/// What a plain `let` does for an always-matching pattern (E0131), or the result form.
+#[derive(Clone)]
 pub(crate) enum Plain {
     /// The pattern takes the value apart: only a `match` does that.
     No,
@@ -2222,6 +2248,16 @@ pub(crate) enum Plain {
     /// A name or `_` of a `let ... else`: the fix removes `span`, the text from the end of the
     /// value through the `}` of the `else` block. `safe` when it removes no other diagnostic.
     RemoveElse { span: Span, safe: bool },
+    /// A short pattern on a result: binds the whole `ty`, whose operand is at `operand`. `name`
+    /// is the pattern as written. `optional` is true when the success type is `U?`. `mutable` is
+    /// true for `let mut name = r else { ... }`.
+    Result {
+        ty: String,
+        operand: Span,
+        name: String,
+        optional: bool,
+        mutable: bool,
+    },
 }
 
 /// `items` joined with `, ` and `last` before the last one: "`a`", "`a` and `b`", "`a`, `b` and
@@ -2788,6 +2824,12 @@ pub(crate) enum MismatchFix {
     },
     /// A value that interpolation prints, on one line, as the literal `"{value}"`.
     WrapInString(Span),
+    /// A value two wrappers short of the expected type, in the outer one: `wrapper` is `Ok` or
+    /// `Some`, and the value converts through the inner one.
+    Wrap {
+        wrapper: &'static str,
+        value: Span,
+    },
     /// A named function that mismatches an expected function type when wrapping it in a closure
     /// would type-check.
     WrapInClosure(String),
@@ -3712,6 +3754,9 @@ pub(crate) enum NotConformForm {
         /// A conformance the type has already, whose bound fails: the bound as written there,
         /// and where it is.
         needs: Option<(String, Span)>,
+        /// Set when the type is the error type of a result: the message says that it is no error
+        /// type, and the help is the one of this form.
+        error_side: Option<ErrorSide>,
     },
     /// A conformance meets the interface, but its associated type differs from the bound's
     /// required type.
@@ -3721,6 +3766,41 @@ pub(crate) enum NotConformForm {
         found: String,
         bound: Option<Span>,
     },
+}
+
+/// How the unmet bound of the error type of a result helps.
+#[derive(Clone)]
+pub(crate) enum ErrorSide {
+    /// The error type is a type parameter without the bound.
+    Param(AddBound),
+    /// The error type is a type of the program, with no conformance to `Error`: `keyword` and
+    /// `name` are how its declaration starts.
+    Declared { keyword: &'static str, name: String },
+    /// The error type is a built-in type.
+    BuiltIn,
+    /// The error type is an optional. `whole` is the result that the `?` should end: `(i64 | E)?`.
+    Optional { whole: String },
+    /// The error type conforms by a conformance whose own bound fails, so no help is exact.
+    Failing,
+}
+
+impl ErrorSide {
+    /// The help of the form.
+    fn help(&self) -> Option<String> {
+        match self {
+            ErrorSide::Param(add) => Some(add.help_with("add the bound")),
+            ErrorSide::Declared { keyword, name } => {
+                Some(format!("conform it: `{keyword} {name}: Error`"))
+            }
+            ErrorSide::BuiltIn => {
+                Some("use `string` for a message, or an enum that conforms to `Error`".to_string())
+            }
+            ErrorSide::Optional { whole } => {
+                Some(format!("for an optional result, write `{whole}`"))
+            }
+            ErrorSide::Failing => None,
+        }
+    }
 }
 
 /// An associated type, as written, and its base: the text of an implied bound.
@@ -3744,6 +3824,8 @@ pub(crate) enum BoundLabel {
     /// A bound that the program writes, with no call of a method: the type holds `part`, which
     /// does not conform to the interface.
     Holds { part: String },
+    /// The error type of a result, which does not conform to `Error`.
+    Written,
 }
 
 impl BoundLabel {
@@ -3767,6 +3849,7 @@ impl BoundLabel {
             BoundLabel::Holds { part } => {
                 format!("`{ty}` holds `{part}`, which does not conform to `{interface}`")
             }
+            BoundLabel::Written => format!("does not conform to `{interface}`"),
         }
     }
 }
@@ -3891,9 +3974,14 @@ pub(crate) struct AddBound {
 impl AddBound {
     /// The help that tells what to write.
     fn help(&self) -> String {
+        self.help_with("add a bound")
+    }
+
+    /// `help`, with `lead` in place of "add a bound" for a type parameter.
+    fn help_with(&self, lead: &str) -> String {
         let bounds = self.bounds.join(" & ");
         match &self.site {
-            BoundSite::Param(param) => format!("add a bound: `{param}: {bounds}`"),
+            BoundSite::Param(param) => format!("{lead}: `{param}: {bounds}`"),
             BoundSite::Assoc { interface, name } => {
                 format!("add a bound in `{interface}`: `type {name}: {bounds}`")
             }
@@ -4479,12 +4567,18 @@ impl From<DiagnosticKind> for Diagnostic {
                 any,
                 layers,
                 alias,
+                error_type,
             } => {
                 let d = Diagnostic::coded(
                     code,
                     at,
                     format!("`{name}` is an interface, not a type"),
                 );
+                if error_type {
+                    return d.with_help(
+                        "use a type parameter `E: Error`, or an enum that conforms to `Error`",
+                    );
+                }
                 // `Shape?` takes `(any Shape)?`, which has parentheses and keeps each `?`.
                 let value = if layers == 0 {
                     format!("any {}", written.as_deref().unwrap_or_default())
@@ -4619,11 +4713,14 @@ impl From<DiagnosticKind> for Diagnostic {
                 at,
                 form,
             } => {
-                let d = Diagnostic::coded(
-                    code,
-                    at,
-                    format!("`{ty}` does not conform to `{interface}`"),
-                );
+                let message = match &form {
+                    NotConformForm::Bound {
+                        error_side: Some(_),
+                        ..
+                    } => format!("`{ty}` is not an error type"),
+                    _ => format!("`{ty}` does not conform to `{interface}`"),
+                };
+                let d = Diagnostic::coded(code, at, message);
                 match form {
                     NotConformForm::Inherited {
                         via,
@@ -4669,6 +4766,7 @@ impl From<DiagnosticKind> for Diagnostic {
                         add,
                         needs,
                         array_iterator_help,
+                        error_side,
                     } => {
                         let d = match label {
                             Some(label) => d.with_label(label.text(&ty, &interface)),
@@ -4692,7 +4790,11 @@ impl From<DiagnosticKind> for Diagnostic {
                         if array_iterator_help {
                             d.with_help("bound it by `Iterable` instead")
                         } else {
-                            match conform_help(add.as_ref(), make.as_ref()) {
+                            let help = match &error_side {
+                                Some(side) => side.help(),
+                                None => conform_help(add.as_ref(), make.as_ref()),
+                            };
+                            match help {
                                 Some(help) => d.with_help(help),
                                 None => d,
                             }
@@ -6695,6 +6797,22 @@ impl From<DiagnosticKind> for Diagnostic {
                             },
                         ],
                     }),
+                    Some(MismatchFix::Wrap { wrapper, value }) => d.with_fix(Fix {
+                        message: format!(
+                            "a value gets only one wrapper: if the types are right, wrap it in `{wrapper}(...)`"
+                        ),
+                        safe: false,
+                        edits: vec![
+                            Edit {
+                                span: Span::new(value.start(), value.start()),
+                                replacement: format!("{wrapper}("),
+                            },
+                            Edit {
+                                span: Span::new(value.end(), value.end()),
+                                replacement: ")".to_string(),
+                            },
+                        ],
+                    }),
                     Some(MismatchFix::WrapInString(value)) => d.with_fix(Fix {
                         message: "use interpolation".to_string(),
                         safe: true,
@@ -7188,12 +7306,45 @@ impl From<DiagnosticKind> for Diagnostic {
                 Diagnostic::coded(code, at, format!("cannot infer `T` for `{callee}`"))
                     .with_help("annotate the optional's type, as in `let x: i64?? = Some(None)`")
             }
+            DiagnosticKind::OneErrorType { second } => {
+                Diagnostic::coded(code, second, "a result has one error type")
+                    .with_label("second error type")
+                    .with_help("declare one enum with a variant for each cause")
+            }
+            DiagnosticKind::CatchAllSpelling { at, alias_use: _ } => {
+                // Stage 5 uses `alias_use` when offering the `AnyError` fix at alias uses.
+                Diagnostic::coded(code, at, "`any Error` cannot be an error type")
+                    .with_label("an interface value")
+                    .with_help(
+                        "declare an enum that conforms to `Error`, or use a type parameter `E: Error`",
+                    )
+            }
+            DiagnosticKind::UnusedResult { at, call, pass_up } => {
+                let (message, ignore) = match call {
+                    Some(name) => (
+                        format!("the result of `{name}` may be a failure and is not used"),
+                        format!("`let _ = {name}(...)`"),
+                    ),
+                    None => (
+                        "this result may be a failure and is not used".to_string(),
+                        "`let _ = ...`".to_string(),
+                    ),
+                };
+                let help = if pass_up {
+                    format!("pass the failure up with `?`, or ignore it on purpose: {ignore}")
+                } else {
+                    format!("ignore it on purpose: {ignore}")
+                };
+                Diagnostic::coded(code, at, message)
+                    .with_label("may be a failure")
+                    .with_help(help)
+            }
             DiagnosticKind::CannotInferResult { param, variant, at } => Diagnostic::coded(
                 code,
                 at,
                 format!("cannot infer `{param}` for `{variant}`"),
             )
-            .with_help("annotate the result's type, as in `let r: Result<i64, string> = Ok(...)`"),
+            .with_help("annotate the result's type, as in `let r: i64 | string = Ok(...)`"),
             DiagnosticKind::UnwrapNeedsOptional {
                 keyword,
                 found,
@@ -8019,7 +8170,27 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::CommentInInterpolation { at } => {
                 Diagnostic::coded(code, at, "a comment cannot appear inside an interpolation")
             }
-            DiagnosticKind::PrintsOptional { value, at } => {
+            DiagnosticKind::PrintsOptional {
+                value,
+                at,
+                result: true,
+            } => {
+                let (subject, fallback) = match value {
+                    Some(path) => (format!("`{path}`"), format!("`{path} ?? ...`")),
+                    None => ("this value".to_string(), "`?? ...`".to_string()),
+                };
+                Diagnostic::coded(
+                    code,
+                    at,
+                    format!("{subject} is a result, so this writes `Ok(...)` or `Err(...)`"),
+                )
+                .with_help(format!("{fallback} or `match`"))
+            }
+            DiagnosticKind::PrintsOptional {
+                value,
+                at,
+                result: false,
+            } => {
                 let (subject, call) = match value {
                     Some(path) => (format!("`{path}`"), format!("`{path}.to_string()`")),
                     None => ("this value".to_string(), "`.to_string()` on the value".to_string()),
@@ -8659,8 +8830,57 @@ impl From<DiagnosticKind> for Diagnostic {
                     None => warning,
                 }
             }
-            DiagnosticKind::AlwaysMatches { keyword, at, plain } => match keyword {
-                Unwrap::IfLet | Unwrap::LetElse => {
+            DiagnosticKind::AlwaysMatches { keyword, at, plain } => match (keyword, plain) {
+                (Unwrap::Let, _) => unreachable!("a `let` with no `else` reports E0174, not E0131"),
+                (
+                    keyword,
+                    Plain::Result {
+                        ty,
+                        operand,
+                        name,
+                        optional,
+                        mutable,
+                    },
+                ) => {
+                    let d = Diagnostic::coded(
+                        code,
+                        at,
+                        format!(
+                            "`{}` on a result needs `Ok(...)` or `Err(...)`",
+                            keyword.word()
+                        ),
+                    )
+                    .with_label(format!("this binds the whole `{ty}`"))
+                    .with_secondary(operand, format!("this is `{ty}`"));
+                    if optional {
+                        let why = match keyword {
+                            Unwrap::WhileLet => "to stop at the end",
+                            Unwrap::IfLet => "to skip `None`",
+                            Unwrap::LetElse => "to run the `else` on `None`",
+                            Unwrap::Let => unreachable!(),
+                        };
+                        if mutable {
+                            d.with_help(format!(
+                                "bind with `let Ok(Some({name})) = ... else {{ ... }}` without `mut` {why}, or `let Ok({name}) = ...` to keep `None`"
+                            ))
+                        } else {
+                            d.with_help(format!(
+                                "write `Ok(Some({name}))` {why}, or `Ok({name})` to keep `None`"
+                            ))
+                        }
+                    } else if mutable {
+                        d.with_help(format!(
+                            "bind with `let Ok({name}) = ... else {{ ... }}` without `mut`, or use `match`"
+                        ))
+                    } else {
+                        d.with_fix(safe_fix(
+                            &format!("to ignore a failure on purpose, write `Ok({name})`"),
+                            at,
+                            &format!("Ok({name})"),
+                        ))
+                    }
+                }
+                (Unwrap::IfLet | Unwrap::LetElse, plain) => {
                     let d = Diagnostic::coded(
                         code,
                         at,
@@ -8677,14 +8897,14 @@ impl From<DiagnosticKind> for Diagnostic {
                                 unsafe_fix(message, span, "")
                             })
                         }
+                        Plain::Result { .. } => unreachable!(),
                     }
                 }
-                Unwrap::WhileLet => Diagnostic::coded(
+                (Unwrap::WhileLet, _) => Diagnostic::coded(
                     code,
                     at,
                     "`while let` always matches here, so the pattern never ends the loop",
                 ),
-                Unwrap::Let => unreachable!("a `let` with no `else` reports E0174, not E0131"),
             },
             DiagnosticKind::ForeignRange { form, at } => match form {
                 ForeignRange::Exclusive { start, end, remove } => {

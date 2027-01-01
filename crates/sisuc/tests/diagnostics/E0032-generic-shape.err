@@ -21,11 +21,13 @@ error[E0032]: expected `Box<i64>`, found `bool`
 27 |     print(k(5, id(true)))
    |                ^^^^^^^^
 
-error[E0032]: expected `Result<i64, string>`, found `bool`
-  --> E0032-generic-shape.sisu:28:16
+error[E0032]: the arguments for `U` of this call have different types
+  --> E0032-generic-shape.sisu:28:11
    |
 28 |     print(e(5, id(true)))
-   |                ^^^^^^^^
+   |           ^ -  -------- this argument gives `U` the type `bool`
+   |             |
+   |             `i64`
 
 sisu: 4 errors
 sisu: for more on a code, run `sisu explain <code>`: E0032, E0154

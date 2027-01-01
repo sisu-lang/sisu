@@ -36,7 +36,7 @@ fn nested<U, V>(_a: U, b: Two<Two<U, V>, i64>) -> U {
     }
 }
 
-fn f<T>(r: Result<Result<T, bool>, string>) -> T? {
+fn f<T>(r: Result<Result<T, string>, string>) -> T? {
     match r {
         Ok(Ok(t)) => Some(t)
         _ => None

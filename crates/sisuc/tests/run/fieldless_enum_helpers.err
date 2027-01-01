@@ -1,4 +1,4 @@
-fieldless_enum_helpers.sisu:193:17: Kind.Large = Large
-fieldless_enum_helpers.sisu:195:9: os = [None, Small, Large]
-fieldless_enum_helpers.sisu:196:9: Some(Kind.Small) = Small
-fieldless_enum_helpers.sisu:197:9: true == false = false
+fieldless_enum_helpers.sisu:195:17: Kind.Large = Large
+fieldless_enum_helpers.sisu:197:9: os = [None, Small, Large]
+fieldless_enum_helpers.sisu:198:9: Some(Kind.Small) = Small
+fieldless_enum_helpers.sisu:199:9: true == false = false

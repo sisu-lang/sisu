@@ -1,17 +1,17 @@
 error[E0156]: `convert` on `Celsius` could come from `Convert<Fahrenheit>` or `Convert<Kelvin>`
-  --> E0156-convert.sisu:31:15
+  --> E0156-convert.sisu:27:15
    |
-31 |     let x = c.convert()
+27 |     let x = c.convert()
    |               ^^^^^^^
    |
    = help: `Convert<Fahrenheit>` gives `Fahrenheit` and `Convert<Kelvin>` gives `Kelvin`; write the type of the result to pick one
 help: write `: Fahrenheit` to pick `Convert<Fahrenheit>`
    |
-31 |     let x: Fahrenheit = c.convert()
+27 |     let x: Fahrenheit = c.convert()
    |          ++++++++++++
 help: write `: Kelvin` to pick `Convert<Kelvin>`
    |
-31 |     let x: Kelvin = c.convert()
+27 |     let x: Kelvin = c.convert()
    |          ++++++++
 
 sisu: 1 error

@@ -1,0 +1,15 @@
+// GIVEN a local `r` whose type is a result
+// WHEN `r` stands alone as a statement
+// THEN E0209 reports the unused result without naming a call
+enum SaveError: Error {
+    Full
+}
+
+fn save() -> unit | SaveError {
+    Err(SaveError.Full)
+}
+
+fn main() {
+    let r = save()
+    r
+}

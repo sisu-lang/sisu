@@ -1,7 +1,3 @@
-interface Convert<T> {
-    fn convert(self) -> T
-}
-
 struct Box<T> {
     value: T
 }

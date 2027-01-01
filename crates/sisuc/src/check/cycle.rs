@@ -2101,6 +2101,9 @@ impl Checker<'_> {
             for (m, (requirement, &method)) in
                 requirements.iter().zip(&conformance.methods).enumerate()
             {
+                let tir::Meets::Own(method) = method else {
+                    continue;
+                };
                 let sig = &self.signatures[method.0];
                 let owned = sig.type_params.len() - sig.own;
                 let params = graph.first[method.0];

@@ -1,0 +1,10 @@
+warning[W0015]: `r` is a result, so this writes `Ok(...)` or `Err(...)`
+  --> W0015-result.sisu:10:13
+   |
+10 |     print("{r}")
+   |             ^
+   |
+   = help: `r ?? ...` or `match`
+
+sisu: 1 warning
+sisu: for more on a code, run `sisu explain <code>`: W0015

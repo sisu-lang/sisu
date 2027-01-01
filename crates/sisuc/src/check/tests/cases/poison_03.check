@@ -1398,6 +1398,7 @@ fn main() {}
 === expect errors ===
 E0004 30:1
 E0053 41:17
+E0154 41:17
 === case a_typed_poisoned_part_should_fail_only_a_call [28: typed bound receiver] ===
 mode: checked_with_prelude
 === source ===

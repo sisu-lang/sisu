@@ -1,0 +1,10 @@
+// GIVEN a result type whose error type is the bare interface `Error`
+// WHEN `sisu check` runs
+// THEN it reports E0147 without suggesting `any Error`
+fn load() -> i64 | Error {
+    Ok(1)
+}
+
+fn main() {
+    print(load() ?? 0)
+}

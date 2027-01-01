@@ -85,13 +85,25 @@ impl Checker<'_> {
                 if t.params.len() == 1 && p == Type::intern(TypeKind::Param(t.params[0], 0)))
         });
         let expected_resolved = site.expected.ty().map(|ty| self.resolved(ty));
+        let expected_opt = expected_resolved.and_then(|ty| {
+            let opt = if matches!(ty.kind(), TypeKind::Optional(_)) {
+                ty
+            } else {
+                self.one_layer(ty)?
+            };
+            match opt.kind() {
+                TypeKind::Optional(payload) => Some((ty, opt, payload)),
+                _ => None,
+            }
+        });
         let (arg, found, list) = self.with_expr_flags(
             |f| f.some_payload = Some((span, args[0].value.span)),
             |c| {
-                Ok(match expected_resolved.map(|ty| (ty, ty.kind())) {
-                    // An expected `T?` fixes `T`, so a literal in the argument takes that type: the
-                    // generic call would type an `if` of integer literals by their default first.
-                    Some((want, TypeKind::Optional(payload)))
+                Ok(match expected_opt {
+                    // An expected `T?` or `T? | E` fixes `T`, so a literal in the argument takes
+                    // that type: the generic call would type an `if` of integer literals by their
+                    // default first.
+                    Some((want, opt, payload))
                         if site.written.is_empty() && !want.holds_hole() && plain =>
                     {
                         let e = &args[0].value;
@@ -107,7 +119,12 @@ impl Checker<'_> {
                         });
                         let guide = if payload.holds_infer() {
                             c.pick_guide(span).map(|(ty, mode)| {
-                                (e.span, super::payload(ty), mode.inside_container())
+                                let unwrapped = if matches!(ty.kind(), TypeKind::Optional(_)) {
+                                    ty
+                                } else {
+                                    c.one_layer(ty).unwrap_or(ty)
+                                };
+                                (e.span, super::payload(unwrapped), mode.inside_container())
                             })
                         } else {
                             None
@@ -121,7 +138,7 @@ impl Checker<'_> {
                             Expectation::Required(payload, Origin::None),
                         ));
                         c.pop_write_target(pushed);
-                        (checked, want, TypeArgs::NONE)
+                        (checked, opt, TypeArgs::NONE)
                     }
                     // A member gives its argument `Member`: the payload stays open, as the
                     // argument does.

@@ -453,7 +453,7 @@ fn main() {
     let prelude = prelude_program(PRELUDE_SOURCE);
     let mut checker = Checker::new(&program, src, &prelude.text);
     let items: Vec<&ast::Item> = program.items.iter().chain(&prelude.program.items).collect();
-    let declared = checker.declare_items(&items, program.items.len(), &program.broken);
+    let (declared, _) = checker.declare_items(&items, program.items.len(), &program.broken);
     (checker.lowered_enums, checker.lowered_structs) = checker.lower_types();
     for (i, &(f, owner)) in declared.iter().enumerate() {
         drop(checker.method_or_function(f, tir::FuncId(i), owner));

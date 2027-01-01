@@ -1,0 +1,10 @@
+error[E0154]: `string | string` is not an error type
+ --> E0154-error-type-result.sisu:4:20
+  |
+4 | fn load() -> i64 | (string | string) {
+  |                    ^^^^^^^^^^^^^^^^^ does not conform to `Error`
+  |
+  = help: use `string` for a message, or an enum that conforms to `Error`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0154

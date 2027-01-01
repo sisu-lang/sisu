@@ -190,8 +190,16 @@ fn below$i(k: i64) -> i64? {
     if k > 0 { k - 1 } else { None }
 }
 
+enum ParseErr$i: Error {
+    Bad(i64)
+}
+
 fn parse$i(k: i64) -> Result<i64, string> {
     if k > 0 { Result.Ok(k) } else { Result.Err("none") }
+}
+
+fn parse_err$i(k: i64) -> i64 | ParseErr$i {
+    if k > 0 { k } else { Err(ParseErr$i.Bad(k)) }
 }
 
 struct Disc$i: Eq, Ord {
@@ -242,6 +250,12 @@ fn step$i(x: i64) -> i64 {
         Result.Ok(v) => v - K$i
         Result.Err(_) => 1
     }
+    let parsed_err = (parse_err$i(K$i) ?? 0) - K$i
+    let parsed_if = if let Ok(pv) = parse_err$i(K$i) { pv - K$i } else { 1 }
+    let parsed_match = match parse_err$i(K$i) {
+        Ok(pv) => pv - K$i
+        Err(_) => 1
+    }
     let gauge = both$i(Dial$i(n: K$i)) - both$i(Bar$i(n: K$i)) + unit_of$i(Dial$i(n: K$i)) - K$i + unit_of$i(Bar$i(n: K$i)).len() - 1
     let top = (largest$i([Disc$i(r: K$i), Disc$i(r: 0)]) ?? Disc$i(r: 0)).r - K$i + (largest$i([0, K$i, 1]) ?? 0) - K$i
     let kept = if [Disc$i(r: top)] == [Disc$i(r: 0)] { 0 } else { 1 }
@@ -255,7 +269,7 @@ fn step$i(x: i64) -> i64 {
     if shown < 0 {
         let _ = dbg(q)
     }
-    let generic = t.size() + u.size() - 3 + q.b - K$i + parsed + peeled + gauge + top + kept + rowed + tagged - 3 + (if shown > 0 { 0 } else { 1 })
+    let generic = t.size() + u.size() - 3 + q.b - K$i + parsed + parsed_err + parsed_if + parsed_match + peeled + gauge + top + kept + rowed + tagged - 3 + (if shown > 0 { 0 } else { 1 })
     step$((i - 1))(x + (c?.get() ?? 0) + zero + generic)
 }
 SISU

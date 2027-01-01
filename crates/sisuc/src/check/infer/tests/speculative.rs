@@ -459,13 +459,14 @@ fn unify_speculative_should_stop_on_union_bind_closed_and_queue_wake_budget() {
     let assoc_k = |base, k| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::NONE, k));
 
     // Closed bind + `closed_queue` + `queue_woken_keys` sweep across every stop point.
-    let mut table = Table::default();
-    let v0 = table.fresh(Kind::Int, at(0));
-    let wrapped = boxed(v0);
     let target = assoc_k(boxed(Type::U8), 0);
-    let a = assoc_k(wrapped, 0);
-    let lhs = pair(v0, a);
-    let rhs = pair(Type::U8, Type::STRING);
+    let make_closed = || {
+        let mut table = Table::default();
+        let v0 = table.fresh(Kind::Int, at(0));
+        let a = assoc_k(boxed(v0), 0);
+        (table, v0, pair(v0, a), pair(Type::U8, Type::STRING))
+    };
+    let (mut table, _, lhs, rhs) = make_closed();
     let norm = |ty: Type, _: &mut Option<&mut usize>| Ok((ty == target).then_some(Type::STRING));
     let mut full = 256;
     assert_eq!(
@@ -474,6 +475,8 @@ fn unify_speculative_should_stop_on_union_bind_closed_and_queue_wake_budget() {
     );
     let exact = 256 - full;
     for start in 0..exact {
+        // Fresh table per stop point so unchanged rollbacks do not warm `rebuilt` across probes.
+        let (mut table, v0, lhs, rhs) = make_closed();
         let mut rem = start;
         assert_eq!(
             table.unify_speculative(lhs, rhs, &mut rem, norm, |_, _, _| false),
@@ -483,6 +486,7 @@ fn unify_speculative_should_stop_on_union_bind_closed_and_queue_wake_budget() {
         assert_eq!(rem, 0);
         assert_eq!(table.resolve(v0), v0);
     }
+    let (mut table, v0, lhs, rhs) = make_closed();
     let mut rem = exact;
     assert_eq!(
         table.unify_speculative(lhs, rhs, &mut rem, norm, |_, _, _| false),
@@ -492,22 +496,27 @@ fn unify_speculative_should_stop_on_union_bind_closed_and_queue_wake_budget() {
     assert_eq!(table.resolve(v0), v0);
 
     // `Undo::Union` merging deferred parents across every stop point.
-    let u0 = table.fresh(Kind::Any, at(1));
-    let u1 = table.fresh(Kind::Any, at(2));
-    let u_lhs = pair(
-        u0,
-        pair(
-            pair(assoc_k(u0, 0), assoc_k(u0, 1)),
-            pair(assoc_k(u1, 0), assoc_k(u1, 1)),
-        ),
-    );
-    let u_rhs = pair(
-        u1,
-        pair(
-            pair(Type::STRING, Type::STRING),
-            pair(Type::STRING, Type::STRING),
-        ),
-    );
+    let make_union = || {
+        let mut table = Table::default();
+        let u0 = table.fresh(Kind::Any, at(1));
+        let u1 = table.fresh(Kind::Any, at(2));
+        let u_lhs = pair(
+            u0,
+            pair(
+                pair(assoc_k(u0, 0), assoc_k(u0, 1)),
+                pair(assoc_k(u1, 0), assoc_k(u1, 1)),
+            ),
+        );
+        let u_rhs = pair(
+            u1,
+            pair(
+                pair(Type::STRING, Type::STRING),
+                pair(Type::STRING, Type::STRING),
+            ),
+        );
+        (table, u0, u1, u_lhs, u_rhs)
+    };
+    let (mut table, _, _, u_lhs, u_rhs) = make_union();
     let mut full = 256;
     assert_eq!(
         table.unify_speculative(u_lhs, u_rhs, &mut full, |_, _| Ok(None), |_, _, _| true),
@@ -515,6 +524,8 @@ fn unify_speculative_should_stop_on_union_bind_closed_and_queue_wake_budget() {
     );
     let exact = 256 - full;
     for start in 0..exact {
+        // Fresh table per stop point so unchanged rollbacks do not warm `rebuilt` across probes.
+        let (mut table, u0, u1, u_lhs, u_rhs) = make_union();
         let mut rem = start;
         assert_eq!(
             table.unify_speculative(u_lhs, u_rhs, &mut rem, |_, _| Ok(None), |_, _, _| true),
@@ -535,46 +546,65 @@ fn unify_speculative_should_stop_on_wake_dirty_assoc_and_final_conflict_budget()
 
     // Phase-2 dirty wakeup through `queue`, `phase2_parents`, `assoc_keys`, `candidate_keys`,
     // `side_progress`, and budgeted `normalize`.
-    let mut table = Table::default();
-    let v0 = table.fresh(Kind::Int, at(0));
-    let v1 = table.fresh(Kind::Int, at(1));
-    let a = assoc(pair(v0, v1));
-    let partial = assoc(pair(Type::U8, v1));
-    let lhs = pair(v0, a);
-    let rhs = pair(Type::U8, Type::STRING);
-    let norm = |ty: Type, budget: &mut Option<&mut usize>| {
-        spend_budget(budget, 1).map_err(|BudgetExhausted| UnifyStop::Budget)?;
-        Ok((ty == partial).then_some(Type::STRING))
+    let make_dirty = || {
+        let mut table = Table::default();
+        let v0 = table.fresh(Kind::Int, at(0));
+        let v1 = table.fresh(Kind::Int, at(1));
+        let a = assoc(pair(v0, v1));
+        let partial = assoc(pair(Type::U8, v1));
+        (
+            table,
+            v0,
+            pair(v0, a),
+            pair(Type::U8, Type::STRING),
+            partial,
+        )
     };
+    let norm_budget = |partial: Type| {
+        move |ty: Type, budget: &mut Option<&mut usize>| {
+            spend_budget(budget, 1).map_err(|BudgetExhausted| UnifyStop::Budget)?;
+            Ok((ty == partial).then_some(Type::STRING))
+        }
+    };
+    let (mut table, _, lhs, rhs, partial) = make_dirty();
     let mut full = 256;
     assert_eq!(
-        table.unify_speculative(lhs, rhs, &mut full, norm, |_, _, _| true),
+        table.unify_speculative(lhs, rhs, &mut full, norm_budget(partial), |_, _, _| true),
         Some(true),
     );
     let exact = 256 - full;
     for start in 0..exact {
+        // Fresh table per stop point so unchanged rollbacks do not warm `rebuilt` across probes.
+        let (mut table, v0, lhs, rhs, partial) = make_dirty();
         let mut rem = start;
         assert_eq!(
-            table.unify_speculative(lhs, rhs, &mut rem, norm, |_, _, _| true),
+            table.unify_speculative(lhs, rhs, &mut rem, norm_budget(partial), |_, _, _| true),
             None,
             "dirty-wake budget {start} (exact {exact}) should stop cleanly"
         );
         assert_eq!(rem, 0);
         assert_eq!(table.resolve(v0), v0);
     }
+    let (mut table, _, lhs, rhs, partial) = make_dirty();
     let mut rem = exact;
     assert_eq!(
-        table.unify_speculative(lhs, rhs, &mut rem, norm, |_, _, _| true),
+        table.unify_speculative(lhs, rhs, &mut rem, norm_budget(partial), |_, _, _| true),
         Some(true),
     );
     assert_eq!(rem, 0);
 
     // Two-sided `eq_progress` in `wake_dirty_assoc` (`Undo::Union` makes both sides equal).
-    let w0 = table.fresh(Kind::Int, at(2));
-    let w1 = table.fresh(Kind::Int, at(3));
-    let w2 = table.fresh(Kind::Int, at(4));
-    let eq_lhs = pair(w0, assoc(pair(w0, w2)));
-    let eq_rhs = pair(w1, assoc(pair(w1, w2)));
+    let make_eq = || {
+        let mut table = Table::default();
+        let (w0, w1, w2) = (
+            table.fresh(Kind::Int, at(2)),
+            table.fresh(Kind::Int, at(3)),
+            table.fresh(Kind::Int, at(4)),
+        );
+        let (eq_lhs, eq_rhs) = (pair(w0, assoc(pair(w0, w2))), pair(w1, assoc(pair(w1, w2))));
+        (table, w0, w1, eq_lhs, eq_rhs)
+    };
+    let (mut table, _, _, eq_lhs, eq_rhs) = make_eq();
     let mut full = 256;
     assert_eq!(
         table.unify_speculative(eq_lhs, eq_rhs, &mut full, |_, _| Ok(None), |_, _, _| true),
@@ -582,6 +612,8 @@ fn unify_speculative_should_stop_on_wake_dirty_assoc_and_final_conflict_budget()
     );
     let exact = 256 - full;
     for start in 0..exact {
+        // Fresh table per stop point so unchanged rollbacks do not warm `rebuilt` across probes.
+        let (mut table, w0, w1, eq_lhs, eq_rhs) = make_eq();
         let mut rem = start;
         assert_eq!(
             table.unify_speculative(eq_lhs, eq_rhs, &mut rem, |_, _| Ok(None), |_, _, _| true),
@@ -593,6 +625,7 @@ fn unify_speculative_should_stop_on_wake_dirty_assoc_and_final_conflict_budget()
     }
 
     // Deferred conflict exit resolves both deferred sides under budget.
+    let (mut table, v0, lhs, rhs, _) = make_dirty();
     let mut full = 256;
     assert_eq!(
         table.unify_speculative(lhs, rhs, &mut full, |_, _| Ok(None), |_, _, _| false),

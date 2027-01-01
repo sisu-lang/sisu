@@ -1,0 +1,12 @@
+error[E0131]: `if let` on a result needs `Ok(...)` or `Err(...)`
+  --> E0131-result-optional.sisu:13:12
+   |
+13 |     if let text = load() {
+   |            ^^^^   ------ this is `string? | LoadError`
+   |            |
+   |            this binds the whole `string? | LoadError`
+   |
+   = help: write `Ok(Some(text))` to skip `None`, or `Ok(text)` to keep `None`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0131

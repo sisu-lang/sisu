@@ -878,7 +878,7 @@ mode: checked_with_prelude
 === source ===
 fn main() {
     let x = 1
-    let _: Result<i64, bool> = Result<i64, bool>.Ok(({
+    let _: Result<i64, string> = Result<i64, string>.Ok(({
         let y: char = true
         x
     }))

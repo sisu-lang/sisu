@@ -3,10 +3,6 @@ interface Source {
     fn next(self) -> Item?
 }
 
-interface Convert<T> {
-    fn convert(self) -> T
-}
-
 struct Peek<S> {
     inner: S
 }

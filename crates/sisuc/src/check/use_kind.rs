@@ -4,6 +4,7 @@ use super::Checker;
 use super::any::any_target;
 use super::expectation::Expectation;
 use super::place::Change;
+use crate::tir::EnumId;
 
 /// How the program uses the local that a name stands for. The lookup of the name gets it, so a
 /// local with no type can settle by the rule of its position.
@@ -44,10 +45,16 @@ impl Use {
         }
     }
 
-    /// `self`, with a read where an `any I` or `(any I)?` is required made a `ToAny`.
-    pub(super) fn converted(self) -> Self {
+    /// `self`, with a read where an `any I`, `(any I)?`, or `(any I) | E` is required made a
+    /// `ToAny`.
+    pub(super) fn converted(self, result: Option<EnumId>) -> Self {
         match self {
-            Self::Read(expected) if expected.ty().and_then(any_target).is_some() => {
+            Self::Read(expected)
+                if expected
+                    .ty()
+                    .and_then(|ty| any_target(ty, result))
+                    .is_some() =>
+            {
                 Self::ToAny(expected)
             }
             _ => self,
@@ -91,13 +98,18 @@ mod tests {
     #[test]
     fn converted_should_keep_a_read_that_needs_no_conversion() {
         let read = Use::Read(Expectation::Required(Type::I64, Origin::None));
-        assert_eq!(read.converted(), read);
-        assert_eq!(Use::Write.converted(), Use::Write);
+        assert_eq!(read.converted(None), read);
+        assert_eq!(Use::Write.converted(None), Use::Write);
     }
 
     #[test]
     fn converted_should_make_a_read_under_an_any_type_a_conversion() {
         let any = Type::intern(TypeKind::Any(InterfaceId(0), TypeArgs::NONE));
+        let result_id = EnumId(7);
+        let result_any = Type::intern(TypeKind::Enum(
+            result_id,
+            TypeArgs::intern(&[any, Type::STRING]),
+        ));
         let required = |ty| Use::Read(Expectation::Required(ty, Origin::None));
         let table = [
             (
@@ -108,10 +120,18 @@ mod tests {
                 required(Type::optional(any)),
                 Use::ToAny(Expectation::Required(Type::optional(any), Origin::None)),
             ),
+            (
+                required(result_any),
+                Use::ToAny(Expectation::Required(result_any, Origin::None)),
+            ),
+            (
+                required(Type::optional(result_any)),
+                required(Type::optional(result_any)),
+            ),
             (required(Type::array(any)), required(Type::array(any))),
         ];
         for (i, (read, want)) in table.into_iter().enumerate() {
-            assert_eq!(read.converted(), want, "row {i}");
+            assert_eq!(read.converted(Some(result_id)), want, "row {i}");
         }
     }
 }

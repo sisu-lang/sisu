@@ -606,6 +606,15 @@ impl Gen<'_> {
         }
         if *ty != Ty::Unit && ty.least() <= max {
             rules.push(Rule::Coalesce);
+            if self.scope.vars.iter().any(|var| {
+                matches!(
+                    &var.ty,
+                    Ty::Enum { applied: Some(a), .. }
+                        if a.generic == RESULT && a.args[0] == *ty
+                ) && var.size <= max
+            }) {
+                rules.extend([Rule::Coalesce; 2]);
+            }
             rules.push(Rule::Index);
         }
         if !self.callees(ty, max).is_empty() {
@@ -1245,6 +1254,29 @@ impl Gen<'_> {
             self.conditionally(Self::jump_operand);
             self.w.text(")");
             return Info::of(&[lhs], lhs.size, false);
+        }
+        let result_vars: Vec<usize> = (0..self.scope.vars.len())
+            .filter(|&v| {
+                matches!(
+                    &self.scope.vars[v].ty,
+                    Ty::Enum { applied: Some(a), .. }
+                        if a.generic == RESULT && a.args[0] == *ty
+                ) && self.scope.vars[v].size <= max
+            })
+            .collect();
+        if !result_vars.is_empty() && self.pick(2) == 0 {
+            let v = result_vars[self.pick(result_vars.len())];
+            let (name, lhs_size) = (self.scope.vars[v].name.clone(), self.scope.vars[v].size);
+            self.w.text("(");
+            let start = self.here();
+            self.w.text(&name);
+            let end = self.here();
+            self.record(Kind::Local, start..end, start);
+            self.w.text(" ?? ");
+            self.ctx.synth = false;
+            let rhs = self.conditionally(|g| g.expr(ty, max));
+            self.w.text(")");
+            return Info::of(&[Info::leaf(lhs_size), rhs], lhs_size.max(rhs.size), true);
         }
         let optional = match ty {
             Ty::Optional(_) => ty.clone(),

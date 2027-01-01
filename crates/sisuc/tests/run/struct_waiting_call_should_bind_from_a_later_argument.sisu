@@ -7,7 +7,7 @@ struct Two<A, B> {
     a: [A]
     b: B
 }
-fn mk<E>() -> Result<i64, E> { Ok(7) }
+fn mk<E: Error>() -> Result<i64, E> { Ok(7) }
 fn mk2<X>() -> Two<X, bool> { Two(a: [], b: true) }
 fn g<T>(c: Two<T, bool>, d: Result<T, string>) -> i64 {
     let flag = if c.b { 1 } else { 0 }

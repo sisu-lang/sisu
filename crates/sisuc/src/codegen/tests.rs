@@ -146,6 +146,8 @@ enum Tags {
     B(u8)
 }
 
+extend Mixed: Error {}
+
 fn main() {
     let s = Scalars.E
     let m = Mixed.Leaf(s, 1)

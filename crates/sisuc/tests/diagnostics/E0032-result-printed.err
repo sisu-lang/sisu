@@ -1,0 +1,34 @@
+error[E0032]: expected `bool`, found `i64 | ParseError`
+  --> E0032-result-printed.sisu:21:5
+   |
+20 | fn f1(x: Result<i64, ParseError>) -> bool {
+   |                                      ---- `f1` returns `bool`
+21 |     x
+   |     ^
+
+error[E0032]: expected `bool`, found `(i64 | E)?`
+  --> E0032-result-printed.sisu:25:5
+   |
+24 | fn f2(x: Option<Result<i64, E>>) -> bool {
+   |                                     ---- `f2` returns `bool`
+25 |     x
+   |     ^
+
+error[E0032]: expected `bool`, found `i64? | E`
+  --> E0032-result-printed.sisu:29:5
+   |
+28 | fn f3(x: Result<Option<i64>, E>) -> bool {
+   |                                     ---- `f3` returns `bool`
+29 |     x
+   |     ^
+
+error[E0032]: expected `bool`, found `(i64 | A) | B`
+  --> E0032-result-printed.sisu:33:5
+   |
+32 | fn f4(x: Result<Result<i64, A>, B>) -> bool {
+   |                                        ---- `f4` returns `bool`
+33 |     x
+   |     ^
+
+sisu: 4 errors
+sisu: for more on a code, run `sisu explain <code>`: E0032

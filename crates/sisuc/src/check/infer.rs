@@ -1415,6 +1415,7 @@ impl Table {
         reason = "one arm per undo entry, so rollback reads in one place"
     )]
     pub(super) fn rollback(&mut self, to: Snapshot) {
+        let unchanged = self.log.len() == to.log;
         while self.log.len() > to.log {
             match self
                 .log
@@ -1597,11 +1598,20 @@ impl Table {
         self.final_added.truncate(to.final_added);
         self.final_unions.truncate(to.final_unions);
         let memo = &mut *self.rebuilt.borrow_mut();
-        for (open, ty, was) in memo.log.drain(to.memo..).rev() {
-            match was {
-                Some(entry) => memo.maps[open].insert(ty, entry),
-                None => memo.maps[open].remove(&ty),
-            };
+        if unchanged && to.open == 1 {
+            // Nothing changed since the outermost snapshot opened, so every cached rebuild stays
+            // valid at this table state.
+            memo.log.clear();
+        } else if unchanged {
+            // Keep these entries in `memo.log` so an enclosing snapshot still undoes them if it
+            // rolls back after mutating the table.
+        } else {
+            for (open, ty, was) in memo.log.drain(to.memo..).rev() {
+                match was {
+                    Some(entry) => memo.maps[open].insert(ty, entry),
+                    None => memo.maps[open].remove(&ty),
+                };
+            }
         }
         let local_memo = &mut *self.local_holds.borrow_mut();
         for (ty, was) in local_memo.log.drain(to.local_memo..).rev() {

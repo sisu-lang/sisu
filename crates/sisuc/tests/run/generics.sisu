@@ -104,10 +104,6 @@ fn biggest<T: Shape & Ord>(xs: [T]) {
     }
 }
 
-interface Convert<T> {
-    fn convert(self) -> T
-}
-
 struct Fahrenheit {
     degrees: f64
 }

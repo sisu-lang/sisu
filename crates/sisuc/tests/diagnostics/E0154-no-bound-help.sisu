@@ -1,7 +1,3 @@
-interface Convert<T> {
-    fn convert(self) -> T
-}
-
 fn show<T: Convert<i64>>(item: T) -> i64 {
     0
 }

@@ -120,11 +120,12 @@ pub(super) enum LetValue {
     },
     /// Tests the value, of type `ty` (`None` is `Error`), against the pattern. `raw_ty` preserves
     /// inference variables from the scrutinee local. `open_at` holds the scrutinee span when `ty`
-    /// started as a bare open `Any`.
+    /// started as a bare open `Any`. `operand` is the span of the tested value.
     Match {
         ty: Option<Type>,
         raw_ty: Option<Type>,
         open_at: Option<Span>,
+        operand: Span,
     },
 }
 
@@ -271,6 +272,7 @@ impl Checker<'_> {
             ty: position,
             raw_ty: raw_scrutinee,
             open_at: None,
+            operand: scrutinee.span,
         };
         let mut check_arm = |c: &mut Self, i: usize, expected: Expectation| {
             let arm = &arms[i];
@@ -746,6 +748,7 @@ impl Checker<'_> {
                     ty: Some(open),
                     raw_ty,
                     open_at: Some(value.span),
+                    operand: value.span,
                 },
                 false,
             ),
@@ -755,6 +758,7 @@ impl Checker<'_> {
                     ty,
                     raw_ty,
                     open_at: None,
+                    operand: value.span,
                 },
                 false,
             ),
@@ -780,6 +784,7 @@ impl Checker<'_> {
                         ty: None,
                         raw_ty: None,
                         open_at: None,
+                        operand: value.span,
                     },
                     true,
                 )
@@ -859,6 +864,7 @@ impl Checker<'_> {
                 ty,
                 raw_ty,
                 open_at,
+                operand,
             } => {
                 let snapshot = open_at.map(|_| self.table.snapshot());
                 let mut checked = self.pattern_in_scope(pattern, ty, raw_ty, word, arm, mutable);
@@ -899,15 +905,30 @@ impl Checker<'_> {
                     && !self.table.is_open_var(ty)
                     && self.always_matches(ty, pattern)
                 {
-                    // A name or `_` takes nothing apart, so a plain `let` does the same. A bare
-                    // variant is a name in the `ast` and a variant here.
-                    let plain = match (&pattern.kind, else_removal) {
-                        (
-                            tir::PatternKind::Bind(_) | tir::PatternKind::Wild,
-                            Some((span, safe)),
-                        ) => Plain::RemoveElse { span, safe },
-                        (tir::PatternKind::Bind(_) | tir::PatternKind::Wild, None) => Plain::Let,
-                        _ => Plain::No,
+                    let short = matches!(
+                        pattern.kind,
+                        tir::PatternKind::Bind(_) | tir::PatternKind::Wild
+                    );
+                    let plain = if short && let Some((ok, _)) = self.result_args(ty) {
+                        Plain::Result {
+                            ty: self.type_name(ty),
+                            operand,
+                            name: self.source.text(pattern.span).to_string(),
+                            optional: matches!(
+                                self.table.resolve(ok).kind(),
+                                TypeKind::Optional(_)
+                            ),
+                            mutable: mutable.is_some(),
+                        }
+                    } else if short {
+                        // A name or `_` takes nothing apart, so a plain `let` does the same. A
+                        // bare variant is a name in the `ast` and a variant here.
+                        match else_removal {
+                            Some((span, safe)) => Plain::RemoveElse { span, safe },
+                            None => Plain::Let,
+                        }
+                    } else {
+                        Plain::No
                     };
                     self.error(DiagnosticKind::AlwaysMatches {
                         keyword,
