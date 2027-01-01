@@ -763,63 +763,76 @@ impl SlotNode {
         self.move_only_count > 0 || (is_move && self.counted_count > 0)
     }
 
-    fn insert_held(&mut self, slot: CallSlot, depth: usize) {
+    fn insert_held(&mut self, slot: CallSlot, depth: usize, collapse_lit: bool) {
         tick();
         self.note(&slot);
         if depth == slot.steps.len() {
             self.entries.push(slot);
             return;
         }
-        let step = slot.steps[depth];
-        match step {
-            SlotStep::Field(f) => self
-                .fields
-                .entry(f)
-                .or_default()
-                .insert_held(slot, depth + 1),
-            SlotStep::LitIndex(lit) => self
-                .lit_indexes
-                .entry(lit)
-                .or_default()
-                .insert_held(slot, depth + 1),
-            SlotStep::LocalIndex(_) | SlotStep::AnyIndex => {
-                if let Some((_, child)) = self.dynamics.iter_mut().find(|(s, _)| *s == step) {
-                    child.insert_held(slot, depth + 1);
+        match slot.steps[depth] {
+            SlotStep::Field(f) => {
+                self.fields
+                    .entry(f)
+                    .or_default()
+                    .insert_held(slot, depth + 1, collapse_lit);
+            }
+            SlotStep::LitIndex(lit) if !collapse_lit => {
+                self.lit_indexes
+                    .entry(lit)
+                    .or_default()
+                    .insert_held(slot, depth + 1, collapse_lit);
+            }
+            SlotStep::LitIndex(_) | SlotStep::LocalIndex(_) | SlotStep::AnyIndex => {
+                if let Some((_, child)) = self.dynamics.iter_mut().find(|(s, _)| {
+                    tick();
+                    *s == SlotStep::AnyIndex
+                }) {
+                    child.insert_held(slot, depth + 1, collapse_lit);
                 } else {
                     let mut child = SlotNode::default();
-                    child.insert_held(slot, depth + 1);
-                    self.dynamics.push((step, child));
+                    child.insert_held(slot, depth + 1, collapse_lit);
+                    self.dynamics.push((SlotStep::AnyIndex, child));
                 }
             }
         }
     }
 
-    fn pop_held(&mut self, steps: &[SlotStep], depth: usize) -> Option<CallSlot> {
+    fn pop_held(
+        &mut self,
+        steps: &[SlotStep],
+        depth: usize,
+        collapse_lit: bool,
+    ) -> Option<CallSlot> {
         tick();
         let removed = if depth == steps.len() {
             self.entries.pop()
         } else {
-            let step = steps[depth];
-            match step {
+            match steps[depth] {
                 SlotStep::Field(f) => {
                     let child = self.fields.get_mut(&f)?;
-                    let r = child.pop_held(steps, depth + 1);
+                    let r = child.pop_held(steps, depth + 1, collapse_lit);
                     if child.entry_count == 0 {
                         self.fields.remove(&f);
                     }
                     r
                 }
-                SlotStep::LitIndex(lit) => {
+                SlotStep::LitIndex(lit) if !collapse_lit => {
                     let child = self.lit_indexes.get_mut(&lit)?;
-                    let r = child.pop_held(steps, depth + 1);
+                    let r = child.pop_held(steps, depth + 1, collapse_lit);
                     if child.entry_count == 0 {
                         self.lit_indexes.remove(&lit);
                     }
                     r
                 }
-                SlotStep::LocalIndex(_) | SlotStep::AnyIndex => {
-                    let pos = self.dynamics.iter().position(|(s, _)| *s == step)?;
-                    let r = self.dynamics[pos].1.pop_held(steps, depth + 1);
+                SlotStep::LitIndex(_) | SlotStep::LocalIndex(_) | SlotStep::AnyIndex => {
+                    let pos = self.dynamics.iter().position(|(s, _)| {
+                        tick();
+                        *s == SlotStep::AnyIndex
+                    })?;
+                    let r = self.dynamics[pos]
+                        .1
+                        .pop_held(steps, depth + 1, collapse_lit);
                     if self.dynamics[pos].1.entry_count == 0 {
                         self.dynamics.swap_remove(pos);
                     }
@@ -843,7 +856,10 @@ impl SlotNode {
             return None;
         }
         tick();
-        if let Some(prev) = self.entries.iter().find(|prev| prev.move_only || is_move) {
+        if let Some(prev) = self.entries.iter().find(|prev| {
+            tick();
+            prev.move_only || is_move
+        }) {
             return Some(prev);
         }
         if depth == steps.len() {
@@ -873,7 +889,10 @@ impl SlotNode {
             return None;
         }
         tick();
-        if let Some(prev) = self.entries.iter().find(|prev| prev.move_only || is_move) {
+        if let Some(prev) = self.entries.iter().find(|prev| {
+            tick();
+            prev.move_only || is_move
+        }) {
             return Some(prev);
         }
         self.fields
@@ -1585,6 +1604,7 @@ impl Checker<'_> {
             empty: EmptyState::new(func.locals.len(), mut_param_mask),
             held: HeldTrie::new(func.locals.len()),
             call_held_roots: FxHashMap::default(),
+            call_held_collapsed: FxHashMap::default(),
             call_held_frames: Vec::new(),
             loops: Vec::new(),
             pre_loops: Vec::new(),
@@ -1621,6 +1641,8 @@ struct MoveWalker<'a, 'c> {
     held: HeldTrie,
     /// Open calls' held reads indexed by root local for `O(depth)` lookup.
     call_held_roots: FxHashMap<LocalId, SlotNode>,
+    /// Open calls' held reads with all index steps collapsed to `AnyIndex`.
+    call_held_collapsed: FxHashMap<LocalId, SlotNode>,
     /// Stack of open calls' pushed held-read paths for `O(frame_size)` pop.
     call_held_frames: Vec<Vec<(LocalId, Vec<SlotStep>)>>,
     loops: Vec<LoopCtx>,
@@ -3132,18 +3154,17 @@ impl MoveWalker<'_, '_> {
                 self.walk_expr(rhs, Demand::Read);
                 self.pop_call_frame();
             }
-            ExprKind::Compare { operands, .. } | ExprKind::Math { operands, .. } => {
+            ExprKind::Compare { operands, .. }
+            | ExprKind::Math { operands, .. }
+            | ExprKind::Interpolate {
+                parts: operands, ..
+            } => {
                 self.push_call_frame();
                 for op in operands {
                     self.walk_expr(op, Demand::Read);
                     self.push_call_held(op);
                 }
                 self.pop_call_frame();
-            }
-            ExprKind::Interpolate { parts, .. } => {
-                for part in parts {
-                    self.walk_expr(part, Demand::Read);
-                }
             }
             ExprKind::Binary { op, lhs, rhs, .. } => {
                 if matches!(op, tir::BinaryOp::And | tir::BinaryOp::Or) {
@@ -3834,9 +3855,15 @@ impl MoveWalker<'_, '_> {
         };
         for (root, steps) in frame.into_iter().rev() {
             if let Some(trie) = self.call_held_roots.get_mut(&root) {
-                trie.pop_held(&steps, 0);
+                trie.pop_held(&steps, 0, false);
                 if trie.entry_count == 0 {
                     self.call_held_roots.remove(&root);
+                }
+            }
+            if let Some(trie) = self.call_held_collapsed.get_mut(&root) {
+                trie.pop_held(&steps, 0, true);
+                if trie.entry_count == 0 {
+                    self.call_held_collapsed.remove(&root);
                 }
             }
         }
@@ -3862,15 +3889,19 @@ impl MoveWalker<'_, '_> {
                 is_move_recv: false,
                 may_be_counted,
             };
+            self.call_held_collapsed
+                .entry(root)
+                .or_default()
+                .insert_held(slot.clone(), 0, true);
             self.call_held_roots
                 .entry(root)
                 .or_default()
-                .insert_held(slot, 0);
+                .insert_held(slot, 0, false);
         }
     }
 
     fn overlaps_any_held(&self, root: LocalId, fields: &[u32]) -> bool {
-        if let Some(trie) = self.call_held_roots.get(&root) {
+        if let Some(trie) = self.call_held_collapsed.get(&root) {
             let steps: Vec<SlotStep> = fields.iter().map(|&f| SlotStep::Field(f)).collect();
             if trie.find_held_overlap(&steps, 0, true).is_some() {
                 return true;
@@ -3880,10 +3911,21 @@ impl MoveWalker<'_, '_> {
     }
 
     fn check_held_overlap(&mut self, root: LocalId, steps: &[SlotStep], at: Span, is_move: bool) {
-        // Check active open-call held reads in `O(depth)`.
-        if let Some(trie) = self.call_held_roots.get(&root)
-            && let Some(held) = trie.find_held_overlap(steps, 0, is_move)
-        {
+        // Check active open-call held reads in `O(depth)` via the collapsed trie first.
+        let held = self
+            .call_held_collapsed
+            .get(&root)
+            .and_then(|trie| trie.find_held_overlap(steps, 0, is_move))
+            .and_then(|hit| {
+                if steps.iter().any(|s| matches!(s, SlotStep::LitIndex(_))) {
+                    self.call_held_roots
+                        .get(&root)
+                        .and_then(|trie| trie.find_held_overlap(steps, 0, is_move))
+                } else {
+                    Some(hit)
+                }
+            });
+        if let Some(held) = held {
             let name = self.format_slot(held.root, &held.steps);
             let earlier = held.span;
             let reached = self.format_slot(root, steps);
@@ -4942,12 +4984,12 @@ mod tests {
         };
 
         let mut trie = SlotNode::default();
-        assert!(trie.pop_held(&[], 0).is_none());
+        assert!(trie.pop_held(&[], 0, false).is_none());
         // Insert copyable counted entry and move-only child entries under field, lit, and dynamic.
-        trie.insert_held(mk_slot(vec![], false, true), 0);
-        trie.insert_held(mk_slot(vec![SlotStep::Field(0)], true, true), 0);
-        trie.insert_held(mk_slot(vec![SlotStep::LitIndex(1)], false, true), 0);
-        trie.insert_held(mk_slot(vec![SlotStep::AnyIndex], false, true), 0);
+        trie.insert_held(mk_slot(vec![], false, true), 0, false);
+        trie.insert_held(mk_slot(vec![SlotStep::Field(0)], true, true), 0, false);
+        trie.insert_held(mk_slot(vec![SlotStep::LitIndex(1)], false, true), 0, false);
+        trie.insert_held(mk_slot(vec![SlotStep::AnyIndex], false, true), 0, false);
         // `is_move = false` skips copyable entry at root and finds move-only child in subtree.
         assert!(trie.find_held_overlap(&[], 0, false).is_some());
         assert!(trie.find_held_in_subtree(false).is_some());
@@ -4963,7 +5005,7 @@ mod tests {
         );
         // Non-matching kind returns `None`.
         let mut copy_only = SlotNode::default();
-        copy_only.insert_held(mk_slot(vec![SlotStep::Field(0)], false, false), 0);
+        copy_only.insert_held(mk_slot(vec![SlotStep::Field(0)], false, false), 0, false);
         assert!(copy_only.find_held_in_subtree(false).is_none());
         assert!(copy_only.find_held_in_subtree(true).is_none());
         // `slot_pair_conflicts` with non-conflicting slots at subtree.
@@ -5004,5 +5046,77 @@ mod tests {
         pre.set_gen_raw(node_a, None, true);
         pre.clear_root(LocalId(2));
         assert_eq!(pre.nodes[pre.roots[2] as usize].emptied_count, 0);
+    }
+
+    #[test]
+    fn slot_node_should_collapse_indexes_when_collapse_lit_is_true() {
+        let mk_slot = |steps: Vec<SlotStep>| CallSlot {
+            root: LocalId(0),
+            steps,
+            span: Span::new(0, 1),
+            move_only: true,
+            is_move_recv: false,
+            may_be_counted: true,
+        };
+
+        let mut exact = SlotNode::default();
+        let mut collapsed = SlotNode::default();
+        let slots = [
+            vec![SlotStep::LitIndex(0), SlotStep::Field(0)],
+            vec![
+                SlotStep::LocalIndex(1),
+                SlotStep::LitIndex(0),
+                SlotStep::Field(0),
+            ],
+            vec![SlotStep::LocalIndex(2), SlotStep::Field(0)],
+        ];
+        for steps in &slots {
+            exact.insert_held(mk_slot(steps.clone()), 0, false);
+            collapsed.insert_held(mk_slot(steps.clone()), 0, true);
+        }
+        assert_eq!(exact.dynamics.len(), 1);
+        assert_eq!(collapsed.dynamics.len(), 1);
+        assert!(collapsed.lit_indexes.is_empty());
+
+        // Exact trie separates disjoint literal indexes and preserves original `LocalIndex` steps.
+        assert!(
+            exact
+                .find_held_overlap(&[SlotStep::LitIndex(1), SlotStep::Field(0)], 0, false)
+                .is_some_and(|hit| hit.steps == slots[2])
+        );
+        assert!(
+            exact
+                .find_held_overlap(
+                    &[
+                        SlotStep::LitIndex(0),
+                        SlotStep::LitIndex(1),
+                        SlotStep::Field(0)
+                    ],
+                    0,
+                    false,
+                )
+                .is_none()
+        );
+        // Collapsed trie rejects disjoint fields in `O(depth)` and keeps original `LitIndex` steps.
+        assert!(
+            collapsed
+                .find_held_overlap(&[SlotStep::LocalIndex(9), SlotStep::Field(1)], 0, false)
+                .is_none()
+        );
+        assert!(
+            collapsed
+                .find_held_overlap(&[SlotStep::LocalIndex(9), SlotStep::Field(0)], 0, false)
+                .is_some_and(|hit| hit.steps == slots[0])
+        );
+
+        for steps in slots.iter().rev() {
+            assert!(exact.pop_held(steps, 0, false).is_some());
+            assert!(collapsed.pop_held(steps, 0, true).is_some());
+        }
+        assert_eq!(exact.entry_count, 0);
+        assert_eq!(collapsed.entry_count, 0);
+        assert!(exact.dynamics.is_empty());
+        assert!(exact.lit_indexes.is_empty());
+        assert!(collapsed.dynamics.is_empty());
     }
 }
