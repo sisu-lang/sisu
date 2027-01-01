@@ -3855,3 +3855,83 @@ fn main() {}
     ));
     assert_eq!(expr.ty, expected);
 }
+
+#[test]
+fn error_spans_should_keep_zero_width_errors_and_exclude_no_main() {
+    let (_, e0011_ds) = crate::front_end::checked("struct FloatWrap<T> {\n    v\n}\nfn main() {}");
+    assert_eq!(e0011_ds.len(), 1);
+    assert_eq!(e0011_ds[0].code(), Code::Expected);
+    assert_eq!(e0011_ds[0].span(), Span::new(27, 27));
+    let zero_width_e0011 = e0011_ds.into_iter().next().expect("one E0011 diagnostic");
+
+    let (_, no_main_ds) = checked("fn f() {}");
+    assert_eq!(no_main_ds.len(), 1);
+    assert_eq!(no_main_ds[0].code(), Code::NoMain);
+    assert_eq!(no_main_ds[0].span(), Span::new(0, 0));
+    let no_main = no_main_ds
+        .into_iter()
+        .next()
+        .expect("one NoMain diagnostic");
+
+    let zero_width_warning = reports::warning(Span::new(15, 15));
+    assert_eq!(
+        error_spans(&[
+            zero_width_e0011.clone(),
+            no_main.clone(),
+            zero_width_warning.clone(),
+        ]),
+        vec![Span::new(27, 27)]
+    );
+
+    let unsorted = [
+        zero_width_e0011,
+        no_main,
+        zero_width_warning,
+        Diagnostic::for_test(Span::new(30, 30), &[], &[]),
+        Diagnostic::for_test(Span::new(10, 12), &[], &[]),
+        Diagnostic::for_test(Span::new(10, 10), &[], &[]),
+    ];
+    assert_eq!(
+        error_spans(&unsorted),
+        vec![
+            Span::new(10, 12),
+            Span::new(10, 10),
+            Span::new(27, 27),
+            Span::new(30, 30),
+        ]
+    );
+
+    let spans = [Span::new(15, 15)];
+    assert!(starts_in(&spans, Span::new(10, 20)));
+    assert!(!starts_in(&spans, Span::new(20, 30)));
+    assert!(!starts_in(&spans, Span::new(0, 15)));
+}
+
+#[test]
+fn zero_width_parse_error_should_suppress_cascading_range_mismatch() {
+    let src = "struct S {\n    v\n}\nfn main() {\n    let _ = \"a\".get(None)\n}";
+    let (_, ds) = crate::front_end::checked(src);
+    assert_eq!(errors(src, &ds), vec![(Code::Expected, (2, 6))]);
+}
+
+#[test]
+fn error_spans_should_keep_unconditional_recursion_warning_for_no_main_and_outside_zero_width_error()
+ {
+    let rows = [
+        (
+            "no_main_at_offset_0, unchanged",
+            "fn f() {\n    f()\n}",
+            &[Code::NoMain, Code::UnconditionalRecursion][..],
+        ),
+        (
+            "zero_width_error_before_function, unchanged",
+            "struct S {\n    v\n}\nfn f() {\n    f()\n}\nfn main() {}",
+            &[Code::Expected, Code::UnconditionalRecursion][..],
+        ),
+    ];
+    for (name, src, expected) in rows {
+        let (_, ds) = crate::front_end::checked(src);
+        let found: Vec<Code> = ds.iter().map(Diagnostic::code).collect();
+        assert_eq!(found, expected, "row `{name}`");
+    }
+}
