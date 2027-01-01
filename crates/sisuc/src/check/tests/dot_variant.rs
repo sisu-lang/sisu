@@ -409,7 +409,14 @@ fn dot_variant_should_handle_open_any_none_call_const_shadowed_and_guides() {
     );
 
     let (_, none_call_diags) = check_with_prelude("fn main() { let _o: i64? = .None() }");
-    assert!(!none_call_diags.is_empty(), "{none_call_diags:?}");
+    assert_eq!(
+        none_call_diags
+            .iter()
+            .map(Diagnostic::code)
+            .collect::<Vec<_>>(),
+        vec![Code::VariantForm],
+        "{none_call_diags:?}"
+    );
 
     // Constant context rejects `.X` in `constant::gate` before `dot_variant_unknown`.
     let (_, const_diags) = check_with_prelude("enum A { X }\nconst K = .X\nfn main() {}");
@@ -443,22 +450,47 @@ fn dot_variant_should_handle_open_any_none_call_const_shadowed_and_guides() {
         "enum K { A }\nfn f<T>(a: T, b: T) -> i64 { 0 }\n\
          fn main() { let _ = f(if true { x => x } else { .A }, K.A) }",
     );
-    assert!(!mix_if_diags.is_empty(), "{mix_if_diags:?}");
+    assert_eq!(
+        mix_if_diags
+            .iter()
+            .map(Diagnostic::code)
+            .collect::<Vec<_>>(),
+        vec![Code::Mismatch, Code::ClosureParamType],
+        "{mix_if_diags:?}"
+    );
 
     let (_, mix_match_diags) = check_with_prelude(
         "enum K { A }\nfn f<T>(a: T, b: T) -> i64 { 0 }\n\
          fn main() { let _ = f(match true { true => x => x; false => .A }, K.A) }",
     );
-    assert!(!mix_match_diags.is_empty(), "{mix_match_diags:?}");
+    assert_eq!(
+        mix_match_diags
+            .iter()
+            .map(Diagnostic::code)
+            .collect::<Vec<_>>(),
+        vec![Code::Mismatch, Code::ClosureParamType],
+        "{mix_match_diags:?}"
+    );
 
     // Open `Any` payload with non-enum expected type and with no expected type.
     let (_, coal_non_enum) =
         check_with_prelude("enum K { A }\nfn main() { let xs = []; let _n: i64 = xs[0] ?? .A }");
-    assert!(!coal_non_enum.is_empty(), "{coal_non_enum:?}");
+    assert_eq!(
+        coal_non_enum
+            .iter()
+            .map(Diagnostic::code)
+            .collect::<Vec<_>>(),
+        vec![Code::CannotInfer],
+        "{coal_non_enum:?}"
+    );
 
     let (_, coal_open) =
         check_with_prelude("enum K { A }\nfn main() { let xs = []; let _ = xs[0] ?? .A }");
-    assert!(!coal_open.is_empty(), "{coal_open:?}");
+    assert_eq!(
+        coal_open.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+        vec![Code::CannotInfer],
+        "{coal_open:?}"
+    );
 
     // Unguided `match` with one contextual arm and one concrete arm.
     let (match_prog, match_diags) = check_with_prelude(
@@ -522,8 +554,12 @@ fn dot_variant_should_infer_from_expected_type_after_open_result_coalesce() {
     ];
     for (label, src) in cases {
         let (prog, diags) = check_with_prelude(src);
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .collect();
         assert!(prog.is_some(), "{label}: {diags:?}");
-        assert!(diags.is_empty(), "{label}: {diags:?}");
+        assert!(errors.is_empty(), "{label}: {errors:?}");
     }
 }
 

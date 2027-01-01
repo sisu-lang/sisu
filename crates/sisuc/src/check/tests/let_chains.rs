@@ -205,10 +205,7 @@ fn let_chain_invalid_uses_should_report_expected_codes() {
         let first = &diags[0];
         assert_eq!(first.code(), *code, "{label}: {diags:?}");
         let got = &src[first.span().start()..first.span().end()];
-        assert!(
-            got.contains(needle) || needle.contains(got),
-            "{label}: expected span covering `{needle}`, got `{got}` ({diags:?})"
-        );
+        assert_eq!(got, *needle, "{label}: {diags:?}");
     }
 }
 

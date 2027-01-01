@@ -603,7 +603,11 @@ impl Checker<'_> {
         args: &[ast::Arg],
     ) -> Checked {
         self.stray(args);
-        let enums = self.enums_with_variant(name.name);
+        let enums = if matches!(name.name, Symbol::NONE | Symbol::SOME) {
+            vec!["Option".into()]
+        } else {
+            self.enums_with_variant(name.name)
+        };
         let src = if dot.in_prelude() {
             &self.source.prelude
         } else {

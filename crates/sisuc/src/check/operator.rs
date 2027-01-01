@@ -2532,17 +2532,7 @@ impl Checker<'_> {
             let rhs_exp = if matches!(inner.kind(), TypeKind::Optional(_)) {
                 Expectation::Required(inner, Origin::None)
             } else if self.table.is_open_any(inner) {
-                match expected {
-                    Expectation::Required(want, origin) => {
-                        let want_res = self.table.resolve(want);
-                        if matches!(want_res.kind(), TypeKind::Enum(..) | TypeKind::Optional(_)) {
-                            Expectation::Required(want_res, origin)
-                        } else {
-                            Expectation::Member
-                        }
-                    }
-                    _ => Expectation::Member,
-                }
+                self.coalesce_open_expected(expected)
             } else if need == super::closure::ContextualNeed::OptionVariant {
                 Expectation::Required(lhs_ty, Origin::None)
             } else {
@@ -2682,6 +2672,22 @@ impl Checker<'_> {
         other.and_then(|e| self.lift(e, want))
     }
 
+    /// Forwards an outer enum or optional expectation to a contextual `??` fallback when the
+    /// left side's payload is still open.
+    fn coalesce_open_expected(&self, expected: Expectation) -> Expectation {
+        match expected {
+            Expectation::Required(want, origin) => {
+                let want_res = self.table.resolve(want);
+                if matches!(want_res.kind(), TypeKind::Enum(..) | TypeKind::Optional(_)) {
+                    Expectation::Required(want_res, origin)
+                } else {
+                    Expectation::Member
+                }
+            }
+            _ => Expectation::Member,
+        }
+    }
+
     /// `lhs ?? rhs` where `lhs` is a result with success type `ok` and error type `err`: the
     /// success, or `rhs` on a failure. `rhs` is a value of `ok` (with one-layer optional lift for
     /// `T? | E`) or `never`, and runs only on failure. When `ok` is open (`Err("x") ?? 0`),
@@ -2717,7 +2723,15 @@ impl Checker<'_> {
                 Ok(_) => Ok(local(bind, ok, lhs.span)),
                 Err(failed) => Err(Poisoned::typed(ok, failed.reported())),
             };
-            let mut other = self.fallback(rhs, Expectation::Member);
+            let rhs_exp = if self
+                .contextual_need(rhs)
+                .is_some_and(|n| n != super::closure::ContextualNeed::Fn)
+            {
+                self.coalesce_open_expected(expected)
+            } else {
+                Expectation::Member
+            };
+            let mut other = self.fallback(rhs, rhs_exp);
             let heading = Heading {
                 head,
                 whole: span,

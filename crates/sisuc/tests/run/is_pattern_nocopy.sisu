@@ -29,6 +29,14 @@ fn consume(h: Handle?) {
     }
 }
 
+fn diverging_index(tags: [Tag?], stop: bool) -> i64 {
+    if tags[if stop { return 9 } else { 0 }] is Some(_) {
+        1
+    } else {
+        0
+    }
+}
+
 fn main() {
     let seed = read_line() ?? "ok"
     let some = seed.len() > 0
@@ -55,5 +63,7 @@ fn main() {
     print(tags[i] is None) // true
     print(holder.tag is None) // false
     let _ = tags[0] is Some(_)
+    print(diverging_index(tags, some)) // 9
+    print(diverging_index(tags, !some)) // 1
     print(seed.len() > 0) // true
 }

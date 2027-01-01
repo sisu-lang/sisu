@@ -1053,9 +1053,10 @@ fn main() {
         "expected one shared else block:\n{shared_fn}"
     );
     let bump_fn = function(&printed, "bump");
-    assert!(
-        bump_fn.contains("take_apart "),
-        "expected take_apart in bump:\n{bump_fn}"
+    assert_eq!(
+        bump_fn.matches("take_apart ").count(),
+        1,
+        "expected exact take_apart count in bump:\n{bump_fn}"
     );
     assert!(
         bump_fn.contains(" into [-,") || bump_fn.contains(" into [_,"),

@@ -189,7 +189,8 @@ fn main() {
 
 - On `T?`, `.Some(v)` and `.None` build `Option.Some(v)` and `Option.None`.
 - On `E?`, `.Variant` wraps `E.Variant` in `Some`. On `E??`, it is an error. [E0212](../diagnostics/E0212.md)
-- Sibling types guide `.Variant` in either order across `==`, `!=`, `??`, `if`, `match`, array literals and generic call arguments.
+- Sibling types guide `.Variant` in either order across `==`, `!=`, `if`, `match`, array literals and generic call arguments; for `??`, the left side guides the right side.
+- `.Variant` does not unwrap `Result` (`T | E`); write `.Ok(.Variant)` or `Enum.Variant`.
 - An untyped use, a non-enum target, an unannotated `loop` `break`, or written type arguments on `.Variant` are errors. [E0212](../diagnostics/E0212.md)
 - A line that starts with `.` still continues the previous line ([Line continuation](lexical.md#line-continuation)). Write `Enum.Variant` there.
 - Patterns never start with `.`. Write `Ident`, not `.Ident`. [E0123](../diagnostics/E0123.md)

@@ -79,9 +79,12 @@ variants, and a `match` must cover all of them.
   `E.Variant` without repeating `E`. On `T?`, `.Some(x)` and `.None` build
   `Option.Some(x)` and `Option.None`. On `E?`, `.Variant` peels one optional
   layer and wraps `E.Variant` in `Some`; `E??` does not wrap twice. Sibling
-  guidance supplies the type across `==`, `!=`, `??`, `if`, `match`, array
-  literals, and generic call arguments in any order
-  ([ADR 0052](0052-a-join-takes-the-type-of-one-of-its-members.md)). Written
+  guidance supplies the type across `==`, `!=`, `if`, `match`, array
+  literals, and generic call arguments in any order; for `??`, the left side
+  guides the right side
+  ([ADR 0052](0052-a-join-takes-the-type-of-one-of-its-members.md)).
+  `.Variant` does not unwrap `Result` (`T | E`); write `.Ok(.Variant)` or
+  `Enum.Variant`. Written
   type arguments on `.Variant`, untyped uses, non-enum targets, and
   unannotated `loop` `break`s report `E0212`. A line that starts with `.`
   still continues the previous line ([ADR 0001](0001-newline-terminated-statements.md)),

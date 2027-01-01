@@ -797,7 +797,7 @@ impl<'a> Parser<'a> {
                     },
                 };
             } else {
-                if min == 1
+                if min <= 3
                     && let Some(error) = self.foreign_infix()
                 {
                     return Err(error);

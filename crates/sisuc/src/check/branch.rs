@@ -396,14 +396,7 @@ impl Checker<'_> {
                         None => pattern.span,
                         Some(prev) => prev.to(pattern.span),
                     });
-                    let (scrutinee, form) = if let Some((_, Ahead::Let(checked, form))) =
-                        self.kept(value.span, false)
-                    {
-                        (checked, form)
-                    } else {
-                        let (checked, form, _) = self.let_value(keyword, pattern, value);
-                        (checked, form)
-                    };
+                    let (scrutinee, form, _) = self.let_value(keyword, pattern, value);
                     self.body.state.scopes.push(FxHashMap::default());
                     let (bound, _) = self.bind_pattern(Some(keyword), &form, pattern, None);
                     // Keep the scope active for subsequent clauses; count how many were pushed.

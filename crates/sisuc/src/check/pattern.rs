@@ -900,9 +900,10 @@ impl Checker<'_> {
                     self.keep_snapshot(snapshot);
                 }
                 // A `let` with no `else` reports its own error, which needs the same test.
-                // Multi-clause `let`-chains check irrefutability across the whole chain instead.
+                // Multi-clause `let`-chains check non-`Result` irrefutability across the whole
+                // chain, but still reject bare or wildcard `Result` bindings per clause.
                 if let (Some(keyword), Some(ty), Ok((pattern, _))) = (keyword, ty, &checked)
-                    && !matches!(keyword, Unwrap::Let | Unwrap::LetChain { .. })
+                    && !matches!(keyword, Unwrap::Let)
                     && let ty = self.table.default_open(ty)
                     && !self.table.is_open_var(ty)
                     && self.always_matches(ty, pattern)
@@ -911,32 +912,38 @@ impl Checker<'_> {
                         pattern.kind,
                         tir::PatternKind::Bind(_) | tir::PatternKind::Wild
                     );
-                    let plain = if short && let Some((ok, _)) = self.result_args(ty) {
-                        Plain::Result {
-                            ty: self.type_name(ty),
-                            operand,
-                            name: self.source.text(pattern.span).to_string(),
-                            optional: matches!(
-                                self.table.resolve(ok).kind(),
-                                TypeKind::Optional(_)
-                            ),
-                            mutable: mutable.is_some(),
+                    let result_plain = short && self.result_args(ty).is_some();
+                    if result_plain || !matches!(keyword, Unwrap::LetChain { .. }) {
+                        let plain = if short && let Some((ok, _)) = self.result_args(ty) {
+                            Plain::Result {
+                                ty: self.type_name(ty),
+                                operand,
+                                name: self.source.text(pattern.span).to_string(),
+                                optional: matches!(
+                                    self.table.resolve(ok).kind(),
+                                    TypeKind::Optional(_)
+                                ),
+                                mutable: mutable.is_some(),
+                            }
+                        } else if short {
+                            // A name or `_` takes nothing apart, so a plain `let` does the same. A
+                            // bare variant is a name in the `ast` and a variant here.
+                            match else_removal {
+                                Some((span, safe)) => Plain::RemoveElse { span, safe },
+                                None => Plain::Let,
+                            }
+                        } else {
+                            Plain::No
+                        };
+                        let reported = self.error(DiagnosticKind::AlwaysMatches {
+                            keyword,
+                            at: pattern.span,
+                            plain,
+                        });
+                        if matches!(keyword, Unwrap::LetChain { .. }) {
+                            checked = Err(Some(reported));
                         }
-                    } else if short {
-                        // A name or `_` takes nothing apart, so a plain `let` does the same. A
-                        // bare variant is a name in the `ast` and a variant here.
-                        match else_removal {
-                            Some((span, safe)) => Plain::RemoveElse { span, safe },
-                            None => Plain::Let,
-                        }
-                    } else {
-                        Plain::No
-                    };
-                    self.error(DiagnosticKind::AlwaysMatches {
-                        keyword,
-                        at: pattern.span,
-                        plain,
-                    });
+                    }
                 }
                 LetPattern::Match { pattern: checked }
             }
