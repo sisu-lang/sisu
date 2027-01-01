@@ -1631,3 +1631,64 @@ fn closure_expr_should_pass_check_without_stage_two_gate() {
     assert!(program.is_some(), "{ds:?}");
     assert!(ds.is_empty(), "{ds:?}");
 }
+
+/// GIVEN `?.`, `? .`, and `?\n.` before a field or method call
+/// WHEN the parser reads each expression
+/// THEN all of them produce a safe field or method call node
+#[test]
+fn question_then_dot_should_read_as_one_operator() {
+    for src in [
+        "fn main() { read_file(p)?.len() }",
+        "fn main() { read_file(p)? .len() }",
+        "fn main() { read_file(p)?\n.len() }",
+    ] {
+        let f = first_fn(src);
+        let [stmt] = f.body.stmts.as_slice() else {
+            panic!("{src}: expected one statement");
+        };
+        let StmtKind::Expr(e) = &stmt.kind else {
+            panic!("{src}: expected an expression statement");
+        };
+        match &e.kind {
+            ExprKind::MethodCall { method, safe, .. } => {
+                assert_eq!(method.name.as_str(), "len", "{src}");
+                assert!(safe, "{src}: expected safe method call");
+            }
+            other => panic!("{src}: expected MethodCall, found {other:?}"),
+        }
+    }
+    for src in ["fn main() { opt? .x }", "fn main() { opt?\n.x }"] {
+        let f = first_fn(src);
+        let [stmt] = f.body.stmts.as_slice() else {
+            panic!("{src}: expected one statement");
+        };
+        let StmtKind::Expr(e) = &stmt.kind else {
+            panic!("{src}: expected an expression statement");
+        };
+        match &e.kind {
+            ExprKind::Field { name, safe, .. } => {
+                assert_eq!(name.name.as_str(), "x", "{src}");
+                assert!(safe, "{src}: expected safe field access");
+            }
+            other => panic!("{src}: expected Field, found {other:?}"),
+        }
+    }
+}
+
+/// GIVEN `x??` with nothing following on the line
+/// WHEN the parser reads it
+/// THEN it reports E0011 with help
+#[test]
+fn double_question_at_the_end_of_a_line_should_suggest_parentheses() {
+    for (src, line, col) in [
+        ("fn main() {\n    x??\n}\n", 3, 1),
+        ("fn main() {\n    x??\n    let y = 1\n}\n", 3, 5),
+        ("fn main() {\n    let a = (x??)\n}\n", 2, 17),
+        ("fn main() {\n    x??;\n}\n", 2, 8),
+    ] {
+        let diag = parse_diagnostic(src);
+        assert_eq!(diag.code(), Code::Expected, "{src}");
+        assert_eq!(line_col(src, diag.span().start()), (line, col), "{src}");
+        assert!(diag.help().is_some(), "{src}: expected help on E0011");
+    }
+}

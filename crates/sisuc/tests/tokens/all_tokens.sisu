@@ -11,6 +11,7 @@ struct Names {
     var _
     todo
     fn f() { return }
+    fn g() { fail "x" }
     const K = true
     for a in b { loop { break } }
     if a { continue } else { while false { } }
