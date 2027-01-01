@@ -1916,3 +1916,64 @@ fn defaulting_helpers_should_handle_function_trie_wild_and_matching_edges() {
     assert!(!table.types_match_defaulting(fn_int_v, fn_bool, &mut state));
     assert!(table.types_match_defaulting(fn_int_v, fn_i64, &mut state));
 }
+
+#[test]
+fn leaf_part_should_handle_result_and_array_layers() {
+    // GIVEN a result enum id, a hole parameter, another parameter, and an open variable
+    let hole = Symbol::intern("T");
+    let param = Type::intern(TypeKind::Param(hole, MARK_INDEX));
+    let other = Type::intern(TypeKind::Param(Symbol::intern("U"), MARK_INDEX));
+    let res_id = tir::EnumId(99);
+    let res = |ok| {
+        Type::intern(TypeKind::Enum(
+            res_id,
+            TypeArgs::intern(&[ok, Type::STRING]),
+        ))
+    };
+    let mut table = Table::default();
+    let open = table.fresh(Kind::Any, at(1));
+
+    // WHEN `leaf_part` matches result, array, optional, and mismatched inner types
+    // THEN matching layers return the leaf and mismatched layers return `None`
+    assert_eq!(
+        leaf_part(&table, Some(res_id), res(param), hole, res(Type::I64), 1),
+        Some(Type::I64)
+    );
+    assert_eq!(
+        leaf_part(
+            &table,
+            Some(res_id),
+            res(param),
+            hole,
+            Type::array(Type::I64),
+            1
+        ),
+        Some(Type::array(Type::I64))
+    );
+    assert_eq!(
+        leaf_part(&table, Some(res_id), res(param), hole, open, 1),
+        None
+    );
+    assert_eq!(
+        leaf_part(
+            &table,
+            Some(res_id),
+            res(other),
+            hole,
+            Type::optional(Type::I64),
+            1
+        ),
+        None
+    );
+    assert_eq!(
+        leaf_part(
+            &table,
+            Some(res_id),
+            res(open),
+            hole,
+            Type::optional(Type::I64),
+            1
+        ),
+        None
+    );
+}

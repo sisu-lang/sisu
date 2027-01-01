@@ -2121,4 +2121,78 @@ mod tests {
             "((i64, mut Self.A, move bool) -> Self.B)?"
         );
     }
+
+    #[test]
+    fn result_type_should_walk_members_and_format_parentheses() {
+        // GIVEN result types with member roots, local members, optional wraps, and nested sides
+        let ident = |name: &str| Ident {
+            name: Symbol::intern(name),
+            span: Span::new(0, 0),
+        };
+        let ty = |name: &str| TypeExpr {
+            kind: TypeKind::Name(Symbol::intern(name)),
+            optional: 0,
+            span: Span::new(0, 0),
+            bare: Span::new(0, 0),
+        };
+        let self_member = |name: &str| TypeExpr {
+            kind: TypeKind::Member {
+                base: Box::new(TypeExpr {
+                    kind: TypeKind::SelfType,
+                    optional: 0,
+                    span: Span::new(0, 0),
+                    bare: Span::new(0, 0),
+                }),
+                name: ident(name),
+            },
+            optional: 0,
+            span: Span::new(0, 0),
+            bare: Span::new(0, 0),
+        };
+        let named_member = |base: &str, name: &str| TypeExpr {
+            kind: TypeKind::Member {
+                base: Box::new(ty(base)),
+                name: ident(name),
+            },
+            optional: 0,
+            span: Span::new(0, 0),
+            bare: Span::new(0, 0),
+        };
+        let result = |ok: TypeExpr, err: TypeExpr, optional: u16| TypeExpr {
+            kind: TypeKind::Result {
+                ok: Box::new(ok),
+                errs: vec![(err, Span::new(0, 0))],
+            },
+            optional,
+            span: Span::new(0, 0),
+            bare: Span::new(0, 0),
+        };
+        let roots_ty = result(named_member("S", "A"), named_member("E", "B"), 0);
+        let err_member_ty = result(ty("i64"), self_member("E"), 0);
+        let ok_member_ty = result(self_member("A"), ty("string"), 0);
+        let opt_ty = result(ty("i64"), ty("string"), 1);
+        let fn_ty = TypeExpr {
+            kind: TypeKind::Function {
+                params: Vec::new(),
+                ret: Box::new(ty("i64")),
+            },
+            optional: 0,
+            span: Span::new(0, 0),
+            bare: Span::new(0, 0),
+        };
+        let nested_ty = result(result(ty("i64"), ty("string"), 0), fn_ty, 0);
+        // WHEN queried for member roots, membership, local membership, and Display
+        let mut roots = Vec::new();
+        roots_ty.member_roots(&mut roots);
+        // THEN both sides contribute roots, membership flags, and required parentheses
+        assert_eq!(roots.len(), 2);
+        assert!(ok_member_ty.names_member());
+        assert!(err_member_ty.names_member());
+        assert!(ok_member_ty.names_local_member(&|_| false));
+        assert!(err_member_ty.names_local_member(&|_| false));
+        assert!(!opt_ty.names_member());
+        assert!(!opt_ty.names_local_member(&|_| false));
+        assert_eq!(opt_ty.to_string(), "(i64 | string)?");
+        assert_eq!(nested_ty.to_string(), "(i64 | string) | (() -> i64)");
+    }
 }

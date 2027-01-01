@@ -1110,3 +1110,362 @@ extend O {
     assert_eq!(ds[0].code(), Code::UnusedValue);
     assert_eq!(&opt_src[ds[0].span().range()], "o?.save()");
 }
+
+#[test]
+fn default_method_edges_should_report_arity_field_and_typo_errors() {
+    // GIVEN a struct and an enum conforming to `Error`, a string, and a conditional conformance
+    with_prelude();
+    let header = "\
+struct S: Error {
+    fn to_string(self) -> string { \"s\" }
+}
+enum E: Error {
+    A
+}
+struct NoDisp {}
+struct BoxErr<T> { value: T }
+extend<T: Ord> BoxErr<T>: Error {}
+";
+    let rows = [
+        (
+            "wrong arity on default source",
+            "fn main() {\n    let _ = E.A.source(1)\n}\n",
+            Code::ArgumentCount,
+        ),
+        (
+            "field access on struct default source",
+            "fn main() {\n    let _ = S().source\n}\n",
+            Code::MethodNotField,
+        ),
+        (
+            "field access on string default source",
+            "fn main() {\n    let _ = \"x\".source\n}\n",
+            Code::MethodNotField,
+        ),
+        (
+            "field access on enum default source",
+            "fn main() {\n    let _ = E.A.source\n}\n",
+            Code::MethodNotField,
+        ),
+        (
+            "missing method on struct checks default source names",
+            "fn main() {\n    let _ = S().missing_m()\n}\n",
+            Code::NoMember,
+        ),
+        (
+            "missing method on enum checks default source names",
+            "fn main() {\n    let _ = E.A.missing_m()\n}\n",
+            Code::NoMember,
+        ),
+        (
+            "unsatisfied bound skips default source lookup",
+            "fn main() {\n    let _ = BoxErr(value: NoDisp()).source()\n}\n",
+            Code::NoMember,
+        ),
+        (
+            "unsatisfied bound skips default source suggestions",
+            "fn main() {\n    let _ = BoxErr(value: NoDisp()).missing_m()\n}\n",
+            Code::NoMember,
+        ),
+    ];
+    // WHEN each invalid default-method use is checked
+    // THEN each reports the expected diagnostic code
+    for (name, body, code) in rows {
+        let src = format!("{header}{body}");
+        let (_, ds) = checked(&src);
+        assert_eq!(ds.len(), 1, "{name}: {ds:?}");
+        assert_eq!(ds[0].code(), code, "{name}: {ds:?}");
+    }
+}
+
+#[test]
+fn failing_error_conformance_and_interface_result_should_report_errors() {
+    // GIVEN broken `Error` conformances and invalid result type arguments
+    with_prelude();
+    let rows = [
+        (
+            "struct with two failing Error bounds omits help",
+            "struct NoA {}\nstruct NoB {}\nstruct BadS<T, U> { a: T\n b: U }\nextend<T: Ord, U: Ord> BadS<T, U>: Error {}\nfn f() -> i64 | BadS<NoA, NoB> { panic(\"no\") }\nfn main() {}\n",
+            Code::NotConform,
+            Some(false),
+        ),
+        (
+            "enum with two failing Error bounds omits help",
+            "struct NoA {}\nstruct NoB {}\nenum BadE<T, U> { A(T, U) }\nextend<T: Ord, U: Ord> BadE<T, U>: Error {}\nfn f() -> i64 | BadE<NoA, NoB> { panic(\"no\") }\nfn main() {}\n",
+            Code::NotConform,
+            Some(false),
+        ),
+        (
+            "any Display in error side fails Error bound",
+            "fn f() -> i64 | any Display { panic(\"no\") }\nfn main() {}\n",
+            Code::NotConform,
+            Some(true),
+        ),
+        (
+            "non-Error interface in error side reports InterfaceAsType",
+            "fn f() -> i64 | Display { panic(\"no\") }\nfn main() {}\n",
+            Code::InterfaceAsType,
+            None,
+        ),
+        (
+            "Result with one type argument reports TypeArguments",
+            "fn f() -> Result<i64> { panic(\"no\") }\nfn main() {}\n",
+            Code::TypeArguments,
+            None,
+        ),
+    ];
+    // WHEN each program is checked
+    // THEN each reports its expected code and error-side help policy
+    for (name, src, code, want_help) in rows {
+        let (_, ds) = checked(src);
+        let found = ds.iter().find(|d| d.code() == code);
+        let d = found.unwrap_or_else(|| panic!("{name}: expected {code:?}, got {ds:?}"));
+        if let Some(has_help) = want_help {
+            assert_eq!(d.help().is_some(), has_help, "{name}: {ds:?}");
+        }
+    }
+}
+
+#[test]
+fn result_in_interface_bounds_and_projections_should_report_errors() {
+    // GIVEN interfaces using `T | E` in inheritance bounds and associated-type bindings
+    with_prelude();
+    let rows = [
+        (
+            "result with ok Self member in inherits",
+            "interface I: Self.A | string { type A }\nfn main() {}\n",
+            Code::NotAnInterface,
+        ),
+        (
+            "result with err Self member in inherits",
+            "interface I: string | Self.A { type A }\nfn main() {}\n",
+            Code::NotAnInterface,
+        ),
+        (
+            "result with interface ok in inherits",
+            "interface J {}\ninterface I: J | string {}\nfn main() {}\n",
+            Code::NotAnInterface,
+        ),
+        (
+            "result with interface err in inherits",
+            "interface J {}\ninterface I: string | J {}\nfn main() {}\n",
+            Code::NotAnInterface,
+        ),
+        (
+            "result with disallowed ok projection in binding",
+            "interface J { type A }\ninterface I { type B }\nfn f<T: J, U: I<B = T.A | string>>() {}\nfn main() {}\n",
+            Code::ProjectionInBinding,
+        ),
+        (
+            "result with disallowed err projection in binding",
+            "interface J { type A }\ninterface I { type B }\nfn f<T: J, U: I<B = string | T.A>>() {}\nfn main() {}\n",
+            Code::ProjectionInBinding,
+        ),
+    ];
+    // WHEN each program is checked
+    // THEN each reports the expected diagnostic code
+    for (name, src, code) in rows {
+        let (_, ds) = checked(src);
+        assert!(
+            ds.iter().any(|d| d.code() == code),
+            "{name}: expected {code:?}, got {ds:?}"
+        );
+    }
+}
+
+#[test]
+fn coalesce_result_edges_should_handle_open_mismatch_and_poison() {
+    // GIVEN result coalescing cases with open types, `any`, mismatches, and poison
+    with_prelude();
+    let ok_rows = [
+        (
+            "open Ok result coerces to expected i64?",
+            "fn main() {\n    let r = Err(\"x\")\n    let _x: i64? = r ?? 1\n}\n",
+        ),
+        (
+            "open Err result coerces to expected i64 | string",
+            "fn main() {\n    let r = Err(\"x\")\n    let _x: i64 | string = r ?? 1\n}\n",
+        ),
+        (
+            "closed any success accepts plain fallback",
+            "fn f(r: (any Display) | string) -> any Display { r ?? 1 }\nfn main() {}\n",
+        ),
+    ];
+    for (name, src) in ok_rows {
+        let (_, ds) = checked(src);
+        assert!(ds.is_empty(), "{name}: {ds:?}");
+    }
+
+    let err_rows = [
+        (
+            "open error side in coalesce reports error",
+            "fn main() {\n    let r = Ok(1)\n    let _ = r ?? 2\n}\n",
+        ),
+        (
+            "open ok with poisoned scrutinee",
+            "fn main() {\n    let r = if true { missing } else { Err(\"x\") }\n    let _ = r ?? 1\n}\n",
+        ),
+        (
+            "closed any success with wider any fallback",
+            "fn f(r: (any Display) | string, x: any Eq) -> any Display { r ?? x }\nfn main() {}\n",
+        ),
+        (
+            "closed ok with mismatched fallback",
+            "fn f(r: i64 | string) -> i64 { r ?? \"hi\" }\nfn main() {}\n",
+        ),
+        (
+            "closed ok with untyped failed fallback",
+            "fn f(r: i64 | string) -> i64 { r ?? missing }\nfn main() {}\n",
+        ),
+        (
+            "closed ok with poisoned scrutinee",
+            "fn f(r: i64 | string) -> i64 { (r + 1) ?? 0 }\nfn main() {}\n",
+        ),
+        (
+            "none compared to non-optional result reports NeverNone",
+            "fn f(r: i64 | string) -> bool { r == None }\nfn main() {}\n",
+        ),
+    ];
+    for (name, src) in err_rows {
+        let (_, ds) = checked(src);
+        assert!(!ds.is_empty(), "{name}: expected diagnostics, got none");
+    }
+}
+
+#[test]
+fn result_patterns_prints_and_syntax_edges_should_report_their_codes() {
+    // GIVEN result patterns, deferred prints, bare returns, `Some` mismatch, and scan edges
+    with_prelude();
+    let while_src = "\
+fn f(r: i64? | string) {
+    while let x = r {
+        let _ = x
+        break
+    }
+}
+fn main() {}
+";
+    let (_, ds) = checked(while_src);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::AlwaysMatches);
+    assert!(ds[0].help().is_some(), "{ds:?}");
+
+    let let_else_src = "\
+fn f(r: i64? | string) {
+    let x = r else { return }
+    let _ = x
+}
+fn main() {}
+";
+    let (_, ds) = checked(let_else_src);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::AlwaysMatches);
+    assert!(ds[0].help().is_some(), "{ds:?}");
+
+    let non_result_return = "\
+enum Wrap<T> { V(T) }
+fn f() -> Wrap<unit> { return }
+fn main() {}
+";
+    let (_, ds) = checked(non_result_return);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::ReturnNeedsValue);
+
+    let some_in_result = "\
+fn f() -> i64 | string { Some(1) }
+fn main() {}
+";
+    let (_, ds) = checked(some_in_result);
+    assert!(!ds.is_empty(), "{ds:?}");
+
+    let deferred_print = "\
+fn f() {
+    let r = Ok(1)
+    print(r)
+    let _: i64 | string = r
+}
+fn main() {}
+";
+    let (_, ds) = checked(deferred_print);
+    assert!(
+        ds.iter().any(|d| d.code() == Code::PrintsOptional),
+        "{ds:?}"
+    );
+
+    // WHEN `err_can_match` sees an associated error type
+    // and `result_parts` peels an incompatible error
+    let assoc_err = "\
+interface HasErr { type E: Error }
+fn mk<T: HasErr>(x: T) -> i64 | T.E { Ok(1) }
+struct S {}
+extend S: HasErr { type E = string }
+fn main() {
+    let _: i64 | string = mk(S())
+}
+";
+    let (_, ds) = checked(assoc_err);
+    assert!(ds.is_empty(), "{ds:?}");
+
+    let incompat_peel = "\
+enum MyErr: Error { Boom }
+fn mk<T>(x: T) -> T | string { Ok(x) }
+fn main() {
+    let _: (i64 | string) | MyErr = mk(1)
+}
+";
+    let (_, ds) = checked(incompat_peel);
+    assert!(ds.is_empty(), "{ds:?}");
+}
+
+#[test]
+fn result_safe_call_and_syntax_edges_should_report_their_codes() {
+    // GIVEN safe generic calls and `<...>` expressions with `|`, `||`, `|=`, and paren forms
+    with_prelude();
+    // WHEN safe generic call expects a non-optional result `i64 | string`
+    let safe_non_opt = "\
+struct O {}
+extend O {
+    fn id<T>(self, x: T) -> T { x }
+}
+fn main() {
+    let o: O? = Some(O())
+    let _: i64 | string = o?.id(1)
+}
+";
+    let (_, ds) = checked(safe_non_opt);
+    assert!(!ds.is_empty(), "{ds:?}");
+
+    // WHEN `misread` sees multi-line, three-part, and optional results between `<` and `>`
+    let misread_cases = [
+        "struct S { x: i64 }\nfn f<T>(x: i64) -> i64 { x }\nfn main() {\n    let s = S(x: 1)\n    let b = 2\n    let _ = f<s\n    .x | b>(1)\n}\n",
+        "fn main() {\n    let a = 1; let b = 2; let c = 3; let d = 4; let e = 5\n    if a < b | c | d > (e) {}\n}\n",
+        "fn f<T>(x: i64) -> i64 { x }\nfn main() {\n    let a = 1; let b = 2\n    let _ = f<a? | b>(1)\n}\n",
+        "struct S { x: i64 }\nfn f<T>(x: i64) -> i64 { x }\nfn main() {\n    let s = S(x: 1)\n    let _ = f<s.x?>(1)\n}\n",
+    ];
+    for src in misread_cases {
+        let (_, ds) = checked(src);
+        assert!(!ds.is_empty(), "{src}: expected diagnostics");
+    }
+
+    // WHEN lexer sees `||` and `|=` inside `<...>`
+    let lex_cases = [
+        "fn main() {\n    let a = 1; let b = 2; let c = 3; let d = 4\n    let _ = a < b || c > d\n}\n",
+        "fn main() {\n    let a = 1; let mut b = 2; let c = 3; let d = 4\n    let _ = a < (b |= c) > d\n}\n",
+    ];
+    for src in lex_cases {
+        let (_, ds) = crate::front_end::checked(src);
+        assert!(ds.len() <= 2, "{src}: {ds:?}");
+    }
+
+    // WHEN parser scans paren expressions that are not function types
+    let scan_cases = [
+        "fn f(x: i64) -> i64 { x }\nfn main() {\n    let a = 1; let b = 2\n    let _ = f(a < (()) > b)\n}\n",
+        "fn f(x: i64) -> i64 { x }\nfn main() {\n    let a = 1; let b = 2\n    let _ = f(a < (a, b) > b)\n}\n",
+        "fn f(x: i64) -> i64 { x }\nfn main() {\n    let a = 1; let b = 2\n    let _ = f(a < (a, 1) > b)\n}\n",
+        "fn f(x: i64) -> i64 { x }\nfn main() {\n    let a = 1; let b = 2\n    let _ = f(a < (a, b + 1) > b)\n}\n",
+    ];
+    for src in scan_cases {
+        let (_, ds) = crate::front_end::checked(src);
+        assert!(!ds.is_empty(), "{src}: expected diagnostics");
+    }
+}

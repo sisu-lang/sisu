@@ -2876,4 +2876,19 @@ mod tests {
         assert!(!cut);
         assert_eq!(out, "HiddenZero");
     }
+
+    #[test]
+    fn holds_enum_should_find_nested_result_enum() {
+        // GIVEN an optional wrapping an enum type
+        let target = EnumId(7);
+        let other = EnumId(8);
+        let nested = Type::optional(Type::intern(TypeKind::Enum(
+            target,
+            TypeArgs::intern(&[Type::I64, Type::STRING]),
+        )));
+        // WHEN queried for both the wrapped enum and an unrelated enum
+        // THEN only the wrapped enum matches
+        assert!(nested.holds_enum(target));
+        assert!(!nested.holds_enum(other));
+    }
 }
