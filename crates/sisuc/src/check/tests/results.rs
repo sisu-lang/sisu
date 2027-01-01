@@ -1378,37 +1378,45 @@ fn coalesce_result_edges_should_handle_open_mismatch_and_poison() {
 
     let err_rows = [
         (
-            "open error side in coalesce reports error",
+            "open error side in coalesce reports CannotInfer",
             "fn main() {\n    let r = Ok(1)\n    let _ = r ?? 2\n}\n",
+            Code::CannotInfer,
         ),
         (
             "open ok with poisoned scrutinee",
             "fn main() {\n    let r = if true { missing } else { Err(\"x\") }\n    let _ = r ?? 1\n}\n",
+            Code::BindingNotFound,
         ),
         (
             "closed any success with wider any fallback",
-            "fn f(r: (any Display) | string, x: any Eq) -> any Display { r ?? x }\nfn main() {}\n",
+            "interface Show { fn show(self) -> string }\nfn f(r: (any Show) | string, x: any Display) -> any Show { r ?? x }\nfn main() {}\n",
+            Code::Mismatch,
         ),
         (
             "closed ok with mismatched fallback",
             "fn f(r: i64 | string) -> i64 { r ?? \"hi\" }\nfn main() {}\n",
+            Code::Mismatch,
         ),
         (
             "closed ok with untyped failed fallback",
             "fn f(r: i64 | string) -> i64 { r ?? missing }\nfn main() {}\n",
+            Code::BindingNotFound,
         ),
         (
             "closed ok with poisoned scrutinee",
             "fn f(r: i64 | string) -> i64 { (r + 1) ?? 0 }\nfn main() {}\n",
+            Code::Mismatch,
         ),
         (
             "none compared to non-optional result reports NeverNone",
             "fn f(r: i64 | string) -> bool { r == None }\nfn main() {}\n",
+            Code::NeverNone,
         ),
     ];
-    for (name, src) in err_rows {
+    for (name, src, code) in err_rows {
         let (_, ds) = checked(src);
-        assert!(!ds.is_empty(), "{name}: expected diagnostics, got none");
+        assert_eq!(ds.len(), 1, "{name}: {ds:?}");
+        assert_eq!(ds[0].code(), code, "{name}: {ds:?}");
     }
 }
 
@@ -1456,7 +1464,9 @@ fn f() -> i64 | string { Some(1) }
 fn main() {}
 ";
     let (_, ds) = checked(some_in_result);
-    assert!(!ds.is_empty(), "{ds:?}");
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::Mismatch, "{ds:?}");
+    assert_eq!(&some_in_result[ds[0].span().range()], "1");
 
     let deferred_print = "\
 fn f() {
@@ -1513,29 +1523,43 @@ fn main() {
 }
 ";
     let (_, ds) = checked(safe_non_opt);
-    assert!(!ds.is_empty(), "{ds:?}");
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::Mismatch, "{ds:?}");
 
     // WHEN `misread` sees multi-line, three-part, and optional results between `<` and `>`
     let misread_cases = [
-        "struct S { x: i64 }\nfn f<T>(x: i64) -> i64 { x }\nfn main() {\n    let s = S(x: 1)\n    let b = 2\n    let _ = f<s\n    .x | b>(1)\n}\n",
-        "fn main() {\n    let a = 1; let b = 2; let c = 3; let d = 4; let e = 5\n    if a < b | c | d > (e) {}\n}\n",
-        "fn f<T>(x: i64) -> i64 { x }\nfn main() {\n    let a = 1; let b = 2\n    let _ = f<a? | b>(1)\n}\n",
-        "struct S { x: i64 }\nfn f<T>(x: i64) -> i64 { x }\nfn main() {\n    let s = S(x: 1)\n    let _ = f<s.x?>(1)\n}\n",
+        (
+            "struct S { x: i64 }\nfn f<T>(x: i64) -> i64 { x }\nfn main() {\n    let s = S(x: 1)\n    let b = 2\n    let _ = f<s\n    .x | b>(1)\n}\n",
+            &[Code::UnknownType, Code::UnknownType][..],
+        ),
+        (
+            "fn main() {\n    let a = 1; let b = 2; let c = 3; let d = 4; let e = 5\n    if a < b | c | d > (e) {}\n}\n",
+            &[Code::NeedsParentheses][..],
+        ),
+        (
+            "fn f<T>(x: i64) -> i64 { x }\nfn main() {\n    let a = 1; let b = 2\n    let _ = f<a? | b>(1)\n}\n",
+            &[Code::UnknownType, Code::UnknownType][..],
+        ),
+        (
+            "struct S { x: i64 }\nfn f<T>(x: i64) -> i64 { x }\nfn main() {\n    let s = S(x: 1)\n    let _ = f<s.x?>(1)\n}\n",
+            &[Code::UnknownType][..],
+        ),
     ];
-    for src in misread_cases {
+    for (src, expected) in misread_cases {
         let (_, ds) = checked(src);
-        assert!(!ds.is_empty(), "{src}: expected diagnostics");
+        let got: Vec<Code> = ds.iter().map(Diagnostic::code).collect();
+        assert_eq!(got.as_slice(), expected, "{src}: {ds:?}");
     }
 
     // WHEN lexer sees `||` and `|=` inside `<...>`
-    let lex_cases = [
-        "fn main() {\n    let a = 1; let b = 2; let c = 3; let d = 4\n    let _ = a < b || c > d\n}\n",
-        "fn main() {\n    let a = 1; let mut b = 2; let c = 3; let d = 4\n    let _ = a < (b |= c) > d\n}\n",
-    ];
-    for src in lex_cases {
-        let (_, ds) = crate::front_end::checked(src);
-        assert!(ds.len() <= 2, "{src}: {ds:?}");
-    }
+    let lex_or = "fn main() {\n    let a = 1; let b = 2; let c = 3; let d = 4\n    let _ = a < b || c > d\n}\n";
+    let (_, ds) = crate::front_end::checked(lex_or);
+    assert!(ds.is_empty(), "{lex_or}: {ds:?}");
+
+    let lex_bitor_assign = "fn main() {\n    let a = 1; let mut b = 2; let c = 3; let d = 4\n    let _ = a < (b |= c) > d\n}\n";
+    let (_, ds) = crate::front_end::checked(lex_bitor_assign);
+    assert_eq!(ds.len(), 1, "{lex_bitor_assign}: {ds:?}");
+    assert_eq!(ds[0].code(), Code::Expected, "{lex_bitor_assign}: {ds:?}");
 
     // WHEN parser scans paren expressions that are not function types
     let scan_cases = [
@@ -1546,6 +1570,7 @@ fn main() {
     ];
     for src in scan_cases {
         let (_, ds) = crate::front_end::checked(src);
-        assert!(!ds.is_empty(), "{src}: expected diagnostics");
+        assert_eq!(ds.len(), 1, "{src}: {ds:?}");
+        assert_eq!(ds[0].code(), Code::Expected, "{src}: {ds:?}");
     }
 }
