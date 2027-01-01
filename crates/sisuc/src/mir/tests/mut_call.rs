@@ -636,7 +636,7 @@ fn no_take_switch_should_build_no_test_for_two_elements() {
 /// GIVEN an interface with `mut self` requirements `f` and `f3`, and a struct conforming with
 /// plain `self`
 /// WHEN generic functions call `xs[i].f(mut xs[j])` and `xs[i].f3(mut xs[j], mut xs[k])`
-/// THEN `mono::plain_receiver` drops `apart` entries touching part `0` and shifts the rest
+/// THEN `mono::plain_receiver` drops `apart` entries touching part `0` without shifting the rest
 #[test]
 fn plain_receiver_should_drop_and_shift_apart_entries() {
     let printed = built(
@@ -1709,4 +1709,36 @@ fn plain_receiver_should_move_prelude_temp_without_copy() {
             "row `{row}` should pass `move {prelude_temp}` directly into {expected_moves} call(s):\n{f}"
         );
     }
+}
+
+/// GIVEN a safe `?.` plain-`self` call `opt?.f3(mut a[i], mut u, mut a[j])` with uncounted `u`
+/// WHEN MIR is built for `run<S>`
+/// THEN `run<S>` emits the `i != j` `apart` test between the two taken array elements
+#[test]
+fn safe_plain_receiver_should_keep_apart_test_when_uncounted_sibling_sits_between() {
+    let src = "struct S { xs: [i64] }\n\
+               interface I { fn f3(mut self, mut a: Self, mut u: i64, mut b: Self) }\n\
+               extend S: I {\n\
+                   fn f3(self, mut a: S, mut u: i64, mut b: S) {\n\
+                       a.xs.push(u)\n\
+                       u += 1\n\
+                       b.xs.push(self.xs.len())\n\
+                   }\n\
+               }\n\
+               fn run<T: I>(mut opt: T?, mut a: [T], mut u: i64, i: i64, j: i64) {\n\
+                   let _ = opt?.f3(mut a[i], mut u, mut a[j])\n\
+               }\n\
+               fn main() {\n\
+                   let mut opt: S? = S(xs: [0])\n\
+                   let mut a = [S(xs: [1]), S(xs: [2])]\n\
+                   let mut u = 5\n\
+                   run(mut opt, mut a, mut u, 0, 1)\n\
+                   print(a[0].xs.len())\n\
+               }";
+    let printed = built(src);
+    let f = raw_function(&printed, "run<S>");
+    assert!(
+        f.contains("i#3 != j#4"),
+        "expected `i#3 != j#4` apart test in `run<S>`:\n{f}"
+    );
 }

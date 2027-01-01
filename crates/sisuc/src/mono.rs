@@ -2453,7 +2453,7 @@ impl Mono {
 
     /// Marks `e`, a `MutCall`, when its receiver is a `mut` part and the callee that mono picked
     /// takes plain `self`. Safe `?.` calls record `safe.plain` and drop part 0; non-safe calls
-    /// keep part 0 in `MutCall` as `MutArgMode::Plain` so MIR lowering preserves argument order.
+    /// keep part 0 in `MutCall` as `MutArgMode::Plain` so `mir` lowering preserves argument order.
     fn plain_receiver(e: &mut Expr, first_mut: &[bool]) {
         use ExprKind as K;
         let K::MutCall {
@@ -2484,14 +2484,14 @@ impl Mono {
         if let Some(safe) = safe {
             let part = muts.remove(0);
             back.stmts.remove(0);
-            apart.retain_mut(|test| {
-                if test.first == 0 {
-                    return false;
-                }
+            for test in apart.iter_mut() {
+                debug_assert_ne!(
+                    test.first, 0,
+                    "the checker should emit no `apart` entry for a safe receiver"
+                );
                 test.first -= 1;
                 test.second -= 1;
-                true
-            });
+            }
             debug_assert!(
                 part.setup.is_empty(),
                 "a safe receiver should bind its indexes in the outer block, not `setup`"
@@ -7248,5 +7248,66 @@ fn main() {
                 "row `{row}` should drop `first == 0` and keep remaining indices unshifted"
             );
         }
+    }
+
+    #[test]
+    fn plain_receiver_should_shift_safe_apart_indices() {
+        // Place an uncounted `mut u: i64` between `a[i]` and `a[j]` so `apart` starts at `(1, 3)`
+        // and shifts to `(0, 2)` after part `0` leaves `muts`.
+        let src = "struct S { xs: [i64] }\n\
+                   interface I { fn f3(mut self, mut a: Self, mut u: i64, mut b: Self) }\n\
+                   extend S: I {\n\
+                       fn f3(self, mut a: S, mut u: i64, mut b: S) {\n\
+                           a.xs.push(u)\n\
+                           u += 1\n\
+                           b.xs.push(self.xs.len())\n\
+                       }\n\
+                   }\n\
+                   fn run<T: I>(mut opt: T?, mut a: [T], mut u: i64, i: i64, j: i64) {\n\
+                       let _ = opt?.f3(mut a[i], mut u, mut a[j])\n\
+                   }\n\
+                   fn main() {\n\
+                       let mut opt: S? = S(xs: [0])\n\
+                       let mut a = [S(xs: [1]), S(xs: [2])]\n\
+                       let mut u = 5\n\
+                       run(mut opt, mut a, mut u, 0, 1)\n\
+                       print(a[0].xs.len())\n\
+                   }";
+        let (program, diagnostics) = check_alone(&parse_ok(src), src, &[]);
+        let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
+        let mono = Mono::new(program)
+            .run()
+            .unwrap_or_else(|found| panic!("{found:?}"));
+        let func = mono
+            .functions
+            .iter()
+            .find(|f| f.name == "run<S>")
+            .expect("mono should emit `run<S>`");
+        let mut exprs = Vec::new();
+        func.body.exprs(&mut exprs);
+        let mut calls = exprs.into_iter().filter_map(|e| match &e.kind {
+            ExprKind::MutCall {
+                muts,
+                apart,
+                safe: Some(safe),
+                ..
+            } => Some((muts, apart, safe)),
+            _ => None,
+        });
+        let (muts, apart, safe) = calls
+            .next()
+            .expect("`run<S>` should keep one safe `MutCall`");
+        assert!(calls.next().is_none(), "`run<S>` should keep one `MutCall`");
+        assert!(
+            safe.plain.is_some(),
+            "safe plain receiver should record `safe.plain`"
+        );
+        assert_eq!(muts.len(), 3, "safe plain receiver should drop part 0");
+        let got_apart: Vec<(usize, usize)> = apart.iter().map(|t| (t.first, t.second)).collect();
+        assert_eq!(
+            got_apart,
+            vec![(0, 2)],
+            "safe plain receiver should shift `apart` indices down by one"
+        );
     }
 }

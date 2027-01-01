@@ -1400,7 +1400,7 @@ pub(crate) struct ApartTest {
 pub(crate) enum MutArgMode {
     /// Copies the place value into `temp`, reads `out`, and stores back.
     CopyIn,
-    /// Takes the place value into `temp` with no copy, reads `out`, and stores back.
+    /// Lowering may take the place value into `temp` with no count; otherwise it copies.
     Take,
     /// Plain-`self` conformance receiver: reads or borrows the place with no `out` or store-back.
     Plain,

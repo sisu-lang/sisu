@@ -1524,7 +1524,7 @@ impl<'a> Lowering<'a> {
         take_direct: &mut impl FnMut(&Expr) -> Option<LocalId>,
     ) -> Option<Operand> {
         match pt {
-            ArgPrelude::Temp(t) => Some(self.prelude_operand(*t)),
+            ArgPrelude::Temp(t) => Some(self.owned(*t)),
             ArgPrelude::IndexTemps(idx_temps) => {
                 Some(Operand::Read(self.prelude_place_operand(arg, idx_temps)?))
             }
@@ -1925,10 +1925,8 @@ impl<'a> Lowering<'a> {
                 muts.len(),
                 "the store-back should hold one statement per part"
             );
-            for (((m, place), &direct_local), stmt) in
-                muts.iter().zip(&walked).zip(&direct).zip(&back.stmts)
-            {
-                if !m.mode.is_plain() && place.is_none() && direct_local.is_none() {
+            for ((place, &direct_local), stmt) in walked.iter().zip(&direct).zip(&back.stmts) {
+                if place.is_none() && direct_local.is_none() {
                     self.stmt(stmt)?;
                 }
             }
@@ -1938,8 +1936,8 @@ impl<'a> Lowering<'a> {
                 muts.len(),
                 "the store-back should hold one statement per part"
             );
-            for ((m, &direct_local), stmt) in muts.iter().zip(&direct).zip(&back.stmts) {
-                if !m.mode.is_plain() && direct_local.is_none() {
+            for (&direct_local, stmt) in direct.iter().zip(&back.stmts) {
+                if direct_local.is_none() {
                     self.stmt(stmt)?;
                 }
             }

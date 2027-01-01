@@ -6,6 +6,10 @@ struct Handle: NoCopy {
     v: i64
 }
 
+struct Buf: NoCopy {
+    xs: [i64]
+}
+
 struct S {
     n: i64
 }
@@ -93,6 +97,14 @@ interface IStepSame {
     fn step_same(mut self, mut other: Self) -> i64
 }
 
+interface IAbsorb3 {
+    fn absorb3(mut self, mut a: Self, mut b: Self, move buf: Buf) -> Buf
+}
+
+interface ISafeApart {
+    fn safe_f3(mut self, mut a: Self, mut u: i64, mut b: Self) -> i64
+}
+
 extend S: IVal {
     fn val(self, x: i64) -> i64 {
         self.n + x
@@ -134,6 +146,29 @@ extend Counted: IF3 {
         b.n += 1
         b.tag += "?"
         self.n + a.n + b.n + d
+    }
+}
+
+extend Counted: IAbsorb3 {
+    fn absorb3(self, mut a: Counted, mut b: Counted, move buf: Buf) -> Buf {
+        a.n += 1
+        a.tag += "!"
+        b.n += 2
+        b.tag += "?"
+        let mut c = move buf
+        c.xs.push(self.n + a.n + b.n)
+        c
+    }
+}
+
+extend Counted: ISafeApart {
+    fn safe_f3(self, mut a: Counted, mut u: i64, mut b: Counted) -> i64 {
+        a.n += 1
+        a.tag += "!"
+        u += 1
+        b.n += 10
+        b.tag += "?"
+        self.n + a.n + u + b.n
     }
 }
 
@@ -390,6 +425,14 @@ fn run_safe_local<T: IValH & NoCopy>(mut x: T?, h: Handle, move n: T) -> i64? {
     })
 }
 
+fn run_absorb3<T: IAbsorb3>(mut a: [T], i: i64, j: i64, k: i64, move buf: Buf) -> Buf {
+    a[i].absorb3(mut a[j], mut a[k], move buf)
+}
+
+fn run_safe_apart<T: ISafeApart>(mut opt: T?, mut a: [T], mut u: i64, i: i64, j: i64) -> i64? {
+    opt?.safe_f3(mut a[i], mut u, mut a[j])
+}
+
 fn main() {
     let seed = read_line() ?? "ok"
     let zero = seed.len() - 2
@@ -548,4 +591,44 @@ fn main() {
             5
         })
     ) // 2005
+
+    // 3-way apart plain receiver with moved NoCopy buffer (j != k and j == k).
+    let mut a28a = [
+        Counted(n: 100, tag: "{seed}0"),
+        Counted(n: 10, tag: "{seed}1"),
+        Counted(n: 20, tag: "{seed}2"),
+    ]
+    let mut buf28a = Buf(xs: [1])
+    buf28a = run_absorb3(mut a28a, zero, one, two, move buf28a)
+    print(buf28a.xs) // [1, 133]
+    assert(a28a[1].n == 11 && a28a[2].n == 22)
+    let mut a28b = [
+        Counted(n: 100, tag: "{seed}0"),
+        Counted(n: 10, tag: "{seed}1"),
+        Counted(n: 20, tag: "{seed}2"),
+    ]
+    let mut buf28b = Buf(xs: [2])
+    buf28b = run_absorb3(mut a28b, zero, one, one, move buf28b)
+    print(buf28b.xs) // [2, 123]
+    assert(a28b[1].n == 12)
+
+    // Safe plain receiver with apart siblings separated by an uncounted mut (i == j and i != j).
+    let mut opt29a: Counted? = Counted(n: 100, tag: "{seed}r")
+    let mut a29a = [
+        Counted(n: 10, tag: "{seed}a"),
+        Counted(n: 20, tag: "{seed}b"),
+    ]
+    let mut u29a = 5
+    print(run_safe_apart(mut opt29a, mut a29a, mut u29a, zero, zero) ?? -1) // 137
+    print(u29a) // 6
+    assert(a29a[0].n == 20 && a29a[0].tag == "{seed}a?")
+    let mut opt29b: Counted? = Counted(n: 100, tag: "{seed}r")
+    let mut a29b = [
+        Counted(n: 10, tag: "{seed}a"),
+        Counted(n: 20, tag: "{seed}b"),
+    ]
+    let mut u29b = 5
+    print(run_safe_apart(mut opt29b, mut a29b, mut u29b, zero, one) ?? -1) // 147
+    print(u29b) // 6
+    assert(a29b[0].n == 11 && a29b[1].n == 30)
 }
