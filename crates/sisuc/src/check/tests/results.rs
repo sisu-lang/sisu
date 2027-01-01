@@ -444,10 +444,14 @@ fn catch_all_error_should_be_rejected_on_every_result_path() {
     with_prelude();
     let rejected = [
         "type R<T, E> = T | E\nfn f() -> R<i64, any Error> { Ok(1) }\nfn main() {}\n",
+        "type AE = any Error\nfn f() -> i64 | AE { Ok(1) }\nfn main() {}\n",
+        "fn f() -> i64 | any Error { Ok(1) }\nfn main() {}\n",
+        "fn f() -> Result<i64, any Error> { Ok(1) }\nfn main() {}\n",
         "fn main() {\n    let _r = Ok<i64, any Error>(1)\n}\n",
-        "fn main() {\n    let e: any Error = \"boom\"\n    let _r = Err(e) ?? 0\n}\n",
+        "fn main() {\n    let a: any Error = \"boom\"\n    let _r = Err<i64, any Error>(a)\n}\n",
     ];
-    // WHEN `Result<T, any Error>` is formed via a generic alias, `Ok`, or `Err`
+    // WHEN `Result<T, any Error>` is written directly, via an alias, or via explicit `Ok`/`Err`
+    // type arguments
     // THEN each reports E0207
     for src in rejected {
         let (_, ds) = checked(src);
@@ -456,26 +460,65 @@ fn catch_all_error_should_be_rejected_on_every_result_path() {
     }
 
     // WHEN `Err(e)` has no annotation or fallback to infer `T`
-    // THEN it reports `CatchAllSpelling` alongside `CannotInfer`
+    // THEN it reports `CannotInfer` without `CatchAllSpelling` because `any Error` was inferred
     let unannotated = "fn main() {\n    let e: any Error = \"boom\"\n    let _r = Err(e)\n}\n";
     let (_, ds) = checked(unannotated);
     assert!(
-        ds.iter().any(|d| d.code() == Code::CatchAllSpelling),
+        !ds.iter().any(|d| d.code() == Code::CatchAllSpelling),
         "{ds:?}"
     );
     assert!(ds.iter().any(|d| d.code() == Code::CannotInfer), "{ds:?}");
 
-    // WHEN a user type parameter has bound `E: Error`
-    // THEN `any Error` is still accepted
-    let user_ok = "\
+    // WHEN a type parameter `E: Error` is filled with `any Error` by a call
+    // THEN `wrap(a)`, joins, `match`, `handle(Err(a))`, and `Err(a) ?? 0` stay legal
+    let inferred_ok = [
+        "\
+fn wrap<E: Error>(e: E) -> i64 | E { Err(e) }
+fn main() {
+    let a: any Error = \"x\"
+    let _r = wrap(a)
+}
+",
+        "\
+fn wrap<E: Error>(e: E) -> i64 | E { Err(e) }
+fn main() {
+    let a: any Error = \"x\"
+    let _rs = [wrap(a), Ok(2)]
+}
+",
+        "\
+fn wrap<E: Error>(e: E) -> i64 | E { Err(e) }
+fn main() {
+    let a: any Error = \"x\"
+    let r = wrap(a)
+    let _s = match r { Ok(v) => Ok(v + 1); Err(e) => Err(e) }
+}
+",
+        "\
+fn handle<E: Error>(r: i64 | E) -> i64 { r ?? 0 }
+fn main() {
+    let a: any Error = \"x\"
+    print(handle(Err(a)))
+}
+",
+        "\
+fn main() {
+    let a: any Error = \"x\"
+    let _r = Err(a) ?? 0
+}
+",
+        "\
 fn f<E: Error>(e: E) -> string { e.to_string() }
 fn main() {
     let e: any Error = \"ok\"
     print(f(e))
 }
-";
-    let (_, ds) = checked(user_ok);
-    assert!(ds.is_empty(), "{ds:?}");
+",
+    ];
+    for src in inferred_ok {
+        let (_, ds) = checked(src);
+        assert!(ds.is_empty(), "{src}: {ds:?}");
+    }
 }
 
 /// `let _a: <ty> = <value>` in `main`.
@@ -972,6 +1015,43 @@ fn f() -> unit | IoError {\n    while let t = next() {\n        let _ = t\n    }
     assert_eq!(&opt_src[secondary.range()], "r");
     assert!(d.help().is_some(), "{ds:?}");
     assert!(d.fixes().is_empty(), "{ds:?}");
+
+    // WHEN `let mut x = load() else { return }` or `let mut x = load_opt() else { return }` binds
+    // a result
+    // THEN E0131 offers plain help without a fix or `mut Ok(...)` wording
+    let mut_rows = [
+        (
+            "let mut else plain",
+            "fn load() -> i64 | string { Ok(1) }\n\
+fn f() {\n    let mut x = load() else { return }\n    x = Ok(3)\n    let _ = x\n}\n",
+            "x",
+            "load()",
+        ),
+        (
+            "let mut else optional",
+            "fn load_opt() -> i64? | string { Ok(Some(1)) }\n\
+fn f() {\n    let mut x = load_opt() else { return }\n    x = Ok(None)\n    let _ = x\n}\n",
+            "x",
+            "load_opt()",
+        ),
+    ];
+    for (name, body, pat, op) in mut_rows {
+        let src = format!("{stand_ins}\n{body}fn main() {{}}\n");
+        let (_, ds) = checked(&src);
+        assert_eq!(ds.len(), 1, "{name}: {ds:?}");
+        let d = &ds[0];
+        assert_eq!(d.code(), Code::AlwaysMatches, "{name}: {ds:?}");
+        assert_eq!(&src[d.span().range()], pat, "{name}: {:?}", d.span());
+        let [(secondary, _)] = d.secondary() else {
+            panic!(
+                "{name}: expected one secondary span, got {:?}",
+                d.secondary()
+            );
+        };
+        assert_eq!(&src[secondary.range()], op, "{name}");
+        assert!(d.fixes().is_empty(), "{name}: {:?}", d.fixes());
+        assert!(d.help().is_some(), "{name}: {ds:?}");
+    }
 
     // WHEN an or-pattern covers both `Ok` and `Err` in `if let`
     // THEN E0131 offers `match` help and no broken `Ok(...)` fix
