@@ -154,3 +154,35 @@ fn is_pattern_invalid_uses_should_report_expected_codes() {
         assert_eq!(has_safe_fix, want_safe_fix, "{label}: safe fix mismatch");
     }
 }
+
+// GIVEN `is` expressions joined with `None` in generic calls, array literals, and `if` branches
+// WHEN the front end checks each program
+// THEN each program checks cleanly with `bool?` join semantics
+#[test]
+fn is_pattern_should_join_with_none_in_generic_calls_and_joins() {
+    let rows = [
+        (
+            "generic pair is then none",
+            "fn pair<T>(a: [T], b: [T]) -> i64 { a.len() + b.len() }\n\
+             fn main() { print(pair([1 is 1], [None])) }",
+        ),
+        (
+            "generic pair none then is",
+            "fn pair<T>(a: [T], b: [T]) -> i64 { a.len() + b.len() }\n\
+             fn main() { print(pair([None], [1 is 1])) }",
+        ),
+        (
+            "array literal is and none",
+            "fn main() { let xs = [1 is 1, None]\nprint(xs.len()) }",
+        ),
+        (
+            "if join is and none",
+            "fn main() { let v = if true { 1 is 1 } else { None }\nprint(v.to_string()) }",
+        ),
+    ];
+    for (label, src) in rows {
+        let (program, ds) = crate::front_end::front_end(src);
+        assert!(program.is_some(), "{label}: {ds:?}");
+        assert!(ds.is_empty(), "{label}: {ds:?}");
+    }
+}

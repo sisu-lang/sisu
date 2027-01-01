@@ -6382,6 +6382,7 @@ impl Checker<'_> {
             | K::Index { .. }
             | K::Range(_)
             | K::Compare { .. }
+            | K::Is { .. }
             | K::Binary {
                 op: ast::BinaryOp::Eq | ast::BinaryOp::Ne | ast::BinaryOp::And | ast::BinaryOp::Or,
                 ..
@@ -6403,7 +6404,7 @@ impl Checker<'_> {
             | K::Todo { .. }
             | K::Byte(_)
             | K::ByteStr(_) => Some(Expectation::Member),
-            K::Is { .. } | K::Closure(_) => None,
+            K::Closure(_) => None,
         })
     }
 
