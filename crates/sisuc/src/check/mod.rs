@@ -995,7 +995,7 @@ struct Checker<'src> {
     /// Whether any type parameter in the program writes a `NoCopy` bound.
     has_no_copy_bounds: bool,
     diagnostics: Diagnostics,
-    /// The non-empty spans of the parser's errors, sorted by start.
+    /// The spans of the parser's errors, sorted by start.
     parse_errors: Vec<Span>,
     /// The body being checked.
     body: Body,
@@ -1707,6 +1707,11 @@ pub(crate) fn check_with_mode<'src>(
 ) -> (Option<tir::Program>, Vec<Diagnostic>) {
     let mut checker = Checker::new(program, source, &prelude.text);
     checker.parse_errors = error_spans(parsed);
+    debug_assert_eq!(
+        checker.parse_errors.is_empty(),
+        !parsed.iter().any(|d| d.severity() == Severity::Error),
+        "every parser error should be recorded in `parse_errors`"
+    );
     let option =
         |item: &&ast::Item| matches!(item, ast::Item::Enum(e) if e.name.name == Symbol::OPTION);
     let items: Vec<&ast::Item> = (program.items.iter())
@@ -1853,14 +1858,18 @@ fn order(diagnostic: &Diagnostic) -> (usize, bool) {
     )
 }
 
-/// The non-empty spans of the errors in `diagnostics`, in order. `NoMain`'s empty span at offset
-/// 0 is then not inside the function that starts the file.
+/// The spans of the errors in `diagnostics`, sorted by start. Omits `NoMain`'s synthetic empty
+/// span at offset 0 so it is not inside a function that starts the file.
 fn error_spans(diagnostics: &[Diagnostic]) -> Vec<Span> {
-    let errors = diagnostics
+    let mut spans: Vec<Span> = diagnostics
         .iter()
-        .filter(|d| d.severity() == Severity::Error);
-    let spans = errors.map(Diagnostic::span);
-    spans.filter(|span| span.start() < span.end()).collect()
+        .filter(|d| d.severity() == Severity::Error && d.code() != Code::NoMain)
+        .map(Diagnostic::span)
+        .collect();
+    if !spans.is_sorted_by_key(|span| span.start()) {
+        spans.sort_by_key(|span| span.start());
+    }
+    spans
 }
 
 /// Whether a span of `spans`, which is sorted by start, starts inside `span`.
