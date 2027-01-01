@@ -54,7 +54,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0043](E0043.md) | error | expression without a value |
 | [E0044](E0044.md) | error | comparison of a value that is never `None` with `None` |
 | [E0047](E0047.md) | error | comparison of values of different types |
-| [E0048](E0048.md) | error | `??` on a value that is not optional |
+| [E0048](E0048.md) | error | `??` on a value that is not optional or a result |
 | [E0049](E0049.md) | error | `?.` on a value that is not optional |
 | [E0050](E0050.md) | error | a type that cannot be inferred |
 | [E0051](E0051.md) | error | `let`, `if let` or `while let` on a value that is not an enum or optional |
