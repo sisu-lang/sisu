@@ -152,9 +152,63 @@ extend u64 {
     }
 }
 
-// The sum of each integer array: the elements added in order from `0`. An overflow panics at the
-// caller's `.sum()`.
-extend [i8] {
+// Eager iterator methods on every copyable `Iterable`.
+extend Iterable {
+    fn count(self) -> i64 {
+        let mut n = 0
+        for _ in self {
+            n += 1
+        }
+        n
+    }
+
+    fn any(self, f: (Item) -> bool) -> bool {
+        for x in self {
+            if f(x) {
+                return true
+            }
+        }
+        false
+    }
+
+    fn all(self, f: (Item) -> bool) -> bool {
+        for x in self {
+            if !f(x) {
+                return false
+            }
+        }
+        true
+    }
+
+    fn find(self, f: (Item) -> bool) -> Item? {
+        for x in self {
+            if f(x) {
+                return x
+            }
+        }
+        None
+    }
+
+    fn fold<A>(self, init: A, f: (A, Item) -> A) -> A {
+        let mut acc = init
+        for x in self {
+            acc = f(acc, x)
+        }
+        acc
+    }
+
+    fn to_array(self) -> [Item] {
+        let mut out: [Item] = []
+        for x in self {
+            out.push(x)
+        }
+        out
+    }
+}
+
+// The sum of each numeric iterable: the elements added in order from `0` or `0.0`.
+// An integer overflow panics at the caller's `.sum()`.
+extend Iterable<Item = i8> {
     fn sum(self) -> i8 {
         let mut total = 0
         for x in self {
@@ -164,7 +218,7 @@ extend [i8] {
     }
 }
 
-extend [i16] {
+extend Iterable<Item = i16> {
     fn sum(self) -> i16 {
         let mut total = 0
         for x in self {
@@ -174,7 +228,7 @@ extend [i16] {
     }
 }
 
-extend [i32] {
+extend Iterable<Item = i32> {
     fn sum(self) -> i32 {
         let mut total = 0
         for x in self {
@@ -184,7 +238,7 @@ extend [i32] {
     }
 }
 
-extend [i64] {
+extend Iterable<Item = i64> {
     fn sum(self) -> i64 {
         let mut total = 0
         for x in self {
@@ -194,7 +248,7 @@ extend [i64] {
     }
 }
 
-extend [u8] {
+extend Iterable<Item = u8> {
     fn sum(self) -> u8 {
         let mut total = 0
         for x in self {
@@ -204,7 +258,7 @@ extend [u8] {
     }
 }
 
-extend [u16] {
+extend Iterable<Item = u16> {
     fn sum(self) -> u16 {
         let mut total = 0
         for x in self {
@@ -214,7 +268,7 @@ extend [u16] {
     }
 }
 
-extend [u32] {
+extend Iterable<Item = u32> {
     fn sum(self) -> u32 {
         let mut total = 0
         for x in self {
@@ -224,7 +278,7 @@ extend [u32] {
     }
 }
 
-extend [u64] {
+extend Iterable<Item = u64> {
     fn sum(self) -> u64 {
         let mut total = 0
         for x in self {
@@ -234,9 +288,7 @@ extend [u64] {
     }
 }
 
-// The sum of an `[f32]`: the elements added in order from `0.0`, so an empty array sums to
-// `0.0`.
-extend [f32] {
+extend Iterable<Item = f32> {
     fn sum(self) -> f32 {
         let mut total = 0.0
         for x in self {
@@ -246,9 +298,7 @@ extend [f32] {
     }
 }
 
-// The sum of an `[f64]`: the elements added in order from `0.0`, so an empty array sums to
-// `0.0`.
-extend [f64] {
+extend Iterable<Item = f64> {
     fn sum(self) -> f64 {
         let mut total = 0.0
         for x in self {

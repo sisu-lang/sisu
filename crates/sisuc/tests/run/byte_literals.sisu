@@ -1,0 +1,50 @@
+// GIVEN byte literals in expressions, const declarations, and match patterns
+// WHEN compiled and run
+// THEN each byte literal has type u8 and matches concrete and open integer scrutinees
+const BYTE_CONST = b'S'
+
+fn match_byte(b: u8) -> i64 {
+    match b {
+        b'0'..=b'9' => 1
+        b'a' => 2
+        _ => 0
+    }
+}
+
+fn match_open_byte_first() -> i64 {
+    let x = 0
+    match x {
+        b'0'..=57 => 1
+        _ => 0
+    }
+}
+
+fn match_open_int_first() -> i64 {
+    let x = 57
+    match x {
+        0..=b'9' => 1
+        _ => 0
+    }
+}
+
+fn main() {
+    let x = b'a'
+    print(x)
+    print([b'\n', b'\t', b'\r', b'\0', b'\\', b'"', b'\'', b'\x00', b'\xFF'])
+    print(BYTE_CONST + 1)
+    print(match_byte(b'5'))
+    print(match_byte(b'a'))
+    print(match_byte(b'z'))
+    print(match_open_byte_first())
+    print(match_open_int_first())
+    let o: u8? = b'a'
+    print(match o {
+        b'a' => 1
+        _ => 0
+    })
+    let n = 97
+    print(match n {
+        b'a' => 1
+        _ => 0
+    })
+}

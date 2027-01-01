@@ -753,6 +753,48 @@ fn marks_in(text: &str, names: &[&str]) -> bool {
         .any(|function| function.contains("\"@d"))
 }
 
+/// Whether `s` begins with a raw multiline string prefix (`r"""` or opening-line `r#"""`).
+fn is_raw_multiline_text(s: &str) -> bool {
+    lexer::raw_prefix(s, 0).is_some_and(|(_, multi)| multi)
+}
+
+/// Whether any `Str` or `StrHead` token in `text` has source text matching `pred`.
+fn has_string_prefix(text: &str, pred: fn(&str) -> bool) -> bool {
+    let Ok(lexed) = lexer::lex(text) else {
+        return false;
+    };
+    lexed.tokens.iter().any(|t| {
+        matches!(
+            t.kind,
+            lexer::TokenKind::Str(_) | lexer::TokenKind::StrHead(_)
+        ) && pred(lexed.source.text(t.span))
+    })
+}
+
+/// Whether any `Byte` or `ByteStr` token in `text` has source text matching `pred`.
+fn has_byte_token(text: &str, pred: fn(&str) -> bool) -> bool {
+    let Ok(lexed) = lexer::lex(text) else {
+        return false;
+    };
+    lexed.tokens.iter().any(|t| {
+        matches!(
+            t.kind,
+            lexer::TokenKind::Byte(_) | lexer::TokenKind::ByteStr(_)
+        ) && pred(lexed.source.text(t.span))
+    })
+}
+
+/// Whether any `ByteStr` token in `text` has source text matching `pred`.
+fn has_byte_string(text: &str, pred: fn(&str) -> bool) -> bool {
+    let Ok(lexed) = lexer::lex(text) else {
+        return false;
+    };
+    lexed
+        .tokens
+        .iter()
+        .any(|t| matches!(t.kind, lexer::TokenKind::ByteStr(_)) && pred(lexed.source.text(t.span)))
+}
+
 /// Whether a program's text holds a form.
 type Holds = fn(&str) -> bool;
 
@@ -793,6 +835,24 @@ const TEXT: &[(&str, Holds)] = &[
     ("text: `0b`", |text| text.contains("0b")),
     ("text: `0o`", |text| text.contains("0o")),
     ("text: `\\u{...}`", |text| text.contains("\\u{")),
+    ("text: r\"...\"", |text| {
+        has_string_prefix(text, |s| s.starts_with("r\"") && !is_raw_multiline_text(s))
+    }),
+    ("text: r#\"...\"#", |text| {
+        has_string_prefix(text, |s| s.starts_with("r#") && !is_raw_multiline_text(s))
+    }),
+    ("text: \"\"\"...\"\"\"", |text| {
+        has_string_prefix(text, |s| s.starts_with("\"\"\""))
+    }),
+    ("text: r\"\"\"...\"\"\"", |text| {
+        has_string_prefix(text, is_raw_multiline_text)
+    }),
+    ("text: \\xHH", |text| {
+        has_byte_token(text, |s| !s.starts_with("br") && s.contains("\\x"))
+    }),
+    ("text: br\"...\"", |text| {
+        has_byte_string(text, |s| s.starts_with("br"))
+    }),
     (
         "text: a format spec with align, width and precision",
         |text| {
@@ -1267,10 +1327,43 @@ struct Walk {
     function_names: Vec<String>,
     /// How many of the typed tree's functions are the source's: the prelude's follow them.
     user_funcs: usize,
+    /// Raw `prelude method <owner>.<method>` key for prelude hidden `$` struct methods.
+    raw_prelude_keys: Vec<Option<String>>,
     /// Prelude functions whose body contains `ExprKind::TypeName`.
     type_name_funcs: FxHashSet<usize>,
     struct_names: Vec<String>,
     enum_names: Vec<String>,
+}
+
+/// Returns the `prelude method <owner>.<method>` key for prelude `Iterable` and hidden `$`
+/// iterator methods whose `Function::name` drops type bindings or uses `<iterator of ...>`.
+fn raw_prelude_key(program: &tir::Program, f: &tir::Function) -> Option<String> {
+    if !f.prelude {
+        return None;
+    }
+    if f.name == "Iterable.sum" {
+        return Some(format!("prelude method Iterable<Item = {}>.sum", f.ret));
+    }
+    if f.name == "Iterable.filter_some" {
+        return Some("prelude method Iterable<Item = T?>.filter_some".to_string());
+    }
+    let TypeKind::Struct(id, _) = f.owner?.kind() else {
+        return None;
+    };
+    let name = program.structs[id.0].name.as_str();
+    if !name.starts_with('$') {
+        return None;
+    }
+    let method = f.method.as_deref()?;
+    let params = &f.type_params[..f.owner_params];
+    if params.is_empty() {
+        Some(format!("prelude method {name}.{method}"))
+    } else {
+        Some(format!(
+            "prelude method {name}<{}>.{method}",
+            params.join(", ")
+        ))
+    }
 }
 
 /// Whether the first parameter of `f` is a bare type parameter with a bound, and a later one names
@@ -2861,6 +2954,8 @@ impl Walk {
             ast::ExprKind::Float(_) => self.mark("ast::ExprKind::Float"),
             ast::ExprKind::Bool(_) => self.mark("ast::ExprKind::Bool"),
             ast::ExprKind::Char(_) => self.mark("ast::ExprKind::Char"),
+            ast::ExprKind::Byte(_) => self.mark("ast::ExprKind::Byte"),
+            ast::ExprKind::ByteStr(_) => self.mark("ast::ExprKind::ByteStr"),
             ast::ExprKind::Str(text) => {
                 self.mark("ast::ExprKind::Str");
                 if text.chars().any(|c| "\t\\\"'{}\0\r\n\u{1F600}".contains(c)) {
@@ -3353,6 +3448,10 @@ impl Walk {
                 }
                 self.ast_block(block);
             }
+            ast::ExprKind::Closure(closure) => {
+                self.mark("ast::ExprKind::Closure");
+                self.ast_expr(&closure.body);
+            }
         }
     }
 
@@ -3401,6 +3500,7 @@ impl Walk {
         self.mark(match literal {
             ast::Literal::Int { .. } => "ast::Literal::Int",
             ast::Literal::Char(_) => "ast::Literal::Char",
+            ast::Literal::Byte(_) => "ast::Literal::Byte",
             ast::Literal::Str(_) => "ast::Literal::Str",
             ast::Literal::Bool(_) => "ast::Literal::Bool",
         });
@@ -3423,6 +3523,10 @@ impl Walk {
             .collect()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "indexes program metadata, conformances, and prelude keys before walking TIR"
+    )]
     fn tir(&mut self, program: &tir::Program) {
         self.result = program.enums.iter().position(|e| e.name == "Result");
         self.field_types(program);
@@ -3450,6 +3554,11 @@ impl Walk {
         }
         self.interface_names = program.interfaces.iter().map(|i| i.name.clone()).collect();
         self.function_names = program.functions.iter().map(|f| f.name.clone()).collect();
+        self.raw_prelude_keys = program
+            .functions
+            .iter()
+            .map(|f| raw_prelude_key(program, f))
+            .collect();
         self.struct_names = program.structs.iter().map(|s| s.name.clone()).collect();
         self.enum_names = program.enums.iter().map(|e| e.name.clone()).collect();
         // A method of an `extend` block over a generic type is named for the type it extends,
@@ -3799,6 +3908,7 @@ impl Walk {
                 | tir::Stmt::Push { .. }
                 | tir::Stmt::Compound { .. }
                 | tir::Stmt::ForArray { .. }
+                | tir::Stmt::ForIter { .. }
                 | tir::Stmt::LetElse { .. }
                 | tir::Stmt::Expr(_) => {}
             });
@@ -3881,7 +3991,8 @@ impl Walk {
             | tir::Stmt::Append { .. }
             | tir::Stmt::Push { .. }
             | tir::Stmt::LetElse { .. }
-            | tir::Stmt::ForArray { .. } => {}
+            | tir::Stmt::ForArray { .. }
+            | tir::Stmt::ForIter { .. } => {}
         });
     }
 
@@ -3991,6 +4102,11 @@ impl Walk {
                 }
                 tir::Stmt::ForArray { iterable, body, .. } => {
                     self.mark("tir::Stmt::ForArray");
+                    self.tir_expr(iterable, Parent::Other);
+                    self.tir_block(body);
+                }
+                tir::Stmt::ForIter { iterable, body, .. } => {
+                    self.mark("tir::Stmt::ForIter");
                     self.tir_expr(iterable, Parent::Other);
                     self.tir_block(body);
                 }
@@ -4193,6 +4309,7 @@ impl Walk {
             tir::ExprKind::Float(_) => self.mark("tir::ExprKind::Float"),
             tir::ExprKind::Bool(_) => self.mark("tir::ExprKind::Bool"),
             tir::ExprKind::Char(_) => self.mark("tir::ExprKind::Char"),
+            tir::ExprKind::ByteStr(_) => self.mark("tir::ExprKind::ByteStr"),
             tir::ExprKind::Str(_) => self.mark("tir::ExprKind::Str"),
             tir::ExprKind::None => self.mark("tir::ExprKind::None"),
             tir::ExprKind::Unit => self.mark("tir::ExprKind::Unit"),
@@ -4203,12 +4320,9 @@ impl Walk {
                 // method.
                 if func.0 >= self.user_funcs {
                     let raw = self.function_names[func.0].as_str();
-                    // Hidden `$ArrayIter<T>` formats as `<iterator of T>` in function names.
-                    let key = if let Some(method) = raw.strip_prefix("<iterator of T>.") {
-                        format!("prelude method $ArrayIter<T>.{method}")
-                    } else {
-                        format!("prelude method {raw}")
-                    };
+                    let key = self.raw_prelude_keys[func.0]
+                        .clone()
+                        .unwrap_or_else(|| format!("prelude method {raw}"));
                     let is_array_iter = raw == "[T].iter";
                     let has_type_name = self.type_name_funcs.contains(&func.0);
                     self.mark(&key);
@@ -4314,6 +4428,13 @@ impl Walk {
             tir::ExprKind::DynCall { args, .. } => self.tir_exprs(args),
             tir::ExprKind::FuncRef { func: _, types: _ } => {
                 self.mark("tir::ExprKind::FuncRef");
+            }
+            tir::ExprKind::Closure {
+                func: _,
+                types: _,
+                captures: _,
+            } => {
+                self.mark("tir::ExprKind::Closure");
             }
             tir::ExprKind::CallValue {
                 callee,
@@ -4990,6 +5111,8 @@ fn int(e: &ast::Expr) -> Option<i128> {
 fn array_len(e: &ast::Expr) -> Option<i128> {
     if let ast::ExprKind::ArrayLit(elements) = &e.kind {
         i128::try_from(elements.len()).ok()
+    } else if let ast::ExprKind::ByteStr(bs) = &e.kind {
+        i128::try_from(bs.len()).ok()
     } else if let ast::ExprKind::ArrayFill { len, .. } = &e.kind {
         int(len)
     } else if let ast::ExprKind::Block(block) = &e.kind {
@@ -10082,7 +10205,9 @@ fn held(e: &ast::Expr) -> Option<u64> {
         ast::ExprKind::Int { .. }
         | ast::ExprKind::Float(_)
         | ast::ExprKind::Bool(_)
-        | ast::ExprKind::Char(_) => Some(0),
+        | ast::ExprKind::Char(_)
+        | ast::ExprKind::Byte(_) => Some(0),
+        ast::ExprKind::ByteStr(bs) => u64::try_from(bs.len()).ok(),
         ast::ExprKind::Str(text) => u64::try_from(text.chars().count()).ok(),
         ast::ExprKind::Call { callee, .. } if callee.name.as_str() == "S0" => Some(9),
         ast::ExprKind::Field { base, .. } if name(base) == Some("E0") => Some(1),
@@ -10785,6 +10910,8 @@ fn pure_expr(expr: &ast::Expr, env: &PurityEnv<'_>, locals: &FxHashMap<Symbol, b
         | ast::ExprKind::Float(_)
         | ast::ExprKind::Bool(_)
         | ast::ExprKind::Char(_)
+        | ast::ExprKind::Byte(_)
+        | ast::ExprKind::ByteStr(_)
         | ast::ExprKind::Str(_)
         | ast::ExprKind::NoneLit
         | ast::ExprKind::SelfValue
@@ -10980,8 +11107,6 @@ fn pure_prelude_names_should_derive_only_non_panicking_prelude_methods() {
         "u64.min",
         "u64.max",
         "u64.clamp",
-        "[f32].sum",
-        "[f64].sum",
     ]
     .into_iter()
     .map(String::from)
@@ -11001,6 +11126,7 @@ extend [f32] {
     fn bad_chain(self, xs: [i64]) -> i64 { self.ints(xs).sum() }
 }
 extend Iterable { fn zero(self) -> i64 { 0 } }
+extend Iterable { fn drain(self) -> i64 { 0 } }
 extend Iterable<Item = f64> { fn sum(self) -> f64 { let mut t = 0.0; for x in self { t += x }; t } }
 ";
     // WHEN pure_prelude_names inspects the synthetic AST
@@ -11014,6 +11140,7 @@ extend Iterable<Item = f64> { fn sum(self) -> f64 { let mut t = 0.0; for x in se
         "[f32].bad2",
         "[f32].bad_chain",
         "Iterable.zero",
+        "Iterable.drain",
         "Iterable<Item = f64>.sum",
     ] {
         assert!(!got.contains(excluded), "unexpected {excluded} in {got:?}");
@@ -11148,7 +11275,8 @@ impl<'f> Lets<'f> {
                 self.expr(scrutinee);
                 self.conditionally(|walk| walk.block(else_block));
             }
-            tir::Stmt::ForArray { iterable, body, .. } => {
+            tir::Stmt::ForArray { iterable, body, .. }
+            | tir::Stmt::ForIter { iterable, body, .. } => {
                 self.expr(iterable);
                 self.conditionally(|walk| walk.block(body));
             }
@@ -11196,6 +11324,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Bool(_)
             | tir::ExprKind::Char(_)
             | tir::ExprKind::Str(_)
+            | tir::ExprKind::ByteStr(_)
             | tir::ExprKind::None
             | tir::ExprKind::Unit
             | tir::ExprKind::ReadLine
@@ -11203,6 +11332,13 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Break { value: None, .. }
             | tir::ExprKind::Continue { .. }
             | tir::ExprKind::FuncRef { .. } => {}
+            tir::ExprKind::Closure { captures, .. } => {
+                for cap in captures {
+                    if self.sought == Some(cap.local) && self.found.is_none() {
+                        self.found = Some((self.conditional > 0, self.effect));
+                    }
+                }
+            }
             tir::ExprKind::Local(local) => {
                 if self.sought == Some(*local) && self.found.is_none() {
                     self.found = Some((self.conditional > 0, self.effect));
@@ -11378,6 +11514,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Bool(_)
             | tir::ExprKind::Char(_)
             | tir::ExprKind::Str(_)
+            | tir::ExprKind::ByteStr(_)
             | tir::ExprKind::None
             | tir::ExprKind::Unit => true,
             tir::ExprKind::Local(local) => reads || !self.locals[local.0].mutable,
@@ -11386,6 +11523,7 @@ impl<'f> Lets<'f> {
             tir::ExprKind::InterfaceCall { .. }
             | tir::ExprKind::DynCall { .. }
             | tir::ExprKind::FuncRef { .. }
+            | tir::ExprKind::Closure { .. }
             | tir::ExprKind::CallValue { .. }
             | tir::ExprKind::Print { .. }
             | tir::ExprKind::Dbg { .. }
@@ -11936,7 +12074,8 @@ fn known_answers_should_be_integer() {
             | tir::Stmt::Push { .. }
             | tir::Stmt::Compound { .. }
             | tir::Stmt::LetElse { .. }
-            | tir::Stmt::ForArray { .. } => None,
+            | tir::Stmt::ForArray { .. }
+            | tir::Stmt::ForIter { .. } => None,
         });
         let mut sites = 0;
         for e in printed.chain(main.body.value.as_deref()) {

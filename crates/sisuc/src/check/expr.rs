@@ -364,13 +364,7 @@ impl Checker<'_> {
         }
         let is_prefixed =
             digits.starts_with("0x") || digits.starts_with("0b") || digits.starts_with("0o");
-        if int.is_signed()
-            && int.bytes() < 8
-            && !negative
-            && is_prefixed
-            && value > int.max()
-            && value < (1_i128 << (int.bytes() * 8))
-        {
+        if int.is_signed() && !negative && is_prefixed && value < (1_i128 << (int.bytes() * 8)) {
             return Some(if in_pattern {
                 IntegerFitHelp::PatternValue(value - (1_i128 << (int.bytes() * 8)))
             } else {
@@ -443,6 +437,11 @@ impl Checker<'_> {
             ExprKind::Float(lit) => self.float_literal(e.span, *lit, expected),
             ExprKind::Bool(b) => node(tir::ExprKind::Bool(*b), Type::BOOL),
             ExprKind::Char(c) => node(tir::ExprKind::Char(*c), Type::CHAR),
+            ExprKind::Byte(b) => node(tir::ExprKind::Int(i128::from(*b)), Type::U8),
+            ExprKind::ByteStr(bs) => node(
+                tir::ExprKind::ByteStr(Arc::clone(bs)),
+                Type::array(Type::U8),
+            ),
             ExprKind::Str(s) => node(tir::ExprKind::Str(Arc::from(s.as_str())), Type::STRING),
             ExprKind::Interpolate(parts) => self.interpolate(e.span, parts),
             ExprKind::ArrayLit(elements) => self.array_lit(e.span, elements, expected),
@@ -503,16 +502,22 @@ impl Checker<'_> {
                 checked
             }
             ExprKind::Todo { keyword, args } => self.todo(e.span, *keyword, args),
-            ExprKind::SelfValue => match self.body.types.self_type {
-                SelfType::Known(ty) => node(tir::ExprKind::Local(tir::LocalId(0)), ty),
-                SelfType::Failed => {
-                    Err(Poisoned::untyped(self.proof(e.span))) // proof: declaration
+            ExprKind::SelfValue => {
+                if let Some((local, ty)) = self.resolve_capture_self(e.span) {
+                    node(tir::ExprKind::Local(local), ty)
+                } else {
+                    match self.body.types.self_type {
+                        SelfType::Known(ty) => node(tir::ExprKind::Local(tir::LocalId(0)), ty),
+                        SelfType::Failed => {
+                            Err(Poisoned::untyped(self.proof(e.span))) // proof: declaration
+                        }
+                        SelfType::Absent => {
+                            let d = DiagnosticKind::SelfOutsideMethod { at: e.span };
+                            Err(Poisoned::untyped(self.diagnostics.error(d)))
+                        }
+                    }
                 }
-                SelfType::Absent => {
-                    let d = DiagnosticKind::SelfOutsideMethod { at: e.span };
-                    Err(Poisoned::untyped(self.diagnostics.error(d)))
-                }
-            },
+            }
             ExprKind::Field { base, name, safe } => {
                 if !safe
                     && let Some(checked) =
@@ -563,17 +568,12 @@ impl Checker<'_> {
                         (Type::BOOL, checked)
                     }
                 };
-                // `-` and `~` of a value that kept its E0050 keep it, as an operator does.
+                // The operand of `-` or `~` decides its type; a failed one gives no type.
                 if let Err(failed) = &operand
                     && matches!(op, UnaryOp::Neg | UnaryOp::BitNot)
+                    && failed.ty.is_none()
                 {
-                    if failed.kept {
-                        return Err(Poisoned::kept_error(failed.reported()));
-                    }
-                    // The operand of `-` or `~` decides its type; a failed one gives no type.
-                    if failed.ty.is_none() {
-                        return Err(Poisoned::untyped(failed.reported()));
-                    }
+                    return Err(Poisoned::untyped(failed.reported()));
                 }
                 typed(
                     e.span,
@@ -584,9 +584,7 @@ impl Checker<'_> {
                         .map(|operand| match operand.kind {
                             // `-1.5` is one literal when already settled; keep open floats unfrozen
                             // so `float_literals` rewrites the inner literal at `operand.span`.
-                            tir::ExprKind::Float(x)
-                                if *op == UnaryOp::Neg && !operand.ty.holds_infer() =>
-                            {
+                            tir::ExprKind::Float(x) if !operand.ty.holds_infer() => {
                                 let val = if operand.ty == Type::F32
                                     && let Some(f32_val) = self.table.open_f32(operand.span)
                                 {
@@ -622,6 +620,30 @@ impl Checker<'_> {
                 )
             }
             ExprKind::Move { operand, .. } => {
+                if self.in_closure() {
+                    let root = super::place::place_root(operand);
+                    let cap_name = match root.kind {
+                        ExprKind::Name(name)
+                            if self.lookup(name).is_none()
+                                && (self.current_capture_binding(name).is_some()
+                                    || self.peek_enclosing_binding(name).is_some()) =>
+                        {
+                            Some(name.to_string())
+                        }
+                        ExprKind::SelfValue if self.body.types.self_type.known().is_some() => {
+                            Some("self".to_string())
+                        }
+                        _ => None,
+                    };
+                    if let Some(name) = cap_name {
+                        let reported = self.error(DiagnosticKind::CannotMove {
+                            name,
+                            at: e.span,
+                            cause: crate::diagnostic::CannotMoveCause::Capture,
+                        });
+                        return Err(Poisoned::untyped(reported));
+                    }
+                }
                 let operand = self.expr(operand, expected)?;
                 let ty = operand.ty;
                 Ok(tir::Expr::new(
@@ -702,6 +724,7 @@ impl Checker<'_> {
                     tir::Expr::new(tir::ExprKind::Block(block), ty, e.span)
                 })
             }
+            ExprKind::Closure(closure) => self.closure(closure, e.span, expected),
         }
     }
 
@@ -816,6 +839,19 @@ impl Checker<'_> {
     /// A read of `name`: a local, a constant, or an unknown name, which is reported.
     fn name(&mut self, span: Span, name: Symbol, written: &[ast::TypeExpr], use_: Use) -> Checked {
         let quiet = self.body.hints.flags.quiet == Some(span);
+        if self.in_closure()
+            && self.lookup(name).is_none()
+            && let Some((local, ty, _, _)) = self.resolve_capture(name, span, !quiet)
+        {
+            if let Some(ty) = ty {
+                return Ok(tir::Expr::new(
+                    tir::ExprKind::Local(local),
+                    self.resolve_local(ty),
+                    span,
+                ));
+            }
+            return Err(Poisoned::untyped(self.untyped_binding(span)));
+        }
         match self.resolve_name(name, names::Site::value(quiet), use_.converted()) {
             Resolved::Local { local, ty, .. } => {
                 if let Some(ty) = ty {
@@ -1140,6 +1176,7 @@ impl Checker<'_> {
                 fix: None,
                 conversion: false,
                 layers: false,
+                same_iterator_name: false,
             });
             self.table.close_held(close_mark);
             return (Err(Poisoned::untyped(reported)), true);
@@ -1389,6 +1426,7 @@ impl Checker<'_> {
                 fix: None,
                 conversion: false,
                 layers: false,
+                same_iterator_name: false,
             },
             Expectation::None => {
                 return Err(Poisoned::untyped(
@@ -1801,10 +1839,12 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         | tir::ExprKind::Bool(_)
         | tir::ExprKind::Char(_)
         | tir::ExprKind::Str(_)
+        | tir::ExprKind::ByteStr(_)
         | tir::ExprKind::None
         | tir::ExprKind::Unit
         | tir::ExprKind::Local(_)
         | tir::ExprKind::FuncRef { .. }
+        | tir::ExprKind::Closure { .. }
         | tir::ExprKind::Call { .. }
         | tir::ExprKind::CallValue { .. }
         | tir::ExprKind::InterfaceCall { .. }
@@ -1975,10 +2015,12 @@ impl Checker<'_> {
                 | tir::ExprKind::Bool(_)
                 | tir::ExprKind::Char(_)
                 | tir::ExprKind::Str(_)
+                | tir::ExprKind::ByteStr(_)
                 | tir::ExprKind::None
                 | tir::ExprKind::Unit
                 | tir::ExprKind::Local(_)
                 | tir::ExprKind::FuncRef { .. }
+                | tir::ExprKind::Closure { .. }
                 | tir::ExprKind::Call { .. }
                 | tir::ExprKind::CallValue { .. }
                 | tir::ExprKind::InterfaceCall { .. }

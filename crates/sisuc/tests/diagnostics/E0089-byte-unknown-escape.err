@@ -1,0 +1,14 @@
+error[E0089]: unknown escape `\{`
+ --> E0089-byte-unknown-escape.sisu:5:15
+  |
+5 |     let _ = b"\{a}"
+  |               ^^
+  |
+  = help: the byte escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'` and `\xHH`
+help: if you meant a backslash, write `\\`
+  |
+5 |     let _ = b"\\{a}"
+  |               +
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0089

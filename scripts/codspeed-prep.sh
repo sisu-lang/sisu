@@ -17,7 +17,7 @@ small_sections=20
 
 cargo build --release --locked -p sisuc -p sisu-runtime-mimalloc
 rm -rf "$out"
-mkdir -p "$out"/{fib,sieve,binary_trees,quicksort,nbody,mandelbrot,fannkuch_redux,large,large_20,build_hello,build_binary_trees,build_large,build_large_20,strings,enum_match,shared_arrays,slice_keep,slice_loop,str_split,compare,tree_rewrite,interp,interfaces,any_shapes,show,selfhost_lexer,build_selfhost_lexer}
+mkdir -p "$out"/{fib,sieve,binary_trees,quicksort,nbody,mandelbrot,fannkuch_redux,large,large_20,build_hello,build_binary_trees,build_large,build_large_20,strings,enum_match,shared_arrays,slice_keep,slice_loop,str_split,compare,tree_rewrite,interp,interfaces,any_shapes,show,pipeline,pipeline_loop,pipeline_capture,selfhost_lexer,build_selfhost_lexer}
 
 fail() {
     echo "codspeed-prep: $*" >&2
@@ -71,7 +71,7 @@ reduce nbody 's/let steps = 5_000_000/let steps = 100_000/'
 reduce mandelbrot 's/let n = 4000/let n = 400/'
 reduce fannkuch_redux 's/fannkuch(10)/fannkuch(9)/'
 # bench/features/ programs are sized for simulation and Sisu-only: no reduction.
-for b in strings enum_match shared_arrays slice_keep slice_loop str_split compare tree_rewrite interp interfaces any_shapes show; do
+for b in strings enum_match shared_arrays slice_keep slice_loop str_split compare tree_rewrite interp interfaces any_shapes show pipeline pipeline_loop pipeline_capture; do
     build "$b" "bench/features/$b/main.sisu" "$out/$b/main"
 done
 # The lexer in Sisu, which the benchmark runs on a fixed input.
@@ -343,6 +343,9 @@ expected() {
         interfaces) printf '%s\n' 699988 949994 1010000 ;;
         any_shapes) printf '%s\n' 99985 749977 ;;
         show) printf '%s\n' 1091750 40900 ;;
+        pipeline) echo 111111277777611111 ;;
+        pipeline_loop) echo 111111277777611111 ;;
+        pipeline_capture) echo 111111277777611111 ;;
         # The tokens of the input from the compiler's lexer, which the lexer in Sisu must match.
         selfhost_lexer)
             target/release/sisu build --emit tokens bench/features/selfhost_lexer/input.sisu \

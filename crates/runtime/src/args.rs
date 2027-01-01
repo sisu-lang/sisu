@@ -11,11 +11,14 @@ static REPAIRED: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
 /// The number of arguments after the program name: `argc` less one, and 0 when `argc` is 0 or
 /// below, as for a process started with no `argv[0]`.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name"
+#[cfg_attr(
+    not(test),
+    expect(
+        unsafe_code,
+        reason = "generated code calls this function by its unmangled symbol name"
+    )
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_args_len(argc: i32) -> i64 {
     i64::from(argc).max(1) - 1
 }
@@ -35,7 +38,7 @@ pub extern "C" fn sisu_args_len(argc: i32) -> i64 {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes raw pointers"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_arg(
     argv: *const *const c_char,
     index: i64,

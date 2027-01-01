@@ -199,15 +199,13 @@ impl Table {
         ensure_stack(|| match ty.kind() {
             TypeKind::Assoc(base, _, args, _) => {
                 if args.holds_infer() && !base.has_assoc() && !self.is_open_var(base) {
-                    if let Some(&arg) = args
-                        .get()
-                        .iter()
-                        .find(|&&arg| arg.holds_infer() && self.holds_open_any(arg))
-                    {
-                        return Some(arg);
-                    }
-                    if let Some(&arg) = args.get().iter().find(|&&arg| arg.holds_infer()) {
-                        fallback_int.get_or_insert(arg);
+                    for &arg in args.get() {
+                        if arg.holds_infer() {
+                            if self.holds_open_any(arg) {
+                                return Some(arg);
+                            }
+                            fallback_int.get_or_insert(arg);
+                        }
                     }
                     return None;
                 }
@@ -406,9 +404,10 @@ impl Table {
     /// Replaces each `ASSOC_WILD` subterm in `part` with the aligned subterm of `closed`, lifting
     /// `closed` across unmatched outer `Optional` layers of `part`. Returns `None` on mismatch.
     pub(in crate::check) fn fill_assoc_wild(part: Type, closed: Type) -> Option<Type> {
-        if !part.holds_assoc_wild() {
-            return Some(part);
-        }
+        debug_assert!(
+            part.holds_assoc_wild(),
+            "callers should filter on `holds_assoc_wild` before calling `fill_assoc_wild`"
+        );
         Self::fill_assoc_wild_in(part, closed, &mut FxHashMap::default())
     }
 
@@ -443,9 +442,14 @@ impl Table {
             }
             if let Some((p_head, p_args)) = nominal(part) {
                 let (c_head, c_args) = nominal(closed)?;
-                if p_head != c_head || p_args.get().len() != c_args.get().len() {
+                if p_head != c_head {
                     return None;
                 }
+                debug_assert_eq!(
+                    p_args.get().len(),
+                    c_args.get().len(),
+                    "equal nominal heads should have equal arity"
+                );
                 let mapped: Vec<Type> = p_args
                     .get()
                     .iter()
@@ -565,11 +569,7 @@ impl Table {
         other: &[Type],
     ) -> (Vec<u32>, Vec<u32>) {
         let resolved_want = self.resolve(want);
-        let watched = if resolved_want.holds_infer() {
-            self.open_roots(resolved_want)
-        } else {
-            Vec::new()
-        };
+        let watched = self.open_roots(resolved_want);
         let mut seen_out: FxHashSet<KahnRootKey> =
             watched.iter().map(|&r| KahnRootKey(r)).collect();
         let mut outside: Vec<u32> = Vec::new();

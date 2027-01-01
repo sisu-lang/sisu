@@ -30,7 +30,7 @@ thread_local! {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_drop_defer(block: *mut u8, drop: unsafe extern "C" fn(*mut u8)) {
     QUEUE.with_borrow_mut(|queue| queue.push_back((block, drop)));
 }
@@ -42,7 +42,7 @@ pub unsafe extern "C" fn sisu_drop_defer(block: *mut u8, drop: unsafe extern "C"
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_drop_drain() {
     if DRAINING.replace(true) {
         return;

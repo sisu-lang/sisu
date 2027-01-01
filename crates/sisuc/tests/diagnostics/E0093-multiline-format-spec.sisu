@@ -1,0 +1,8 @@
+// GIVEN a multiline string interpolation cut by a malformed format spec on the closing line
+// WHEN checked
+// THEN it reports one E0093 without dropping the trailing parenthesis
+fn main() {
+    let v = 3.14
+    print("""
+    {v:"}""")
+}

@@ -136,29 +136,30 @@ pub(crate) fn item_sites(program: &str) -> Vec<MistakeSite> {
             TokenKind::RBrace => depth = depth.saturating_sub(1),
             TokenKind::LParen => parens += 1,
             TokenKind::RParen => parens = parens.saturating_sub(1),
-            TokenKind::At if depth == 0 && parens == 0 => {
-                attr_start.get_or_insert_with(|| token.span.range().start);
-            }
-            TokenKind::Extend if depth == 0 && parens == 0 => {
-                let start = attr_start
-                    .take()
-                    .unwrap_or_else(|| token.span.range().start);
-                items.push((start, None));
-            }
-            TokenKind::Fn
-            | TokenKind::Struct
-            | TokenKind::Enum
-            | TokenKind::Interface
-            | TokenKind::Const
-            | TokenKind::Type
-                if depth == 0 && parens == 0 =>
-            {
-                let start = attr_start
-                    .take()
-                    .unwrap_or_else(|| token.span.range().start);
-                let name = lexed.tokens.get(i + 1).map(|name| name.span.range().start);
-                items.push((start, name));
-            }
+            _ if depth == 0 && parens == 0 => match token.kind {
+                TokenKind::At => {
+                    attr_start.get_or_insert_with(|| token.span.range().start);
+                }
+                TokenKind::Extend => {
+                    let start = attr_start
+                        .take()
+                        .unwrap_or_else(|| token.span.range().start);
+                    items.push((start, None));
+                }
+                TokenKind::Fn
+                | TokenKind::Struct
+                | TokenKind::Enum
+                | TokenKind::Interface
+                | TokenKind::Const
+                | TokenKind::Type => {
+                    let start = attr_start
+                        .take()
+                        .unwrap_or_else(|| token.span.range().start);
+                    let name = lexed.tokens.get(i + 1).map(|name| name.span.range().start);
+                    items.push((start, name));
+                }
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -522,6 +523,8 @@ mod tests {
                                 | TokenKind::False
                                 | TokenKind::Int(_)
                                 | TokenKind::Char(_)
+                                | TokenKind::Byte(_)
+                                | TokenKind::ByteStr(_)
                                 | TokenKind::Str(_)
                         )
                     }) || negative_number(&tokens, &m.at)
@@ -695,5 +698,14 @@ mod tests {
             "no literal mistake at a free-function argument"
         );
         assert!(tails > 0, "no literal mistake at a function tail");
+    }
+
+    #[test]
+    fn mistake_helpers_should_handle_lex_failure_names_and_unclosed_block() {
+        assert_eq!(choose(&[], "\"", &[]).len(), 0);
+        assert_eq!(item_sites("\"").len(), 0);
+        assert_eq!(Kind::Duplicate.name(), "duplicate");
+        assert_eq!(Kind::UseAfterMove.name(), "use-after-move");
+        assert_eq!(block_end(&[(0, true)], 0), usize::MAX);
     }
 }

@@ -1,0 +1,72 @@
+[2, 4, 6, 8]
+[2, 4]
+[1, 2]
+[]
+[1, 2, 3, 4]
+[1, 2]
+[10, 20]
+fib 0
+fib 1
+fib 1
+take0
+None
+None
+take1
+spy 0
+Some(0)
+None
+None
+take_while
+spy 0
+Some(0)
+spy 1
+Some(1)
+spy 2
+None
+None
+early
+spy 0
+got 0
+spy 1
+gap map
+gap 0
+Some(10)
+gap 1
+None
+gap 2
+Some(20)
+gap filter
+gap 0
+Some(1)
+gap 1
+None
+gap 2
+Some(2)
+gap take
+gap 0
+Some(1)
+gap 1
+None
+None
+gap take_while
+gap 0
+Some(1)
+gap 1
+None
+None
+gap filter_some
+optgap 0
+Some(1)
+optgap 1
+None
+None
+<iterator of bool>
+<iterator of i64>
+<iterator of i64>
+<iterator of i64>
+<iterator of i64>
+[<iterator of i64>]
+0..3
+ok:alpha
+ok:beta
+ok:beta

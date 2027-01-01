@@ -753,7 +753,12 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     /// Copies the `len` bytes at `from` to `to`.
-    fn copy_bytes(&self, to: PointerValue<'ctx>, from: PointerValue<'ctx>, len: IntValue<'ctx>) {
+    pub(super) fn copy_bytes(
+        &self,
+        to: PointerValue<'ctx>,
+        from: PointerValue<'ctx>,
+        len: IntValue<'ctx>,
+    ) {
         self.builder
             .build_memcpy(to, 1, from, 1, len)
             .expect("an alignment of 1 should be a power of two");

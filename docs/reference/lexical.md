@@ -31,6 +31,12 @@ A carriage return without a line feed does not end a line. So two statements wit
 Any other character is an error ([E0010](../diagnostics/E0010.md)). This includes a letter that is not ASCII, such as `é`.
 
 A no-break space and a byte order mark are errors too, also at the start of the file. Comments, character literals and string literals can hold any character.
+Byte literals and byte string literals accept only ASCII characters ([E0199](../diagnostics/E0199.md)).
+
+`r` and `br` start a raw literal when `"`, or one or more `#` and then `"`, follow directly. `b` starts a byte literal before `'` and a byte string before `"`.
+No spaces or comments may come between the prefix, its `#` characters, and the opening quote.
+Three double quotes (`"""`), with optional `r` and `#` prefixes, start a multiline string literal; see [Literals](literals.md#multiline-strings) for the `#` case.
+`r#` followed by a letter instead of `#` or `"` stays the name `r`, then an error on `#` ([E0010](../diagnostics/E0010.md)).
 
 ```sisu
 fn main() {

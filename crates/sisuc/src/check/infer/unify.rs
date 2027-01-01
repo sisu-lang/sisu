@@ -15,6 +15,9 @@ use crate::source::Span;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
 use crate::types::InferId;
 
+type NormalizeFn<'a> =
+    dyn Fn(Type, &mut Option<&mut usize>) -> Result<Option<Type>, UnifyStop> + 'a;
+
 impl Table {
     /// Makes `a` and `b` one type, or changes nothing and gives `None`. An `Int` variable unifies
     /// only with `i64`, `u8`, `f64` or another variable; an `Any` variable with any type that does
@@ -152,8 +155,8 @@ impl Table {
         left: Type,
         right: Type,
         at: Span,
-        normalize: &impl Fn(Type, &mut Option<&mut usize>) -> Result<Option<Type>, UnifyStop>,
-        can_normalize_open: &impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
+        normalize: &NormalizeFn<'_>,
+        can_normalize_open: &dyn Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
         budget: Option<&mut usize>,
     ) -> Result<(), UnifyStop> {
         let mut state = UnifyState {
@@ -306,7 +309,7 @@ impl Table {
         &self,
         log_cursor: usize,
         log_end: usize,
-        can_normalize_open: &impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
+        can_normalize_open: &dyn Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
         state: &mut UnifyState<'_>,
     ) -> Result<(), UnifyStop> {
         let mut closed_queue = VecDeque::new();
@@ -444,7 +447,7 @@ impl Table {
     /// make progress.
     fn wake_dirty_assoc(
         &self,
-        normalize: &impl Fn(Type, &mut Option<&mut usize>) -> Result<Option<Type>, UnifyStop>,
+        normalize: &NormalizeFn<'_>,
         state: &mut UnifyState<'_>,
     ) -> Result<(), UnifyStop> {
         let mut visited = FxHashSet::default();
@@ -515,7 +518,7 @@ impl Table {
         &self,
         pair: UnifyPair,
         slot: Option<usize>,
-        can_normalize_open: &impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
+        can_normalize_open: &dyn Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
         state: &mut UnifyState<'_>,
     ) -> Result<(), UnifyStop> {
         let idx = if let Some(idx) = slot {
@@ -553,7 +556,7 @@ impl Table {
     fn normalize_assoc_side(
         &self,
         mut ty: Type,
-        normalize: &impl Fn(Type, &mut Option<&mut usize>) -> Result<Option<Type>, UnifyStop>,
+        normalize: &NormalizeFn<'_>,
         budget: &mut Option<&mut usize>,
     ) -> Result<Type, UnifyStop> {
         while matches!(ty.kind(), TypeKind::Assoc(..)) {
@@ -579,8 +582,8 @@ impl Table {
             slot,
         }: WorkItem,
         at: Span,
-        normalize: &impl Fn(Type, &mut Option<&mut usize>) -> Result<Option<Type>, UnifyStop>,
-        can_normalize_open: &impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
+        normalize: &NormalizeFn<'_>,
+        can_normalize_open: &dyn Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
         state: &mut UnifyState<'_>,
     ) -> Result<(), UnifyStop> {
         let left =
@@ -831,9 +834,13 @@ impl Table {
             }
             for entry in 0..self.slots[node as usize].waiting.len() {
                 let ob_idx = self.slots[node as usize].waiting[entry];
-                if self.obligations[ob_idx].done || self.obligations[ob_idx].at != node {
+                if self.obligations[ob_idx].done {
                     continue;
                 }
+                debug_assert_eq!(
+                    self.obligations[ob_idx].at, node,
+                    "an `Any` node's live waiting obligation should still watch that node"
+                );
                 let (next, (was_any, was_int, was_dirty)) = self.advance_any_cursor(ob_idx);
                 if let Some(next) = next {
                     self.obligations[ob_idx].at = next;

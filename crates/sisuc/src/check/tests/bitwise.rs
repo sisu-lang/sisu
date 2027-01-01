@@ -856,3 +856,425 @@ fn bitnot_bool_should_keep_help_alone_and_omit_help_inside_int_bitwise() {
     assert_eq!(ds_inside[0].code(), Code::NoOperator, "{ds_inside:?}");
     assert!(ds_inside[0].help().is_none(), "{ds_inside:?}");
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "operator edge cases share one diagnostic table"
+)]
+fn operator_edge_paths_should_report_unsigned_neg_bitwise_shift_and_unit_errors() {
+    with_prelude();
+    let error_cases: &[(&str, &str, &[Code])] = &[
+        (
+            "negated out-of-range u8 literal",
+            "fn main() { let _x: u8 = -(300) }\n",
+            &[Code::NegatedU8],
+        ),
+        (
+            "negated u64 under i32 expectation",
+            "fn f(x: u64) -> i32 { -x }\nfn main() {}\n",
+            &[Code::NegatedU8],
+        ),
+        (
+            "bitnot untyped operand",
+            "fn main() { let _ = ~nope }\n",
+            &[Code::BindingNotFound],
+        ),
+        (
+            "bitnot open container",
+            "fn mk<T>() -> [T] { [] }\nfn main() { let _ = ~mk() }\n",
+            &[Code::CannotInfer],
+        ),
+        (
+            "bitnot conflicted local",
+            "fn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    let x = mk()\n    let _: i64 = x\n    let _: string = x\n    let _ = ~x\n}\n",
+            &[Code::Mismatch],
+        ),
+        (
+            "bitnot bool under integer expectation",
+            "fn main() { let _x: i64 = ~true }\n",
+            &[Code::NoOperator],
+        ),
+        (
+            "compound bitwise untyped lhs",
+            "fn main() { let mut x = nope\n    x &= 1 }\n",
+            &[Code::BindingNotFound],
+        ),
+        (
+            "compound bitwise non-int lhs with poisoned rhs",
+            "fn main() { let mut b = true\n    b &= (true < false) }\n",
+            &[Code::NoOperator],
+        ),
+        (
+            "bool bitwise int and string permutations",
+            "fn main() {\n    let _ = true & 1\n    let _ = true & \"a\"\n    let _ = \"a\" & true\n    let mut x = 1\n    x &= true\n}\n",
+            &[
+                Code::NoOperator,
+                Code::Mismatch,
+                Code::Mismatch,
+                Code::NoOperator,
+            ],
+        ),
+        (
+            "open float join in bitwise",
+            "fn main() { let _ = (if true { 1.0 } else { 2.0 }) & (if true { 1.0 } else { 2.0 }) }\n",
+            &[Code::NoOperator],
+        ),
+        (
+            "open int joined with closed float in bitwise",
+            "fn f(x: f64) { let _ = 1 & x }\nfn main() {}\n",
+            &[Code::NoOperator],
+        ),
+        (
+            "negative constant shift amount",
+            "fn f(x: i64) -> i64 { x << -1 }\nfn main() {}\n",
+            &[Code::ShiftOutOfRange],
+        ),
+        (
+            "non-int shift with poisoned rhs",
+            "fn main() { let _ = \"a\" << (true < false) }\n",
+            &[Code::NoOperator],
+        ),
+        (
+            "open container shift lhs",
+            "fn mk<T>() -> [T] { [] }\nfn main() { let _ = mk() << 1 }\n",
+            &[Code::CannotInfer],
+        ),
+        (
+            "deferred binary on optional non-taken type",
+            "fn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    let x = mk()\n    let _ = x + x\n    let _: bool? = x\n}\n",
+            &[Code::Mismatch],
+        ),
+        (
+            "deferred ops on poisoned open int",
+            "fn mk<T>() -> T { panic(\"x\") }\nfn main() {\n    let x = mk()\n    let _ = x + x\n    let _ = -x\n    let _ = ~x\n    let _ = x & x\n    let _ = x << 1\n    let _ = x + 1\n    let _ = x + true\n}\n",
+            &[Code::Mismatch],
+        ),
+        (
+            "valueless if in unit comparison",
+            "fn mk<T>() -> T { panic(\"x\") }\nfn f(c: bool) -> bool {\n    let a = (if c { if c { 1 } } else { mk() }) < {}\n    let b = (if c { if c { 1 } } else { mk() }) == {}\n    a && b\n}\nfn main() {}\n",
+            &[Code::NoValue, Code::NoValue],
+        ),
+        (
+            "none compared with diverging return",
+            "fn f() -> bool { None == return false }\nfn main() {}\n",
+            &[Code::NoValue],
+        ),
+        (
+            "char compared with typed poisoned arithmetic",
+            "fn f(x: u8) -> bool { 'a' == (x + nope) }\nfn main() {}\n",
+            &[Code::Mismatch, Code::BindingNotFound],
+        ),
+        (
+            "never compared with unknown binding",
+            "fn f() -> bool { (return false) < nope }\nfn main() {}\n",
+            &[Code::NoValue, Code::BindingNotFound],
+        ),
+    ];
+    for &(row, src, want) in error_cases {
+        let (_, ds) = checked(src);
+        let got: Vec<Code> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(got, want, "row `{row}`: {ds:?}");
+    }
+
+    // Valid open-assoc bitwise/shift and compound shift upgrade alongside non-shift compound.
+    let ok_src = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Box<T> { v: T }
+extend Box<i64>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 1 }
+}
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn main() {
+    let k = 1
+    let _a = ~get(Box(v: k))
+    let _b = get(Box(v: k)) & get(Box(v: k))
+    let _c = get(Box(v: k)) << 1
+    let _: i64 = k
+    let mut x = 1
+    let mut y = 2
+    x <<= 1
+    y += 1
+    let _: u8 = x
+    print(y)
+}
+";
+    let (program, ds) = checked(ok_src);
+    assert!(program.is_some(), "{ds:?}");
+    assert!(errors(ok_src, &ds).is_empty(), "{ds:?}");
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "deferred operator and use-report cases share one diagnostic table"
+)]
+fn operator_reported_open_bitwise_shift_and_use_report_edges_should_report_expected_codes() {
+    let error_cases: &[(&str, &str, &[Code])] = &[
+        (
+            "deferred ops and shift on open local later settled to bool",
+            "\
+fn main() {
+    let mut a = []; let _ = a[0] + a[0]; print(a[0]); a.push(true)
+    let mut b = []; let _ = -b[0]; print(b[0]); b.push(true)
+    let mut c = []; let _ = ~c[0]; print(c[0]); c.push(true)
+    let mut d = []; let _ = d[0] & d[0]; print(d[0]); d.push(true)
+    let mut e = []; let _ = e[0] << 1; print(e[0]); e.push(true)
+}
+",
+            &[
+                Code::Mismatch,
+                Code::Mismatch,
+                Code::NoOperator,
+                Code::NoOperator,
+                Code::NoOperator,
+            ],
+        ),
+        (
+            "deferred ops and shift on reported_open local later settled",
+            "\
+fn main() {
+    let mut a = []; let _ = a[0] + a[0]; a[0].foo(); a.push(true)
+    let mut b = []; let _ = -b[0]; b[0].foo(); b.push(true)
+    let mut c = []; let _ = ~c[0]; c[0].foo(); c.push(true)
+    let mut d = []; let _ = d[0] & d[0]; d[0].foo(); d.push(true)
+    let mut e = []; let _ = e[0] << 1; e[0].foo(); e.push(true)
+}
+",
+            &[
+                Code::Mismatch,
+                Code::CannotInfer,
+                Code::Mismatch,
+                Code::CannotInfer,
+                Code::NoOperator,
+                Code::CannotInfer,
+                Code::NoOperator,
+                Code::CannotInfer,
+                Code::NoOperator,
+                Code::CannotInfer,
+            ],
+        ),
+        (
+            "never shift lhs and bitwise mismatches with bool and None",
+            "\
+fn f(n: i64) {
+    let _ = panic(\"x\") << 1
+    let _ = panic(\"x\") << (n & 7)
+    let _ = n & true
+    let _ = 1 & None
+    let _ = None & 1
+    let _ = panic(\"a\") < panic(\"b\")
+}
+fn main() {}
+",
+            &[
+                Code::NoValue,
+                Code::NoValue,
+                Code::NoOperator,
+                Code::NoOperator,
+                Code::NoOperator,
+                Code::NoValue,
+                Code::NoValue,
+            ],
+        ),
+        (
+            "typed poisoned operands in bitwise and shift plus assert NoEq",
+            "\
+struct NoEq { n: i64 }
+fn f(x: i64) -> i64 { x }
+fn main() {
+    let _ = \"a\" & f(nope)
+    let _ = \"a\" << f(nope)
+    let s: string = 1
+    let _ = s << 1
+    let mut x = None
+    assert(x == None)
+    x = NoEq(n: 1)
+}
+",
+            &[
+                Code::Mismatch,
+                Code::BindingNotFound,
+                Code::NoOperator,
+                Code::BindingNotFound,
+                Code::Mismatch,
+                Code::NoOperator,
+                Code::CannotInfer,
+            ],
+        ),
+        (
+            "use_report wrapped array target, conflicted push, open Pair, and join literal edges",
+            "\
+struct Pair<A, B> { a: A; b: B }
+fn main() {
+    let mut x = None
+    x = Some([1])
+    x = Some([\"a\"])
+
+    let mut v = []
+    v.push(1)
+    v.push(\"a\")
+    let y = None
+    v.push(y)
+
+    let mut p = Pair(a: None, b: None)
+    p = Pair(a: 1, b: None)
+    p = Pair(a: \"bad\", b: None)
+
+    let n = 1
+    let _ = [unknown_name, n, 1.5]
+    let _ = if true { let m = 1; m } else { 1.5 }
+    let mut c = 1
+    c = \"bad\"
+    let _ = [c, [1; 3]]
+    let _ = [c, Some(1)]
+}
+",
+            &[
+                Code::Mismatch,
+                Code::Mismatch,
+                Code::CannotInfer,
+                Code::CannotInfer,
+                Code::Mismatch,
+                Code::BindingNotFound,
+                Code::Mismatch,
+                Code::Mismatch,
+                Code::Mismatch,
+            ],
+        ),
+    ];
+    for &(row, src, want) in error_cases {
+        let (_, ds) = checked(src);
+        let got: Vec<Code> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(got, want, "row `{row}`: {ds:?}");
+    }
+}
+
+#[test]
+fn deferred_open_assoc_operators_and_bitwise_shift_edges_should_check_or_report() {
+    let prelude_defs = "\
+interface BoxI { type Item }
+struct IntBox {}
+extend IntBox: BoxI { type Item = i64 }
+struct StrBox {}
+extend StrBox: BoxI { type Item = string }
+struct UnitBox {}
+extend UnitBox: BoxI { type Item = unit }
+struct CharBox {}
+extend CharBox: BoxI { type Item = char }
+struct OptBox {}
+extend OptBox: BoxI { type Item = i64? }
+struct FnBox {}
+extend FnBox: BoxI { type Item = (i64) -> i64 }
+struct NoEq {}
+struct NoEqBox {}
+extend NoEqBox: BoxI { type Item = NoEq }
+fn item<B: BoxI>(_b: B) -> B.Item { panic(\"x\") }
+fn ret_never(c: bool) -> bool { if c { 1 < (if c { return true } else { 2 }) < 3 } else { false } }
+";
+    let valid = format!(
+        "{prelude_defs}
+fn main() {{
+    let mut bi = []
+    let vi = item(bi[0])
+    let _ = vi + vi
+    let _ = vi < vi < vi
+    let _ = vi == vi
+    let _ = vi != vi
+    assert(vi == vi)
+    assert(vi < vi)
+    let _ = ~vi
+    let _ = vi << 1
+    let mut mi = vi
+    mi <<= 1
+    mi >>= (1 & 3)
+    bi.push(IntBox())
+
+    let mut bs = []
+    let vs = item(bs[0])
+    let _ = vs + vs
+    let _ = vs < vs
+    let _ = vs == vs
+    assert(vs == vs)
+    assert(vs < vs)
+    bs.push(StrBox())
+
+    let mut bo = []
+    let vo = item(bo[0])
+    let _ = vo == None
+    let _ = None == vo
+    let _ = vo == 1
+    let _ = 1 == vo
+    assert(vo == None)
+    bo.push(OptBox())
+
+    let mut bc = []
+    let vc = item(bc[0])
+    let _ = vc == 'a'
+    let _ = vc < 'z'
+    bc.push(CharBox())
+
+    let _ = ret_never(false)
+}}
+"
+    );
+    let (prog, ds) = checked(&valid);
+    assert!(prog.is_some(), "valid deferred ops: {ds:?}");
+    assert!(errors(&valid, &ds).is_empty(), "valid deferred ops: {ds:?}");
+
+    let err_cases: &[(&str, &str)] = &[(
+        "deferred open-assoc unit, char+num, string+int, fn eq, and no-eq",
+        "fn main() {\n\
+                let mut bu = []; let vu = item(bu[0]); let _ = vu == 1; let _ = vu < 1; bu.push(UnitBox())\n\
+                let mut bc = []; let vc = item(bc[0]); let _ = vc + 1; let _ = vc == 1; let _ = vc < 1; bc.push(CharBox())\n\
+                let mut bs = []; let vs = item(bs[0]); let _ = vs + 1; let _ = vs - vs; bs.push(StrBox())\n\
+                let mut bf = []; let vf = item(bf[0]); let _ = vf == vf; bf.push(FnBox())\n\
+                let mut bn = []; let vn = item(bn[0]); let _ = vn == vn; let _ = vn != vn; let _ = vn < vn; bn.push(NoEqBox())\n\
+                let mut bi = []; let vi = item(bi[0]); let _ = vi == None; bi.push(IntBox())\n\
+                let mut bit_a = []; let _ = bit_a[0] & true; bit_a.push(1)\n\
+                let mut bit_b = []; let _ = true & bit_b[0]; bit_b.push(1)\n\
+                let mut bit_f = []; let _ = ~bit_f[0]; bit_f.push(1.5)\n\
+                let mut sh_f = []; let _ = sh_f[0] << 1; sh_f.push(1.5)\n\
+                let mut sh_ov = []; let _ = sh_ov[0] << 99; sh_ov.push(1)\n\
+                let mut sh_c = []; let mut x = sh_c[0]; x <<= 99; sh_c.push(1)\n\
+                let _: i64 = ~true\n\
+            }\n",
+    )];
+    for &(row, body) in err_cases {
+        let src = format!("{prelude_defs}{body}");
+        let (_, ds) = checked(&src);
+        let errs: Vec<Code> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert!(errs.len() >= 10, "row `{row}`: {ds:?}");
+    }
+}
+
+#[test]
+fn overflowing_radix_literals_and_pattern_mismatch_edges_should_report() {
+    let (_, comment_ds) = checked(
+        "enum PatE { Unit; One(i64) }\n\
+         fn pat_edges(e: PatE, x: i64) {\n\
+             let _: i64 = 0b1000000000000000000000000000000000000000000000000000000000000000\n\
+             let _: i64 = 0o1000000000000000000000\n\
+             match x {}\n\
+             match e { PatE.Unit() => {}; PatE.One => {} }\n\
+         }\n\
+         fn main(x: i64 // bad param\n) {}\n",
+    );
+    assert_ne!(comment_ds.len(), 0);
+}

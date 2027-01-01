@@ -1,0 +1,71 @@
+// GIVEN functions that capture mut parameters, mut self, slices, and arrays in loops.
+// Also a closure with a mut parameter updating caller state.
+// WHEN main runs each case and prints the results.
+// THEN captures keep their creation-time copies, slices trim, arrays do not hoist, and mut updates total.
+
+struct Counter {
+    n: i64
+
+    fn read(mut self) -> () -> i64 {
+        let c = () => self.n
+        self.n += 1
+        return c
+    }
+}
+
+fn capture_mut_param(mut n: i64) -> () -> i64 {
+    let c = () => n
+    n = 5
+    return c
+}
+
+fn walk(mut acc: i64, f: (mut i64, i64) -> unit) -> i64 {
+    for x in [1, 2, 3, 4] {
+        f(mut acc, x)
+    }
+    acc
+}
+
+fn make_slice_reader() -> () -> i64 {
+    let mut big = [0; 400]
+    big[0] = 17
+    big[1] = 25
+    let s = big[0..2]
+    () => s[0] + s[1]
+}
+
+fn main() {
+    let mut n = 1
+    let c = capture_mut_param(mut n)
+    print(c()) // 1
+    print(n) // 5
+
+    let mut ctr = Counter(n: 10)
+    let read_old = ctr.read()
+    print(read_old()) // 10
+    print(ctr.n) // 11
+
+    let mut total = 0
+    total = walk(mut total, (mut acc, x) => acc += x)
+    print(total) // 10
+
+    let reader = make_slice_reader()
+    print(reader()) // 42
+
+    let mut xs = [10, 20, 30]
+    let mut snaps: [() -> i64] = []
+    for i in 0..3 {
+        let f = () => xs[i]
+        xs[i] = xs[i] + 1
+        snaps.push(f)
+    }
+    let s0 = snaps[0]
+    let s1 = snaps[1]
+    let s2 = snaps[2]
+    print(s0()) // 10
+    print(s1()) // 20
+    print(s2()) // 30
+    print(xs[0]) // 11
+    print(xs[1]) // 21
+    print(xs[2]) // 31
+}

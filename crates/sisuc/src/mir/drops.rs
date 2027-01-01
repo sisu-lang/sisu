@@ -360,6 +360,7 @@ fn collect_precise(function: &Function) -> Vec<bool> {
             }
         }
     }
+    let env_mask = function.env_mask();
     function
         .locals
         .iter()
@@ -369,6 +370,7 @@ fn collect_precise(function: &Function) -> Vec<bool> {
             local.counted
                 && (local.token || !local.move_only)
                 && function.borrowed.get(i) != Some(&true)
+                && env_mask.as_deref().and_then(|mask| mask.get(i)) != Some(&true)
                 && !has_scope_release[i]
         })
         .collect()

@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::fmt;
 
 use super::{Chars, Token, TokenKind, take_while};
-use crate::diagnostic::{Diagnostic, DiagnosticKind, LiteralKind};
+use crate::diagnostic::{Diagnostic, DiagnosticKind, LiteralKind, MultilineDelimiterForm};
 use crate::source::Span;
 
 /// The number or `char` literal that starts at `source[start..]`, whose first char `chars` has
@@ -288,6 +288,7 @@ fn char_literal(
         _ => Err(DiagnosticKind::NotOneCodePoint {
             at: Span::new(start, end),
             string: !source[start..end].contains(['"', '{', '}']),
+            byte: false,
         }
         .into()),
     }
@@ -301,6 +302,730 @@ pub(super) enum End {
     Brace,
     /// At a line break or the end of the file.
     Open,
+}
+
+/// Checks whether `source[after_prefix..]` is `k` `#` bytes followed by `"` and returns
+/// `(hashes, is_multiline)`. For `k >= 1`, `"""` is multiline only when optional `' '` or `'\t'`
+/// precede `\n`, `\r\n`, or EOF.
+fn raw_after_prefix(source: &str, after_prefix: usize) -> Option<(usize, bool)> {
+    let bytes = source.as_bytes();
+    let hashes = bytes
+        .get(after_prefix..)?
+        .iter()
+        .take_while(|&&b| b == b'#')
+        .count();
+    let quote = after_prefix + hashes;
+    if bytes.get(quote) != Some(&b'"') {
+        return None;
+    }
+    let is_multiline = source[quote..].starts_with("\"\"\"")
+        && (hashes == 0 || {
+            let rest = source[quote + 3..].trim_start_matches([' ', '\t']);
+            rest.is_empty() || rest.starts_with('\n') || rest.starts_with("\r\n")
+        });
+    Some((hashes, is_multiline))
+}
+
+/// Checks whether `source[start..]` starts a raw string literal (`r` + `k` `#` + `"`).
+/// Returns `Some((hashes, is_multiline))` when matched. For `k >= 1`, `r#"""` is multiline only
+/// when optional `' '` or `'\t'` precede `\n`, `\r\n`, or EOF.
+pub(crate) fn raw_prefix(source: &str, start: usize) -> Option<(usize, bool)> {
+    if source.as_bytes().get(start) != Some(&b'r') {
+        return None;
+    }
+    raw_after_prefix(source, start + 1)
+}
+
+/// Checks whether `source[start..]` starts a raw byte string literal (`br` + `k` `#` + `"`).
+/// Returns `Some((hashes, is_multiline))` when matched. Uses the same opening-line lookahead as
+/// `raw_prefix`, so `br#"""#` stays single-line.
+pub(crate) fn raw_byte_prefix(source: &str, start: usize) -> Option<(usize, bool)> {
+    if !source.get(start..).is_some_and(|s| s.starts_with("br")) {
+        return None;
+    }
+    raw_after_prefix(source, start + 2)
+}
+
+/// A recognized `b`-prefixed literal starting at the `b` byte.
+pub(super) enum BytePrefix {
+    /// `b'...'`
+    Byte,
+    /// `b"..."`
+    ByteStr,
+    /// `b"""..."""` or `br"""..."""` (unsupported)
+    MultilineByteStr { hashes: usize, open_len: usize },
+    /// `br"..."` / `br#"..."#`
+    RawByteStr { hashes: usize },
+}
+
+/// Classifies a `b`-prefixed literal starting at `source[start..]`.
+pub(super) fn byte_prefix(source: &str, start: usize) -> Option<BytePrefix> {
+    let rest = source.get(start..)?;
+    if rest.starts_with("b'") {
+        Some(BytePrefix::Byte)
+    } else if rest.starts_with("b\"\"\"") {
+        Some(BytePrefix::MultilineByteStr {
+            hashes: 0,
+            open_len: 4,
+        })
+    } else if rest.starts_with("b\"") {
+        Some(BytePrefix::ByteStr)
+    } else if let Some((hashes, is_multiline)) = raw_byte_prefix(source, start) {
+        if is_multiline {
+            Some(BytePrefix::MultilineByteStr {
+                hashes,
+                open_len: 2 + hashes + 3,
+            })
+        } else {
+            Some(BytePrefix::RawByteStr { hashes })
+        }
+    } else {
+        None
+    }
+}
+
+/// Reads a single-line byte literal after its opening `b'` (already consumed).
+pub(super) fn byte_literal(
+    source: &str,
+    start: usize,
+    chars: &mut Chars<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> TokenKind {
+    let mut error = None;
+    let mut bytes = Vec::new();
+    let end = loop {
+        let Some((i, c)) = chars.next_if(|&(_, c)| c != '\n') else {
+            diagnostics.push(error.unwrap_or_else(|| {
+                not_closed(
+                    Span::new(start, start + 2),
+                    LiteralKind::Byte,
+                    false,
+                    chars.peek().is_none(),
+                )
+            }));
+            return TokenKind::Byte(0);
+        };
+        match c {
+            '\'' => break i + 1,
+            '\\' if line_ends(source, chars) => {}
+            '\\' => match byte_escape(source, i, chars, LiteralKind::Byte, '\'') {
+                Ok(b) => bytes.push(b),
+                Err(d) => {
+                    error.get_or_insert(d);
+                }
+            },
+            c if !c.is_ascii() => {
+                error.get_or_insert_with(|| {
+                    DiagnosticKind::NonAsciiInByteLiteral {
+                        at: Span::new(i, i + c.len_utf8()),
+                        raw: false,
+                    }
+                    .into()
+                });
+            }
+            c => bytes.push(c as u8),
+        }
+    };
+    if let Some(d) = error {
+        diagnostics.push(d);
+        return TokenKind::Byte(0);
+    }
+    if bytes.len() == 1 {
+        TokenKind::Byte(bytes[0])
+    } else {
+        diagnostics.push(
+            DiagnosticKind::NotOneCodePoint {
+                at: Span::new(start, end),
+                string: !source[start..end].contains('"'),
+                byte: true,
+            }
+            .into(),
+        );
+        TokenKind::Byte(0)
+    }
+}
+
+/// Reads a single-line byte string literal after its opening `b"` (already consumed).
+pub(super) fn byte_string(
+    source: &str,
+    open: Span,
+    chars: &mut Chars<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> TokenKind {
+    let mut error = None;
+    let mut bytes = Vec::new();
+    loop {
+        let Some((i, c)) = chars.next_if(|&(_, c)| c != '\n') else {
+            diagnostics.push(error.unwrap_or_else(|| {
+                not_closed(open, LiteralKind::ByteStr, false, chars.peek().is_none())
+            }));
+            return TokenKind::ByteStr(Vec::new());
+        };
+        match c {
+            '"' => break,
+            '\\' if line_ends(source, chars) => {}
+            '\\' => match byte_escape(source, i, chars, LiteralKind::ByteStr, '"') {
+                Ok(b) => bytes.push(b),
+                Err(d) => {
+                    error.get_or_insert(d);
+                }
+            },
+            c if !c.is_ascii() => {
+                error.get_or_insert_with(|| {
+                    DiagnosticKind::NonAsciiInByteLiteral {
+                        at: Span::new(i, i + c.len_utf8()),
+                        raw: false,
+                    }
+                    .into()
+                });
+            }
+            c => bytes.push(c as u8),
+        }
+    }
+    if let Some(d) = error {
+        diagnostics.push(d);
+        TokenKind::ByteStr(Vec::new())
+    } else {
+        TokenKind::ByteStr(bytes)
+    }
+}
+
+/// Reads a single-line raw byte string literal after its opening `br` + `hashes` `#` + `"`.
+pub(super) fn raw_byte_string(
+    source: &str,
+    open: Span,
+    chars: &mut Chars<'_>,
+    hashes: usize,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> TokenKind {
+    let mut error = None;
+    let mut bytes = Vec::new();
+    while let Some((i, c)) = chars.next_if(|&(_, c)| c != '\n') {
+        if c == '"'
+            && source
+                .as_bytes()
+                .get(i + 1..i + 1 + hashes)
+                .is_some_and(|tail| tail.iter().all(|&b| b == b'#'))
+        {
+            for _ in 0..hashes {
+                chars.next();
+            }
+            if let Some(d) = error {
+                diagnostics.push(d);
+                return TokenKind::ByteStr(Vec::new());
+            }
+            return TokenKind::ByteStr(bytes);
+        }
+        if c.is_ascii() {
+            bytes.push(c as u8);
+        } else {
+            error.get_or_insert_with(|| {
+                DiagnosticKind::NonAsciiInByteLiteral {
+                    at: Span::new(i, i + c.len_utf8()),
+                    raw: true,
+                }
+                .into()
+            });
+        }
+    }
+    diagnostics.push(error.unwrap_or_else(|| {
+        not_closed(open, LiteralKind::RawByteStr, false, chars.peek().is_none())
+    }));
+    TokenKind::ByteStr(Vec::new())
+}
+
+/// Decodes a byte escape after the `\` at `backslash`. `quote` is `'` for `b'...'` and `"` for
+/// `b"..."`.
+fn byte_escape(
+    source: &str,
+    backslash: usize,
+    chars: &mut Chars<'_>,
+    literal: LiteralKind,
+    quote: char,
+) -> Result<u8, Diagnostic> {
+    let Some((at, c)) = chars.next() else {
+        unreachable!("the caller checked that a char follows the backslash")
+    };
+    match c {
+        'n' => Ok(b'\n'),
+        't' => Ok(b'\t'),
+        'r' => Ok(b'\r'),
+        '0' => Ok(b'\0'),
+        '\\' => Ok(b'\\'),
+        '"' => Ok(b'"'),
+        '\'' => Ok(b'\''),
+        'x' => {
+            let digits_at = at + 1;
+            let mut end = digits_at;
+            for _ in 0..2 {
+                let Some((i, ch)) =
+                    chars.next_if(|&(_, ch)| ch != quote && ch != '\\' && ch != '\n' && ch != '\r')
+                else {
+                    break;
+                };
+                end = i + ch.len_utf8();
+            }
+            let digits = &source[digits_at..end];
+            if digits.len() == 2 && digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+                Ok(
+                    u8::from_str_radix(digits, 16)
+                        .expect("two ASCII hex digits should parse as u8"),
+                )
+            } else {
+                Err(DiagnosticKind::MalformedByteEscape {
+                    at: Span::new(backslash, end),
+                }
+                .into())
+            }
+        }
+        _ => Err(DiagnosticKind::UnknownEscape {
+            found: c,
+            at: Span::new(backslash, at + c.len_utf8()),
+            literal,
+        }
+        .into()),
+    }
+}
+
+/// Whether `source[at..]` starts `"""` followed by `hashes` consecutive `#` bytes.
+pub(super) fn closes_multiline(source: &str, at: usize, hashes: usize) -> bool {
+    let bytes = source.as_bytes();
+    bytes.get(at..at + 3) == Some(b"\"\"\"")
+        && bytes
+            .get(at + 3..at + 3 + hashes)
+            .is_some_and(|tail| tail.iter().all(|&b| b == b'#'))
+}
+
+/// Scans forward through `chars` until closing `"""` + `hashes` `#` or EOF, recording every
+/// `\n` offset in `breaks`. Returns the byte offset immediately after the closing delimiter (or
+/// `source.len()` at EOF).
+pub(super) fn scan_to_multiline_close(
+    source: &str,
+    chars: &mut Chars<'_>,
+    breaks: &mut Vec<usize>,
+    hashes: usize,
+) -> usize {
+    while let Some((i, c)) = chars.next() {
+        if c == '\n' {
+            breaks.push(i);
+        } else if c == '"' && closes_multiline(source, i, hashes) {
+            for _ in 0..2 + hashes {
+                chars.next();
+            }
+            return i + 3 + hashes;
+        }
+    }
+    source.len()
+}
+
+/// One raw source line inside a multiline string piece, kept for deferred dedent.
+pub(super) struct RawLine {
+    pub(super) indent_span: Span,
+    pub(super) indent_bytes: String,
+    pub(super) text: String,
+    pub(super) has_content: bool,
+    pub(super) joined: bool,
+}
+
+/// Deferred dedent data for one `Str`, `StrHead`, `StrMiddle`, or `StrTail` token of a multiline
+/// string literal.
+pub(super) struct MultilinePiece {
+    pub(super) token: usize,
+    pub(super) leading_continuation: String,
+    pub(super) leading_joined: bool,
+    pub(super) lines: Vec<RawLine>,
+}
+
+/// How a piece of a multiline string literal ends.
+pub(super) enum MultilineEnd {
+    /// At the closing `"""` (with its leading whitespace prefix and span).
+    Close { indent: String, indent_span: Span },
+    /// At the `{` of an interpolation.
+    Brace,
+    /// At EOF before closing `"""`.
+    Open,
+}
+
+/// Applies closing-delimiter indentation stripping across all pieces of a multiline string.
+/// Returns the final text for each piece and the first `E0201` diagnostic if `report_indent` is
+/// true.
+pub(super) fn dedent_pieces(
+    pieces: &[MultilinePiece],
+    closing_indent: &str,
+    closing_span: Span,
+    report_indent: bool,
+) -> (Vec<String>, Option<Diagnostic>) {
+    let mut error = None;
+    let mut out = Vec::with_capacity(pieces.len());
+    for (pi, piece) in pieces.iter().enumerate() {
+        let mut s = String::new();
+        if pi > 0 {
+            s.push_str(&piece.leading_continuation);
+            if !piece.lines.is_empty() && !piece.leading_joined {
+                s.push('\n');
+            }
+        }
+        for (li, line) in piece.lines.iter().enumerate() {
+            if line.has_content {
+                if let Some(extra) = line.indent_bytes.strip_prefix(closing_indent) {
+                    s.push_str(extra);
+                } else if report_indent && error.is_none() {
+                    error = Some(
+                        DiagnosticKind::MultilineStringIndent {
+                            at: line.indent_span,
+                            closing: closing_span,
+                        }
+                        .into(),
+                    );
+                }
+                s.push_str(&line.text);
+            }
+            if li + 1 < piece.lines.len() && !line.joined {
+                s.push('\n');
+            }
+        }
+        out.push(s);
+    }
+    (out, error)
+}
+
+/// Reads a single-line raw string after its opening `r` + `hashes` `#` + `"`.
+pub(super) fn raw_single_line(
+    source: &str,
+    open: Span,
+    chars: &mut Chars<'_>,
+    hashes: usize,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> String {
+    let content_start = chars.peek().map_or(source.len(), |&(i, _)| i);
+    while let Some((i, c)) = chars.next_if(|&(_, c)| c != '\n') {
+        if c == '"'
+            && source
+                .as_bytes()
+                .get(i + 1..i + 1 + hashes)
+                .is_some_and(|tail| tail.iter().all(|&b| b == b'#'))
+        {
+            for _ in 0..hashes {
+                chars.next();
+            }
+            return source[content_start..i].to_string();
+        }
+    }
+    diagnostics.push(not_closed(
+        open,
+        LiteralKind::RawString,
+        false,
+        chars.peek().is_none(),
+    ));
+    String::new()
+}
+
+/// Validates and consumes the opening line of a multiline string (after the opening `"""`).
+/// Returns `true` when the opening line ends at `\n` or `\r\n`, and `false` after recording an
+/// error and recovering to the closing delimiter.
+pub(super) fn check_multiline_opening(
+    source: &str,
+    chars: &mut Chars<'_>,
+    breaks: &mut Vec<usize>,
+    hashes: usize,
+    open: Span,
+    kind: LiteralKind,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> bool {
+    while chars.next_if(|&(_, c)| matches!(c, ' ' | '\t')).is_some() {}
+    match chars.peek().copied() {
+        Some((i, '\n')) => {
+            chars.next();
+            breaks.push(i);
+            true
+        }
+        Some((i, '\r')) if source[i..].starts_with("\r\n") => {
+            chars.next();
+            chars.next();
+            breaks.push(i + 1);
+            true
+        }
+        None => {
+            diagnostics.push(not_closed(open, kind, false, true));
+            false
+        }
+        Some((i, c)) => {
+            diagnostics.push(
+                DiagnosticKind::MultilineStringDelimiter {
+                    form: MultilineDelimiterForm::Opening,
+                    at: Span::new(i, i + c.len_utf8()),
+                }
+                .into(),
+            );
+            let _ = scan_to_multiline_close(source, chars, breaks, hashes);
+            false
+        }
+    }
+}
+
+/// Reads one piece of a multiline string literal, either from after the opening line break
+/// (`resumed == false`) or from after an interpolation's `}` (`resumed == true`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "multiline lexer state passes source cursor, breaks, delimiter config, and diagnostics"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single loop handling resumed continuation, indent lines, escapes, and closing delimiter"
+)]
+pub(super) fn multiline_text(
+    source: &str,
+    chars: &mut Chars<'_>,
+    breaks: &mut Vec<usize>,
+    token: usize,
+    raw: bool,
+    hashes: usize,
+    resumed: bool,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> (MultilinePiece, MultilineEnd) {
+    let mut error: Option<Diagnostic> = None;
+    let mut piece = MultilinePiece {
+        token,
+        leading_continuation: String::new(),
+        leading_joined: false,
+        lines: Vec::new(),
+    };
+    if resumed {
+        let end = loop {
+            let Some((i, c)) = chars.next() else {
+                diagnostics.extend(error);
+                return (piece, MultilineEnd::Open);
+            };
+            match c {
+                '\n' => {
+                    breaks.push(i);
+                    break None;
+                }
+                '\r' if source[i..].starts_with("\r\n") => {
+                    chars.next();
+                    breaks.push(i + 1);
+                    break None;
+                }
+                '"' if closes_multiline(source, i, hashes) => {
+                    error.get_or_insert_with(|| {
+                        DiagnosticKind::MultilineStringDelimiter {
+                            form: MultilineDelimiterForm::Closing,
+                            at: Span::new(i, i + 3 + hashes),
+                        }
+                        .into()
+                    });
+                    for _ in 0..2 + hashes {
+                        chars.next();
+                    }
+                    break Some(MultilineEnd::Close {
+                        indent: String::new(),
+                        indent_span: Span::new(i, i),
+                    });
+                }
+                '{' => {
+                    if let Some(close) = empty_interpolation_end(source, i) {
+                        while chars.next_if(|&(j, _)| j <= close).is_some() {}
+                        error.get_or_insert_with(|| {
+                            DiagnosticKind::EmptyInterpolation {
+                                at: Span::new(i, close + 1),
+                            }
+                            .into()
+                        });
+                    } else {
+                        break Some(MultilineEnd::Brace);
+                    }
+                }
+                '}' => {
+                    error.get_or_insert_with(|| {
+                        DiagnosticKind::BraceInString {
+                            at: Span::new(i, i + 1),
+                        }
+                        .into()
+                    });
+                }
+                '\\' if line_ends(source, chars) => {
+                    match chars.next() {
+                        Some((j, '\n')) => breaks.push(j),
+                        Some((j, '\r')) => {
+                            chars.next();
+                            breaks.push(j + 1);
+                        }
+                        _ => break Some(MultilineEnd::Open),
+                    }
+                    piece.leading_joined = true;
+                    break None;
+                }
+                '\\' => match escape(source, i, chars, LiteralKind::MultilineString) {
+                    Ok(ch) => piece.leading_continuation.push(ch),
+                    Err(d) => {
+                        error.get_or_insert(d);
+                    }
+                },
+                ch => piece.leading_continuation.push(ch),
+            }
+        };
+        if let Some(end) = end {
+            diagnostics.extend(error);
+            return (piece, end);
+        }
+    }
+    loop {
+        let line_start = chars.peek().map_or(source.len(), |&(i, _)| i);
+        let mut indent_bytes = String::new();
+        while let Some(&(_, ws)) = chars.peek().filter(|&&(_, c)| matches!(c, ' ' | '\t')) {
+            chars.next();
+            indent_bytes.push(ws);
+        }
+        let after_ws = chars.peek().map_or(source.len(), |&(i, _)| i);
+        let indent_span = Span::new(line_start, after_ws);
+        match chars.peek().copied() {
+            None => {
+                diagnostics.extend(error);
+                return (piece, MultilineEnd::Open);
+            }
+            Some((i, '\n')) => {
+                chars.next();
+                breaks.push(i);
+                piece.lines.push(RawLine {
+                    indent_span,
+                    indent_bytes,
+                    text: String::new(),
+                    has_content: false,
+                    joined: false,
+                });
+                continue;
+            }
+            Some((i, '\r')) if source[i..].starts_with("\r\n") => {
+                chars.next();
+                chars.next();
+                breaks.push(i + 1);
+                piece.lines.push(RawLine {
+                    indent_span,
+                    indent_bytes,
+                    text: String::new(),
+                    has_content: false,
+                    joined: false,
+                });
+                continue;
+            }
+            Some((i, '"')) if closes_multiline(source, i, hashes) => {
+                for _ in 0..3 + hashes {
+                    chars.next();
+                }
+                diagnostics.extend(error);
+                return (
+                    piece,
+                    MultilineEnd::Close {
+                        indent: indent_bytes,
+                        indent_span,
+                    },
+                );
+            }
+            Some(_) => {}
+        }
+        let mut text = String::new();
+        let line_end = loop {
+            let Some((i, c)) = chars.next() else {
+                diagnostics.extend(error);
+                return (piece, MultilineEnd::Open);
+            };
+            match c {
+                '\n' => {
+                    breaks.push(i);
+                    break (false, None);
+                }
+                '\r' if source[i..].starts_with("\r\n") => {
+                    chars.next();
+                    breaks.push(i + 1);
+                    break (false, None);
+                }
+                '"' if closes_multiline(source, i, hashes) => {
+                    error.get_or_insert_with(|| {
+                        DiagnosticKind::MultilineStringDelimiter {
+                            form: MultilineDelimiterForm::Closing,
+                            at: Span::new(i, i + 3 + hashes),
+                        }
+                        .into()
+                    });
+                    for _ in 0..2 + hashes {
+                        chars.next();
+                    }
+                    break (
+                        false,
+                        Some(MultilineEnd::Close {
+                            indent: indent_bytes.clone(),
+                            indent_span,
+                        }),
+                    );
+                }
+                '{' if !raw => {
+                    if let Some(close) = empty_interpolation_end(source, i) {
+                        while chars.next_if(|&(j, _)| j <= close).is_some() {}
+                        error.get_or_insert_with(|| {
+                            DiagnosticKind::EmptyInterpolation {
+                                at: Span::new(i, close + 1),
+                            }
+                            .into()
+                        });
+                    } else {
+                        break (false, Some(MultilineEnd::Brace));
+                    }
+                }
+                '}' if !raw => {
+                    error.get_or_insert_with(|| {
+                        DiagnosticKind::BraceInString {
+                            at: Span::new(i, i + 1),
+                        }
+                        .into()
+                    });
+                }
+                '\\' if !raw && line_ends(source, chars) => {
+                    match chars.next() {
+                        Some((j, '\n')) => breaks.push(j),
+                        Some((j, '\r')) => {
+                            chars.next();
+                            breaks.push(j + 1);
+                        }
+                        _ => {
+                            diagnostics.extend(error);
+                            return (piece, MultilineEnd::Open);
+                        }
+                    }
+                    break (true, None);
+                }
+                '\\' if !raw => match escape(source, i, chars, LiteralKind::MultilineString) {
+                    Ok(ch) => text.push(ch),
+                    Err(d) => {
+                        error.get_or_insert(d);
+                    }
+                },
+                ch => text.push(ch),
+            }
+        };
+        piece.lines.push(RawLine {
+            indent_span,
+            indent_bytes,
+            text,
+            has_content: true,
+            joined: line_end.0,
+        });
+        if let Some(end) = line_end.1 {
+            diagnostics.extend(error);
+            return (piece, end);
+        }
+    }
+}
+
+/// If the `{` at `brace` opens an empty interpolation, returns the byte offset of its `}`.
+fn empty_interpolation_end(source: &str, brace: usize) -> Option<usize> {
+    let inside = &source[brace + 1..];
+    // What the main loop skips.
+    let mut close = source.len() - inside.trim_start_matches([' ', '\t', '\r']).len();
+    // A spec with no expression before it is empty too, unless it is cut off.
+    if source[close..].starts_with(':') {
+        close = super::spec_end(source, close).unwrap_or(close);
+    }
+    source[close..].starts_with('}').then_some(close)
 }
 
 /// The text of a string literal after its `"`, or after the `}` that ends an interpolation,
@@ -320,23 +1045,17 @@ pub(super) fn string_text(
         match c {
             '"' => break End::Quote,
             '{' => {
-                let inside = &source[i + 1..];
-                // What the main loop skips.
-                let mut close = source.len() - inside.trim_start_matches([' ', '\t', '\r']).len();
-                // A spec with no expression before it is empty too, unless it is cut off.
-                if source[close..].starts_with(':') {
-                    close = super::spec_end(source, close).unwrap_or(close);
-                }
-                if !source[close..].starts_with('}') {
+                if let Some(close) = empty_interpolation_end(source, i) {
+                    while chars.next_if(|&(j, _)| j <= close).is_some() {}
+                    error.get_or_insert_with(|| {
+                        DiagnosticKind::EmptyInterpolation {
+                            at: Span::new(i, close + 1),
+                        }
+                        .into()
+                    });
+                } else {
                     break End::Brace;
                 }
-                while chars.next_if(|&(j, _)| j <= close).is_some() {}
-                error.get_or_insert_with(|| {
-                    DiagnosticKind::EmptyInterpolation {
-                        at: Span::new(i, close + 1),
-                    }
-                    .into()
-                });
             }
             '}' => {
                 error.get_or_insert_with(|| {
@@ -361,13 +1080,18 @@ pub(super) fn string_text(
     (text, end)
 }
 
-/// The error for a string literal whose `"` stands at `quote` and that a line break or the end
-/// of the file stops, where an interpolation's `{` is open if `interpolation`, and the end of the
-/// file stops it if `end_of_file`.
-pub(super) fn not_closed(quote: usize, interpolation: bool, end_of_file: bool) -> Diagnostic {
+/// The error for an unclosed literal whose opening delimiter stands at `at`.
+/// `interpolation` is true when an interpolation `{` is open.
+/// `end_of_file` is true when EOF stopped the literal.
+pub(super) fn not_closed(
+    at: Span,
+    kind: LiteralKind,
+    interpolation: bool,
+    end_of_file: bool,
+) -> Diagnostic {
     DiagnosticKind::LiteralNotClosed {
-        kind: LiteralKind::String,
-        at: Span::new(quote, quote + 1),
+        kind,
+        at,
         interpolation,
         end_of_file,
     }

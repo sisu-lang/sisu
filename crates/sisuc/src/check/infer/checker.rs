@@ -26,9 +26,6 @@ impl Checker<'_> {
         expr: &mut tir::Expr,
         is_nested: bool,
     ) -> Type {
-        if !place.has_assoc() {
-            return place;
-        }
         if !is_nested {
             return self.normalize_place_against(place, expr.ty);
         }
@@ -147,10 +144,12 @@ impl Checker<'_> {
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. }
+            | ExprKind::Closure { .. }
             | ExprKind::Call { .. }
             | ExprKind::CallValue { .. }
             | ExprKind::InterfaceCall { .. }
@@ -196,9 +195,6 @@ impl Checker<'_> {
     }
 
     fn normalize_place_against_all(&self, place: Type, tys: &[Type]) -> Type {
-        if !place.has_assoc() || tys.is_empty() {
-            return place;
-        }
         if let &[single] = tys {
             return self.normalize_place_against(place, single);
         }
@@ -217,7 +213,7 @@ impl Checker<'_> {
     ) -> Type {
         #[cfg(test)]
         NORMALIZE_PLACE_ALL_STEPS.set(NORMALIZE_PLACE_ALL_STEPS.get() + 1);
-        if !place.has_assoc() || tys.is_empty() {
+        if !place.has_assoc() {
             return place;
         }
         let mut resolved = Vec::with_capacity(tys.len());
@@ -288,7 +284,6 @@ impl Checker<'_> {
                 for &ty in &key.1 {
                     if let Some((t_head, t_args)) = nominal(ty)
                         && t_head == p_head
-                        && t_args.get().len() == arity
                     {
                         matched = true;
                         for (slot, &arg) in per_arg.iter_mut().zip(t_args.get()) {
@@ -317,7 +312,6 @@ impl Checker<'_> {
                 for &ty in &key.1 {
                     if let TypeKind::Function(t_params, t_ret, t_modes) = ty.kind()
                         && t_modes == p_modes
-                        && t_params.get().len() == arity
                     {
                         matched = true;
                         for (slot, &arg) in per_arg.iter_mut().zip(t_params.get()) {
@@ -417,9 +411,7 @@ impl Checker<'_> {
             if seen.insert(r) {
                 if r.has_assoc() && r.holds_infer() {
                     any_open_assoc = true;
-                    if matches!(r.kind(), TypeKind::Assoc(..))
-                        && crate::check::assoc::open_assoc_to_watch(&self.table, r).is_some()
-                    {
+                    if matches!(r.kind(), TypeKind::Assoc(..)) {
                         direct_open_assoc = true;
                     }
                 }
@@ -472,7 +464,6 @@ impl Checker<'_> {
                 for &ty in &key.1 {
                     if let Some((t_head, t_args)) = nominal(ty)
                         && t_head == p_head
-                        && t_args.get().len() == arity
                     {
                         matched = true;
                         for (slot, &arg) in per_arg.iter_mut().zip(t_args.get()) {
@@ -499,7 +490,6 @@ impl Checker<'_> {
                 for &ty in &key.1 {
                     if let TypeKind::Function(t_params, t_ret, t_modes) = ty.kind()
                         && t_modes == p_modes
-                        && t_params.get().len() == arity
                     {
                         matched = true;
                         for (slot, &arg) in per_arg.iter_mut().zip(t_params.get()) {
@@ -538,9 +528,6 @@ impl Checker<'_> {
     /// Normalizes concrete associated types in `place` whose paired positions in `ty` hold no
     /// open associated type, leaving positions paired with open associated types un-normalized.
     pub(in crate::check) fn normalize_place_against(&self, place: Type, ty: Type) -> Type {
-        if !place.has_assoc() {
-            return place;
-        }
         let ty = self.table.resolve(ty);
         if !ty.has_assoc() || !ty.holds_infer() {
             return self.normalize_open(place).unwrap_or(place);
@@ -602,7 +589,6 @@ impl Checker<'_> {
                     let (p_head, p_args) = nominal_of(place);
                     if let Some((t_head, t_args)) = nominal(ty)
                         && p_head == t_head
-                        && p_args.get().len() == t_args.get().len()
                     {
                         intern_nominal(p_head, pair_args(p_args, t_args, memo))
                     } else {
@@ -612,7 +598,6 @@ impl Checker<'_> {
                 TypeKind::Function(p_params, p_ret, p_modes) => {
                     if let TypeKind::Function(t_params, t_ret, t_modes) = ty.kind()
                         && p_modes == t_modes
-                        && p_params.get().len() == t_params.get().len()
                     {
                         Type::intern(TypeKind::Function(
                             pair_args(p_params, t_params, memo),
@@ -736,9 +721,7 @@ impl Checker<'_> {
 
     /// Checks the deferred obligation `id` once its watched type has settled.
     fn report_obligation(&mut self, id: ObligationId) {
-        let Some(entry) = self.table_state.obligations.get(id.0) else {
-            return;
-        };
+        let entry = &self.table_state.obligations[id.0];
         let obligation = match entry {
             crate::check::generic::DeferredCheck::Bound(obligation) => obligation,
             crate::check::generic::DeferredCheck::Copy(copy) => {
@@ -747,7 +730,11 @@ impl Checker<'_> {
                 }
                 let (at, on, kind) = (copy.at, copy.on, copy.kind.clone());
                 let ty = self.resolved(on);
-                if !ty.holds_infer() && self.is_move_only(ty) {
+                debug_assert!(
+                    !ty.holds_infer(),
+                    "a woken `Copy` obligation should be concrete"
+                );
+                if self.is_move_only(ty) {
                     self.error(DiagnosticKind::MoveOnlyNeedsCopy {
                         ty: self.type_name(ty),
                         at,
@@ -759,9 +746,11 @@ impl Checker<'_> {
             crate::check::generic::DeferredCheck::Display(display) => {
                 let (at, on) = (display.at, display.on);
                 let ty = self.resolved(on);
-                if !ty.holds_infer() {
-                    self.check_display(ty, at);
-                }
+                debug_assert!(
+                    !ty.holds_infer(),
+                    "a woken `Display` obligation should be concrete"
+                );
+                self.check_display(ty, at);
                 return;
             }
             crate::check::generic::DeferredCheck::MutArg(_) => {
@@ -820,9 +809,7 @@ impl Checker<'_> {
     /// at its call (see `broken_member`), and an open `Any` reports E0050.
     pub(in crate::check) fn report_left_waiting(&mut self) {
         for id in self.table.left_waiting() {
-            let Some(entry) = self.table_state.obligations.get(id.0) else {
-                continue;
-            };
+            let entry = &self.table_state.obligations[id.0];
             let obligation = match entry {
                 crate::check::generic::DeferredCheck::Bound(obligation) => obligation,
                 crate::check::generic::DeferredCheck::Copy(copy) => {
@@ -855,11 +842,12 @@ impl Checker<'_> {
                 | crate::check::generic::DeferredCheck::BinaryOp(_)
                 | crate::check::generic::DeferredCheck::Compare(_)
                 | crate::check::generic::DeferredCheck::Equal(_) => {
-                    if let Some((_, tys)) = entry.deferred_types() {
-                        let tys: Vec<Type> = tys.to_vec();
-                        for ty in tys {
-                            self.table.poison_non_local(ty);
-                        }
+                    let (_, tys) = entry
+                        .deferred_types()
+                        .expect("these five deferred checks should carry watched types");
+                    let tys: Vec<Type> = tys.to_vec();
+                    for ty in tys {
+                        self.table.poison_non_local(ty);
                     }
                     continue;
                 }
@@ -1072,9 +1060,7 @@ impl Checker<'_> {
     /// Whether the bound of the obligation `id` is known to fail now, as `report_obligation` would
     /// report it. A bound of a call whose open form settled is stale: it holds.
     fn obligation_breaks(&mut self, id: ObligationId) -> bool {
-        let Some(entry) = self.table_state.obligations.get(id.0) else {
-            return false;
-        };
+        let entry = &self.table_state.obligations[id.0];
         let obligation = match entry {
             crate::check::generic::DeferredCheck::Bound(obligation) => obligation,
             crate::check::generic::DeferredCheck::Copy(copy) => {
@@ -1082,11 +1068,16 @@ impl Checker<'_> {
                     return false;
                 }
                 let ty = self.resolved(copy.on);
-                return !ty.holds_infer() && self.is_move_only(ty);
+                debug_assert!(!ty.holds_infer(), "ready copy obligation should be closed");
+                return self.is_move_only(ty);
             }
             crate::check::generic::DeferredCheck::Display(display) => {
                 let ty = self.resolved(display.on);
-                return !ty.holds_infer() && !self.conforms(ty, self.lang.display, TypeArgs::NONE);
+                debug_assert!(
+                    !ty.holds_infer(),
+                    "ready display obligation should be closed"
+                );
+                return !self.conforms(ty, self.lang.display, TypeArgs::NONE);
             }
             crate::check::generic::DeferredCheck::MutArg(_)
             | crate::check::generic::DeferredCheck::TiedArg(_)
@@ -1113,8 +1104,15 @@ impl Checker<'_> {
         self.drain_waiting(ready);
     }
 
-    /// Reports E0050 at the origin of an `Any` variable that no type reached.
+    /// Reports E0050 at the origin of an `Any` variable that no type reached, or E0199 for an
+    /// unconstrained closure parameter.
     pub(in crate::check) fn report_unsettled(&mut self, unsettled: Unsettled) -> Reported {
+        if let Some(&name) = self.table_state.closure_params.get(&unsettled.origin) {
+            return self.error(DiagnosticKind::ClosureParamType {
+                name: name.to_string(),
+                at: unsettled.origin,
+            });
+        }
         match unsettled.literal {
             Some(literal) => self.report_uninferred(literal, unsettled.origin),
             None => self.error(DiagnosticKind::CannotInferAtUse {
@@ -1125,5 +1123,245 @@ impl Checker<'_> {
                 at: unsettled.origin,
             }),
         }
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use crate::ast::ParamMode;
+    use crate::check::infer::Kind;
+    use crate::source::Span;
+    use crate::tir::InterfaceId;
+    use crate::types::{Type, TypeArgs, TypeKind};
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "place-assoc helper edges share one checker fixture and interned types"
+    )]
+    fn place_assoc_helpers_should_handle_arrays_nominals_functions_and_memo_edges() {
+        let src = "\
+interface I { type Item }
+struct K {}
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+enum Wrap<T> { One(T) }
+extend K: I { type Item = bool }
+";
+        crate::check::tests::joins::with_params(
+            src,
+            "_b: Box<i64>, _p: Pair<i64, bool>, _w: Wrap<i64>, _k: K",
+            |checker, params| {
+                let TypeKind::Struct(s_box, _) = params[0].kind() else {
+                    unreachable!("first param should be Box");
+                };
+                let TypeKind::Struct(s_pair, _) = params[1].kind() else {
+                    unreachable!("second param should be Pair");
+                };
+                let TypeKind::Enum(e_wrap, _) = params[2].kind() else {
+                    unreachable!("third param should be Wrap");
+                };
+                let k_ty = params[3];
+                let iface = checker
+                    .interfaces
+                    .iter()
+                    .enumerate()
+                    .find_map(|(idx, info)| {
+                        (info.name.name.as_str() == "I").then_some(InterfaceId(idx))
+                    })
+                    .expect("interface I should be registered");
+                let at = Span::new(0, 1);
+
+                let v_open = checker.table.fresh(Kind::Any, at);
+                let open_assoc = Type::intern(TypeKind::Assoc(v_open, iface, TypeArgs::NONE, 0));
+                let closed_assoc = Type::intern(TypeKind::Assoc(k_ty, iface, TypeArgs::NONE, 0));
+                let mk_struct =
+                    |id, args: &[Type]| Type::intern(TypeKind::Struct(id, TypeArgs::intern(args)));
+                let mk_enum =
+                    |args: &[Type]| Type::intern(TypeKind::Enum(e_wrap, TypeArgs::intern(args)));
+                let mk_fn = |params: &[Type], ret: Type, modes: &[ParamMode]| {
+                    Type::function(params, ret, modes)
+                };
+                // Holds a closed assoc AND a separate open infer var: `has_assoc && holds_infer`
+                // is true, while `open_assoc_to_watch` is `None`.
+                let pair_mixed = mk_struct(s_pair, &[closed_assoc, v_open]);
+
+                // 1. `normalize_place_against_all` (2-element slices enter `_memo`):
+                // Assoc, Optional, Array, Struct/Enum, Function (matching, mismatching
+                // head/modes/arity, open_assoc bailout, empty match).
+                assert_eq!(
+                    checker.normalize_place_against_all(closed_assoc, &[open_assoc, Type::I64]),
+                    closed_assoc
+                );
+                assert_eq!(
+                    checker.normalize_place_against_all(closed_assoc, &[pair_mixed, Type::I64]),
+                    Type::BOOL
+                );
+                let arr_place = Type::array(closed_assoc);
+                assert_eq!(
+                    checker.normalize_place_against_all(
+                        arr_place,
+                        &[Type::array(open_assoc), Type::I64]
+                    ),
+                    Type::array(closed_assoc)
+                );
+                assert_eq!(
+                    checker.normalize_place_against_all(arr_place, &[open_assoc, Type::I64]),
+                    arr_place
+                );
+                assert_eq!(
+                    checker.normalize_place_against_all(arr_place, &[pair_mixed, Type::I64]),
+                    arr_place
+                );
+
+                let box_place = mk_struct(s_box, &[closed_assoc]);
+                assert_eq!(
+                    checker.normalize_place_against_all(
+                        box_place,
+                        &[mk_struct(s_box, &[open_assoc]), Type::I64]
+                    ),
+                    box_place
+                );
+                assert_eq!(
+                    checker.normalize_place_against_all(box_place, &[open_assoc, Type::I64]),
+                    box_place
+                );
+                assert_eq!(
+                    checker.normalize_place_against_all(box_place, &[pair_mixed, Type::I64]),
+                    box_place
+                );
+                assert_eq!(
+                    checker.normalize_place_against_all(
+                        box_place,
+                        &[mk_struct(s_pair, &[open_assoc, Type::I64]), Type::I64]
+                    ),
+                    box_place
+                );
+                assert_eq!(
+                    checker.normalize_place_against_all(
+                        box_place,
+                        &[mk_enum(&[open_assoc]), Type::I64]
+                    ),
+                    box_place
+                );
+
+                let fn_place = mk_fn(&[closed_assoc], closed_assoc, &[ParamMode::Plain]);
+                let fn_open = mk_fn(&[open_assoc], Type::I64, &[ParamMode::Plain]);
+                let fn_mut = mk_fn(&[open_assoc], Type::I64, &[ParamMode::Mut]);
+                let fn_two = mk_fn(
+                    &[open_assoc, Type::I64],
+                    Type::I64,
+                    &[ParamMode::Plain, ParamMode::Plain],
+                );
+                assert_eq!(
+                    checker.normalize_place_against_all(fn_place, &[fn_open, Type::I64]),
+                    mk_fn(&[closed_assoc], Type::BOOL, &[ParamMode::Plain])
+                );
+                assert_eq!(
+                    checker.normalize_place_against_all(fn_place, &[open_assoc, Type::I64]),
+                    fn_place
+                );
+                assert_eq!(
+                    checker.normalize_place_against_all(fn_place, &[pair_mixed, Type::I64]),
+                    fn_place
+                );
+                assert_eq!(
+                    checker.normalize_place_against_all(fn_place, &[fn_mut, Type::I64]),
+                    fn_place
+                );
+                assert_eq!(
+                    checker.normalize_place_against_all(fn_place, &[fn_two, Type::I64]),
+                    fn_place
+                );
+                assert_eq!(
+                    checker.normalize_place_against_all(
+                        fn_place,
+                        &[Type::array(open_assoc), Type::I64]
+                    ),
+                    fn_place
+                );
+
+                // 2. `mask_place_for_open_assoc`: Struct/Enum head mismatches, Function modes.
+                let box_i64 = mk_struct(s_box, &[Type::I64]);
+                assert_eq!(
+                    checker.mask_place_for_open_assoc(box_i64, &[mk_struct(s_box, &[open_assoc])]),
+                    mk_struct(s_box, &[Type::assoc_wild()])
+                );
+                assert_eq!(
+                    checker.mask_place_for_open_assoc(
+                        box_i64,
+                        &[mk_struct(s_pair, &[open_assoc, Type::I64])]
+                    ),
+                    box_i64
+                );
+                let fn_i64 = mk_fn(&[Type::I64], Type::I64, &[ParamMode::Plain]);
+                assert_eq!(
+                    checker.mask_place_for_open_assoc(fn_i64, &[fn_open]),
+                    mk_fn(&[Type::assoc_wild()], Type::I64, &[ParamMode::Plain])
+                );
+                assert_eq!(checker.mask_place_for_open_assoc(fn_i64, &[fn_mut]), fn_i64);
+                assert_eq!(checker.mask_place_for_open_assoc(fn_i64, &[fn_two]), fn_i64);
+                assert_eq!(
+                    checker.mask_place_for_open_assoc(fn_i64, &[Type::array(open_assoc)]),
+                    fn_i64
+                );
+
+                // 3. `normalize_place_against`: direct pair, closed assoc, mixed non-open-assoc,
+                // memo hit, non-open-assoc child, Array/Struct/Function matching and mismatching.
+                assert_eq!(
+                    checker.normalize_place_against(closed_assoc, Type::I64),
+                    Type::BOOL
+                );
+                assert_eq!(
+                    checker.normalize_place_against(closed_assoc, closed_assoc),
+                    Type::BOOL
+                );
+                assert_eq!(
+                    checker.normalize_place_against(closed_assoc, open_assoc),
+                    closed_assoc
+                );
+                assert_eq!(
+                    checker.normalize_place_against(closed_assoc, pair_mixed),
+                    Type::BOOL
+                );
+                let pair_same = mk_struct(s_pair, &[closed_assoc, closed_assoc]);
+                let pair_open = mk_struct(s_pair, &[open_assoc, open_assoc]);
+                assert_eq!(
+                    checker.normalize_place_against(pair_same, pair_open),
+                    pair_same
+                );
+                let pair_half = mk_struct(s_pair, &[open_assoc, closed_assoc]);
+                assert_eq!(
+                    checker.normalize_place_against(pair_same, pair_half),
+                    mk_struct(s_pair, &[closed_assoc, Type::BOOL])
+                );
+                assert_eq!(
+                    checker.normalize_place_against(arr_place, mk_struct(s_box, &[open_assoc])),
+                    arr_place
+                );
+                assert_eq!(
+                    checker.normalize_place_against(
+                        box_place,
+                        mk_struct(s_pair, &[open_assoc, Type::I64])
+                    ),
+                    box_place
+                );
+                assert_eq!(
+                    checker.normalize_place_against(box_place, Type::array(open_assoc)),
+                    box_place
+                );
+                assert_eq!(
+                    checker.normalize_place_against(fn_place, fn_open),
+                    mk_fn(&[closed_assoc], Type::BOOL, &[ParamMode::Plain])
+                );
+                assert_eq!(checker.normalize_place_against(fn_place, fn_mut), fn_place);
+                assert_eq!(checker.normalize_place_against(fn_place, fn_two), fn_place);
+                assert_eq!(
+                    checker.normalize_place_against(fn_place, Type::array(open_assoc)),
+                    fn_place
+                );
+            },
+        );
     }
 }

@@ -32,6 +32,10 @@ use crate::types::{Nominal, nominal};
 /// with the interfaces they inherit (see `conformance::BOUND_CLOSURE_LIMIT`).
 pub(super) use crate::conformance::BOUND_CLOSURE_LIMIT;
 
+/// Visitor callback for `Checker::for_each_applied_bound`.
+pub(super) type AppliedBoundVisitor<'a, 'b> =
+    dyn FnMut(&mut Checker<'a>, usize, Type, &Bound, &[Type]) -> bool + 'b;
+
 /// Whether `for_each_applied_bound` includes `TypeKind::Any` beside nominal types.
 #[derive(Clone, Copy)]
 pub(super) enum AppliedScope {
@@ -343,6 +347,10 @@ impl AppliedBound {
         self.args.get().iter().copied().chain(self.binding_types())
     }
 
+    pub(super) fn holds_infer(&self) -> bool {
+        self.args.holds_infer() || self.binding_types().any(Type::holds_infer)
+    }
+
     pub(super) fn watch_len(&self) -> usize {
         self.args.get().len()
             + self.bindings.as_deref().map_or(0, |list| {
@@ -624,7 +632,7 @@ fn has_disallowed_resolved_assoc(ty: Type, site: AssocBindingSite) -> bool {
     visit(ty, owner_iface, &mut seen)
 }
 
-impl Checker<'_> {
+impl<'src> Checker<'src> {
     /// Pass 1b, after every name is known: resolves each interface's inheritance, bounds and
     /// requirement signatures, then reports its inheritance cycles and the requirements that it
     /// declares again. The inheritance of every interface comes first (`interface_head`), and
@@ -1175,13 +1183,10 @@ impl Checker<'_> {
                 .resize(target_bounds.len(), Bounds::default());
         }
         let mut changed = false;
+        let bounds_key = |b: &Bounds| (b.list.len(), b.failed, b.no_copy, b.poisoned_no_copy);
         for (p, target) in target_bounds.iter().enumerate() {
             let current = &self.body.types.bounds[p];
-            if current.list.len() != target.list.len()
-                || current.failed != target.failed
-                || current.no_copy != target.no_copy
-                || current.poisoned_no_copy != target.poisoned_no_copy
-            {
+            if bounds_key(current) != bounds_key(target) {
                 self.body.types.bounds[p] = target.clone();
                 if p < self.body.types.conforming.len() {
                     self.body.types.conforming[p] = None;
@@ -1218,6 +1223,16 @@ impl Checker<'_> {
         self.pass1b
             .as_mut()
             .expect("pass1b should exist during Pass 1b")
+    }
+
+    /// Returns the active `AssocPending` state of `(id, k)`.
+    fn active_assoc_mut(&mut self, id: InterfaceId, k: usize) -> &mut AssocPending {
+        match &mut self.pass1b_mut().assocs[id.0][k] {
+            AssocBoundState::Active(pending) => pending,
+            AssocBoundState::Done => {
+                unreachable!("active associated-type bound should be in Active state")
+            }
+        }
     }
 
     /// Returns the active `ResolvingParams` state of interface `id`.
@@ -1382,10 +1397,7 @@ impl Checker<'_> {
         let (mut failed, mut no_copy, mut poisoned_no_copy) =
             (prev.failed, prev.no_copy, prev.poisoned_no_copy);
         let (raw_list, partial_read) = {
-            let pass1b = self.pass1b_mut();
-            let AssocBoundState::Active(pending) = &mut pass1b.assocs[id.0][k] else {
-                unreachable!("rebuild_assoc_bounds should run on Active state");
-            };
+            let pending = self.active_assoc_mut(id, k);
             let mut ordered = Vec::with_capacity(pending.non_member.len() + pending.entries.len());
             ordered.extend_from_slice(&pending.non_member);
             let mut all_done = true;
@@ -1405,6 +1417,7 @@ impl Checker<'_> {
             }
             ordered.sort_by_key(|&(order, _)| order);
             let list: Vec<Bound> = ordered.into_iter().map(|(_, bound)| bound).collect();
+            let pass1b = self.pass1b_mut();
             if all_done {
                 pass1b.assocs[id.0][k] = AssocBoundState::Done;
             }
@@ -1470,16 +1483,9 @@ impl Checker<'_> {
                     checker.next_pending_assoc_entry(id, k, wanted, skip_entry)
                 {
                     let (saved_in_assoc, saved_entry) = {
-                        let pass1b = checker
-                            .pass1b
-                            .as_mut()
-                            .expect("pass1b should exist during ensure_assoc_bounds");
-                        let AssocBoundState::Active(pending) = &mut pass1b.assocs[id.0][k] else {
-                            unreachable!(
-                                "next_pending_assoc_entry should return only from Active state"
-                            );
-                        };
-                        pending.entries[entry_idx].state = AssocEntryState::Resolving;
+                        checker.active_assoc_mut(id, k).entries[entry_idx].state =
+                            AssocEntryState::Resolving;
+                        let pass1b = checker.pass1b_mut();
                         pass1b.resolving_assocs += 1;
                         (
                             std::mem::replace(&mut pass1b.in_assoc_bound, true),
@@ -1494,9 +1500,7 @@ impl Checker<'_> {
                         pass1b.current_assoc_entry = saved_entry;
                         pass1b.in_assoc_bound = saved_in_assoc;
                         pass1b.resolving_assocs -= 1;
-                        let AssocBoundState::Active(pending) = &mut pass1b.assocs[id.0][k] else {
-                            unreachable!("completing entry should find Active state");
-                        };
+                        let pending = checker.active_assoc_mut(id, k);
                         pending.entries[entry_idx].resolved.clone_from(&bound);
                         pending.entries[entry_idx].state = AssocEntryState::Done;
                     }
@@ -1570,22 +1574,8 @@ impl Checker<'_> {
                     checker.claim_assoc_checks(id, from);
                     let mut member_failed = vec![false; pending.found.len()];
                     for &(i, j) in &pending.members {
-                        match &pending.found[i][j] {
-                            Some(bound) if checker.is_no_copy(bound.interface) => {
-                                let bound = bound.clone();
-                                let mut no_copy = false;
-                                let mut poisoned = false;
-                                let _ = checker.take_no_copy(
-                                    &bound,
-                                    NoCopySite::Interface,
-                                    &mut no_copy,
-                                    &mut poisoned,
-                                );
-                                pending.found[i][j] = None;
-                                checker.interfaces[id.0].bounds[1 + i].poisoned_no_copy |= poisoned;
-                            }
-                            None => member_failed[i] = true,
-                            Some(_) => {}
+                        if pending.found[i][j].is_none() {
+                            member_failed[i] = true;
                         }
                     }
                     for (i, row) in pending.found.into_iter().enumerate() {
@@ -2570,9 +2560,18 @@ impl Checker<'_> {
     /// Whether `ty` is the name of a declared interface that no rejected or broken item poisons,
     /// with no `?` and no array around it.
     pub(super) fn is_interface_name(&self, ty: &ast::TypeExpr) -> bool {
-        ty.optional == 0
-            && matches!(ty.kind, ast::TypeKind::Name(_) | ast::TypeKind::Applied(_))
-            && self.names_interface(ty)
+        if ty.optional != 0 {
+            return false;
+        }
+        let name = match &ty.kind {
+            ast::TypeKind::Name(name) => *name,
+            ast::TypeKind::Applied(applied) => applied.name,
+            _ => return false,
+        };
+        if ty.bare.in_prelude() {
+            return matches!(self.names.interface(name), Some(super::Declared::Known(_)));
+        }
+        self.names_interface(ty)
     }
 
     /// Whether the element of `ty`, past its arrays and its `?`, names a declared interface that
@@ -3035,9 +3034,10 @@ impl Checker<'_> {
     /// decides each type once in the same way, and it has the same bound (user, 2026-10-31).
     /// `LEAF_STEPS` counts its steps.
     pub(super) fn conforms(&mut self, ty: Type, interface: InterfaceId, args: TypeArgs) -> bool {
-        if self.is_no_copy(interface) {
-            return true;
-        }
+        debug_assert!(
+            !self.is_no_copy(interface),
+            "`NoCopy` should be tracked via `Bounds::no_copy`, not `conforms`"
+        );
         if interface == self.lang.display {
             return self.conforms_display(ty, args);
         }
@@ -3056,8 +3056,7 @@ impl Checker<'_> {
             _ => match generated(self.lang, ty, interface) {
                 Generated::Holds => true,
                 Generated::Element(part) => {
-                    !(interface == self.lang.eq && self.is_move_only(ty))
-                        && self.conforms(part, interface, args)
+                    !self.is_move_only(ty) && self.conforms(part, interface, args)
                 }
                 Generated::Fails | Generated::Payloads(..) | Generated::Fields(..) => false,
             },
@@ -3079,16 +3078,12 @@ impl Checker<'_> {
             return self.param_interfaces(place).contains(&(display, args))
                 || self.body.types.unknown.contains(&place);
         }
-        if matches!(ty.kind(), TypeKind::Assoc(..)) {
-            return self.assoc_conforms(ty, display, args);
-        }
         match nominal(ty) {
             Some((Nominal::Enum(..) | Nominal::Struct(..), _)) => {
                 find(&self.conformances, display, ty, args)
                     .is_some_and(|(k, stands)| self.record_holds(display, k, stands))
             }
-            Some((Nominal::Any(..), _)) => self.any_conforms(ty, display, args),
-            None => false,
+            Some((Nominal::Any(..), _)) | None => false,
         }
     }
 
@@ -3105,18 +3100,14 @@ impl Checker<'_> {
             }
             return true;
         }
-        let ty = self.table.default_open(resolved);
-        if ty == Type::NEVER || ty.holds_infer() {
-            return true;
-        }
-        if self.conforms(ty, self.lang.display, TypeArgs::NONE) {
+        if self.conforms(resolved, self.lang.display, TypeArgs::NONE) {
             return true;
         }
         self.error(DiagnosticKind::CannotDisplay {
-            ty: self.type_name(ty),
+            ty: self.type_name(resolved),
             at,
-            is_param: matches!(ty.kind(), TypeKind::Param(..)),
-            can_extend: matches!(ty.kind(), TypeKind::Struct(..) | TypeKind::Enum(..)),
+            is_param: matches!(resolved.kind(), TypeKind::Param(..)),
+            can_extend: matches!(resolved.kind(), TypeKind::Struct(..) | TypeKind::Enum(..)),
         });
         false
     }
@@ -3371,6 +3362,14 @@ impl Checker<'_> {
         }
     }
 
+    /// Caches `answer` for `key` when neither the type nor its interface arguments hold an open
+    /// inference variable.
+    fn cache_leaf_answer(&mut self, key: (Type, InterfaceId, TypeArgs), answer: Option<Type>) {
+        if !key.0.holds_infer() && !key.2.holds_infer() {
+            self.leaves_of(key.0).entry(key).or_insert(answer);
+        }
+    }
+
     /// A part of `ty` that makes `ty` fail `interface` with `args` on its own, not always the
     /// first in the order of the generated rule: a class with no matching record, a type whose
     /// matching written record fails its bounds, or a type parameter whose bounds lack the
@@ -3394,9 +3393,7 @@ impl Checker<'_> {
             return kept.unwrap_or(ty);
         }
         let found = self.leaf(ty, interface, args, &mut LeafWalk::new());
-        if !ty.holds_infer() && !args.holds_infer() {
-            self.leaves_of(ty).entry(key).or_insert(found);
-        }
+        self.cache_leaf_answer(key, found);
         found.unwrap_or(ty)
     }
 
@@ -3473,9 +3470,7 @@ impl Checker<'_> {
     fn close_part(&mut self, walk: &mut LeafWalk, from: usize, answer: Option<Type>) {
         for key in walk.stack.drain(from..) {
             walk.index.remove(&key);
-            if !key.0.holds_infer() && !key.2.holds_infer() {
-                self.leaves_of(key.0).entry(key).or_insert(answer);
-            }
+            self.cache_leaf_answer(key, answer);
         }
     }
 
@@ -3695,11 +3690,8 @@ impl Checker<'_> {
                     // when it ends with no cut against a type lower on the stack.
                     let low = walk.low;
                     walk.low = outer.min(low);
-                    if found.is_some_and(|part| !is_parameter(part))
-                        && !ty.holds_infer()
-                        && !args.holds_infer()
-                    {
-                        self.leaves_of(ty).insert(key, found);
+                    if found.is_some_and(|part| !is_parameter(part)) {
+                        self.cache_leaf_answer(key, found);
                     }
                     if low == place {
                         self.close_part(walk, place, found);
@@ -3818,27 +3810,31 @@ impl Checker<'_> {
         self.resolve_applied_type_args(bound.args)
     }
 
+    /// Defaults and normalizes each type argument in `args`, returning `None` if any stays open.
+    fn default_type_args(&self, args: TypeArgs) -> Option<TypeArgs> {
+        if !args.holds_infer() {
+            return Some(args);
+        }
+        let slice = args.get();
+        #[cfg(test)]
+        BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + slice.len());
+        let mut out = Vec::with_capacity(slice.len());
+        for &arg in slice {
+            let arg = self.normalize_concrete(self.table.default_open(arg));
+            if arg.holds_infer() {
+                return None;
+            }
+            out.push(arg);
+        }
+        Some(TypeArgs::intern(&out))
+    }
+
     /// Defaults open `Int` arguments and bindings on `bound` at the end of a body.
     /// Returns `None` if an open argument or binding remains.
     pub(super) fn default_applied_bound(&self, bound: &AppliedBound) -> Option<AppliedBound> {
         #[cfg(test)]
         BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + 1);
-        let args = if bound.args.holds_infer() {
-            let slice = bound.args.get();
-            #[cfg(test)]
-            BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + slice.len());
-            let mut out = Vec::with_capacity(slice.len());
-            for &arg in slice {
-                let arg = self.normalize_concrete(self.table.default_open(arg));
-                if arg.holds_infer() {
-                    return None;
-                }
-                out.push(arg);
-            }
-            TypeArgs::intern(&out)
-        } else {
-            bound.args
-        };
+        let args = self.default_type_args(bound.args)?;
         let bindings = match &bound.bindings {
             None => None,
             Some(list) => {
@@ -3848,17 +3844,10 @@ impl Checker<'_> {
                     if ty.holds_infer() {
                         return None;
                     }
-                    let mut iargs = Vec::with_capacity(eq.iargs.get().len());
-                    for &arg in eq.iargs.get() {
-                        let arg = self.normalize_concrete(self.table.default_open(arg));
-                        if arg.holds_infer() {
-                            return None;
-                        }
-                        iargs.push(arg);
-                    }
+                    let iargs = self.default_type_args(eq.iargs)?;
                     out.push(BoundBinding {
                         declarer: eq.declarer,
-                        iargs: TypeArgs::intern(&iargs),
+                        iargs,
                         k: eq.k,
                         ty,
                         at: eq.at,
@@ -3882,7 +3871,7 @@ impl Checker<'_> {
         bound: &AppliedBound,
         from: usize,
     ) -> Option<(usize, Type)> {
-        if !bound.args.holds_infer() && !bound.binding_types().any(Type::holds_infer) {
+        if !bound.holds_infer() {
             return None;
         }
         for (offset, ty) in bound.all_types().skip(from).enumerate() {
@@ -3898,7 +3887,7 @@ impl Checker<'_> {
 
     /// Returns whether any argument or binding type of `bound` holds a local inference variable.
     pub(super) fn applied_bound_has_local_arg(&self, bound: &AppliedBound) -> bool {
-        if !bound.args.holds_infer() && !bound.binding_types().any(Type::holds_infer) {
+        if !bound.holds_infer() {
             return false;
         }
         for ty in bound.all_types() {
@@ -3956,16 +3945,13 @@ impl Checker<'_> {
         &mut self,
         at: Span,
         on: Type,
-        bounds: &Bounds,
+        _bounds: &Bounds,
         param: Symbol,
         owner: &str,
         help: crate::diagnostic::PlainParamHelp,
     ) -> Result<(), Reported> {
-        if !self.may_have_move_only() || bounds.no_copy || bounds.poisoned_no_copy {
-            return Ok(());
-        }
         let on = self.table.resolve(on);
-        if on.holds_infer() || !self.is_move_only(on) {
+        if !self.is_move_only(on) {
             return Ok(());
         }
         Err(self.error(DiagnosticKind::MoveOnlyNeedsCopy {
@@ -4714,17 +4700,15 @@ impl Checker<'_> {
                 let default_bounds = Bounds::default();
                 for k in 1..params.len() {
                     let bounds = bounds.get(k).unwrap_or(&default_bounds);
-                    if let (Some(&arg), Some(&at)) = (with.get(k), ats.get(k - 1)) {
-                        let _ = self.check_or_defer_copy(
-                            at,
-                            arg,
-                            bounds,
-                            params[k],
-                            owner.clone(),
-                            crate::diagnostic::PlainParamHelp::None,
-                            call,
-                        );
-                    }
+                    let _ = self.check_or_defer_copy(
+                        ats[k - 1],
+                        with[k],
+                        bounds,
+                        params[k],
+                        owner.clone(),
+                        crate::diagnostic::PlainParamHelp::None,
+                        call,
+                    );
                     for b in &bounds.list {
                         let _ =
                             self.check_or_defer_bound(ats[k - 1], with[k], b, &with, call, None);
@@ -4749,7 +4733,7 @@ impl Checker<'_> {
         &mut self,
         ty: Type,
         scope: AppliedScope,
-        mut visit: impl FnMut(&mut Self, usize, Type, &Bound, &[Type]) -> bool,
+        visit: &mut AppliedBoundVisitor<'src, '_>,
     ) -> bool {
         let allow_any = matches!(scope, AppliedScope::NominalOrAny);
         let (owner, args, skip, any_head) = match nominal(ty) {
@@ -4793,47 +4777,50 @@ impl Checker<'_> {
         call: Option<Span>,
     ) -> Result<(), Reported> {
         let mut holds = Ok(());
-        if let Some((owner, args)) = nominal(ty)
-            && !matches!(owner, Nominal::Any(_))
-        {
-            let (name, params, bounds, in_prelude) = match owner {
-                Nominal::Struct(id) => {
-                    let info = &self.structs[id.0];
-                    (
-                        info.name.name.to_string(),
-                        info.type_params.clone(),
-                        info.bounds.clone(),
-                        info.name.span.in_prelude(),
-                    )
-                }
-                Nominal::Enum(id) => {
-                    let info = &self.enums[id.0];
-                    (
-                        info.name.name.to_string(),
-                        info.type_params.clone(),
-                        info.bounds.clone(),
-                        info.name.span.in_prelude(),
-                    )
-                }
-                Nominal::Any(_) => unreachable!("filtered out above"),
-            };
-            let default_bounds = Bounds::default();
-            for (k, &param) in params.iter().enumerate() {
-                let bounds = bounds.get(k).unwrap_or(&default_bounds);
-                if let Some(&arg) = args.get().get(k)
-                    && let Some(&at) = ats.get(k)
-                {
-                    let help = self.plain_param_help(bounds, param, &name, !in_prelude);
-                    let ok =
-                        self.check_or_defer_copy(at, arg, bounds, param, name.clone(), help, call);
-                    holds = holds.and(ok);
-                }
+        let (owner, args) = crate::types::nominal_of(ty);
+        let (name, params, bounds, in_prelude) = match owner {
+            Nominal::Struct(id) => {
+                let info = &self.structs[id.0];
+                (
+                    info.name.name.to_string(),
+                    info.type_params.clone(),
+                    info.bounds.clone(),
+                    info.name.span.in_prelude(),
+                )
             }
+            Nominal::Enum(id) => {
+                let info = &self.enums[id.0];
+                (
+                    info.name.name.to_string(),
+                    info.type_params.clone(),
+                    info.bounds.clone(),
+                    info.name.span.in_prelude(),
+                )
+            }
+            Nominal::Any(_) => {
+                unreachable!("check_applied_now should receive only a struct or enum type")
+            }
+        };
+        let default_bounds = Bounds::default();
+        let arg_slice = args.get();
+        for (k, &param) in params.iter().enumerate() {
+            let bounds = bounds.get(k).unwrap_or(&default_bounds);
+            let help = self.plain_param_help(bounds, param, &name, !in_prelude);
+            let ok = self.check_or_defer_copy(
+                ats[k],
+                arg_slice[k],
+                bounds,
+                param,
+                name.clone(),
+                help,
+                call,
+            );
+            holds = holds.and(ok);
         }
         let _ = self.for_each_applied_bound(
             ty,
             AppliedScope::NominalOnly,
-            |this, k, on, bound, bound_with| {
+            &mut |this, k, on, bound, bound_with| {
                 let held = this.check_or_defer_bound(ats[k], on, bound, bound_with, call, None);
                 holds = holds.and(held);
                 true
@@ -5517,5 +5504,143 @@ impl Waits {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_bindings_should_compare_length_declarer_iargs_index_and_type() {
+        let span = Span::new(0, 1);
+        let mk = |declarer, iargs, k, ty| BoundBinding {
+            declarer: InterfaceId(declarer),
+            iargs,
+            k,
+            ty,
+            at: span,
+        };
+        let b0 = mk(0, TypeArgs::NONE, 0, Type::I64);
+        assert!(same_bindings(None, None));
+        assert!(same_bindings(Some(&[b0]), Some(&[b0])));
+        assert!(!same_bindings(Some(&[b0]), None));
+        assert!(!same_bindings(
+            Some(&[b0]),
+            Some(&[mk(1, TypeArgs::NONE, 0, Type::I64)])
+        ));
+        assert!(!same_bindings(
+            Some(&[b0]),
+            Some(&[mk(0, TypeArgs::intern(&[Type::BOOL]), 0, Type::I64)])
+        ));
+        assert!(!same_bindings(
+            Some(&[b0]),
+            Some(&[mk(0, TypeArgs::NONE, 1, Type::I64)])
+        ));
+        assert!(!same_bindings(
+            Some(&[b0]),
+            Some(&[mk(0, TypeArgs::NONE, 0, Type::STRING)])
+        ));
+    }
+
+    #[test]
+    fn add_bound_with_should_handle_existing_bindings_conflicts_duplicates_and_merges() {
+        let src = "\
+interface I {
+    type A
+    type B
+}
+interface J {
+    type A
+}
+fn f<T: I<A = i64>>(x: T) {
+    let _ = x
+}
+";
+        crate::check::tests::joins::with_checker(src, |checker| {
+            let i_id = checker
+                .interfaces
+                .iter()
+                .position(|info| info.name.name.as_str() == "I")
+                .map(InterfaceId)
+                .expect("interface I should exist");
+            let j_id = checker
+                .interfaces
+                .iter()
+                .position(|info| info.name.name.as_str() == "J")
+                .map(InterfaceId)
+                .expect("interface J should exist");
+            let t_sym = Symbol::intern("T");
+            let t_param = Type::intern(TypeKind::Param(t_sym, 0));
+            let span = Span::new(0, 1);
+            let a_i64 = BoundBinding {
+                declarer: i_id,
+                iargs: TypeArgs::NONE,
+                k: 0,
+                ty: Type::I64,
+                at: span,
+            };
+            let a_str = BoundBinding {
+                ty: Type::STRING,
+                ..a_i64
+            };
+            let b_bool = BoundBinding {
+                k: 1,
+                ty: Type::BOOL,
+                ..a_i64
+            };
+            let j_a = BoundBinding {
+                declarer: j_id,
+                ..a_i64
+            };
+            let a_arg = BoundBinding {
+                iargs: TypeArgs::intern(&[Type::BOOL]),
+                ..a_i64
+            };
+
+            checker.body.types.type_params = vec![t_sym];
+            checker.body.types.type_param_at.insert(t_sym, 0);
+            checker.body.types.bounds = vec![Bounds {
+                list: vec![Bound {
+                    interface: i_id,
+                    args: TypeArgs::NONE,
+                    bindings: Some(Rc::from([a_i64])),
+                    at: span,
+                }],
+                ..Bounds::default()
+            }];
+
+            // Empty wanted bindings on existing bound -> None.
+            assert!(checker.add_bound_with(t_param, i_id, None).is_none());
+            // Conflicting type for existing binding -> None.
+            assert!(
+                checker
+                    .add_bound_with(t_param, i_id, Some(&[a_str]))
+                    .is_none()
+            );
+            // Duplicate of existing binding -> None.
+            assert!(
+                checker
+                    .add_bound_with(t_param, i_id, Some(&[a_i64]))
+                    .is_none()
+            );
+            // New bindings differing by declarer / iargs / k -> merged into AddBound.
+            assert!(
+                checker
+                    .add_bound_with(t_param, i_id, Some(&[b_bool]))
+                    .is_some()
+            );
+            assert!(
+                checker
+                    .add_bound_with(t_param, i_id, Some(&[j_a]))
+                    .is_some()
+            );
+            assert!(
+                checker
+                    .add_bound_with(t_param, i_id, Some(&[a_arg]))
+                    .is_some()
+            );
+        });
     }
 }

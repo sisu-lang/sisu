@@ -151,7 +151,6 @@ impl Checker<'_> {
                     ty,
                     mismatch: value.mismatch && none,
                     found: value.found.filter(|_| none),
-                    kept: value.kept && none,
                     failed_some: value.failed_some && none,
                     // The block is `never` exactly when `ty` is, and then `jumped` says why.
                     jumped,
@@ -353,13 +352,14 @@ impl Checker<'_> {
                         at: label.as_ref().map_or(*keyword, |l| l.span).to(*keyword),
                         site: source.span,
                         arm,
+                        lazy: None,
                     });
                 }
             }
             _ => {
                 debug_assert!(
                     matches!(checked.kind, ExprKind::None)
-                        || !matches!(
+                        | !matches!(
                             source.kind,
                             ast::ExprKind::If { .. }
                                 | ast::ExprKind::IfLet { .. }
@@ -377,6 +377,7 @@ impl Checker<'_> {
                         at: source.span,
                         site: source.span,
                         arm,
+                        lazy: self.lazy_iterator_method(checked),
                     });
                 }
             }
@@ -389,6 +390,14 @@ impl Checker<'_> {
         if let (Some(source), Some(value)) = (tail(block), &checked.value) {
             self.collect(source, value, false, &mut unused);
         }
+        self.report_unused(unused);
+    }
+
+    /// `discard` of an expression body (such as a `() -> unit` closure body). Uses the arm-style
+    /// `{ let _ = ... }` fix because a bare `let _ =` cannot parse after `=>`.
+    pub(super) fn discard_expr_body(&mut self, source: &ast::Expr, checked: &tir::Expr) {
+        let mut unused = Vec::new();
+        self.collect(source, checked, true, &mut unused);
         self.report_unused(unused);
     }
 
@@ -439,23 +448,60 @@ impl Checker<'_> {
         self.emit_unused(&resolved, Self::type_name);
     }
 
+    fn lazy_iterator_method(&self, expr: &tir::Expr) -> Option<&'static str> {
+        let ExprKind::Call { func, .. } = &expr.kind else {
+            return None;
+        };
+        let sig = &self.signatures[func.0];
+        if !sig.span.in_prelude() || sig.extension.is_none() {
+            return None;
+        }
+        let ret = sig.ret?;
+        if !self.is_hidden_iterator(ret) {
+            return None;
+        }
+        match sig.name.rsplit('.').next()? {
+            "map" => Some("map"),
+            "filter" => Some("filter"),
+            "take" => Some("take"),
+            "take_while" => Some("take_while"),
+            "filter_some" => Some("filter_some"),
+            "iter" => Some("iter"),
+            _ => None,
+        }
+    }
+
+    fn hidden_iter_item_is_unit(&self, ty: Type) -> bool {
+        matches!(
+            ty.kind(),
+            TypeKind::Struct(id, args)
+                if self.is_hidden_struct(id) && args.get().first() == Some(&Type::UNIT)
+        )
+    }
+
     fn emit_unused(&mut self, unused: &[Unused], name: impl Fn(&Self, Type) -> String) {
         if unused.is_empty() {
             return;
         }
         #[cfg(test)]
         super::reached("Checker::emit_unused");
-        let sites: Vec<_> = if unused.len() <= SHARED_FIX_SITES {
+        let any_lazy = unused.iter().any(|u| u.lazy.is_some());
+        let sites: Vec<_> = if !any_lazy && unused.len() <= SHARED_FIX_SITES {
             unused.iter().map(|u| (u.site, u.arm)).collect()
         } else {
             Vec::new()
         };
-        for &Unused { ty, at, arm, .. } in unused {
+        for &Unused {
+            ty, at, arm, lazy, ..
+        } in unused
+        {
+            let lazy = lazy.map(|method| (method, self.hidden_iter_item_is_unit(ty)));
             self.warn(DiagnosticKind::UnusedValue {
                 ty: name(self, ty),
                 at,
                 arm,
                 sites: sites.clone(),
+                lazy,
             });
         }
     }
@@ -1113,9 +1159,53 @@ impl Checker<'_> {
     }
 
     /// `return`, of type `never` even when it fails.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles inferred closure returns and checked function returns together"
+    )]
     pub(super) fn return_expr(&mut self, span: Span, value: Option<&ast::Expr>) -> Checked {
         self.body.state.exits += 1;
         let never = |reported| Poisoned::typed(Type::NEVER, reported);
+        if self.body.state.infer_returns.is_some() {
+            let expr = match value {
+                None => {
+                    if let Some(returns) = &mut self.body.state.infer_returns {
+                        returns.push(super::closure::InferredReturn {
+                            span,
+                            has_value: false,
+                            ok: true,
+                        });
+                    }
+                    None
+                }
+                Some(value) => {
+                    let checked = self.expr(value, Expectation::Member);
+                    match checked {
+                        Ok(expr) => {
+                            if let Some(returns) = &mut self.body.state.infer_returns {
+                                returns.push(super::closure::InferredReturn {
+                                    span,
+                                    has_value: true,
+                                    ok: true,
+                                });
+                            }
+                            Some(Box::new(expr))
+                        }
+                        Err(failed) => {
+                            if let Some(returns) = &mut self.body.state.infer_returns {
+                                returns.push(super::closure::InferredReturn {
+                                    span,
+                                    has_value: true,
+                                    ok: false,
+                                });
+                            }
+                            return Err(never(failed.reported()));
+                        }
+                    }
+                }
+            };
+            return Ok(tir::Expr::new(ExprKind::Return(expr), Type::NEVER, span));
+        }
         let value = match value {
             None => match self.body.state.ret {
                 Some(ret) if ret != Type::UNIT => {
@@ -1188,7 +1278,7 @@ impl Checker<'_> {
     }
 
     /// Whether `ty` is `unit`, or an open inference variable that unifies with `unit` at `at`.
-    fn unify_unit_return(&mut self, ty: Type, at: Span) -> bool {
+    pub(super) fn unify_unit_return(&mut self, ty: Type, at: Span) -> bool {
         #[cfg(test)]
         super::reached("unify_unit_return");
         let ty = self.table.resolve(ty);
@@ -1202,6 +1292,9 @@ impl Checker<'_> {
     /// there is wrong. A method for a requirement has none: the type makes it fail E0152. A type
     /// that `whole_type_name` rejects has none: the fix would not parse.
     fn no_return(&self, ty: Type) -> Option<NoReturn> {
+        if self.in_closure() {
+            return None;
+        }
         let ty = self.table.default_open(ty);
         debug_assert_ne!(
             ty,
@@ -1303,6 +1396,7 @@ impl Checker<'_> {
         match &self.body.state.loops[at] {
             LoopContext::Body(frame) => frame.label.as_ref(),
             LoopContext::Header { label, .. } => label.as_ref(),
+            LoopContext::Closure { .. } => None,
         }
     }
 
@@ -1563,9 +1657,14 @@ impl Checker<'_> {
         let named = |own: Option<Symbol>| label.is_none_or(|label| own == Some(label.name));
         let mut header = None;
         let mut found = None;
+        let mut in_closure = false;
         let mut depth = 0;
         for at in (0..self.body.state.loops.len()).rev() {
             match &mut self.body.state.loops[at] {
+                LoopContext::Closure { has_loop } => {
+                    in_closure = *has_loop;
+                    break;
+                }
                 LoopContext::Header {
                     keyword: loop_at,
                     label: own,
@@ -1609,20 +1708,33 @@ impl Checker<'_> {
             }
             // Only `continue` takes a name that is no open loop label; outside a loop, the
             // jump is the error.
-            _ => match label {
-                Some(label) if !self.body.state.loops.is_empty() => Err(Poisoned::untyped(
-                    self.missing_label(label, "continue", None),
-                )),
-                _ => {
-                    let reported =
-                        self.error(DiagnosticKind::JumpOutsideLoop { keyword, at: span });
-                    self.body.state.invalid_jump = true;
-                    Err(Poisoned {
-                        jumped: true,
-                        ..Poisoned::typed(Type::NEVER, reported)
-                    })
+            _ => {
+                let has_inner_loop = self
+                    .body
+                    .state
+                    .loops
+                    .iter()
+                    .rev()
+                    .take_while(|c| !matches!(c, LoopContext::Closure { .. }))
+                    .any(|c| matches!(c, LoopContext::Body(_) | LoopContext::Header { .. }));
+                match label {
+                    Some(label) if has_inner_loop => Err(Poisoned::untyped(
+                        self.missing_label(label, "continue", None),
+                    )),
+                    _ => {
+                        let reported = self.error(DiagnosticKind::JumpOutsideLoop {
+                            keyword,
+                            at: span,
+                            in_closure,
+                        });
+                        self.body.state.invalid_jump = true;
+                        Err(Poisoned {
+                            jumped: true,
+                            ..Poisoned::typed(Type::NEVER, reported)
+                        })
+                    }
                 }
-            },
+            }
         }
     }
 
@@ -1797,7 +1909,9 @@ impl Checker<'_> {
     fn frame(&mut self, at: usize) -> &mut LoopFrame {
         match &mut self.body.state.loops[at] {
             LoopContext::Body(frame) => frame,
-            LoopContext::Header { .. } => unreachable!("a jump's target should be a loop body"),
+            LoopContext::Header { .. } | LoopContext::Closure { .. } => {
+                unreachable!("a jump's target should be a loop body")
+            }
         }
     }
 
@@ -2565,6 +2679,7 @@ impl Checker<'_> {
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::None => true,
             &ExprKind::Local(id) => {
                 if locals.1.insert(id) {
@@ -2663,7 +2778,10 @@ fn is_plain_exit(block: &ast::Block) -> bool {
         ast::ExprKind::Return { value, .. } => value.as_ref().is_none_or(|v| {
             matches!(
                 v.kind,
-                ast::ExprKind::Int { .. } | ast::ExprKind::Bool(_) | ast::ExprKind::Char(_)
+                ast::ExprKind::Int { .. }
+                    | ast::ExprKind::Bool(_)
+                    | ast::ExprKind::Char(_)
+                    | ast::ExprKind::Byte(_)
             )
         }),
         ast::ExprKind::Continue { label } => label.is_none(),
@@ -2701,7 +2819,8 @@ fn stmt_type(stmt: &tir::Stmt) -> Type {
         | tir::Stmt::Push { .. }
         | tir::Stmt::Compound { .. }
         | tir::Stmt::LetElse { .. }
-        | tir::Stmt::ForArray { .. } => Type::UNIT,
+        | tir::Stmt::ForArray { .. }
+        | tir::Stmt::ForIter { .. } => Type::UNIT,
         tir::Stmt::Expr(e) => e.ty,
     }
 }
@@ -2783,11 +2902,12 @@ pub(super) fn is_move_only_place_read(checker: &Checker<'_>, e: &tir::Expr) -> b
     checker.is_move_only(e.ty) && is_place_read(checker, e)
 }
 
-/// A value that `discard` warns about: its type, the span the warning points at, the span its
-/// fix drops, and whether that is a `match` arm's whole body.
+/// A value that `discard` warns about: its type, warning span, fix span, and arm flag. `lazy`
+/// names the prelude lazy iterator method when the outermost call is one.
 pub(super) struct Unused {
     ty: Type,
     at: Span,
     site: Span,
     arm: bool,
+    lazy: Option<&'static str>,
 }

@@ -1,0 +1,12 @@
+error[E0201]: multiline string line does not match closing indentation
+ --> E0201-multiline-indent.sisu:6:1
+  |
+6 |   hi
+  | ^^ does not match closing delimiter indentation
+7 |     """
+  | ---- closing delimiter indentation is here
+  |
+  = help: match the spaces and tabs before the closing `"""`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0201

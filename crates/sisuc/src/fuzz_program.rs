@@ -3427,16 +3427,16 @@ mod tests {
         let Run { exit, stdout, .. } = o0_run(&g);
         assert_eq!(exit, Exit::Code(0), "{}", g.program);
         // One line from each pass of the innermost loop: every loop ran to its bound. The
-        // one hundred forty more lines are these. Two come from `lang_both`. Twelve come
+        // one hundred forty-four more lines are these. Two come from `lang_both`. Twelve come
         // from `any_mut_self`. Twelve come from `safe_chain_values`. Nine come from
-        // `move_only_values`. Ten come from `function_values`. Six come from
-        // `iterators_and_extensions`. Two print an `any` value.
+        // `move_only_values`. Ten come from `function_values`. Four come from `closures`.
+        // Ten come from `iterators_and_extensions`. Two print an `any` value.
         // Eight print what `put` wrote through.
         // Sixty-five come from `gap_forms`. Three come from `nest`. One prints its result.
         // Ten come from the `let` struct checks around calls in `main`.
         assert_eq!(
             String::from_utf8_lossy(&stdout).lines().count(),
-            8 * 8 * 8 + 140
+            8 * 8 * 8 + 148
         );
     }
 
@@ -3948,5 +3948,36 @@ mod tests {
                 String::from_utf8_lossy(&rewritten.stdout),
             )
         });
+    }
+
+    #[test]
+    fn fuzz_judges_should_reject_bad_panic_format_and_mismatched_let_struct_ids() {
+        let mk_run = |exit: Exit, stdout: &str, stderr: &str| Run {
+            exit,
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: stderr.as_bytes().to_vec(),
+        };
+        let marker = crate::generate::panic_line("k1");
+        let bad_prefix = mk_run(Exit::Code(101), &format!("{marker}\n"), "other: boom\n");
+        let bad_msg = mk_run(
+            Exit::Code(101),
+            &format!("{marker}\n"),
+            &format!("{} x: wrong\n", super::PANIC),
+        );
+        let known = [Known {
+            marker: "k1".to_string(),
+            answer: Answer::Panic("boom"),
+        }];
+        assert!(judge_known(&bad_prefix, &known).is_err());
+        assert!(judge_known(&bad_msg, &known).is_err());
+
+        let runs_ok: Vec<Run> = (0..BUILDS.len())
+            .map(|_| mk_run(Exit::Code(0), "@b 1\n@babc 1\n@b1 1\n@a1 1\n", ""))
+            .collect();
+        assert!(judge_let_struct(&runs_ok).is_ok());
+        let runs_mismatch: Vec<Run> = (0..BUILDS.len())
+            .map(|_| mk_run(Exit::Code(0), "@b1 1\n@a2 1\n", ""))
+            .collect();
+        assert!(judge_let_struct(&runs_mismatch).is_err());
     }
 }

@@ -16,8 +16,10 @@ mod arrays;
 mod assoc_bindings;
 mod attributes;
 mod bitwise;
+mod byte_literals;
 mod cases;
 mod chars;
+mod closures;
 mod conformances;
 mod constants;
 mod conversions;
@@ -67,12 +69,11 @@ mod unused_names;
 /// `LANG_SOURCE` takes 27 steps: `Display` (3), `Eq` (3), `Ord` (4), `NoCopy` (2),
 /// `Iterator` (3), `Iterable` (6), and `Range<T>` (6).
 /// Each interface uses 2 base steps for `Self`, and `Range<T>` uses 1 base step for `T`.
-/// `HIDDEN_SOURCE` takes 60 steps: `$ArrayIter<T>` (4), `$ArrayIter<T>: Iterator` (12),
-/// and `$ArrayIter<T>: Display` (13).
-/// The other blocks add `[T]: Iterable` (12), `Range<i64>: Iterator` (6), and
-/// `Range<T>: Display` (13).
-/// Total: 27 + 60 = 87.
-const LANG_PARAM_STEPS: usize = 87;
+/// `HIDDEN_SOURCE` takes 334 steps across `$ArrayIter<T>`, `$MapIter<U, T, I>`,
+/// `$FilterIter<T, I>`, `$TakeIter<T, I>`, `$TakeWhileIter<T, I>`, `$FilterSomeIter<T, I>`,
+/// `extend Iterable`, `[T]: Iterable`, `Range<i64>: Iterator`, and `Range<T>: Display`.
+/// Total: 27 + 334 = 361.
+const LANG_PARAM_STEPS: usize = 361;
 
 thread_local! {
     /// Whether this test judges unused names; `judge_unused` sets it.
@@ -136,8 +137,19 @@ fn lowered(src: &str) -> String {
     let hidden_prefix = [
         "(struct Range ",
         "(struct $ArrayIter ",
+        "(struct $MapIter ",
+        "(struct $FilterIter ",
+        "(struct $TakeIter ",
+        "(struct $TakeWhileIter ",
+        "(struct $FilterSomeIter ",
         "(fn $ArrayIter",
-        "(fn [T].Iterable.iter ",
+        "(fn $MapIter",
+        "(fn $FilterIter",
+        "(fn $TakeIter",
+        "(fn $TakeWhileIter",
+        "(fn $FilterSomeIter",
+        "(fn Self.Iterable.",
+        "(fn [T].Iterable.",
         "(fn Range<",
     ];
     full.lines()

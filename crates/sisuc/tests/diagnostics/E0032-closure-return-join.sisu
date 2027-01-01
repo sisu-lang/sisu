@@ -1,0 +1,12 @@
+// GIVEN an unannotated closure whose return statement and tail have different types
+// WHEN checked
+// THEN E0032 names the return values of the closure rather than an `if`
+fn main() {
+    let f = (c: bool) => {
+        while c {
+            return "hi"
+        }
+        1
+    }
+    let _ = f
+}

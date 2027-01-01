@@ -1,0 +1,9 @@
+// GIVEN a `break` inside a closure nested in a `for` loop
+// WHEN checked
+// THEN it reports E0038 with a note explaining the closure boundary
+fn main() {
+    for _ in 0..3 {
+        let f = () => break
+        let _ = f
+    }
+}

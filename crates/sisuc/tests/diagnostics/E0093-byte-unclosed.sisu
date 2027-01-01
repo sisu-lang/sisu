@@ -1,0 +1,6 @@
+// GIVEN an unclosed single-line byte string literal
+// WHEN checked
+// THEN it reports E0093 with byte string newline help
+fn main() {
+    let _ = b"unclosed
+}

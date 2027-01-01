@@ -142,7 +142,9 @@ pub(super) fn borrowed_place(value: &Rvalue) -> Option<&Place> {
         | Rvalue::Use(_)
         | Rvalue::Copy(_)
         | Rvalue::CopyStr(_)
+        | Rvalue::ByteStr(_)
         | Rvalue::FuncRef { .. }
+        | Rvalue::Closure { .. }
         | Rvalue::Unwrap(_)
         | Rvalue::Call { .. }
         | Rvalue::CallValue { .. }
@@ -212,7 +214,11 @@ fn rvalue<'a>(
         | Rvalue::Dbg { operand: op, .. } => operand(op, state, f),
         Rvalue::Copy(place) => self::place(place, Effect::Read, state, f),
         Rvalue::Borrow(place) => self::place(place, Effect::ReadInPlace, state, f),
-        Rvalue::CopyStr(_) | Rvalue::FuncRef { .. } | Rvalue::ReadLine | Rvalue::Out { .. } => {}
+        Rvalue::CopyStr(_)
+        | Rvalue::ByteStr(_)
+        | Rvalue::FuncRef { .. }
+        | Rvalue::ReadLine
+        | Rvalue::Out { .. } => {}
         Rvalue::CallValue {
             callee,
             args,
@@ -225,6 +231,11 @@ fn rvalue<'a>(
                 } else {
                     consumed(op, state, f);
                 }
+            }
+        }
+        Rvalue::Closure { captures, .. } => {
+            for op in captures {
+                consumed(op, state, f);
             }
         }
         // A borrowed argument is read in place, and a move into one hands on nothing: the

@@ -162,10 +162,7 @@ impl Checker<'_> {
         expr_span: Span,
     ) -> Option<WriteTarget> {
         let outer = self.table_state.write_targets.last().copied()?;
-        if outer.wrap_depth != 0
-            || expr_span.start() < outer.expr_span.start()
-            || expr_span.end() > outer.expr_span.end()
-        {
+        if outer.wrap_depth != 0 {
             return None;
         }
         let inner = self.table.peel_array_raw(outer.raw_ty)?;
@@ -208,9 +205,11 @@ impl Checker<'_> {
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::FuncRef { .. }
+            | ExprKind::Closure { .. }
             | ExprKind::Call { .. }
             | ExprKind::CallValue { .. }
             | ExprKind::InterfaceCall { .. }
@@ -364,6 +363,13 @@ impl Checker<'_> {
         let owner = self.table.first_open_any_owner(ty);
         self.table.mark_reported(ty);
         if let Some((_, owner)) = owner {
+            if self.table_state.closure_params.contains_key(&owner.decl) {
+                self.table.poison(ty);
+                return self.error(DiagnosticKind::ClosureParamType {
+                    name: owner.name.to_string(),
+                    at: owner.decl,
+                });
+            }
             let let_info = self.table_state.local_lets.get(&owner.decl).cloned();
             let help = let_info.as_ref().map(|info| match info.literal {
                 Some(literal) => CannotInferUseHelp::Literal {
@@ -579,7 +585,7 @@ impl Checker<'_> {
     pub(super) fn join_closed_int_literal(
         &self,
         members: &[JoinMember<'_>],
-        leaves: &[Span],
+        _leaves: &[Span],
         whole: Span,
     ) -> Option<(Span, Option<(Span, String)>)> {
         for member in members {
@@ -595,7 +601,7 @@ impl Checker<'_> {
             let label = check
                 .negative
                 .map_or(check.span, |neg| neg.to(check.literal));
-            if label.end() <= whole.start() && !leaves.contains(&label) {
+            if label.end() <= whole.start() {
                 return Some((label, self.decimal_float_fix(check)));
             }
         }
@@ -610,9 +616,7 @@ impl Checker<'_> {
         if !digits.bytes().all(|b| b.is_ascii_digit() || b == b'_') {
             return None;
         }
-        if let Some(neg) = check.negative
-            && !lit.starts_with('-')
-        {
+        if let Some(neg) = check.negative {
             return Some((neg.to(check.literal), format!("-{lit}.0")));
         }
         Some((check.literal, format!("{lit}.0")))
@@ -650,10 +654,12 @@ impl Checker<'_> {
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. }
+            | ExprKind::Closure { .. }
             | ExprKind::Call { .. }
             | ExprKind::CallValue { .. }
             | ExprKind::InterfaceCall { .. }
@@ -948,5 +954,78 @@ mod tests {
         assert!(checker.is_dropped_held(Span::new(30, 40)));
         assert!(!checker.is_dropped_held(Span::new(52, 58)));
         assert_eq!(checker.diagnostics.finish(), []);
+    }
+
+    #[test]
+    fn use_report_helpers_should_cover_fallback_lookup_and_wrap_depth_edges() {
+        let src = "fn main() {}\n";
+        let program = crate::parser::parse_ok(src);
+        let mut checker = Checker::new(&program, src, "");
+
+        // `active_enclosing_array_write_target` returns `None` when `wrap_depth != 0`.
+        checker.table_state.write_targets.push(WriteTarget {
+            raw_ty: Type::array(Type::I64),
+            expr_span: Span::new(0, 1),
+            value_span: Span::new(0, 1),
+            wrap_depth: 1,
+        });
+        assert!(
+            checker
+                .active_enclosing_array_write_target(Span::new(0, 1))
+                .is_none()
+        );
+        checker.table_state.write_targets.pop();
+
+        // `find_diagnostic_index`: cache hit, fallback scan with non-matching code, and miss.
+        let at0 = Span::new(0, 1);
+        let at1 = Span::new(2, 3);
+        let _ = checker.no_value(at0, crate::diagnostic::NoValueCause::Plain);
+        let open_v = checker.table.fresh(Kind::Any, at1);
+        let _ = checker.report_open_use(at1, open_v);
+        let mut by_span = None;
+        assert_eq!(
+            checker.find_diagnostic_index(Code::CannotInfer, 1, at1, &mut by_span),
+            Some(1)
+        );
+        assert!(by_span.is_none());
+        // Stale index triggers fallback scan, skipping the different-code diagnostic at index 0.
+        assert_eq!(
+            checker.find_diagnostic_index(Code::CannotInfer, 99, at1, &mut by_span),
+            Some(1)
+        );
+        assert_eq!(
+            checker.find_diagnostic_index(Code::CannotInfer, 99, Span::new(5, 6), &mut by_span),
+            None
+        );
+
+        // `flush_open_uses` and `flush_use_conflicts` skip missing diagnostics cleanly.
+        let missing = Span::new(7, 8);
+        let v = checker.table.fresh(Kind::Any, missing);
+        drop(checker.table.unify(v, Type::I64));
+        checker.table_state.open_uses.push(PendingOpenUse {
+            expr: Some("x".to_string()),
+            owner: LocalOwner {
+                name: Symbol::intern("x"),
+                decl: missing,
+                ty: v,
+            },
+            at: missing,
+            diag_idx: 99,
+        });
+        let table = std::mem::take(&mut checker.table);
+        checker.flush_open_uses(&table);
+        checker.table = table;
+
+        checker.table_state.use_conflicts.push(UseConflictRecord {
+            name: Symbol::intern("x"),
+            at: missing,
+            ty: "i64".to_string(),
+            others: vec![(at0, "bool".to_string()), (at1, "string".to_string())],
+            seen: FxHashSet::default(),
+            diag_idx: 99,
+            emitted_others: 1,
+        });
+        checker.flush_use_conflicts();
+        drop(checker.diagnostics.finish());
     }
 }

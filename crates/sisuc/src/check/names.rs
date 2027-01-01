@@ -411,7 +411,10 @@ impl Checker<'_> {
     pub(super) fn binding(&self, name: Symbol) -> Option<&Binding> {
         #[cfg(test)]
         super::BINDING_STEPS.set(super::BINDING_STEPS.get() + 1);
-        (self.body.state.scopes.iter().rev()).find_map(|scope| scope.get(&name))
+        (self.body.state.scopes.iter().rev())
+            .find_map(|scope| scope.get(&name))
+            .or_else(|| self.current_capture_binding(name))
+            .or_else(|| self.peek_enclosing_binding(name))
     }
 
     /// The answer `Local` for `name`, bound as `b`.
@@ -675,6 +678,12 @@ impl Checker<'_> {
     /// A walk of the open scopes for a local costs the depth of the scopes. So a path looks for
     /// one once, and only where its answer needs one.
     fn path_meaning(&self, name: Symbol, angles: bool) -> Resolved {
+        // A prelude local cannot be hidden by a user enum or alias.
+        if self.body.state.prelude
+            && let Some(b) = self.binding(name)
+        {
+            return self.local_answer(name, b);
+        }
         // A local cannot take an enum's name, so the enum wins over one that tried.
         match self.names.enum_id(name) {
             Some(Declared::Known(id)) => return Resolved::Item(ItemId::Enum(id)),

@@ -1,0 +1,16 @@
+error[E0032]: expected `string`, found `i64`
+ --> E0032-raw-string-concat.sisu:6:23
+  |
+6 |     print(r"C:\dir" + n)
+  |           ---------   ^
+  |           |
+  |           `+` joins this `string`
+  |
+help: use interpolation
+  |
+6 -     print(r"C:\dir" + n)
+6 +     print("{r"C:\dir"}{n}")
+  |
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

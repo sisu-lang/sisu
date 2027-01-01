@@ -1,0 +1,8 @@
+// GIVEN a non-array `Iterator` whose `i64` elements overflow when summed
+// WHEN `main` calls `.sum()` on line 7, column 11
+// THEN the panic reports the user's `.sum()` call site, never `prelude.sisu` or `hidden.sisu`
+fn main() {
+    print("before")
+    let xs = [9223372036854775807, 1]
+    print(xs.iter().sum())
+}

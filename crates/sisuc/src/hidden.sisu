@@ -9,11 +9,12 @@ struct $ArrayIter<T> {
 extend<T> $ArrayIter<T>: Iterator {
     type Item = T
     fn next(mut self) -> T? {
-        if self.index >= self.items.len() {
+        let i = self.index
+        if i < 0 || i >= self.items.len() {
             return None
         }
-        let item = self.items[self.index]
-        self.index += 1
+        let item = self.items[i]
+        self.index = i + 1
         item
     }
 }
@@ -21,6 +22,159 @@ extend<T> $ArrayIter<T>: Iterator {
 extend<T> $ArrayIter<T>: Display {
     fn to_string(self) -> string {
         "<iterator of {$type_name<T>()}>"
+    }
+}
+
+struct $MapIter<U, T, I> {
+    iter: I
+    f: (T) -> U
+}
+
+extend<U, T, I: Iterator<Item = T>> $MapIter<U, T, I>: Iterator {
+    type Item = U
+    fn next(mut self) -> U? {
+        if let item = self.iter.next() {
+            return self.f(item)
+        }
+        None
+    }
+}
+
+extend<U, T, I> $MapIter<U, T, I>: Display {
+    fn to_string(self) -> string {
+        "<iterator of {$type_name<U>()}>"
+    }
+}
+
+struct $FilterIter<T, I> {
+    iter: I
+    keep: (T) -> bool
+}
+
+extend<T, I: Iterator<Item = T>> $FilterIter<T, I>: Iterator {
+    type Item = T
+    fn next(mut self) -> T? {
+        while let item = self.iter.next() {
+            if self.keep(item) {
+                return item
+            }
+        }
+        None
+    }
+}
+
+extend<T, I> $FilterIter<T, I>: Display {
+    fn to_string(self) -> string {
+        "<iterator of {$type_name<T>()}>"
+    }
+}
+
+struct $TakeIter<T, I> {
+    iter: I
+    remaining: i64
+    done: bool
+}
+
+extend<T, I: Iterator<Item = T>> $TakeIter<T, I>: Iterator {
+    type Item = T
+    fn next(mut self) -> T? {
+        if self.done || self.remaining <= 0 {
+            self.done = true
+            return None
+        }
+        if let item = self.iter.next() {
+            self.remaining -= 1
+            return item
+        }
+        self.done = true
+        None
+    }
+}
+
+extend<T, I> $TakeIter<T, I>: Display {
+    fn to_string(self) -> string {
+        "<iterator of {$type_name<T>()}>"
+    }
+}
+
+struct $TakeWhileIter<T, I> {
+    iter: I
+    keep: (T) -> bool
+    done: bool
+}
+
+extend<T, I: Iterator<Item = T>> $TakeWhileIter<T, I>: Iterator {
+    type Item = T
+    fn next(mut self) -> T? {
+        if self.done {
+            return None
+        }
+        if let item = self.iter.next() {
+            if self.keep(item) {
+                return item
+            }
+            self.done = true
+            return None
+        }
+        self.done = true
+        None
+    }
+}
+
+extend<T, I> $TakeWhileIter<T, I>: Display {
+    fn to_string(self) -> string {
+        "<iterator of {$type_name<T>()}>"
+    }
+}
+
+struct $FilterSomeIter<T, I> {
+    iter: I
+    done: bool
+}
+
+extend<T, I: Iterator<Item = T?>> $FilterSomeIter<T, I>: Iterator {
+    type Item = T
+    fn next(mut self) -> T? {
+        if self.done {
+            return None
+        }
+        while let item = self.iter.next() {
+            if let value = item {
+                return value
+            }
+        }
+        self.done = true
+        None
+    }
+}
+
+extend<T, I> $FilterSomeIter<T, I>: Display {
+    fn to_string(self) -> string {
+        "<iterator of {$type_name<T>()}>"
+    }
+}
+
+extend Iterable {
+    fn map<U>(self, f: (Item) -> U) -> $MapIter<U, Item, Iter> {
+        $MapIter(iter: self.iter(), f: f)
+    }
+
+    fn filter(self, keep: (Item) -> bool) -> $FilterIter<Item, Iter> {
+        $FilterIter(iter: self.iter(), keep: keep)
+    }
+
+    fn take(self, n: i64) -> $TakeIter<Item, Iter> {
+        $TakeIter(iter: self.iter(), remaining: n, done: false)
+    }
+
+    fn take_while(self, keep: (Item) -> bool) -> $TakeWhileIter<Item, Iter> {
+        $TakeWhileIter(iter: self.iter(), keep: keep, done: false)
+    }
+}
+
+extend<T> Iterable<Item = T?> {
+    fn filter_some(self) -> $FilterSomeIter<T, Iter> {
+        $FilterSomeIter(iter: self.iter(), done: false)
     }
 }
 

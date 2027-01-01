@@ -1,0 +1,9 @@
+// GIVEN a comment inside a multiline string interpolation inside a call
+// WHEN checked
+// THEN it reports one E0097 without dropping the trailing parenthesis
+fn main() {
+    let a = 1
+    print("""
+    {a // note}
+    """)
+}

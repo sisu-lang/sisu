@@ -1,0 +1,10 @@
+error[E0200]: multiline byte strings are not supported
+ --> E0200-multiline-byte-string.sisu:5:13
+  |
+5 |     let _ = b"""
+  |             ^^^^ multiline byte string delimiter
+  |
+  = help: use a single-line byte string literal (`b"..."` or `br"..."`)
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0200

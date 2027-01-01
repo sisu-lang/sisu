@@ -513,7 +513,7 @@ unsafe fn bytes_at<'a>(bytes: *const u8, len: usize) -> &'a [u8] {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_stdout(sink: *mut Sink) {
     // SAFETY: the caller promises room for a sink at `sink`.
     unsafe {
@@ -540,7 +540,7 @@ pub unsafe extern "C" fn sisu_show_stdout(sink: *mut Sink) {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_buffer(sink: *mut Sink, header: usize) {
     let block = sisu_alloc(block_size(header, FIRST_CAPACITY), BLOCK_ALIGN);
     // SAFETY: the caller promises room for a sink at `sink`.
@@ -566,7 +566,7 @@ pub unsafe extern "C" fn sisu_show_buffer(sink: *mut Sink, header: usize) {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_finish(sink: *mut Sink) -> *mut u8 {
     // SAFETY: the caller promises that `sink` is started.
     unsafe { sink_at(sink) }.block
@@ -581,7 +581,7 @@ pub unsafe extern "C" fn sisu_show_finish(sink: *mut Sink) -> *mut u8 {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_line_end(sink: *mut Sink) {
     // SAFETY: the caller promises that `sink` is started.
     let sink = unsafe { sink_at(sink) };
@@ -599,7 +599,7 @@ pub unsafe extern "C" fn sisu_show_line_end(sink: *mut Sink) {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_mark(sink: *mut Sink) -> usize {
     // SAFETY: the caller promises that `sink` is started.
     let sink = unsafe { sink_at(sink) };
@@ -618,7 +618,7 @@ pub unsafe extern "C" fn sisu_show_mark(sink: *mut Sink) -> usize {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_pad(sink: *mut Sink, mark: usize, width: usize, align: u8) {
     // SAFETY: the caller promises that `sink` is started.
     unsafe { sink_at(sink) }.pad(mark, width, align);
@@ -638,7 +638,7 @@ pub unsafe extern "C" fn sisu_show_pad(sink: *mut Sink, mark: usize, width: usiz
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes raw pointers"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_pretty(sink: *mut Sink, inner: *mut Sink) {
     // SAFETY: the caller promises room for a sink at `sink`.
     unsafe {
@@ -664,7 +664,7 @@ pub unsafe extern "C" fn sisu_show_pretty(sink: *mut Sink, inner: *mut Sink) {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_pretty_finish(sink: *mut Sink) {
     // SAFETY: the caller promises that `sink` is started.
     let recorder = unsafe { sink_at(sink) }
@@ -685,7 +685,7 @@ pub unsafe extern "C" fn sisu_show_pretty_finish(sink: *mut Sink) {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes raw pointers"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_str(sink: *mut Sink, bytes: *const u8, len: usize) {
     // SAFETY: the caller promises that `sink` is started.
     let sink = unsafe { sink_at(sink) };
@@ -703,7 +703,7 @@ pub unsafe extern "C" fn sisu_show_str(sink: *mut Sink, bytes: *const u8, len: u
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes raw pointers"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_quoted(sink: *mut Sink, bytes: *const u8, len: usize) {
     // SAFETY: the caller promises that `sink` is started.
     let sink = unsafe { sink_at(sink) };
@@ -722,7 +722,7 @@ pub unsafe extern "C" fn sisu_show_quoted(sink: *mut Sink, bytes: *const u8, len
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_char(sink: *mut Sink, c: u32, quoted: bool) {
     // SAFETY: the caller promises that `sink` is started.
     let sink = unsafe { sink_at(sink) };
@@ -745,7 +745,7 @@ pub unsafe extern "C" fn sisu_show_char(sink: *mut Sink, c: u32, quoted: bool) {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_int(sink: *mut Sink, value: i64) {
     // SAFETY: the caller promises that `sink` is started.
     unsafe { sink_at(sink) }.put(text::int_text(value, &mut [0; 20]));
@@ -760,7 +760,7 @@ pub unsafe extern "C" fn sisu_show_int(sink: *mut Sink, value: i64) {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_u64(sink: *mut Sink, value: u64) {
     // SAFETY: the caller promises that `sink` is started.
     unsafe { sink_at(sink) }.put(text::u64_text(value, &mut [0; 20]));
@@ -775,7 +775,7 @@ pub unsafe extern "C" fn sisu_show_u64(sink: *mut Sink, value: u64) {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_f32(sink: *mut Sink, x: f32) {
     // SAFETY: the caller promises that `sink` is started.
     unsafe { sink_at(sink) }.put(float::shortest_f32(x, &mut [0; 19]));
@@ -790,7 +790,7 @@ pub unsafe extern "C" fn sisu_show_f32(sink: *mut Sink, x: f32) {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_f64(sink: *mut Sink, x: f64) {
     // SAFETY: the caller promises that `sink` is started.
     unsafe { sink_at(sink) }.put(float::shortest(x, &mut [0; 24]));
@@ -805,7 +805,7 @@ pub unsafe extern "C" fn sisu_show_f64(sink: *mut Sink, x: f64) {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_f64_fixed(sink: *mut Sink, x: f64, precision: u8) {
     // SAFETY: the caller promises that `sink` is started.
     let sink = unsafe { sink_at(sink) };
@@ -830,7 +830,7 @@ pub unsafe extern "C" fn sisu_show_f64_fixed(sink: *mut Sink, x: f64, precision:
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_bool(sink: *mut Sink, value: bool) {
     // SAFETY: the caller promises that `sink` is started.
     unsafe { sink_at(sink) }.put(text::bool_text(value));
@@ -846,7 +846,7 @@ pub unsafe extern "C" fn sisu_show_bool(sink: *mut Sink, value: bool) {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes raw pointers"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_open(sink: *mut Sink, bytes: *const u8, len: usize) {
     // SAFETY: the caller promises that `sink` is started.
     let sink = unsafe { sink_at(sink) };
@@ -863,7 +863,7 @@ pub unsafe extern "C" fn sisu_show_open(sink: *mut Sink, bytes: *const u8, len: 
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_sep(sink: *mut Sink) {
     // SAFETY: the caller promises that `sink` is started.
     let sink = unsafe { sink_at(sink) };
@@ -883,7 +883,7 @@ pub unsafe extern "C" fn sisu_show_sep(sink: *mut Sink) {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes raw pointers"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_show_close(sink: *mut Sink, bytes: *const u8, len: usize) {
     // SAFETY: the caller promises that `sink` is started.
     let sink = unsafe { sink_at(sink) };

@@ -80,6 +80,7 @@ pub(crate) fn parse(lexed: Lexed<'_>, prelude: bool) -> Parsed {
         checked_end: None,
         recovered: Vec::new(),
         header: false,
+        no_closure: false,
         pattern_site: PatternSite::Arm,
         warnings,
         labels: Vec::new(),
@@ -226,6 +227,8 @@ impl Ord for Height {
 thread_local! {
     /// How many tokens `type_args_follow` has visited on this thread.
     static SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many tokens `closure_follows` has visited on this thread.
+    static CLOSURE_SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many tokens `item_end` has scanned on this thread.
     static ITEM_END_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -296,6 +299,9 @@ struct Parser<'a> {
     /// Whether the parser reads the head of a `for`, `if`, `while` or `match`, outside any
     /// bracket or block in it. There, a `{` after `..` opens the body, not the end of the range.
     header: bool,
+    /// Whether a closure cannot start at the next token (at bracket depth 0 in a `match` scrutinee
+    /// or guard).
+    no_closure: bool,
     /// Where the pattern being read stands. It says which tokens can end the pattern
     /// (`pattern_ends`). Each pattern sets it again, so a pattern in an interpolation does not
     /// take the site of the pattern around it.
@@ -614,12 +620,28 @@ impl<'a> Parser<'a> {
         let first = self
             .tokens
             .partition_point(|token| token.span.start() < span.start());
-        let newlines: Vec<usize> = self.tokens[first..]
+        let mut newlines: Vec<usize> = Vec::new();
+        for token in self.tokens[first..]
             .iter()
             .take_while(|token| token.span.start() < span.end())
-            .filter(|token| token.is_line_break())
-            .map(|token| token.span.start())
-            .collect();
+        {
+            if token.is_line_break() {
+                newlines.push(token.span.start());
+            } else if matches!(
+                token.kind,
+                TokenKind::Str(_)
+                    | TokenKind::StrHead(_)
+                    | TokenKind::StrMiddle(_)
+                    | TokenKind::StrTail(_)
+            ) {
+                for (rel, _) in self.source.text(token.span).match_indices('\n') {
+                    let at = token.span.start() + rel;
+                    if at >= span.start() && at < span.end() {
+                        newlines.push(at);
+                    }
+                }
+            }
+        }
         self.source.line_text(span, self.comments, &newlines)
     }
 

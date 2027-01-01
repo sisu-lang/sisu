@@ -1908,6 +1908,7 @@ impl Gen<'_> {
         self.safe_chain_values(&mut calls);
         self.move_only_values(&mut calls);
         self.function_values(&mut calls);
+        self.closures(&mut calls);
         self.iterators_and_extensions(&mut calls);
         self.any_values(&mut calls);
         self.gap_forms(&mut calls);
@@ -2185,6 +2186,7 @@ impl Gen<'_> {
             "assert(1 <= 1)",
             "assert(2 > 1)",
             "assert(2 >= 2)",
+            "assert(r\"a\" == \"a\")",
             "assert(rank_m != None)",
             "assert(rank_a == rank_a)",
             "assert(rank_a < rank_b)",
@@ -2810,6 +2812,131 @@ fn fv_call_str(cb: (string) -> i64, s: string) -> i64 {
         }
     }
 
+    /// Declares capturing and capture-free closures, `mut` and `move` closure parameters, `_`
+    /// parameters, and closure storage in arrays, optional fields, and enums.
+    /// Exercises `ast::ExprKind::Closure` and `tir::ExprKind::Closure`. Draws no byte.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each statement of the closure shape list stays in one place"
+    )]
+    fn closures(&mut self, calls: &mut Calls) {
+        self.w.text(
+            r"struct ClPoint {
+    x: i64
+    y: i64
+}
+fn cl_adder(k: i64) -> (i64) -> i64 {
+    x => x + k
+}
+fn cl_apply_twice(f: (i64) -> i64, x: i64) -> i64 {
+    f(f(x))
+}
+fn cl_walk(mut acc: i64, f: (mut i64, i64) -> unit) -> i64 {
+    for n in [1, 2, 3] {
+        f(mut acc, n)
+    }
+    acc
+}
+@noinline
+fn cl_call_pair(f: (i64, i64) -> i64, a: i64, b: i64) -> i64 {
+    f(a, b)
+}",
+        );
+        self.w.line();
+        for (line, printed) in [
+            ("let cl_real = [1].len() == 1", None),
+            ("let cl_tag = if cl_real { \"c\" } else { \"d\" }", None),
+            ("let cl_zero = () => 7", None),
+            ("let cl_typed = (x: i64) => x * 2", None),
+            ("let cl_wild_one: (i64) -> i64 = _ => 42", None),
+            ("let cl_wild_pair = (_, y: i64) => y + 1", None),
+            (
+                "let cl_maybe = (c: bool) => {\n        if c {\n            return None\n        }\n        1\n    }",
+                None,
+            ),
+            (
+                "{cl_zero()} {cl_typed(6)} {cl_wild_one(9)} {cl_call_pair(cl_wild_pair, 3, 4)} {cl_maybe(true)} {cl_maybe(false)}",
+                Some("7 12 42 5 None 1"),
+            ),
+            ("let mut cl_base = 10", None),
+            ("let cl_pt = ClPoint(x: 2, y: 3)", None),
+            ("let cl_str = \"hi\" + cl_tag", None),
+            (
+                "let cl_cap = x => x + cl_base + cl_pt.x + cl_pt.y + cl_str.len()",
+                None,
+            ),
+            ("cl_base = 99", None),
+            (
+                "{cl_cap(1)} {cl_base} {cl_apply_twice(cl_adder(5), 1)}",
+                Some("19 99 11"),
+            ),
+            ("let mut cl_acc = 0", None),
+            (
+                "cl_acc = cl_walk(mut cl_acc, (mut acc, n) => acc += n)",
+                None,
+            ),
+            (
+                "let cl_ops: [(i64) -> i64] = [cl_adder(2), x => x * 3]",
+                None,
+            ),
+            ("let cl_o0 = cl_ops[0]", None),
+            ("let cl_o1 = cl_ops[1]", None),
+            ("let cl_btn = FnButton(on_click: () => cl_acc)", None),
+            (
+                "let cl_btn_v = if let cl_click = cl_btn.on_click { cl_click() } else { 0 }",
+                None,
+            ),
+            ("let cl_cmd = FnCmd.Run(() => cl_acc + 1)", None),
+            (
+                "let cl_cmd_v = if let FnCmd.Run(cl_run) = cl_cmd { cl_run() } else { 0 }",
+                None,
+            ),
+            (
+                "{cl_acc} {cl_o0(4)} {cl_o1(4)} {cl_btn_v} {cl_cmd_v}",
+                Some("6 6 12 6 7"),
+            ),
+            ("let cl_bonus = 2", None),
+            ("let mut cl_f = FnFile(fd: 7, tag: \"xy\" + cl_tag)", None),
+            (
+                "let cl_read_cb: (FnFile) -> i64 = if cl_real { file => file.fd + file.tag.len() + cl_bonus } else { file => file.fd }",
+                None,
+            ),
+            ("let cl_read_v = fv_call_read(cl_read_cb, cl_f)", None),
+            (
+                "let cl_bump_cb: (mut FnFile) -> i64 = if cl_real { (mut file) => {\n        file.fd += cl_bonus\n        file.fd\n    } } else { (mut file) => file.fd }",
+                None,
+            ),
+            ("let cl_bump_v = fv_call_bump(cl_bump_cb, mut cl_f)", None),
+            ("let cl_fd_v = cl_f.fd", None),
+            (
+                "let cl_close_cb: (move FnFile) -> i64 = if cl_real { (move file) => file.fd + file.tag.len() + cl_bonus } else { (move file) => file.fd }",
+                None,
+            ),
+            (
+                "let cl_close_v = fv_call_close(cl_close_cb, move cl_f)",
+                None,
+            ),
+            (
+                "let cl_take_cb: (move i64) -> i64 = if cl_real { (move k) => k * 3 + cl_bonus } else { (move k) => k }",
+                None,
+            ),
+            ("let cl_take_v = fv_call_take_i(cl_take_cb, 4)", None),
+            (
+                "{cl_read_v} {cl_bump_v} {cl_fd_v} {cl_close_v} {cl_take_v}",
+                Some("12 9 9 14 14"),
+            ),
+        ] {
+            match printed {
+                Some(value) => {
+                    let n = take(&mut calls.marks);
+                    calls.push(format!("print(\"@d{n} {line}\")"));
+                    calls.expected.push(format!("@d{n} {value}"));
+                }
+                None => calls.push(line),
+            }
+        }
+    }
+
     /// Declares interface extensions, head-disjoint associated-type bindings, copyable and
     /// move-only iterators, an `Iterable`, and `Range<i64>` uses.
     /// Exercises `ast::AssocBinding`, `extend I`, `Iterator`/`Iterable`, `$ArrayIter<T>`,
@@ -2993,6 +3120,40 @@ fn it_first<S: Iterable<Item = i64>>(s: S) -> i64? {
             (
                 "{it_sum1} {it_sum2} {it_rsum} {it_bsum} {it_osum} {it_total(it_c)} {it_first(it_c) ?? -1}",
                 Some("6 6 2 6 15 6 1"),
+            ),
+            ("let mut it_m = it_xs.map(x => x + 1)", None),
+            ("let mut it_f = it_xs.filter(x => x > 10)", None),
+            ("let mut it_t = it_xs.take(2)", None),
+            ("let mut it_tw = it_xs.take_while(x => x < 30)", None),
+            ("let it_opts: [i64?] = [Some(5), None, Some(6)]", None),
+            ("let mut it_fs = it_opts.filter_some()", None),
+            (
+                "{it_m.to_string()} {it_f.to_string()} {it_t.to_string()} {it_tw.to_string()} {it_fs.to_string()}",
+                Some(
+                    "<iterator of i64> <iterator of i64> <iterator of i64> <iterator of i64> <iterator of i64>",
+                ),
+            ),
+            (
+                "{it_m.count()} {it_f.any(x => x == 20)} {it_t.all(x => x > 0)} {it_tw.find(x => x == 20) ?? -1} {it_fs.fold(0, (a, x) => a + x)} {it_t.to_array()}",
+                Some("4 true true 20 11 [10, 20]"),
+            ),
+            (
+                "{it_m.next() ?? -1} {it_f.next() ?? -1} {it_t.next() ?? -1} {it_tw.next() ?? -1} {it_fs.next() ?? -1}",
+                Some("11 20 10 10 5"),
+            ),
+            ("let it_i8: [i8] = [1, 2]", None),
+            ("let it_i16: [i16] = [1, 2]", None),
+            ("let it_i32: [i32] = [1, 2]", None),
+            ("let it_i64: [i64] = [1, 2]", None),
+            ("let it_u8: [u8] = [1, 2]", None),
+            ("let it_u16: [u16] = [1, 2]", None),
+            ("let it_u32: [u32] = [1, 2]", None),
+            ("let it_u64: [u64] = [1, 2]", None),
+            ("let it_f32: [f32] = [1.0, 2.0]", None),
+            ("let it_f64: [f64] = [1.0, 2.0]", None),
+            (
+                "{it_i8.sum()} {it_i16.sum()} {it_i32.sum()} {it_i64.sum()} {it_u8.sum()} {it_u16.sum()} {it_u32.sum()} {it_u64.sum()} {it_f32.sum()} {it_f64.sum()}",
+                Some("3 3 3 3 3 3 3 3 3.0 3.0"),
             ),
         ] {
             match printed {

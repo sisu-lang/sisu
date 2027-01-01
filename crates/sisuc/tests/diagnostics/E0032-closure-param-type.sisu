@@ -1,0 +1,7 @@
+// GIVEN a closure whose written parameter type disagrees with the expected function type
+// WHEN checked
+// THEN it reports one E0032 showing both function types
+fn main() {
+    let f: (i64) -> i64 = (x: string) => 1
+    let _ = f
+}

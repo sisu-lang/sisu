@@ -73,15 +73,14 @@ fn a_prelude_extend_of_a_built_in_type_should_answer_a_call_on_a_covered_receive
 }
 
 /// A receiver that no block's target covers finds only the methods of the blocks that do: a
-/// `[string]` has `last_or` of `[T]` and not `total` of `[i64]`. A method that only other array
-/// targets give is E0069, which names those targets.
+/// `[string]` has `last_or` of `[T]` and not `total` of `[i64]`.
 #[test]
 fn a_call_on_an_array_should_find_only_the_methods_of_blocks_that_cover_it() {
     for (expr, expected) in [
         ("[\"x\"].last_or(\"y\")", vec![]),
-        ("[\"x\"].total()", vec![(Code::SumNeedsNumbers, (2, 19))]),
-        ("[true].total()", vec![(Code::SumNeedsNumbers, (2, 20))]),
-        ("[[1]].total()", vec![(Code::SumNeedsNumbers, (2, 19))]),
+        ("[\"x\"].total()", vec![(Code::NoMember, (2, 19))]),
+        ("[true].total()", vec![(Code::NoMember, (2, 20))]),
+        ("[[1]].total()", vec![(Code::NoMember, (2, 19))]),
         ("5.last_or(1)", vec![(Code::NoMember, (2, 15))]),
         ("1.5.twice()", vec![(Code::NoMember, (2, 17))]),
     ] {
@@ -1197,5 +1196,271 @@ fn prelude_struct_extensions_should_report_user_span_errors_without_panicking() 
             .filter(|d| d.severity() == Severity::Error)
             .collect();
         assert!(errors.is_empty(), "{label}: {errors:?}");
+    }
+}
+
+#[test]
+fn extend_diamond_inheritance_cache_and_nocopy_bound_should_check_or_report() {
+    let valid = "\
+interface Base {}
+interface Left: Base {}
+interface Right: Base {}
+interface Sub: Left, Right {}
+extend Base { fn ping(self) -> i64 { 1 } }
+struct Box<T> { x: T }
+extend<T: Eq> Box<[T]>: Base {}
+extend<T: Eq> Box<[T]>: Left {}
+extend<T: Eq> Box<[T]>: Right {}
+extend<T: Eq> Box<[T]>: Sub {}
+
+interface A { type X }
+interface B { type X; type Y }
+interface C: A, B {}
+extend C {
+    fn m1(self) -> i64 { 1 }
+    fn m2(self) -> i64 { 2 }
+}
+extend B<Y = i64> {
+    fn m3(self) -> i64 { 3 }
+}
+fn call_two<T: C>(t: T) -> i64 { t.m1() + t.m2() }
+fn main() {
+    let _ = Box(x: [1]).ping()
+}
+";
+    let (prog, ds) = checked_with(PRELUDE_SOURCE, valid);
+    assert!(prog.is_some(), "valid extend: {ds:?}");
+    let errs: Vec<_> = ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .collect();
+    assert!(errs.is_empty(), "valid extend: {errs:?}");
+
+    let err_cases: &[(&str, &str, &[Code])] = &[
+        (
+            "generic conformance bind and record_holds_with failures",
+            "\
+interface Base {}
+interface Left: Base {}
+interface Right: Base {}
+interface Sub: Left, Right {}
+extend Base { fn ping(self) -> i64 { 1 } }
+struct Box<T> { x: T }
+struct NoEq { f: (i64) -> i64 }
+fn id_i(x: i64) -> i64 { x }
+extend<T: Eq> Box<[T]>: Base {}
+extend<T: Eq> Box<[T]>: Left {}
+extend<T: Eq> Box<[T]>: Right {}
+extend<T: Eq> Box<[T]>: Sub {}
+fn main() {
+    let _ = Box(x: [NoEq(f: id_i)]).ping()
+    let _ = Box(x: 1).ping()
+}
+",
+            &[Code::NoMember, Code::NoMember],
+        ),
+        (
+            "MoveOnlyNeedsCopy on plain extend<T> method call",
+            "\
+struct M: NoCopy { x: i64 }
+struct Box<T: NoCopy> { x: T }
+extend<T> Box<T> { fn f(self) {} }
+fn main() {
+    let b = Box(x: M(x: 1))
+    b.f()
+}
+",
+            &[Code::MoveOnlyNeedsCopy],
+        ),
+        (
+            "function types in conformance overlap and matches_budgeted",
+            "\
+interface Tag {}
+struct Box<T> { f: T }
+extend<T> Box<(T) -> i64>: Tag {}
+extend<T> Box<(T, i64) -> i64>: Tag {}
+extend<T> Box<(mut T) -> i64>: Tag {}
+fn need<X: Tag>(_x: X) {}
+fn f_ok(x: i64) -> i64 { x }
+fn f_str(_x: i64) -> string { \"s\" }
+fn f_two(x: i64, _y: string) -> i64 { x }
+fn main() {
+    need(Box(f: f_ok))
+    need(Box(f: f_str))
+    need(Box(f: f_two))
+}
+",
+            &[Code::NotConform, Code::NotConform],
+        ),
+    ];
+    for &(row, src, want) in err_cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let got: Vec<Code> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(got, want, "row `{row}`: {ds:?}");
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "member and extend edge programs share one contract fixture"
+)]
+fn member_safe_chains_iter_fallback_and_extend_index_edges_should_check_or_report() {
+    let valid = "\
+struct Inner: NoCopy {
+    n: i64
+    opt: i64?
+}
+extend Inner {
+    fn val(self) -> i64 { self.n }
+    fn maybe(self) -> i64? { Some(self.n) }
+    fn add(self, k: i64) -> i64 { self.n + k }
+}
+struct OuterOpt: NoCopy { inner: Inner? }
+struct OuterPlain: NoCopy { inner: Inner }
+fn f1(o: OuterPlain?) -> i64? { o?.inner?.opt }
+fn f2(o: OuterOpt?) -> i64? { o?.inner?.val() }
+fn f3(o: OuterPlain?, k: i64) -> i64? { o?.inner?.maybe() ?? o?.inner?.add(k) }
+
+interface Tag {}
+extend Tag { fn tag(self) -> i64 { 1 } }
+struct Box<T> { x: T }
+extend<T> Box<T>: Tag {}
+
+struct GenIter<T> { x: T }
+extend<T> GenIter<T>: Iterator {
+    type Item = T
+    fn next(mut self) -> T? { None }
+}
+
+interface Wrap<T> {}
+extend<T> Wrap<T> { fn id(self) {} }
+
+interface Super1<T> { type X }
+interface Super2 { type Y }
+interface Sub: Super1<i64>, Super1<string>, Super2 {}
+extend Sub<Y = bool> { fn sub_f(self) {} }
+
+fn main() {
+    let _ = Box(x: 1).tag()
+    let _ = GenIter(x: 1).iter()
+}
+";
+    let (prog, ds) = checked_with(PRELUDE_SOURCE, valid);
+    assert!(prog.is_some(), "valid member/extend: {ds:?}");
+    let errs: Vec<_> = ds
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .collect();
+    assert!(errs.is_empty(), "valid member/extend: {errs:?}");
+
+    let err_cases: &[(&str, &str, &[Code])] = &[
+        (
+            "member Err(Poisoned) safe_access, field outside/inside write_chain, finds_mut_self, broken fn field, iter fallback",
+            "\
+struct H: NoCopy { x: i64 }
+struct S { x: i64 }
+fn mk_h(_n: i64) -> H? { None }
+fn mk_s(_n: i64) -> S? { None }
+fn mk_arr(_n: i64) -> [i64]? { None }
+interface Bump {}
+extend Bump { fn push(mut self) {} }
+struct B {}
+extend B: Bump {}
+struct Holder { b: B }
+struct BadFn { f: Missing }
+struct BrokenExt {}
+extend BrokenExt: MissingI {}
+fn check_cases(o: Holder?, bf: BadFn) {
+    let _ = mk_h(\"bad\")?.x
+    let _ = mk_s(\"bad\").x
+    mk_arr(\"bad\").x = 1
+    o.b.push()
+    bf.f()
+    let _ = 1.iter()
+    let _ = BrokenExt().iter()
+}
+fn main() {}
+",
+            &[
+                Code::UnknownType,
+                Code::UnknownType,
+                Code::Mismatch,
+                Code::MayBeNone,
+                Code::Mismatch,
+                Code::Mismatch,
+                Code::NoMember,
+                Code::MayBeNone,
+                Code::FieldNotMethod,
+                Code::NoMember,
+            ],
+        ),
+        (
+            "extend receiver 1-iface miss, invalid assoc binding, dup method, unused param, multi-ext clash, diamond, open any",
+            "\
+interface I1 {}
+interface I2 {}
+interface J {}
+extend I1 { fn m(self) {} }
+extend I2 { fn m(self) {} }
+struct SJ {}
+extend SJ: J {}
+
+interface ExtDup {}
+extend ExtDup<Missing = i64> { fn f(self) {} }
+extend ExtDup { fn d(self) {}; fn d(self) {} }
+interface Wrap<T> {}
+extend<T, U> Wrap<T> { fn w(self) {} }
+
+interface S1 { type A }
+interface S2 { type B }
+interface SubAB: S1, S2 {}
+extend SubAB<A = i64> { fn clash_f(self) {} }
+extend SubAB<B = string> { fn clash_f(self) {} }
+
+interface M1 {}
+interface M2 {}
+interface SubM: M1, M2 {}
+extend M1 { fn dm(self) {} }
+extend M2 { fn dm(self) {} }
+struct GBox<T> { x: T }
+extend<T> GBox<T>: M1 {}
+extend<T> GBox<T>: M2 {}
+extend<T> GBox<T>: SubM {}
+struct GBox1<T> { x: T }
+extend<T> GBox1<T>: I1 {}
+extend<T> Wrap<T> { fn open_m(self) {} }
+fn mk_any<T>() -> any Wrap<T> { loop {} }
+fn main() {
+    SJ().m()
+    GBox(x: 1).dm()
+    GBox1(x: 1).clash_f()
+    mk_any().open_m()
+}
+",
+            &[
+                Code::UnknownType,
+                Code::DefinedTwice,
+                Code::CannotExtend,
+                Code::DefinedTwice,
+                Code::NoMember,
+                Code::Ambiguous,
+                Code::NoMember,
+                Code::CannotInfer,
+            ],
+        ),
+    ];
+    for &(row, src, want) in err_cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let got: Vec<Code> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(got, want, "err row `{row}`: {ds:?}");
     }
 }

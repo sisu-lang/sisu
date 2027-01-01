@@ -97,7 +97,29 @@ pub(super) enum SafeMethod {
     ReadParked(Box<super::place::CheckedPlace>),
 }
 
+/// Wraps `expr` in `Some(...)` when its type is not already optional.
+fn wrap_if_needed(expr: tir::Expr) -> tir::Expr {
+    let opt_ty = as_optional(expr.ty);
+    if expr.ty == opt_ty {
+        expr
+    } else {
+        wrap(expr, opt_ty)
+    }
+}
+
 impl Checker<'_> {
+    /// Reports `MoveOnlyNeedsCopy` when `ty` is a concrete move-only receiver on an extension.
+    fn reject_move_only_extend(&mut self, ty: Type, at: Span) -> Option<Reported> {
+        (!ty.holds_infer() && self.is_move_only(ty)).then(|| {
+            self.error(DiagnosticKind::MoveOnlyNeedsCopy {
+                ty: self.type_name(ty),
+                at,
+                reason: crate::diagnostic::MoveOnlyReason::ExtendNeedsCopy {
+                    param: "Self".to_string(),
+                },
+            })
+        })
+    }
     /// The table entry of `owner`.
     pub(super) fn owner_info(&self, owner: FieldOwner) -> &ClassInfo {
         match owner {
@@ -168,32 +190,26 @@ impl Checker<'_> {
         // Flatten chained `?.` accesses (`o?.f?.size()`, `o?.f?.name`) so intermediate move-only
         // fields stay read in place instead of being wrapped into a temporary optional value.
         let mut chain = Vec::new();
-        let scrutinee = if self.is_move_only(payload) {
-            match scrutinee {
-                Ok(expr) => Ok(unwrap_safe_chain(expr, &mut chain)),
-                Err(failed) => Err(failed),
+        let (member_scrutinee, member_bind, member_input) = match scrutinee {
+            Ok(expr) if self.is_move_only(payload) => {
+                let expr = unwrap_safe_chain(expr, &mut chain);
+                if !chain.is_empty()
+                    && let tir::ExprKind::Wrap(inner) = expr.kind
+                {
+                    (None, None, Ok(*inner))
+                } else {
+                    (
+                        Some(Ok(expr)),
+                        Some(bind),
+                        Ok(local(bind, payload, receiver.span)),
+                    )
+                }
             }
-        } else {
-            scrutinee
-        };
-        let (member_scrutinee, member_bind, member_input) = if !chain.is_empty()
-            && let Ok(expr) = scrutinee
-        {
-            if let tir::ExprKind::Wrap(inner) = expr.kind {
-                (None, None, Ok(*inner))
-            } else {
-                (
-                    Some(Ok(expr)),
-                    Some(bind),
-                    Ok(local(bind, payload, receiver.span)),
-                )
-            }
-        } else {
-            (
-                Some(scrutinee),
+            other => (
+                Some(other),
                 Some(bind),
                 Ok(local(bind, payload, receiver.span)),
-            )
+            ),
         };
         let raw_scrutinee = member_scrutinee.as_ref().and_then(|s| s.as_ref().ok());
         let member = member(self, member_input, raw_scrutinee, &mut safe_method);
@@ -207,10 +223,7 @@ impl Checker<'_> {
                     member,
                     cover,
                 ),
-                None => member.map(|m| {
-                    let opt_ty = as_optional(m.ty);
-                    if m.ty == opt_ty { m } else { wrap(m, opt_ty) }
-                }),
+                None => member.map(wrap_if_needed),
             },
             SafeMethod::ReadParked(mut place) => {
                 #[cfg(test)]
@@ -240,8 +253,7 @@ impl Checker<'_> {
                             if let tir::ExprKind::Wrap(val) = inner.kind {
                                 let member = member.map(|mut m| {
                                     replace_local_once(&mut m, b, &val);
-                                    let opt_ty = as_optional(m.ty);
-                                    if m.ty == opt_ty { m } else { wrap(m, opt_ty) }
+                                    wrap_if_needed(m)
                                 });
                                 return wrap_safe_chain(member, chain);
                             }
@@ -250,10 +262,7 @@ impl Checker<'_> {
                             safe_value(span, b, scrutinee, member, cover)
                         }
                     }
-                    None => member.map(|m| {
-                        let opt_ty = as_optional(m.ty);
-                        if m.ty == opt_ty { m } else { wrap(m, opt_ty) }
-                    }),
+                    None => member.map(wrap_if_needed),
                 }
             }
         };
@@ -468,28 +477,10 @@ impl Checker<'_> {
             return Err(reported);
         }
         let found = self.find_field(inner, receiver, name, access)?;
-        if matches!(inner.kind(), TypeKind::Struct(..)) {
-            return Ok((
-                found,
-                self.struct_may_be_none(payload, receiver, name, access),
-            ));
-        }
-        let write = match access {
-            Access::Read => false,
-            Access::Assign | Access::Mut => true,
-            Access::Push | Access::Receiver(_) => self.call_writes(inner, name.name, access),
-        };
-        // A path through `?.` is a place that cannot be a `mut` argument (E0170).
-        let fix =
-            payload_fix(payload, self.body.hints.flags.indexed) && !matches!(access, Access::Mut);
-        // The peeled `?.` fails before an index and as a `mut` argument, as the `?.` fix does.
-        let unwrap = if self.body.hints.flags.indexed || matches!(access, Access::Mut) {
-            UnwrapHelp::It
-        } else {
-            self.peel_or(payload, (receiver, name), UnwrapHelp::It)
-        };
-        let reported = (self.diagnostics).error(may_be_none(receiver, name, fix, write, unwrap));
-        Ok((found, reported))
+        Ok((
+            found,
+            self.struct_may_be_none(payload, receiver, name, access),
+        ))
     }
 
     /// E0062 for the `.` before `name` on `receiver`, an optional of the struct `payload?`, as
@@ -511,9 +502,8 @@ impl Checker<'_> {
         let write = match access {
             Access::Read => chain.is_some_and(|(_, change)| change != Change::MutArg),
             Access::Assign => true,
-            Access::Push | Access::Receiver(_) => {
-                self.call_writes(innermost(payload), name.name, access)
-            }
+            Access::Push => self.push_writes(innermost(payload), name.name),
+            Access::Receiver(writes) => writes,
             Access::Mut => false,
         };
         let mutable = matches!(access, Access::Mut) || matches!(chain, Some((_, Change::MutArg)));
@@ -538,24 +528,26 @@ impl Checker<'_> {
         self.diagnostics.error(d)
     }
 
-    /// Whether the call that `access` makes on the field `name` of `ty` writes the field: a
-    /// `push` onto an array or onto a value whose `push` takes `mut self`, or the call whose
-    /// receiver ends at the field, as `Access::Receiver` says.
-    fn call_writes(&mut self, ty: Type, name: Symbol, access: Access) -> bool {
-        match access {
-            Access::Receiver(writes) => return writes,
-            Access::Push if self.field_is_array(ty, name) => return true,
-            Access::Push => {}
-            Access::Read | Access::Assign | Access::Mut => return false,
-        }
-        let Some((owner, _)) = FieldOwner::of(ty) else {
+    /// Whether `push` on the field `name` of struct `ty` writes the field: a `push` onto an
+    /// array or onto a value whose `push` takes `mut self`.
+    fn push_writes(&mut self, ty: Type, name: Symbol) -> bool {
+        let owner = FieldOwner::Struct(crate::types::expect_struct(ty));
+        let info = self.owner_info(owner);
+        let Some(held) = info
+            .field(name)
+            .and_then(|index| self.field_type(ty, index))
+        else {
             return false;
         };
-        let info = self.owner_info(owner);
-        let held = info
-            .field(name)
-            .and_then(|index| self.field_type(ty, index));
-        held.is_some_and(|held| self.finds_mut_self(held, Symbol::intern("push")))
+        let inner = if let TypeKind::Optional(payload) = held.kind() {
+            payload
+        } else {
+            held
+        };
+        if matches!(inner.kind(), TypeKind::Array(_)) {
+            return true;
+        }
+        self.finds_mut_self(held, Symbol::intern("push"))
     }
 
     /// Whether the call of `name` on a value of type `ty` finds a method that takes `mut self`, as
@@ -601,23 +593,6 @@ impl Checker<'_> {
         if self.method_may_mutate(ty, method) {
             self.reassign_chain_root(receiver);
         }
-    }
-
-    /// Whether `ty` is a class or a struct type whose field `name` has an array type or an
-    /// optional array type. Then a `push` onto it writes.
-    fn field_is_array(&self, ty: Type, name: Symbol) -> bool {
-        let Some((owner, _)) = FieldOwner::of(ty) else {
-            return false;
-        };
-        let info = self.owner_info(owner);
-        let held = info
-            .field(name)
-            .and_then(|index| self.field_type(ty, index));
-        let held = held.map(|held| match held.kind() {
-            TypeKind::Optional(payload) => payload,
-            _ => held,
-        });
-        held.is_some_and(|held| matches!(held.kind(), TypeKind::Array(_)))
     }
 
     /// The method of the class or enum type `ty` that its body or a plain `extend` block gives
@@ -720,6 +695,99 @@ impl Checker<'_> {
         peeled && matches!(cur.kind(), TypeKind::Function(..))
     }
 
+    /// Reports `MoveOnlyNeedsCopy` for a prelude `Iterable` method called on a move-only
+    /// `Iterator`, with receiver-aware help (`for` / `while let` / none) when `dot == Dot::Plain`.
+    /// Records the lookup failure so `method_of_payload` suppresses a spurious `E0062`.
+    fn reject_move_only_iterator_method(
+        &mut self,
+        ty: Type,
+        receiver_expr: &ast::Expr,
+        dot: Dot,
+        name: &ast::Ident,
+        at: Span,
+    ) -> Reported {
+        let help = (dot == Dot::Plain)
+            .then(|| match &receiver_expr.kind {
+                ast::ExprKind::Name(var) => match self.lookup(*var) {
+                    Some(b) if b.kind == super::BindingKind::Var && b.mut_param => {
+                        Some(crate::diagnostic::IterableMethodHelp::MutParam {
+                            name: var.to_string(),
+                        })
+                    }
+                    Some(b) if b.kind == super::BindingKind::Var => {
+                        Some(crate::diagnostic::IterableMethodHelp::LetMut {
+                            name: var.to_string(),
+                        })
+                    }
+                    Some(b)
+                        if matches!(
+                            b.kind,
+                            super::BindingKind::Let | super::BindingKind::MoveParam
+                        ) =>
+                    {
+                        Some(crate::diagnostic::IterableMethodHelp::Let {
+                            name: var.to_string(),
+                        })
+                    }
+                    _ => None,
+                },
+                ast::ExprKind::Field { .. }
+                | ast::ExprKind::Index { .. }
+                | ast::ExprKind::SelfValue => None,
+                _ => Some(crate::diagnostic::IterableMethodHelp::Temporary),
+            })
+            .flatten();
+        let d = DiagnosticKind::MoveOnlyNeedsCopy {
+            ty: self.type_name(ty),
+            at,
+            reason: crate::diagnostic::MoveOnlyReason::IterableMethod { help },
+        }
+        .into();
+        self.report_lookup_failure(d, name)
+    }
+
+    /// Handles `ExtensionLookup::None` for prelude `Iterable` methods on move-only `Iterator`s
+    /// (`E0187`) and numeric-element `Iterable` methods (`E0069`) on `Iterable`/`Iterator`
+    /// receivers. Shared by `find_method` and `bound_method`.
+    pub(super) fn missing_extension_fallback(
+        &mut self,
+        ty: Type,
+        receiver_expr: &ast::Expr,
+        dot: Dot,
+        name: &ast::Ident,
+        span: Span,
+    ) -> Option<Reported> {
+        let is_iter = self.is_iterator(self.lang.iterator)
+            && self.conforms(ty, self.lang.iterator, TypeArgs::NONE);
+        if !ty.holds_infer()
+            && self.is_move_only(ty)
+            && is_iter
+            && self.is_prelude_iterable_method(name.name)
+        {
+            return Some(self.reject_move_only_iterator_method(ty, receiver_expr, dot, name, span));
+        }
+        let is_iterable = self.is_iterable(self.lang.iterable)
+            && self.conforms(ty, self.lang.iterable, TypeArgs::NONE);
+        if self.is_numeric_iterable_method(name.name) && (is_iter || is_iterable) {
+            let iface = if is_iter {
+                self.lang.iterator
+            } else {
+                self.lang.iterable
+            };
+            let item_assoc = Type::intern(TypeKind::Assoc(ty, iface, TypeArgs::NONE, 0));
+            let item_ty = self.normalize_iter_assoc(item_assoc);
+            let d = DiagnosticKind::SumNeedsNumbers {
+                method: name.name.to_string(),
+                ty: self.type_name(item_ty),
+                at: name.span,
+                function: false,
+            }
+            .into();
+            return Some(self.report_lookup_failure(d, name));
+        }
+        None
+    }
+
     /// The method named by `site` of `receiver`, whose checked value is `value`, in the call that
     /// starts at `span`. The type's own method wins; else the method of the one conformance block
     /// that has one, or the one that the call's context picks (`pick_conforming`). `Err` with
@@ -732,13 +800,16 @@ impl Checker<'_> {
     pub(super) fn find_method(
         &mut self,
         value: &Checked,
-        receiver_span: Span,
+        receiver_expr: &ast::Expr,
+        dot: Dot,
         site: Site<'_>,
         (span, nullary): (Span, bool),
     ) -> Result<Found, (Reported, Option<Symbol>)> {
+        let receiver_span = receiver_expr.span;
         let ty = known_type(value).map_err(|reported| (reported, None))?;
         let name = site.name;
         let mut masked = None;
+        let mut deferred_move_only_extend = None;
         match self.own_method(ty, name.name) {
             Some(Declared::Known(func)) if self.plain_block_holds(func, ty) => {
                 self.deprecated_use(name.span, super::attribute::DeprecatedDecl::Func(func));
@@ -760,35 +831,13 @@ impl Checker<'_> {
                     match self.lookup_interface_extension(ty, name.name) {
                         super::extend::ExtensionLookup::None => {}
                         super::extend::ExtensionLookup::One(hit) => {
-                            if !ty.holds_infer() && self.is_move_only(ty) {
-                                return Err((
-                                    self.error(DiagnosticKind::MoveOnlyNeedsCopy {
-                                        ty: self.type_name(ty),
-                                        at: span,
-                                        reason:
-                                            crate::diagnostic::MoveOnlyReason::ExtendNeedsCopy {
-                                                param: "Self".to_string(),
-                                            },
-                                    }),
-                                    None,
-                                ));
+                            if self.is_move_only(ty) {
+                                deferred_move_only_extend = Some(hit);
+                            } else {
+                                return self
+                                    .finish_extension_hit(hit, name, span)
+                                    .map_err(|reported| (reported, None));
                             }
-                            if !self.block_holds(hit.at, hit.stands) {
-                                return Err((
-                                    self.report_extension_bound(
-                                        hit.at,
-                                        hit.stands,
-                                        span,
-                                        name.name.as_str(),
-                                    ),
-                                    None,
-                                ));
-                            }
-                            self.deprecated_use(
-                                name.span,
-                                super::attribute::DeprecatedDecl::Func(hit.func),
-                            );
-                            return Ok(Found::Extension(hit));
                         }
                         super::extend::ExtensionLookup::Ambiguous(hits) => {
                             let interfaces = hits
@@ -827,22 +876,14 @@ impl Checker<'_> {
                     let listed = masked.is_some_and(|func| self.signatures[func.0].own == 0);
                     return Ok(Found::GeneratedDisplay { listed });
                 }
-                if name.name.as_str() == "iter"
+                if deferred_move_only_extend.is_none()
+                    && name.name.as_str() == "iter"
                     && self.broken_block(ty).is_none()
                     && self.is_iterator(self.lang.iterator)
                     && self.conforms(ty, self.lang.iterator, TypeArgs::NONE)
                 {
-                    if !ty.holds_infer() && self.is_move_only(ty) {
-                        return Err((
-                            self.error(DiagnosticKind::MoveOnlyNeedsCopy {
-                                ty: self.type_name(ty),
-                                at: span,
-                                reason: crate::diagnostic::MoveOnlyReason::ExtendNeedsCopy {
-                                    param: "Self".to_string(),
-                                },
-                            }),
-                            None,
-                        ));
+                    if let Some(reported) = self.reject_move_only_extend(ty, span) {
+                        return Err((reported, None));
                     }
                     return Ok(Found::GeneratedIter);
                 }
@@ -906,6 +947,18 @@ impl Checker<'_> {
                 modes,
             });
         }
+        if let Some(hit) = deferred_move_only_extend {
+            if let Some(reported) = self.reject_move_only_extend(ty, span) {
+                return Err((reported, None));
+            }
+            return self
+                .finish_extension_hit(hit, name, span)
+                .map_err(|reported| (reported, None));
+        }
+        if let Some(reported) = self.missing_extension_fallback(ty, receiver_expr, dot, name, span)
+        {
+            return Err((reported, None));
+        }
         let optional_fn =
             field_hit.is_some_and(|(_, _, ft)| ft.is_some_and(|ft| self.is_optional_fn(ft)));
         Err(self.missing_method(
@@ -915,6 +968,20 @@ impl Checker<'_> {
             nullary,
             (field_hit.is_some(), optional_fn),
         ))
+    }
+
+    /// Checks the bounds and deprecation of an interface extension hit and returns it.
+    fn finish_extension_hit(
+        &mut self,
+        hit: super::extend::ExtensionHit,
+        name: &ast::Ident,
+        span: Span,
+    ) -> Result<Found, Reported> {
+        if !self.block_holds(hit.at, hit.stands) {
+            return Err(self.report_extension_bound(hit.at, hit.stands, span, name.name.as_str()));
+        }
+        self.deprecated_use(name.span, super::attribute::DeprecatedDecl::Func(hit.func));
+        Ok(Found::Extension(hit))
     }
 
     /// Reports that `ty` has no method `site.name`, and returns its proof and any suggested method
@@ -1170,21 +1237,15 @@ impl Checker<'_> {
             .filter(|&&(h, _, at)| Some(h) == holder && self.covers(at, ty).is_some())
             .map(|&(_, name, _)| name.as_str())
             .collect();
+        if let TypeKind::Array(elem) = ty.kind()
+            && !self.is_move_only(elem)
+        {
+            names.extend(self.prelude_iterable_names_for_array(elem));
+        }
         // Two blocks may give the same name.
         names.sort_unstable();
         names.dedup();
         names
-    }
-
-    /// The array types that the prelude's `extend` blocks give a method `name`, in source order:
-    /// what a receiver needs to have it.
-    pub(super) fn prelude_targets(&self, name: Symbol) -> Vec<Type> {
-        let mut targets: Vec<Type> = (self.builtin_methods.iter())
-            .filter(|&&(holder, method, _)| holder == Holder::Array && method == name)
-            .map(|&(_, _, at)| self.extensions[at].target)
-            .collect();
-        targets.dedup();
-        targets
     }
 
     /// Whether the bounds of the block of the method `func`, which a plain block gives or the
@@ -1512,41 +1573,44 @@ type SafeChainEntry = (
 /// `else_block` is `None`, returning the innermost value and recording the outer guards.
 fn unwrap_safe_chain(mut expr: tir::Expr, chain: &mut Vec<SafeChainEntry>) -> tir::Expr {
     loop {
-        let is_plain_safe = matches!(
-            &expr.kind,
-            tir::ExprKind::IfSome {
-                origin,
-                then_block,
-                else_block: Some(else_block),
-                ..
-            } if matches!(**origin, tir::IfSomeOrigin::SafeAccess { .. })
-                && then_block.stmts.is_empty()
-                && then_block.value.is_some()
-                && else_block.stmts.is_empty()
-                && matches!(
-                    else_block.value.as_deref().map(|v| &v.kind),
-                    Some(tir::ExprKind::None)
-                )
-        );
-        if !is_plain_safe {
-            return expr;
-        }
         let span = expr.span;
+        let ty = expr.ty;
         let tir::ExprKind::IfSome {
             origin,
             bind,
             scrutinee,
             then_block,
+            else_block,
             cover,
-            ..
         } = expr.kind
         else {
-            unreachable!("checked by `is_plain_safe` above");
+            return expr;
         };
-        chain.push((*origin, bind, *scrutinee, span, cover));
-        expr = *then_block
-            .value
-            .expect("a plain safe-access node should carry a value");
+        if matches!(*origin, tir::IfSomeOrigin::SafeAccess { .. })
+            && let Some(else_block) = &else_block
+            && matches!(
+                else_block.value.as_deref().map(|v| &v.kind),
+                Some(tir::ExprKind::None)
+            )
+        {
+            chain.push((*origin, bind, *scrutinee, span, cover));
+            expr = *then_block
+                .value
+                .expect("a plain safe-access node should carry a value");
+            continue;
+        }
+        return tir::Expr::new(
+            tir::ExprKind::IfSome {
+                origin,
+                bind,
+                scrutinee,
+                then_block,
+                else_block,
+                cover,
+            },
+            ty,
+            span,
+        );
     }
 }
 

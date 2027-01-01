@@ -249,6 +249,14 @@ codes! {
     NeedsParentheses = "E0195",
     ShiftOutOfRange = "E0196",
     ProjectionInBinding = "E0197",
+    MalformedByteEscape = "E0198",
+    NonAsciiInByteLiteral = "E0199",
+    MultilineStringDelimiter = "E0200",
+    MultilineStringIndent = "E0201",
+    AssignToCapture = "E0202",
+    ClosureParamType = "E0203",
+    ClosureParamCount = "E0204",
+    ClosureParamMode = "E0205",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -698,6 +706,30 @@ pub(crate) enum DiagnosticKind {
         at: Span,
         form: ProjectionInBindingForm,
     },
+    /// Writing or taking a `mut` reference to a variable captured by a closure (`AssignToCapture`).
+    AssignToCapture {
+        name: String,
+        at: Span,
+        closure_at: Span,
+        method: Option<String>,
+    },
+    /// A closure parameter whose type cannot be inferred (`ClosureParamType`).
+    ClosureParamType { name: String, at: Span },
+    /// A closure parameter count that differs from its expected type (`ClosureParamCount`).
+    ClosureParamCount {
+        got: usize,
+        expected_ty: String,
+        want: usize,
+        at: Span,
+    },
+    /// A closure whose parameter mode differs from its expected function type (`ClosureParamMode`).
+    ClosureParamMode {
+        index: usize,
+        actual: ClosureMode,
+        expected: ClosureMode,
+        expected_ty: String,
+        at: Span,
+    },
     /// An attribute at `at` written in another way (`AttributeForm`).
     AttributeForm { at: Span, kind: AttributeFormKind },
     /// An attribute at `at` that marks no declaration (`AttributeMisplaced`). `trailing` is true
@@ -935,6 +967,8 @@ pub(crate) enum DiagnosticKind {
     /// points at it. `conversion` is whether the value is a conversion that can fail, whose
     /// optional stands where its payload is expected. `layers` is whether `got` is `want` with
     /// two or more `?` layers taken off: a value converts through one `?` only.
+    /// `same_iterator_name` is whether both top-level types are distinct prelude iterators with
+    /// equal shown names.
     Mismatch {
         want: Expected,
         got: String,
@@ -943,6 +977,7 @@ pub(crate) enum DiagnosticKind {
         fix: Option<MismatchFix>,
         conversion: bool,
         layers: bool,
+        same_iterator_name: bool,
     },
     /// The members of the join `form`, at `head`, have no one type that each converts to. Each of
     /// `groups` is a type, as written, with the values that have it. Each of `parts` is an
@@ -950,7 +985,8 @@ pub(crate) enum DiagnosticKind {
     /// parameter. Each of `uses` is an earlier settling use of a local in the join, with the whole
     /// type that use gave the local. `integer_literal` is the closed integer literal of a local
     /// beside an `f64` operand. `interfaces` are the interfaces of the program that each member
-    /// fits, and `fix` is the rewrite that would join the members.
+    /// fits, and `fix` is the rewrite that would join the members. `same_iterator_name` is whether
+    /// two distinct top-level prelude iterators share a shown name.
     JoinMismatch {
         form: JoinFormName,
         head: Span,
@@ -960,6 +996,7 @@ pub(crate) enum DiagnosticKind {
         integer_literal: Option<Span>,
         interfaces: Vec<String>,
         fix: Option<JoinFix>,
+        same_iterator_name: bool,
     },
     /// The uses of the open local `name` give it different types. `at` is the first use that
     /// disagrees, with the whole type `ty` that it gives the local; `others` holds the earlier
@@ -1006,8 +1043,13 @@ pub(crate) enum DiagnosticKind {
         at: Span,
         function: Option<NoReturn>,
     },
-    /// A `break` or `continue` (`keyword`) at `at`, outside a loop.
-    JumpOutsideLoop { keyword: &'static str, at: Span },
+    /// A `break` or `continue` (`keyword`) at `at`, outside a loop. `in_closure` adds a note when
+    /// a loop encloses the closure body.
+    JumpOutsideLoop {
+        keyword: &'static str,
+        at: Span,
+        in_closure: bool,
+    },
     /// The parameter `name`, at `at`, which an earlier parameter at `first` already has.
     AlreadyDeclared { name: String, at: Span, first: Span },
     /// The integer literal `text` as written, at `at` (starting at `-` when negative), which does
@@ -1273,14 +1315,12 @@ pub(crate) enum DiagnosticKind {
     /// The range at `at`, given to an array's `get`, which takes an `i64`. `base` is the receiver
     /// as written, when `base[a..b]` is the help: the receiver is an array and the call is `.`.
     ArrayGetTakesIndex { at: Span, base: Option<String> },
-    /// The method `method` at `at`, called on an array of type `ty`. The prelude gives the method
-    /// to the array types `targets`, and none of them is `ty`. `function` is whether the call
-    /// writes the method as a function, `method(xs)`, and the label then says it is a method: it
-    /// states the cause, so it is not a help.
+    /// The method `method` at `at`, called on an array or iterable whose element type is `ty`.
+    /// Every prelude `Iterable` block that defines `method` binds `Item` to a number type.
+    /// `function` is whether the call writes the method as a function, `method(xs)`.
     SumNeedsNumbers {
         method: String,
         ty: String,
-        targets: Vec<String>,
         at: Span,
         function: bool,
     },
@@ -1355,9 +1395,13 @@ pub(crate) enum DiagnosticKind {
     /// The `\u{...}` escape `escape`, as written, at `at`, whose value is not a Unicode scalar
     /// value.
     NotScalarValue { escape: String, at: Span },
-    /// The `char` literal at `at`, which holds no code point or more than one; `string` when its
-    /// text holds no `"`, `{` or `}`, which a string literal would read differently.
-    NotOneCodePoint { at: Span, string: bool },
+    /// The `\x` escape at `at`, which is not two ASCII hex digits.
+    MalformedByteEscape { at: Span },
+    /// A non-ASCII character at `at` inside a byte literal or byte string literal.
+    NonAsciiInByteLiteral { at: Span, raw: bool },
+    /// The `char` or byte literal at `at`, which holds no unit or more than one; `string` when
+    /// its text can be rewritten as a double-quoted literal without changing its quotes.
+    NotOneCodePoint { at: Span, string: bool, byte: bool },
     /// The literal of `kind` that starts at `at` and stops at a line break or the end of the file;
     /// `interpolation` when an interpolation's `{` is open there; `end_of_file` when the end of
     /// the file, not a line break, stopped it.
@@ -1367,6 +1411,13 @@ pub(crate) enum DiagnosticKind {
         interpolation: bool,
         end_of_file: bool,
     },
+    /// A multiline string delimiter placed where it is not allowed (`E0200`).
+    MultilineStringDelimiter {
+        form: MultilineDelimiterForm,
+        at: Span,
+    },
+    /// A non-blank line inside a multiline string that lacks the closing indentation (`E0201`).
+    MultilineStringIndent { at: Span, closing: Span },
     /// Arithmetic on the `char` at `at`.
     ArithmeticOnChar { at: Span },
     /// The `}` at `at` in the text of a string literal, which no interpolation opened.
@@ -1406,11 +1457,14 @@ pub(crate) enum DiagnosticKind {
     /// `sites` are the values the fix drops, `at` among them, each with its own `arm`: those of
     /// the whole statement, since a branch with no value beside one with a value is an error.
     /// Empty when the statement has too many values for one fix to list; then there is no fix.
+    /// `lazy` is `Some((method, unit_item))` when the call resolves to a prelude lazy iterator
+    /// method; `unit_item` is whether its `Item` type is `unit`.
     UnusedValue {
         ty: String,
         at: Span,
         arm: bool,
         sites: Vec<(Span, bool)>,
+        lazy: Option<(&'static str, bool)>,
     },
     /// The built-in type or class `name`, at `at`, read as a value. A type alias `name` that
     /// names the type `alias` is read as one that has none: it has no constructor.
@@ -2092,6 +2146,21 @@ pub(crate) struct VariantLabels {
 pub(crate) enum LiteralKind {
     Char,
     String,
+    RawString,
+    MultilineString,
+    RawMultilineString,
+    Byte,
+    ByteStr,
+    RawByteStr,
+}
+
+/// Which multiline string delimiter rule failed (`E0200`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MultilineDelimiterForm {
+    Opening,
+    Closing,
+    Interpolation,
+    ByteString,
 }
 
 /// A run-time panic that folding a constant meets.
@@ -2191,19 +2260,6 @@ fn cycle_listed(names: &[String]) -> String {
     }
     let shown: Vec<_> = shown.iter().map(|name| format!("`{name}`")).collect();
     format!("{} and {more} more", shown.join(", "))
-}
-
-/// `types` in backticks, each after "an", with "or" before the last one: "an `[i64]`",
-/// "an `[i64]` or an `[f64]`", "an `[i64]`, an `[f64]` or an `[u8]`".
-fn one_of(types: &[String]) -> String {
-    let types: Vec<_> = types.iter().map(|t| format!("an `{t}`")).collect();
-    let (end, rest) = types
-        .split_last()
-        .expect("a list should hold at least one type");
-    if rest.is_empty() {
-        return end.clone();
-    }
-    format!("{} or {end}", rest.join(", "))
 }
 
 /// `n` with a comma before each group of three digits: `100000` is `100,000`.
@@ -2666,6 +2722,7 @@ pub(crate) enum JoinFormName {
     Match,
     Array,
     Loop,
+    Closure,
     Coalesce,
     /// A binary operator, as written: `+`.
     Operator(String),
@@ -2683,6 +2740,7 @@ impl JoinFormName {
             Self::Match => "the arms of this `match` have different types".to_string(),
             Self::Array => "the elements of this array have different types".to_string(),
             Self::Loop => "the `break` values of this loop have different types".to_string(),
+            Self::Closure => "the return values of this closure have different types".to_string(),
             Self::Coalesce => "the two sides of `??` have different types".to_string(),
             Self::Operator(op) | Self::Compound(op) => {
                 format!("the two sides of `{op}` have different types")
@@ -2726,6 +2784,9 @@ pub(crate) enum MismatchFix {
     },
     /// A value that interpolation prints, on one line, as the literal `"{value}"`.
     WrapInString(Span),
+    /// A named function that mismatches an expected function type when wrapping it in a closure
+    /// would type-check.
+    WrapInClosure(String),
 }
 
 /// An operand of a `+` that interpolation joins: where it is written, and whether it is a
@@ -3286,6 +3347,8 @@ pub(crate) enum CannotMoveCause {
         place: Option<String>,
     },
     ForIterableOnly,
+    /// `move` of any variable captured by a closure.
+    Capture,
 }
 
 /// What earlier access `Overlap` conflicts with.
@@ -3310,6 +3373,8 @@ pub(crate) enum MoveOnlyReason {
     },
     /// A method of a plain `extend<T>` block called on a move-only instantiation.
     ExtendNeedsCopy { param: String },
+    /// A prelude `Iterable` method called on a move-only `Iterator`.
+    IterableMethod { help: Option<IterableMethodHelp> },
     /// An associated type choice.
     AssocType,
     /// A slice of a move-only array.
@@ -3318,6 +3383,17 @@ pub(crate) enum MoveOnlyReason {
     ArrayFill { written: String },
     /// `dbg(x)` on a move-only value.
     Dbg,
+    /// A move-only value captured by a closure.
+    ClosureCapture,
+}
+
+/// Receiver-aware help for a prelude `Iterable` method called on a move-only `Iterator`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum IterableMethodHelp {
+    LetMut { name: String },
+    Let { name: String },
+    MutParam { name: String },
+    Temporary,
 }
 
 /// The help offered for a plain type parameter rejected by `MoveOnlyNeedsCopy`.
@@ -3745,6 +3821,14 @@ pub(crate) enum NeedsParenthesesForm {
         right_cmp: Span,
         detail: Option<(String, String)>,
     },
+}
+
+/// Parameter mode named in `ClosureParamMode` (`E0201`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClosureMode {
+    Plain,
+    Mut,
+    Move,
 }
 
 /// Where a disallowed projection appears in an associated type binding (`E0197`).
@@ -5413,6 +5497,9 @@ impl From<DiagnosticKind> for Diagnostic {
                     CannotMoveCause::ForIterableOnly => {
                         d.with_label("`for` only reads").with_help("delete `move`")
                     }
+                    CannotMoveCause::Capture => d
+                        .with_label("a closure keeps its captured values for the next call")
+                        .with_help("take it as a `move` parameter"),
                 }
             }
             DiagnosticKind::MutParamEmptyAtExit {
@@ -5493,6 +5580,24 @@ impl From<DiagnosticKind> for Diagnostic {
                     MoveOnlyReason::ExtendNeedsCopy { param } => {
                         d.with_label(format!("this method needs a `{param}` that can be copied"))
                     }
+                    MoveOnlyReason::IterableMethod { help } => {
+                        let d = d.with_label("this method needs a `Self` that can be copied");
+                        match help {
+                            Some(IterableMethodHelp::LetMut { name }) => d.with_help(format!(
+                                "write `for x in move {name}` to consume it, or `while let x = {name}.next()` to keep it"
+                            )),
+                            Some(IterableMethodHelp::Let { name }) => {
+                                d.with_help(format!("write `for x in move {name}` to consume it"))
+                            }
+                            Some(IterableMethodHelp::MutParam { name }) => {
+                                d.with_help(format!("write `while let x = {name}.next()`"))
+                            }
+                            Some(IterableMethodHelp::Temporary) => {
+                                d.with_help("use `for x in ...` to iterate over it")
+                            }
+                            None => d,
+                        }
+                    }
                     MoveOnlyReason::AssocType => d.with_label("an associated type can be copied"),
                     MoveOnlyReason::Slice => d
                         .with_label("a slice shares its elements")
@@ -5501,6 +5606,9 @@ impl From<DiagnosticKind> for Diagnostic {
                         d.with_label(format!("this would copy `{written}`"))
                     }
                     MoveOnlyReason::Dbg => d.with_label("`dbg` gives its value back"),
+                    MoveOnlyReason::ClosureCapture => d
+                        .with_label("a closure cannot capture a move-only value")
+                        .with_help("pass it as a mut parameter"),
                 }
             }
             DiagnosticKind::MoveSelfInRequirement { at } => Diagnostic::coded(
@@ -5650,6 +5758,82 @@ impl From<DiagnosticKind> for Diagnostic {
                     format!("`{written}` cannot be used in a bound here"),
                 )
                 .with_label(label)
+                .with_help(help)
+            }
+            DiagnosticKind::AssignToCapture {
+                name,
+                at,
+                closure_at,
+                method,
+            } => {
+                let label = match method {
+                    Some(method) => format!("`{method}` changes `{name}`"),
+                    None => "assigned here".to_string(),
+                };
+                Diagnostic::coded(
+                    code,
+                    at,
+                    format!("`{name}` is captured by value; a closure cannot change it"),
+                )
+                .with_label(label)
+                .with_secondary(closure_at, "captured by this closure")
+                .with_help("pass it as a mut parameter, or return the new value from the closure")
+            }
+            DiagnosticKind::ClosureParamType { name, at } => Diagnostic::coded(
+                code,
+                at,
+                format!("cannot tell the type of closure parameter `{name}`"),
+            )
+            .with_label(format!("nothing gives `{name}` a type here"))
+            .with_help(format!("write the type: `({name}: ...) =>`")),
+            DiagnosticKind::ClosureParamCount {
+                got,
+                expected_ty,
+                want,
+                at,
+            } => {
+                let word = if got == 1 { "parameter" } else { "parameters" };
+                Diagnostic::coded(
+                    code,
+                    at,
+                    format!("this closure takes {got} {word}, but `{expected_ty}` passes {want}"),
+                )
+                .with_label(format!("{got} {word}"))
+                .with_help("name each parameter; use `_` for one the closure does not need")
+            }
+            DiagnosticKind::ClosureParamMode {
+                index,
+                actual,
+                expected,
+                expected_ty,
+                at,
+            } => {
+                let mode_text = |m: ClosureMode| match m {
+                    ClosureMode::Plain => "plain",
+                    ClosureMode::Mut => "`mut`",
+                    ClosureMode::Move => "`move`",
+                };
+                let help = match (actual, expected) {
+                    (ClosureMode::Plain, ClosureMode::Mut) => "add `mut` before this parameter",
+                    (ClosureMode::Plain, ClosureMode::Move) => "add `move` before this parameter",
+                    (ClosureMode::Mut, ClosureMode::Plain) => "remove `mut` from this parameter",
+                    (ClosureMode::Move, ClosureMode::Plain) => "remove `move` from this parameter",
+                    (ClosureMode::Mut, ClosureMode::Move) => "change `mut` to `move`",
+                    (ClosureMode::Move, ClosureMode::Mut) => "change `move` to `mut`",
+                    (ClosureMode::Plain, ClosureMode::Plain)
+                    | (ClosureMode::Mut, ClosureMode::Mut)
+                    | (ClosureMode::Move, ClosureMode::Move) => "match the expected parameter mode",
+                };
+                Diagnostic::coded(
+                    code,
+                    at,
+                    format!(
+                        "parameter {index} of this closure is {}, but `{expected_ty}` expects a {} parameter",
+                        mode_text(actual),
+                        mode_text(expected),
+                    ),
+                )
+                .with_label("mode does not match expected function type")
                 .with_help(help)
             }
             DiagnosticKind::AttributeForm { at, kind } => match kind {
@@ -6268,6 +6452,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 fix,
                 conversion,
                 layers,
+                same_iterator_name,
             } => {
                 let want = want.text();
                 let mut d =
@@ -6297,9 +6482,17 @@ impl From<DiagnosticKind> for Diagnostic {
                         "a value converts through one `?` only: wrap it in `Some(...)` for each further layer",
                     );
                 }
+                if same_iterator_name {
+                    d = d.with_help(
+                        "each iterator method returns its own type, so one variable cannot hold both",
+                    );
+                }
                 match fix {
                     Some(MismatchFix::Convert(text)) => {
                         d.with_help(format!("if the types are right, convert it with `{text}`"))
+                    }
+                    Some(MismatchFix::WrapInClosure(text)) => {
+                        d.with_help(format!("wrap it in a closure: {text}"))
                     }
                     Some(MismatchFix::Interpolate { lhs, rhs }) => {
                         // The text between the operands goes, with a literal's quote beside it;
@@ -6380,6 +6573,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 integer_literal,
                 interfaces,
                 fix,
+                same_iterator_name,
             } => {
                 let mut d = Diagnostic::coded(code, head, form.headline());
                 // The labels follow the source: a report is the same in each order of members.
@@ -6420,6 +6614,11 @@ impl From<DiagnosticKind> for Diagnostic {
                             listed(&each, "and")
                         ),
                     });
+                }
+                if same_iterator_name {
+                    d = d.with_help(
+                        "each iterator method returns its own type, so one variable cannot hold both",
+                    );
                 }
                 match fix {
                     Some(JoinFix::Convert(text)) => {
@@ -6578,8 +6777,17 @@ impl From<DiagnosticKind> for Diagnostic {
                     None => d,
                 }
             }
-            DiagnosticKind::JumpOutsideLoop { keyword, at } => {
-                Diagnostic::coded(code, at, format!("`{keyword}` outside a loop"))
+            DiagnosticKind::JumpOutsideLoop {
+                keyword,
+                at,
+                in_closure,
+            } => {
+                let d = Diagnostic::coded(code, at, format!("`{keyword}` outside a loop"));
+                if in_closure {
+                    d.with_note("a closure's body is not inside the loop around it")
+                } else {
+                    d
+                }
             }
             DiagnosticKind::AlreadyDeclared { name, at, first } => Diagnostic::coded(
                 code,
@@ -7241,15 +7449,16 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::SumNeedsNumbers {
                 method,
                 ty,
-                targets,
                 at,
                 function,
             } => {
-                let targets = one_of(&targets);
-                let d =
-                    Diagnostic::coded(code, at, format!("`{method}` needs {targets}, found `{ty}`"));
+                let d = Diagnostic::coded(
+                    code,
+                    at,
+                    format!("`{method}` needs elements of a number type, found `{ty}`"),
+                );
                 if function {
-                    d.with_label(format!("`{method}` is a method of {targets}, not a function"))
+                    d.with_label(format!("`{method}` is a method, not a function"))
                 } else {
                     d
                 }
@@ -7469,19 +7678,49 @@ impl From<DiagnosticKind> for Diagnostic {
                 } else {
                     format!("`\\{found}`")
                 };
-                let diagnostic = Diagnostic::coded(code, at, format!("unknown escape {escape}"))
-                    .with_help(
-                        r#"the escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'`, `\{`, `\}` and `\u{...}`"#,
-                    );
-                // In a `char` literal a second backslash would make two code points.
+                let help = match literal {
+                    LiteralKind::Byte | LiteralKind::ByteStr => {
+                        r#"the byte escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'` and `\xHH`"#
+                    }
+                    LiteralKind::Char
+                    | LiteralKind::String
+                    | LiteralKind::RawString
+                    | LiteralKind::MultilineString
+                    | LiteralKind::RawMultilineString
+                    | LiteralKind::RawByteStr => {
+                        r#"the escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'`, `\{`, `\}` and `\u{...}`"#
+                    }
+                };
+                let diagnostic =
+                    Diagnostic::coded(code, at, format!("unknown escape {escape}")).with_help(help);
+                // In a `char` or byte literal a second backslash would make two units.
                 match literal {
-                    LiteralKind::String => diagnostic.with_fix(unsafe_fix(
+                    LiteralKind::String
+                    | LiteralKind::MultilineString
+                    | LiteralKind::ByteStr => diagnostic.with_fix(unsafe_fix(
                         r"if you meant a backslash, write `\\`",
                         Span::new(at.start(), at.start()),
                         "\\",
                     )),
-                    LiteralKind::Char => diagnostic,
+                    LiteralKind::Char
+                    | LiteralKind::RawString
+                    | LiteralKind::RawMultilineString
+                    | LiteralKind::Byte
+                    | LiteralKind::RawByteStr => diagnostic,
                 }
+            }
+            DiagnosticKind::MalformedByteEscape { at } => {
+                Diagnostic::coded(code, at, r"malformed `\x` escape")
+                    .with_help(r"write `\x` and two ASCII hex digits")
+            }
+            DiagnosticKind::NonAsciiInByteLiteral { at, raw } => {
+                let help = if raw {
+                    r#"use a non-raw byte string (`b"..."`) with `\xHH` for a byte above 0x7F"#
+                } else {
+                    r"write `\xHH` with two hex digits for a byte above 0x7F"
+                };
+                Diagnostic::coded(code, at, "byte literals only accept ASCII characters")
+                    .with_help(help)
             }
             DiagnosticKind::MalformedUnicodeEscape { at } => {
                 Diagnostic::coded(code, at, r"malformed `\u` escape")
@@ -7491,17 +7730,28 @@ impl From<DiagnosticKind> for Diagnostic {
                 Diagnostic::coded(code, at, format!("`{escape}` is not a Unicode scalar value"))
                     .with_help("scalar values run from 0 to 10FFFF, without D800 to DFFF")
             }
-            DiagnosticKind::NotOneCodePoint { at, string } => {
-                let d = Diagnostic::coded(code, at, "a `char` holds one code point");
+            DiagnosticKind::NotOneCodePoint { at, string, byte } => {
+                let message = if byte {
+                    "a byte literal holds one ASCII byte"
+                } else {
+                    "a `char` holds one code point"
+                };
+                let d = Diagnostic::coded(code, at, message);
                 if string {
                     let quote = |at| Edit {
                         span: Span::new(at, at + 1),
                         replacement: "\"".to_string(),
                     };
+                    let open = if byte { at.start() + 1 } else { at.start() };
+                    let fix_message = if byte {
+                        "if you meant a byte string, write it in double quotes"
+                    } else {
+                        "if you meant a string, write it in double quotes"
+                    };
                     d.with_fix(Fix {
-                        message: "if you meant a string, write it in double quotes".to_string(),
+                        message: fix_message.to_string(),
                         safe: false,
-                        edits: vec![quote(at.start()), quote(at.end() - 1)],
+                        edits: vec![quote(open), quote(at.end() - 1)],
                     })
                 } else {
                     d
@@ -7524,7 +7774,71 @@ impl From<DiagnosticKind> for Diagnostic {
                         d.with_help(r"write `\n` for a line break")
                     }
                 }
+                LiteralKind::RawString => {
+                    Diagnostic::coded(code, at, "raw string literal is not closed")
+                }
+                LiteralKind::MultilineString => {
+                    let d = Diagnostic::coded(code, at, "multiline string literal is not closed");
+                    if interpolation {
+                        d.with_help(r"a `{` starts an interpolation: end it with `}`, or write `\{` for a literal brace")
+                    } else {
+                        d
+                    }
+                }
+                LiteralKind::RawMultilineString => {
+                    Diagnostic::coded(code, at, "raw multiline string literal is not closed")
+                }
+                LiteralKind::Byte => Diagnostic::coded(code, at, "byte literal is not closed"),
+                LiteralKind::ByteStr => {
+                    let d = Diagnostic::coded(code, at, "byte string literal is not closed");
+                    if end_of_file {
+                        d
+                    } else {
+                        d.with_help(r"write `\n` for a line break")
+                    }
+                }
+                LiteralKind::RawByteStr => {
+                    Diagnostic::coded(code, at, "raw byte string literal is not closed")
+                }
             },
+            DiagnosticKind::MultilineStringDelimiter { form, at } => match form {
+                MultilineDelimiterForm::Opening => Diagnostic::coded(
+                    code,
+                    at,
+                    "multiline string opening delimiter must be followed by a line break",
+                )
+                .with_label("unexpected text on the opening line")
+                .with_help("move this text onto the next line"),
+                MultilineDelimiterForm::Closing => Diagnostic::coded(
+                    code,
+                    at,
+                    "multiline string closing delimiter must start on its own line",
+                )
+                .with_label("text appears before this closing delimiter")
+                .with_help("move the closing `\"\"\"` onto a new line"),
+                MultilineDelimiterForm::Interpolation => Diagnostic::coded(
+                    code,
+                    at,
+                    "a multiline string cannot appear inside an interpolation",
+                )
+                .with_label("multiline string inside an interpolation")
+                .with_help("bind the multiline string with `let` first"),
+                MultilineDelimiterForm::ByteString => Diagnostic::coded(
+                    code,
+                    at,
+                    "multiline byte strings are not supported",
+                )
+                .with_label("multiline byte string delimiter")
+                .with_help("use a single-line byte string literal (`b\"...\"` or `br\"...\"`)"),
+            },
+            DiagnosticKind::MultilineStringIndent { at, closing } => Diagnostic::coded(
+                code,
+                at,
+                "multiline string line does not match closing indentation",
+            )
+            .with_label("does not match closing delimiter indentation")
+            .with_secondary(closing, "closing delimiter indentation is here")
+            .with_help("match the spaces and tabs before the closing `\"\"\"`"),
             DiagnosticKind::ArithmeticOnChar { at } => {
                 Diagnostic::coded(code, at, "arithmetic does not apply to `char`").with_help(
                     "convert through `i64`, then give a default: `char(i64(c) + 1) ?? c`",
@@ -7628,8 +7942,28 @@ impl From<DiagnosticKind> for Diagnostic {
                     None => d,
                 }
             }
-            DiagnosticKind::UnusedValue { ty, at, arm, sites } => {
+            DiagnosticKind::UnusedValue {
+                ty,
+                at,
+                arm,
+                sites,
+                lazy,
+            } => {
                 let d = Diagnostic::coded(code, at, format!("unused value of type `{ty}`"));
+                if let Some((method, unit_item)) = lazy {
+                    let d = d
+                        .with_note(format!(
+                            "`{method}` is lazy: nothing runs until a `for` or an eager method runs the iterator"
+                        ))
+                        .with_help(
+                            "loop over it with `for`, or run it with an eager method such as `count` or `to_array`",
+                        );
+                    return if unit_item {
+                        d.with_note("to run code for each element, use `for`")
+                    } else {
+                        d
+                    };
+                }
                 let help = if arm {
                     "use it, or write `{ let _ = ... }` to drop it on purpose"
                 } else {
@@ -9056,21 +9390,6 @@ fn insert_mut(message: &str, declared: Span) -> Fix {
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
-
-    /// One, two and three types read as "an `A`", "an `A` or an `B`" and "an `A`, an `B` or an
-    /// `C`".
-    #[test]
-    fn one_of_should_join_types_with_or() {
-        let types = |n: usize| -> Vec<String> {
-            ["[i64]", "[f64]", "[u8]"][..n]
-                .iter()
-                .map(|t| (*t).to_owned())
-                .collect()
-        };
-        assert_eq!(one_of(&types(1)), "an `[i64]`");
-        assert_eq!(one_of(&types(2)), "an `[i64]` or an `[f64]`");
-        assert_eq!(one_of(&types(3)), "an `[i64]`, an `[f64]` or an `[u8]`");
-    }
 
     /// A cycle of up to `CYCLE_SHOWN + 1` entries shows all of them: "and 1 more" is no shorter
     /// than the entry. A longer one shows `CYCLE_SHOWN` and counts the rest.

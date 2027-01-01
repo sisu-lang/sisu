@@ -1,0 +1,217 @@
+// GIVEN closures, named and generic function values, iterators, and move-only handles.
+// WHEN main calls function values, sorts people, walks a tree, runs pipelines, and iterates move-only handles.
+// THEN captures copy values, mut updates caller state, iterators run cleanly, and every line matches.
+
+struct Person {
+    name: string
+    age: i64
+}
+
+struct Button {
+    on_click: (() -> i64)?
+}
+
+enum Action {
+    Run((i64) -> i64)
+    Idle
+}
+
+enum Tree {
+    Leaf(i64)
+    Node(Tree, Tree)
+}
+
+struct Handle: NoCopy {
+    fd: i64
+    label: string
+}
+
+struct Fib: Iterator {
+    type Item = i64
+    a: i64
+    b: i64
+
+    fn next(mut self) -> i64? {
+        let out = self.a
+        let next = self.a + self.b
+        self.a = self.b
+        self.b = next
+        out
+    }
+}
+
+struct Lines: NoCopy, Iterator {
+    type Item = string
+    items: [string]
+    idx: i64
+
+    fn next(mut self) -> string? {
+        if self.idx >= self.items.len() {
+            return None
+        }
+        let s = self.items[self.idx]
+        self.idx += 1
+        Some(s)
+    }
+}
+
+fn open_lines() -> Lines {
+    Lines(items: ["one", "two"], idx: 0)
+}
+
+fn check_num(n: i64, pred: (i64) -> bool) -> bool {
+    pred(n)
+}
+
+fn adder(k: i64) -> (i64) -> i64 {
+    x => x + k
+}
+
+fn apply_twice(f: (i64) -> i64, x: i64) -> i64 {
+    f(f(x))
+}
+
+fn double(x: i64) -> i64 {
+    x * 2
+}
+
+fn identity<T>(x: T) -> T {
+    x
+}
+
+fn sort_by(xs: [Person], less: (Person, Person) -> bool) -> [Person] {
+    let mut out = xs
+    let mut i = 1
+    while i < out.len() {
+        let cur = out[i]
+        let mut j = i
+        while j > 0 && less(cur, out[j - 1]) {
+            out[j] = out[j - 1]
+            j -= 1
+        }
+        out[j] = cur
+        i += 1
+    }
+    out
+}
+
+fn walk(t: Tree, mut count: i64, visit: (mut i64, i64) -> unit) {
+    match t {
+        Tree.Leaf(n) => visit(mut count, n)
+        Tree.Node(left, right) => {
+            walk(left, mut count, visit)
+            walk(right, mut count, visit)
+        }
+    }
+}
+
+fn read_handle(h: Handle) -> i64 {
+    h.fd + h.label.len()
+}
+
+fn bump_handle(mut h: Handle) -> i64 {
+    h.fd += 1
+    h.fd
+}
+
+fn close_handle(move h: Handle) -> i64 {
+    h.fd + h.label.len()
+}
+
+fn use_handle(
+    move h: Handle,
+    reader: (Handle) -> i64,
+    bumper: (mut Handle) -> i64,
+    closer: (move Handle) -> i64
+) {
+    let mut h = move h
+    print(reader(h))
+    print(bumper(mut h))
+    print(h.fd)
+    print(closer(move h))
+}
+
+fn main() {
+    let min = 10
+    print(check_num(12, x => x > min)) // true
+    print(check_num(8, x => x > min)) // false
+
+    print(apply_twice(adder(5), 1)) // 11
+    print(apply_twice(double, 3)) // 12
+    let id: (i64) -> i64 = identity
+    print(id(42)) // 42
+
+    let ops: [(i64) -> i64] = [adder(2), double]
+    let op0 = ops[0]
+    let op1 = ops[1]
+    print(op0(5)) // 7
+    print(op1(5)) // 10
+
+    let btn = Button(on_click: () => 9)
+    if let handler = btn.on_click {
+        print(handler()) // 9
+    }
+    let none_btn = Button(on_click: None)
+    print(none_btn.on_click == None) // true
+
+    let act = Action.Run(x => x + 3)
+    let act_out = match act {
+        Action.Run(f) => f(4)
+        Action.Idle => 0
+    }
+    print(act_out) // 7
+    let _ = Action.Idle
+
+    let mut base = 10
+    let snap = x => x + base
+    base = 99
+    print(snap(1)) // 11
+    print(base) // 99
+
+    let people = [
+        Person(name: "Cal", age: 25),
+        Person(name: "Ada", age: 35),
+        Person(name: "Bea", age: 30),
+    ]
+    let by_age = sort_by(people, (a, b) => a.age < b.age)
+    print(by_age[0].name + "," + by_age[1].name + "," + by_age[2].name) // Cal,Bea,Ada
+    let by_name = sort_by(people, (a, b) => a.name < b.name)
+    print(by_name[0].name + "," + by_name[1].name + "," + by_name[2].name) // Ada,Bea,Cal
+
+    let tree = Tree.Node(Tree.Leaf(1), Tree.Node(Tree.Leaf(2), Tree.Leaf(3)))
+    let mut count = 0
+    walk(tree, mut count, (mut count, _n) => count += 1)
+    print(count) // 3
+
+    use_handle(Handle(fd: 4, label: "ab"), read_handle, bump_handle, close_handle) // 6, 5, 5, 7
+    use_handle(
+        Handle(fd: 8, label: "x"),
+        h => h.fd + h.label.len(),
+        (mut h) => {
+            h.fd += 2
+            h.fd
+        },
+        (move h) => h.fd + h.label.len()
+    ) // 9, 10, 10, 11
+
+    let mut fibs: [i64] = []
+    for n in Fib(a: 0, b: 1).take_while(x => x < 10) {
+        fibs.push(n)
+    }
+    print(fibs) // [0, 1, 1, 2, 3, 5, 8]
+
+    let words = ["sauna", "sisu", "ice", "loyly", "ok"]
+    print(words.filter(w => w.len() > 3).count()) // 3
+    print((0..10).filter(x => x % 2 == 0).map(x => x * x).sum()) // 120
+
+    let opts: [i64?] = [Some(1), None, Some(2), None, Some(3)]
+    print(opts.filter_some().to_array()) // [1, 2, 3]
+
+    let lines = open_lines()
+    for line in move lines {
+        print(line) // one, two
+    }
+    for line in open_lines() {
+        print(line) // one, two
+    }
+}

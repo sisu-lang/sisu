@@ -1,0 +1,42 @@
+// GIVEN unannotated and generic-return closures whose bodies are array literals, `if`, `match`,
+// `loop`, or blocks with `return`.
+// WHEN the program runs and calls each closure.
+// THEN every closure infers its return type cleanly and computes the expected value.
+
+fn map<A, B>(xs: [A], f: (A) -> B) -> [B] {
+    let mut out: [B] = []
+    for x in xs {
+        out.push(f(x))
+    }
+    out
+}
+
+fn main() {
+    let pairs = map([1, 2], y => [y, y * 10])
+    print(pairs[0][0])
+    print(pairs[0][1])
+    print(pairs[1][0])
+    print(pairs[1][1])
+
+    let labels = map([1, 2], y => if y > 1 { "a" } else { "b" })
+    print(labels[0])
+    print(labels[1])
+
+    let words = map([1, 2], y => match y {
+        1 => "one"
+        _ => "other"
+    })
+    print(words[0])
+    print(words[1])
+
+    let make_seven = () => loop {
+        break 7
+    }
+    print(make_seven())
+
+    let wrapped = map([3, 4], y => {
+        return [y]
+    })
+    print(wrapped[0][0])
+    print(wrapped[1][0])
+}

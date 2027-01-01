@@ -1,0 +1,7 @@
+// GIVEN a range 0..1_000_000 and a capture-free lazy filter/map/sum pipeline
+// WHEN main prints the total
+// THEN it prints 111111277777611111 and builds no intermediate array
+fn main() {
+    let total = (0..1_000_000).filter(x => x % 3 == 0).map(x => x * x).sum()
+    print(total)
+}

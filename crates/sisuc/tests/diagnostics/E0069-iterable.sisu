@@ -1,0 +1,19 @@
+// GIVEN a user iterator whose `Item` is `string`
+// WHEN `main` calls `.sum()` on it
+// THEN the compiler reports E0069 naming `string` elements
+struct WordIter: Iterator {
+    type Item = string
+    done: bool
+    fn next(mut self) -> string? {
+        if self.done {
+            return None
+        }
+        self.done = true
+        "sisu"
+    }
+}
+
+fn main() {
+    let words = WordIter(done: false)
+    print(words.sum())
+}

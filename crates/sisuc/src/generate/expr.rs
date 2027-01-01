@@ -84,9 +84,7 @@ const SHIFT_OPS: &[(&str, BinaryOp)] = &[(" << ", BinaryOp::Shl), (" >> ", Binar
 /// `l OPS[op] r` on an integer `ty`, as the run time has it: the value, or the message it panics
 /// with.
 pub(crate) fn arithmetic_value(ty: &Ty, op: usize, l: i128, r: i128) -> Result<i128, &'static str> {
-    let Ty::Int(int) = *ty else {
-        unreachable!("arithmetic_value expects an integer type");
-    };
+    let int = ty.expect_int();
     if op >= 3 && r == 0 {
         return Err("division by zero");
     }
@@ -449,7 +447,7 @@ impl Gen<'_> {
             .into_iter()
             .filter(|&rewrite| (rewrite != Rewrite::Let || can_bind) && allowed(rewrite, &site));
         let count = rewrites.clone().count();
-        if count == 0 || self.rewrite_pick(8) != 7 {
+        if self.rewrite_pick(8) != 7 {
             return;
         }
         let pick = self.rewrite_pick(count);
@@ -504,9 +502,7 @@ impl Gen<'_> {
                     rules.extend([Rule::Convert, Rule::Convert]);
                 }
                 rules.extend([Rule::Wrapping, Rule::Wrapping, Rule::Wrapping]);
-                if has_conversion_source(ty, true) {
-                    rules.extend([Rule::Fallible, Rule::Fallible]);
-                }
+                rules.extend([Rule::Fallible, Rule::Fallible]);
                 rules.extend([
                     Rule::Math,
                     Rule::Math,
@@ -665,9 +661,7 @@ impl Gen<'_> {
                 }
             }
             Rule::BitNot => {
-                let Ty::Int(int) = *ty else {
-                    unreachable!("BitNot only targets integer types");
-                };
+                let int = ty.expect_int();
                 self.w.text("(~(");
                 self.ctx.synth = synth;
                 let operand = self.expr(ty, max);
@@ -901,9 +895,7 @@ impl Gen<'_> {
     /// `E.V`, `E.V(a, b)` or `E.V(l: a, m: b)` within `max`, of any variant but `except`. A
     /// variant that holds the enum itself comes only while fuel lasts, so a value ends.
     pub(crate) fn variant(&mut self, ty: &Ty, max: u64, except: Option<usize>) -> Info {
-        let Ty::Enum { id, .. } = *ty else {
-            unreachable!("only an enum has variants")
-        };
+        let id = ty.expect_enum();
         let fitting = |g: &Self, recursive: bool| -> Vec<usize> {
             let variants = &g.scope.enums[id].variants;
             (0..variants.len())
@@ -1010,8 +1002,8 @@ impl Gen<'_> {
         self.ctx.synth = true;
         let receiver = self.expr(&Ty::Array(Box::new(ty.clone())), MAX_SIZE);
         self.w.text(").sum())");
-        // An integer sum may overflow.
-        Info::of(&[receiver], 0, matches!(ty, Ty::Float(_)))
+        // No `Iterable` method is pure (user `next` can have side effects).
+        Info::of(&[receiver], 0, false)
     }
 
     /// `((a).contains(v))`.
@@ -1055,7 +1047,10 @@ impl Gen<'_> {
         synth: bool,
         mut open: Option<super::OpenLocal>,
     ) -> Info {
-        let least = if synth || open.is_some() {
+        if *element == Ty::Int(IntType::U8) && open.is_none() && self.pick(3) == 0 {
+            return self.byte_string_literal(max, synth);
+        }
+        let least = if synth {
             element.least()
         } else {
             element.floor()
@@ -1095,9 +1090,7 @@ impl Gen<'_> {
 
     /// `[v; n]`, with a literal `n` of at most `MAX_BOUND`, so a `for` may run over it.
     pub(crate) fn fill(&mut self, ty: &Ty, max: u64, synth: bool) -> Info {
-        let Ty::Array(element) = ty else {
-            unreachable!("only an array is filled")
-        };
+        let element = ty.expect_array();
         let least = if synth {
             element.least()
         } else {
@@ -1140,24 +1133,24 @@ impl Gen<'_> {
                 Some(Info::leaf(0))
             }
             Ty::Array(element) => {
-                let fill_none = matches!(&**element, Ty::Optional(_));
-                let fill_int = matches!(&**element, Ty::Int(_));
-                if (fill_none || fill_int) && self.pick(3) == 0 {
+                if matches!(&**element, Ty::Optional(_) | Ty::Int(_)) && self.pick(3) == 0 {
                     let len = self.upto(max.min(MAX_BOUND));
                     self.w.text("[");
-                    let val_info = if fill_none {
-                        self.w.text("None");
-                        Info::leaf(0)
-                    } else if let Ty::Int(int) = **element
-                        && int.is_signed()
-                    {
-                        let n = self.int(0, 127);
-                        self.w.text(&n.to_string());
-                        Info::literal(0, Some(i128::from(n)))
-                    } else {
-                        let (text, value) = self.u8_literal();
-                        self.w.text(&text);
-                        Info::literal(0, Some(value))
+                    let val_info = match &**element {
+                        Ty::Optional(_) => {
+                            self.w.text("None");
+                            Info::leaf(0)
+                        }
+                        Ty::Int(int) if int.is_signed() => {
+                            let n = self.int(0, 127);
+                            self.w.text(&n.to_string());
+                            Info::literal(0, Some(i128::from(n)))
+                        }
+                        _ => {
+                            let (text, value) = self.u8_literal();
+                            self.w.text(&text);
+                            Info::literal(0, Some(value))
+                        }
                     };
                     self.w.text(&format!("; {len}]"));
                     Some(Info {
@@ -1222,10 +1215,8 @@ impl Gen<'_> {
 
     /// `read_line()` or a fallible conversion of `CONVERSIONS` as the optional it gives.
     fn raw(&mut self, ty: &Ty) -> Info {
-        let Ty::Optional(payload) = ty else {
-            unreachable!("only an optional is raw")
-        };
-        if **payload == Ty::String {
+        let payload = ty.expect_optional();
+        if *payload == Ty::String {
             self.w.text("read_line()");
             return Info::of(&[], LINE, false);
         }
@@ -1295,11 +1286,9 @@ impl Gen<'_> {
 
     /// `chars`, `bytes` or `words` of a `string`, as the array's element wants.
     fn split(&mut self, ty: &Ty, max: u64) -> Info {
-        let Ty::Array(element) = ty else {
-            unreachable!("only an array is split")
-        };
+        let element = ty.expect_array();
         // A char is at most 4 bytes, and the words of `n` chars at most `n + 1` in size.
-        let (method, chars) = match **element {
+        let (method, chars) = match *element {
             Ty::Char => ("chars", max),
             Ty::Int(IntType::U8) => ("bytes", max / 4),
             _ => ("words", max - 1),
@@ -1307,7 +1296,7 @@ impl Gen<'_> {
         self.w.text("((");
         let receiver = self.expr(&Ty::String, chars);
         self.w.text(&format!(").{method}())"));
-        let size = match **element {
+        let size = match *element {
             Ty::Char => receiver.size,
             Ty::Int(IntType::U8) => 4 * receiver.size,
             _ => receiver.size + 1,
@@ -1356,9 +1345,7 @@ impl Gen<'_> {
     /// `i` and `j`: so `0 <= a <= b <= xs.len()` for any length. `..=b - 1` and `a..=b - 1` are
     /// the `..=` forms; `a..=a - 1` is an empty range in bounds. A block binds `a`.
     fn slice(&mut self, ty: &Ty, max: u64) -> Info {
-        let Ty::Array(element) = ty else {
-            unreachable!("only an array is sliced")
-        };
+        let element = ty.expect_array();
         let vars: Vec<usize> = (0..self.scope.vars.len())
             .filter(|&v| self.scope.vars[v].ty == *ty && self.scope.vars[v].size <= max)
             .collect();
@@ -1639,6 +1626,11 @@ impl Gen<'_> {
     fn written_literal(&mut self, ty: &Ty, max: u64, synth: bool) -> (Info, bool) {
         match ty {
             Ty::Int(int) => {
+                if *int == IntType::U8 && self.pick(3) == 2 {
+                    let (text, value) = self.byte_literal();
+                    self.w.text(&text);
+                    return (Info::literal(0, Some(value)), false);
+                }
                 // `T.min`, `T.max`, and SE-0213 `T(lit)` are self-typed.
                 let typed = !self.ctx.bare && (synth && *int != IntType::I64 || self.pick(6) == 5);
                 let (text, value) = self.int_literal_for(*int, typed);
@@ -1665,8 +1657,39 @@ impl Gen<'_> {
             Ty::String => {
                 let len = self.upto(max.min(8));
                 let text = self.string_text(len, STRING_CHARS.len());
-                self.w.text(&format!("\"{text}\""));
-                (Info::literal(len, None), true)
+                if !self.ctx.one_line
+                    && !self.ctx.bare
+                    && max >= 4
+                    && self.cu.choose_index(8).unwrap_or(0) >= 3
+                {
+                    let safe_len = len.min(max - 3);
+                    let safe: String = (0..safe_len)
+                        .map(|_| STRING_CHARS[self.cu.choose_index(ASCII_CHARS).unwrap_or(0)])
+                        .collect();
+                    let (written, actual_len) = match self.cu.choose_index(5).unwrap_or(0) {
+                        0 => (format!("r\"{safe}\""), safe_len),
+                        1 => (format!("r#\"{safe}\"\"#"), safe_len + 1),
+                        2 => {
+                            let half = safe_len / 2;
+                            let part =
+                                &safe[..usize::try_from(half).expect("half should fit in usize")];
+                            (
+                                format!("\"\"\"\n    {part}\\\n    {part}\n    \"\"\""),
+                                half * 2,
+                            )
+                        }
+                        3 => (format!("r\"\"\"\n    {safe}\\n\n    \"\"\""), safe_len + 2),
+                        _ => (
+                            format!("r#\"\"\"\n    {safe}\"\"\"\n    \"\"\"#"),
+                            safe_len + 3,
+                        ),
+                    };
+                    self.w.text(&written);
+                    (Info::literal(actual_len, None), true)
+                } else {
+                    self.w.text(&format!("\"{text}\""));
+                    (Info::literal(len, None), true)
+                }
             }
             Ty::Struct { .. } => (self.object(ty), false),
             Ty::Enum { .. } => (self.variant(ty, max, None), false),
@@ -1735,6 +1758,58 @@ impl Gen<'_> {
             _ => format!("{n:#b}"),
         };
         (text, i128::from(n))
+    }
+
+    /// A byte literal (`b'a'` or `b'\xHH'`) of concrete type `u8`, and its value.
+    fn byte_literal(&mut self) -> (String, i128) {
+        let n = u8::try_from(self.int(0, 255)).expect("0..=255 should fit in u8");
+        let text = if n.is_ascii_alphanumeric() && self.pick(2) == 0 {
+            format!("b'{}'", n as char)
+        } else {
+            format!("b'\\x{n:02x}'")
+        };
+        (text, i128::from(n))
+    }
+
+    /// `len` random ASCII characters safe inside byte strings and raw byte strings.
+    fn ascii_bytes(&mut self, len: u64) -> String {
+        (0..len)
+            .map(|_| STRING_CHARS[self.cu.choose_index(ASCII_CHARS).unwrap_or(0)])
+            .collect()
+    }
+
+    /// A byte string literal (`b"..."`, `br"..."`, or `br#"..."#`) of type `[u8]`.
+    fn byte_string_literal(&mut self, max: u64, synth: bool) -> Info {
+        let form = if synth && max >= 1 {
+            1 + self.pick(3)
+        } else if max == 0 {
+            0
+        } else {
+            self.pick(4)
+        };
+        let (written, actual_len) = match form {
+            0 => (String::from("b\"\""), 0),
+            1 if max >= 2 => {
+                let len = self.upto((max - 2).min(6));
+                let ascii = self.ascii_bytes(len);
+                (format!("b\"{ascii}\\x00\\xff\""), len + 2)
+            }
+            2 if max >= 2 => {
+                let len = self.upto((max - 2).min(6));
+                let ascii = self.ascii_bytes(len);
+                (format!("br\"{ascii}\\n\""), len + 2)
+            }
+            _ => {
+                let len = self.upto(max.saturating_sub(1).min(6));
+                let ascii = self.ascii_bytes(len);
+                (format!("br#\"{ascii}\"\"#"), len + 1)
+            }
+        };
+        self.w.text(&written);
+        Info {
+            len: actual_len,
+            ..Info::leaf(actual_len)
+        }
     }
 
     /// A literal of integer width `int`, optionally wrapped as SE-0213 `T(lit)` or `T.min`/`T.max`.
@@ -2059,9 +2134,7 @@ impl Gen<'_> {
     }
 
     fn bitwise(&mut self, ty: &Ty, synth: bool) -> Info {
-        let Ty::Int(int) = *ty else {
-            unreachable!("bitwise only targets integer types");
-        };
+        let int = ty.expect_int();
         let operand = |g: &mut Self, first: bool| {
             if g.pick(4) != 0 {
                 let (text, value) = g.int_literal_for(int, first && synth && int != IntType::I64);
@@ -2099,9 +2172,7 @@ impl Gen<'_> {
     }
 
     fn shift(&mut self, ty: &Ty, synth: bool) -> Info {
-        let Ty::Int(int) = *ty else {
-            unreachable!("shift only targets integer types");
-        };
+        let int = ty.expect_int();
         self.w.text("(");
         let lhs = if self.pick(4) != 0 {
             let (text, value) = self.int_literal_for(int, synth && int != IntType::I64);
@@ -2203,9 +2274,7 @@ impl Gen<'_> {
 
     /// `T(wrapping: e)` from any other active integer width.
     fn wrapping_convert(&mut self, ty: &Ty) -> Info {
-        let Ty::Int(to) = *ty else {
-            unreachable!("wrapping conversions only target integer types")
-        };
+        let to = ty.expect_int();
         let sources: Vec<IntType> = NumberType::ACTIVE
             .iter()
             .filter_map(|num| match num {
@@ -2332,12 +2401,8 @@ impl Gen<'_> {
 
     /// A checked integer method returning `T?`.
     fn checked_math(&mut self, ty: &Ty) -> Info {
-        let Ty::Optional(payload) = ty else {
-            unreachable!("checked_math only targets optional integer types")
-        };
-        let Ty::Int(int) = **payload else {
-            unreachable!("checked_math only targets optional integer types")
-        };
+        let payload = ty.expect_optional();
+        let int = payload.expect_int();
         let signed_unary: &[&str] = if int.is_signed() {
             SIGNED_CHECKED_UNARY
         } else {
@@ -2441,10 +2506,8 @@ impl Gen<'_> {
     /// Static `T.from_{le,be,ne}_bytes([u8])` across all 10 number widths.
     fn gen_from_bytes(&mut self, ty: &Ty) -> Info {
         const ENDIANS: &[&str] = &["le", "be", "ne"];
-        let Ty::Optional(payload) = ty else {
-            unreachable!("from_bytes only targets optional numeric types")
-        };
-        let name = match **payload {
+        let payload = ty.expect_optional();
+        let name = match *payload {
             Ty::Int(int) => int.name(),
             Ty::Float(float) => float.name(),
             _ => unreachable!("from_bytes only targets optional numeric types"),
@@ -2488,6 +2551,9 @@ impl Gen<'_> {
     /// `"text{part:spec}..."`, the parts' printed lengths summed within `max`.
     pub(crate) fn interpolate(&mut self, max: u64) -> Info {
         let one_line = std::mem::replace(&mut self.ctx.one_line, true);
+        let sites_before = self.w.out.sites.len();
+        let prog_at = self.w.out.program.len();
+        let rew_at = self.w.out.rewritten.len();
         self.w.text("\"");
         let mut size = 0;
         let mut parts = Vec::new();
@@ -2568,7 +2634,23 @@ impl Gen<'_> {
             }
             parts.push(info);
         }
-        self.w.text("\"");
+        if !one_line
+            && !self.ctx.bare
+            && self.w.out.sites.len() == sites_before
+            && self.cu.choose_index(4).unwrap_or(0) == 3
+        {
+            self.w
+                .out
+                .program
+                .replace_range(prog_at..=prog_at, "\"\"\"\n    ");
+            self.w
+                .out
+                .rewritten
+                .replace_range(rew_at..=rew_at, "\"\"\"\n    ");
+            self.w.text("\\\n    \"\"\"");
+        } else {
+            self.w.text("\"");
+        }
         self.ctx.one_line = one_line;
         Info::of(&parts, size, true)
     }
@@ -2904,13 +2986,11 @@ impl Gen<'_> {
     /// A `T` where a `T?` is expected. A value converts through one `?` only, so a `T` that is
     /// an optional is a name: the expected `T?` would reach into any other form of it.
     fn wrap(&mut self, ty: &Ty, max: u64) -> Info {
-        let Ty::Optional(payload) = ty else {
-            unreachable!("only an optional wraps")
-        };
+        let payload = ty.expect_optional();
         // `Some(x)` and `Option.Some(x)` convert as `x` does.
         let open = ["", "Some(", "Option.Some("][self.pick(3)];
         self.w.text(open);
-        let value = if matches!(**payload, Ty::Optional(_)) {
+        let value = if matches!(*payload, Ty::Optional(_)) {
             self.name(payload, max)
         } else {
             self.expr(payload, max)
@@ -3175,17 +3255,15 @@ impl Gen<'_> {
     /// value, now and then `Some(v)` or `Some(_)`; and now and then `None` among them. Exhaustive
     /// when `None` and each value are in arms without a guard.
     fn optional_arms(&mut self, ty: &Ty) -> (Vec<Arm>, bool) {
-        let Ty::Optional(payload) = ty else {
-            unreachable!("only an optional has a payload")
-        };
-        let (inner, mut covered) = match &**payload {
+        let payload = ty.expect_optional();
+        let (inner, mut covered) = match payload {
             Ty::Optional(_) => self.optional_arms(payload),
             Ty::Bool => self.bool_arms(ArmCount::Any),
             Ty::String => (self.word_arms(), false),
             Ty::Enum { .. } => self.variant_arms(payload, ArmCount::Any),
             _ => (self.range_arms(payload), false),
         };
-        let nested = matches!(**payload, Ty::Optional(_));
+        let nested = matches!(*payload, Ty::Optional(_));
         let mut arms = Vec::new();
         for arm in inner {
             let pattern = if nested || self.pick(2) == 0 {
@@ -3202,7 +3280,7 @@ impl Gen<'_> {
                 "_".to_string()
             } else {
                 let name = self.scope.fresh("v");
-                binds.push((name.clone(), (**payload).clone()));
+                binds.push((name.clone(), payload.clone()));
                 name
             };
             arms.push(Arm {
@@ -3334,11 +3412,20 @@ impl Gen<'_> {
     /// a literal, `lo..hi`, `lo..=hi`, or, if `alternatives`, `lo | n`; and the least value
     /// above every value it matches.
     fn range_pattern(&mut self, ty: &Ty, lo: i64, alternatives: bool) -> (String, i64) {
+        let use_byte = *ty == Ty::Int(IntType::U8) && self.pick(2) == 0;
         let text = |n: i64| match ty {
             Ty::Char => format!(
                 "'{}'",
                 char::from(u8::try_from(n).expect("a tested char should be a letter"))
             ),
+            Ty::Int(IntType::U8) if use_byte => {
+                let b = u8::try_from(n).expect("a tested u8 pattern should fit in u8");
+                if b.is_ascii_alphanumeric() {
+                    format!("b'{}'", b as char)
+                } else {
+                    format!("b'\\x{b:02x}'")
+                }
+            }
             _ => n.to_string(),
         };
         match self.pick(if alternatives { 4 } else { 3 }) {
@@ -3362,9 +3449,7 @@ impl Gen<'_> {
     /// which then bind nothing; exhaustive when each variant is in an arm without a guard whose
     /// pattern matches each of its values.
     fn variant_arms(&mut self, ty: &Ty, min_arms: ArmCount) -> (Vec<Arm>, bool) {
-        let Ty::Enum { id, .. } = *ty else {
-            unreachable!("only an enum has variants")
-        };
+        let id = ty.expect_enum();
         let count = self.scope.enums[id].variants.len();
         let mut left: Vec<usize> = (0..count).collect();
         let mut covered = 0;
@@ -3400,9 +3485,7 @@ impl Gen<'_> {
 
     /// `V` or `E.V` of the variant `v` of the enum `ty`.
     fn variant_head(&mut self, ty: &Ty, v: usize) -> String {
-        let Ty::Enum { id, .. } = *ty else {
-            unreachable!("only an enum has variants")
-        };
+        let id = ty.expect_enum();
         let name = self.scope.enums[id].variants[v].name.clone();
         if self.pick(2) == 0 {
             name
@@ -3480,9 +3563,7 @@ impl Gen<'_> {
         mut binds: Option<&mut Vec<(String, Ty)>>,
         depth: u32,
     ) -> (String, bool) {
-        let Ty::Enum { id, .. } = *ty else {
-            unreachable!("only an enum has variants")
-        };
+        let id = ty.expect_enum();
         let fields = self.scope.enums[id].variants[v].fields.clone();
         let mut text = self.variant_head(ty, v);
         if fields.is_empty() {
@@ -3602,35 +3683,24 @@ fn seed_type_to_ty(ty: crate::types::Type) -> Option<Ty> {
     }
 }
 
+fn conversion_sources(ty: &Ty, fallible: bool) -> impl Iterator<Item = Ty> {
+    let to = ty_to_seed_type(ty);
+    CONVERSIONS
+        .iter()
+        .filter(move |rule| Some(rule.to) == to && rule.fallible == fallible)
+        .filter_map(|rule| seed_type_to_ty(rule.from))
+}
+
 fn has_conversion_source(ty: &Ty, fallible: bool) -> bool {
-    let Some(to) = ty_to_seed_type(ty) else {
-        return false;
-    };
-    CONVERSIONS.iter().any(|rule| {
-        rule.to == to && rule.fallible == fallible && seed_type_to_ty(rule.from).is_some()
-    })
+    conversion_sources(ty, fallible).next().is_some()
 }
 
 fn exact_sources(ty: &Ty) -> Vec<Ty> {
-    let Some(to) = ty_to_seed_type(ty) else {
-        return Vec::new();
-    };
-    CONVERSIONS
-        .iter()
-        .filter(|rule| rule.to == to && !rule.fallible)
-        .filter_map(|rule| seed_type_to_ty(rule.from))
-        .collect()
+    conversion_sources(ty, false).collect()
 }
 
 fn fallible_sources(ty: &Ty) -> Vec<Ty> {
-    let Some(to) = ty_to_seed_type(ty) else {
-        return Vec::new();
-    };
-    CONVERSIONS
-        .iter()
-        .filter(|rule| rule.to == to && rule.fallible)
-        .filter_map(|rule| seed_type_to_ty(rule.from))
-        .collect()
+    conversion_sources(ty, true).collect()
 }
 
 /// The type of the member that `o?.m` reads to give `ty`, an optional: its payload, or `ty`
@@ -4651,5 +4721,36 @@ mod tests {
         }
         assert!(saw_non_bool, "sweep should test non-bool scrutinees");
         assert!(saw_enum, "sweep should test enum scrutinees");
+    }
+
+    #[test]
+    fn unit_negate_local_and_seed_type_edges_should_be_handled() {
+        let g = Gen::new(&[0; 16]);
+        assert!(!g.loop_fits(&Ty::Unit, 0));
+        let mut rules = Vec::new();
+        g.compound_rules(&Ty::Unit, 0, false, &mut rules);
+        assert!(!rules.iter().any(|r| matches!(r, Rule::Coalesce)));
+        assert_eq!(super::seed_type_to_ty(crate::types::Type::BOOL), None);
+
+        // `Rule::Negate` on a local `i64` var (so `operand.value` is `None`).
+        let mut saw_local = false;
+        for byte in 0..=255_u8 {
+            let bytes = [byte; 8];
+            let mut g2 = Gen::new(&bytes);
+            g2.scope.vars.push(Var::new(
+                "n".to_string(),
+                Ty::Int(IntType::I64),
+                false,
+                1,
+                0,
+                0,
+            ));
+            let info = g2.rule(Rule::Negate, &Ty::Int(IntType::I64), MAX_SIZE, false);
+            if info.value.is_none() && g2.w.out.program.contains('n') {
+                saw_local = true;
+                break;
+            }
+        }
+        assert!(saw_local, "Negate should pick local i64 variable");
     }
 }

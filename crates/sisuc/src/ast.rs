@@ -1,6 +1,7 @@
 //! The syntax tree, and its S-expression printer used by `--emit ast` and the parser tests.
 
 use std::fmt;
+use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
@@ -591,6 +592,10 @@ pub(crate) enum ExprKind {
     Bool(bool),
     /// A `char` literal, decoded.
     Char(char),
+    /// A byte literal (`b'a'`), decoded.
+    Byte(u8),
+    /// A byte string literal (`b"..."`, `br"..."`, `br#"..."#`), decoded.
+    ByteStr(Arc<[u8]>),
     /// A string literal, or a text piece of an interpolation, decoded.
     Str(String),
     /// A string literal with interpolations: its text pieces as `Str` parts, without empty ones,
@@ -729,6 +734,27 @@ pub(crate) enum ExprKind {
     Continue {
         label: Option<Ident>,
     },
+    /// `x => body`, `(a, b) => body`, or `() => body`.
+    Closure(Box<Closure>),
+}
+
+/// A closure expression: `x => body`, `(a, b) => body`, or `() => body`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Closure {
+    pub(crate) params: Vec<ClosureParam>,
+    /// The parameter list span, including parentheses when written.
+    pub(crate) params_span: Span,
+    /// The `=>` token.
+    pub(crate) arrow: Span,
+    pub(crate) body: Expr,
+}
+
+/// One parameter of a closure: `[mut | move] name [: Type]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClosureParam {
+    pub(crate) mode: ParamMode,
+    pub(crate) name: Ident,
+    pub(crate) ty: Option<TypeExpr>,
 }
 
 /// One line of a `match`: `pattern ["if" guard] => body`. The guard covers every alternative of
@@ -786,6 +812,7 @@ pub(crate) enum Literal {
         negative: Option<Span>,
     },
     Char(char),
+    Byte(u8),
     Str(String),
     Bool(bool),
 }
@@ -1347,6 +1374,21 @@ impl fmt::Display for Enum {
     }
 }
 
+impl fmt::Display for ClosureParam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.mode {
+            ParamMode::Plain => {}
+            ParamMode::Mut => f.write_str("mut ")?,
+            ParamMode::Move => f.write_str("move ")?,
+        }
+        f.write_str(self.name.name.as_str())?;
+        if let Some(ty) = &self.ty {
+            write!(f, ": {ty}")?;
+        }
+        Ok(())
+    }
+}
+
 impl fmt::Display for Arm {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "(arm {}", self.pattern)?;
@@ -1372,6 +1414,7 @@ impl fmt::Display for Literal {
                 }
             }
             Literal::Char(c) => write!(f, "{c:?}"),
+            Literal::Byte(b) => write!(f, "b'\\x{b:02x}'"),
             Literal::Str(s) => write!(f, "{s:?}"),
             Literal::Bool(b) => write!(f, "{b}"),
         }
@@ -1595,6 +1638,8 @@ impl fmt::Display for Expr {
             ExprKind::Float(x) => write!(f, "{x}"),
             ExprKind::Bool(b) => write!(f, "{b}"),
             ExprKind::Char(c) => write!(f, "{c:?}"),
+            ExprKind::Byte(b) => write!(f, "b'\\x{b:02x}'"),
+            ExprKind::ByteStr(bs) => write!(f, "b\"{}\"", bs.escape_ascii()),
             ExprKind::Str(s) => write!(f, "{s:?}"),
             ExprKind::Interpolate(parts) => {
                 f.write_str("(interp")?;
@@ -1704,6 +1749,16 @@ impl fmt::Display for Expr {
             } => write!(f, "(break{} {value})", Label(label)),
             ExprKind::Continue { label } => write!(f, "(continue{})", Label(label)),
             ExprKind::Block(block) => write!(f, "{block}"),
+            ExprKind::Closure(closure) => {
+                f.write_str("(closure (")?;
+                for (i, param) in closure.params.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(" ")?;
+                    }
+                    param.fmt(f)?;
+                }
+                write!(f, ") {})", closure.body)
+            }
         }
     }
 }

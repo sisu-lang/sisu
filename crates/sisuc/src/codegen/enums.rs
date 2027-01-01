@@ -704,9 +704,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
         ty: Type,
         boxed: bool,
     ) -> (PointerValue<'ctx>, Type, bool) {
-        let TypeKind::Optional(payload) = ty.kind() else {
-            unreachable!("mir should project `some` only out of an optional")
-        };
+        let payload = crate::types::expect_optional(ty);
         if !boxed {
             return (self.optional_value_place(ty, address), payload, false);
         }
@@ -806,9 +804,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             let value = self.boxed_value(self.layer_place(ty, slot, 1), payload);
             return self.optional(ty, flag, value);
         }
-        let TypeKind::Optional(inner) = ty.kind() else {
-            unreachable!("only a boxed optional field should be read by its storage")
-        };
+        let inner = crate::types::expect_optional(ty);
         let boxed = self
             .builder
             .build_load(self.context.ptr_type(AddressSpace::default()), slot, "box")
@@ -881,9 +877,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             let (value, token) = self.take_layers_token(self.layer_place(ty, slot, 1), payload);
             (self.optional(ty, one, value), token)
         } else {
-            let TypeKind::Optional(inner) = ty.kind() else {
-                unreachable!("only a boxed optional field should be taken by its storage")
-            };
+            let inner = crate::types::expect_optional(ty);
             let boxed = self
                 .builder
                 .build_load(ptr_type, slot, "box")
@@ -1608,12 +1602,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
                         let id = enum_of(projected_ty);
                         self.program.enums[id.0].variants[variant].fields[field].ty
                     }
-                    Projection::Some => {
-                        let TypeKind::Optional(inner) = projected_ty.kind() else {
-                            unreachable!("`Some` should project an optional type")
-                        };
-                        inner
-                    }
+                    Projection::Some => crate::types::expect_optional(projected_ty),
                     Projection::Index { .. } | Projection::StructField { .. } | Projection::Box => {
                         unreachable!("lowering should make a token only of a payload or optional")
                     }

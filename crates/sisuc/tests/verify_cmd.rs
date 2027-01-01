@@ -2514,3 +2514,289 @@ fn verify_should_handle_deep_optional_write_chain_without_stack_overflow() {
     assert_eq!(summary["gates"]["tests"], "pass", "{summary}");
     assert_eq!(summary["passed"], true, "{summary}");
 }
+
+/// GIVEN a user function containing a closure with an `if` branch and a nested closure with an `if`
+///   branch, plus a closure inside `@test`
+/// WHEN `sisu verify --all-coverage` runs with only one branch tested
+/// THEN coverage fails and reports the missed closure branches while ignoring the `@test` closure
+/// AND when tests cover every branch in both closures, `sisu verify` passes at 100%
+#[test]
+fn verify_should_track_branch_and_nested_coverage_in_closures() {
+    let body = "\
+fn classify(x: i64) -> i64 {
+    let outer = (n: i64) => {
+        let inner = (m: i64) => {
+            if m > 10 {
+                m
+            } else {
+                0
+            }
+        }
+        if n > 0 {
+            inner(n)
+        } else {
+            -1
+        }
+    }
+    outer(x)
+}
+
+@test
+fn partial_only() {
+    let in_test = (v: i64) => if v > 0 { v } else { 0 }
+    assert(in_test(1) == 1)
+    assert(classify(20) == 20)
+}
+";
+    let full = format!(
+        "{body}\n@test\nfn cover_else_branches() {{\n    assert(classify(5) == 0)\n    assert(classify(-3) == -1)\n}}\n"
+    );
+    let dir = TempDir::new(
+        "closure_verify_coverage",
+        &[("partial.sisu", body), ("full.sisu", &full)],
+    );
+
+    let p_out = run_sisu(
+        dir.path(),
+        &[
+            "verify",
+            "--no-asan",
+            "--all-coverage",
+            "--format",
+            "json",
+            "partial.sisu",
+        ],
+    );
+    assert_eq!(p_out.status.code(), Some(1), "{p_out:?}");
+    let p_lines = parse_json_lines(&p_out.stdout);
+    let p_misses = misses(&p_lines);
+    assert!(
+        p_misses
+            .iter()
+            .any(|(kind, line, _)| kind == "if_else" && *line == 6),
+        "expected missed nested closure else branch at line 6: {p_misses:?}"
+    );
+    assert!(
+        p_misses
+            .iter()
+            .any(|(kind, line, _)| kind == "if_else" && *line == 12),
+        "expected missed outer closure else branch at line 12: {p_misses:?}"
+    );
+    assert!(
+        !p_misses.iter().any(|(_, line, _)| *line >= 20),
+        "closure inside @test must stay excluded from coverage: {p_misses:?}"
+    );
+    let p_summary = p_lines.last().expect("terminal verify_summary");
+    assert_eq!(p_summary["gates"]["coverage"], "fail", "{p_summary}");
+
+    let f_out = run_sisu(
+        dir.path(),
+        &[
+            "verify",
+            "--no-asan",
+            "--all-coverage",
+            "--format",
+            "json",
+            "full.sisu",
+        ],
+    );
+    assert_eq!(f_out.status.code(), Some(0), "{f_out:?}");
+    let f_lines = parse_json_lines(&f_out.stdout);
+    let f_summary = f_lines.last().expect("terminal verify_summary");
+    assert_eq!(f_summary["gates"]["coverage"], "pass", "{f_summary}");
+    assert_eq!(f_summary["counts"]["coverage_pct"], 100.0, "{f_summary}");
+    assert_eq!(f_summary["passed"], true, "{f_summary}");
+}
+
+/// GIVEN a valid test program verified when temp dir creation or linking fails
+/// WHEN `sisu verify` runs with an invalid `TMPDIR` or a failing `cc` on `PATH`
+/// THEN verification exits non-zero and marks the `tests` gate as failed
+#[test]
+fn verify_should_fail_tests_gate_when_linker_is_missing_or_fails() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let src = "@test\nfn ok() { assert(1 == 1) }\n";
+    let dir = TempDir::new("verify_bad_linker", &[("ok.sisu", src)]);
+
+    let missing_tmp = dir.path().join("no_such_tmp");
+    let out_tmp = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .current_dir(dir.path())
+        .env("TMPDIR", &missing_tmp)
+        .args(["verify", "--no-asan", "--format", "json", "ok.sisu"])
+        .output()
+        .expect("runs sisu verify");
+    assert_eq!(out_tmp.status.code(), Some(1), "{out_tmp:?}");
+    let lines = parse_json_lines(&out_tmp.stdout);
+    let summary = lines.last().expect("terminal summary");
+    assert_eq!(summary["gates"]["check"], "pass", "{summary}");
+    assert_eq!(summary["gates"]["tests"], "fail", "{summary}");
+
+    let fake_bin = dir.path().join("fake_bin");
+    fs::create_dir(&fake_bin).expect("creates fake_bin");
+    let fake_cc = fake_bin.join("cc");
+    // Pass `probe_linker` (`cc --version`), then fail the actual link invocation.
+    fs::write(
+        &fake_cc,
+        "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = \"--version\" ] && exit 0; done\nexit 1\n",
+    )
+    .expect("writes fake cc");
+    fs::set_permissions(&fake_cc, fs::Permissions::from_mode(0o755))
+        .expect("marks fake cc executable");
+    let path_env = format!(
+        "{}:{}",
+        fake_bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let failed = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .current_dir(dir.path())
+        .env("PATH", path_env)
+        .args(["verify", "--no-asan", "--format", "json", "ok.sisu"])
+        .output()
+        .expect("runs sisu verify with failing cc");
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    let failed_lines = parse_json_lines(&failed.stdout);
+    let failed_summary = failed_lines.last().expect("terminal summary");
+    assert_eq!(failed_summary["gates"]["tests"], "fail", "{failed_summary}");
+}
+
+/// GIVEN valid programs and CLI invocations with `/dev/full`, closed stdout, or `TMPDIR` errors
+/// WHEN `sisu verify`, `sisu test`, `sisu run`, and `sisu --bogus-flag` run
+/// THEN `coverage.rs` covers safe-method `IfSome` and `MutCall.setup`, `else if` branches cover
+/// `mir/lower.rs`, and I/O / cache / temp-dir failures return non-zero cleanly
+#[cfg(target_os = "linux")]
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "CLI coverage cases share one temporary directory and compiled fixtures"
+)]
+fn cli_should_cover_verify_safe_setup_dev_full_and_run_non_verbose_errors() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Stdio;
+
+    let cov_src = "\
+struct Box { n: i64 }
+extend Box { fn get(self) -> i64 { self.n } }
+fn bump(mut x: i64) { x += 1 }
+fn idx() -> i64 { 0 }
+fn exercise(o: Box?, mut xs: [i64], a: bool, b: bool) -> i64 {
+    let v = o?.get() ?? 0
+    bump(mut xs[idx()])
+    let k = if a { 1 } else if b { 2 } else { 3 }
+    v + k + xs[0]
+}
+@test
+fn t() {
+    let mut xs = [1]
+    assert(exercise(Box(n: 5), mut xs, true, false) == 8)
+    assert(exercise(None, mut xs, false, true) == 5)
+    assert(exercise(None, mut xs, false, false) == 7)
+}
+";
+    let dir = TempDir::new("cli_dev_full_and_cov", &[("cov.sisu", cov_src)]);
+    let ok = run_sisu(
+        dir.path(),
+        &["verify", "--no-asan", "--format", "json", "cov.sisu"],
+    );
+    assert_eq!(ok.status.code(), Some(0), "{ok:?}");
+
+    // `/dev/full` on stderr and stdout for `--bogus-flag`, `test`, `test --list`, `verify`, `run`.
+    if let Ok(full_err) = fs::OpenOptions::new().write(true).open("/dev/full") {
+        let bogus = sisu_cmd()
+            .current_dir(dir.path())
+            .arg("--bogus-flag")
+            .stderr(Stdio::from(full_err))
+            .output()
+            .expect("runs bogus flag");
+        assert!(!bogus.status.success());
+
+        for args in [
+            &["test", "--list", "cov.sisu"][..],
+            &["test", "cov.sisu"],
+            &["verify", "--no-asan", "cov.sisu"],
+            &["verify", "--no-asan", "--format", "json", "cov.sisu"],
+        ] {
+            let f_out = fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .expect("opens /dev/full");
+            let f_err = fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .expect("opens /dev/full");
+            let res = sisu_cmd()
+                .current_dir(dir.path())
+                .args(args)
+                .stdout(Stdio::from(f_out))
+                .stderr(Stdio::from(f_err))
+                .output()
+                .expect("runs with /dev/full");
+            assert!(!res.status.success(), "{args:?}");
+        }
+    }
+
+    // Closed stdout pipe (`BrokenPipe`) on `sisu test --list`.
+    let mut child = sisu_cmd()
+        .current_dir(dir.path())
+        .args(["test", "--list", "cov.sisu"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawns test --list");
+    drop(child.stdout.take());
+    let _ = child.wait().expect("waits for child");
+
+    // Non-verbose `sisu run` with read-only cache dir and nonexistent `TMPDIR`.
+    let run_src = "fn main() { print(1) }\n";
+    let bad_src = "fn main() { let x: i64 = \"bad\" }\n";
+    fs::write(dir.path().join("ok.sisu"), run_src).expect("writes ok.sisu");
+    fs::write(dir.path().join("bad.sisu"), bad_src).expect("writes bad.sisu");
+    let ro_cache = dir.path().join("ro_cache");
+    fs::create_dir(&ro_cache).expect("creates ro_cache");
+    fs::set_permissions(&ro_cache, fs::Permissions::from_mode(0o500)).expect("marks ro");
+    let ro_out = sisu_cmd()
+        .current_dir(dir.path())
+        .env("XDG_CACHE_HOME", &ro_cache)
+        .args(["run", "ok.sisu"])
+        .output()
+        .expect("runs with ro cache");
+    assert_eq!(ro_out.status.code(), Some(0), "{ro_out:?}");
+    let bad_tmp = dir.path().join("no_tmp");
+    let tmp_out = sisu_cmd()
+        .current_dir(dir.path())
+        .env("XDG_CACHE_HOME", &ro_cache)
+        .env("TMPDIR", &bad_tmp)
+        .args(["run", "ok.sisu"])
+        .output()
+        .expect("runs with missing tmpdir");
+    assert!(!tmp_out.status.success(), "{tmp_out:?}");
+    let uncached_fail = sisu_cmd()
+        .current_dir(dir.path())
+        .env("XDG_CACHE_HOME", &ro_cache)
+        .args(["run", "bad.sisu"])
+        .output()
+        .expect("runs bad.sisu uncached");
+    assert!(!uncached_fail.status.success(), "{uncached_fail:?}");
+    let verb_cache = dir.path().join("verb_cache");
+    let verb_first = sisu_cmd()
+        .current_dir(dir.path())
+        .env("XDG_CACHE_HOME", &verb_cache)
+        .args(["run", "-v", "ok.sisu"])
+        .output()
+        .expect("runs ok.sisu verbose cold");
+    assert_eq!(verb_first.status.code(), Some(0), "{verb_first:?}");
+    let verb_hit = sisu_cmd()
+        .current_dir(dir.path())
+        .env("XDG_CACHE_HOME", &verb_cache)
+        .args(["run", "-v", "ok.sisu"])
+        .output()
+        .expect("runs ok.sisu verbose hit");
+    assert_eq!(verb_hit.status.code(), Some(0), "{verb_hit:?}");
+    let verb_ro = sisu_cmd()
+        .current_dir(dir.path())
+        .env("XDG_CACHE_HOME", &ro_cache)
+        .args(["run", "-v", "ok.sisu"])
+        .output()
+        .expect("runs ok.sisu verbose ro cache");
+    assert_eq!(verb_ro.status.code(), Some(0), "{verb_ro:?}");
+    fs::set_permissions(&ro_cache, fs::Permissions::from_mode(0o700)).expect("restores perms");
+}

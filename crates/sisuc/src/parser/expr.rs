@@ -2,11 +2,13 @@
 
 use std::mem;
 
+#[cfg(test)]
+use super::CLOSURE_SCANNED;
 use super::pattern::RangeOp;
 use super::{Height, Parser, is_place};
 use crate::ast::{
-    Align, Arg, BinaryOp, Block, CompareOp, Expr, ExprKind, FormatSpec, Ident, Part, Pattern,
-    Range as RangeExpr, Stmt, StmtKind, UnaryOp,
+    Align, Arg, BinaryOp, Block, Closure, ClosureParam, CompareOp, Expr, ExprKind, FormatSpec,
+    Ident, Part, Pattern, Range as RangeExpr, Stmt, StmtKind, UnaryOp,
 };
 use crate::diagnostic::{
     self, ColonBound, Diagnostic, DiagnosticKind, ForeignRange, PowerFix, SpecForm, SpecLimit,
@@ -164,6 +166,24 @@ fn infix_op(kind: &TokenKind) -> Option<(u8, Infix)> {
 /// The level of `**`, which binds as `*` does.
 const POWER_LEVEL: u8 = 8;
 
+/// Returns the first or last operand and operator span of an unparenthesized comparison chain.
+fn compare_edge(expr: &Expr, first: bool) -> Option<(&Expr, Span)> {
+    if is_parenthesized(expr) {
+        return None;
+    }
+    let ExprKind::Compare {
+        operands, op_spans, ..
+    } = &expr.kind
+    else {
+        return None;
+    };
+    if first {
+        Some((&operands[0], op_spans[0]))
+    } else {
+        Some((&operands[operands.len() - 1], op_spans[op_spans.len() - 1]))
+    }
+}
+
 /// Whether `e` has outer parentheses around its full operator span.
 fn is_parenthesized(e: &Expr) -> bool {
     match &e.kind {
@@ -220,6 +240,8 @@ fn power_operand(e: &Expr, tokens: &[Token], right: bool) -> bool {
         ExprKind::Int { negative: None, .. }
         | ExprKind::Bool(_)
         | ExprKind::Char(_)
+        | ExprKind::Byte(_)
+        | ExprKind::ByteStr(_)
         | ExprKind::Str(_) => right,
         _ => parenthesised(tokens),
     }
@@ -281,6 +303,8 @@ fn starts_operand(kind: &TokenKind) -> bool {
             kind,
             TokenKind::Float(_)
                 | TokenKind::Char(_)
+                | TokenKind::Byte(_)
+                | TokenKind::ByteStr(_)
                 | TokenKind::Str(_)
                 | TokenKind::StrHead(_)
                 | TokenKind::Ident(_)
@@ -353,15 +377,192 @@ impl<'a> Parser<'a> {
     /// Runs `parse` with `header` set to `header`, and restores it after, also on an error.
     pub(super) fn headed<T>(&mut self, header: bool, parse: impl FnOnce(&mut Self) -> T) -> T {
         let outer = mem::replace(&mut self.header, header);
+        let outer_closure = if header {
+            self.no_closure
+        } else {
+            mem::replace(&mut self.no_closure, false)
+        };
         let parsed = parse(self);
         self.header = outer;
+        self.no_closure = outer_closure;
         parsed
+    }
+
+    /// Runs `parse` with `no_closure` set, and restores it after, also on an error.
+    pub(super) fn without_closure<T>(
+        &mut self,
+        no_closure: bool,
+        parse: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let outer = mem::replace(&mut self.no_closure, no_closure);
+        let parsed = parse(self);
+        self.no_closure = outer;
+        parsed
+    }
+
+    /// Reads the token kind at `at` and counts the visit for the linearity test.
+    fn scan_closure_tok(&self, at: usize) -> Option<&'a TokenKind> {
+        let token = self.tokens.get(at)?;
+        #[cfg(test)]
+        CLOSURE_SCANNED.set(CLOSURE_SCANNED.get() + 1);
+        Some(&token.kind)
+    }
+
+    /// Whether a closure parameter list followed by `=>` starts at `self.pos`.
+    pub(super) fn closure_follows(&self) -> bool {
+        if self.no_closure {
+            return false;
+        }
+        let mut at = self.pos;
+        match self.scan_closure_tok(at) {
+            Some(TokenKind::Ident(_) | TokenKind::Underscore) => {
+                matches!(self.scan_closure_tok(at + 1), Some(TokenKind::FatArrow))
+            }
+            Some(TokenKind::LParen) => {
+                at += 1;
+                let mut tok = self.scan_closure_tok(at);
+                if matches!(tok, Some(TokenKind::RParen)) {
+                    return matches!(self.scan_closure_tok(at + 1), Some(TokenKind::FatArrow));
+                }
+                loop {
+                    if matches!(tok, Some(TokenKind::Mut | TokenKind::Move)) {
+                        at += 1;
+                        tok = self.scan_closure_tok(at);
+                    }
+                    if !matches!(tok, Some(TokenKind::Ident(_) | TokenKind::Underscore)) {
+                        return false;
+                    }
+                    at += 1;
+                    tok = self.scan_closure_tok(at);
+                    if matches!(tok, Some(TokenKind::Colon)) {
+                        at += 1;
+                        if !self.scan_closure_type(&mut at) {
+                            return false;
+                        }
+                        tok = self.scan_closure_tok(at);
+                    }
+                    match tok {
+                        Some(TokenKind::Comma) => {
+                            at += 1;
+                            tok = self.scan_closure_tok(at);
+                            if matches!(tok, Some(TokenKind::RParen)) {
+                                at += 1;
+                                break;
+                            }
+                        }
+                        Some(TokenKind::RParen) => {
+                            at += 1;
+                            break;
+                        }
+                        _ => return false,
+                    }
+                }
+                matches!(self.scan_closure_tok(at), Some(TokenKind::FatArrow))
+            }
+            _ => false,
+        }
+    }
+
+    /// Scans a closure parameter type through its terminating `,` or `)` at depth 0.
+    fn scan_closure_type(&self, at: &mut usize) -> bool {
+        let mut brackets = 0usize;
+        let mut angles = 0usize;
+        while let Some(kind) = self.scan_closure_tok(*at) {
+            match kind {
+                TokenKind::Comma | TokenKind::RParen if brackets == 0 && angles == 0 => {
+                    return true;
+                }
+                TokenKind::LParen | TokenKind::LBracket => brackets += 1,
+                TokenKind::RParen | TokenKind::RBracket => {
+                    let Some(next) = brackets.checked_sub(1) else {
+                        return false;
+                    };
+                    brackets = next;
+                }
+                TokenKind::Lt => angles += 1,
+                TokenKind::Gt if angles > 0 => angles -= 1,
+                TokenKind::Shr if angles >= 2 => angles -= 2,
+                TokenKind::Gt
+                | TokenKind::Shr
+                | TokenKind::LBrace
+                | TokenKind::RBrace
+                | TokenKind::StrHead(_)
+                | TokenKind::StrTail(_)
+                | TokenKind::Newline
+                | TokenKind::Semicolon
+                | TokenKind::Eof => return false,
+                _ => {}
+            }
+            *at += 1;
+        }
+        false
+    }
+
+    /// Parses a closure expression: `x => body`, `_ => body`, `() => body`, or `(params) => body`.
+    fn closure(&mut self) -> Result<Expr, Diagnostic> {
+        let base = self.depth;
+        let mut reach = base;
+        let (params, params_span) = if self.at(&TokenKind::LParen) {
+            let open = self.bump().span;
+            let mut params = Vec::new();
+            if !self.at(&TokenKind::RParen) {
+                loop {
+                    let mode = self.eat_fn_param_mode();
+                    let name = self.param_name()?;
+                    let ty = if self.eat(&TokenKind::Colon).is_some() {
+                        Some(self.child(base, &mut reach, Self::parse_type)?)
+                    } else {
+                        None
+                    };
+                    params.push(ClosureParam { mode, name, ty });
+                    if self.eat(&TokenKind::Comma).is_none() || self.at(&TokenKind::RParen) {
+                        break;
+                    }
+                }
+            }
+            let close = self.expect(&TokenKind::RParen)?.span;
+            (params, open.to(close))
+        } else {
+            let name = self.param_name()?;
+            let span = name.span;
+            (
+                vec![ClosureParam {
+                    mode: crate::ast::ParamMode::Plain,
+                    name,
+                    ty: None,
+                }],
+                span,
+            )
+        };
+        let arrow = self.expect(&TokenKind::FatArrow)?.span;
+        // Clear outer loop labels and loops so closure bodies cannot break to or clash with
+        // enclosing labels, then restore them on every exit.
+        let saved_labels = mem::take(&mut self.labels);
+        let saved_loops = mem::take(&mut self.loops);
+        let body = self.child(base, &mut reach, Self::arm_body);
+        self.labels = saved_labels;
+        self.loops = saved_loops;
+        let body = body?;
+        self.depth = reach;
+        let span = params_span.to(body.span);
+        Ok(Expr {
+            span,
+            kind: ExprKind::Closure(Box::new(Closure {
+                params,
+                params_span,
+                arrow,
+                body,
+            })),
+        })
     }
 
     /// Parses an expression, or a range `a..b`, `a..=b`, `a..`, `..b`, `..=b` or `..`, which
     /// binds looser than every operator.
     pub(super) fn range_expr(&mut self, source: bool) -> Result<Expr, Diagnostic> {
         self.descend()?;
+        if !source && self.closure_follows() {
+            return self.closure();
+        }
         let base = self.depth;
         let start = if self.at_range_op() {
             None
@@ -451,11 +652,7 @@ impl<'a> Parser<'a> {
                 self.reach(wrapped)?;
                 let op_span = self.bump().span;
                 if level == 3
-                    && !is_parenthesized(&lhs)
-                    && let ExprKind::Compare {
-                        operands, op_spans, ..
-                    } = &lhs.kind
-                    && let (Some(last), Some(&left_cmp)) = (operands.last(), op_spans.last())
+                    && let Some((last, left_cmp)) = compare_edge(&lhs, false)
                     && let Some(err) = self.comparison_bracket_error(last, left_cmp, op_span)
                 {
                     return Err(err);
@@ -468,23 +665,13 @@ impl<'a> Parser<'a> {
                     self.binary(level + 1)?
                 };
                 if level == 3 {
-                    if !is_parenthesized(&rhs)
-                        && let ExprKind::Compare {
-                            operands, op_spans, ..
-                        } = &rhs.kind
-                        && let (Some(first), Some(&right_cmp)) =
-                            (operands.first(), op_spans.first())
+                    if let Some((first, right_cmp)) = compare_edge(&rhs, true)
                         && let Some(err) = self.comparison_bracket_error(first, op_span, right_cmp)
                     {
                         return Err(err);
                     }
                     if matches!(self.peek().kind, TokenKind::EqEq | TokenKind::NotEq) {
-                        if !is_parenthesized(&rhs)
-                            && let ExprKind::Compare {
-                                operands, op_spans, ..
-                            } = &rhs.kind
-                            && let (Some(last), Some(&left_cmp)) =
-                                (operands.last(), op_spans.last())
+                        if let Some((last, left_cmp)) = compare_edge(&rhs, false)
                             && let Some(err) =
                                 self.comparison_bracket_error(last, left_cmp, self.peek().span)
                         {
@@ -1025,6 +1212,14 @@ impl<'a> Parser<'a> {
                 self.bump();
                 ExprKind::Char(c)
             }
+            TokenKind::Byte(b) => {
+                self.bump();
+                ExprKind::Byte(b)
+            }
+            TokenKind::ByteStr(bs) => {
+                self.bump();
+                ExprKind::ByteStr(bs.into())
+            }
             TokenKind::Str(s) => {
                 self.bump();
                 ExprKind::Str(s)
@@ -1299,7 +1494,7 @@ impl<'a> Parser<'a> {
         } else {
             (None, None)
         };
-        if mut_keyword.is_some() && self.at(&TokenKind::Move) {
+        if mut_keyword.is_some() && (self.at(&TokenKind::Move) || self.closure_follows()) {
             return Err(self.expected("an expression"));
         }
         Ok(Arg {
@@ -1417,5 +1612,92 @@ impl<'a> Parser<'a> {
                 breaks,
             },
         })
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expr_parser_should_cover_bitwise_mix_power_parens_and_comparison_brackets() {
+        assert!(bitwise_mix_needs_parens(
+            Some(BinaryOp::Shl),
+            Some(BinaryOp::Shr)
+        ));
+        assert!(bitwise_mix_needs_parens(
+            Some(BinaryOp::Shl),
+            Some(BinaryOp::BitAnd)
+        ));
+        assert!(bitwise_mix_needs_parens(
+            Some(BinaryOp::BitAnd),
+            Some(BinaryOp::BitOr)
+        ));
+        assert!(!bitwise_mix_needs_parens(
+            Some(BinaryOp::BitAnd),
+            Some(BinaryOp::BitAnd)
+        ));
+        assert!(bitwise_mix_needs_parens(
+            Some(BinaryOp::BitAnd),
+            Some(BinaryOp::Add)
+        ));
+        assert!(!bitwise_mix_needs_parens(
+            Some(BinaryOp::BitAnd),
+            Some(BinaryOp::And)
+        ));
+        assert!(bitwise_mix_needs_parens(
+            Some(BinaryOp::Add),
+            Some(BinaryOp::BitAnd)
+        ));
+        assert!(!bitwise_mix_needs_parens(
+            Some(BinaryOp::Add),
+            Some(BinaryOp::Mul)
+        ));
+        assert!(bitwise_mix_needs_parens(Some(BinaryOp::BitAnd), None));
+        assert!(bitwise_mix_needs_parens(None, Some(BinaryOp::BitOr)));
+        assert!(!bitwise_mix_needs_parens(None, None));
+        let lp = Token {
+            kind: TokenKind::LParen,
+            span: Span::new(0, 1),
+        };
+        let rp = Token {
+            kind: TokenKind::RParen,
+            span: Span::new(1, 2),
+        };
+        let one = Token {
+            kind: TokenKind::Int(Some(1)),
+            span: Span::new(2, 3),
+        };
+        assert!(!parenthesised(&[lp, one.clone()]));
+        assert!(!parenthesised(&[one, rp]));
+
+        // Parenthesized power operands, bitwise-comparison, and equality/comparison brackets.
+        let srcs = [
+            ("fn main() { let _ = (1 + 2) ** 3 }", true),
+            ("fn main() { let _ = 1 + 2 ** 3 }", true),
+            ("fn main() { let _ = (1) + (2) ** 3 }", true),
+            ("fn main() { let _ = 1 < 2 == true }", false),
+            ("fn main() { let _ = true == 1 < 2 }", false),
+            ("fn main() { let _ = true == 1 < 2 == false }", true),
+            ("fn main() { let _ = true == (1 < 2) == false }", true),
+            ("fn main() { let _ = 1 & 2 < 3 }", false),
+            ("fn main() { let _ = (1 & 2) < 3 }", false),
+            ("fn main() { let _ = 1 < 2 & 3 }", false),
+            ("fn main() { let _ = 1 < 2 & 3 & 4 < 5 }", true),
+            ("fn main() { let _ = 1 < (2 & 3) & 4 < 5 }", true),
+            ("fn main() { let _ = 1 << 2 >> 1 }", true),
+            ("fn main() { let _ = 1 & 2 + 3 }", true),
+            ("fn main() { let _ = 1 + 2 & 3 }", true),
+        ];
+        for (src, expect_err) in srcs {
+            let parsed = crate::parser::parse(crate::lexer::lex(src).expect("should lex"), false);
+            assert_eq!(
+                !parsed.diagnostics.is_empty(),
+                expect_err,
+                "{src}: {:?}",
+                parsed.diagnostics
+            );
+        }
     }
 }

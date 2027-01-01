@@ -1,0 +1,13 @@
+// GIVEN a mutable outer local `total` captured by a closure
+// WHEN the closure passes `mut total` to a function
+// THEN it reports E0202 at `total`
+fn bump(mut n: i64) {
+    n += 1
+}
+
+fn main() {
+    let mut total = 0
+    let c = () => bump(mut total)
+    let _ = c
+    print(total)
+}

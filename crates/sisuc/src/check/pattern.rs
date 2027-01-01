@@ -177,7 +177,8 @@ fn literal_fits(literal: &ast::Literal, kind: TypeKind) -> bool {
     match (literal, kind) {
         (ast::Literal::Bool(_), TypeKind::Bool)
         | (ast::Literal::Str(_), TypeKind::String)
-        | (ast::Literal::Char(_), TypeKind::Char) => true,
+        | (ast::Literal::Char(_), TypeKind::Char)
+        | (ast::Literal::Byte(_), TypeKind::Int(crate::number::IntType::U8)) => true,
         (
             ast::Literal::Int {
                 magnitude,
@@ -299,12 +300,41 @@ impl Checker<'_> {
         let (blocks, ty) = {
             let binding = self.let_name(span);
             let outer_guide = self.pick_guide(span);
+            let guide_closures =
+                self.should_guide_closure_members(member_exp, arms.iter().map(|arm| &arm.body));
             let mut blocks: Vec<CheckedBlock> = if self.ambiguous_methods.is_empty()
                 || matches!(member_exp, Expectation::Required(ty, _) if !self.table.resolve(ty).holds_infer())
             {
-                (0..arms.len())
-                    .map(|i| check_arm(self, i, member_exp))
-                    .collect()
+                if guide_closures {
+                    let mut slots: Vec<Option<CheckedBlock>> =
+                        (0..arms.len()).map(|_| None).collect();
+                    let mut closure_indices = Vec::new();
+                    for (i, arm) in arms.iter().enumerate() {
+                        if self.expr_is_closure_member(&arm.body) {
+                            closure_indices.push(i);
+                        } else {
+                            slots[i] = Some(check_arm(self, i, member_exp));
+                        }
+                    }
+                    let closure_exp = slots
+                        .iter_mut()
+                        .find_map(|slot| {
+                            slot.as_mut()
+                                .and_then(|block| self.peek_closure_block_fn(block))
+                        })
+                        .map_or(member_exp, |ty| Expectation::Required(ty, Origin::None));
+                    for i in closure_indices {
+                        slots[i] = Some(check_arm(self, i, closure_exp));
+                    }
+                    slots
+                        .into_iter()
+                        .map(|slot| slot.expect("each match arm should be checked"))
+                        .collect()
+                } else {
+                    (0..arms.len())
+                        .map(|i| check_arm(self, i, member_exp))
+                        .collect()
+                }
             } else {
                 let wait_exp = if matches!(member_exp, Expectation::Required(..)) {
                     member_exp
@@ -317,7 +347,12 @@ impl Checker<'_> {
                     let mut early_indices: Vec<usize> = Vec::new();
                     let mut self_settling: Vec<usize> = Vec::new();
                     let mut pure_waiting: Vec<usize> = Vec::new();
+                    let mut closure_indices: Vec<usize> = Vec::new();
                     for i in 0..arms.len() {
+                        if guide_closures && c.expr_is_closure_member(&arms[i].body) {
+                            closure_indices.push(i);
+                            continue;
+                        }
                         match c.arm_pick_wait(&form, &arms[i]) {
                             PickWait::Ready => {
                                 slots[i] = Some(check_arm(c, i, member_exp));
@@ -327,13 +362,13 @@ impl Checker<'_> {
                             PickWait::PureWaiting => pure_waiting.push(i),
                         }
                     }
-                    for group in [self_settling, pure_waiting] {
-                        if group.is_empty() {
-                            continue;
-                        }
-                        let early = if early_indices.is_empty() {
-                            None
-                        } else {
+                    let pick_early =
+                        |c: &mut Self,
+                         slots: &mut [Option<CheckedBlock>],
+                         early_indices: &[usize]| {
+                            if early_indices.is_empty() {
+                                return None;
+                            }
                             let mut exprs: Vec<Checked> = early_indices
                                 .iter()
                                 .map(|&i| {
@@ -355,6 +390,11 @@ impl Checker<'_> {
                             }
                             picked
                         };
+                    for group in [self_settling, pure_waiting] {
+                        if group.is_empty() {
+                            continue;
+                        }
+                        let early = pick_early(c, &mut slots, &early_indices);
                         let effective = super::branch::effective_pick_guide(early, outer_guide);
                         for &i in &group {
                             let guide = effective.map(|(ty, allow)| (arm_key(&arms[i]), ty, allow));
@@ -362,6 +402,22 @@ impl Checker<'_> {
                                 Some(c.with_pick_guide(guide, |c| check_arm(c, i, wait_exp)));
                         }
                         early_indices.extend(group);
+                    }
+                    if !closure_indices.is_empty() {
+                        let early = pick_early(c, &mut slots, &early_indices);
+                        let effective = super::branch::effective_pick_guide(early, outer_guide);
+                        let closure_exp = c.closure_member_expectation(
+                            early_indices
+                                .iter()
+                                .filter_map(|&i| slots[i].as_ref().map(super::block_type))
+                                .chain(iter::once(early.map(|(raw, _)| raw))),
+                            wait_exp,
+                        );
+                        for i in closure_indices {
+                            let guide = effective.map(|(ty, allow)| (arm_key(&arms[i]), ty, allow));
+                            slots[i] =
+                                Some(c.with_pick_guide(guide, |c| check_arm(c, i, closure_exp)));
+                        }
                     }
                     slots
                         .into_iter()
@@ -939,19 +995,23 @@ impl Checker<'_> {
         }
         let open = self.table.is_open_var(ty) && !self.table.is_open_float(ty);
         let names_only = !matchable(ty) && !open;
+        if names_only
+            && matches!(
+                p.kind,
+                ast::PatternKind::None
+                    | ast::PatternKind::Literal(_)
+                    | ast::PatternKind::Range { .. }
+            )
+        {
+            return Err(self.only_names(ty, p.span));
+        }
         match &p.kind {
-            ast::PatternKind::None
-            | ast::PatternKind::Literal(_)
-            | ast::PatternKind::Range { .. }
-                if names_only =>
-            {
-                Err(self.only_names(ty, p.span))
-            }
             ast::PatternKind::Literal(literal) => {
                 if open {
                     let target = match literal {
                         ast::Literal::Int { .. } => Type::I64,
                         ast::Literal::Char(_) => Type::CHAR,
+                        ast::Literal::Byte(_) => Type::U8,
                         ast::Literal::Bool(_) => Type::BOOL,
                         ast::Literal::Str(_) => Type::STRING,
                     };
@@ -982,6 +1042,8 @@ impl Checker<'_> {
             } => {
                 if open {
                     let target = match (start, end) {
+                        (ast::Bound::Literal(ast::Literal::Byte(_)), _)
+                        | (_, ast::Bound::Literal(ast::Literal::Byte(_))) => Some(Type::U8),
                         (ast::Bound::Literal(ast::Literal::Int { .. }), _)
                         | (_, ast::Bound::Literal(ast::Literal::Int { .. })) => Some(Type::I64),
                         (ast::Bound::Literal(ast::Literal::Char(_)), _)
@@ -1211,10 +1273,6 @@ impl Checker<'_> {
     /// `None` match the optional itself, a variant, literal or range pattern matches the value
     /// inside, each alternative of an `|` takes this rule, and a name or `_` covers the whole
     /// optional. See `pattern`.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one match over the pattern kinds, each arm short"
-    )]
     fn optional_pattern(
         &mut self,
         p: &ast::Pattern,
@@ -1258,14 +1316,7 @@ impl Checker<'_> {
             {
                 let payload = if let Some(q) = qualifier {
                     match self.match_option_qualifier(q, name, p.span, ty, raw_ty, bound.use_span) {
-                        Ok(settled) => {
-                            let TypeKind::Optional(payload) = settled.kind() else {
-                                unreachable!(
-                                    "an optional qualifier should settle to an optional type"
-                                );
-                            };
-                            payload
-                        }
+                        Ok(settled) => crate::types::expect_optional(settled),
                         Err(reported) => {
                             self.poison(p, keyword, bound);
                             return Err(reported);
@@ -1549,6 +1600,13 @@ impl Checker<'_> {
                     hi: value,
                 })
             }
+            (&ast::Literal::Byte(b), Type::U8) => {
+                let value = i128::from(b);
+                Ok(tir::PatternKind::Range {
+                    lo: value,
+                    hi: value,
+                })
+            }
             (&ast::Literal::Bool(value), Type::BOOL) => Ok(tir::PatternKind::Bool(value)),
             (ast::Literal::Str(text), Type::STRING) => {
                 Ok(tir::PatternKind::Str(Arc::from(text.as_str())))
@@ -1557,6 +1615,7 @@ impl Checker<'_> {
                 let lit_ty = match literal {
                     ast::Literal::Int { .. } => Type::I64,
                     ast::Literal::Char(_) => Type::CHAR,
+                    ast::Literal::Byte(_) => Type::U8,
                     ast::Literal::Bool(_) => Type::BOOL,
                     ast::Literal::Str(_) => Type::STRING,
                 };
@@ -1620,6 +1679,10 @@ impl Checker<'_> {
     /// The range `start..end`, or `start..=end` when `inclusive`, at `at`, at a position of
     /// type `ty`, which takes more than names: two literals of `ty`, which is `i64`, `u8` or
     /// `char`, with at least one value between them. It becomes the inclusive range.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles bound validation, mixed byte/int ranges, and conflict type selection together"
+    )]
     fn range_pattern(
         &mut self,
         at: Span,
@@ -1689,8 +1752,53 @@ impl Checker<'_> {
             (&ast::Literal::Char(lo), &ast::Literal::Char(hi), Type::CHAR) => {
                 (i128::from(u32::from(lo)), i128::from(u32::from(hi)))
             }
+            (&ast::Literal::Byte(lo), &ast::Literal::Byte(hi), Type::U8) => {
+                (i128::from(lo), i128::from(hi))
+            }
+            (
+                &ast::Literal::Byte(lo),
+                &ast::Literal::Int {
+                    magnitude: hi,
+                    text: hi_text,
+                    negative: hi_negative,
+                },
+                Type::U8,
+            ) => (
+                i128::from(lo),
+                self.int_value(hi, hi_text, hi_negative, ty)?,
+            ),
+            (
+                &ast::Literal::Int {
+                    magnitude: lo,
+                    text: lo_text,
+                    negative: lo_negative,
+                },
+                &ast::Literal::Byte(hi),
+                Type::U8,
+            ) => (
+                self.int_value(lo, lo_text, lo_negative, ty)?,
+                i128::from(hi),
+            ),
             _ => {
-                let range_ty = if ty.is_int() { Type::CHAR } else { Type::I64 };
+                let bound_ty = |lit: &ast::Literal| match lit {
+                    ast::Literal::Byte(_) => Type::U8,
+                    ast::Literal::Char(_) => Type::CHAR,
+                    ast::Literal::Int { .. } => Type::I64,
+                    ast::Literal::Bool(_) => Type::BOOL,
+                    ast::Literal::Str(_) => Type::STRING,
+                };
+                let (lo_ty, hi_ty) = (bound_ty(lo), bound_ty(hi));
+                let range_ty = if lo_ty != ty && hi_ty != ty {
+                    if lo_ty == Type::U8 || hi_ty == Type::U8 {
+                        Type::U8
+                    } else {
+                        lo_ty
+                    }
+                } else if lo_ty != ty {
+                    lo_ty
+                } else {
+                    hi_ty
+                };
                 if let Some(reported) =
                     self.try_report_use_conflict(use_span, None, raw_ty, range_ty, ty)
                 {
@@ -2021,9 +2129,7 @@ impl Checker<'_> {
                 Some(base_ty) => base_ty.subst(&fresh),
                 None => Type::intern(TypeKind::Enum(enum_id, TypeArgs::intern(&fresh))),
             };
-            let TypeKind::Enum(_, args) = enum_ty.kind() else {
-                unreachable!("`qualifier_conflict_type` should substitute an enum type");
-            };
+            let (_, args) = crate::types::nominal_of(enum_ty);
             let mut scratch = Bound {
                 top: q.span,
                 use_span: q.span,
@@ -2122,10 +2228,10 @@ impl Checker<'_> {
                     if got.holds_infer() {
                         self.table.poison(got);
                     }
-                    let (want, got) = (
-                        self.type_name(self.table.default_open(want)),
-                        self.type_name(self.table.default_open(got)),
-                    );
+                    let (want_ty, got_ty) =
+                        (self.table.default_open(want), self.table.default_open(got));
+                    let (want, got) = (self.type_name(want_ty), self.type_name(got_ty));
+                    let same_iterator_name = self.same_iterator_name(want_ty, got_ty, &want, &got);
                     misfit = Some(self.error(DiagnosticKind::Mismatch {
                         want: Expected::Types(vec![want]),
                         got,
@@ -2137,6 +2243,7 @@ impl Checker<'_> {
                         fix: None,
                         conversion: false,
                         layers: false,
+                        same_iterator_name,
                     }));
                 }
                 local

@@ -488,7 +488,7 @@ fn jump_value_error_should_stay_plain_when_the_jump_took_no_block() {
         let plus = format!("fn main() {{\n    match {jump} + {{\n        _ => f()\n    }}\n}}");
         // The `(` is open at the jump, so the block is inside it.
         let bracket = format!(
-            "fn main() {{\n    match ({jump} {{\n        _ => f()\n    }}) {{\n        _ => f()\n    }}\n}}"
+            "fn main() {{\n    match ({jump} {{\n        _\n    }}) {{\n        _ => f()\n    }}\n}}"
         );
         for (src, code, line) in [
             (plus, Code::Expected, 2),

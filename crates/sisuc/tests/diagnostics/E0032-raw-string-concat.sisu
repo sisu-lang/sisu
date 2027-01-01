@@ -1,0 +1,7 @@
+// GIVEN a raw string concatenated with an integer
+// WHEN checked
+// THEN it reports E0032 and wraps the raw string whole in the fix
+fn main() {
+    let n = 1
+    print(r"C:\dir" + n)
+}

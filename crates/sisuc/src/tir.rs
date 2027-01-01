@@ -716,6 +716,24 @@ pub(crate) struct Function {
     pub(crate) needs_move_check: bool,
     /// Per parameter in `params`, whether it is a `move` parameter (or `move self` at slot 0).
     pub(crate) move_params: Vec<bool>,
+    /// Captured outer values stored in a closure's environment; empty for non-closure functions.
+    pub(crate) env: Vec<EnvSlot>,
+    /// Whether this function is a lifted closure called through the indirect ABI (`env` first).
+    pub(crate) is_closure: bool,
+}
+
+/// A captured outer local recorded on a closure expression in the enclosing function.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Capture {
+    pub(crate) local: LocalId,
+    pub(crate) span: Span,
+}
+
+/// One environment slot of a lifted closure function.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EnvSlot {
+    pub(crate) ty: Type,
+    pub(crate) local: LocalId,
 }
 
 impl Function {
@@ -793,7 +811,28 @@ pub(crate) enum Stmt {
         span: Span,
         cover: Option<Box<LoopCover>>,
     },
+    /// `for item in iterable { body }` over an `Iterable` source. `mono` lowers a monomorphized
+    /// `[T]` source to `ForArray` and every other type to a `while let` loop over `iter.next()`.
+    ForIter {
+        item: LocalId,
+        iterable: Expr,
+        body: Block,
+        spec: Box<ForIterSpec>,
+        span: Span,
+        cover: Option<Box<LoopCover>>,
+    },
     Expr(Expr),
+}
+
+/// Interface metadata for `Stmt::ForIter`, used when `mono` lowers a non-array `Iterable`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ForIterSpec {
+    pub(crate) item_ty: Type,
+    pub(crate) iter_ty: Type,
+    pub(crate) iterable_interface: InterfaceId,
+    pub(crate) iter_method: u32,
+    pub(crate) iterator_interface: InterfaceId,
+    pub(crate) next_method: u32,
 }
 
 /// What a `Stmt::LetElse` tests.
@@ -1062,6 +1101,9 @@ pub(crate) enum ExprKind {
     Char(char),
     /// A string literal, decoded and shared across instantiations.
     Str(Arc<str>),
+    /// A byte string literal (`b"..."`, `br"..."`, `br#"..."#`), decoded and shared across
+    /// instantiations.
+    ByteStr(Arc<[u8]>),
     None,
     /// The value of type `unit` of a block with no tail, and of a `loop` that a bare `break` ends,
     /// where its value is used.
@@ -1110,6 +1152,12 @@ pub(crate) enum ExprKind {
     FuncRef {
         func: FuncId,
         types: TypeArgs,
+    },
+    /// A closure lifted to `func` with captured outer locals.
+    Closure {
+        func: FuncId,
+        types: TypeArgs,
+        captures: Vec<Capture>,
     },
     /// An indirect call of the function value `callee` with `args`. `modes` says, for each of
     /// `args`, how the call passes it.
@@ -1644,7 +1692,7 @@ pub(crate) fn propagate_move_only(
     let mut stack = Vec::new();
     for node in 0..nodes {
         for p in node_fields(enums, structs, node) {
-            p.ty.for_each_value_holder(&mut seen, &mut stack, |head| match head {
+            p.ty.for_each_value_holder(&mut seen, &mut stack, &mut |head| match head {
                 Head::Enum(id) => holders[id.0].push(node),
                 Head::Struct(id) => holders[count + id.0].push(node),
                 Head::Interface(_) | Head::Assoc(..) | Head::Array => {}
@@ -1724,12 +1772,14 @@ impl ExprKind {
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::ReadLine
             | ExprKind::TypeName(_)
             | ExprKind::Local(_)
-            | ExprKind::FuncRef { .. } => false,
+            | ExprKind::FuncRef { .. }
+            | ExprKind::Closure { .. } => false,
             ExprKind::Break { .. } | ExprKind::Continue { .. } | ExprKind::Return(_) => true,
             ExprKind::CallValue { callee, args, .. } => {
                 callee.exits() || args.iter().any(Expr::exits)
@@ -1848,12 +1898,14 @@ impl ExprKind {
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::ReadLine
             | ExprKind::TypeName(_)
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. }
+            | ExprKind::Closure { .. }
             | ExprKind::Continue { .. } => false,
             ExprKind::Move { .. } => true,
             ExprKind::Break { value, .. } | ExprKind::Return(value) => {
@@ -1981,7 +2033,9 @@ pub(crate) fn stmt_has_move(stmt: &Stmt) -> bool {
             else_block,
             ..
         } => scrutinee.has_move || block_has_move_flag(else_block),
-        Stmt::ForArray { iterable, body, .. } => iterable.has_move || block_has_move_flag(body),
+        Stmt::ForArray { iterable, body, .. } | Stmt::ForIter { iterable, body, .. } => {
+            iterable.has_move || block_has_move_flag(body)
+        }
     }
 }
 
@@ -2015,12 +2069,14 @@ impl Expr {
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::ReadLine
             | ExprKind::TypeName(_)
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. }
+            | ExprKind::Closure { .. }
             | ExprKind::Continue { .. }
             | ExprKind::Break { value: None, .. }
             | ExprKind::Return(None) => {}
@@ -2159,7 +2215,8 @@ impl Expr {
                                 mode.visit_expr(scrutinee);
                                 mode.visit_block(else_block);
                             }
-                            Stmt::ForArray { iterable, body, .. } => {
+                            Stmt::ForArray { iterable, body, .. }
+                            | Stmt::ForIter { iterable, body, .. } => {
                                 mode.visit_expr(iterable);
                                 mode.visit_block(body);
                             }
@@ -2223,7 +2280,7 @@ impl Block {
                     scrutinee.each_stmt_mut(f);
                     else_block.each_stmt_mut(f);
                 }
-                Stmt::ForArray { iterable, body, .. } => {
+                Stmt::ForArray { iterable, body, .. } | Stmt::ForIter { iterable, body, .. } => {
                     iterable.each_stmt_mut(f);
                     body.each_stmt_mut(f);
                 }
@@ -2254,7 +2311,7 @@ impl Block {
                     f(scrutinee);
                     else_block.each_expr_mut(f);
                 }
-                Stmt::ForArray { iterable, body, .. } => {
+                Stmt::ForArray { iterable, body, .. } | Stmt::ForIter { iterable, body, .. } => {
                     f(iterable);
                     body.each_expr_mut(f);
                 }
@@ -2302,7 +2359,9 @@ impl Expr {
     pub(crate) fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type)) {
         f(&mut self.ty);
         match &mut self.kind {
-            ExprKind::Call { types, .. } | ExprKind::FuncRef { types, .. } => {
+            ExprKind::Call { types, .. }
+            | ExprKind::FuncRef { types, .. }
+            | ExprKind::Closure { types, .. } => {
                 each_args_type_mut(types, f);
             }
             ExprKind::InterfaceCall { iargs, types, .. } => {
@@ -2353,6 +2412,7 @@ impl Expr {
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::Local(_)
@@ -2405,6 +2465,11 @@ impl Block {
             match stmt {
                 Stmt::LetElse { else_block, .. } => else_block.each_block_type_mut(f),
                 Stmt::ForArray { body, .. } => body.each_block_type_mut(f),
+                Stmt::ForIter { body, spec, .. } => {
+                    f(&mut spec.item_ty);
+                    f(&mut spec.iter_ty);
+                    body.each_block_type_mut(f);
+                }
                 Stmt::Let { .. }
                 | Stmt::Assign { .. }
                 | Stmt::Append { .. }
@@ -2455,7 +2520,9 @@ impl Stmt {
                 else_block,
                 ..
             } => scrutinee.exits() || else_block.exits(),
-            Stmt::ForArray { iterable, body, .. } => iterable.exits() || body.exits(),
+            Stmt::ForArray { iterable, body, .. } | Stmt::ForIter { iterable, body, .. } => {
+                iterable.exits() || body.exits()
+            }
         }
     }
 }
@@ -2515,10 +2582,12 @@ impl Expr {
             | K::Bool(_)
             | K::Char(_)
             | K::Str(_)
+            | K::ByteStr(_)
             | K::None
             | K::Unit
             | K::Local(_)
             | K::FuncRef { .. }
+            | K::Closure { .. }
             | K::ReadLine
             | K::TypeName(_)
             | K::Break { value: None, .. }
@@ -2668,7 +2737,7 @@ impl Stmt {
                 }
                 else_block.visit_nodes(f);
             }
-            Stmt::ForArray { iterable, body, .. } => {
+            Stmt::ForArray { iterable, body, .. } | Stmt::ForIter { iterable, body, .. } => {
                 iterable.visit_nodes(f);
                 body.visit_nodes(f);
             }
@@ -2882,6 +2951,20 @@ impl Printer<'_> {
                 self.block(f, body)?;
                 f.write_str(")")
             }
+            Stmt::ForIter {
+                item,
+                iterable,
+                body,
+                ..
+            } => {
+                f.write_str("(for-iter ")?;
+                self.local(f, *item)?;
+                f.write_str(" ")?;
+                self.expr(f, iterable)?;
+                f.write_str(" ")?;
+                self.block(f, body)?;
+                f.write_str(")")
+            }
             Stmt::Expr(expr) => self.expr(f, expr),
         }
     }
@@ -2912,6 +2995,7 @@ impl Printer<'_> {
             ExprKind::Bool(b) => write!(f, "{b}"),
             ExprKind::Char(c) => write!(f, "{c:?}"),
             ExprKind::Str(s) => write!(f, "{s:?}"),
+            ExprKind::ByteStr(bs) => write!(f, "b\"{}\"", bs.escape_ascii()),
             ExprKind::None => f.write_str("None"),
             ExprKind::Unit => f.write_str("()"),
             ExprKind::Local(id) => self.local(f, *id),
@@ -2959,6 +3043,19 @@ impl Printer<'_> {
                 let name = &self.program.functions[func.0].name;
                 let types = self.program.args_name(types.get());
                 write!(f, "(func-ref {name}{types})")
+            }
+            ExprKind::Closure {
+                func,
+                types,
+                captures,
+            } => {
+                let name = &self.program.functions[func.0].name;
+                let types = self.program.args_name(types.get());
+                write!(f, "(closure {name}{types}")?;
+                for cap in captures {
+                    write!(f, " #{}", cap.local.0)?;
+                }
+                f.write_str(")")
             }
             ExprKind::CallValue { callee, args, .. } => {
                 f.write_str("(call-value ")?;
@@ -3190,11 +3287,7 @@ impl Printer<'_> {
             PatternKind::Wild => f.write_str("_"),
             PatternKind::Bind(local) => self.local(f, *local),
             PatternKind::Variant { variant, fields } => {
-                let TypeKind::Enum(id, _) = ty.kind() else {
-                    panic!(
-                        "the checker should only emit a variant pattern at an enum position, not `{ty}`"
-                    )
-                };
+                let id = crate::types::expect_enum(ty);
                 let variant = &self.program.enums[id.0].variants[*variant];
                 if fields.is_empty() {
                     return f.write_str(&variant.name);
@@ -3232,11 +3325,7 @@ impl Printer<'_> {
                 f.write_str(")")
             }
             PatternKind::Some(inner) => {
-                let TypeKind::Optional(payload) = ty.kind() else {
-                    panic!(
-                        "the checker should only emit a `Some` pattern at an optional position, not `{ty}`"
-                    )
-                };
+                let payload = crate::types::expect_optional(ty);
                 f.write_str("(Some ")?;
                 self.pattern(f, inner, payload)?;
                 f.write_str(")")
@@ -3307,9 +3396,9 @@ impl Printer<'_> {
         let ty = match place {
             Place::Local(local) => return self.function.locals[local.0].ty,
             Place::StructField { base, index } => {
-                let TypeKind::Struct(id, args) = self.place_type(base).kind() else {
-                    panic!("a struct field place should have a struct base")
-                };
+                let base_ty = self.place_type(base);
+                let id = crate::types::expect_struct(base_ty);
+                let args = crate::types::nominal_of(base_ty).1;
                 return self.program.structs[id.0].fields[*index]
                     .ty
                     .subst(args.get());
@@ -3421,9 +3510,7 @@ impl Program {
 
     /// The name of field `index` of the struct type `ty`.
     pub(crate) fn struct_field(&self, ty: Type, index: usize) -> &str {
-        let TypeKind::Struct(id, _) = ty.kind() else {
-            panic!("the checker should only emit a struct field on a struct, not `{ty}`")
-        };
+        let id = crate::types::expect_struct(ty);
         (self.structs[id.0].fields[index].label.as_deref())
             .expect("a struct field should have its name as its label")
     }
@@ -3605,6 +3692,8 @@ mod tests {
                 locals: vec![],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: Block {
                     stmts: vec![],
                     value: Some(Box::new(expr(
@@ -3750,6 +3839,8 @@ mod tests {
                 locals,
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: Block {
                     stmts: vec![
                         Stmt::Let {
@@ -3892,6 +3983,8 @@ mod tests {
                 ],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: Block {
                     stmts: vec![],
                     value: Some(Box::new(matched)),
@@ -3992,6 +4085,8 @@ mod tests {
                 ],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: Block {
                     stmts: vec![],
                     value: Some(Box::new(matched)),
@@ -4047,6 +4142,8 @@ mod tests {
             locals: vec![param("self", owner)],
             needs_move_check: false,
             move_params: Vec::new(),
+            env: Vec::new(),
+            is_closure: false,
             body: Block {
                 stmts: vec![],
                 value: Some(Box::new(int(1))),
@@ -4084,6 +4181,8 @@ mod tests {
             locals: vec![param("c", owner)],
             needs_move_check: false,
             move_params: Vec::new(),
+            env: Vec::new(),
+            is_closure: false,
             body: Block {
                 stmts: vec![],
                 value: Some(Box::new(expr(
@@ -4181,6 +4280,8 @@ mod tests {
             locals: vec![],
             needs_move_check: false,
             move_params: Vec::new(),
+            env: Vec::new(),
+            is_closure: false,
             body: block(vec![Stmt::Expr(expr(ExprKind::Return(None), Type::NEVER))]),
         };
         let call = expr(
@@ -4228,6 +4329,8 @@ mod tests {
             locals: vec![param("a", Type::I64), param("ok", Type::BOOL)],
             needs_move_check: false,
             move_params: Vec::new(),
+            env: Vec::new(),
+            is_closure: false,
             body: Block {
                 stmts: vec![Stmt::Expr(call)],
                 value: Some(Box::new(value)),
@@ -4296,6 +4399,8 @@ mod tests {
                 locals: vec![],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(
                     [1.0, 1e16, f64::NAN]
                         .into_iter()
@@ -4351,6 +4456,8 @@ mod tests {
                 locals: vec![param("c", Type::CHAR)],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![print(char_lit), print(to_i64), print(to_char)]),
             }],
             ..Program::default()
@@ -4392,6 +4499,8 @@ mod tests {
                 locals: vec![],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![Stmt::Expr(eprint)]),
             }],
             ..Program::default()
@@ -4424,6 +4533,8 @@ mod tests {
                 locals: vec![],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![Stmt::Expr(read_line)]),
             }],
             ..Program::default()
@@ -4457,6 +4568,8 @@ mod tests {
                 locals: vec![param("s", Type::STRING)],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![Stmt::Expr(words)]),
             }],
             ..Program::default()
@@ -4498,6 +4611,8 @@ mod tests {
                 locals: vec![param("s", Type::STRING)],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![Stmt::Expr(print)]),
             }],
             ..Program::default()
@@ -4545,6 +4660,8 @@ mod tests {
                 locals: vec![param("s", Type::STRING), param("n", Type::I64)],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![Stmt::Expr(print)]),
             }],
             ..Program::default()
@@ -4616,6 +4733,8 @@ mod tests {
                 locals: vec![param("n", Type::I64), param("x", Type::F64)],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![Stmt::Expr(print)]),
             }],
             ..Program::default()
@@ -4657,6 +4776,8 @@ mod tests {
                 ],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![
                     Stmt::Let {
                         local: LocalId(1),
@@ -4715,6 +4836,8 @@ mod tests {
                 }],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![
                     Stmt::Let {
                         local: LocalId(0),
@@ -4766,6 +4889,8 @@ mod tests {
                 }],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![
                     Stmt::Let {
                         local: LocalId(0),
@@ -4808,6 +4933,8 @@ mod tests {
                 locals: vec![],
                 needs_move_check: false,
                 move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
                 body: block(vec![Stmt::Expr(panic)]),
             }],
             ..Program::default()
@@ -5142,7 +5269,7 @@ mod tests {
         reason = "exhaustive table covering every ExprKind variant"
     )]
     fn all_expr_kind_samples() -> Vec<(&'static str, ExprKind, usize)> {
-        const VARIANT_COUNT: usize = 54;
+        const VARIANT_COUNT: usize = 56;
         fn classify(kind: &ExprKind) -> usize {
             match kind {
                 ExprKind::Int(_) => 0,
@@ -5199,6 +5326,8 @@ mod tests {
                 ExprKind::Block(_) => 51,
                 ExprKind::Pop { .. } => 52,
                 ExprKind::MutCall { .. } => 53,
+                ExprKind::ByteStr(_) => 54,
+                ExprKind::Closure { .. } => 55,
             }
         }
 
@@ -5285,6 +5414,7 @@ mod tests {
             ("Bool", ExprKind::Bool(true), 0),
             ("Char", ExprKind::Char('a'), 0),
             ("Str", ExprKind::Str("a".into()), 0),
+            ("ByteStr", ExprKind::ByteStr(vec![b'a'].into()), 0),
             ("None", ExprKind::None, 0),
             ("Unit", ExprKind::Unit, 0),
             ("Local", ExprKind::Local(LocalId(0)), 0),
@@ -5362,6 +5492,15 @@ mod tests {
                     modes: vec![DynArgMode::Owned; 2],
                 },
                 2,
+            ),
+            (
+                "Closure",
+                ExprKind::Closure {
+                    func: FuncId(0),
+                    types: TypeArgs::NONE,
+                    captures: Vec::new(),
+                },
+                0,
             ),
             (
                 "Convert",
@@ -5863,6 +6002,8 @@ mod tests {
             cover_body: None,
             params: Vec::new(),
             move_params: Vec::new(),
+            env: Vec::new(),
+            is_closure: false,
             needs_move_check: false,
             ret: Type::UNIT,
             locals: Vec::new(),
@@ -5925,6 +6066,8 @@ mod tests {
             cover_body: None,
             params: Vec::new(),
             move_params: Vec::new(),
+            env: Vec::new(),
+            is_closure: false,
             needs_move_check: false,
             ret: Type::UNIT,
             locals: vec![Local {
@@ -5952,5 +6095,145 @@ mod tests {
         // THEN optional parens, parameter modes, and call-value shape are shown
         assert_eq!(shown_ty, "((i64, mut bool, move string) -> unit)?");
         assert!(shown_expr.starts_with("(call-value "), "{shown_expr}");
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "all TIR exit and move-flag shapes share one synthetic expression fixture"
+    )]
+    fn exits_and_has_move_should_cover_call_value_mut_call_let_else_for_array_and_index() {
+        let moving = expr(
+            ExprKind::Move {
+                operand: Box::new(expr(ExprKind::Local(LocalId(0)), Type::I64)),
+            },
+            Type::I64,
+        );
+        let plain = expr(ExprKind::Int(1), Type::I64);
+        let exits_expr = expr(ExprKind::Return(None), Type::NEVER);
+
+        // `CallValue`: exits & has_move via callee vs via arg.
+        let cv_exit_callee = expr(
+            ExprKind::CallValue {
+                callee: Box::new(exits_expr.clone()),
+                args: vec![plain.clone()],
+                modes: vec![DynArgMode::Owned],
+            },
+            Type::I64,
+        );
+        let cv_exit_arg = expr(
+            ExprKind::CallValue {
+                callee: Box::new(plain.clone()),
+                args: vec![exits_expr],
+                modes: vec![DynArgMode::Owned],
+            },
+            Type::I64,
+        );
+        assert!(cv_exit_callee.exits());
+        assert!(cv_exit_arg.exits());
+
+        let cv_move_callee = expr(
+            ExprKind::CallValue {
+                callee: Box::new(moving.clone()),
+                args: vec![plain.clone()],
+                modes: vec![DynArgMode::Owned],
+            },
+            Type::I64,
+        );
+        let cv_move_arg = expr(
+            ExprKind::CallValue {
+                callee: Box::new(plain.clone()),
+                args: vec![moving.clone()],
+                modes: vec![DynArgMode::Owned],
+            },
+            Type::I64,
+        );
+        assert!(cv_move_callee.has_move);
+        assert!(cv_move_arg.has_move);
+
+        // `MutCall` with `safe`, `apart`, `back`, plus `LetElse`, `ForArray`, `Place::Index`.
+        let mk_block = |stmts| Block {
+            stmts,
+            value: None,
+            ty: Type::UNIT,
+        };
+        let move_block = mk_block(vec![Stmt::Expr(moving.clone())]);
+        let plain_block = mk_block(vec![Stmt::Expr(plain.clone())]);
+        let place_idx_move = Place::Index {
+            base: Box::new(Place::Local(LocalId(0))),
+            index: moving.clone(),
+        };
+        let mc_safe = expr(
+            ExprKind::MutCall {
+                call: Box::new(plain.clone()),
+                muts: Vec::new(),
+                back: Box::new(plain_block.clone()),
+                apart: vec![ApartTest {
+                    first: 0,
+                    second: 1,
+                    pairs: vec![(moving.clone(), plain.clone())],
+                }],
+                safe: Some(Box::new(SafeReceiver {
+                    place: place_idx_move,
+                    lets: move_block.clone(),
+                    plain: None,
+                    cover: Vec::new(),
+                })),
+            },
+            Type::UNIT,
+        );
+        let mc_back = expr(
+            ExprKind::MutCall {
+                call: Box::new(plain.clone()),
+                muts: Vec::new(),
+                back: Box::new(move_block.clone()),
+                apart: vec![ApartTest {
+                    first: 0,
+                    second: 1,
+                    pairs: vec![(plain.clone(), moving.clone())],
+                }],
+                safe: Some(Box::new(SafeReceiver {
+                    place: Place::Local(LocalId(0)),
+                    lets: plain_block.clone(),
+                    plain: None,
+                    cover: Vec::new(),
+                })),
+            },
+            Type::UNIT,
+        );
+        assert!(mc_safe.has_move);
+        assert!(mc_back.has_move);
+
+        let let_else_move = Stmt::LetElse {
+            scrutinee: moving.clone(),
+            test: LetElseTest::Some { bind: LocalId(0) },
+            else_block: plain_block.clone(),
+            cover: None,
+        };
+        let let_else_else = Stmt::LetElse {
+            scrutinee: plain.clone(),
+            test: LetElseTest::Some { bind: LocalId(0) },
+            else_block: move_block.clone(),
+            cover: None,
+        };
+        assert!(expr(ExprKind::Block(mk_block(vec![let_else_move])), Type::UNIT).has_move);
+        assert!(expr(ExprKind::Block(mk_block(vec![let_else_else])), Type::UNIT).has_move);
+
+        let for_iter_move = Stmt::ForArray {
+            item: LocalId(0),
+            iterable: moving,
+            body: plain_block,
+            span: Span::new(0, 0),
+            cover: None,
+        };
+        let for_body_move = Stmt::ForArray {
+            item: LocalId(0),
+            iterable: plain,
+            body: move_block,
+            span: Span::new(0, 0),
+            cover: None,
+        };
+        assert!(expr(ExprKind::Block(mk_block(vec![for_iter_move])), Type::UNIT).has_move);
+        assert!(expr(ExprKind::Block(mk_block(vec![for_body_move])), Type::UNIT).has_move);
     }
 }

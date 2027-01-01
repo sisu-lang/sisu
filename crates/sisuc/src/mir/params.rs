@@ -53,12 +53,17 @@ pub(super) fn assumed(program: &tir::Program) -> Vec<Vec<bool>> {
                 .iter()
                 .enumerate()
                 .map(|(i, param)| {
-                    f.name != "main"
-                        && !f.locals[param.0].mutable
-                        && !f.is_move_param(i)
-                        && f.locals[param.0]
-                            .ty
-                            .is_counted(&program.enums, &program.structs)
+                    let local = &f.locals[param.0];
+                    let counted = local.ty.is_counted(&program.enums, &program.structs);
+                    if f.is_closure {
+                        let move_only = local.ty.is_move_only(
+                            |id| program.structs[id.0].move_only,
+                            |id| program.enums[id.0].move_only,
+                        );
+                        !local.mutable && !f.is_move_param(i) && counted && move_only
+                    } else {
+                        f.name != "main" && !local.mutable && !f.is_move_param(i) && counted
+                    }
                 })
                 .collect()
         })
@@ -98,7 +103,7 @@ pub(super) fn infer(
     // A `mut` parameter hands its value back (`SetOut`), so the function owns it.
     // A `move` parameter is also owned by the callee.
     for (id, function) in functions.iter().enumerate() {
-        if function.fixed {
+        if function.fixed || function.raw_receiver {
             for param in 0..function.params {
                 if !function.borrowed.get(param).copied().unwrap_or(false) {
                     graph.seed(first[id] + param);
@@ -129,7 +134,7 @@ pub(super) fn infer(
         .iter()
         .zip(&first)
         .map(|(function, &at)| {
-            if function.fixed {
+            if function.fixed || function.raw_receiver {
                 return function.borrowed.clone();
             }
             (0..function.params)
@@ -219,7 +224,7 @@ impl Component {
 pub(super) fn rewrite(functions: &mut [Function], modes: &[Vec<bool>]) {
     let mut after = Vec::new();
     for (function, borrowed) in functions.iter_mut().zip(modes) {
-        if !function.fixed {
+        if !function.fixed && !function.raw_receiver {
             function.borrowed.clone_from(borrowed);
         }
         for block in &mut function.blocks {

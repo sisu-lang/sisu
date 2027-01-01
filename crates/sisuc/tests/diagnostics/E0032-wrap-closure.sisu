@@ -1,0 +1,11 @@
+// GIVEN a named function `f: (i64) -> i64` used where `(i64) -> i64?` is expected
+// WHEN checked
+// THEN it reports E0032 with help suggesting wrapping it in a closure
+fn f(x: i64) -> i64 {
+    x + 1
+}
+
+fn main() {
+    let g: (i64) -> i64? = f
+    let _ = g
+}

@@ -1,0 +1,12 @@
+error[E0202]: `total` is captured by value; a closure cannot change it
+ --> E0202.sisu:3:22
+  |
+3 |     let bump = () => total = 1
+  |                ----- ^^^^^ assigned here
+  |                |
+  |                captured by this closure
+  |
+  = help: pass it as a mut parameter, or return the new value from the closure
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0202

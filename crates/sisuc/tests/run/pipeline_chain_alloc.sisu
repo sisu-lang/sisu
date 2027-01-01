@@ -1,0 +1,13 @@
+fn iterations() -> i64 { 1000 }
+
+fn main() {
+    let mut total = 0
+    for _ in 0..iterations() {
+        total += (0..10).filter(x => x % 3 == 0).map(x => x * x).sum()
+    }
+    print(total) // 1000 * (0 + 9 + 36 + 81) = 126000 (0 with no iterations)
+}
+
+// GIVEN a capture-free lazy filter/map/sum chain run `iterations()` times
+// WHEN main prints the sum
+// THEN it prints 126000 and makes 0 extra allocations at both -O0 and -O2

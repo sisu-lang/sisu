@@ -58,6 +58,15 @@ benchmarks:
   - name: show
     id: show
     exec: target/codspeed/show/main
+  - name: pipeline
+    id: pipeline
+    exec: target/codspeed/pipeline/main
+  - name: pipeline_loop
+    id: pipeline_loop
+    exec: target/codspeed/pipeline_loop/main
+  - name: pipeline_capture
+    id: pipeline_capture
+    exec: target/codspeed/pipeline_capture/main
   - name: selfhost_lexer
     id: selfhost_lexer
     exec: bench/features/selfhost_lexer/run.sh target/codspeed/selfhost_lexer/main bench/features/selfhost_lexer/input.sisu

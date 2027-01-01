@@ -35,7 +35,7 @@ unsafe extern "C" {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_alloc_small(size: usize) -> *mut u8 {
     debug_assert!(
         (1..=SMALL_SIZE_MAX).contains(&size),
@@ -55,7 +55,7 @@ pub unsafe extern "C" fn sisu_alloc_small(size: usize) -> *mut u8 {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_alloc_fast(size: usize) -> *mut u8 {
     debug_assert!(size > 0, "`sisu_alloc_fast` requires `size > 0`");
     // SAFETY: `mi_malloc` accepts any byte count and returns null on failure.
@@ -76,7 +76,7 @@ pub extern "C" fn sisu_alloc_fast(size: usize) -> *mut u8 {
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_free_fast(ptr: *mut u8) {
     // SAFETY: the caller upholds that `ptr` came from mimalloc and is not used again.
     unsafe { mi_free(ptr) };

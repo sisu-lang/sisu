@@ -1,0 +1,119 @@
+// GIVEN raw single-line, raw multiline, and non-raw multiline string literals
+// WHEN the program compiles and runs
+// THEN each literal produces the expected decoded text across escapes, dedent, line joins, and interpolations
+const RAW_CONST = r"a\b"
+const MULTI_CONST = """
+    ok
+    """
+const RAW_MULTI_CONST = r"""
+    ok
+    """
+
+@deprecated(reason: r"old\path")
+fn old_raw() {}
+
+@deprecated(reason: """
+    old
+    """)
+fn old_multi() {}
+
+fn match_strings(s: string) -> i64 {
+    match s {
+        r"a\b" => 1
+        """
+            two
+            """ => 2
+        r"""
+            three\n
+            """ => 3
+        _ => 0
+    }
+}
+
+fn main() {
+    // Raw single-line strings
+    print(r"a\nb\{x}")
+    print(r#"say "hi""#)
+    print(r##"a"#b"##)
+    print(r#""#)
+    print(r#"""#)
+    print(r#""""#)
+    print(r#"""hello"""#)
+    print("{ r#"""# }")
+
+    // Multiline dedent, escapes, and line join
+    let s = """
+        first
+          indented
+
+        "q" and "" and \"\"\"
+        a\nb\tc
+        joined\
+        line
+        """
+    print(s)
+
+    // Multiline interpolation and deferred dedent
+    let name = "Sisu"
+    let v = 3.14159
+    let interp = """
+        {name}
+        pi={v:.2}\
+        !
+        end
+        """
+    print(interp)
+
+    // Raw multiline strings
+    let a = r"""
+        a\nb {x}\
+        c
+        """
+    let b = r#"""
+        keep """ and \t
+        """#
+    print(a)
+    print(b)
+
+    // Multiline boundary lines and trailing line join
+    print("<" + """
+    """ + ">")
+    print("<" + """
+
+    """ + ">")
+    print("<" + """
+
+
+    """ + ">")
+    print("<" + """
+    a
+
+    """ + ">")
+    print("<" + """
+    a\
+    """ + ">")
+    print("<" + """
+    a\
+      b
+    """ + ">")
+    print("<" + """
+    a  
+          
+    b
+    """ + ">")
+    print("<" + """
+    a\
+
+    b
+    """ + ">")
+
+    // Const, match, and deprecated attributes
+    print(RAW_CONST)
+    print(MULTI_CONST)
+    print(RAW_MULTI_CONST)
+    print(match_strings("a\\b"))
+    print(match_strings("two"))
+    print(match_strings("three\\n"))
+    old_raw()
+    old_multi()
+}

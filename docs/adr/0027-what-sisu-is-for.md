@@ -1,7 +1,7 @@
 # What Sisu is for
 
 Status: accepted, 2026-12-29 (proposed 2026-10-19; amended 2026-12-27,
-2026-12-29). "What Sisu is for" was accepted first, and "Capability horizons"
+2026-12-29, 2026-12-31). "What Sisu is for" was accepted first, and "Capability horizons"
 is accepted as of 2026-12-29. The 2026-12-27 amendment widens Sisu's target
 domains to general-purpose native software above the operating system kernel.
 The 2026-12-29 amendment replaces the proposed lean 1.0 gate with four
@@ -68,9 +68,11 @@ Sisu organizes all planned work into four capability horizons. The
 milestone order.
 
 - **Horizon 1: Core language and correctness.** Finishes closures, iterators,
+  `is`, `let`-chains, `.Variant`, `for a in mut xs`, `sisu fix`, `sisu guide`,
   `T | E`, `?`, implicit `drop` on `NoCopy`, tuples, newtypes, and core
-  language completeness. It also lands incremental-ready modules and core data
-  primitives (`string` methods, `Map`, `Set`, `Deque`, `Heap`, `Bytes`).
+  language completeness. It also lands incremental-ready modules, `--emit api`,
+  and core data primitives (`string` methods, `Map`, `Set`, `Deque`, `Heap`,
+  `Bytes`).
 - **Horizon 2: Systems and application bring-up.** Adds `Arena<T>`,
   `FixedArray<T, N>`, `Simd<T, N>`, and the OS and app `std` battery (`io`,
   `fs`, `process`, `env`, `signal`, injectable `time` and `rand`, `net`,
@@ -80,7 +82,7 @@ milestone order.
   `selfhost/parser.sisu`. HTTP, TLS, SQLite, regex, and GUI stay outside `std`.
 - **Horizon 3: Verification, metaprogramming, and self-hosting.** Adds
   advanced `sisu verify` gates (determinism, `@property`, `@fuzz`, `--mutate`,
-  `where` invariants, offline Z3 verifier, `--report-*`, and `--emit api`).
+  `where` invariants, offline Z3 verifier, and `--report-*`).
   It also adds `const fn` on a MIR interpreter, static compile-time reflection,
   `--lib` exports, `wasm32-wasip1`, Windows, and full self-hosted `sisuc`.
 - **Horizon 4: Stability and maturity.** Freezes a formal specification (100%

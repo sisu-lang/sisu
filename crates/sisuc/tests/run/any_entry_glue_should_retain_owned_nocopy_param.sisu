@@ -2,7 +2,7 @@
 // WHEN `main` selects conformances at run time and calls each method through `any`
 // THEN each call keeps the caller's values live and prints each expected value with no memory error
 // AND `-O2` keeps every indirect `any` dispatch in the helper functions
-// o2-indirect-calls: call_worker 10
+// o2-indirect-calls: call_worker 11
 // o2-indirect-calls: call_child 4
 // o2-indirect-calls: call_mut 2
 

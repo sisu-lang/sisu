@@ -24,9 +24,11 @@ use super::{
 /// left.
 pub(super) fn place(function: &mut Function) {
     let live = liveness(function);
+    let env_mask = function.env_mask();
     let mut placer = Placer {
         live: &live,
         borrowed: &function.borrowed,
+        env_mask: env_mask.as_deref(),
         locals: &mut function.locals,
         at: (BlockId(0), 0),
         out: Vec::new(),
@@ -89,6 +91,8 @@ struct Placer<'a> {
     live: &'a Liveness,
     /// `Function::borrowed`.
     borrowed: &'a [bool],
+    /// Borrowed closure environment slots, allocated only for capturing closures.
+    env_mask: Option<&'a [bool]>,
     locals: &'a mut Vec<Local>,
     /// The statement being placed, as lowering left the block.
     at: (BlockId, usize),
@@ -158,8 +162,11 @@ impl Placer<'_> {
             | Rvalue::Print { operand: op, .. }
             | Rvalue::Dbg { operand: op, .. } => self.operand(op),
             Rvalue::Copy(place) | Rvalue::Borrow(place) => self.place(place),
-            Rvalue::CopyStr(_) | Rvalue::FuncRef { .. } | Rvalue::ReadLine | Rvalue::Out { .. } => {
-            }
+            Rvalue::CopyStr(_)
+            | Rvalue::ByteStr(_)
+            | Rvalue::FuncRef { .. }
+            | Rvalue::ReadLine
+            | Rvalue::Out { .. } => {}
             Rvalue::CallValue { callee, args, .. } => {
                 self.operand(callee);
                 for op in args {
@@ -167,6 +174,7 @@ impl Placer<'_> {
                 }
             }
             Rvalue::Call { args, .. }
+            | Rvalue::Closure { captures: args, .. }
             | Rvalue::DynCall { args, .. }
             | Rvalue::Struct { args, .. }
             | Rvalue::Variant { args, .. }
@@ -231,7 +239,12 @@ impl Placer<'_> {
     /// reads it in place. Always for a guard binding or a borrowed parameter, otherwise when
     /// `local` is live after the statement.
     fn keeps(&self, local: LocalId, guarded: bool) -> bool {
-        guarded || self.borrowed.get(local.0) == Some(&true) || self.live.live_after(local, self.at)
+        guarded
+            || self.borrowed.get(local.0) == Some(&true)
+            || self
+                .env_mask
+                .is_some_and(|mask| mask.get(local.0) == Some(&true))
+            || self.live.live_after(local, self.at)
     }
 
     /// A `use` becomes a move of its local, or of a copy made just before the statement.

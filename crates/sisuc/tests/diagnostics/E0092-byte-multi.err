@@ -1,0 +1,14 @@
+error[E0092]: a byte literal holds one ASCII byte
+ --> E0092-byte-multi.sisu:5:13
+  |
+5 |     let _ = b'ab'
+  |             ^^^^^
+  |
+help: if you meant a byte string, write it in double quotes
+  |
+5 -     let _ = b'ab'
+5 +     let _ = b"ab"
+  |
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0092

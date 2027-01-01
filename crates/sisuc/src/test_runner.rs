@@ -258,12 +258,12 @@ fn run_one(meta: &TestMeta, config: &RunConfig) -> TestOutcome {
         }
     };
 
-    let stdout_pipe = child.stdout.take().expect("child stdout should be piped");
-    let stderr_pipe = child.stderr.take().expect("child stderr should be piped");
+    let mut stdout_pipe = child.stdout.take().expect("child stdout should be piped");
+    let mut stderr_pipe = child.stderr.take().expect("child stderr should be piped");
 
     let (exit_status, timed_out, stdout, stderr) = thread::scope(|scope| {
-        let out_reader = scope.spawn(move || drain_stream(stdout_pipe, MAX_CAPTURE_BYTES));
-        let err_reader = scope.spawn(move || drain_stream(stderr_pipe, MAX_CAPTURE_BYTES));
+        let out_reader = scope.spawn(move || drain_stream(&mut stdout_pipe, MAX_CAPTURE_BYTES));
+        let err_reader = scope.spawn(move || drain_stream(&mut stderr_pipe, MAX_CAPTURE_BYTES));
         let (status, timed_out) = wait_with_timeout(&mut child, timeout_secs);
         let stdout = out_reader
             .join()
@@ -336,7 +336,7 @@ fn wait_with_timeout(
 
 /// Drains `reader` to EOF while retaining at most `limit` bytes so a verbose child cannot stall
 /// on a full pipe buffer.
-fn drain_stream(mut reader: impl Read, limit: usize) -> String {
+fn drain_stream(reader: &mut dyn Read, limit: usize) -> String {
     let mut kept = Vec::new();
     let mut truncated = false;
     let mut buf = [0u8; 8192];
@@ -432,10 +432,11 @@ fn crash_reason(status: ExitStatus, stderr: &str) -> String {
         "crashed".to_owned()
     } else if stderr.contains("AddressSanitizer") || stderr.contains("LeakSanitizer") {
         "sanitizer error".to_owned()
-    } else if let Some(code) = status.code() {
-        format!("exited with code {code}")
     } else {
-        "crashed".to_owned()
+        status.code().map_or_else(
+            || "crashed".to_owned(),
+            |code| format!("exited with code {code}"),
+        )
     }
 }
 
@@ -485,7 +486,7 @@ mod tests {
     fn drain_stream_should_cap_large_output_and_render_invalid_utf8_lossily() {
         let mut raw = b"ok\xff\xfe".to_vec();
         raw.extend(std::iter::repeat_n(b'a', 100));
-        let drained = drain_stream(&raw[..], 16);
+        let drained = drain_stream(&mut &raw[..], 16);
         assert!(drained.starts_with("ok\u{FFFD}\u{FFFD}"), "{drained:?}");
         assert!(drained.ends_with(TRUNCATION_MARKER), "{drained:?}");
     }
@@ -574,5 +575,76 @@ mod tests {
                 Some("cannot wait for test process".to_owned())
             )
         );
+
+        let panic_status = ExitStatus::from_raw(101 << 8);
+        let empty_report = ChildReport {
+            assert_count: 0,
+            panic_message: Vec::new(),
+            coverage: Vec::new(),
+        };
+        assert_eq!(
+            evaluate(
+                &expect_panic,
+                Some(panic_status),
+                false,
+                5,
+                Some(&empty_report),
+                ""
+            ),
+            (
+                TestStatus::Fail,
+                Some("panic message did not contain \"boom\"".to_owned())
+            )
+        );
+        let matched_report = ChildReport {
+            assert_count: 0,
+            panic_message: b"boom happened".to_vec(),
+            coverage: Vec::new(),
+        };
+        assert_eq!(
+            evaluate(
+                &expect_panic,
+                Some(panic_status),
+                false,
+                5,
+                Some(&matched_report),
+                ""
+            ),
+            (TestStatus::Pass, None)
+        );
+        let exit1 = ExitStatus::from_raw(1 << 8);
+        assert_eq!(
+            crash_reason(exit1, "ERROR: LeakSanitizer: detected memory leaks"),
+            "sanitizer error"
+        );
+    }
+
+    #[test]
+    fn drain_stream_should_handle_newline_empty_truncation_and_read_errors() {
+        struct FlakyReader {
+            step: usize,
+        }
+        impl Read for FlakyReader {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.step += 1;
+                match self.step {
+                    1 => Err(std::io::Error::new(ErrorKind::Interrupted, "retry")),
+                    2 => {
+                        buf[..2].copy_from_slice(b"hi");
+                        Ok(2)
+                    }
+                    _ => Err(std::io::Error::other("broken pipe")),
+                }
+            }
+        }
+
+        let with_nl = drain_stream(&mut b"abc\ndef\n".as_slice(), 4);
+        assert_eq!(with_nl, format!("abc\n{TRUNCATION_MARKER}"));
+
+        let zero_limit = drain_stream(&mut b"abcdef".as_slice(), 0);
+        assert_eq!(zero_limit, TRUNCATION_MARKER);
+
+        let flaky = drain_stream(&mut FlakyReader { step: 0 }, 16);
+        assert_eq!(flaky, "hi");
     }
 }

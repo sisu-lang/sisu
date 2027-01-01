@@ -23,7 +23,7 @@ const SEGMENT: usize = 1024 * 1024;
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_stack_grow(
     body: unsafe extern "C" fn(*mut c_void),
     env: *mut c_void,

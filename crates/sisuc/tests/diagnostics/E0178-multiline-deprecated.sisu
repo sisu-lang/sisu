@@ -1,0 +1,12 @@
+// GIVEN a two-line multiline string in a deprecated reason attribute
+// WHEN checked
+// THEN it reports E0178 for the line break
+@deprecated(reason: """
+    a
+    b
+    """)
+fn old() {}
+
+fn main() {
+    old()
+}

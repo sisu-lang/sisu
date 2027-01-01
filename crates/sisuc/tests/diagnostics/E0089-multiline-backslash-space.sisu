@@ -1,0 +1,9 @@
+// GIVEN a backslash followed by a space before a line break in a multiline string
+// WHEN checked
+// THEN it reports E0089 instead of joining lines
+fn main() {
+    let _ = """
+    a\ 
+    b
+    """
+}

@@ -2,15 +2,17 @@
 // Also a copyable `move i64` function and a 33-field `Big` struct larger than 256 bytes.
 // WHEN `main` calls each function through a `@noinline` helper and a function value.
 // THEN every call prints the expected value with no double-free or leak, and `-O2` keeps each indirect call.
-// o2-calls: main call_read 2
-// o2-calls: main call_bump 1
-// o2-calls: main call_close 2
-// o2-calls: main call_take_i 2
+// o2-calls: main call_read 4
+// o2-calls: main call_bump 3
+// o2-calls: main call_close 4
+// o2-calls: main call_take_i 4
+// o2-calls: main call_str 1
 // o2-calls: main call_big 1
 // o2-indirect-calls: call_read 1
 // o2-indirect-calls: call_bump 1
 // o2-indirect-calls: call_close 1
 // o2-indirect-calls: call_take_i 1
+// o2-indirect-calls: call_str 1
 // o2-indirect-calls: call_big 1
 
 struct File: NoCopy {
@@ -128,6 +130,11 @@ fn call_take_i(cb: (move i64) -> i64, n: i64) -> i64 {
 }
 
 @noinline
+fn call_str(cb: (string) -> i64, s: string) -> i64 {
+    cb(s)
+}
+
+@noinline
 fn call_big(cb: (Big) -> Big, b: Big) -> Big {
     cb(b)
 }
@@ -163,4 +170,50 @@ fn main() {
     let big_cb: (Big) -> Big = if real { bump_big } else { alt_bump_big }
     let out = call_big(big_cb, big)
     print(sum_big(out)) // 564
+
+    let bonus = seed
+    let mut fc = File(fd: 7, tag: "xy" + tag_seed)
+    let c_read: (File) -> i64 = if real {
+        file => file.fd + file.tag.len() + bonus
+    } else {
+        file => file.fd
+    }
+    print(call_read(c_read, fc) + call_read(c_read, fc)) // 24
+
+    let c_bump: (mut File) -> i64 = if real {
+        (mut file) => {
+            file.fd += bonus
+            file.fd
+        }
+    } else {
+        (mut file) => file.fd
+    }
+    print(call_bump(c_bump, mut fc)) // 9
+    print(fc.fd) // 9
+
+    let c_close: (move File) -> i64 = if real {
+        (move file) => file.fd + file.tag.len() + bonus
+    } else {
+        (move file) => file.fd
+    }
+    print(call_close(c_close, move fc)) // 14
+    print(call_close(c_close, File(fd: 4, tag: "z" + tag_seed))) // 8
+
+    let c_take_i: (move i64) -> i64 = if real {
+        (move k) => k * 3 + bonus
+    } else {
+        (move k) => k
+    }
+    let m = seed + 3
+    print(call_take_i(c_take_i, m)) // 17
+    print(call_take_i(c_take_i, move m)) // 17
+
+    let live_s = "ab" + tag_seed
+    let c_str: (string) -> i64 = if real {
+        s => s.len() + bonus
+    } else {
+        s => s.len()
+    }
+    print(call_str(c_str, live_s)) // 5
+    print(live_s.len()) // 3
 }

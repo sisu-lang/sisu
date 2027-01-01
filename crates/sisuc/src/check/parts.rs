@@ -87,7 +87,8 @@ pub(super) fn each_loop_break_block_mut(
                     on_for_array,
                 );
             }
-            tir::Stmt::ForArray { iterable, body, .. } => {
+            tir::Stmt::ForArray { iterable, body, .. }
+            | tir::Stmt::ForIter { iterable, body, .. } => {
                 each_loop_break_expr_mut(
                     iterable,
                     depth,

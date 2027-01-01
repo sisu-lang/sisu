@@ -180,7 +180,7 @@ impl<'a> Parser<'a> {
         }))
     }
 
-    fn eat_fn_param_mode(&mut self) -> ParamMode {
+    pub(super) fn eat_fn_param_mode(&mut self) -> ParamMode {
         if self.eat(&TokenKind::Mut).is_some() {
             ParamMode::Mut
         } else if self.eat(&TokenKind::Move).is_some() {

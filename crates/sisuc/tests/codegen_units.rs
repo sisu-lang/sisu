@@ -1368,3 +1368,34 @@ fn for_iterators_should_link_across_codegen_units() {
         include_str!("run/for_iterators.out")
     );
 }
+
+/// GIVEN `closure_conformance_names.sisu` with closures in conformances sharing method names
+/// WHEN built with `--codegen-units 2` and `--rc-checks` and run
+/// THEN both builds succeed with exit code 0 and print `closure_conformance_names.out`
+#[test]
+fn closure_conformance_names_should_link_across_codegen_units() {
+    let dir = fixture(
+        "closure_conformance_names_cgu2",
+        &[(
+            "closure_conformance_names.sisu",
+            include_str!("run/closure_conformance_names.sisu"),
+        )],
+    );
+    let (exe, _) = build(
+        &dir,
+        "closure_conformance_names",
+        "2-rc",
+        &["--codegen-units", "2", "--rc-checks"],
+    );
+    let out = run(&exe);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        include_str!("run/closure_conformance_names.out")
+    );
+}

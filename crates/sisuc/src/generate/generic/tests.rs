@@ -1512,3 +1512,49 @@ fn a_pair_should_give_a_late_field() {
     let ranks = ranks(&g.w.out.program);
     assert_eq!(ranks[1].1, [Rank::Late], "{ranks:?}");
 }
+
+#[test]
+fn open_gcallees_and_gty_helpers_should_handle_unit_oversized_budget_and_nested_optional() {
+    let mut g = Gen::new(&[0; 16]);
+    // Unit & oversized struct return empty immediately.
+    assert_eq!(g.open_gcallees(&Ty::Unit), Vec::new());
+    assert_eq!(
+        g.open_gcallees(&Ty::structure(0, super::ARG_FLOOR + 1)),
+        Vec::new()
+    );
+
+    // Non-inferable, over-budget, over-extra, and nested-optional generic functions are skipped.
+    g.scope.gfuncs.push(GFunc {
+        params: 2,
+        args: vec![param(0)],
+        ret: param(1),
+        ..identity(1)
+    });
+    g.scope.gfuncs.push(GFunc {
+        params: 1,
+        args: vec![param(0), param(0)],
+        ret: param(0),
+        ..identity(10)
+    });
+    g.scope.gfuncs.push(GFunc {
+        params: 1,
+        args: vec![param(0), param(0)],
+        ret: param(0),
+        extra: MAX_SIZE + 1,
+        ..identity(1)
+    });
+    g.scope.gfuncs.push(GFunc {
+        params: 1,
+        args: vec![optional(optional(param(0))), param(0), param(0)],
+        ret: param(0),
+        ..identity(1)
+    });
+    g.budget = 0;
+    assert_eq!(g.open_gcallees(&Ty::Int(IntType::I64)), Vec::new());
+
+    // `gty_mentions_in_optional` inside an array of optionals.
+    assert!(super::wraps_param_in_optional(
+        &[array(optional(param(0)))],
+        0
+    ));
+}

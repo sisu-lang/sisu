@@ -373,10 +373,12 @@ program after `mono`, with the prelude functions that it reaches.
 so `sisu check` does not pay for it. `mir::build` lowers each function of `tir` to
 typed locals and basic blocks (`lower.rs`). Every copy, move and release is its
 own statement. `mir::build_with` takes `Takes::Off` for the hidden `--no-take`
-switch. Lowering can take a marked `mut` argument out of its place with no copy.
-The path must go through struct fields, array elements and boxes from a local
-root. After the call, lowering stores the value back with no release. When two
-taken arguments on one root can overlap, lowering emits a run-time index test.
+switch. A plain, non-aliased local `mut` argument passes its slot directly with
+no temporary copy. Lowering can also take a marked `mut` argument out of its
+place with no copy. The path must go through struct fields, array elements and
+boxes from a local root. After the call, lowering stores the value back with no
+release. When two taken arguments on one root can overlap, lowering emits a
+run-time index test.
 The test branches between the take path and the copy path. Rule 6 in
 `certify.rs` tracks open takes per root and index local. It accepts differing
 integer literals and branch guards on the edge into the take block. Parameter inference (`params.rs`,
@@ -450,7 +452,7 @@ to the method's own flags. It may run any written method, so it is a clobber, as
 conversion to `any` (`to_any`) consumes its operand. A call through a function
 value (`Rvalue::CallValue`) uses a fixed convention too: copyable plain
 parameters are owned, move-only plain parameters are borrowed as a read, `mut`
-parameters use copy-in/copy-out or take, and `move` parameters are owned.
+parameters cross as in-out pointers, and `move` parameters are owned.
 `tir` carries no moves. In `CompileMode::Verify`, `mir` emits
 `Statement::RecordAssert` for each `assert` and `Statement::Cover(id)` at each
 coverage block entry. `--emit mir` prints the result.
@@ -563,7 +565,10 @@ indirectly and adapts to the concrete method's flags. For a `mut self` call
 keeps an unshared box. `(any I)?` stores `None` as a null data pointer.
 
 A function value (`codegen/closure.rs`) is `{ ptr code, ptr env }`. Named
-functions store a null `env` and allocate nothing. Optional function types store
+functions and capture-free closures store a null `env` and allocate nothing.
+Capturing closures allocate one counted block `{ i64 count, ptr drop, slots... }`
+with an internal `sisu_env.drop.<func>` helper in the creating unit and deep-drop
+accounting in `codegen/deep.rs`. Optional function types store
 `None` as a null `code` pointer. Indirect calls use `CallSig::emit_call` with
 `raw_receiver` set, and release calls `sisu_rc.release.fn`, which checks for a
 non-null `env`. `codegen/show.rs` prints a function value as `<(T1, T2) -> R>`,
@@ -629,19 +634,23 @@ allocates one block sized for the most text each part can give, plus the width
 of each padded part, then writes the parts into it, padding each part in place. With `--rc-checks`, these helpers check each count before they
 change it, and `main` calls `sisu_rc_check_exit` before it returns.
 
-**Large values** (`codegen/layout.rs`, [ADR 0048](adr/0048-a-large-value-stays-in-memory.md)).
-A value of an LLVM struct type over 256 bytes stays in memory: in codegen it is a
-pointer to a stack slot, and each copy is a `memcpy`. A parameter over the limit
-is a pointer to the caller's memory. A result over the limit goes to a pointer
-that the caller gives as the last argument (`codegen/abi.rs`).
+**Large values and `mut` parameters** (`codegen/layout.rs`, `codegen/abi.rs`,
+[ADR 0048](adr/0048-a-large-value-stays-in-memory.md)). A value of an LLVM
+struct type over 256 bytes stays in memory: in codegen it is a pointer to a
+stack slot, and each copy is a `memcpy`. A plain parameter over the limit is a
+pointer to the caller's memory. A result over the limit goes to a pointer that
+the caller gives as the last argument. Every `mut` parameter crosses as one `noalias noundef nonnull` in-out pointer in
+its own position and mutates the caller's slot in place. Non-empty `mut`
+pointers also carry `writable` and `dereferenceable(size)`.
 
 **LLVM 23**. When `sisu` builds an executable, the LLVM context of each
 unit discards the names of values, such as `%call`. Only the IR text shows
 them, so `--emit ir` and `--emit ir-raw` keep them. A debug build of `sisu` verifies the module first; a release
 build does not. Runs `always-inline,mem2reg` (`always-inline,function(mem2reg),asan`
 with `--sanitize address`). That pipeline inlines `@inline` functions and turns
-stack slots into registers. With `-O2` or `-O3`, it runs `default<O2>` or
-`default<O3>`. At `-O0`, after the first size check, it checks for any remaining
+stack slots into registers. With `-O2` or `-O3`, it runs `default<O2>` or `default<O3>`. Then it splits
+small struct `phi` nodes into scalar `phi`s and cleans up each changed
+function. At `-O0`, after the first size check, it checks for any remaining
 `alwaysinline` definition. If it finds one, it runs `always-inline` alone, runs
 the size check again, and then runs the rest of the pipeline. Then it
 emits object code for the machine `sisu` runs on, x86-64 or ARM64. Four

@@ -1,0 +1,74 @@
+// GIVEN valid interpolations over `NoCopy` locals, disjoint fields, disjoint array indexes, and copyable strings
+// WHEN the program builds and runs
+// THEN it exits 0 and prints the expected value for every control shape
+
+struct Token: NoCopy {
+    name: string
+}
+
+extend Token: Display {
+    fn to_string(self) -> string {
+        self.name
+    }
+}
+
+struct Pair: NoCopy {
+    a: Token
+    b: Token
+}
+
+fn eat(move t: Token) -> i64 {
+    t.name.len()
+}
+
+fn bump(mut t: Token) -> i64 {
+    t.name = t.name + "!"
+    1
+}
+
+fn exit_branch(c: bool, seed: string) -> string {
+    let tok = Token(name: seed + "a")
+    let early = seed + "early"
+    "{tok}:{if c { return early } else { 1 }}"
+}
+
+fn diverging_middle(c: bool, seed: string) -> string {
+    let tok = Token(name: seed + "d")
+    let early = seed + "stop"
+    if c {
+        "{tok}:{return early}:{eat(move tok)}"
+    }
+    let n = eat(move tok)
+    "after:{n}"
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let yes = seed == "ok"
+    let no = seed == "never"
+
+    let mut p = Pair(a: Token(name: seed + "1"), b: Token(name: seed + "2"))
+    print("{p.a}:{bump(mut p.b)}")          // ok1:1
+    print("{p.a}:{eat(move p.b)}")          // ok1:4
+
+    let mut xs = [Token(name: seed + "x"), Token(name: seed + "y")]
+    print("{xs[0]}:{bump(mut xs[1])}")      // okx:1
+    print("{xs[1]}")                        // oky!
+
+    let tok = Token(name: seed + "t")
+    print("{tok}:{tok}")                    // okt:okt
+    print(eat(move tok))                    // 3
+
+    let mut s = seed + "s"
+    print("{s}:{ { s = seed + "z"; 1 } }")  // oks:1
+    print(s)                                // okz
+
+    let mut mtok = Token(name: seed + "m")
+    print("{mtok.name}:{bump(mut mtok)}")   // okm:1
+    print(mtok.name)                        // okm!
+
+    print(exit_branch(no, seed))            // oka:1
+    print(exit_branch(yes, seed))           // okearly
+    print(diverging_middle(no, seed))       // after:3
+    print(diverging_middle(yes, seed))      // okstop
+}

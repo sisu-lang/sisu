@@ -1447,8 +1447,9 @@ them by `published_at`. It deletes the others with their tags. It reads only
 
 `selfhost/lexer.sisu` is Sisu's lexer, written in Sisu. It is the first
 version of the growing proof program (see [the roadmap](roadmap.md#the-growing-proof-program)).
-It reads standard input and prints one token per line, in the format of
-`sisu build --emit tokens`. It follows the clean path only: on input that has
+It reads standard input and prints tokens in the format of
+`sisu build --emit tokens`. Multiline string tokens span multiple lines, with
+`\r\n` normalized to `\n`. It follows the clean path only: on input that has
 a lexer error, its output is not defined, and it can panic.
 
 The program has two passes. The first pass reads each line with `read_line`

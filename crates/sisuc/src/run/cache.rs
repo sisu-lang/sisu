@@ -1229,5 +1229,9 @@ mod tests {
         assert!(!old_file_exists, "old staging file should be removed");
         assert!(fresh_dir_exists, "fresh staging dir should remain");
         assert!(unrelated_exists, "unrelated file should remain");
+
+        let missing = root.join("missing-entry");
+        touch_mtime(&missing);
+        sweep_if_stale(&missing, now, STALE_TMP_AGE);
     }
 }

@@ -1,0 +1,18 @@
+// GIVEN a string interpolation that reads a `NoCopy` local and moves it in a later part
+// WHEN `sisu check` runs on it
+// THEN it reports E0188 at 17:23
+
+struct Token: NoCopy {
+    name: string
+}
+
+extend Token: Display {
+    fn to_string(self) -> string { self.name }
+}
+
+fn eat(move t: Token) -> i64 { t.name.len() }
+
+fn main() {
+    let tok = Token(name: "a" + "b")
+    print("{tok}:{eat(move tok)}")
+}

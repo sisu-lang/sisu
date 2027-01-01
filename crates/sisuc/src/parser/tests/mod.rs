@@ -99,6 +99,7 @@ fn parser_at<R>(src: &str, pos: usize, f: impl FnOnce(&mut Parser<'_>) -> R) -> 
         checked_end: None,
         recovered: Vec::new(),
         header: false,
+        no_closure: false,
         pattern_site: PatternSite::Arm,
         warnings: Vec::new(),
         labels: Vec::new(),

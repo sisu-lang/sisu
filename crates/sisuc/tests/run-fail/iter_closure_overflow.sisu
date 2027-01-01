@@ -1,0 +1,8 @@
+// GIVEN a closure passed to `.map(...)` whose addition overflows on `i64` max
+// WHEN `main` runs the lazy pipeline with `.sum()`
+// THEN the panic reports the user closure expression span, never `prelude.sisu` or `hidden.sisu`
+fn main() {
+    print("before")
+    let xs = [9223372036854775807]
+    print(xs.map(x => x + 1).sum())
+}

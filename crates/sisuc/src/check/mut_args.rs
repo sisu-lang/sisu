@@ -782,18 +782,7 @@ impl Checker<'_> {
                 )
                 | None => return,
             };
-        let Some((want, write)) = self.settled_pair(
-            id,
-            entry_want,
-            entry_write,
-            |stored, want, write, pending| {
-                if let super::generic::DeferredCheck::MutArg(entry) = stored {
-                    entry.tys = [want, write];
-                    entry.read = write;
-                    entry.pending = pending;
-                }
-            },
-        ) else {
+        let Some((want, write)) = self.settled_pair(id, entry_want, entry_write) else {
             return;
         };
         if write == want
@@ -1413,6 +1402,7 @@ impl Checker<'_> {
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::None => true,
             ExprKind::Local(id) => !self.body.state.locals[id.0].mutable,
             _ => false,
@@ -1495,9 +1485,7 @@ impl Checker<'_> {
                 arrays.push(array);
                 break;
             }
-            let TypeKind::Array(element) = array.ty.kind() else {
-                panic!("an indexed place should hold an array, as `element` checked")
-            };
+            let element = crate::types::expect_array(array.ty);
             let next = self.fresh(element);
             let read = ExprKind::Index {
                 base: Box::new(array.clone()),
@@ -1651,8 +1639,7 @@ impl Checker<'_> {
                 safe,
                 ..
             } = part;
-            let local_root = Some(path.root);
-            let has_some = path.has_some();
+            let id = path.root;
             let has_steps = !path.steps.is_empty();
             let (shape, operands) = path.split();
             let mut bound = Vec::new();
@@ -1676,23 +1663,18 @@ impl Checker<'_> {
                 )));
                 let resolved_ty = self.table.resolve(part_ty);
                 let move_only = self.is_move_only(resolved_ty);
-                let candidate = has_steps
-                    && (move_only
-                        || resolved_ty.may_be_counted(&self.lowered_enums, &self.lowered_structs));
+                let candidate = move_only
+                    || resolved_ty.may_be_counted(&self.lowered_enums, &self.lowered_structs);
                 let idx = muts.len();
-                move_only_parts.push(move_only && has_steps);
-                if let Some(id) = local_root {
-                    let list = root_parts.entry(id).or_insert_with(|| {
-                        root_order.push(id);
-                        Vec::new()
-                    });
-                    list.push(idx);
-                    if has_some {
-                        root_has_some.insert(id);
-                    }
-                    let ok = root_ok.entry(id).or_insert(true);
-                    *ok &= candidate;
-                }
+                move_only_parts.push(move_only);
+                let list = root_parts.entry(id).or_insert_with(|| {
+                    root_order.push(id);
+                    Vec::new()
+                });
+                list.push(idx);
+                root_has_some.insert(id);
+                let ok = root_ok.entry(id).or_insert(true);
+                *ok &= candidate;
                 muts.push(tir::MutArg {
                     setup: Vec::new(),
                     temp,
@@ -1748,15 +1730,13 @@ impl Checker<'_> {
                     || resolved_ty.may_be_counted(&self.lowered_enums, &self.lowered_structs));
             let idx = muts.len();
             move_only_parts.push(move_only && has_steps);
-            if let Some(id) = local_root {
-                let list = root_parts.entry(id).or_insert_with(|| {
-                    root_order.push(id);
-                    Vec::new()
-                });
-                list.push(idx);
-                let ok = root_ok.entry(id).or_insert(true);
-                *ok &= candidate;
-            }
+            let list = root_parts.entry(id).or_insert_with(|| {
+                root_order.push(id);
+                Vec::new()
+            });
+            list.push(idx);
+            let ok = root_ok.entry(id).or_insert(true);
+            *ok &= candidate;
             muts.push(tir::MutArg {
                 setup,
                 temp,

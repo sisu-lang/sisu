@@ -73,7 +73,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0065](E0065.md) | error | constructor argument without a label |
 | [E0066](E0066.md) | error | constructor that names its fields out of order |
 | [E0068](E0068.md) | error | index of a value that is not an array, or a single index of a string |
-| [E0069](E0069.md) | error | `sum` of an array that is not a number array |
+| [E0069](E0069.md) | error | `sum` of an array or iterable without number elements |
 | [E0070](E0070.md) | error | method called as a function |
 | [E0071](E0071.md) | error | nesting too deep |
 | [E0072](E0072.md) | error | source that is not valid UTF-8 |
@@ -96,7 +96,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0089](E0089.md) | error | unknown escape |
 | [E0090](E0090.md) | error | malformed `\u` escape |
 | [E0091](E0091.md) | error | escape that is not a Unicode scalar value |
-| [E0092](E0092.md) | error | `char` literal that is not one code point |
+| [E0092](E0092.md) | error | `char` or byte literal with wrong length |
 | [E0093](E0093.md) | error | literal that is not closed |
 | [E0094](E0094.md) | error | arithmetic on `char` |
 | [E0095](E0095.md) | error | `}` in a string |
@@ -200,6 +200,14 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0195](E0195.md) | error | bitwise operator needs parentheses |
 | [E0196](E0196.md) | error | shift amount out of range |
 | [E0197](E0197.md) | error | projection in associated type binding |
+| [E0198](E0198.md) | error | malformed `\x` byte escape |
+| [E0199](E0199.md) | error | non-ASCII character in byte literal |
+| [E0200](E0200.md) | error | invalid multiline string delimiter |
+| [E0201](E0201.md) | error | multiline string indentation mismatch |
+| [E0202](E0202.md) | error | assignment to a closure capture |
+| [E0203](E0203.md) | error | closure parameter type cannot be inferred |
+| [E0204](E0204.md) | error | wrong closure parameter count |
+| [E0205](E0205.md) | error | wrong closure parameter mode |
 | [W0001](W0001.md) | warning | unreachable code |
 | [W0002](W0002.md) | warning | variable that is never reassigned |
 | [W0003](W0003.md) | warning | `todo` left in the program |

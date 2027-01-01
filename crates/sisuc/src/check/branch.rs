@@ -8,7 +8,7 @@ use super::pattern::LetPattern;
 use super::reports::Reported;
 use super::{
     Checked, CheckedBlock, Checker, Expectation, Misfit, Origin, Poisoned, as_optional, block_type,
-    is_failed_some, is_jumped, is_kept, value_span,
+    is_failed_some, is_jumped, value_span,
 };
 use crate::ast;
 use crate::diagnostic::Unwrap;
@@ -330,7 +330,12 @@ impl Checker<'_> {
         (first, Some(other), ty)
     }
 
-    /// Checks the `then` and `else` blocks, deferring any branch that waits for a context pick.
+    /// Checks the `then` and `else` blocks, deferring any branch that waits for a context pick
+    /// or closure-literal guidance.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "fast path, closure-guided branch order, and pick-wait branch order live together"
+    )]
     fn check_two_branches(
         &mut self,
         span: Span,
@@ -340,13 +345,36 @@ impl Checker<'_> {
         then: impl FnOnce(&mut Self, Expectation) -> CheckedBlock,
     ) -> (CheckedBlock, CheckedBlock) {
         let outer_guide = self.pick_guide(span);
+        let (then_closure, guide_closures) = if self.has_concrete_fn_expectation(member_exp) {
+            (false, false)
+        } else {
+            let then_c = self.block_is_closure_member(then_block);
+            let else_c = self.block_is_closure_member(else_block);
+            (then_c, then_c != else_c)
+        };
         if self.ambiguous_methods.is_empty()
             || matches!(member_exp, Expectation::Required(ty, _) if !self.table.resolve(ty).holds_infer())
         {
+            if guide_closures && then_closure {
+                self.body.hints.flags.dropped = dropped.then_some(else_block.span);
+                let mut other = self.block(else_block, member_exp);
+                let closure_exp = self
+                    .peek_closure_block_fn(&mut other)
+                    .map_or(member_exp, |ty| Expectation::Required(ty, Origin::None));
+                self.body.hints.flags.dropped = dropped.then_some(then_block.span);
+                let first = then(self, closure_exp);
+                return (first, other);
+            }
             self.body.hints.flags.dropped = dropped.then_some(then_block.span);
-            let first = then(self, member_exp);
+            let mut first = then(self, member_exp);
+            let else_exp = if guide_closures {
+                self.peek_closure_block_fn(&mut first)
+                    .map_or(member_exp, |ty| Expectation::Required(ty, Origin::None))
+            } else {
+                member_exp
+            };
             self.body.hints.flags.dropped = dropped.then_some(else_block.span);
-            let other = self.block(else_block, member_exp);
+            let other = self.block(else_block, else_exp);
             return (first, other);
         }
         let wait_exp = if matches!(member_exp, Expectation::Required(..)) {
@@ -366,6 +394,37 @@ impl Checker<'_> {
         };
         let then_guide = outer_guide.map(|(ty, allow)| (then_block.span, ty, allow));
         let else_guide = outer_guide.map(|(ty, allow)| (else_block.span, ty, allow));
+        if guide_closures {
+            return self.ranked(|c| {
+                if then_closure {
+                    c.body.hints.flags.dropped = dropped.then_some(else_block.span);
+                    let other = c.with_pick_guide(else_guide, |c| c.block(else_block, member_exp));
+                    let (other, early) = pick_from(c, other, value_span(else_block));
+                    let guide = effective_pick_guide(early, outer_guide)
+                        .map(|(ty, allow)| (then_block.span, ty, allow));
+                    let closure_exp = c.closure_member_expectation(
+                        [block_type(&other), early.map(|(raw, _)| raw)],
+                        wait_exp,
+                    );
+                    c.body.hints.flags.dropped = dropped.then_some(then_block.span);
+                    let first = c.with_pick_guide(guide, |c| then(c, closure_exp));
+                    (first, other)
+                } else {
+                    c.body.hints.flags.dropped = dropped.then_some(then_block.span);
+                    let first = c.with_pick_guide(then_guide, |c| then(c, member_exp));
+                    let (first, early) = pick_from(c, first, value_span(then_block));
+                    let guide = effective_pick_guide(early, outer_guide)
+                        .map(|(ty, allow)| (else_block.span, ty, allow));
+                    let closure_exp = c.closure_member_expectation(
+                        [block_type(&first), early.map(|(raw, _)| raw)],
+                        wait_exp,
+                    );
+                    c.body.hints.flags.dropped = dropped.then_some(else_block.span);
+                    let other = c.with_pick_guide(guide, |c| c.block(else_block, closure_exp));
+                    (first, other)
+                }
+            });
+        }
         self.ranked(|c| {
             let then_wait = c.block_pick_wait(then_block, bind_then);
             if then_wait == PickWait::Ready {
@@ -629,9 +688,6 @@ impl Checker<'_> {
                     // outlives its report (ADR 0049).
                     ty: poisoned.ty.filter(|_| !mismatch),
                     mismatch,
-                    // A join that has no type is kept when a branch is: that call's E0050 is the
-                    // one report.
-                    kept: poisoned.ty.is_none() && values.iter().any(is_kept),
                     ..poisoned
                 })
             }

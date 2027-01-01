@@ -778,3 +778,51 @@ fn misplaced_unclosed_attribute_before_newline_should_render() {
         }
     }
 }
+
+#[test]
+fn misplaced_attribute_span_and_argument_recovery_should_handle_edge_forms() {
+    // Exercise `attr_span_from` across EOF, dotted segments, spaces before/after `.`,
+    // non-word after `.`, newline before `(`, and unclosed `(`.
+    let span_cases = [
+        ("at EOF", "fn f() { @"),
+        ("dotted", "fn f() { @a.b }"),
+        ("space before dot", "fn f() { @a .b }"),
+        ("trailing dot at EOF", "fn f() { @a."),
+        ("space after dot", "fn f() { @a. b }"),
+        ("non-word after dot", "fn f() { @a.1 }"),
+        ("paren on next line", "fn f() { @a\n(1) }"),
+        ("unclosed paren at EOF", "fn f() { @a(1"),
+    ];
+    for (row, src) in span_cases {
+        let ds = crate::on_compiler_stack(|| crate::front_end::front_end(src).1);
+        assert!(!ds.is_empty(), "row `{row}` should report a diagnostic");
+    }
+
+    // Exercise `attr_interpolated_arg` (unclosed at EOF, nested braces, multi-part)
+    // and `attr_non_literal_arg` (nested parens, EOF before closing `)`).
+    let arg_cases = [
+        (
+            "nested braces in interpolation",
+            "@a(k: \"{if true { 1 } else { 2 }}-{3}\")\nfn f() {}",
+            Code::AttributeArgument,
+        ),
+        (
+            "unclosed interpolation at EOF",
+            "@a(k: \"{x",
+            Code::LiteralNotClosed,
+        ),
+        (
+            "non-literal nested parens",
+            "@a(k: (1 + 2), m: 3)\nfn f() {}",
+            Code::AttributeArgument,
+        ),
+        ("non-literal at EOF", "@a(k: 1 + 2", Code::UnclosedBracket),
+    ];
+    for (row, src, want) in arg_cases {
+        let ds = crate::on_compiler_stack(|| crate::front_end::front_end(src).1);
+        assert!(
+            ds.iter().any(|d| d.code() == want),
+            "row `{row}`: expected {want:?}, got {ds:?}"
+        );
+    }
+}

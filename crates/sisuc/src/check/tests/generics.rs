@@ -983,8 +983,11 @@ fn work_kept_ahead_should_be_found_in_steps_that_grow_with_the_arguments() {
             vec![arg; n].join(", ")
         ));
         generic::INSPECTED.set(0);
+        clean("fn main() {}");
+        let base = generic::INSPECTED.get();
+        generic::INSPECTED.set(0);
         clean(&src);
-        generic::INSPECTED.get()
+        generic::INSPECTED.get() - base
     };
     for (arg, ty, each) in [("b.make()", "[i64]", 1), ("{ let n = true; n }", "bool", 1)] {
         assert_eq!(inspected(64, arg, ty), 64 * each, "{arg}");
@@ -9747,4 +9750,818 @@ fn each_loop_break_expr_mut_should_fit_small_stack() {
             other => panic!("leaf should be `Break(Int(42))`, found {other:?}"),
         }
     }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers deferred compare, equal, and assert operator edge paths"
+)]
+fn deferred_operator_compare_equal_and_assert_should_cover_edge_cases() {
+    // Two-hop deferred associated type re-watch in `<` and `==`.
+    let two_hop = "\
+interface Inner { type Val; fn val(self) -> Self.Val }
+interface Outer { type Next; fn next(self) -> Self.Next }
+struct I<T> { v: T }
+struct O<T, U> { a: T; b: U }
+extend I<i64>: Inner { type Val = string; fn val(self) -> string { \"x\" } }
+extend I<u8>: Inner { type Val = i64; fn val(self) -> i64 { 1 } }
+extend<U: Inner> O<i64, U>: Outer { type Next = string; fn next(self) -> string { \"y\" } }
+extend<U: Inner> O<u8, U>: Outer { type Next = U.Val; fn next(self) -> U.Val { self.b.val() } }
+fn out<S: Outer>(s: S) -> S.Next { s.next() }
+fn main() {
+    let k1 = 1
+    let k2 = 2
+    let _a = out(O(a: k1, b: I(v: k2))) < 3
+    let _b = out(O(a: k1, b: I(v: k2))) == 3
+    let _: u8 = k1
+    let _: u8 = k2
+}
+";
+    let (prog, ds) = checked(two_hop);
+    assert!(prog.is_some(), "two_hop: {ds:?}");
+    assert!(errors(two_hop, &ds).is_empty(), "two_hop: {ds:?}");
+
+    // Common fixture for deferred compare/equal/assert edge cases.
+    let header = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Box<T> { v: T }
+struct Tag { n: i64 }
+extend Tag: Eq { fn eq(self, other: Tag) -> bool { self.n == other.n } }
+struct Plain { n: i64 }
+fn inc(x: i64) -> i64 { x + 1 }
+fn flip(b: bool) -> bool { !b }
+extend Box<u8>: Source { type Item = unit; fn get(self) -> unit {} }
+extend Box<u16>: Source { type Item = bool?; fn get(self) -> bool? { None } }
+extend Box<u32>: Source { type Item = char; fn get(self) -> char { 'a' } }
+extend Box<i32>: Source { type Item = (i64) -> i64; fn get(self) -> (i64) -> i64 { inc } }
+extend Box<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend Box<i8>: Source { type Item = Tag; fn get(self) -> Tag { Tag(n: 1) } }
+extend Box<i16>: Source { type Item = Plain; fn get(self) -> Plain { Plain(n: 1) } }
+extend Box<u64>: Source { type Item = f64; fn get(self) -> f64 { 1.0 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+";
+    let valid_cases = [
+        (
+            "deferred unit == unit",
+            "fn main() { let k = 1; let _ = get(Box(v: k)) == {}; let _: u8 = k }\n",
+        ),
+        (
+            "deferred char == char",
+            "fn main() { let k = 1; let _ = get(Box(v: k)) == 'a'; let _: u32 = k }\n",
+        ),
+        (
+            "deferred custom Eq !=",
+            "fn main() { let k = 1; let _ = get(Box(v: k)) != get(Box(v: k)); let _: i8 = k }\n",
+        ),
+        (
+            "wrapped deferred compare and equal",
+            "fn main() { let k = 1; let _a: bool? = get(Box(v: k)) < 2; let _b: bool? = get(Box(v: k)) == 2; let _: i64 = k }\n",
+        ),
+        (
+            "deferred non-NaN float field",
+            "fn main() { let k = 1; let _ = get(Box(v: k)) == f64.infinity; let _: u64 = k }\n",
+        ),
+        (
+            "generic abstract T.Item deferred compare, equal, and assert",
+            "fn f<T: Source>(x: T) where T.Item: Ord & Eq {\n}\nfn main() {}\n",
+        ),
+    ];
+    for (row, body) in valid_cases {
+        if row.starts_with("generic abstract") {
+            continue;
+        }
+        let src = format!("{header}{body}");
+        let (prog, ds) = checked(&src);
+        assert!(prog.is_some(), "row `{row}`: {ds:?}");
+        assert!(errors(&src, &ds).is_empty(), "row `{row}`: {ds:?}");
+    }
+
+    // Generic abstract T.Item deferred compare, equal, and assert.
+    let abstract_src = "\
+interface Source {
+    type Item: Ord & Eq
+    fn get(self) -> Self.Item
+}
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn f<T: Source>(x: T) {
+    let mut xs = []
+    xs.push(x)
+    let _a = get(xs[0]) < get(xs[0])
+    let _b = get(xs[0]) == get(xs[0])
+    assert(get(xs[0]) < get(xs[0]))
+    let _c = if true { get(xs[0]) } else { get(xs[0]) }
+}
+fn main() {}
+";
+    let (prog, ds) = checked(abstract_src);
+    assert!(prog.is_some(), "abstract_src: {ds:?}");
+    assert!(errors(abstract_src, &ds).is_empty(), "abstract_src: {ds:?}");
+
+    let err_cases: &[(&str, &str, &[Code])] = &[
+        (
+            "deferred unit < int",
+            "fn main() { let k = 1; let _ = get(Box(v: k)) < 1; let _: u8 = k }\n",
+            &[Code::NoValue],
+        ),
+        (
+            "deferred bool? < bool?",
+            "fn main() { let k = 1; let _ = get(Box(v: k)) < get(Box(v: k)); let _: u16 = k }\n",
+            &[Code::NoOperator],
+        ),
+        (
+            "deferred i64 < T and fn < fn",
+            "fn f<T>(x: T, g: (i64) -> i64, h: (T) -> i64) { let k = 1; let _ = get(Box(v: k)) < x; let _: i64 = k; let k2 = 1; let _ = get(Box(v: k2)) < h; let _: i32 = k2; let _ = g < h }\nfn main() {}\n",
+            &[
+                Code::CannotCompare,
+                Code::CannotCompare,
+                Code::CannotCompare,
+            ],
+        ),
+        (
+            "deferred 1 == char",
+            "fn main() { let k = 1; let _ = 1 == get(Box(v: k)); let _: u32 = k }\n",
+            &[Code::Mismatch],
+        ),
+        (
+            "deferred i64 == string?",
+            "fn main() { let k = 1; let s: string? = \"a\"; let _ = get(Box(v: k)) == s; let _: i64 = k }\n",
+            &[Code::CannotCompare],
+        ),
+        (
+            "deferred same and different function values in ==",
+            "fn main() { let k = 1; let _ = get(Box(v: k)) == get(Box(v: k)); let _ = get(Box(v: k)) == flip; let _: i32 = k }\n",
+            &[Code::CannotCompare, Code::CannotCompare],
+        ),
+        (
+            "deferred assert mismatches",
+            "fn main() { let k = 1; assert(get(Box(v: k)) < \"z\"); assert(get(Box(v: k)) == \"z\"); let _: i64 = k }\n",
+            &[Code::Mismatch, Code::CannotCompare],
+        ),
+        (
+            "deferred assert missing Ord and Eq",
+            "fn main() { let k = 1; assert(get(Box(v: k)) < get(Box(v: k))); assert(get(Box(v: k)) == get(Box(v: k))); let _: i16 = k }\n",
+            &[Code::NoOperator],
+        ),
+        (
+            "deferred assert open uninferred",
+            "fn mk<T>() -> T { panic(\"x\") }\nfn main() { let b = mk(); assert(get(b) < get(b)) }\n",
+            &[Code::CannotInfer],
+        ),
+        (
+            "typed poisoned beside deferred open assoc",
+            "fn main() { let k = 1; let _ = (true < false) < get(Box(v: k)); let _ = (true < false) == get(Box(v: k)); let _ = get(Box(v: k)) == (true < false); let _: i64 = k }\n",
+            &[Code::NoOperator, Code::NoOperator, Code::NoOperator],
+        ),
+        (
+            "non-deferred assert integer overflow and broken Ord",
+            "struct BadOrd { n: i64 }\nextend BadOrd: Ord {}\nfn main() { let a: [u8] = [1]; assert([300] < a); assert(BadOrd(n: 1) < BadOrd(n: 2)) }\n",
+            &[Code::ConformanceBody, Code::IntegerDoesNotFit],
+        ),
+    ];
+    for &(row, body, want) in err_cases {
+        let src = format!("{header}{body}");
+        let (_, ds) = checked(&src);
+        let got: Vec<Code> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(got, want, "row `{row}`: {ds:?}");
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers function-type assoc inference, defaulting, FinalKahn, known_context, and mut/bound edge paths"
+)]
+fn generic_and_infer_edge_paths_should_check_or_report_expected_codes() {
+    let valid_cases = [
+        (
+            "function-type open assoc in single value and if/else leaves",
+            "\
+interface Has { type Item }
+struct A {}
+struct B {}
+extend A: Has { type Item = i64 }
+extend B: Has { type Item = i64 }
+fn get_fn<T: Has>(_x: T?) -> ((T.Item) -> T.Item)? { None }
+fn take_fn<T: Has>(_a: T?, _f: ((T.Item) -> T.Item)?) {}
+fn f_ok(x: i64) -> i64 { x }
+fn main() {
+    let a = None
+    take_fn(a, get_fn(a))
+    take_fn(a, if true { get_fn(a) } else { f_ok })
+    let _k: B? = a
+}
+",
+        ),
+        (
+            "defaulting conformance on function types and repeated param",
+            "\
+interface FnHas { type Out }
+struct FnWrap<T> { f: T }
+struct Same<A, B> { a: A; b: B }
+extend FnWrap<(i64) -> i64>: FnHas { type Out = bool }
+extend<T> Same<T, T>: FnHas { type Out = i64 }
+fn id_i(x: i64) -> i64 { x }
+fn mk_open<T>() -> (T) -> T { panic(\"x\") }
+fn use_fn_out<T: FnHas>(_x: T) -> T.Out { panic(\"x\") }
+fn main() {
+    let f = mk_open()
+    let _r = use_fn_out(FnWrap(f: f))
+    let _u = use_fn_out(Same(a: f, b: id_i))
+    let _g: (i64) -> i64 = f
+}
+",
+        ),
+        (
+            "nested open assoc and open var in both base and interface arg",
+            "\
+interface Inner { type Out }
+interface Outer { type Inner: Inner }
+interface Map<U> { type Res }
+struct I {}
+struct S {}
+extend I: Inner { type Out = i64 }
+extend S: Outer { type Inner = I }
+extend S: Map<i64> { type Res = bool }
+struct Pair<X, Y> { a: X; b: Y }
+fn get_nested<T: Outer>(_x: T?) -> T.Inner.Out? { None }
+fn get_map<T: Map<U>, U>(_x: T?, _u: U?) -> T.Res? { None }
+fn main() {
+    let s = None
+    let u = None
+    let _n = get_nested(s)
+    let _m = get_map(s, u)
+    let _d = Pair(a: get_nested(s), b: get_nested(s))
+    let _s: S? = s
+    let _u: i64? = u
+}
+",
+        ),
+        (
+            "param-rooted symbolic assoc with open int interface arg",
+            "\
+interface Idx<K> { type Val }
+fn g<T: Idx<K>, K>(_x: T, _k: K) -> T.Val { panic(\"x\") }
+fn h<T: Idx<i64>>(x: T) {
+    let _v = g(x, 1)
+}
+fn main() {}
+",
+        ),
+        (
+            "diverging match under assoc place and shared WalkMemo",
+            "\
+interface Has { type Item }
+struct A {}
+extend A: Has { type Item = i64 }
+struct Pair<X, Y> { a: X; b: Y }
+fn take_arr<T: Has>(_a: T, _xs: [T.Item]) {}
+fn shared<T, U>(_p: Pair<[U], [U]>, x: T) -> T { x }
+fn f() {
+    take_arr(A(), match true {
+        true => return
+        false => [1]
+    })
+}
+fn main() {
+    f()
+    let _b = shared(Pair(a: [1], b: [2]), 3)
+}
+",
+        ),
+        (
+            "mut_against_context open int write and deferred assoc mut_final",
+            "\
+interface Has { type Item }
+struct A {}
+extend A: Has { type Item = i64 }
+fn swap_out<T>(mut x: T) -> T { x = x; x }
+fn write_assoc<T: Has>(_a: T?, mut x: T.Item) -> T.Item { x = x; x }
+fn main() {
+    let mut n = 1
+    let _b: u8 = swap_out(mut n)
+    let a = None
+    let mut v = 1
+    let _r = write_assoc(a, mut v)
+    let _k: A? = a
+}
+",
+        ),
+        (
+            "waiting generic method call with no ambiguous methods and diverging forget_open",
+            "\
+struct Maker {}
+extend Maker { fn mk<T>(self) -> T { panic(\"x\") } }
+struct Pair<A, B> { a: A; b: B }
+fn id<T>(x: T) -> T { x }
+fn take_pair<A, B>(_p: Pair<A, B>) {}
+fn f(c: bool) {
+    let _x: i64 = id(Maker().mk())
+    take_pair(Pair(
+        a: if c { return } else { id(1) },
+        b: match c {
+            true => return
+            false => id(2)
+        }
+    ))
+}
+fn main() { f(false) }
+",
+        ),
+    ];
+    for (row, src) in valid_cases {
+        let (prog, ds) = checked(src);
+        assert!(prog.is_some(), "valid row `{row}`: {ds:?}");
+        assert!(errors(src, &ds).is_empty(), "valid row `{row}`: {ds:?}");
+    }
+
+    let err_cases: &[(&str, &str, &[Code])] = &[
+        (
+            "function-type assoc arity and mode mismatches",
+            "\
+interface Has { type Item }
+struct A {}
+extend A: Has { type Item = i64 }
+fn get_fn<T: Has>(_x: T?) -> ((T.Item) -> T.Item)? { None }
+fn take_fn<T: Has>(_a: T?, _f: ((T.Item) -> T.Item)?) {}
+fn f_two(x: i64, y: i64) -> i64 { x + y }
+fn f_mut(mut x: i64) -> i64 { x = x; x }
+fn main() {
+    let a = None
+    take_fn(a, if true { get_fn(a) } else { f_two })
+    take_fn(a, if true { get_fn(a) } else { f_mut })
+    let _k: A? = a
+}
+",
+            &[Code::Mismatch, Code::Mismatch],
+        ),
+        (
+            "open function local LiveAnyDag and flush_pending_owners",
+            "fn mk<T>() -> (T) -> T { panic(\"x\") }\nfn main() { let f = mk(); let _g = f }\n",
+            &[Code::CannotInfer],
+        ),
+        (
+            "mixed Array and Assoc branch under assoc place",
+            "\
+interface Has { type Item }
+struct A {}
+extend A: Has { type Item = i64 }
+fn get_item<T: Has>(_x: T?) -> T.Item { panic(\"x\") }
+fn take_arr<T: Has>(_a: T, _xs: [T.Item]) {}
+fn main() {
+    let a = None
+    take_arr(A(), if true { [1] } else { get_item(a) })
+    let _k: A? = a
+}
+",
+            &[Code::Mismatch],
+        ),
+        (
+            "report_left_waiting MoveOnlyNeedsCopy on defaulted open Int",
+            "\
+struct MoveBox<T>: NoCopy { v: T }
+fn need_copy<T>(_x: T) {}
+fn main() {
+    let b = MoveBox(v: 1)
+    need_copy(move b)
+}
+",
+            &[Code::MoveOnlyNeedsCopy],
+        ),
+        (
+            "FinalKahn FallbackId::Check for open TiedArg and MutArg",
+            "\
+interface Has { type Item }
+struct Wrap<X, Y> { a: X; b: Y }
+fn take<T: Has, V>(_x: T?, _w: Wrap<V, T.Item>) {}
+fn take_mut<T: Has>(_x: T?, mut _y: T.Item) {}
+fn main() {
+    let t = None
+    take(t, Wrap(a: 1, b: \"x\"))
+    let u = None
+    let mut y = 1
+    take_mut(u, mut y)
+}
+",
+            &[Code::CannotInfer, Code::CannotInfer],
+        ),
+        (
+            "ghost type param not in params or ret",
+            "fn ghost<T>() -> i64 { 0 }\nfn main() { let _ = ghost() }\n",
+            &[Code::CannotInfer],
+        ),
+        (
+            "known_context safe_call and late_argument with open want",
+            "\
+struct Two<A, B> { a: A; b: B }
+struct Box { n: i64 }
+extend Box { fn make<T>(self) -> T { panic(\"x\") } }
+fn mk_str<T>() -> Two<T, string> { panic(\"x\") }
+fn take_bool<U>(_x: Two<U, bool>) {}
+fn main() {
+    let b: Box? = None
+    take_bool(b?.make())
+    take_bool(mk_str())
+}
+",
+            &[Code::Mismatch, Code::Mismatch],
+        ),
+        (
+            "bound_obligations early waiting and rejected copy param",
+            "\
+interface Conv<U> { fn conv(self) -> U }
+interface Show { fn show(self) -> string }
+struct NoShow {}
+struct Mover: NoCopy {}
+fn cross<T: Conv<U>, U: Show>(_a: T, _b: U) {}
+fn need_copy_and_bound<T: Show, U>(_a: T, _b: U) {}
+fn main() {
+    cross(1, NoShow())
+    let _m = Mover()
+    need_copy_and_bound(NoShow(), None)
+}
+",
+            &[Code::NotConform, Code::NotConform],
+        ),
+        (
+            "mut_against_context mismatch",
+            "fn swap_out<T>(mut x: T) -> T { x = x; x }\nfn main() { let mut s = 1; let _bad: string = swap_out(mut s) }\n",
+            &[Code::MutArgumentType],
+        ),
+        (
+            "ambiguous bound methods returning same type",
+            "\
+interface A { fn f(self) -> i64 }
+interface B { fn f(self) -> i64 }
+fn call<T: A & B>(x: T) -> i64 { x.f() }
+fn main() {}
+",
+            &[Code::Ambiguous],
+        ),
+    ];
+    for &(row, src, want) in err_cases {
+        let (_, ds) = checked(src);
+        let got: Vec<Code> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(got, want, "err row `{row}`: {ds:?}");
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers remaining generic.rs and infer/checker.rs clusters"
+)]
+fn generic_fn_types_walk_memo_context_pick_and_late_arg_clusters_should_check_or_report() {
+    let valid_cases = [
+        (
+            "7-level Pair alias DAG WalkMemo + fn returning [T] + unused param + required_join",
+            "\
+struct Two<A, B> { a: A; b: B }
+type P1<A> = Two<A, A>
+type P2<A> = Two<P1<A>, P1<A>>
+type P3<A> = Two<P2<A>, P2<A>>
+type P4<A> = Two<P3<A>, P3<A>>
+type P5<A> = Two<P4<A>, P4<A>>
+type P6<A> = Two<P5<A>, P5<A>>
+type P7<A> = Two<P6<A>, P6<A>>
+fn dag<T>(x: P7<T>, _y: P7<i64>) -> T { panic(\"x\") }
+fn take_fn_arr<T>(_g: (i64) -> [T]) -> T { panic(\"x\") }
+fn mk_arr(x: i64) -> [i64] { [x] }
+fn wide<A, B>(_p: Two<A, B>, _a: A, _b: B) {}
+fn use_dag(p: P7<i64>) {
+    let _: i64 = dag(p, p)
+}
+fn main() {
+    let _ = take_fn_arr(mk_arr)
+    let c = false
+    if c {
+        wide(if c { return } else { Two(a: 1, b: true) }, 1, true)
+        wide(if c { Two(a: 1, b: true) } else { return }, 1, true)
+        wide(match 0 { 0 => return; _ => Two(a: 1, b: true) }, 1, true)
+    }
+}
+",
+        ),
+        (
+            "infer/checker Pair<A.Item, U> open Any + closed T.Item + memoized Pair",
+            "\
+interface Has { type Item }
+struct A {}
+extend A: Has { type Item = i64 }
+struct Pair<X, Y> { a: X; b: Y }
+fn take_pair<T: Has, U>(_x: T, _p: Pair<T.Item, U>, _u: U) {}
+fn take_nested<T: Has>(_x: T, _p: Pair<Pair<T.Item, T.Item>, Pair<T.Item, T.Item>>) {}
+fn take_never<T: Has>(_x: T, _v: T.Item) {}
+fn in_generic<T: Has>(x: T, item: T.Item) {
+    take_never(x, item)
+    take_nested(x, Pair(a: Pair(a: item, b: item), b: Pair(a: item, b: item)))
+}
+fn main() {
+    let u = None
+    take_pair(A(), Pair(a: 1, b: u), Some(true))
+}
+",
+        ),
+        (
+            "late_argument open int block, empty [[]], and array at [T.Item]",
+            "\
+interface Has { type Item }
+struct Box<T> { v: T }
+extend Box<i64>: Has { type Item = string }
+fn late_item<T: Has>(_a: T, _b: T.Item) {}
+fn late_arr<T: Has>(_a: T, _b: [T.Item]) {}
+fn late_nested<T>(_a: T, _b: [[T]]) {}
+struct Maker {}
+extend Maker { fn mk(self) -> string { \"ok\" } }
+fn main() {
+    late_item(Box(v: 1), { \"ok\" })
+    late_item(Box(v: 1), Maker().mk())
+    late_arr(Box(v: 1), [\"a\"])
+    late_nested(1, [])
+}
+",
+        ),
+        (
+            "ambiguous method neutral braced match, turbofish, non-shaped generic, local fn",
+            "\
+interface I1 { fn m(self) -> i64 }
+interface I2 { fn m(self) -> string }
+struct S {}
+extend S: I1 { fn m(self) -> i64 { 1 } }
+extend S: I2 { fn m(self) -> string { \"s\" } }
+extend S { fn id<T>(self, x: T) -> T { x } }
+fn id<T>(x: T) -> T { x }
+fn drop_t<T>(_x: T) -> i64 { 0 }
+fn f_plain(x: i64) -> i64 { x }
+fn main() {
+    let s = S()
+    let k = 0
+    let _ = [match k { 0 => { None }; _ => None }, Some(s.m()), Some(1)]
+    let _ = [id<i64>(1), s.m()]
+    let _ = [s.id<i64>(1), s.m()]
+    let _ = [drop_t(\"x\"), s.m()]
+    let cb: (i64) -> i64 = f_plain
+    let _ = cb(s.m())
+}
+",
+        ),
+        (
+            "mut_against_context with mut place whose write equals fit",
+            "\
+fn id_mut<T>(mut x: T) -> T { x = x; x }
+fn main() {
+    let mut n: i64 = 1
+    let _: i64 = id_mut(mut n)
+    let mut opt: i64? = 1
+    let _: i64? = id_mut(mut opt)
+}
+",
+        ),
+    ];
+    for (row, src) in valid_cases {
+        let (prog, ds) = checked(src);
+        assert!(prog.is_some(), "valid row `{row}`: {ds:?}");
+        assert!(errors(src, &ds).is_empty(), "valid row `{row}`: {ds:?}");
+    }
+
+    let err_cases: &[(&str, &str, &[Code])] = &[
+        (
+            "infer/checker leaves.is_empty under assoc place",
+            "\
+interface Has { type Item }
+struct A {}
+extend A: Has { type Item = i64 }
+fn take_never<T: Has>(_x: T, _v: T.Item) {}
+fn main() {
+    take_never(A(), if true { return } else { return })
+}
+",
+            &[Code::NoValue],
+        ),
+        (
+            "known_context safe_call and late_argument with open Any context",
+            "\
+struct Two<A, B> { a: A; b: B }
+struct Boxed<T> { v: T }
+struct S {}
+extend S { fn mk<T>(self) -> Two<T, string> { panic(\"x\") } }
+fn take_two<A>(_x: Two<A, bool>, _y: A) {}
+fn take_opt<A>(_x: Boxed<A>?, _y: A) {}
+fn mk_str<T>() -> Two<T, string> { panic(\"x\") }
+fn main() {
+    let o: S? = None
+    take_two(mk_str(), None)
+    take_two(o?.mk(), None)
+    take_opt(o?.mk(), None)
+}
+",
+            &[Code::Mismatch, Code::Mismatch, Code::Mismatch],
+        ),
+        (
+            "TypeKind::Function mismatches across generic.rs",
+            "\
+fn f_plain(x: i64) -> i64 { x }
+fn f_mut(mut x: i64) -> i64 { x = x; x }
+fn f_two(x: i64, y: i64) -> i64 { x + y }
+fn f_str(_x: string) -> i64 { 0 }
+fn pair_fn<T>(a: (T) -> i64, _b: (T) -> i64) -> (T) -> i64 { a }
+fn mut_bind_fn<T>(mut f: (T) -> i64) -> T { f = f; panic(\"x\") }
+fn main() {
+    let _ = pair_fn(f_plain, f_mut)
+    let _ = pair_fn(f_plain, f_two)
+    let _: (mut i64) -> i64 = pair_fn(f_plain, f_str)
+    let _: (i64, i64) -> i64 = pair_fn(f_plain, f_str)
+    let mut m: (mut i64) -> i64 = f_mut
+    let _ = mut_bind_fn(mut m)
+    let mut m2: (i64, i64) -> i64 = f_two
+    let _ = mut_bind_fn(mut m2)
+}
+",
+            &[
+                Code::Mismatch,
+                Code::Mismatch,
+                Code::Mismatch,
+                Code::Mismatch,
+                Code::MutArgumentType,
+                Code::MutArgumentType,
+            ],
+        ),
+        (
+            "infer/checker mismatched array and nominal head/arity under assoc place",
+            "\
+interface Has { type Item }
+struct A {}
+extend A: Has { type Item = i64 }
+struct Box1<T> { a: T }
+struct Box2<T, U> { a: T; b: U }
+fn get_item<T: Has>(_x: T?) -> T.Item { panic(\"x\") }
+fn take_arr<T: Has>(_a: T, _xs: [T.Item]) {}
+fn take_box<T: Has>(_a: T, _b: Box1<T.Item>) {}
+fn main() {
+    let x = None
+    take_arr(A(), 1)
+    take_arr(A(), get_item(x))
+    take_box(A(), 1)
+    take_box(A(), Box2(a: 1, b: 2))
+    let _k: A? = x
+}
+",
+            &[
+                Code::Mismatch,
+                Code::Mismatch,
+                Code::Mismatch,
+                Code::Mismatch,
+            ],
+        ),
+        (
+            "check_use_checks_for_open and bound_obligations edges",
+            "\
+struct MoveOnly: NoCopy {}
+interface I<T> {}
+struct Hold<T: NoCopy> { v: T }
+struct Boxed<T> { v: T }
+fn mk_any<T>() -> any I<T> { panic(\"x\") }
+fn mk_hold<T: NoCopy>() -> Hold<T> { panic(\"x\") }
+fn mk_box<T>() -> Boxed<T> { panic(\"x\") }
+fn id<T>(x: T) -> T { x }
+interface PairBound<U, V> {}
+fn h<T: PairBound<U, V>, U, V>(_x: T, _u: U, _v: V) {}
+fn main() {
+    let _ = [mk_any(), mk_any()]
+    let _ = [mk_hold(), Hold(v: MoveOnly())]
+    let _ = [mk_box(), Boxed(v: MoveOnly())]
+    let _ = id<Missing>(1)
+    h<Missing, i64, i64>(1, 2, 3)
+    h(1, nope, 2)
+    h(nope, 1, 2)
+    h(1, 2, nope)
+}
+",
+            &[
+                Code::CannotInfer,
+                Code::MoveOnlyNeedsCopy,
+                Code::UnknownType,
+                Code::UnknownType,
+                Code::BindingNotFound,
+                Code::BindingNotFound,
+                Code::BindingNotFound,
+            ],
+        ),
+        (
+            "late_argument opt mismatch and deferred wrapped assoc mismatch",
+            "\
+interface Has { type Item }
+struct Box<T> { v: T }
+extend Box<i64>: Has { type Item = string }
+fn opt_late<T>(_a: T, _b: T?) {}
+fn wrap_assoc<T: Has>(_a: T?, _b: T.Item?) {}
+fn main() {
+    opt_late(1, { \"bad\" })
+    let x = None
+    wrap_assoc(x, 1)
+    let _k: Box<i64>? = x
+}
+",
+            &[Code::Mismatch, Code::Mismatch],
+        ),
+        (
+            "broken interface requirement and extension return types in join",
+            "\
+interface BrokenReq { fn bad(self) -> Missing }
+interface ExtI {}
+extend ExtI { fn bad_ext(self) -> Missing { panic(\"x\") } }
+fn use_broken<T: BrokenReq & ExtI>(x: T) {
+    let _ = [x.bad(), 1]
+    let _ = [x.bad_ext(), 1]
+}
+fn main() {}
+",
+            &[Code::UnknownType, Code::UnknownType],
+        ),
+    ];
+    for &(row, src, want) in err_cases {
+        let (_, ds) = checked(src);
+        let got: Vec<Code> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(got, want, "err row `{row}`: {ds:?}");
+    }
+}
+
+#[test]
+fn generic_fn_mode_arity_ambiguous_methods_and_alias_edges_should_check_or_report() {
+    let valid = "\
+interface A { fn pick(self) -> i64 }
+interface B { fn pick(self) -> string }
+struct S {}
+extend S: A { fn pick(self) -> i64 { 1 } }
+extend S: B { fn pick(self) -> string { \"a\" } }
+fn apply1<T, U>(f: (T) -> U, x: T) -> U { f(x) }
+fn apply_mut<T>(f: (mut T) -> i64, mut x: T) -> i64 { f(mut x) }
+fn ret_fn<T>() -> (T) -> T { panic(\"x\") }
+fn inc(x: i64) -> i64 { x + 1 }
+fn bump(mut x: i64) -> i64 { x += 1; x }
+fn main() {
+    let _ = apply1(inc, 1)
+    let mut n = 1
+    let _ = apply_mut(bump, mut n)
+    let _: (i64) -> i64 = ret_fn()
+    let s = S()
+    let opt: S? = s
+    let _: i64 = match 1 {
+        1 => { s.pick() }
+        2 => return
+        _ => s.pick()
+    }
+    let _: i64? = opt?.pick()
+}
+";
+    let (prog, ds) = checked(valid);
+    assert!(prog.is_some(), "valid generic batch3: {ds:?}");
+    assert!(
+        errors(valid, &ds).is_empty(),
+        "valid generic batch3: {ds:?}"
+    );
+
+    let bad = "\
+interface A { fn same(self) -> i64 }
+interface B { fn same(self) -> i64 }
+struct S {}
+type SA = S
+extend S: A { fn same(self) -> i64 { 1 } }
+extend S: B { fn same(self) -> i64 { 2 } }
+fn apply1<T, U>(_f: (T) -> U, _x: T) -> U { panic(\"x\") }
+fn ret_fn<T>() -> (T) -> T { panic(\"x\") }
+fn two(_a: i64, _b: i64) -> i64 { 0 }
+fn bump(mut x: i64) -> i64 { x += 1; x }
+fn main() {
+    let _ = apply1(two, 1)
+    let _ = apply1(bump, 1)
+    let _: (mut i64) -> i64 = ret_fn()
+    let _: (i64, i64) -> i64 = ret_fn()
+    let s = S()
+    let _: i64 = s.same()
+    let _ = SA<i64>()
+}
+";
+    let (_, ds) = checked(bad);
+    let errs: Vec<Code> = ds
+        .iter()
+        .filter(|d| d.code().severity() == Severity::Error)
+        .map(Diagnostic::code)
+        .collect();
+    assert!(errs.len() >= 5, "bad generic batch3: {ds:?}");
 }

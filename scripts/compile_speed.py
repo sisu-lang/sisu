@@ -397,29 +397,122 @@ def tokens(text: str, path: str) -> int:
     """Return the number of tokens in `text`, the same way for every language.
 
     A word or a number is one token. A string literal is one token with its interpolations, and
-    only a `.sisu` file has interpolations. A character literal is one token on one line. Each
-    other character that is not white space is one token. A comment is none.
+    only a `.sisu` file has interpolations, raw strings, multiline strings and byte literals. A
+    character literal is one token on one line. Each other character that is not white space is
+    one token. A comment is none.
     """
+    sisu = path.endswith(".sisu")
     count, pos = 0, 0
     while pos < len(text):
         m = TOKEN.match(text, pos)
         # pyrefly: ignore[missing-attribute]  the last alternative of TOKEN matches any character
-        kind = m.lastgroup
+        kind, m_end = m.lastgroup, m.end()
+        if sisu and kind == "word" and (end := skip_sisu_prefix(text, pos, m_end, path)) >= 0:
+            pos = end
+            count += 1
+            continue
         if kind == "bad":
             raise Fail(f"{path}:{line_of(text, pos)}: a character literal has no close on its line")
         if kind == "quote":
-            pos = skip_string(text, pos + 1, path, interpolate=path.endswith(".sisu"))
+            if sisu and text.startswith('"""', pos):
+                pos = skip_multiline_string(text, pos + 3, path, start=pos)
+            else:
+                pos = skip_string(text, pos + 1, path, interpolate=sisu)
             count += 1
             continue
         count += kind != "skip"
-        # pyrefly: ignore[missing-attribute]  as for `m.lastgroup`
-        pos = m.end()
+        pos = m_end
     return count
 
 
 def line_of(text: str, pos: int) -> int:
     """Return the line number of the position `pos` in `text`."""
     return text.count("\n", 0, pos) + 1
+
+
+def only_ws_until_eol(text: str, pos: int) -> bool:
+    """Return whether only spaces and tabs sit between `pos` and a line break or EOF."""
+    i = pos
+    while i < len(text) and text[i] in (" ", "\t"):
+        i += 1
+    return i == len(text) or text[i] == "\n" or text.startswith("\r\n", i)
+
+
+def skip_sisu_prefix(text: str, start: int, end: int, path: str) -> int:
+    """Skip a `.sisu` raw string, byte literal or byte string starting at `start`, or return -1."""
+    word = text[start:end]
+    if word == "b":
+        nxt = text[end : end + 1]
+        if nxt == "'":
+            if m := CHAR.match(text, end):
+                return m.end()
+            raise Fail(f"{path}:{line_of(text, start)}: a byte literal has no close on its line")
+        return skip_string(text, end + 1, path, interpolate=False) if nxt == '"' else -1
+    if word not in ("r", "br"):
+        return -1
+    hashes = 0
+    j = end
+    while j < len(text) and text[j] == "#":
+        hashes += 1
+        j += 1
+    if j >= len(text) or text[j] != '"':
+        return -1
+    if (
+        word == "r"
+        and text.startswith('"""', j)
+        and (hashes == 0 or only_ws_until_eol(text, j + 3))
+    ):
+        return skip_raw_multiline(text, j + 3, hashes, path, start=start)
+    return skip_raw_single(text, j + 1, hashes, path, start=start)
+
+
+def skip_raw_single(text: str, pos: int, hashes: int, path: str, *, start: int) -> int:
+    """Skip a single-line raw string or raw byte string after its opening quote."""
+    close = '"' + "#" * hashes
+    i = pos
+    while i < len(text):
+        if text[i] == "\n":
+            break
+        if text.startswith(close, i):
+            return i + len(close)
+        i += 1
+    raise Fail(f"{path}:{line_of(text, start)}: a raw string has no close on its line")
+
+
+def skip_raw_multiline(text: str, pos: int, hashes: int, path: str, *, start: int) -> int:
+    """Skip a raw multiline string after its opening `\"\"\"`."""
+    close = '"""' + "#" * hashes
+    i = pos
+    at_indent = False
+    while i < len(text):
+        c = text[i]
+        if c == "\n":
+            at_indent = True
+            i += 1
+        elif at_indent and text.startswith(close, i):
+            return i + len(close)
+        elif at_indent and c in (" ", "\t"):
+            i += 1
+        else:
+            at_indent = False
+            i += 1
+    raise Fail(f"{path}:{line_of(text, start)}: a multiline string has no close")
+
+
+def skip_multiline_string(text: str, pos: int, path: str, *, start: int) -> int:
+    """Skip a non-raw multiline string after its opening `\"\"\"`."""
+    i = pos
+    while i < len(text):
+        c = text[i]
+        if c == "\\":
+            i += 3 if text.startswith("\\\r\n", i) else 2
+        elif text.startswith('"""', i):
+            return i + 3
+        elif c == "{":
+            i = skip_braces(text, i + 1, path)
+        else:
+            i += 1
+    raise Fail(f"{path}:{line_of(text, start)}: a multiline string has no close")
 
 
 def skip_string(text: str, pos: int, path: str, *, interpolate: bool) -> int:
@@ -446,6 +539,13 @@ def skip_braces(text: str, pos: int, path: str) -> int:
     i, depth = pos, 1
     while i < len(text):
         c = text[i]
+        if c in ("r", "b") and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+            j = i + 1
+            while j < len(text) and (text[j].isalnum() or text[j] == "_"):
+                j += 1
+            if (end := skip_sisu_prefix(text, i, j, path)) >= 0:
+                i = end
+                continue
         if c == '"':
             i = skip_string(text, i + 1, path, interpolate=True)
             continue

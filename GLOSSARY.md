@@ -285,9 +285,25 @@ _Avoid_: character (readers take it to mean what they see, which can be
 several scalar values)
 
 **Interpolation**:
-A `{expr}` inside a string literal. The expression is evaluated and turned
+A `{expr}` inside a non-raw string literal. The expression is evaluated and turned
 into text, and the whole literal becomes one new `string`.
 _Avoid_: formatting, templating
+
+**Raw string**:
+A string literal written `r"..."`, `r#"..."#`, `r"""..."""` or `r#"""..."""#`.
+It skips escape processing and interpolation.
+
+**Multiline string**:
+A string literal delimited by `"""..."""`, `r"""..."""` or `r#"""..."""#`.
+It normalizes `\r\n` to `\n` and strips the closing delimiter's indentation.
+
+**Byte literal**:
+A single byte written `b'a'`, of concrete type `u8`.
+_Avoid_: byte character literal, byte char
+
+**Byte string literal**:
+A single-line byte sequence written `b"..."`, `br"..."` or `br#"..."#`, of
+type `[u8]`.
 
 **Format spec**:
 The `#`, or the `[align][width][.precision]`, after a `:` that ends an
@@ -779,14 +795,14 @@ dropped, while it held the box's only reference. A later construction or store
 builds a new box of the same enum or struct into it, or frees it.
 _Avoid_: reset, hole
 
-**Out slot**:
-The place where a function leaves the final value of a `mut` parameter. The
-caller passes a pointer to it for each `mut` parameter, after the values of
-the call. The function stores the final value there before each return, and
-the caller reads it back after the call, then stores it into the `mut`
-argument's place. The slot lives in the caller's frame, made once at the start
-of the caller, so a call in a loop does not grow the stack.
-_Avoid_: out parameter, return slot
+**In-out slot**:
+The caller-owned slot that a `mut` parameter mutates in place. The parameter
+crosses as one in-out pointer in its own position, carrying `noalias`,
+`nonnull`, and `noundef` (plus `writable` and `dereferenceable` when non-empty).
+For a plain non-aliased local `mut` argument, the slot is the local itself; for
+a taken field or element or a copy-in place, it is a caller-frame temporary
+slot. `Out` and `SetOut` stay in mir as ownership markers.
+_Avoid_: out parameter, out slot, return slot
 
 **Borrowed read**:
 A read of a local that uses its value without owning a reference. Nothing can

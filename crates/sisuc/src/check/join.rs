@@ -105,6 +105,7 @@ pub(super) enum JoinForm {
     Match,
     Array,
     Loop,
+    Closure,
     Coalesce,
     Operator,
     Compare,
@@ -325,12 +326,20 @@ impl Checker<'_> {
     pub(super) fn join_form_holding(
         &mut self,
         form: JoinForm,
-        heading: (Heading, impl FnOnce(&mut Self) -> Option<Type>),
+        (heading, returns): (Heading, impl FnOnce(&mut Self) -> Option<Type>),
         members: &mut [JoinMember<'_>],
         context: (Expectation, Option<Span>),
         waits: bool,
     ) -> JoinOutcome {
-        self.join_form_holding_inner(form, heading, members, context, waits, true)
+        let mut returns = Some(returns);
+        self.join_form_holding_inner(
+            form,
+            heading,
+            &mut |c| returns.take().and_then(|f| f(c)),
+            members,
+            context,
+            (waits, true),
+        )
     }
 
     #[expect(
@@ -340,11 +349,11 @@ impl Checker<'_> {
     fn join_form_holding_inner(
         &mut self,
         form: JoinForm,
-        (heading, returns): (Heading, impl FnOnce(&mut Self) -> Option<Type>),
+        heading: Heading,
+        returns: &mut dyn FnMut(&mut Self) -> Option<Type>,
         members: &mut [JoinMember<'_>],
         (expected, binding): (Expectation, Option<Span>),
-        waits: bool,
-        allow_defer: bool,
+        (waits, allow_defer): (bool, bool),
     ) -> JoinOutcome {
         let hole = match form {
             JoinForm::Call { param } => Some(param),
@@ -435,7 +444,6 @@ impl Checker<'_> {
                 }
             }
             Err(taking) => {
-                let mut returns = Some(returns);
                 if allow_defer
                     && required.is_none()
                     && left_out.is_none()
@@ -449,14 +457,14 @@ impl Checker<'_> {
                             | JoinForm::Coalesce
                     )
                     && let Some(deferred) =
-                        self.try_defer_join(&mut site, &mut returns, members, binding)
+                        self.try_defer_join(&mut site, returns, members, binding)
                 {
                     deferred
                 } else {
                     let conflict = self.conflict(members, &taking, hole, fixed);
                     self.join_conflict(
                         &mut site,
-                        |c| returns.take().and_then(|f| f(c)),
+                        returns,
                         members,
                         (required, binding, waits, allow_defer),
                         &conflict,
@@ -480,10 +488,10 @@ impl Checker<'_> {
         clippy::too_many_lines,
         reason = "defers join members into placeholders and queues one obligation atomically"
     )]
-    fn try_defer_join<F: FnOnce(&mut Self) -> Option<Type>>(
+    fn try_defer_join(
         &mut self,
         site: &mut Site,
-        returns: &mut Option<F>,
+        returns: &mut dyn FnMut(&mut Self) -> Option<Type>,
         members: &mut [JoinMember<'_>],
         binding: Option<Span>,
     ) -> Option<JoinOutcome> {
@@ -549,7 +557,7 @@ impl Checker<'_> {
         if self.table.reported_open(watch) {
             return None;
         }
-        site.heading.returns = returns.take().and_then(|f| f(self));
+        site.heading.returns = returns(self);
         let inner = self
             .table
             .fresh(super::infer::Kind::Any, site.heading.whole);
@@ -717,6 +725,14 @@ impl Checker<'_> {
         out
     }
 
+    /// Returns the stored deferred join entry for `id`.
+    fn deferred_join_mut(&mut self, id: super::infer::ObligationId) -> &mut DeferredJoin {
+        match &mut self.table_state.obligations[id.0] {
+            super::generic::DeferredCheck::Join(entry) => entry,
+            _ => unreachable!("obligation should remain a deferred join"),
+        }
+    }
+
     /// Re-runs a deferred unannotated join once its watched open local associated types settle.
     #[expect(
         clippy::too_many_lines,
@@ -772,59 +788,29 @@ impl Checker<'_> {
                 member_watch_tys.push(norm);
             }
         }
+        if self.table.slice_reported_open(&member_watch_tys) {
+            self.deferred_join_mut(id).members = None;
+            self.table.poison(result_ty);
+            return;
+        }
         let mut watch_tys = member_watch_tys.clone();
         if !res_reported && resolved_res.holds_infer() && member_watch_seen.insert(resolved_res) {
             watch_tys.push(resolved_res);
         }
         let mut pending = self.table.open_assocs_to_watch_slice(&watch_tys);
         if let Some(watch) = pending.take_next(&self.table) {
-            if self.table.slice_reported_open(&member_watch_tys) {
-                if let Some(super::generic::DeferredCheck::Join(stored)) =
-                    self.table_state.obligations.get_mut(id.0)
-                {
-                    stored.members = None;
-                }
-                self.table.poison(result_ty);
-                return;
-            }
             let new_tys = dedup_deferred_join_types(watch_tys, result_ty);
-            if let Some(super::generic::DeferredCheck::Join(stored)) =
-                self.table_state.obligations.get_mut(id.0)
-            {
-                stored.tys = new_tys;
-                stored.pending = pending;
-            }
+            let stored = self.deferred_join_mut(id);
+            stored.tys = new_tys;
+            stored.pending = pending;
             self.watch_obligation(watch, id);
             return;
         }
-        if self.table.slice_reported_open(&member_watch_tys) {
-            if let Some(super::generic::DeferredCheck::Join(stored)) =
-                self.table_state.obligations.get_mut(id.0)
-            {
-                stored.members = None;
-            }
-            self.table.poison(result_ty);
-            return;
-        }
-        let mut members = match self.table_state.obligations.get_mut(id.0) {
-            Some(super::generic::DeferredCheck::Join(entry)) => {
-                let Some(members) = entry.members.take() else {
-                    return;
-                };
-                members
-            }
-            Some(
-                super::generic::DeferredCheck::Bound(_)
-                | super::generic::DeferredCheck::Copy(_)
-                | super::generic::DeferredCheck::Display(_)
-                | super::generic::DeferredCheck::MutArg(_)
-                | super::generic::DeferredCheck::TiedArg(_)
-                | super::generic::DeferredCheck::BinaryOp(_)
-                | super::generic::DeferredCheck::Compare(_)
-                | super::generic::DeferredCheck::Equal(_),
-            )
-            | None => return,
-        };
+        let mut members = self
+            .deferred_join_mut(id)
+            .members
+            .take()
+            .expect("deferred join should still hold its members");
         let mut leaf_seen: FxHashSet<Type> = FxHashSet::default();
         let mut leaf_tys: Vec<Type> = Vec::new();
         for member in &mut members {
@@ -840,29 +826,22 @@ impl Checker<'_> {
             });
             self.collect_deferred_join_types(&mut member.expr, &mut leaf_tys, &mut leaf_seen);
         }
+        if self.table.slice_reported_open(&leaf_tys) {
+            self.table.poison(result_ty);
+            return;
+        }
         let mut all_leaf_tys = leaf_tys.clone();
         if !res_reported && resolved_res.holds_infer() && leaf_seen.insert(resolved_res) {
             all_leaf_tys.push(resolved_res);
         }
         let mut pending = self.table.open_assocs_to_watch_slice(&all_leaf_tys);
         if let Some(watch) = pending.take_next(&self.table) {
-            if self.table.slice_reported_open(&leaf_tys) {
-                self.table.poison(result_ty);
-                return;
-            }
             let new_tys = dedup_deferred_join_types(all_leaf_tys, result_ty);
-            if let Some(super::generic::DeferredCheck::Join(stored)) =
-                self.table_state.obligations.get_mut(id.0)
-            {
-                stored.tys = new_tys;
-                stored.pending = pending;
-                stored.members = Some(members);
-            }
+            let stored = self.deferred_join_mut(id);
+            stored.tys = new_tys;
+            stored.pending = pending;
+            stored.members = Some(members);
             self.watch_obligation(watch, id);
-            return;
-        }
-        if self.table.slice_reported_open(&leaf_tys) {
-            self.table.poison(result_ty);
             return;
         }
         let mut metas: Vec<(Span, Place, Span, bool)> = Vec::with_capacity(members.len());
@@ -887,11 +866,11 @@ impl Checker<'_> {
             |c| {
                 c.join_form_holding_inner(
                     site.form,
-                    (site.heading, |_| returns_ty),
+                    site.heading,
+                    &mut |_| returns_ty,
                     &mut join_members,
                     (Expectation::None, binding),
-                    false,
-                    false,
+                    (false, false),
                 )
             },
         );
@@ -971,7 +950,7 @@ impl Checker<'_> {
     fn join_conflict(
         &mut self,
         site: &mut Site,
-        returns: impl FnOnce(&mut Self) -> Option<Type>,
+        returns: &mut dyn FnMut(&mut Self) -> Option<Type>,
         members: &mut [JoinMember<'_>],
         (required, binding, waits, allow_defer): (
             Option<(Type, super::Origin)>,
@@ -1022,15 +1001,14 @@ impl Checker<'_> {
                 deferred: false,
             };
         }
-        let mut returns = Some(returns);
         if allow_defer
             && required.is_none()
             && matches!(site.form, JoinForm::Call { .. })
-            && let Some(deferred) = self.try_defer_join(site, &mut returns, members, binding)
+            && let Some(deferred) = self.try_defer_join(site, returns, members, binding)
         {
             return deferred;
         }
-        site.heading.returns = returns.take().and_then(|f| f(self));
+        site.heading.returns = returns(self);
         if let Some((ty, origin)) = required {
             let reported = (self.report_required(*site, (ty, origin), members))
                 .unwrap_or_else(|| self.report_conflict(*site, binding, members, conflict));
@@ -1261,9 +1239,10 @@ impl FinalKahn {
         new_produced: Vec<u32>,
         table: &Table,
     ) {
-        if self.retired.0.contains(&id) {
-            return;
-        }
+        debug_assert!(
+            !self.retired.0.contains(&id),
+            "register_or_update_producer should not be called on a retired id"
+        );
         let old_produced = self.produced.remove(&id);
         for &root in &new_produced {
             let count = self.producer_count.entry(root).or_insert(0);
@@ -1310,9 +1289,6 @@ impl FinalKahn {
         at: Span,
         table: &Table,
     ) {
-        if self.retired.0.contains(&id) {
-            return;
-        }
         self.promoted.remove(&id);
         let _ = self.next_gen(id);
         self.promote(id, watch_gate, watched, at, table);
@@ -1403,9 +1379,7 @@ impl FinalKahn {
     }
 
     fn reblock_if_produced(&mut self, id: FallbackId, table: &Table) -> bool {
-        let Some(watched) = self.watched_roots.get(&id) else {
-            return false;
-        };
+        let watched = &self.watched_roots[&id];
         let mut blocked_set: FxHashSet<u32> = FxHashSet::default();
         for &raw_root in watched {
             let root = table.find_root(raw_root);
@@ -1440,11 +1414,13 @@ impl FinalKahn {
             if self.promote_gen.get(&consumer).copied() != Some(ver) {
                 continue;
             }
-            if let Some(rem) = self.blocked_roots.get_mut(&consumer) {
-                *rem = rem.saturating_sub(1);
-                if *rem == 0 {
-                    self.push_ready(consumer, ver);
-                }
+            let rem = self
+                .blocked_roots
+                .get_mut(&consumer)
+                .expect("a live waiter should have a blocked root count");
+            *rem = rem.saturating_sub(1);
+            if *rem == 0 {
+                self.push_ready(consumer, ver);
             }
         }
     }
@@ -1496,7 +1472,11 @@ impl FinalKahn {
                     self.heap.push(Reverse((key.0, key.1, id)));
                 }
             }
-            while let Some(Reverse((_, _, id))) = self.heap.pop() {
+            loop {
+                let Reverse((_, _, id)) = self
+                    .heap
+                    .pop()
+                    .expect("non-empty promoted set should leave at least one entry in the heap");
                 #[cfg(test)]
                 FINAL_HEAP_OPS.set(FINAL_HEAP_OPS.get() + 1);
                 #[cfg(test)]
@@ -1506,7 +1486,6 @@ impl FinalKahn {
                     return Some(id);
                 }
             }
-            return None;
         }
     }
 }
@@ -2112,28 +2091,20 @@ impl Checker<'_> {
             };
             match next {
                 FallbackId::Check(id) => {
-                    let Some(ob_idx) = kahn.live_ob(id) else {
-                        kahn.retire(FallbackId::Check(id), &self.table);
-                        continue;
-                    };
-                    let Some((_, watch, done)) = self.table.obligation_info(ob_idx) else {
-                        kahn.retire(FallbackId::Check(id), &self.table);
-                        continue;
-                    };
-                    if done {
-                        kahn.retire(FallbackId::Check(id), &self.table);
-                        continue;
-                    }
-                    if self
-                        .table_state
-                        .obligations
-                        .get(id.0)
-                        .and_then(super::generic::DeferredCheck::deferred_types)
-                        .is_none()
-                    {
-                        kahn.retire(FallbackId::Check(id), &self.table);
-                        continue;
-                    }
+                    let ob_idx = kahn
+                        .live_ob(id)
+                        .expect("FinalKahn should pop only live check obligations");
+                    let (_, watch, done) = self
+                        .table
+                        .obligation_info(ob_idx)
+                        .expect("live FinalKahn obligation should exist in table");
+                    debug_assert!(!done, "FinalKahn should retire done obligations first");
+                    debug_assert!(
+                        self.table_state.obligations[id.0]
+                            .deferred_types()
+                            .is_some(),
+                        "FinalKahn should queue only deferred checks with watched types"
+                    );
                     #[cfg(test)]
                     super::mut_args::DEFERRED_CHECK_STEPS
                         .set(super::mut_args::DEFERRED_CHECK_STEPS.get() + 1);
@@ -2158,10 +2129,9 @@ impl Checker<'_> {
                     );
                 }
                 FallbackId::Held(idx) => {
-                    let Some(held) = held_slots[idx].as_mut() else {
-                        kahn.retire(FallbackId::Held(idx), &self.table);
-                        continue;
-                    };
+                    let held = held_slots[idx]
+                        .as_mut()
+                        .expect("FinalKahn should pop only live held slots");
                     let resolved = self.table.resolve(held.want);
                     debug_assert!(
                         !self.table.holds_open_any(resolved),
@@ -2232,10 +2202,16 @@ impl Checker<'_> {
                             other => {
                                 let want = other.unwrap_or(after);
                                 debug_assert!(
-                                    bound_any
-                                        && want.holds_infer()
-                                        && !self.table.holds_open_any(want),
-                                    "shifted defaulting target should stay open numeric-only after binding a root"
+                                    bound_any,
+                                    "shifted defaulting target should follow binding a root"
+                                );
+                                debug_assert!(
+                                    want.holds_infer(),
+                                    "shifted defaulting target should stay open"
+                                );
+                                debug_assert!(
+                                    !self.table.holds_open_any(want),
+                                    "shifted defaulting target should stay numeric-only"
                                 );
                                 held.want = want;
                                 let root = pick_held_watch_root(&self.table, want)
@@ -2776,26 +2752,14 @@ impl Checker<'_> {
             if !resolved.holds_infer() {
                 // Two closed seeds merge only when identical up to `?` layers.
                 let closed_key = strip_optionals(resolved, None, &mut strip_closed_memo);
-                if let Some(existing) = bucket.closed.get_mut(&closed_key) {
-                    if let Some(merged) = self.merge(*existing, resolved) {
-                        *existing = merged;
-                    }
-                } else {
-                    bucket.closed.insert(closed_key, resolved);
-                }
+                self.merge_seed_into(&mut bucket.closed, closed_key, resolved);
                 continue;
             }
             // Open seeds with the same infer mask merge only when their concrete heads agree.
             let mask = open_infer_mask(resolved, hole, &mut mask_memo);
             let open_key = strip_optionals(resolved, Some(hole), &mut strip_open_memo);
             let by_key = bucket.open.entry(mask).or_default();
-            if let Some(existing) = by_key.get_mut(&open_key) {
-                if let Some(merged) = self.merge(*existing, resolved) {
-                    *existing = merged;
-                }
-            } else {
-                by_key.insert(open_key, resolved);
-            }
+            self.merge_seed_into(by_key, open_key, resolved);
         }
         for bucket in grouped.into_values() {
             let merged_open: Vec<Type> = if bucket.open.len() <= 1 {
@@ -2826,6 +2790,17 @@ impl Checker<'_> {
                     add(filled);
                 }
             }
+        }
+    }
+
+    /// Merges `resolved` into `map` under `key`, inserting when absent.
+    fn merge_seed_into(&self, map: &mut FxHashMap<Type, Type>, key: Type, resolved: Type) {
+        if let Some(existing) = map.get_mut(&key) {
+            if let Some(merged) = self.merge(*existing, resolved) {
+                *existing = merged;
+            }
+        } else {
+            map.insert(key, resolved);
         }
     }
 
@@ -2909,9 +2884,7 @@ impl Checker<'_> {
                 (TypeKind::Array(x), TypeKind::Array(y)) => {
                     Type::array(self.merge_skeleton_memo(x, y, &mut local_clashed, memo))
                 }
-                (TypeKind::Function(px, rx, mx), TypeKind::Function(py, ry, my))
-                    if mx == my && px.get().len() == py.get().len() =>
-                {
+                (TypeKind::Function(px, rx, mx), TypeKind::Function(py, ry, my)) if mx == my => {
                     let params = self.merge_skeleton_args(px, py, &mut local_clashed, memo);
                     let ret = self.merge_skeleton_memo(rx, ry, &mut local_clashed, memo);
                     Type::intern(TypeKind::Function(params, ret, mx))
@@ -3015,9 +2988,7 @@ impl Checker<'_> {
             (TypeKind::Array(x), TypeKind::Array(y)) => {
                 Some(Type::array(self.fill_clash_memo(x, y, memo)?))
             }
-            (TypeKind::Function(px, rx, mx), TypeKind::Function(py, ry, my))
-                if mx == my && px.get().len() == py.get().len() =>
-            {
+            (TypeKind::Function(px, rx, mx), TypeKind::Function(py, ry, my)) if mx == my => {
                 Some(Type::intern(TypeKind::Function(
                     self.fill_clash_args(px, py, memo)?,
                     self.fill_clash_memo(rx, ry, memo)?,
@@ -3833,10 +3804,12 @@ impl Checker<'_> {
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
             | ExprKind::None
             | ExprKind::Unit
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. }
+            | ExprKind::Closure { .. }
             | ExprKind::Call { .. }
             | ExprKind::CallValue { .. }
             | ExprKind::InterfaceCall { .. }
@@ -4131,7 +4104,8 @@ fn has_outer_value_loop_break(
                         .rev()
                         .filter_map(|ctx| match ctx {
                             super::LoopContext::Body(frame) => Some(frame.kind),
-                            super::LoopContext::Header { .. } => None,
+                            super::LoopContext::Header { .. }
+                            | super::LoopContext::Closure { .. } => None,
                         })
                         .nth(idx)
                         == Some(super::LoopKind::Loop)
@@ -4197,7 +4171,7 @@ pub(super) fn put_back_many(e: &mut tir::Expr, pending: &mut FxHashMap<Span, Vec
     clippy::too_many_lines,
     reason = "matches every value-producing expression shape alongside loop-break walking"
 )]
-pub(super) fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Expr)) {
+pub(super) fn value_positions(e: &mut tir::Expr, f: &mut dyn FnMut(&mut tir::Expr)) {
     #[cfg(test)]
     VALUE_STEPS.set(VALUE_STEPS.get() + 1);
     let span = e.span;
@@ -4278,10 +4252,12 @@ pub(super) fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Ex
         | ExprKind::Bool(_)
         | ExprKind::Char(_)
         | ExprKind::Str(_)
+        | ExprKind::ByteStr(_)
         | ExprKind::None
         | ExprKind::Unit
         | ExprKind::Local(_)
         | ExprKind::FuncRef { .. }
+        | ExprKind::Closure { .. }
         | ExprKind::Call { .. }
         | ExprKind::CallValue { .. }
         | ExprKind::InterfaceCall { .. }
@@ -4323,7 +4299,7 @@ pub(super) fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Ex
 
 /// `value_positions` for the value of `block`, in an expression at `span`. A `never` block has no
 /// value. The block takes the type that `f` gives its value.
-fn block_positions(block: &mut tir::Block, span: Span, f: &mut impl FnMut(&mut tir::Expr)) {
+fn block_positions(block: &mut tir::Block, span: Span, f: &mut dyn FnMut(&mut tir::Expr)) {
     if block.ty == Type::NEVER {
         return;
     }
@@ -7764,5 +7740,78 @@ fn main() {
         checker.report_deferred_check(join_id);
         // THEN the mismatch is reported
         assert_eq!(checker.diagnostics.errors(), 1);
+    }
+
+    #[test]
+    fn merge_skeleton_fill_clash_final_kahn_and_put_back_many_should_handle_edge_cases() {
+        use crate::ast::ParamMode;
+        use std::collections::VecDeque;
+
+        // 1 & 2. `merge_skeleton` and `fill_clash` on Function, Assoc, and Struct edge cases.
+        with_params("", "", |c, _| {
+            let fn1 = Type::function(&[Type::I64], Type::I64, &[ParamMode::Plain]);
+            let fn2 = Type::function(
+                &[Type::I64, Type::I64],
+                Type::I64,
+                &[ParamMode::Plain, ParamMode::Plain],
+            );
+            let fn_mut = Type::function(&[Type::I64], Type::I64, &[ParamMode::Mut]);
+            let mut clashed = false;
+            let _ = c.merge_skeleton(fn1, fn2, &mut clashed);
+            assert!(clashed);
+            let p_t = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+            let assoc0 = Type::intern(TypeKind::Assoc(p_t, InterfaceId(0), TypeArgs::NONE, 0));
+            let assoc1 = Type::intern(TypeKind::Assoc(p_t, InterfaceId(0), TypeArgs::NONE, 1));
+            let mut clashed2 = false;
+            let _ = c.merge_skeleton(assoc0, assoc1, &mut clashed2);
+            assert!(clashed2);
+
+            let any_i = Type::intern(TypeKind::Any(InterfaceId(0), TypeArgs::NONE));
+            let fn_any = Type::function(&[any_i], Type::I64, &[ParamMode::Plain]);
+            let fn_clash = Type::function(&[clash()], Type::I64, &[ParamMode::Plain]);
+            assert_eq!(c.fill_clash(fn_any, fn_clash), Some(fn_any));
+            assert_eq!(c.fill_clash(fn_any, fn2), None);
+            assert_eq!(c.fill_clash(fn_any, fn_mut), None);
+            let s0 = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::NONE));
+            let s1 = Type::intern(TypeKind::Struct(StructId(1), TypeArgs::NONE));
+            assert_eq!(c.fill_clash(s0, s1), None);
+            assert_eq!(c.fill_clash(s0, Type::I64), None);
+        });
+
+        // 3. `FinalKahn`: repromoting an item already in `in_heap` and draining `ready_roots`.
+        let mut table = Table::default();
+        let v1 = table.fresh(Kind::Int, at(0));
+        let v2 = table.fresh(Kind::Int, at(1));
+        let r1 = table.open_roots(v1)[0];
+        let r2 = table.open_roots(v2)[0];
+        let mut kahn = FinalKahn::default();
+        let id_prod = FallbackId::Held(0);
+        let id_a = FallbackId::Held(1);
+        let id_b = FallbackId::Held(2);
+        kahn.register_or_update_producer(id_prod, vec![r1], &table);
+        kahn.promote(id_a, v1, vec![r1], at(1), &table);
+        kahn.promote(id_b, v2, vec![r1], at(2), &table);
+        // Pop once while both are blocked: moves `id_a` and `id_b` into `in_heap`, pops `id_a`.
+        assert!(kahn.pop_next(&table) == Some(id_a));
+        // Repromote `id_b` while it is already in `in_heap` -> skips pushing to `unheaped`.
+        kahn.repromote(id_b, v2, vec![r1], at(2), &table);
+        // Enqueue both `r1` and `r2` as ready roots, then union them so the 2nd drain finds `None`.
+        kahn.ready_roots.push_back(r1);
+        kahn.ready_roots.push_back(r2);
+        kahn.retire(id_prod, &table);
+        assert!(table.unify(v1, v2).is_some());
+        kahn.drain_ready_root(r1, &table);
+        kahn.drain_ready_root(r2, &table);
+
+        // 4. `put_back_many` with a 2-element queue at one `Span` (`queue.is_empty() == false`).
+        let span = at(10);
+        let placeholder_none = tir::Expr::new(ExprKind::None, Type::I64, span);
+        let replacement = tir::Expr::new(ExprKind::Int(7), Type::I64, span);
+        let mut target = placeholder_none.clone();
+        let mut pending: FxHashMap<Span, VecDeque<tir::Expr>> = FxHashMap::default();
+        pending.insert(span, VecDeque::from([replacement, placeholder_none]));
+        put_back_many(&mut target, &mut pending);
+        assert!(matches!(target.kind, ExprKind::Int(7)));
+        assert_eq!(pending.get(&span).map(VecDeque::len), Some(1));
     }
 }
