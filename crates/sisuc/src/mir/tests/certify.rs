@@ -8347,3 +8347,574 @@ fn overlapping_writes_under_live_borrow_should_stay_rejected() {
         &Ok(()),
     );
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "four merged-path and payload-projection soundness cases with positive twins"
+)]
+fn merged_and_payload_borrow_writes_should_be_rejected() {
+    type Row = (&'static str, fn(bool) -> (Function, Violation));
+    let rows: [Row; 4] = [
+        (
+            "chained borrow after root-merged field borrow overlaps branch field write",
+            |end_before| {
+                let mut b = Builder::new("merged_root_chained_overlap");
+                let c = b.param("c", Type::BOOL);
+                let root = counted_param(&mut b, "root", object());
+                let t = counted_local(&mut b, "t", object());
+                let u = b.local("u", Type::STRING);
+                b.owner(t, root);
+                b.owner(u, root);
+                b.block(vec![], branch(c, 1, 2));
+                b.block(vec![assign(t, Rvalue::Borrow(field_at(root, 0)))], goto(3));
+                b.block(vec![assign(t, Rvalue::Borrow(field_at(root, 2)))], goto(3));
+                let mut exit = vec![assign(u, Rvalue::Borrow(field_at(t, 1))), Statement::End(t)];
+                if end_before {
+                    exit.extend([Statement::End(u), store_int(field_at(root, 0))]);
+                } else {
+                    exit.extend([
+                        store_int(field_at(root, 0)),
+                        show(read(u)),
+                        Statement::End(u),
+                    ]);
+                }
+                exit.push(Statement::Release(root));
+                b.block(exit, ret());
+                (
+                    b.finish(),
+                    Violation {
+                        block: BlockId(3),
+                        local: u,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
+        (
+            "chained borrow after merged const-index borrow overlaps branch element field write",
+            |end_before| {
+                let mut b = Builder::new("merged_index_chained_overlap");
+                let cond = b.param("c", Type::BOOL);
+                let root = counted_param(&mut b, "root", object());
+                let t = counted_local(&mut b, "t", object());
+                let u = counted_local(&mut b, "u", object());
+                b.owner(t, root);
+                b.owner(u, root);
+                b.block(vec![], branch(cond, 1, 2));
+                b.block(
+                    vec![assign(
+                        t,
+                        Rvalue::Borrow(place_with(
+                            root,
+                            vec![Projection::StructField { index: 3 }, const_index(0)],
+                        )),
+                    )],
+                    goto(3),
+                );
+                b.block(
+                    vec![assign(
+                        t,
+                        Rvalue::Borrow(place_with(
+                            root,
+                            vec![Projection::StructField { index: 3 }, const_index(1)],
+                        )),
+                    )],
+                    goto(3),
+                );
+                let write = store_int(place_with(
+                    root,
+                    vec![
+                        Projection::StructField { index: 3 },
+                        const_index(0),
+                        Projection::StructField { index: 1 },
+                    ],
+                ));
+                let mut exit = vec![assign(u, Rvalue::Borrow(field_at(t, 1))), Statement::End(t)];
+                if end_before {
+                    exit.extend([Statement::End(u), write]);
+                } else {
+                    exit.extend([write, show(read(u)), Statement::End(u)]);
+                }
+                exit.push(Statement::Release(root));
+                b.block(exit, ret());
+                let mut func = b.finish();
+                mark_move_only(&mut func, &[root, t, u]);
+                (
+                    func,
+                    Violation {
+                        block: BlockId(3),
+                        local: u,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
+        (
+            "chained borrow after merged payload depths overlaps nested payload field write",
+            |end_before| {
+                let mut b = Builder::new("merged_payload_chained_overlap");
+                let c = b.param("c", Type::BOOL);
+                let root = counted_param(&mut b, "root", object());
+                let t = counted_local(&mut b, "t", object());
+                let u = b.local("u", Type::STRING);
+                b.owner(t, root);
+                b.owner(u, root);
+                b.block(vec![], branch(c, 1, 2));
+                b.block(
+                    vec![assign(
+                        t,
+                        Rvalue::Borrow(place_with(
+                            root,
+                            vec![
+                                Projection::StructField { index: 0 },
+                                Projection::Payload {
+                                    variant: 0,
+                                    field: 0,
+                                },
+                                Projection::Payload {
+                                    variant: 0,
+                                    field: 0,
+                                },
+                            ],
+                        )),
+                    )],
+                    goto(3),
+                );
+                b.block(
+                    vec![assign(
+                        t,
+                        Rvalue::Borrow(place_with(
+                            root,
+                            vec![
+                                Projection::StructField { index: 0 },
+                                Projection::Payload {
+                                    variant: 0,
+                                    field: 0,
+                                },
+                            ],
+                        )),
+                    )],
+                    goto(3),
+                );
+                let write = store_int(place_with(
+                    root,
+                    vec![
+                        Projection::StructField { index: 0 },
+                        Projection::Payload {
+                            variant: 0,
+                            field: 0,
+                        },
+                        Projection::Payload {
+                            variant: 0,
+                            field: 0,
+                        },
+                        Projection::StructField { index: 1 },
+                    ],
+                ));
+                let mut exit = vec![assign(u, Rvalue::Borrow(field_at(t, 1))), Statement::End(t)];
+                if end_before {
+                    exit.extend([Statement::End(u), write]);
+                } else {
+                    exit.extend([write, show(read(u)), Statement::End(u)]);
+                }
+                exit.push(Statement::Release(root));
+                b.block(exit, ret());
+                (
+                    b.finish(),
+                    Violation {
+                        block: BlockId(3),
+                        local: u,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
+        (
+            "fields under different enum payload variants overlap in the same union",
+            |end_before| {
+                let mut b = Builder::new("payload_child_field_overlap");
+                let root = counted_param(&mut b, "root", object());
+                let t = b.local("t", Type::STRING);
+                b.owner(t, root);
+                let mut stmts = vec![assign(
+                    t,
+                    Rvalue::Borrow(place_with(
+                        root,
+                        vec![
+                            Projection::Payload {
+                                variant: 0,
+                                field: 0,
+                            },
+                            Projection::StructField { index: 0 },
+                        ],
+                    )),
+                )];
+                let write = store_int(place_with(
+                    root,
+                    vec![
+                        Projection::Payload {
+                            variant: 1,
+                            field: 0,
+                        },
+                        Projection::StructField { index: 1 },
+                    ],
+                ));
+                if end_before {
+                    stmts.extend([Statement::End(t), write]);
+                } else {
+                    stmts.extend([write, show(read(t)), Statement::End(t)]);
+                }
+                stmts.push(Statement::Release(root));
+                b.block(stmts, ret());
+                (
+                    b.finish(),
+                    Violation {
+                        block: BlockId(0),
+                        local: t,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (label, build) in rows {
+        let (neg, expected) = build(false);
+        let got = certify(&neg);
+        if got != Err(expected) {
+            failures.push(format!("row `{label}`: got {got:?}"));
+        }
+        let (pos, _) = build(true);
+        assert_certify_row(&format!("{label} (positive twin)"), &pos, &Ok(()));
+    }
+    assert!(
+        failures.is_empty(),
+        "unexpected results:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "five move-only descendant make_unique soundness cases with positive twins"
+)]
+fn move_only_descendant_make_unique_writes_should_be_rejected() {
+    type Row = (&'static str, fn(bool) -> (Function, Violation));
+    let rows: [Row; 5] = [
+        (
+            "move-only whole array borrow overlaps descendant make_unique through index",
+            |end_before| {
+                let mut b = Builder::new("mo_whole_descendant_index_mu");
+                let xs = b.param("xs", Type::array(object()));
+                let x = counted_local(&mut b, "x", Type::array(object()));
+                b.owner(x, xs);
+                let mut stmts = vec![assign(x, Rvalue::Borrow(whole(xs)))];
+                let write = make_unique(place_with(
+                    xs,
+                    vec![
+                        const_index(0),
+                        Projection::StructField { index: 0 },
+                        const_index(0),
+                    ],
+                ));
+                if end_before {
+                    stmts.extend([Statement::End(x), write]);
+                } else {
+                    stmts.extend([write, show(read(x)), Statement::End(x)]);
+                }
+                stmts.push(Statement::Release(xs));
+                b.block(stmts, ret());
+                let mut f = b.finish();
+                mark_move_only(&mut f, &[xs, x]);
+                (
+                    f,
+                    Violation {
+                        block: BlockId(0),
+                        local: x,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
+        (
+            "move-only element borrow overlaps descendant make_unique on element field",
+            |end_before| {
+                let mut b = Builder::new("mo_elem_descendant_mu");
+                let xs = b.param("xs", Type::array(object()));
+                let x = counted_local(&mut b, "x", object());
+                b.owner(x, xs);
+                let mut stmts = vec![assign(
+                    x,
+                    Rvalue::Borrow(place_with(xs, vec![const_index(0)])),
+                )];
+                let write = make_unique(place_with(
+                    xs,
+                    vec![
+                        const_index(0),
+                        Projection::StructField { index: 0 },
+                        const_index(0),
+                    ],
+                ));
+                if end_before {
+                    stmts.extend([Statement::End(x), write]);
+                } else {
+                    stmts.extend([write, show(read(x)), Statement::End(x)]);
+                }
+                stmts.push(Statement::Release(xs));
+                b.block(stmts, ret());
+                let mut f = b.finish();
+                mark_move_only(&mut f, &[xs, x]);
+                (
+                    f,
+                    Violation {
+                        block: BlockId(0),
+                        local: x,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
+        (
+            "move-only boxed field borrow overlaps descendant make_unique inside box",
+            |end_before| {
+                let mut b = Builder::new("mo_box_descendant_mu");
+                let s = counted_param(&mut b, "s", object());
+                let x = counted_local(&mut b, "x", object());
+                b.owner(x, s);
+                let mut stmts = vec![assign(
+                    x,
+                    Rvalue::Borrow(place_with(
+                        s,
+                        vec![Projection::StructField { index: 0 }, Projection::Box],
+                    )),
+                )];
+                let write = make_unique(place_with(
+                    s,
+                    vec![
+                        Projection::StructField { index: 0 },
+                        Projection::Box,
+                        Projection::StructField { index: 0 },
+                        const_index(0),
+                    ],
+                ));
+                if end_before {
+                    stmts.extend([Statement::End(x), write]);
+                } else {
+                    stmts.extend([write, show(read(x)), Statement::End(x)]);
+                }
+                stmts.push(Statement::Release(s));
+                b.block(stmts, ret());
+                let mut f = b.finish();
+                mark_move_only(&mut f, &[s, x]);
+                (
+                    f,
+                    Violation {
+                        block: BlockId(0),
+                        local: x,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
+        (
+            "move-only optional field borrow overlaps descendant make_unique through some",
+            |end_before| {
+                let mut b = Builder::new("mo_some_descendant_mu");
+                let s = counted_param(&mut b, "s", object());
+                let x = counted_local(&mut b, "x", object());
+                b.owner(x, s);
+                let mut entry = vec![assign(x, Rvalue::Borrow(field_at(s, 0)))];
+                if end_before {
+                    entry.push(Statement::End(x));
+                }
+                b.block(
+                    entry,
+                    Terminator::TestPresent {
+                        place: field_at(s, 0),
+                        some: BlockId(1),
+                        none: BlockId(2),
+                    },
+                );
+                let write = make_unique(place_with(
+                    s,
+                    vec![
+                        Projection::StructField { index: 0 },
+                        Projection::Some,
+                        Projection::StructField { index: 0 },
+                        const_index(0),
+                    ],
+                ));
+                let mut some_stmts = vec![write];
+                if !end_before {
+                    some_stmts.extend([show(read(x)), Statement::End(x)]);
+                }
+                some_stmts.push(Statement::Release(s));
+                b.block(some_stmts, ret());
+                let mut none_stmts = Vec::new();
+                if !end_before {
+                    none_stmts.push(Statement::End(x));
+                }
+                none_stmts.push(Statement::Release(s));
+                b.block(none_stmts, ret());
+                let mut f = b.finish();
+                mark_move_only(&mut f, &[s, x]);
+                (
+                    f,
+                    Violation {
+                        block: BlockId(1),
+                        local: x,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
+        (
+            "move-only const-index borrow overlaps dynamic-index descendant make_unique",
+            |end_before| {
+                let mut b = Builder::new("mo_wild_descendant_mu");
+                let xs = b.param("xs", Type::array(object()));
+                let i = b.param("i", Type::I64);
+                let x = counted_local(&mut b, "x", object());
+                b.owner(x, xs);
+                let mut stmts = vec![assign(
+                    x,
+                    Rvalue::Borrow(place_with(xs, vec![const_index(0)])),
+                )];
+                let write = make_unique(place_with(
+                    xs,
+                    vec![
+                        local_index(i),
+                        Projection::StructField { index: 0 },
+                        const_index(0),
+                    ],
+                ));
+                if end_before {
+                    stmts.extend([Statement::End(x), write]);
+                } else {
+                    stmts.extend([write, show(read(x)), Statement::End(x)]);
+                }
+                stmts.push(Statement::Release(xs));
+                b.block(stmts, ret());
+                let mut f = b.finish();
+                mark_move_only(&mut f, &[xs, x]);
+                (
+                    f,
+                    Violation {
+                        block: BlockId(0),
+                        local: x,
+                        rule: Rule::Borrow,
+                    },
+                )
+            },
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (label, build) in rows {
+        let (neg, expected) = build(false);
+        let got = certify(&neg);
+        if got != Err(expected) {
+            failures.push(format!("row `{label}`: got {got:?}"));
+        }
+        let (pos, _) = build(true);
+        assert_certify_row(&format!("{label} (positive twin)"), &pos, &Ok(()));
+    }
+    assert!(
+        failures.is_empty(),
+        "unexpected results:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn certify_should_scale_linearly_on_leaf_borrows_under_ancestor_writes() {
+    // Base 16 is 8x the smallest non-trivial chain depth (2, where `m = isqrt(n)` starts at 4).
+    assert_near_linear_for_at(
+        "n leaf borrows at depth isqrt(n) before ancestor writes at depths 1..=m: ",
+        16,
+        |n| {
+            let m = n.isqrt();
+            let mut b = Builder::new("ancestor_chain_leaf_borrows");
+            let root = counted_param(&mut b, "root", object());
+            let mut chain = Vec::with_capacity(m);
+            let mut stmts = Vec::with_capacity(2 * m + 3 * n + m + 1);
+            let mut parent = root;
+            for i in 0..m {
+                let node = counted_local(&mut b, &format!("b{i}"), object());
+                b.owner(node, root);
+                stmts.push(assign(node, Rvalue::Borrow(field_at(parent, 0))));
+                chain.push(node);
+                parent = node;
+            }
+            for i in 0..n {
+                let leaf = b.local(&format!("u{i}"), Type::STRING);
+                b.owner(leaf, root);
+                stmts.push(assign(leaf, Rvalue::Borrow(field_at(parent, 1))));
+                stmts.push(show(read(leaf)));
+                stmts.push(Statement::End(leaf));
+            }
+            for &node in chain.iter().rev() {
+                stmts.push(Statement::End(node));
+            }
+            for depth in 1..=m {
+                stmts.push(store_int(place_with(
+                    root,
+                    vec![Projection::StructField { index: 0 }; depth],
+                )));
+            }
+            stmts.push(Statement::Release(root));
+            b.block(stmts, ret());
+            let f = b.finish();
+            READS.set(0);
+            assert_eq!(certify(&f), Ok(()));
+            READS.get()
+        },
+    );
+}
+
+#[test]
+fn certify_should_scale_linearly_on_repeated_reads_under_ancestor_writes() {
+    // Base 16 is 8x the smallest non-trivial chain depth (2, where `m = isqrt(n)` starts at 4).
+    assert_near_linear_for_at(
+        "1 borrow at depth isqrt(n) with n reads before ancestor writes at depths 1..=m: ",
+        16,
+        |n| {
+            let m = n.isqrt();
+            let mut b = Builder::new("ancestor_chain_many_reads");
+            let root = counted_param(&mut b, "root", object());
+            let mut chain = Vec::with_capacity(m);
+            let mut stmts = Vec::with_capacity(2 * m + n + 2 + m + 1);
+            let mut parent = root;
+            for i in 0..m {
+                let node = counted_local(&mut b, &format!("b{i}"), object());
+                b.owner(node, root);
+                stmts.push(assign(node, Rvalue::Borrow(field_at(parent, 0))));
+                chain.push(node);
+                parent = node;
+            }
+            let leaf = b.local("u", Type::STRING);
+            b.owner(leaf, root);
+            stmts.push(assign(leaf, Rvalue::Borrow(field_at(parent, 1))));
+            for _ in 0..n {
+                stmts.push(show(read(leaf)));
+            }
+            stmts.push(Statement::End(leaf));
+            for &node in chain.iter().rev() {
+                stmts.push(Statement::End(node));
+            }
+            for depth in 1..=m {
+                stmts.push(store_int(place_with(
+                    root,
+                    vec![Projection::StructField { index: 0 }; depth],
+                )));
+            }
+            stmts.push(Statement::Release(root));
+            b.block(stmts, ret());
+            let f = b.finish();
+            READS.set(0);
+            assert_eq!(certify(&f), Ok(()));
+            READS.get()
+        },
+    );
+}
