@@ -742,24 +742,22 @@ fn written_less_should_borrow_both_operands() {
     assert!(!f.contains("= copy c"), "{f}");
 }
 
-/// `sum` of the prelude calls `self.iter()`, which stores `self` in `$ArrayIter`.
-/// The conservative borrowing pass keeps `self` owned; `-O2` elides the retain and release.
-/// Prelude array borrowing stays covered by
-/// `the_prelude_contains_should_borrow_its_array_and_decide_its_value_for_each_instance`.
+/// `sum` on a concrete array lowers `for x in self` to an indexed array loop, so `mir::params`
+/// borrows `self` instead of taking ownership for `$ArrayIter`.
 #[test]
-fn the_prelude_iterable_sum_should_take_self_owned() {
+fn the_prelude_iterable_sum_should_borrow_its_array() {
     let printed = built(
         "fn main() {\n    let xs = [1, 2]\n    print(xs.sum() + xs.sum())\n    print([1.5].sum())\n}",
     );
     signature(
         &printed,
         "[i64].Iterable.sum",
-        "fn [i64].Iterable.sum(self#0: [i64])",
+        "fn [i64].Iterable.sum(self#0: borrow [i64])",
     );
     signature(
         &printed,
         "[f64].Iterable.sum",
-        "fn [f64].Iterable.sum(self#0: [f64])",
+        "fn [f64].Iterable.sum(self#0: borrow [f64])",
     );
 }
 

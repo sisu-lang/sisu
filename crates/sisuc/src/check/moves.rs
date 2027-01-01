@@ -1949,6 +1949,12 @@ impl MoveWalker<'_, '_> {
                 iterable,
                 body,
                 ..
+            }
+            | Stmt::ForIter {
+                item,
+                iterable,
+                body,
+                ..
             } => {
                 self.prepass_expr(iterable, state);
                 let key = std::ptr::from_ref(stmt) as usize;
@@ -2672,6 +2678,7 @@ impl MoveWalker<'_, '_> {
                     | Stmt::Assign { .. }
                     | Stmt::LetElse { .. }
                     | Stmt::ForArray { .. }
+                    | Stmt::ForIter { .. }
                     | Stmt::Expr(_) => value.span,
                 };
                 let (root, steps, _) = self.extract_place_access(place);
@@ -2698,6 +2705,15 @@ impl MoveWalker<'_, '_> {
                 ..
             } => {
                 self.walk_for_array(*item, iterable, body, *span, stmt);
+            }
+            Stmt::ForIter {
+                item,
+                iterable,
+                body,
+                span,
+                ..
+            } => {
+                self.walk_for_loop(*item, iterable, body, *span, stmt, false);
             }
             Stmt::Expr(e) => {
                 self.walk_expr(e, Demand::Discard);
@@ -2831,12 +2847,29 @@ impl MoveWalker<'_, '_> {
             });
             return;
         }
-        let iter_access = self.extract_access_path(iterable);
+        self.walk_for_loop(item, iterable, body, span, stmt, true);
+    }
+
+    fn walk_for_loop(
+        &mut self,
+        item: LocalId,
+        iterable: &Expr,
+        body: &Block,
+        span: Span,
+        stmt: &Stmt,
+        is_array: bool,
+    ) {
+        let iter_access = if is_array {
+            self.extract_access_path(iterable)
+        } else {
+            None
+        };
         self.walk_expr(iterable, Demand::Read);
         let key = std::ptr::from_ref(stmt) as usize;
         self.apply_loop_summary(key);
         let item_ty = self.func.locals[item.0].ty;
-        let held = if self.is_move_only(item_ty)
+        let held = if is_array
+            && self.is_move_only(item_ty)
             && let Some((root, ref steps)) = iter_access
         {
             let fields = Self::truncated_fields(steps);
@@ -2851,12 +2884,16 @@ impl MoveWalker<'_, '_> {
         } else {
             None
         };
-        self.roles[item.0] = LocalRole::ReadBinding {
-            scrutinee: self.source_text(iterable.span),
-            is_for: true,
-            is_guard: false,
-            is_safe_access: false,
-            fix_target: None,
+        self.roles[item.0] = if is_array {
+            LocalRole::ReadBinding {
+                scrutinee: self.source_text(iterable.span),
+                is_for: true,
+                is_guard: false,
+                is_safe_access: false,
+                fix_target: None,
+            }
+        } else {
+            LocalRole::OwnedBinding
         };
         self.loop_depth += 1;
         let entry_hist = self.empty.history.len();
@@ -4588,7 +4625,7 @@ impl UseIndexBuilder<'_> {
                 self.visit_expr(scrutinee);
                 self.visit_block(else_block);
             }
-            Stmt::ForArray { iterable, body, .. } => {
+            Stmt::ForArray { iterable, body, .. } | Stmt::ForIter { iterable, body, .. } => {
                 self.visit_expr(iterable);
                 self.visit_block(body);
             }

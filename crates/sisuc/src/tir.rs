@@ -811,7 +811,28 @@ pub(crate) enum Stmt {
         span: Span,
         cover: Option<Box<LoopCover>>,
     },
+    /// `for item in iterable { body }` over an `Iterable` source. `mono` lowers a monomorphized
+    /// `[T]` source to `ForArray` and every other type to a `while let` loop over `iter.next()`.
+    ForIter {
+        item: LocalId,
+        iterable: Expr,
+        body: Block,
+        spec: Box<ForIterSpec>,
+        span: Span,
+        cover: Option<Box<LoopCover>>,
+    },
     Expr(Expr),
+}
+
+/// Interface metadata for `Stmt::ForIter`, used when `mono` lowers a non-array `Iterable`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ForIterSpec {
+    pub(crate) item_ty: Type,
+    pub(crate) iter_ty: Type,
+    pub(crate) iterable_interface: InterfaceId,
+    pub(crate) iter_method: u32,
+    pub(crate) iterator_interface: InterfaceId,
+    pub(crate) next_method: u32,
 }
 
 /// What a `Stmt::LetElse` tests.
@@ -2009,7 +2030,9 @@ pub(crate) fn stmt_has_move(stmt: &Stmt) -> bool {
             else_block,
             ..
         } => scrutinee.has_move || block_has_move_flag(else_block),
-        Stmt::ForArray { iterable, body, .. } => iterable.has_move || block_has_move_flag(body),
+        Stmt::ForArray { iterable, body, .. } | Stmt::ForIter { iterable, body, .. } => {
+            iterable.has_move || block_has_move_flag(body)
+        }
     }
 }
 
@@ -2189,7 +2212,8 @@ impl Expr {
                                 mode.visit_expr(scrutinee);
                                 mode.visit_block(else_block);
                             }
-                            Stmt::ForArray { iterable, body, .. } => {
+                            Stmt::ForArray { iterable, body, .. }
+                            | Stmt::ForIter { iterable, body, .. } => {
                                 mode.visit_expr(iterable);
                                 mode.visit_block(body);
                             }
@@ -2253,7 +2277,7 @@ impl Block {
                     scrutinee.each_stmt_mut(f);
                     else_block.each_stmt_mut(f);
                 }
-                Stmt::ForArray { iterable, body, .. } => {
+                Stmt::ForArray { iterable, body, .. } | Stmt::ForIter { iterable, body, .. } => {
                     iterable.each_stmt_mut(f);
                     body.each_stmt_mut(f);
                 }
@@ -2284,7 +2308,7 @@ impl Block {
                     f(scrutinee);
                     else_block.each_expr_mut(f);
                 }
-                Stmt::ForArray { iterable, body, .. } => {
+                Stmt::ForArray { iterable, body, .. } | Stmt::ForIter { iterable, body, .. } => {
                     f(iterable);
                     body.each_expr_mut(f);
                 }
@@ -2438,6 +2462,11 @@ impl Block {
             match stmt {
                 Stmt::LetElse { else_block, .. } => else_block.each_block_type_mut(f),
                 Stmt::ForArray { body, .. } => body.each_block_type_mut(f),
+                Stmt::ForIter { body, spec, .. } => {
+                    f(&mut spec.item_ty);
+                    f(&mut spec.iter_ty);
+                    body.each_block_type_mut(f);
+                }
                 Stmt::Let { .. }
                 | Stmt::Assign { .. }
                 | Stmt::Append { .. }
@@ -2488,7 +2517,9 @@ impl Stmt {
                 else_block,
                 ..
             } => scrutinee.exits() || else_block.exits(),
-            Stmt::ForArray { iterable, body, .. } => iterable.exits() || body.exits(),
+            Stmt::ForArray { iterable, body, .. } | Stmt::ForIter { iterable, body, .. } => {
+                iterable.exits() || body.exits()
+            }
         }
     }
 }
@@ -2703,7 +2734,7 @@ impl Stmt {
                 }
                 else_block.visit_nodes(f);
             }
-            Stmt::ForArray { iterable, body, .. } => {
+            Stmt::ForArray { iterable, body, .. } | Stmt::ForIter { iterable, body, .. } => {
                 iterable.visit_nodes(f);
                 body.visit_nodes(f);
             }
@@ -2910,6 +2941,20 @@ impl Printer<'_> {
                 ..
             } => {
                 f.write_str("(for-array ")?;
+                self.local(f, *item)?;
+                f.write_str(" ")?;
+                self.expr(f, iterable)?;
+                f.write_str(" ")?;
+                self.block(f, body)?;
+                f.write_str(")")
+            }
+            Stmt::ForIter {
+                item,
+                iterable,
+                body,
+                ..
+            } => {
+                f.write_str("(for-iter ")?;
                 self.local(f, *item)?;
                 f.write_str(" ")?;
                 self.expr(f, iterable)?;

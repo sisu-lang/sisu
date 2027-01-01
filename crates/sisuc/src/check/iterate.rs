@@ -218,13 +218,48 @@ impl Checker<'_> {
                 cover: Some(cover),
             }),
             ForSourceKind::Iter(source_ty, kind) => {
-                // `InterfaceCall` nodes require `mono` to run even in non-generic programs.
+                // `InterfaceCall` nodes and `ForIter` require `mono` to run even in non-generic
+                // programs.
                 self.instantiates |= !span.in_prelude();
-                let (iter_ty, init_expr, next_method, track_move) = match kind {
+                let item_ty = element.expect("an iterator loop should have an element type");
+                match kind {
                     IterKind::Iterator {
                         item_ty: _,
                         next_method,
-                    } => (source_ty, source_expr, next_method, true),
+                    } => {
+                        let iter_local = self.fresh_var(source_ty);
+                        self.body
+                            .state
+                            .for_iter_sources
+                            .insert(iter_local, name.name);
+                        let next_expr = self.iter_next_call(
+                            iter_local,
+                            source_ty,
+                            item_ty,
+                            next_method,
+                            e.span,
+                        );
+                        let looped = lower_loop(body, span, Some(cover), |then_block, exit| {
+                            ExprKind::IfSome {
+                                origin: Box::new(tir::IfSomeOrigin::IfLet),
+                                bind: x,
+                                scrutinee: Box::new(next_expr),
+                                then_block,
+                                else_block: Some(Box::new(exit)),
+                                cover: None,
+                            }
+                        });
+                        let stmts = vec![tir::Stmt::Let {
+                            local: iter_local,
+                            init: source_expr,
+                        }];
+                        Ok(tir::Stmt::Expr(block_expr(
+                            stmts,
+                            Some(looped),
+                            Type::UNIT,
+                            span,
+                        )))
+                    }
                     IterKind::Iterable {
                         item_ty: _,
                         iter_ty,
@@ -254,50 +289,23 @@ impl Checker<'_> {
                         } else {
                             source_expr
                         };
-                        let init = tir::Expr::new(
-                            ExprKind::InterfaceCall {
-                                interface: self.lang.iterable,
-                                iargs: TypeArgs::intern(&[source_ty]),
-                                method: iter_method,
-                                types: TypeArgs::NONE,
-                                args: vec![receiver],
-                            },
-                            iter_ty,
-                            e.span,
-                        );
-                        (iter_ty, init, next_method, false)
+                        Ok(tir::Stmt::ForIter {
+                            item: x,
+                            iterable: receiver,
+                            body,
+                            spec: Box::new(tir::ForIterSpec {
+                                item_ty,
+                                iter_ty,
+                                iterable_interface: self.lang.iterable,
+                                iter_method,
+                                iterator_interface: self.lang.iterator,
+                                next_method,
+                            }),
+                            span,
+                            cover: Some(cover),
+                        })
                     }
-                };
-                let item_ty = element.expect("an iterator loop should have an element type");
-                let iter_local = self.fresh_var(iter_ty);
-                if track_move {
-                    self.body
-                        .state
-                        .for_iter_sources
-                        .insert(iter_local, name.name);
                 }
-                let next_expr =
-                    self.iter_next_call(iter_local, iter_ty, item_ty, next_method, e.span);
-                let looped = lower_loop(body, span, Some(cover), |then_block, exit| {
-                    ExprKind::IfSome {
-                        origin: Box::new(tir::IfSomeOrigin::IfLet),
-                        bind: x,
-                        scrutinee: Box::new(next_expr),
-                        then_block,
-                        else_block: Some(Box::new(exit)),
-                        cover: None,
-                    }
-                });
-                let stmts = vec![tir::Stmt::Let {
-                    local: iter_local,
-                    init: init_expr,
-                }];
-                Ok(tir::Stmt::Expr(block_expr(
-                    stmts,
-                    Some(looped),
-                    Type::UNIT,
-                    span,
-                )))
             }
         }
     }

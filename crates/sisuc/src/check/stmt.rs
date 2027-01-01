@@ -2749,7 +2749,8 @@ fn stmt_type(stmt: &tir::Stmt) -> Type {
         | tir::Stmt::Push { .. }
         | tir::Stmt::Compound { .. }
         | tir::Stmt::LetElse { .. }
-        | tir::Stmt::ForArray { .. } => Type::UNIT,
+        | tir::Stmt::ForArray { .. }
+        | tir::Stmt::ForIter { .. } => Type::UNIT,
         tir::Stmt::Expr(e) => e.ty,
     }
 }

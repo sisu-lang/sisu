@@ -4198,18 +4198,27 @@ fn hidden_location(ir: &str, header: &str) -> (String, String) {
 #[test]
 fn a_prelude_function_should_report_the_location_it_got_from_its_caller() {
     let context = Context::create();
-    let module = compiled(&context, "fn main() {\n    print([1, 2].sum())\n}");
+    let module = compiled(
+        &context,
+        "fn main() {\n    print([1, 2].sum() + [1, 2].iter().sum())\n}",
+    );
     let ir = module.print_to_string().to_string();
     let header = "define internal i64 @\"sisu.[i64].Iterable.sum\"(";
     let (at, at_len) = hidden_location(&ir, header);
     let sum = function_body(&ir, header);
     let overflow =
         format!("call void @sisu_panic_message(ptr {at}, i64 {at_len}, ptr @report.text");
+    let bounds = format!("call void @sisu_panic_bounds(ptr {at}, i64 {at_len}, i64 ");
     assert!(sum.contains(&overflow), "{overflow} in\n{sum}");
-    let next_call = format!(", ptr {at}, i64 {at_len})");
+    assert!(sum.contains(&bounds), "{bounds} in\n{sum}");
+    let iter_sum_header = "define internal i64 @\"sisu.$ArrayIter<i64>.Iterable.sum\"(";
+    let (iter_at, iter_at_len) = hidden_location(&ir, iter_sum_header);
+    let iter_sum = function_body(&ir, iter_sum_header);
+    let next_call = format!(", ptr {iter_at}, i64 {iter_at_len})");
     assert!(
-        sum.contains("@\"sisu.$ArrayIter<i64>.Iterator.next\"(") && sum.contains(&next_call),
-        "{next_call} in\n{sum}"
+        iter_sum.contains("@\"sisu.$ArrayIter<i64>.Iterator.next\"(")
+            && iter_sum.contains(&next_call),
+        "{next_call} in\n{iter_sum}"
     );
     let next_header = "define internal { i1, i64 } @\"sisu.$ArrayIter<i64>.Iterator.next\"(";
     let (next_at, next_at_len) = hidden_location(&ir, next_header);

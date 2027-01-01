@@ -3908,6 +3908,7 @@ impl Walk {
                 | tir::Stmt::Push { .. }
                 | tir::Stmt::Compound { .. }
                 | tir::Stmt::ForArray { .. }
+                | tir::Stmt::ForIter { .. }
                 | tir::Stmt::LetElse { .. }
                 | tir::Stmt::Expr(_) => {}
             });
@@ -3990,7 +3991,8 @@ impl Walk {
             | tir::Stmt::Append { .. }
             | tir::Stmt::Push { .. }
             | tir::Stmt::LetElse { .. }
-            | tir::Stmt::ForArray { .. } => {}
+            | tir::Stmt::ForArray { .. }
+            | tir::Stmt::ForIter { .. } => {}
         });
     }
 
@@ -4100,6 +4102,11 @@ impl Walk {
                 }
                 tir::Stmt::ForArray { iterable, body, .. } => {
                     self.mark("tir::Stmt::ForArray");
+                    self.tir_expr(iterable, Parent::Other);
+                    self.tir_block(body);
+                }
+                tir::Stmt::ForIter { iterable, body, .. } => {
+                    self.mark("tir::Stmt::ForIter");
                     self.tir_expr(iterable, Parent::Other);
                     self.tir_block(body);
                 }
@@ -11268,7 +11275,8 @@ impl<'f> Lets<'f> {
                 self.expr(scrutinee);
                 self.conditionally(|walk| walk.block(else_block));
             }
-            tir::Stmt::ForArray { iterable, body, .. } => {
+            tir::Stmt::ForArray { iterable, body, .. }
+            | tir::Stmt::ForIter { iterable, body, .. } => {
                 self.expr(iterable);
                 self.conditionally(|walk| walk.block(body));
             }
@@ -12066,7 +12074,8 @@ fn known_answers_should_be_integer() {
             | tir::Stmt::Push { .. }
             | tir::Stmt::Compound { .. }
             | tir::Stmt::LetElse { .. }
-            | tir::Stmt::ForArray { .. } => None,
+            | tir::Stmt::ForArray { .. }
+            | tir::Stmt::ForIter { .. } => None,
         });
         let mut sites = 0;
         for e in printed.chain(main.body.value.as_deref()) {
