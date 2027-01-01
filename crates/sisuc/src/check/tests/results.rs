@@ -862,3 +862,183 @@ fn main() {
     let (_, ds) = checked(src);
     assert!(ds.is_empty(), "{ds:?}");
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers every result pattern row"
+)]
+fn pattern_on_a_result_should_report_its_row() {
+    // GIVEN the standard prelude and the `IoError` stand-in
+    with_prelude();
+    let stand_ins = STAND_INS.join("\n");
+    let clean_rows = [
+        (
+            "if let Ok",
+            "fn f(r: string | IoError) {\n    if let Ok(t) = r {\n        let _ = t\n    }\n}\n",
+        ),
+        (
+            "while let Ok",
+            "fn next() -> string | IoError { Err(IoError.NotFound(path: \"a\")) }\n\
+fn f() {\n    while let Ok(t) = next() {\n        let _ = t\n    }\n}\n",
+        ),
+        (
+            "while let Ok(Some)",
+            "fn next() -> string? | IoError { Ok(None) }\n\
+fn f() {\n    while let Ok(Some(t)) = next() {\n        let _ = t\n    }\n}\n",
+        ),
+        (
+            "let Ok else return",
+            "fn f(r: string | IoError) {\n    let Ok(t) = r else { return }\n    let _ = t\n}\n",
+        ),
+    ];
+    // WHEN a pattern handles `Ok(...)` (or `Ok(Some(...))`) on a result
+    // THEN each row checks without diagnostics
+    for (name, body) in clean_rows {
+        let src = format!("{stand_ins}\n{body}fn main() {{}}\n");
+        let (_, ds) = checked(&src);
+        assert!(ds.is_empty(), "{name}: {ds:?}");
+    }
+
+    // WHEN a short pattern binds a plain-success result
+    // THEN E0131 points at the pattern with the operand secondary span and a safe `Ok(t)` fix
+    let plain_rows = [
+        (
+            "if let short",
+            "fn f(r: string | IoError) {\n    if let t = r {\n        let _ = t\n    }\n}\n",
+            "t",
+            "r",
+            "Ok(t)",
+        ),
+        (
+            "while let short",
+            "fn f(r: string | IoError) {\n    while let t = r {\n        let _ = t\n    }\n}\n",
+            "t",
+            "r",
+            "Ok(t)",
+        ),
+        (
+            "let else short",
+            "fn f(r: string | IoError) {\n    let t = r else { return }\n    let _ = t\n}\n",
+            "t",
+            "r",
+            "Ok(t)",
+        ),
+        (
+            "while let short in result fn",
+            "fn next() -> string | IoError { Err(IoError.NotFound(path: \"a\")) }\n\
+fn f() -> unit | IoError {\n    while let t = next() {\n        let _ = t\n    }\n    Ok(())\n}\n",
+            "t",
+            "next()",
+            "Ok(t)",
+        ),
+    ];
+    for (name, body, pat, op, replacement) in plain_rows {
+        let src = format!("{stand_ins}\n{body}fn main() {{}}\n");
+        let (_, ds) = checked(&src);
+        assert_eq!(ds.len(), 1, "{name}: {ds:?}");
+        let d = &ds[0];
+        assert_eq!(d.code(), Code::AlwaysMatches, "{name}: {ds:?}");
+        assert_eq!(&src[d.span().range()], pat, "{name}: {:?}", d.span());
+        let [(secondary, _)] = d.secondary() else {
+            panic!(
+                "{name}: expected one secondary span, got {:?}",
+                d.secondary()
+            );
+        };
+        assert_eq!(&src[secondary.range()], op, "{name}");
+        assert!(d.help().is_none(), "{name}: {ds:?}");
+        let fixes = d.fixes();
+        assert_eq!(fixes.len(), 1, "{name}: {fixes:?}");
+        assert!(fixes[0].safe(), "{name}: {fixes:?}");
+        assert_eq!(fixes[0].edits().len(), 1, "{name}: {fixes:?}");
+        assert_eq!(&src[fixes[0].edits()[0].span().range()], pat, "{name}");
+        assert_eq!(fixes[0].edits()[0].replacement(), replacement, "{name}");
+    }
+
+    // WHEN a short pattern binds an optional-success result
+    // THEN E0131 points at the pattern with the operand secondary span, prose help, and no fix
+    let opt_src = format!(
+        "{stand_ins}\nfn f(r: string? | IoError) {{\n    if let t = r {{\n        let _ = t\n    }}\n}}\nfn main() {{}}\n"
+    );
+    let (_, ds) = checked(&opt_src);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    let d = &ds[0];
+    assert_eq!(d.code(), Code::AlwaysMatches);
+    assert_eq!(&opt_src[d.span().range()], "t");
+    let [(secondary, _)] = d.secondary() else {
+        panic!("expected one secondary span, got {:?}", d.secondary());
+    };
+    assert_eq!(&opt_src[secondary.range()], "r");
+    assert!(d.help().is_some(), "{ds:?}");
+    assert!(d.fixes().is_empty(), "{ds:?}");
+
+    // WHEN an or-pattern covers both `Ok` and `Err` in `if let`
+    // THEN E0131 offers `match` help and no broken `Ok(...)` fix
+    let or_src = format!(
+        "{stand_ins}\nfn f(r: string | IoError) {{\n    if let Ok(t) | Err(t) = r {{\n        let _ = t\n    }}\n}}\nfn main() {{}}\n"
+    );
+    let (_, ds) = checked(&or_src);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::AlwaysMatches);
+    assert!(ds[0].fixes().is_empty(), "{ds:?}");
+    assert!(ds[0].help().is_some(), "{ds:?}");
+
+    // WHEN a `match` on `string? | IoError` leaves out `Ok(None)`
+    // THEN it reports `NonExhaustive`
+    let match_src = format!(
+        "{stand_ins}\nfn f(r: string? | IoError) {{\n    match r {{\n        Ok(Some(t)) => {{ let _ = t }}\n        Err(e) => {{ let _ = e }}\n    }}\n}}\nfn main() {{}}\n"
+    );
+    let (_, ds) = checked(&match_src);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::NonExhaustive);
+}
+
+#[test]
+fn printing_a_result_should_warn() {
+    // GIVEN the standard prelude, `total(p)`, and a local result `r`
+    with_prelude();
+    let header = "fn total(p: string) -> i64 | string { Err(p) }\n";
+    let warn_rows = [
+        (
+            "path in interpolation",
+            "fn f(r: i64 | string) {\n    print(\"{r}\")\n}\n",
+            "r",
+        ),
+        (
+            "field path in print",
+            "struct S { r: i64 | string }\nfn f(s: S) {\n    print(s.r)\n}\n",
+            "s.r",
+        ),
+        (
+            "non-path if expression",
+            "fn f(c: bool, r: i64 | string, p: string) {\n    print(if c { r } else { total(p) })\n}\n",
+            "if c { r } else { total(p) }",
+        ),
+        (
+            "call expression has no path",
+            "fn f(p: string) {\n    print(\"{total(p)}\")\n}\n",
+            "total(p)",
+        ),
+    ];
+    // WHEN a result is printed or interpolated without a precision spec
+    // THEN W0015 warns at that expression with help and no fix
+    for (name, body, under) in warn_rows {
+        let src = format!("{header}{body}fn main() {{}}\n");
+        let (_, ds) = checked(&src);
+        assert_eq!(ds.len(), 1, "{name}: {ds:?}");
+        assert_eq!(ds[0].code(), Code::PrintsOptional, "{name}: {ds:?}");
+        assert_eq!(&src[ds[0].span().range()], under, "{name}");
+        assert!(ds[0].help().is_some(), "{name}: {ds:?}");
+        assert!(ds[0].fixes().is_empty(), "{name}: {ds:?}");
+    }
+
+    // GIVEN a float result interpolated with a precision spec
+    let precision_src = "fn f(r: f64 | string) {\n    print(\"{r:.2}\")\n}\nfn main() {}\n";
+    // WHEN checked
+    // THEN it reports E0111 alone without W0015
+    let (_, ds) = checked(precision_src);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::PrecisionNeedsF64);
+    assert_eq!(&precision_src[ds[0].span().range()], ".2");
+}
