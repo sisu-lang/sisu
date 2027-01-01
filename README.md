@@ -64,9 +64,8 @@ fn main() -> unit | string {
 }
 ```
 
-*Preview: lazy iterator methods and `T | E` with `?` are on the
-[roadmap](docs/roadmap.md). Every example in [A Quick Tour](#a-quick-tour)
-compiles and runs today.*
+*Preview: `T | E` with `?` is on the [roadmap](docs/roadmap.md). Every example
+in [A Quick Tour](#a-quick-tour) compiles and runs today.*
 
 ## Why Sisu?
 
@@ -392,13 +391,17 @@ builds target x86-64 Linux, ARM64 Linux, and ARM64 macOS.
 
 - Eight integer types (`i8`..`i64`, `u8`..`u64`), `f32`, `f64`, `bool`, `char`, UTF-8
   `string`, and `unit`
-- Value structs with methods, `mut` parameters, move-only `NoCopy` structs with
-  `move`, function types with named functions as values, optionals (`T?`), and
-  recursive enums with payloads
+- Value structs with methods, `mut` parameters, and move-only `NoCopy` structs
+  with `move`. Function types (plain, `mut`, `move`), copy-capturing closures,
+  optionals (`T?`), and recursive enums with payloads
 - Arrays, copy-on-write slices (`xs[a..b]`), comparison chains, string
   interpolation, and format specs
-- Generics, interfaces, `extend` blocks, associated types, `any I` interface
-  values, and type aliases
+- Generics, interfaces, `extend` blocks (including `extend I` interface
+  extensions), associated types and bindings, `any I` interface values, and type
+  aliases
+- `Iterator`, `Iterable`, `Range<T>`, and `for` over iterators. Lazy methods are
+  `map`, `filter`, `take`, `take_while`, and `filter_some`. Eager methods are
+  `count`, `any`, `all`, `find`, `fold`, `to_array`, and `sum`
 - Exhaustive `match` with nested, alternative, guarded, and range patterns
 - `main(args)`, `read_line()`, `print`, `eprint`, `dbg`, `panic`, `assert`,
   `@test` functions, and the CLI commands `run`, `build`, `check`, `explain`,
@@ -407,7 +410,8 @@ builds target x86-64 Linux, ARM64 Linux, and ARM64 macOS.
 **Proof points:**
 
 - [selfhost/lexer.sisu](selfhost/lexer.sisu) implements Sisu's lexer for valid
-  source in Sisu and matches `sisu build --emit tokens` byte-for-byte in CI.
+  source in Sisu using generics, interfaces, closures, and `Iterator`. It
+  matches `sisu build --emit tokens` byte-for-byte in CI.
 - Small single-threaded benchmarks ([Benchmarks](docs/benchmarks.md), commit
   `6d7902c91` on 2026-12-29): Sisu led `fannkuch_redux` (0.113 s vs C 0.120 s).
   It beat C on `sha256` (0.030 s vs 0.031 s) and `binary_trees` (0.529 s at
@@ -415,8 +419,8 @@ builds target x86-64 Linux, ARM64 Linux, and ARM64 macOS.
   (0.075 s) and `quicksort` (0.548 s), and trailed Rust on `fib` (0.313 s vs
   0.173 s). Small programs built in 25 to 51 ms.
 
-**Coming next:** lazy iterator methods, modules and a standard library,
-`Result` with `?`, and `sisu fmt`. See the [Roadmap](docs/roadmap.md).
+**Coming next:** ergonomics and agent tools, `Result` with `?`, modules and a
+standard library, and `sisu fmt`. See the [Roadmap](docs/roadmap.md).
 
 ## Start here
 

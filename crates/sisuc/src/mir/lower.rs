@@ -166,20 +166,46 @@ struct Lowering<'a> {
     targets: Vec<pattern::Lazy>,
 }
 
+/// Where an expression's lowered value goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Dest {
+    Local(LocalId),
+    Temp,
+    Discard,
+}
+
+impl Dest {
+    fn local(self) -> Option<LocalId> {
+        match self {
+            Dest::Local(local) => Some(local),
+            Dest::Temp | Dest::Discard => None,
+        }
+    }
+}
+
+impl From<Option<LocalId>> for Dest {
+    fn from(dest: Option<LocalId>) -> Self {
+        match dest {
+            Some(local) => Dest::Local(local),
+            None => Dest::Temp,
+        }
+    }
+}
+
 /// Branch condition kind lowered by `Lowering::branches`.
 pub(super) enum BranchTerm {
     Bool(Operand),
     Present(LocalId),
 }
 
-/// A loop being lowered: where `continue` goes, where `break` goes once one has, the heights
-/// of the scope stack and of the guard bindings outside it, and the local a `break` value goes to.
+/// A loop being lowered. Holds the `continue` and `break` targets, outer scope and guard heights,
+/// and the destination for `break` values.
 struct Frame {
     header: BlockId,
     exit: Option<BlockId>,
     mark: usize,
     guards: usize,
-    dest: Option<LocalId>,
+    dest: Dest,
 }
 
 /// Whether a local of type `ty` holds anything: `unit` and `never` do not.
@@ -317,14 +343,18 @@ impl<'a> Lowering<'a> {
                 lowering.scope.push((*param, false));
             }
         }
-        if let Some(value) = lowering.block(&f.body, None) {
+        let body_dest = if valued(f.ret) {
+            Dest::Temp
+        } else {
+            Dest::Discard
+        };
+        if let Some(value) = lowering.block(&f.body, body_dest) {
             // A `unit` function discards any value its body has.
             let value = if valued(f.ret) {
                 Some(value.expect(
                     "the checker should give a body that falls through a value of the function's return type",
                 ))
             } else {
-                lowering.discard(value);
                 None
             };
             lowering.set_outs();
@@ -646,7 +676,7 @@ impl<'a> Lowering<'a> {
     /// Copies an unmarked `mut` argument's value into its temporary.
     fn copy_in_part(&mut self, m: &tir::MutArg) {
         self.locals[m.temp.0].scope = self.here();
-        let temp = valued(self.locals[m.temp.0].ty).then_some(m.temp);
+        let temp = self.target_dest(self.locals[m.temp.0].ty, Dest::Local(m.temp));
         let _ = self.into(&m.read, temp);
     }
 
@@ -1188,7 +1218,7 @@ impl<'a> Lowering<'a> {
         let callee = if let Some(callee) = callee_expr {
             let t = self.temp(callee.ty);
             self.locals[t.0].scope = self.here();
-            self.into(callee, Some(t))?;
+            self.into(callee, Dest::Local(t))?;
             Some(t)
         } else {
             None
@@ -1258,7 +1288,7 @@ impl<'a> Lowering<'a> {
                         } else {
                             let t = self.temp(index.ty);
                             self.locals[t.0].scope = self.here();
-                            self.into(index, Some(t))?;
+                            self.into(index, Dest::Local(t))?;
                             idx_temps.push(Some(t));
                             any = true;
                         }
@@ -1274,7 +1304,7 @@ impl<'a> Lowering<'a> {
             } else {
                 let t = self.temp(arg.ty);
                 self.locals[t.0].scope = self.here();
-                self.into(arg, Some(t))?;
+                self.into(arg, Dest::Local(t))?;
                 if self.tracks_scope(t) {
                     self.scope.push((t, false));
                 }
@@ -1295,7 +1325,7 @@ impl<'a> Lowering<'a> {
                 ArgPrelude::None => {
                     let t = self.temp(args[0].ty);
                     self.locals[t.0].scope = self.here();
-                    self.into(&args[0], Some(t))?;
+                    self.into(&args[0], Dest::Local(t))?;
                     t
                 }
                 ArgPrelude::Temp(_) => {
@@ -1330,7 +1360,7 @@ impl<'a> Lowering<'a> {
             && !has_direct
             && plain_move_only.is_none()
         {
-            return self.into(call, dest);
+            return self.into(call, Dest::from(dest));
         }
         let mut next_direct = muts.iter().zip(direct).peekable();
         let mut take_direct = |arg: &Expr| -> Option<LocalId> {
@@ -1914,7 +1944,7 @@ impl<'a> Lowering<'a> {
                 }
             }
         } else {
-            self.block(back, None)?;
+            self.block(back, Dest::Discard)?;
         }
         // A store-back that its index test skipped leaves the temporary owned: the lost write. The
         // kept objects live until here.
@@ -1959,7 +1989,7 @@ impl<'a> Lowering<'a> {
 
     /// The statements of `block`, then its value into `dest`, then the scope releases of the
     /// locals it declared.
-    fn block(&mut self, block: &Block, dest: Option<LocalId>) -> Lowered {
+    fn block(&mut self, block: &Block, dest: Dest) -> Lowered {
         let mark = self.scope.len();
         let value = self.block_body(block, dest);
         if value.is_some() {
@@ -1969,7 +1999,7 @@ impl<'a> Lowering<'a> {
         value
     }
 
-    fn block_body(&mut self, block: &Block, dest: Option<LocalId>) -> Lowered {
+    fn block_body(&mut self, block: &Block, dest: Dest) -> Lowered {
         for stmt in &block.stmts {
             self.stmt(stmt)?;
         }
@@ -1983,7 +2013,7 @@ impl<'a> Lowering<'a> {
         match stmt {
             Stmt::Let { local, init } => {
                 self.locals[local.0].scope = self.here();
-                let dest = valued(self.locals[local.0].ty).then_some(*local);
+                let dest = self.target_dest(self.locals[local.0].ty, Dest::Local(*local));
                 self.into(init, dest)?;
                 if self.tracks_scope(*local) {
                     self.scope.push((*local, false));
@@ -2053,8 +2083,7 @@ impl<'a> Lowering<'a> {
                 unreachable!("`mono` should lower every `ForIter` before MIR")
             }
             Stmt::Expr(e) => {
-                let value = self.into(e, None)?;
-                self.discard(value);
+                self.into(e, Dest::Discard)?;
             }
         }
         Some(())
@@ -2063,7 +2092,7 @@ impl<'a> Lowering<'a> {
     /// The value of `e`, which the checker gives one, in a new temporary. A `unit` expression
     /// lowers to no local, so its `()` goes into a new one.
     fn temp_of(&mut self, e: &Expr) -> Option<LocalId> {
-        let value = self.into(e, None)?;
+        let value = self.into(e, Dest::Temp)?;
         Some(value.unwrap_or_else(|| self.unit_temp(e.ty)))
     }
 
@@ -2439,12 +2468,160 @@ impl<'a> Lowering<'a> {
         Some(dest)
     }
 
+    /// Evaluates a discarded field or index place without copying or moving out of live locals.
+    fn discard_place(&mut self, e: &Expr) -> Lowered {
+        let (mut place, temp) = self.path(e)?;
+        if let Some(last_index) = place
+            .projections
+            .iter()
+            .rposition(|p| matches!(p, Projection::Index { .. }))
+        {
+            place.projections.truncate(last_index + 1);
+            self.push(Statement::Check(place));
+        }
+        self.release(temp);
+        Some(None)
+    }
+
+    /// Resolves `dest` for a value of type `ty`, discarding unvalued types.
+    pub(super) fn target_dest(&mut self, ty: Type, dest: Dest) -> Dest {
+        if !valued(ty) {
+            return Dest::Discard;
+        }
+        match dest {
+            Dest::Discard => Dest::Discard,
+            Dest::Local(local) => Dest::Local(local),
+            Dest::Temp => Dest::Local(self.temp(ty)),
+        }
+    }
+
+    /// Lowers `e` into `dest`, or discards its result without copying or moving live locals.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive match over every ExprKind for control-flow and discard semantics"
+    )]
+    fn into(&mut self, e: &Expr, dest: Dest) -> Lowered {
+        match &e.kind {
+            ExprKind::Block(block) => return self.block(block, dest),
+            ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+                cover,
+            } => {
+                let cond = self.operand(cond)?;
+                return self.branches(
+                    BranchTerm::Bool(cond),
+                    None,
+                    then_block,
+                    else_block.as_deref(),
+                    cover.as_deref(),
+                    e.ty,
+                    dest,
+                );
+            }
+            ExprKind::IfSome {
+                bind,
+                scrutinee,
+                then_block,
+                else_block,
+                cover,
+                ..
+            } => {
+                return self.if_some(
+                    *bind,
+                    scrutinee,
+                    then_block,
+                    else_block.as_deref(),
+                    cover.as_deref(),
+                    e.ty,
+                    dest,
+                );
+            }
+            ExprKind::Match {
+                scrutinee,
+                temp,
+                arms,
+                cover,
+                ..
+            } => {
+                return self.match_expr(scrutinee, *temp, arms, cover.as_deref(), e.ty, dest);
+            }
+            ExprKind::Loop { body, .. } => return self.loop_expr(body, e.ty, dest),
+            ExprKind::TypeName(_) => unreachable!("mono should fold TypeName"),
+            ExprKind::Unit
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Char(_)
+            | ExprKind::None
+            | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
+            | ExprKind::Local(_)
+            | ExprKind::FuncRef { .. } => {
+                if dest == Dest::Discard {
+                    return Some(None);
+                }
+            }
+            ExprKind::StructField { .. } | ExprKind::Index { .. } => {
+                if dest == Dest::Discard {
+                    return self.discard_place(e);
+                }
+            }
+            ExprKind::Move { .. }
+            | ExprKind::Call { .. }
+            | ExprKind::CallValue { .. }
+            | ExprKind::MutCall { .. }
+            | ExprKind::Pop { .. }
+            | ExprKind::Binary { .. }
+            | ExprKind::Interpolate { .. }
+            | ExprKind::Concat { .. }
+            | ExprKind::Compare { .. }
+            | ExprKind::Math { .. }
+            | ExprKind::Equal { .. }
+            | ExprKind::Struct { .. }
+            | ExprKind::Variant { .. }
+            | ExprKind::Wrap(_)
+            | ExprKind::Convert { .. }
+            | ExprKind::Print { .. }
+            | ExprKind::Dbg { .. }
+            | ExprKind::Panic(_)
+            | ExprKind::Assert { .. }
+            | ExprKind::ReadLine
+            | ExprKind::ArrayLit(_)
+            | ExprKind::ArrayFill { .. }
+            | ExprKind::Slice { .. }
+            | ExprKind::Len(_)
+            | ExprKind::Chars(_)
+            | ExprKind::Bytes(_)
+            | ExprKind::ToBytes { .. }
+            | ExprKind::FromBytes { .. }
+            | ExprKind::Words(_)
+            | ExprKind::FromChars(_)
+            | ExprKind::Unary { .. }
+            | ExprKind::ToAny(_)
+            | ExprKind::Closure { .. }
+            | ExprKind::Break { .. }
+            | ExprKind::Continue { .. }
+            | ExprKind::Return(_)
+            | ExprKind::InterfaceCall { .. }
+            | ExprKind::DynCall { .. } => {}
+        }
+        let value = self.lower_value(e, dest.local())?;
+        if dest == Dest::Discard {
+            self.discard(value);
+            return Some(None);
+        }
+        Some(value)
+    }
+
     /// The value of `e` into `dest`, or into a new temporary when `dest` is `None`.
     #[expect(
         clippy::too_many_lines,
         reason = "one arm per node kind, so the lowering reads in one place"
     )]
-    fn into(&mut self, e: &Expr, dest: Option<LocalId>) -> Lowered {
+    fn lower_value(&mut self, e: &Expr, dest: Option<LocalId>) -> Lowered {
         let value = match &e.kind {
             // A `unit` has no value to hold, as a call that returns `unit` has none. A read of a
             // `unit` local has nothing to read.
@@ -2617,7 +2794,7 @@ impl<'a> Lowering<'a> {
             }
             ExprKind::Dbg { at, text, operand } => {
                 // The operand runs once, into the result; the statement reads it in place.
-                let value = self.into(operand, dest)?;
+                let value = self.into(operand, Dest::from(dest))?;
                 let value = value.unwrap_or_else(|| self.unit_temp(operand.ty));
                 let calls = self.calls_dbg(operand.ty);
                 self.assign(
@@ -2813,49 +2990,13 @@ impl<'a> Lowering<'a> {
                     none,
                 });
             }
-            ExprKind::If {
-                cond,
-                then_block,
-                else_block,
-                cover,
-            } => {
-                let cond = self.operand(cond)?;
-                return self.branches(
-                    BranchTerm::Bool(cond),
-                    None,
-                    then_block,
-                    else_block.as_deref(),
-                    cover.as_deref(),
-                    e.ty,
-                    dest,
-                );
+            ExprKind::Block(_)
+            | ExprKind::If { .. }
+            | ExprKind::IfSome { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::Loop { .. } => {
+                unreachable!("`into` should lower control-flow expressions directly")
             }
-            ExprKind::IfSome {
-                bind,
-                scrutinee,
-                then_block,
-                else_block,
-                cover,
-                ..
-            } => {
-                return self.if_some(
-                    *bind,
-                    scrutinee,
-                    then_block,
-                    else_block.as_deref(),
-                    cover.as_deref(),
-                    e.ty,
-                    dest,
-                );
-            }
-            ExprKind::Match {
-                scrutinee,
-                temp,
-                arms,
-                cover,
-                ..
-            } => return self.match_expr(scrutinee, *temp, arms, cover.as_deref(), e.ty, dest),
-            ExprKind::Loop { body, .. } => return self.loop_expr(body, e.ty, dest),
             ExprKind::Break { depth, value } => {
                 let at = self.jump_target(*depth);
                 // A value that never completes leaves no edge to the exit.
@@ -2882,7 +3023,7 @@ impl<'a> Lowering<'a> {
             }
             ExprKind::Return(value) => {
                 let value = match value {
-                    Some(value) => self.into(value, None)?.map(|value| self.owned(value)),
+                    Some(value) => self.into(value, Dest::Temp)?.map(|value| self.owned(value)),
                     None => None,
                 };
                 self.end_guards(0);
@@ -2891,7 +3032,6 @@ impl<'a> Lowering<'a> {
                 self.terminate(Terminator::Return(value));
                 return None;
             }
-            ExprKind::Block(block) => return self.block(block, dest),
             ExprKind::MutCall {
                 call,
                 muts,
@@ -2957,7 +3097,7 @@ impl<'a> Lowering<'a> {
         dest: Option<LocalId>,
     ) -> Lowered {
         let result = self.temp(Type::BOOL);
-        self.into(lhs, Some(result))?;
+        self.into(lhs, Dest::Local(result))?;
         let (rhs_block, join) = (self.new_block(), self.new_block());
         let sc_id = if self.verify {
             cover.and_then(|c| c.else_id)
@@ -2982,7 +3122,7 @@ impl<'a> Lowering<'a> {
         }
         self.current = Some(rhs_block);
         self.cover(cover.and_then(|c| c.then_id));
-        if self.into(rhs, Some(result)).is_some() {
+        if self.into(rhs, Dest::Local(result)).is_some() {
             self.goto(join);
         }
         self.current = Some(join);
@@ -3018,12 +3158,12 @@ impl<'a> Lowering<'a> {
                 rhs,
             } => {
                 let l = self
-                    .into(lhs, None)?
+                    .into(lhs, Dest::Temp)?
                     .unwrap_or_else(|| self.unit_temp(lhs.ty));
                 if self.locals[l.0].counted {
                     self.scope.push((l, false));
                 }
-                let Some(r_opt) = self.into(rhs, None) else {
+                let Some(r_opt) = self.into(rhs, Dest::Temp) else {
                     self.scope.truncate(mark);
                     return None;
                 };
@@ -3330,9 +3470,9 @@ impl<'a> Lowering<'a> {
         else_block: Option<&Block>,
         cover: Option<&tir::BranchCover>,
         ty: Type,
-        dest: Option<LocalId>,
+        dest: Dest,
     ) -> Lowered {
-        let dest = valued(ty).then(|| dest.unwrap_or_else(|| self.temp(ty)));
+        let dest = self.target_dest(ty, dest);
         let (then, else_) = (self.new_block(), self.new_block());
         let terminator = match term {
             BranchTerm::Bool(cond) => Terminator::Branch { cond, then, else_ },
@@ -3415,26 +3555,18 @@ impl<'a> Lowering<'a> {
             break;
         }
         self.current = join;
-        join.map(|_| dest)
+        join.map(|_| match dest {
+            Dest::Local(local) => Some(local),
+            Dest::Discard | Dest::Temp => None,
+        })
     }
 
-    /// One block of an `if` or a `match`: its value into `dest`, or discarded when there is
-    /// none, then the scope releases of the locals above `mark` that the block did not declare,
-    /// the bindings of its arm, then a jump to the join, made on the first jump. The locals
-    /// above `mark` leave the scope stack.
-    fn arm(
-        &mut self,
-        mark: usize,
-        block: &Block,
-        dest: Option<LocalId>,
-        join: &mut Option<BlockId>,
-    ) {
+    /// Lowers one arm of an `if` or `match` into `dest`. Releases arm bindings above `mark`,
+    /// jumps to `join` (creating it on the first jump), and truncates the scope stack.
+    fn arm(&mut self, mark: usize, block: &Block, dest: Dest, join: &mut Option<BlockId>) {
         #[cfg(test)]
         ARM_STEPS.set(ARM_STEPS.get() + 1);
-        if let Some(value) = self.block(block, dest) {
-            if dest.is_none() {
-                self.discard(value);
-            }
+        if self.block(block, dest).is_some() {
             self.release_scope(mark);
             let to = *join.get_or_insert_with(|| self.new_block());
             self.goto(to);
@@ -3490,7 +3622,7 @@ impl<'a> Lowering<'a> {
         } else {
             let arr = self.temp(iterable.ty);
             self.locals[arr.0].scope = self.here();
-            self.into(iterable, Some(arr))?;
+            self.into(iterable, Dest::Local(arr))?;
             if self.tracks_scope(arr) {
                 self.scope.push((arr, false));
             }
@@ -3579,7 +3711,7 @@ impl<'a> Lowering<'a> {
             exit: Some(exit_block),
             mark: self.scope.len(),
             guards: self.guard.len(),
-            dest: None,
+            dest: Dest::Discard,
         });
         self.current = Some(then_block);
         self.cover(cover.and_then(|c| c.body_id));
@@ -3627,7 +3759,7 @@ impl<'a> Lowering<'a> {
                 item_ty,
                 span,
             );
-            let item_dest = valued(item_ty).then_some(item);
+            let item_dest = self.target_dest(item_ty, Dest::Local(item));
             self.into(&item_expr, item_dest)?;
         }
         self.push(Statement::Assign {
@@ -3639,8 +3771,7 @@ impl<'a> Lowering<'a> {
                 span,
             },
         });
-        if let Some(value) = self.block(body, None) {
-            self.discard(value);
+        if self.block(body, Dest::Discard).is_some() {
             self.release_scope(item_mark);
             self.goto(header);
         }
@@ -3675,8 +3806,8 @@ impl<'a> Lowering<'a> {
 
     /// `break` jumps to an exit block that exists only once a `break` does. A loop of type `ty`,
     /// whose `break`s write its value to `dest`, or to a fresh local.
-    fn loop_expr(&mut self, body: &Block, ty: Type, dest: Option<LocalId>) -> Lowered {
-        let dest = valued(ty).then(|| dest.unwrap_or_else(|| self.temp(ty)));
+    fn loop_expr(&mut self, body: &Block, ty: Type, dest: Dest) -> Lowered {
+        let dest = self.target_dest(ty, dest);
         let pre_header = self.here();
         let header = self.new_block();
         self.goto(header);
@@ -3694,8 +3825,7 @@ impl<'a> Lowering<'a> {
             guards: self.guard.len(),
             dest,
         });
-        if let Some(value) = self.block(body, None) {
-            self.discard(value);
+        if self.block(body, Dest::Discard).is_some() {
             self.goto(header);
         }
         let exit = self
@@ -3715,7 +3845,10 @@ impl<'a> Lowering<'a> {
             .filter(|block| Some(*block) != exit && !outer_exits.contains(block))
             .collect();
         self.current = exit;
-        exit.map(|_| dest)
+        exit.map(|_| match dest {
+            Dest::Local(local) => Some(local),
+            Dest::Discard | Dest::Temp => None,
+        })
     }
 
     /// Returns the unboxed inner type when `place` addresses a boxed struct field slot.
@@ -4096,7 +4229,7 @@ impl<'a> Lowering<'a> {
                         _ => {
                             let t = self.temp(index.ty);
                             self.locals[t.0].scope = self.here();
-                            self.into(index, Some(t))?;
+                            self.into(index, Dest::Local(t))?;
                             Operand::Read(whole(t))
                         }
                     };

@@ -1044,7 +1044,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 else {
                     unreachable!("lowering should check only an element place")
                 };
-                let (address, _, tag) = self.address(place.local, array, false);
+                let (address, _, tag) = self.address(place.local, array, true);
                 let len = self.load_len(address, tag);
                 let (index, _) = self.operand(index);
                 self.check_bounds(len, index.into_int_value(), *span);

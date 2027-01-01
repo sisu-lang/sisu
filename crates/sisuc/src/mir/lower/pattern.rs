@@ -49,7 +49,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 #[cfg(test)]
 use super::{DEDUPED, SEEDED};
-use super::{Lowered, Lowering, valued, whole};
+use super::{Dest, Lowered, Lowering, whole};
 use crate::mir::{BlockId, Const, Operand, Place, Projection, Rvalue, Statement, Terminator};
 use crate::tir::{
     Arm, BinaryOp, Block, CompareOp, Expr, ExprKind, Inline, LetElseTest, LocalId, Pattern,
@@ -223,7 +223,7 @@ impl Lowering<'_> {
         else_block: Option<&Block>,
         cover: Option<&crate::tir::BranchCover>,
         ty: Type,
-        dest: Option<LocalId>,
+        dest: Dest,
     ) -> Lowered {
         let place = match self.borrowed_place(scrutinee) {
             BorrowedPlace::Diverged => return None,
@@ -387,7 +387,7 @@ impl Lowering<'_> {
             (place, false)
         } else {
             self.locals[temp.0].scope = self.here();
-            self.into(scrutinee, Some(temp))?;
+            self.into(scrutinee, Dest::Local(temp))?;
             (whole(temp), self.locals[temp.0].counted)
         };
         for &binding in bindings {
@@ -442,7 +442,7 @@ impl Lowering<'_> {
     /// `else_block` of a `let ... else`, lowered at the current block. The checker proved that it
     /// does not finish, so it gives no value, and its jumps release what the scope stack holds.
     fn else_edge(&mut self, else_block: &Block) {
-        let value = self.block(else_block, None);
+        let value = self.block(else_block, Dest::Discard);
         debug_assert!(
             value.is_none(),
             "the checker should prove that the `else` block does not finish"
@@ -465,7 +465,7 @@ impl Lowering<'_> {
         arms: &[Arm],
         cover: Option<&crate::tir::BranchCover>,
         ty: Type,
-        dest: Option<LocalId>,
+        dest: Dest,
     ) -> Lowered {
         let borrowed = match self.borrowed_place(scrutinee) {
             BorrowedPlace::Diverged => return None,
@@ -488,10 +488,10 @@ impl Lowering<'_> {
             (place, false)
         } else {
             self.locals[temp.0].scope = self.here();
-            self.into(scrutinee, Some(temp))?;
+            self.into(scrutinee, Dest::Local(temp))?;
             (whole(temp), self.locals[temp.0].counted)
         };
-        let dest = valued(ty).then(|| dest.unwrap_or_else(|| self.temp(ty)));
+        let dest = self.target_dest(ty, dest);
         for arm in arms {
             for &binding in &arm.bindings {
                 self.owners.insert(binding, place.local);
@@ -585,7 +585,10 @@ impl Lowering<'_> {
             self.current = Some(fail);
         }
         self.current = join;
-        join.map(|_| dest)
+        join.map(|_| match dest {
+            Dest::Local(local) => Some(local),
+            Dest::Discard | Dest::Temp => None,
+        })
     }
 
     /// Lowers `guard` and branches on it: on to the arm's commit when it holds, to `retry` when

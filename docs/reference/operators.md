@@ -63,14 +63,14 @@ fn main() {
 
 The program calculates the operands of a binary operator from left to right, then applies the operator. `&&`, `||` and `??` can skip their right operand, as their sections tell.
 
-A `..` or `..=` range is not a value. It binds looser than every operator, so `a + 1..b * 2` is `(a + 1)..(b * 2)`. It is valid only in these places ([E0023](../diagnostics/E0023.md)):
+A `..` or `..=` range with both bounds is a `Range<i64>` value ([Loops over iterables](statements.md#loops-over-iterables)). It binds looser than every operator, so `a + 1..b * 2` is `(a + 1)..(b * 2)`. Ranges also appear in these places:
 
 - a [`for` loop](statements.md#for)
 - a [pattern](enums.md#literals-and-ranges)
 - a [range index](arrays.md#range-indexes), such as `xs[1..3]`
 - the argument of a [string's `get`](strings.md#substrings)
 
-Only a range index and `get` accept a missing bound, such as `..5` or `2..`. The section [Loops over iterables](statements.md#loops-over-iterables) is in development, and it makes a range a value.
+Only a range index and `get` accept a missing bound, such as `..5` or `2..` ([E0023](../diagnostics/E0023.md)).
 
 ## Arithmetic
 

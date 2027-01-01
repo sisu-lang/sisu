@@ -1,0 +1,16 @@
+// GIVEN a 2D array of counted `NoCopy` structs
+// WHEN a discarded expression reads an out-of-bounds outer index with a trailing field
+// THEN the compiled program panics with index 99 out of bounds at the outer index span
+struct Token: NoCopy {
+    name: string
+}
+
+struct Holder: NoCopy {
+    t: Token
+}
+
+fn main() {
+    let grid = [[Holder(t: Token(name: "a" + "b"))]]
+    let _ = grid[99][0].t
+    print(grid[0][0].t.name)
+}

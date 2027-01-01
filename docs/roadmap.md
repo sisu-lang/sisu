@@ -31,12 +31,15 @@ before milestone 9.
   immutable bindings, `let mut` for variables, and inferred types
   ([ADR 0056](adr/0056-number-types-convert-only-when-written.md))
 - functions and recursion
-- function types `(T1, T2) -> R` with optional `mut` or `move` parameter modes.
-  Declared user and prelude functions work as values, and non-`fn` built-ins
-  stay `E0105`. Optional function types need parentheses, as in `(() -> unit)?`.
-  Indirect calls take `mut` and `move` arguments. Function values have no `==`
-  (`E0047`) and print as `<(T1, T2) -> R>`. A parameter can be named `_`. In a
-  call, the innermost binding hides a function (`E0052` names it)
+- function types `(T1, T2) -> R` with optional `mut` or `move` parameter modes,
+  and closures (`x => expr`, `(x, y) => { ... }`). Declared user and prelude
+  functions work as values, and non-`fn` built-ins stay `E0105`. Closures
+  capture outer locals by copy into a counted environment; capture-free closures
+  allocate nothing. Optional function types need parentheses, as in
+  `(() -> unit)?`. Indirect calls take `mut` and `move` arguments. Function
+  values have no `==` (`E0047`) and print as `<(T1, T2) -> R>`. A parameter can
+  be named `_`. In a call, the innermost binding hides a function (`E0052` names
+  it)
 - statements, fields, variants and arms that end at a line break, or at a `;`
   before the next one on the same line; an unnecessary `;` warns (`W0007`)
 - `if` as an expression, `while`, `break`, `continue` and `return`; a
@@ -196,9 +199,10 @@ before milestone 9.
   interpolation lays a value out to fit 80 columns: a part that does not fit
   breaks into one element per line, indented by four spaces. `#` does not
   combine with a width, an alignment or a precision (`E0109`)
-- `selfhost/lexer.sisu`, Sisu's lexer written in Sisu, which uses generics and
-  interfaces. The tests check that it prints the same tokens as
-  `sisu build --emit tokens` for every test program that lexes without errors
+- `selfhost/lexer.sisu`, Sisu's lexer written in Sisu. It uses generics,
+  interfaces, closures, and `Iterator`. The tests check that it prints the same
+  tokens as `sisu build --emit tokens` for every test program that lexes without
+  errors
 - `match` on an enum, any of the eight integer types, `bool`, `char` or `string`.
   It works as an expression or a statement, with one arm per line or a `;` between arms.
   A pattern is a variant, bare or through its enum (`Num(n)`, `Expr.Num(n)`),
@@ -237,14 +241,15 @@ before milestone 9.
   Number types have direct conversions, wrapping conversions (`T(wrapping: x)`),
   and typed literal arguments (`u32(5)`, `f32(0.1)`)
   ([ADR 0056](adr/0056-number-types-convert-only-when-written.md))
-- `Iterator`, `Iterable`, `Range<T>` values and `for` over iterators: `a..b`
-  and `a..=b` build a `Range<i64>` struct value that conforms to
-  `Iterator<Item = i64>`. Every copyable `Iterator` conforms to `Iterable`, and
-  arrays of copyable elements conform to `Iterable`. `for` walks any
-  `Iterable` or `Iterator` (with explicit `move` for move-only iterators, and
-  `E0035` for non-iterables); `string` and `[File]` are not iterable. Lazy and
-  eager iterator methods (`map`, `filter`, `count`, and the rest) are not built
-  yet ([ADR 0065](adr/0065-interface-extensions-and-iterators.md))
+- `Iterator`, `Iterable`, `Range<T>` values, `for` over iterators, and lazy and
+  eager iterator methods. `a..b` and `a..=b` build a `Range<i64>` struct value
+  that conforms to `Iterator<Item = i64>`. Every copyable `Iterator` and every
+  array of copyable elements conforms to `Iterable`. `for` walks any `Iterable`
+  or `Iterator` (with explicit `move` for move-only iterators, and `E0035` for
+  non-iterables); `string` and `[File]` are not iterable. Lazy methods are
+  `map`, `filter`, `take`, `take_while`, and `filter_some`. Eager methods are
+  `count`, `any`, `all`, `find`, `fold`, `to_array`, and `sum` on all ten number
+  types ([ADR 0065](adr/0065-interface-extensions-and-iterators.md))
 - arrays such as `[i64]` and `[[bool]]`, built with `[1, 2, 3]` or `[0; n]`,
   read and written by index, compared with `==`, and walked with `for x in xs`
   or `for i in 0..n` (`..=` includes the end); `len`, `sum`, `contains`, `push`,
@@ -792,18 +797,18 @@ static reflection, and self-hosting all land before any stability freeze.
 
 ## Horizon 1: Core language and correctness
 
-Execution order: **Milestone 9 -> Ergonomics and agent tools -> Milestone 12 -> Resource cleanup -> Milestone 10 -> Core language completeness -> Milestone 11**.
+Execution order: **Milestone 9 (Done) -> Ergonomics and agent tools -> Milestone 12 -> Resource cleanup -> Milestone 10 -> Core language completeness -> Milestone 11**.
 Bug fixes run continuously alongside feature work.
 
-| # | Milestone | Done when |
-| --- | --- | --- |
-| 9 | Function types (plain, `mut`, `move`), closures that capture by copy, interface extensions, associated type bindings, `Iterator`/`Iterable`/`for`, `Range<T>` values, and lazy/eager iterator methods (`map`, `filter`, `take`, `take_while`, `filter_some`, `count`, `any`, `all`, `find`, `fold`, `to_array`, `sum`) | `closures.sisu` passes (including move-only parameters and `for line in move lines`), `words.filter(w => w.len() > 3).count()` runs, and the lazy pipeline runs within 10% of the hand-written loop |
-| Ergonomics and agent tools | Short contextual `.Variant`, `is` patterns and `let`-chains ([ADR 0067](adr/0067-pattern-expressions-let-chains-and-array-patterns.md)), in-place `for a in mut accounts` loops, `sisu fix`, and built-in `sisu guide` | `selfhost/lexer.sisu` drops boilerplate `match` predicates and `Kind.` prefixes, `for a in mut xs` updates elements in place, `sisu fix` applies safe fixes, and `sisu guide` prints a tested quick guide |
-| 12 | Error handling: `T \| E` (`Result<T, E>`), `?`, `fail`, `AnyError`, `@from`, `.context(string)`, and basic file functions ([ADR 0051](adr/0051-a-failure-is-written-t-or-e.md)) | File I/O code has no nested error checks |
-| Resource cleanup | Implicit `drop { ... }` blocks on move-only `NoCopy` structs ([ADR 0057](adr/0057-move-only-structs.md), [ADR 0062](adr/0062-nocopy-structs-use-implicit-drop-blocks.md)), with no `defer` keyword | A `NoCopy` wrapper closes its handle automatically on scope exit, overwrite, and early return |
-| 10 | Named arguments, default parameters, label shorthand (`name:`), named patterns (`Rect(h:, w:)`), tuples, newtypes with opt-in forwarding, update syntax, `p as name`, and generated `Ord` (with `Hash` once `Hash` lands in milestone 11) | Named arguments, defaults, label shorthand, tuples, newtypes, and update syntax run cleanly |
-| Core completeness | Default interface methods, and done: raw/multiline strings (`r"..."`, `"""..."""`), byte literals (`b'a'`, `b"..."`, `br"..."`), checked/saturating/wrapping integer ops, float bit conversions, and endian byte conversions (`to_le_bytes`, `from_be_bytes`) | Default interface methods and binary/text helpers compile cleanly |
-| 11 | Modules and `pub` ([ADR 0035](adr/0035-a-file-is-a-module-and-its-names-are-private-unless-pub.md)) shaped for incremental checking and LSP from day 1, `--emit api` ([ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)), plus early core primitives: everyday `string` methods (`split`, `trim`, `find`, `replace`, `starts_with`, `ends_with`, `from_utf8`), `Map` (insertion-ordered), `Set`, `Deque`, `Heap`, sorting, and `Bytes`/`ByteBuf` | Two modules with same-named structs build cleanly, `--emit api` prints compact public signatures, and Advent of Code style word/graph tools read like Python |
+| # | Milestone | Done when | Status |
+| --- | --- | --- | --- |
+| 9 | Function types (plain, `mut`, `move`), closures that capture by copy, interface extensions, associated type bindings, `Iterator`/`Iterable`/`for`, `Range<T>` values, and lazy/eager iterator methods (`map`, `filter`, `take`, `take_while`, `filter_some`, `count`, `any`, `all`, `find`, `fold`, `to_array`, `sum`) | `closures.sisu` passes (including move-only parameters and `for line in move lines`), `words.filter(w => w.len() > 3).count()` runs, and the lazy pipeline runs within 10% of the hand-written loop | Done |
+| Ergonomics and agent tools | Short contextual `.Variant`, `is` patterns and `let`-chains ([ADR 0067](adr/0067-pattern-expressions-let-chains-and-array-patterns.md)), in-place `for a in mut accounts` loops, `sisu fix`, and built-in `sisu guide` | `selfhost/lexer.sisu` drops boilerplate `match` predicates and `Kind.` prefixes, `for a in mut xs` updates elements in place, `sisu fix` applies safe fixes, and `sisu guide` prints a tested quick guide | Planned |
+| 12 | Error handling: `T \| E` (`Result<T, E>`), `?`, `fail`, `AnyError`, `@from`, `.context(string)`, and basic file functions ([ADR 0051](adr/0051-a-failure-is-written-t-or-e.md)) | File I/O code has no nested error checks | Planned |
+| Resource cleanup | Implicit `drop { ... }` blocks on move-only `NoCopy` structs ([ADR 0057](adr/0057-move-only-structs.md), [ADR 0062](adr/0062-nocopy-structs-use-implicit-drop-blocks.md)), with no `defer` keyword | A `NoCopy` wrapper closes its handle automatically on scope exit, overwrite, and early return | Planned |
+| 10 | Named arguments, default parameters, label shorthand (`name:`), named patterns (`Rect(h:, w:)`), tuples, newtypes with opt-in forwarding, update syntax, `p as name`, and generated `Ord` (with `Hash` once `Hash` lands in milestone 11) | Named arguments, defaults, label shorthand, tuples, newtypes, and update syntax run cleanly | Planned |
+| Core completeness | Default interface methods, and done: raw/multiline strings (`r"..."`, `"""..."""`), byte literals (`b'a'`, `b"..."`, `br"..."`), checked/saturating/wrapping integer ops, float bit conversions, and endian byte conversions (`to_le_bytes`, `from_be_bytes`) | Default interface methods and binary/text helpers compile cleanly | In progress |
+| 11 | Modules and `pub` ([ADR 0035](adr/0035-a-file-is-a-module-and-its-names-are-private-unless-pub.md)) shaped for incremental checking and LSP from day 1, `--emit api` ([ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)), plus early core primitives: everyday `string` methods (`split`, `trim`, `find`, `replace`, `starts_with`, `ends_with`, `from_utf8`), `Map` (insertion-ordered), `Set`, `Deque`, `Heap`, sorting, and `Bytes`/`ByteBuf` | Two modules with same-named structs build cleanly, `--emit api` prints compact public signatures, and Advent of Code style word/graph tools read like Python | Planned |
 
 Every milestone's "Done when" also includes generator rules for its features ([ADR 0033](adr/0033-every-language-feature-has-a-generator-rule.md)).
 
@@ -944,7 +949,9 @@ into steps.
   the tests check it (see "The growing proof program" in
   [Developing Sisu](development.md#the-growing-proof-program)). It uses
   generics (`Stack<T>` over a linked class, `take_while<C: CharClass>`) and
-  interfaces (`CharClass`, the generated `Display` of `Kind`).
+  interfaces (`CharClass`, the generated `Display` of `Kind`). Milestone 9
+  later replaced `CharClass` with `(char) -> bool` closures and conformed
+  `Text` to `Iterator`.
 - From then on, a milestone is done only when the program uses its feature
   where the feature fits: generics and interfaces (8), closures and iterator
   methods (9), records (10), modules (11) and `Result` for lexer errors (12).
@@ -1006,8 +1013,8 @@ settle before work starts.
 | Milestone 8: generics and interfaces | Done | 12, iterator methods (9), generated conformances on request (10), the standard library (11) |
 | Slices: range indexes, `first`, `last`, `get` | 8 | `mut` parameters (step 1), milestone 9 |
 | Milestone 12: `Result` and `?` | 7, 8 | File I/O, the standard library (11), concurrency |
-| Milestone 9: closures and function types | Slices, structs and `NoCopy` ([ADR 0046](adr/0046-structs-replace-classes.md), [ADR 0057](adr/0057-move-only-structs.md)). Decided in [ADR 0061](adr/0061-closures-capture-by-copy.md) | Iterator methods (9), concurrency |
-| Milestone 9: lazy iterator methods | 8, slices, closures, speed gate. Decided in [ADR 0065](adr/0065-interface-extensions-and-iterators.md) | The standard library (11) |
+| Milestone 9: closures and function types | Done ([ADR 0061](adr/0061-closures-capture-by-copy.md)) | Iterator methods (9), concurrency |
+| Milestone 9: lazy iterator methods | Done ([ADR 0065](adr/0065-interface-extensions-and-iterators.md)) | The standard library (11) |
 | Milestone 10: named arguments, default parameters | Decision: argument labels | Tuple/newtype work |
 | Milestone 10: tuples, newtypes | 4 for `print`. Decisions: argument labels (structs landed in ADR 0046) | Generated conformances on request, tuple patterns in closure parameters (9) |
 | Milestone 10: generated conformances on request | 7, 8, structs. Decision: equality and hashing | `Map` keys of user types (11) |
@@ -1022,12 +1029,10 @@ once the decisions it needs are settled:
 
 - **Decisions**: every entry in "Open decisions" is design work with no
   code. Settle the shared ones first, because several tracks build on each:
-  what is left of argument labels (records and named arguments), closure
-  syntax for closures, and values with fields for records.
-- **Closures**: closures and function types from milestone 9 (`weak` fields were
-  superseded by [ADR 0046](adr/0046-structs-replace-classes.md)).
-  milestone 9. A function type names concrete types, such as
-  `(i64) -> bool`, so closures need no generics.
+  what is left of argument labels (records and named arguments), and values
+  with fields for records.
+- **Closures**: done in milestone 9. Function values, closures that capture by
+  copy, interface extensions, and lazy iterators are built.
 - **Calls**: named arguments and default parameters from milestone 10.
 - **Modules**: modules and `pub` from milestone 11, after the keywords are
   reserved and `sisu` can build more than one file. A program of one file
@@ -1049,10 +1054,9 @@ once the decisions it needs are settled:
 - **Tooling**: everything under "Early tooling", plus parser error recovery,
   lints, making `lld` the default linker, and debug info from Horizon 2.
 
-Milestone 8 is done, so milestone 12 and the Sisu prelude can start,
-iterator methods once closures are done too, and generated conformances on
-request once records are done too. The standard library comes after them, and
-concurrency last.
+Milestones 8 and 9 are done, so milestone 12 and the Sisu prelude can start.
+Generated conformances on request can start once records are done too. The
+standard library comes after them, and concurrency last.
 
 ### Smaller additions to milestones 8 to 11
 
@@ -1141,7 +1145,7 @@ Each is small once its milestone's main feature exists:
   field lacks the interface, the error stands on the declaration, not on a
   distant `Map` key. `==` and `print` need no declaration: a
   copyable struct, enum or tuple has them when its fields do. Function values
-  have neither until "Equality, hashing and order" decides otherwise. The list
+  have no `==` (`E0047`) and print as `<(T1, T2) -> R>` (milestone 9). The list
   is fixed by the compiler: this replaces derive macros, not user code
   generation.
 - `mut self` requirements in interfaces (built with structs, part 2). A
@@ -1901,14 +1905,14 @@ on real systems software and self-hosting:
     through a closure keeps them. Swift dropped labels from function types;
   - that arguments are still evaluated left to right as written, which
     `mir` lowering already assumes, even when labels reorder them.
-- **Closure syntax.** Resolved for `match` in milestone 7; the rest stays
-  with milestone 9. The arm's pattern comes before its `=>` and an expression
-  after it, so a closure inside an arm body, `n => xs.filter(x => x > n)`,
-  parses as it reads. A guard ends at the first `=>` outside brackets, so a
-  closure in a guard must be inside parentheses or an argument list,
-  `Num(n) if xs.any(x => x > n) => ...`. An arm body may itself be a closure,
-  and `=>` groups to the right: `F(n) => x => x + n`. Still to decide in
-  milestone 9: the closure forms beyond these.
+- **Closure syntax.** Resolved for `match` in milestone 7 and completed in
+  milestone 9 ([ADR 0061](adr/0061-closures-capture-by-copy.md)). The arm's
+  pattern comes before its `=>` and an expression after it, so a closure inside
+  an arm body, `n => xs.filter(x => x > n)`, parses as it reads. A guard ends
+  at the first `=>` outside brackets, so a closure in a guard must be inside
+  parentheses or an argument list, `Num(n) if xs.any(x => x > n) => ...`. An
+  arm body may itself be a closure, and `=>` groups to the right:
+  `F(n) => x => x + n`.
 - **`return` inside a closure.** Resolved by
   [ADR 0061](adr/0061-closures-capture-by-copy.md): `return` leaves the closure
   only, and `break` and `continue` stay inside loops within the closure.
@@ -1928,8 +1932,7 @@ on real systems software and self-hosting:
 - **Nested optionals.** Resolved in milestone 8
   ([ADR 0024](adr/0024-optionals-nest.md)): optionals nest, `??` and `if let`
   peel one layer, and `?.` flattens one.
-- **Equality, hashing and order.** Resolved in milestone 8, except for
-  function values:
+- **Equality, hashing and order.** Resolved in milestones 8 and 9:
   - Structs: [ADR 0046](adr/0046-structs-replace-classes.md) superseded
     [ADR 0022](adr/0022-classes-compare-by-identity.md). A copyable struct has
     generated `==` when every field has `Eq`.
@@ -1938,8 +1941,8 @@ on real systems software and self-hosting:
     itself and `-0.0 == 0.0`, and it gets no `Hash`.
   - `Hash`'s shape is decided for milestone 11:
     `interface Hash: Eq { fn hash(self, mut h: Hasher) }`.
-  - Function values: whether they have `==` and `print`, and so what a
-    struct that holds one gets.
+  - Function values: no `==` (`E0047`), and they print as `<(T1, T2) -> R>`
+    (milestone 9).
 - **Integer widths and wrapping.** Closed by
   [ADR 0056](adr/0056-number-types-convert-only-when-written.md) and
   [ADR 0059](adr/0059-bitwise-operators-precedence-and-shifts.md). All eight

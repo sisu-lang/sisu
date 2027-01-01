@@ -10944,3 +10944,53 @@ fn main() {
     assert_eq!(stores_in_body, 0, "store stayed in loop body:\n{body}");
     assert_eq!(stores_in_exit, 1, "expected one sunk exit store:\n{body}");
 }
+
+#[test]
+fn multi_index_check_should_emit_bounds_check_for_each_index() {
+    let context = Context::create();
+    let src = "\
+fn check2d(grid: [[i64]], i: i64, j: i64) {
+    let _ = grid
+    let _ = i
+    let _ = j
+}
+fn main() {
+    check2d([[1]], 0, 0)
+}
+";
+    let ir = compiled_from(&context, src, false, |mir| {
+        let f = mir
+            .functions
+            .iter_mut()
+            .find(|f| f.name == "check2d")
+            .expect("`check2d` should exist");
+        let place = Place {
+            projections: vec![
+                Projection::Index {
+                    index: mir::Operand::Read(whole_place(LocalId(1))),
+                    span: Span::new(0, 0),
+                },
+                Projection::Index {
+                    index: mir::Operand::Read(whole_place(LocalId(2))),
+                    span: Span::new(0, 0),
+                },
+            ],
+            ..whole_place(LocalId(0))
+        };
+        f.blocks[0].stmts = vec![Statement::Check(place)];
+        f.blocks[0].term = Terminator::Return(None);
+        f.blocks.truncate(1);
+    })
+    .print_to_string()
+    .to_string();
+    let header = ir
+        .lines()
+        .find(|line| line.starts_with("define ") && line.contains("@sisu.check2d("))
+        .unwrap_or_else(|| panic!("no @sisu.check2d definition in\n{ir}"));
+    let body = function_body(&ir, header);
+    assert_eq!(
+        body.matches("@sisu_panic_bounds(").count(),
+        2,
+        "2D Statement::Check should emit one bounds check per index:\n{body}"
+    );
+}

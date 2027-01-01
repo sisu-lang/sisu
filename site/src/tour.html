@@ -4,7 +4,7 @@ A tour of the Sisu language as it works today, one small program at a time.
   <section class="ph"><div class="w">
     <h1>A tour of Sisu</h1>
     <p class="lede">The language as it works today, one small program at a time, in about ten minutes of reading.</p>
-    <p class="meta">The working programs on this page compile with sisu today. Every output and error shown is what sisu really prints. Checked against the repository at commit 6d7902c9.</p>
+    <p class="meta">The working programs on this page compile with sisu today. Every output and error shown is what sisu really prints. Checked against the repository at commit db60de8f.</p>
   </div></section>
 
   <div class="w doc">
@@ -19,6 +19,7 @@ A tour of the Sisu language as it works today, one small program at a time.
       <li><a href="#generics">Generics</a></li>
       <li><a href="#interfaces">Interfaces and any</a></li>
       <li><a href="#arrays">Arrays are values</a></li>
+      <li><a href="#closures">Closures and iterators</a></li>
       <li><a href="#overflow">Integers panic on overflow</a></li>
       <li><a href="#numbers">Number types and bits</a></li>
       <li><a href="#strings">Strings</a></li>
@@ -153,6 +154,16 @@ A tour of the Sisu language as it works today, one small program at a time.
       <p>A range index takes part of an array: <code>xs[1..3]</code> is the elements at 1 and 2, <code>xs[2..]</code> runs to the end, and <code>xs[1..=3]</code> includes the element at 3. The result is an ordinary array that shares the elements of <code>xs</code>, so the index copies nothing. A write to either array copies first, as for any shared array. A range that is out of bounds stops the program. <code>xs.get(i)</code>, <code>xs.first()</code> and <code>xs.last()</code> give an optional instead.</p>
       <!-- source: docs/adr/0007-arrays-are-values.md, docs/adr/0042-a-slice-shares-its-block.md, docs/roadmap.md ("What works today": copy-on-write arrays, slices), crates/sisuc/tests/run/copies.sisu, docs/adr/0043-mut-parameters-copy-in-and-out.md, crates/sisuc/tests/run/mut_local.sisu, docs/reference/arrays.md (Methods, Range indexes), docs/reference/functions.md (mut parameters) -->
 
+      <h2 id="closures">Closures and iterators</h2>
+      <p>A closure is an inline function written with <code>=&gt;</code>, such as <code>x =&gt; x * x</code>. It copies every outer variable it reads when it is created, so it cannot mutate or move a capture. Types are inferred from the surrounding call.</p>
+      <p>Arrays, ranges such as <code>0..10</code>, and any struct that conforms to <code>Iterator</code> support lazy iterator methods (<code>map</code>, <code>filter</code>, <code>take</code>, <code>take_while</code>, <code>filter_some</code>) and eager ones (<code>count</code>, <code>any</code>, <code>all</code>, <code>find</code>, <code>fold</code>, <code>to_array</code>, <code>sum</code>). Lazy steps do no work until a <code>for</code> loop or an eager method runs them.</p>
+      <figure class="code"><figcaption class="cap">pipeline.sisu</figcaption><pre data-lang="sisu">
+{{text programs/run/pipeline.sisu}}</pre></figure>
+      <figure class="code"><figcaption class="cap">output</figcaption><pre data-lang="out">
+{{text programs/run/pipeline.out}}</pre></figure>
+      <p>At <code>-O2</code>, LLVM inlines the chain into a tight loop with zero intermediate arrays. <a href="reference/closures.html">The closures and iterators reference</a> covers captures, <code>mut</code> parameters, and move-only iterators.</p>
+      <!-- source: docs/reference/closures.md, docs/adr/0061-closures-capture-by-copy.md, docs/adr/0065-interface-extensions-and-iterators.md, site/programs/run/pipeline.sisu -->
+
       <h2 id="overflow">Integers panic on overflow</h2>
       <p>Integer arithmetic that overflows stops the program with a panic that names the line. Arithmetic never wraps silently. Division by zero panics the same way, and every panic exits with status 101.</p>
       <figure class="code"><figcaption class="cap">factorial.sisu</figcaption><pre data-lang="sisu">
@@ -224,7 +235,6 @@ sisu verify: PASSED (94 ms)</pre></figure>
       <h2 id="not-yet">What is not here yet</h2>
       <p>Sisu is early, and much of an everyday language is still missing. Some of what is planned:</p>
       <ul>
-        <li>Iterator methods, such as <code>map</code> and <code>filter</code> <span class="soon">planned</span></li>
         <li>Named arguments and default arguments <span class="soon">planned</span></li>
         <li>Modules <span class="soon">planned</span></li>
         <li>Errors with <code>Result</code> and <code>?</code> <span class="soon">planned</span></li>
