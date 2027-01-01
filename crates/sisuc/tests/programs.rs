@@ -1597,6 +1597,51 @@ fn largest_array_should_reach_the_allocator_and_abort() {
     }
 }
 
+/// GIVEN zeroed scalar array fills (`[0; 4]`, `[0.0; 4]`, `[-0.0; 4]`, `[false; 4]`, dynamic `0`
+///   vs non-zero filler, and `[0; 0]`)
+/// WHEN compiled and run
+/// THEN zero values are zeroed, `-0.0` preserves its negative sign bit, dynamic fillers match, and
+///   negative length `[0; -1]` panics with `array length is negative`
+#[test]
+fn zeroed_scalar_array_fill_should_preserve_values_and_negative_zero() {
+    let source = "\
+fn fill_dynamic(v: i64, n: i64) -> [i64] { [v; n] }
+fn fill_float(v: f64, n: i64) -> [f64] { [v; n] }
+fn main() {
+    let zi = [0; 4]
+    let zf = [0.0; 4]
+    let nf = fill_float(-0.0, 4)
+    let zb = [false; 4]
+    let di = fill_dynamic(0, 4)
+    let ni = fill_dynamic(7, 4)
+    let empty = [0; 0]
+    print(zi[0] + zi[3] + di[2] + ni[0] + ni[3] + empty.len())
+    print(zf[0].to_bits())
+    print(nf[0].to_bits())
+    print(nf[3].to_bits())
+    print(zb[0])
+    print(zb[3])
+}
+";
+    let expected = "14\n0\n9223372036854775808\n9223372036854775808\nfalse\nfalse\n";
+    for o2 in [false, true] {
+        let exe = compile_tmp("zeroed_scalar_fill", source, o2);
+        let out = Command::new(&exe).output().expect("the program starts");
+        assert!(out.status.success(), "{:?}", out.status);
+        assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+    }
+
+    let neg = "fn main() {\n    let xs = [0; -1]\n    print(xs.len())\n}\n";
+    let exe = compile_tmp("zeroed_scalar_fill_neg", neg, false);
+    let out = Command::new(&exe).output().expect("the program starts");
+    assert!(!out.status.success(), "expected panic for [0; -1]");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("array length is negative"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
 /// GIVEN a program built by default and a program built with `--allocator system`
 /// WHEN each runs with `MIMALLOC_VERBOSE=1`
 /// THEN both exit 0 and print 1

@@ -652,6 +652,27 @@ impl<'ctx> Codegen<'ctx, '_> {
             .into_pointer_value()
     }
 
+    /// Allocates a zero-initialized block of `size` bytes (alignment at most 8) through
+    /// `sisu_alloc_zeroed`. Callers must ensure `--rc-checks` is off and `size > 0`.
+    pub(super) fn emit_alloc_zeroed(&self, size: IntValue<'ctx>, name: &str) -> PointerValue<'ctx> {
+        debug_assert!(
+            self.rc_fault.is_none(),
+            "`emit_alloc_zeroed` must not be called under `--rc-checks`"
+        );
+        debug_assert!(
+            size.get_zero_extended_constant() != Some(0),
+            "`emit_alloc_zeroed` requires `size > 0`"
+        );
+        let callee = self.runtime("sisu_alloc_zeroed");
+        self.builder
+            .build_call(callee, &[size.into()], name)
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("an allocation function should return a pointer")
+            .into_pointer_value()
+    }
+
     /// Frees a block of `size` bytes with alignment `align` at `ptr`.
     pub(super) fn emit_free(
         &self,
@@ -668,8 +689,9 @@ impl<'ctx> Codegen<'ctx, '_> {
         }
     }
 
-    /// Whether `align` qualifies for `sisu_alloc_small`, `sisu_alloc_fast`, and `sisu_free_fast`.
-    fn uses_fast_alloc(&self, align: IntValue<'ctx>) -> bool {
+    /// Whether `align` qualifies for `sisu_alloc_small`, `sisu_alloc_fast`, `sisu_alloc_zeroed`,
+    /// and `sisu_free_fast`.
+    pub(super) fn uses_fast_alloc(&self, align: IntValue<'ctx>) -> bool {
         self.rc_fault.is_none()
             && align
                 .get_zero_extended_constant()

@@ -79,6 +79,9 @@ pub(super) enum Allocator {
     /// Fast allocator entry (`sisu_alloc_small`, `sisu_alloc_fast`): fresh, non-null, 8-byte
     /// aligned, uninitialized memory of `param 0` bytes.
     AllocFast,
+    /// Fast zeroed allocator entry (`sisu_alloc_zeroed`): fresh, non-null, 8-byte aligned,
+    /// zero-initialized memory of `param 0` bytes.
+    AllocFastZeroed,
     /// Frees its first parameter in the given `alloc-family` and keeps no copy of it.
     Free(&'static str),
     /// Grows or shrinks an existing block (`sisu_realloc`), returning fresh, non-null memory of
@@ -191,6 +194,13 @@ const ALLOC_FAST: Attrs = Attrs {
     memory: Some(INACCESSIBLE_AND_ERRNO),
     ..NOUNWIND
 };
+/// `sisu_alloc_zeroed`: fresh, non-null, 8-byte aligned, zero-initialized memory, touching
+/// only allocator state and `errno` (no `willreturn`, because OOM aborts).
+const ALLOC_FAST_ZEROED: Attrs = Attrs {
+    allocator: Allocator::AllocFastZeroed,
+    memory: Some(INACCESSIBLE_AND_ERRNO),
+    ..NOUNWIND
+};
 /// `sisu_free_fast`: frees a pointer from `ALLOC_FAST` without aborting.
 const FREE_FAST: Attrs = Attrs {
     allocator: Allocator::Free("sisu-fast"),
@@ -213,6 +223,12 @@ pub(super) const ALLOCATOR_RUNTIME: &[RuntimeFn] = &[
         params: &[Abi::I64],
         ret: Some(Abi::Ptr),
         attrs: ALLOC_FAST,
+    },
+    RuntimeFn {
+        name: "sisu_alloc_zeroed",
+        params: &[Abi::I64],
+        ret: Some(Abi::Ptr),
+        attrs: ALLOC_FAST_ZEROED,
     },
     RuntimeFn {
         name: "sisu_free_fast",
@@ -1270,12 +1286,18 @@ pub(super) fn declare<'ctx>(module: &Module<'ctx>, row: &RuntimeFn) -> FunctionV
             function.add_attribute(AttributeLoc::Function, attribute("allockind", 0b1001));
             function.add_attribute(AttributeLoc::Function, family("sisu"));
         }
-        Allocator::AllocFast => {
+        Allocator::AllocFast | Allocator::AllocFastZeroed => {
             function.add_attribute(AttributeLoc::Return, attribute("noalias", 0));
             function.add_attribute(AttributeLoc::Return, attribute("nonnull", 0));
             function.add_attribute(AttributeLoc::Return, attribute("align", 8));
-            // `AllocFnKind` `Alloc` 1 | `Uninitialized` 8.
-            function.add_attribute(AttributeLoc::Function, attribute("allockind", 0b1001));
+            let kind = if row.attrs.allocator == Allocator::AllocFastZeroed {
+                // `AllocFnKind` `Alloc` (1 << 0) | `Zeroed` (1 << 4).
+                0b1_0001
+            } else {
+                // `AllocFnKind` `Alloc` (1 << 0) | `Uninitialized` (1 << 3).
+                0b0_1001
+            };
+            function.add_attribute(AttributeLoc::Function, attribute("allockind", kind));
             function.add_attribute(AttributeLoc::Function, attribute("allocsize", allocsize(0)));
             function.add_attribute(AttributeLoc::Function, family("sisu-fast"));
         }
@@ -1482,6 +1504,27 @@ mod tests {
                 "{name}: allocator can abort on OOM, so it must not carry willreturn\n{alloc}"
             );
         }
+        let zeroed = declare(&module, row("sisu_alloc_zeroed"))
+            .print_to_string()
+            .to_string();
+        for wanted in [
+            "noalias",
+            "nonnull",
+            "align 8",
+            "nounwind",
+            "allockind(\"alloc,zeroed\")",
+            "allocsize(0)",
+            "memory(inaccessiblemem: readwrite, errnomem: readwrite)",
+        ] {
+            assert!(
+                zeroed.contains(wanted),
+                "sisu_alloc_zeroed: missing {wanted:?} in\n{zeroed}"
+            );
+        }
+        assert!(
+            !zeroed.contains("willreturn"),
+            "sisu_alloc_zeroed: allocator can abort on OOM, so it must not carry willreturn\n{zeroed}"
+        );
         let free = declare(&module, row("sisu_free_fast"))
             .print_to_string()
             .to_string();
@@ -1496,7 +1539,12 @@ mod tests {
             assert!(free.contains(wanted), "missing {wanted:?} in\n{free}");
         }
         let full = module.print_to_string().to_string();
-        for name in ["sisu_alloc_small", "sisu_alloc_fast", "sisu_free_fast"] {
+        for name in [
+            "sisu_alloc_small",
+            "sisu_alloc_fast",
+            "sisu_alloc_zeroed",
+            "sisu_free_fast",
+        ] {
             let (_, attrs) = decl_and_attrs(&full, name);
             assert!(
                 attrs.contains("\"alloc-family\"=\"sisu-fast\""),

@@ -747,7 +747,8 @@ pub fn alloc_oom(size: usize, align: usize) -> ! {
     handle_alloc_error(layout)
 }
 
-/// Frees an object that `sisu_alloc`, `sisu_alloc_small`, or `sisu_alloc_fast` returned.
+/// Frees an object that `sisu_alloc`, `sisu_alloc_small`, `sisu_alloc_fast`, or
+/// `sisu_alloc_zeroed` returned.
 /// Generated code calls this when `--rc-checks` is on or alignment exceeds 8 bytes.
 ///
 /// # Safety
@@ -769,10 +770,11 @@ pub unsafe extern "C" fn sisu_free(ptr: *mut u8, size: usize, align: usize) {
     LIVE.store(LIVE.load(Relaxed).wrapping_sub(1), Relaxed);
 }
 
-/// Grows or shrinks an object that `sisu_alloc`, `sisu_alloc_small`, `sisu_alloc_fast`, or
-/// `sisu_realloc` returned to `new_size` bytes, keeping its first `min(old_size, new_size)`
-/// bytes. Generated code calls this to grow a string's block, and an array's block when `push`
-/// finds it full. The object stays one object, so the live count does not change.
+/// Grows or shrinks an object that `sisu_alloc`, `sisu_alloc_small`, `sisu_alloc_fast`,
+/// `sisu_alloc_zeroed`, or `sisu_realloc` returned to `new_size` bytes, keeping its first
+/// `min(old_size, new_size)` bytes. Generated code calls this to grow a string's block, and an
+/// array's block when `push` finds it full. The object stays one object, so the live count does
+/// not change.
 ///
 /// Aborts when `new_size` is 0 or the new layout overflows `isize`, as `sisu_alloc` does.
 /// Calls `handle_alloc_error` when the allocator returns null, so the result is never null.
@@ -780,7 +782,7 @@ pub unsafe extern "C" fn sisu_free(ptr: *mut u8, size: usize, align: usize) {
 /// # Safety
 ///
 /// - `ptr` came from an allocator of the linked runtime (`sisu_alloc`, `sisu_alloc_small`,
-///   `sisu_alloc_fast`, or `sisu_realloc`) with `old_size` and `align`.
+///   `sisu_alloc_fast`, `sisu_alloc_zeroed`, or `sisu_realloc`) with `old_size` and `align`.
 /// - `ptr` is not used after this call.
 #[expect(
     unsafe_code,

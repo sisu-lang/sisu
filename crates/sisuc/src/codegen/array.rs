@@ -58,11 +58,16 @@ impl<'ctx> Codegen<'ctx, '_> {
             }),
         };
         let array = self.emit_alloc(size, align, "array");
+        self.init_array_header(array, len);
+        array
+    }
+
+    /// Writes the initial header (`count = 1`, `len`, `cap = len`) of a freshly allocated array.
+    fn init_array_header(&self, array: PointerValue<'ctx>, len: IntValue<'ctx>) {
         // Tagged like every array count, length and capacity (see `header_tag`).
         self.store_count(array, self.context.i64_type().const_int(1, false));
         self.store_tagged(self.len_ptr(array), len.into(), self.header_tag);
         self.store_tagged(self.cap_ptr(array), len.into(), self.header_tag);
-        array
     }
 
     /// The length in the header of the block `array`, marked `!range [0, 2^63)` and `!noundef`.
@@ -960,9 +965,10 @@ impl<'ctx> Codegen<'ctx, '_> {
 
     /// `@sisu_rc.fill.[T](filler, count, at, at_len)`: allocates and fills an array of `count`
     /// copies of `filler`. Zero-sized elements skip the loop, and `bool` stores a byte so `-O2`
-    /// turns the loop into `memset`. A counted pointer `filler` gains `count - 1` references in
-    /// one step, or releases its one when `count` is 0. Any other counted `filler` is retained
-    /// once per slot, then released.
+    /// turns the loop into `memset`. Without `--rc-checks`, an all-zero scalar filler (not `-0.0`)
+    /// with alignment at most 8 allocates through `sisu_alloc_zeroed` and skips the fill loop. A
+    /// counted pointer `filler` gains `count - 1` references in one step, or releases its one when
+    /// `count` is 0. Any other counted `filler` is retained once per slot, then released.
     fn define_array_fill(&self, element: Type, function: FunctionValue<'ctx>) {
         let entry = self.context.append_basic_block(function, "entry");
         self.builder.position_at_end(entry);
@@ -983,14 +989,41 @@ impl<'ctx> Codegen<'ctx, '_> {
             .into_int_value();
         self.caller.set(Some((at, at_len)));
         // `panic_if` reads `caller` first, so the dummy span never reaches a baked location.
-        let array = self.alloc_array(element, count, Some(Span::new(0, 0)));
+        let layout = self.array_layout(element);
+        let (size, align) = self.checked_array_size(&layout, count, Span::new(0, 0));
         self.caller.set(None);
-        let data = self.array_data(element, array);
         if self.element_size(element) == 0 {
+            let array = self.emit_alloc(size, align, "array");
+            self.init_array_header(array, count);
+            let data = self.array_data(element, array);
             let value = self.make_value(array, data, count);
             self.builder.build_return(Some(&value)).expect(POSITIONED);
             return;
         }
+        let is_zeroed_scalar = (element.is_number() || matches!(element, Type::BOOL | Type::CHAR))
+            && self.uses_fast_alloc(align);
+        if is_zeroed_scalar {
+            let is_zero = self.scalar_is_zero_bits(element, filler);
+            let zero_block = self.context.append_basic_block(function, "fill.zero");
+            let nonzero_block = self.context.append_basic_block(function, "fill.nonzero");
+            self.builder
+                .build_conditional_branch(is_zero, zero_block, nonzero_block)
+                .expect(POSITIONED);
+
+            self.builder.position_at_end(zero_block);
+            let zero_array = self.emit_alloc_zeroed(size, "array");
+            self.init_array_header(zero_array, count);
+            let zero_data = self.array_data(element, zero_array);
+            let zero_value = self.make_value(zero_array, zero_data, count);
+            self.builder
+                .build_return(Some(&zero_value))
+                .expect(POSITIONED);
+
+            self.builder.position_at_end(nonzero_block);
+        }
+        let array = self.emit_alloc(size, align, "array");
+        self.init_array_header(array, count);
+        let data = self.array_data(element, array);
         // LLVM's loop-idiom pass turns a byte store loop into `memset`, not an `i1` store loop.
         let stored = if element == Type::BOOL {
             self.builder
@@ -1017,6 +1050,25 @@ impl<'ctx> Codegen<'ctx, '_> {
         }
         let value = self.make_value(array, data, count);
         self.builder.build_return(Some(&value)).expect(POSITIONED);
+    }
+
+    /// Returns whether `filler` has all-zero bits for a scalar `element` type. Floats bitcast to
+    /// an integer so `+0.0` matches while `-0.0` keeps its sign bit.
+    fn scalar_is_zero_bits(&self, element: Type, filler: BasicValueEnum<'ctx>) -> IntValue<'ctx> {
+        let bits = match element {
+            Type::F32 => self
+                .builder
+                .build_bit_cast(filler, self.context.i32_type(), "fill.bits")
+                .expect(POSITIONED)
+                .into_int_value(),
+            Type::F64 => self
+                .builder
+                .build_bit_cast(filler, self.context.i64_type(), "fill.bits")
+                .expect(POSITIONED)
+                .into_int_value(),
+            _ => filler.into_int_value(),
+        };
+        self.int_compare(IntPredicate::EQ, bits, bits.get_type().const_zero())
     }
 
     /// Gives `filler`, stored into `count` slots, one reference per slot. Adds `count - 1` when

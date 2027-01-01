@@ -8817,7 +8817,91 @@ fn fast_alloc_should_pick_small_for_bounded_constants_and_fast_for_large_or_dyna
     assert!(
         !checked.contains("@sisu_alloc_small(")
             && !checked.contains("@sisu_alloc_fast(")
+            && !checked.contains("@sisu_alloc_zeroed(")
             && !checked.contains("@sisu_free_fast("),
+        "{checked}"
+    );
+}
+
+/// GIVEN functions filling scalar arrays (`[i64]`, `[f64]`, `[f32]`, `[bool]`, `[char]`)
+/// WHEN compiled without `--rc-checks`
+/// THEN each fill helper branches on all-zero bits and calls `@sisu_alloc_zeroed` with no fill
+///   loop.
+/// Float fills bitcast before comparing, so `-0.0` stays on the loop path.
+/// The declaration carries `allockind("alloc,zeroed")` and `"alloc-family"="sisu-fast"`.
+/// AND under `--rc-checks`, no call to `@sisu_alloc_zeroed` is emitted
+#[test]
+fn zeroed_array_fill_should_use_alloc_zeroed_for_zero_scalar_fillers() {
+    let context = Context::create();
+    let src = "\
+fn ints(n: i64) -> [i64] { [0; n] }
+fn f64s(n: i64) -> [f64] { [0.0; n] }
+fn f32s(n: i64) -> [f32] { [0.0; n] }
+fn bools(n: i64) -> [bool] { [false; n] }
+fn chars(n: i64) -> [char] { ['\\0'; n] }
+fn main() {}
+";
+    let ir = compiled(&context, src).print_to_string().to_string();
+    let zeroed_decl = ir
+        .lines()
+        .find(|line| line.starts_with("declare ") && line.contains("@sisu_alloc_zeroed("))
+        .unwrap_or_else(|| panic!("missing @sisu_alloc_zeroed declaration in\n{ir}"));
+    let group = zeroed_decl
+        .split_whitespace()
+        .last()
+        .filter(|tok| tok.starts_with('#'))
+        .unwrap_or_else(|| panic!("missing attribute group on {zeroed_decl}"));
+    let attrs = ir
+        .lines()
+        .find(|line| line.starts_with(&format!("attributes {group} =")))
+        .unwrap_or_else(|| panic!("missing {group} body in\n{ir}"));
+    assert!(attrs.contains("allockind(\"alloc,zeroed\")"), "{attrs}");
+    assert!(attrs.contains("\"alloc-family\"=\"sisu-fast\""), "{attrs}");
+
+    for (symbol, bitcast) in [
+        ("sisu_rc.fill.[i64]", None),
+        ("sisu_rc.fill.[f64]", Some("bitcast double")),
+        ("sisu_rc.fill.[f32]", Some("bitcast float")),
+        ("sisu_rc.fill.[bool]", None),
+        ("sisu_rc.fill.[char]", None),
+    ] {
+        let header = ir
+            .lines()
+            .find(|line| line.starts_with("define ") && line.contains(&format!("@\"{symbol}\"(")))
+            .unwrap_or_else(|| panic!("missing @\"{symbol}\" in\n{ir}"));
+        let body = function_body(&ir, header);
+        if let Some(cast) = bitcast {
+            assert!(body.contains(cast), "{symbol}: missing {cast:?} in\n{body}");
+        }
+        let (_, after_zero) = body
+            .split_once("fill.zero:")
+            .unwrap_or_else(|| panic!("{symbol}: missing fill.zero block in\n{body}"));
+        let (zero_block, _) = after_zero
+            .split_once("fill.nonzero:")
+            .unwrap_or_else(|| panic!("{symbol}: missing fill.nonzero block in\n{body}"));
+        assert!(
+            zero_block.contains("call ptr @sisu_alloc_zeroed("),
+            "{symbol}: fill.zero did not call @sisu_alloc_zeroed:\n{zero_block}"
+        );
+        assert!(
+            !zero_block.contains("array.head:"),
+            "{symbol}: fill.zero should not contain a fill loop:\n{zero_block}"
+        );
+    }
+
+    let checked = compiled_with(&context, src, true)
+        .print_to_string()
+        .to_string();
+    assert!(
+        !checked.contains("@sisu_alloc_zeroed("),
+        "--rc-checks must not call @sisu_alloc_zeroed:\n{checked}"
+    );
+    assert!(
+        function_body(
+            &checked,
+            "define internal { ptr, ptr, i64 } @\"sisu_rc.fill.[i64]\"("
+        )
+        .contains("call ptr @sisu_alloc("),
         "{checked}"
     );
 }

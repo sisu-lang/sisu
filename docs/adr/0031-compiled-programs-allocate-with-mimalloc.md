@@ -173,3 +173,29 @@ Because `sisu_free_fast` drops `(size, align)`, LLVM `-O2` deletes the dead capa
 string, array, and pending drops. Codegen stays allocator-agnostic, and `--allocator` stays a
 link-time switch. Under `--rc-checks`, codegen keeps calling `sisu_alloc` and `sisu_free` so
 live-block tracking stays active.
+
+## Amendment, 2027-01-01: zeroed fast allocation for zero-filled arrays
+
+`crates/runtime-mimalloc/Cargo.toml` now pins `mimalloc` at `=3.7.3` (the original 2026-10-22
+decision pinned `=0.1.52`).
+
+A zero-filled array `[0; n]` previously allocated with `sisu_alloc_fast` and ran a fill loop
+over every element. For large buffers, that loop dirties every page at allocation time and raises
+peak RSS.
+
+Without `--rc-checks`, both runtime archives now also export `sisu_alloc_zeroed(size)`:
+
+- `sisu-runtime-mimalloc` forwards `sisu_alloc_zeroed` to `mi_zalloc`.
+- `sisu-runtime-system` forwards `sisu_alloc_zeroed` to libc `calloc(1, size)`.
+
+If the allocator returns null, both archives call `sisu_runtime::alloc_oom` as `sisu_alloc_fast`
+does. Codegen declares `sisu_alloc_zeroed` with `allockind("alloc,zeroed")` and
+`"alloc-family"="sisu-fast"`.
+
+In `@sisu_rc.fill.[T]`, codegen checks the filler bits for non-zero-sized scalars with alignment at
+most 8. Those scalars are `i8` through `i64`, `u8` through `u64`, `bool`, `char`, `f32`, and `f64`.
+For `f32` and `f64`, it compares the bitcast integer against zero. Thus `+0.0` takes the zeroed
+path, while `-0.0` keeps its sign bit on the fill-loop path. When the bits are all zero, codegen
+calls `sisu_alloc_zeroed`, writes the three-word header, and returns without a fill loop. Under
+`--rc-checks`, codegen keeps calling `sisu_alloc` and running the fill loop so live-block tracking
+stays active.

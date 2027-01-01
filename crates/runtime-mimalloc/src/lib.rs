@@ -21,6 +21,7 @@ const FAST_ALIGN: usize = 8;
 unsafe extern "C" {
     fn mi_malloc_small(size: usize) -> *mut u8;
     fn mi_malloc(size: usize) -> *mut u8;
+    fn mi_zalloc(size: usize) -> *mut u8;
     fn mi_free(ptr: *mut u8);
 }
 
@@ -66,8 +67,25 @@ pub extern "C" fn sisu_alloc_fast(size: usize) -> *mut u8 {
     ptr
 }
 
+/// Allocates a zero-initialized block (alignment at most 8) directly through mimalloc, without
+/// layout checks or `LIVE` counter updates. Aborts on OOM.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name"
+)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn sisu_alloc_zeroed(size: usize) -> *mut u8 {
+    debug_assert!(size > 0, "`sisu_alloc_zeroed` requires `size > 0`");
+    // SAFETY: `mi_zalloc` accepts any byte count and returns null on failure.
+    let ptr = unsafe { mi_zalloc(size) };
+    if ptr.is_null() {
+        sisu_runtime::alloc_oom(size, FAST_ALIGN);
+    }
+    ptr
+}
+
 /// Frees a block allocated by mimalloc (through `sisu_alloc_small`, `sisu_alloc_fast`,
-/// `sisu_alloc`, or `sisu_realloc`) without `LIVE` counter updates.
+/// `sisu_alloc_zeroed`, `sisu_alloc`, or `sisu_realloc`) without `LIVE` counter updates.
 ///
 /// # Safety
 ///
@@ -124,6 +142,50 @@ mod tests {
         assert!((grown as usize).is_multiple_of(FAST_ALIGN));
         // SAFETY: `sisu_realloc` preserved the first byte initialized above.
         assert_eq!(unsafe { grown.read() }, 0x42);
+        // SAFETY: `grown` came from `sisu_realloc` above and is not used again.
+        unsafe { sisu_free_fast(grown) };
+    }
+
+    /// GIVEN small and large byte counts
+    /// WHEN `sisu_alloc_zeroed` allocates each block
+    /// THEN each block is non-null, `FAST_ALIGN`-aligned, zero-filled, works with `sisu_realloc`,
+    ///   and frees cleanly with `sisu_free_fast`
+    #[test]
+    #[expect(
+        unsafe_code,
+        reason = "exercises `sisu_alloc_zeroed` and its interop with `sisu_realloc` and `sisu_free_fast`"
+    )]
+    fn zeroed_allocator_should_return_zeroed_aligned_blocks_and_interop() {
+        for size in [1, 24, SMALL_SIZE_MAX, SMALL_SIZE_MAX + 64, 1 << 20] {
+            let ptr = sisu_alloc_zeroed(size);
+            assert!(!ptr.is_null());
+            assert!((ptr as usize).is_multiple_of(FAST_ALIGN));
+            // SAFETY: `ptr` points to `size` initialized bytes from `mi_zalloc`.
+            let bytes = unsafe { core::slice::from_raw_parts(ptr, size) };
+            assert!(
+                bytes.iter().all(|&b| b == 0),
+                "size {size} returned non-zero byte"
+            );
+            // SAFETY: `ptr` came from `sisu_alloc_zeroed` and is not used again.
+            unsafe { sisu_free_fast(ptr) };
+        }
+
+        let initial = 64;
+        let ptr = sisu_alloc_zeroed(initial);
+        assert!(!ptr.is_null());
+        assert!((ptr as usize).is_multiple_of(FAST_ALIGN));
+        // SAFETY: `ptr` points to `initial` writable bytes allocated above.
+        unsafe { ptr.write(0x5A) };
+        // SAFETY: `ptr` came from `sisu_alloc_zeroed` with `initial` bytes and `FAST_ALIGN`.
+        let grown = unsafe { sisu_runtime::sisu_realloc(ptr, initial, FAST_ALIGN, 4096) };
+        assert!(!grown.is_null());
+        assert!((grown as usize).is_multiple_of(FAST_ALIGN));
+        // SAFETY: `sisu_realloc` preserved the bytes initialized above.
+        assert_eq!(unsafe { grown.read() }, 0x5A);
+        // SAFETY: `grown` has 4096 bytes, so offset 1 stays inside the allocation.
+        let second = unsafe { grown.add(1) };
+        // SAFETY: byte 1 was zero-initialized by `sisu_alloc_zeroed`, then kept by `sisu_realloc`.
+        assert_eq!(unsafe { second.read() }, 0);
         // SAFETY: `grown` came from `sisu_realloc` above and is not used again.
         unsafe { sisu_free_fast(grown) };
     }
