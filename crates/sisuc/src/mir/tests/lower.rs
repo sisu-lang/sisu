@@ -3059,3 +3059,836 @@ fn main() {
     let printed = built(src);
     assert!(printed.contains("fn shared_clauses"), "{printed}");
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of discarded NoCopy place shapes checked by one rule"
+)]
+fn discarded_counted_nocopy_place_reads_should_lower_without_move_out_and_certify() {
+    let cases: &[(&str, &str, bool, bool)] = &[
+        (
+            "index of counted NoCopy array",
+            "\
+struct Token: NoCopy { name: string }
+fn main() {
+    let xs = [Token(name: \"a\" + \"b\"), Token(name: \"c\")]
+    let _ = xs[0]
+    print(xs[0].name)
+}",
+            true,
+            false,
+        ),
+        (
+            "field of counted NoCopy struct",
+            "\
+struct Token: NoCopy { name: string }
+struct Holder: NoCopy { t: Token }
+fn main() {
+    let b = Holder(t: Token(name: \"a\" + \"b\"))
+    let _ = b.t
+    print(b.t.name)
+}",
+            false,
+            false,
+        ),
+        (
+            "bare expression statements xs[0] and b.t",
+            "\
+struct Token: NoCopy { name: string }
+struct Holder: NoCopy { t: Token }
+fn main() {
+    let xs = [Token(name: \"a\" + \"b\")]
+    let b = Holder(t: Token(name: \"c\" + \"d\"))
+    xs[0]
+    b.t
+    print(xs[0].name + b.t.name)
+}",
+            true,
+            false,
+        ),
+        (
+            "block discard of NoCopy field",
+            "\
+struct Token: NoCopy { name: string }
+struct Holder: NoCopy { t: Token }
+fn main() {
+    let b = Holder(t: Token(name: \"a\" + \"b\"))
+    let _ = { b.t }
+    let _ = {
+        let x = 1
+        print(x)
+        b.t
+    }
+    print(b.t.name)
+}",
+            false,
+            false,
+        ),
+        (
+            "if-else discarding NoCopy array elements",
+            "\
+struct Token: NoCopy { name: string }
+fn f(c: bool) {
+    let xs = [Token(name: \"a\" + \"b\"), Token(name: \"c\" + \"d\")]
+    let _ = if c { xs[0] } else { xs[1] }
+    print(xs[0].name)
+}
+fn main() { f(true); f(false) }",
+            true,
+            false,
+        ),
+        (
+            "no-else if discarding NoCopy array element",
+            "\
+struct Token: NoCopy { name: string }
+fn f(c: bool) {
+    let xs = [Token(name: \"a\" + \"b\")]
+    if c { xs[0] }
+    print(xs[0].name)
+}
+fn main() { f(true); f(false) }",
+            true,
+            false,
+        ),
+        (
+            "if-else mixing live NoCopy field and temp",
+            "\
+struct Token: NoCopy { name: string }
+struct Holder: NoCopy { t: Token }
+fn f(c: bool) {
+    let b = Holder(t: Token(name: \"a\" + \"b\"))
+    let _ = if c { b.t } else { Token(name: \"x\" + \"y\") }
+    print(b.t.name)
+}
+fn main() { f(true); f(false) }",
+            false,
+            false,
+        ),
+        (
+            "else-if chain discarding field, index, local, and temp",
+            "\
+struct Token: NoCopy { name: string }
+struct Holder: NoCopy { t: Token }
+fn f(n: i64) {
+    let xs = [Token(name: \"a\" + \"b\")]
+    let b = Holder(t: Token(name: \"c\" + \"d\"))
+    let tok = Token(name: \"e\" + \"f\")
+    let _ = if n == 0 {
+        b.t
+    } else if n == 1 {
+        xs[0]
+    } else if n == 2 {
+        tok
+    } else {
+        Token(name: \"g\" + \"h\")
+    }
+    print(xs[0].name + b.t.name + tok.name)
+}
+fn main() { f(0); f(1); f(2); f(3) }",
+            true,
+            false,
+        ),
+        (
+            "match discarding NoCopy struct fields",
+            "\
+struct Token: NoCopy { name: string }
+struct Pair: NoCopy { a: Token; b: Token }
+fn f(n: i64) {
+    let p = Pair(a: Token(name: \"a\" + \"b\"), b: Token(name: \"c\" + \"d\"))
+    let _ = match n {
+        0 => p.a
+        _ => p.b
+    }
+    print(p.a.name)
+}
+fn main() { f(0); f(1) }",
+            false,
+            false,
+        ),
+        (
+            "match with Or pattern and guard discarding NoCopy index and binding",
+            "\
+struct Token: NoCopy { name: string }
+enum E { A(Token); B(Token); C }
+fn f(e: E, c: bool) {
+    let xs = [Token(name: \"a\" + \"b\")]
+    let _ = match e {
+        E.A(t) | E.B(t) if { let _ = xs[0]; c } => t
+        E.A(_) | E.B(_) => xs[0]
+        E.C => Token(name: \"x\" + \"y\")
+    }
+    print(xs[0].name)
+}
+fn main() {
+    f(E.A(Token(name: \"p\" + \"q\")), true)
+    f(E.B(Token(name: \"r\" + \"s\")), false)
+    f(E.C, false)
+}",
+            true,
+            false,
+        ),
+        (
+            "for, while, and loop tails discarding NoCopy array element",
+            "\
+struct Token: NoCopy { name: string }
+fn main() {
+    let xs = [Token(name: \"a\" + \"b\")]
+    for _ in [1] { xs[0] }
+    let mut i = 0
+    while i < 1 {
+        i += 1
+        xs[0]
+    }
+    let mut j = 0
+    loop {
+        if j >= 2 { break }
+        j += 1
+        xs[0]
+    }
+    print(xs[0].name)
+}",
+            true,
+            false,
+        ),
+        (
+            "no-else if-let discarding NoCopy binding and index",
+            "\
+struct Token: NoCopy { name: string }
+fn main() {
+    let xs = [Token(name: \"a\" + \"b\")]
+    let opt: Token? = Some(Token(name: \"c\" + \"d\"))
+    if let Some(t) = opt { t }
+    if let Some(_) = opt { xs[0] }
+    print(xs[0].name)
+}",
+            true,
+            false,
+        ),
+        (
+            "plain and mut params discarding NoCopy array element",
+            "\
+struct Token: NoCopy { name: string }
+fn read_only(xs: [Token]) {
+    let _ = xs[0]
+    print(xs[0].name)
+}
+fn push_after(mut xs: [Token]) {
+    let _ = xs[0]
+    xs.push(Token(name: \"c\" + \"d\"))
+    print(xs[0].name)
+}
+fn main() {
+    let mut xs = [Token(name: \"a\" + \"b\")]
+    read_only(xs)
+    push_after(mut xs)
+}",
+            true,
+            false,
+        ),
+        (
+            "closure param discarding NoCopy index and branch",
+            "\
+struct Token: NoCopy { name: string }
+fn main() {
+    let f = (xs: [Token], c: bool) => {
+        let tok = Token(name: \"c\" + \"d\")
+        let _ = xs[0]
+        let _ = if c { tok } else { Token(name: \"x\" + \"y\") }
+        print(xs[0].name + tok.name)
+    }
+    let xs = [Token(name: \"a\" + \"b\")]
+    f(xs, true)
+    f(xs, false)
+}",
+            true,
+            false,
+        ),
+        (
+            "guarded bindings from for, if-let, let-else, and match",
+            "\
+struct Token: NoCopy { name: string }
+struct Holder: NoCopy { t: Token }
+enum BoxArr { Has([Token]); Empty }
+fn with_let_else(opt: [Token]?) {
+    let Some(xs) = opt else { return }
+    let _ = xs[0]
+    print(xs[0].name)
+}
+fn main() {
+    let hs = [Holder(t: Token(name: \"a\" + \"b\"))]
+    for b in hs {
+        let _ = b.t
+        print(b.t.name)
+    }
+    let opt: [Token]? = Some([Token(name: \"c\" + \"d\")])
+    if let Some(xs) = opt {
+        let _ = xs[0]
+        print(xs[0].name)
+    }
+    with_let_else(opt)
+    let e = BoxArr.Has([Token(name: \"e\" + \"f\")])
+    match e {
+        BoxArr.Has(xs) => {
+            let _ = xs[0]
+            print(xs[0].name)
+        }
+        BoxArr.Empty => {}
+    }
+}",
+            true,
+            false,
+        ),
+        (
+            "nested field of indexed NoCopy struct",
+            "\
+struct Token: NoCopy { name: string }
+struct Holder: NoCopy { t: Token }
+fn main() {
+    let xs = [Holder(t: Token(name: \"a\" + \"b\"))]
+    let _ = xs[0].t
+    print(xs[0].t.name)
+}",
+            true,
+            false,
+        ),
+        (
+            "2D counted NoCopy array index",
+            "\
+struct Token: NoCopy { name: string }
+fn main() {
+    let grid = [[Token(name: \"a\" + \"b\")]]
+    let _ = grid[0][0]
+    print(grid[0][0].name)
+}",
+            true,
+            false,
+        ),
+        (
+            "boxed recursive optional field",
+            "\
+struct Token: NoCopy { name: string }
+struct Node: NoCopy { next: Node?; t: Token }
+fn main() {
+    let n = Node(next: Some(Node(next: None, t: Token(name: \"a\" + \"b\"))), t: Token(name: \"c\" + \"d\"))
+    let _ = n.next
+    print(n.t.name)
+}",
+            false,
+            false,
+        ),
+        (
+            "non-optional boxed field and indexed array",
+            "\
+struct Token: NoCopy { name: string }
+struct A: NoCopy { b: B; t: Token }
+struct B: NoCopy { a: A?; t: Token; xs: [Token] }
+fn main() {
+    let a = A(
+        b: B(a: None, t: Token(name: \"b\" + \"t\"), xs: [Token(name: \"x\" + \"0\")]),
+        t: Token(name: \"a\" + \"t\")
+    )
+    let _ = a.b.t
+    let _ = a.b.xs[0]
+    print(a.b.t.name + a.b.xs[0].name)
+}",
+            true,
+            true,
+        ),
+        (
+            "2D NoCopy discard with inner index mutating outer index",
+            "\
+struct Token: NoCopy { name: string }
+fn main() {
+    let grid = [[Token(name: \"a\" + \"b\")]]
+    let mut i = 0
+    let _ = grid[i][{ i = 99; 0 }]
+    print(grid[0][0].name)
+    print(i)
+}",
+            true,
+            false,
+        ),
+        (
+            "parenthesized if, diverging branch, and mut local mutated after discard",
+            "\
+struct Token: NoCopy { name: string }
+fn f(c: bool) {
+    let mut xs = [Token(name: \"a\" + \"b\"), Token(name: \"c\" + \"d\")]
+    let _ = (if c { xs[0] } else { xs[1] })
+    let _ = if c { return } else { xs[0] }
+    xs.push(Token(name: \"e\" + \"f\"))
+    print(xs[0].name + xs[2].name)
+}
+fn main() { f(true); f(false) }",
+            true,
+            false,
+        ),
+        (
+            "last-use discard of counted NoCopy array element",
+            "\
+struct Token: NoCopy { name: string }
+fn main() {
+    let xs = [Token(name: \"a\" + \"b\")]
+    let _ = xs[0]
+}",
+            true,
+            false,
+        ),
+        (
+            "generic NoCopy function instantiated with Token, Tag, string, and i64",
+            "\
+struct Token: NoCopy { name: string }
+struct Tag: NoCopy { id: i64 }
+fn touch<T: NoCopy>(xs: [T]) { let _ = xs[0] }
+fn main() {
+    touch([Token(name: \"a\" + \"b\")])
+    touch([Tag(id: 1)])
+    touch([\"a\" + \"b\"])
+    touch([1])
+}",
+            true,
+            false,
+        ),
+        (
+            "out-of-bounds discarded NoCopy index shapes",
+            "\
+struct Token: NoCopy { name: string }
+struct Holder: NoCopy { t: Token }
+struct A: NoCopy { b: B; t: Token }
+struct B: NoCopy { a: A?; t: Token; xs: [Token] }
+fn oob(xs: [Token], grid: [[Holder]], boxed: [A]) {
+    let _ = xs[99]
+    let _ = grid[99][0]
+    let _ = grid[0][99]
+    let _ = grid[99][0].t
+    let _ = boxed[99].b.xs[0]
+}
+fn main() {}",
+            true,
+            true,
+        ),
+    ];
+
+    for &(row, src, needs_check, needs_box_check) in cases {
+        let program = checked(src);
+        let mir = build(&program);
+        let mut saw_check = false;
+        let mut saw_box_check = false;
+        for f in &mir.functions {
+            if f.prelude {
+                continue;
+            }
+            assert_eq!(
+                crate::mir::certify::certify(f),
+                Ok(()),
+                "row `{row}` failed certification in `{}`",
+                f.name
+            );
+            for block in &f.blocks {
+                for stmt in &block.stmts {
+                    if let Statement::MoveOut { place, .. } = stmt {
+                        assert!(
+                            f.locals[place.local.0].name.is_none(),
+                            "row `{row}` emitted MoveOut on live local `{:?}` in `{}`",
+                            f.locals[place.local.0].name,
+                            f.name
+                        );
+                    }
+                    if let Statement::Check(place) = stmt {
+                        saw_check = true;
+                        let has_box = place
+                            .projections
+                            .iter()
+                            .any(|p| matches!(p, Projection::Box));
+                        let has_index = place
+                            .projections
+                            .iter()
+                            .any(|p| matches!(p, Projection::Index { .. }));
+                        if has_box && has_index {
+                            saw_box_check = true;
+                        }
+                    }
+                }
+            }
+        }
+        if needs_check {
+            assert!(saw_check, "row `{row}` should emit Statement::Check");
+        }
+        if needs_box_check {
+            assert!(
+                saw_box_check,
+                "row `{row}` should emit Statement::Check with Projection::Box"
+            );
+        }
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of discarded branch and copyable read shapes checked by one rule"
+)]
+fn discarded_nocopy_branches_and_copyable_reads_should_not_emit_copy_rvalue() {
+    let cases: &[(&str, &str, &str, bool)] = &[
+        (
+            "if-else discarding live NoCopy local vs temp",
+            "f",
+            "\
+struct Token: NoCopy { name: string }
+fn f(c: bool) {
+    let tok = Token(name: \"a\" + \"b\")
+    let _ = if c { tok } else { Token(name: \"x\" + \"y\") }
+    print(tok.name)
+}
+fn main() { f(true); f(false) }",
+            false,
+        ),
+        (
+            "if-let discarding borrowed NoCopy payload vs temp",
+            "f",
+            "\
+struct Token: NoCopy { name: string }
+fn f(opt: Token?) {
+    let _ = if let Some(x) = opt { x } else { Token(name: \"x\" + \"y\") }
+    if let Some(x) = opt { print(x.name) }
+}
+fn main() {
+    f(Some(Token(name: \"a\" + \"b\")))
+    f(None)
+}",
+            false,
+        ),
+        (
+            "match with Or pattern and guard discarding NoCopy binding",
+            "f",
+            "\
+struct Token: NoCopy { name: string }
+enum E { A(Token); B(Token); C }
+fn f(e: E, c: bool) {
+    let tok = Token(name: \"a\" + \"b\")
+    let _ = match e {
+        E.A(t) | E.B(t) if c => t
+        E.A(_) | E.B(_) => tok
+        E.C => Token(name: \"x\" + \"y\")
+    }
+    print(tok.name)
+}
+fn main() {
+    f(E.A(Token(name: \"p\" + \"q\")), true)
+    f(E.B(Token(name: \"r\" + \"s\")), false)
+    f(E.C, false)
+}",
+            false,
+        ),
+        (
+            "copyable string array index and if-else discard",
+            "f",
+            "\
+fn f(c: bool, xs: [string]) {
+    let _ = xs[0]
+    let _ = if c { xs[0] } else { xs[1] }
+}
+fn main() { f(true, [\"a\" + \"b\", \"c\" + \"d\"]) }",
+            true,
+        ),
+    ];
+
+    for &(row, target, src, check_only) in cases {
+        let program = checked(src);
+        let mir = build(&program);
+        for f in &mir.functions {
+            if !f.prelude {
+                assert_eq!(
+                    crate::mir::certify::certify(f),
+                    Ok(()),
+                    "row `{row}` failed certification in `{}`",
+                    f.name
+                );
+            }
+        }
+        let f = mir
+            .functions
+            .iter()
+            .find(|f| f.name == target)
+            .unwrap_or_else(|| panic!("row `{row}` missing function `{target}`"));
+        let mut copies = 0usize;
+        let mut checks = 0usize;
+        let mut releases = 0usize;
+        for block in &f.blocks {
+            for stmt in &block.stmts {
+                if let Statement::Assign {
+                    dest: Some(d),
+                    value: Rvalue::Copy(_),
+                } = stmt
+                    && (check_only || f.locals[d.0].move_only)
+                {
+                    copies += 1;
+                }
+                if matches!(stmt, Statement::Check(_)) {
+                    checks += 1;
+                }
+                if matches!(stmt, Statement::Release(_)) {
+                    releases += 1;
+                }
+            }
+        }
+        assert_eq!(
+            copies,
+            0,
+            "row `{row}` should emit zero Rvalue::Copy:\n{}",
+            print(&mir, &program)
+        );
+        if check_only {
+            assert_eq!(
+                checks,
+                3,
+                "row `{row}` should emit three Statement::Check statements:\n{}",
+                print(&mir, &program)
+            );
+            assert_eq!(
+                releases,
+                0,
+                "row `{row}` should emit zero Statement::Release:\n{}",
+                print(&mir, &program)
+            );
+        }
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of unchanged control discard shapes checked by one rule"
+)]
+fn discarded_control_places_should_certify_unchanged() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "explicit move of local, unchanged",
+            "\
+struct Token: NoCopy { name: string }
+fn main() {
+    let tok = Token(name: \"a\" + \"b\")
+    let _ = move tok
+}",
+        ),
+        (
+            "explicit move of struct field, unchanged",
+            "\
+struct Token: NoCopy { name: string }
+struct Pair: NoCopy { a: Token; b: Token }
+fn main() {
+    let p = Pair(a: Token(name: \"a\" + \"b\"), b: Token(name: \"c\" + \"d\"))
+    let _ = move p.a
+    print(p.b.name)
+}",
+        ),
+        (
+            "explicit move inside discarded if branch, unchanged",
+            "\
+struct Token: NoCopy { name: string }
+fn f(c: bool) {
+    let tok = Token(name: \"a\" + \"b\")
+    let _ = if c { move tok } else { Token(name: \"x\" + \"y\") }
+}
+fn main() { f(true); f(false) }",
+        ),
+        (
+            "temporary base field and index discards, unchanged",
+            "\
+struct Token: NoCopy { name: string }
+struct Holder: NoCopy { t: Token; xs: [Token] }
+fn make() -> Holder {
+    Holder(t: Token(name: \"a\" + \"b\"), xs: [Token(name: \"c\" + \"d\")])
+}
+fn f(c: bool) {
+    let _ = make().t
+    let _ = [Token(name: \"e\" + \"f\")][0]
+    let _ = make().xs[0]
+    let _ = [Token(name: \"g\" + \"h\")][if c { return } else { 0 }]
+}
+fn main() { f(true); f(false) }",
+        ),
+        (
+            "owned scrutinee in discarded if-let and match, unchanged",
+            "\
+struct Token: NoCopy { name: string }
+enum E { A(Token); B }
+fn make_opt(some: bool) -> Token? {
+    if some { Some(Token(name: \"a\" + \"b\")) } else { None }
+}
+fn make_e(a: bool) -> E {
+    if a { E.A(Token(name: \"c\" + \"d\")) } else { E.B }
+}
+fn main() {
+    let tok = Token(name: \"t\" + \"t\")
+    let _ = if let Some(x) = make_opt(true) { x } else { tok }
+    let _ = if let Some(x) = make_opt(false) { x } else { tok }
+    let _ = match make_e(true) { E.A(x) => x; E.B => tok }
+    let _ = match make_e(false) { E.A(x) => x; E.B => tok }
+    print(tok.name)
+}",
+        ),
+        (
+            "block-local NoCopy and string tail, unchanged",
+            "\
+struct Token: NoCopy { name: string }
+fn main() {
+    let _ = { let x = Token(name: \"b\" + \"b\"); x }
+    let _ = { let s = \"s\" + \"s\"; s }
+}",
+        ),
+        (
+            "discarded loop break move, unchanged",
+            "\
+struct Token: NoCopy { name: string }
+fn main() {
+    let tok = Token(name: \"a\" + \"b\")
+    let _ = loop { break move tok }
+}",
+        ),
+        (
+            "unit-element array out-of-bounds let binding, unchanged",
+            "\
+fn make_u() {}
+fn main() {
+    let grid = [[make_u()]]
+    let u = grid[99][0]
+    let _ = u
+}",
+        ),
+        (
+            "copyable nested struct array outer out-of-bounds discard, unchanged",
+            "\
+struct Inner { xs: [i64] }
+struct Outer { ys: [Inner] }
+fn main() {
+    let o = Outer(ys: [Inner(xs: [1])])
+    let _ = o.ys[99].xs[0]
+    print(o.ys[0].xs[0])
+}",
+        ),
+    ];
+
+    for &(row, src) in cases {
+        let program = checked(src);
+        let mir = build(&program);
+        for f in &mir.functions {
+            if !f.prelude {
+                assert_eq!(
+                    crate::mir::certify::certify(f),
+                    Ok(()),
+                    "control row `{row}` failed certification in `{}`",
+                    f.name
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn discarded_deep_index_chain_should_lower_with_single_check_and_zero_path_copies() {
+    // Base 8 probes 8, 16, 24, 64, 128, staying below the 256 chain-nesting limit.
+    for d in [8usize, 16, 24, 64, 128, 240] {
+        let ty = format!("{}Token{}", "[".repeat(d), "]".repeat(d));
+        let expr = format!("x{}", "[0]".repeat(d));
+        let src = format!(
+            "struct Token: NoCopy {{ name: string }}\nfn f(x: {ty}) {{ let _ = {expr} }}\nfn main() {{}}"
+        );
+        let program = checked(&src);
+        PATH_COPIES.set(0);
+        let lowered = lowered_of(&program);
+        assert_eq!(
+            PATH_COPIES.get(),
+            0,
+            "pure index chain depth {d} should do zero PATH_COPIES"
+        );
+        let f = lowered
+            .functions
+            .iter()
+            .find(|f| f.name == "f")
+            .expect("`f` should exist");
+        let checks: Vec<_> = f
+            .blocks
+            .iter()
+            .flat_map(|b| &b.stmts)
+            .filter_map(|s| match s {
+                Statement::Check(place) => Some(place),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            checks.len(),
+            1,
+            "pure index chain depth {d} should emit one Statement::Check"
+        );
+        assert_eq!(
+            checks[0].projections.len(),
+            d,
+            "pure index chain depth {d} should keep all {d} index projections"
+        );
+        let built = build(&program);
+        let bf = built
+            .functions
+            .iter()
+            .find(|f| f.name == "f")
+            .expect("`f` should exist");
+        assert_eq!(
+            crate::mir::certify::certify(bf),
+            Ok(()),
+            "pure index chain depth {d} should certify"
+        );
+    }
+
+    // Base 4 probes 4, 8, 12, 32, 64 (max 128 postfix steps), below the 256 chain-nesting limit.
+    for d in [4usize, 8, 12, 32, 64] {
+        let expr = format!("n{}", ".next[0]".repeat(d));
+        let src = format!(
+            "struct Node: NoCopy {{ next: [Node] }}\nfn f(n: Node) {{ let _ = {expr} }}\nfn main() {{}}"
+        );
+        let program = checked(&src);
+        PATH_COPIES.set(0);
+        let lowered = lowered_of(&program);
+        assert_eq!(
+            PATH_COPIES.get(),
+            0,
+            "next[0] chain depth {d} should do zero PATH_COPIES"
+        );
+        let f = lowered
+            .functions
+            .iter()
+            .find(|f| f.name == "f")
+            .expect("`f` should exist");
+        let checks: Vec<_> = f
+            .blocks
+            .iter()
+            .flat_map(|b| &b.stmts)
+            .filter_map(|s| match s {
+                Statement::Check(place) => Some(place),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            checks.len(),
+            1,
+            "next[0] chain depth {d} should emit one Statement::Check"
+        );
+        assert_eq!(
+            checks[0].projections.len(),
+            2 * d,
+            "next[0] chain depth {d} should keep all {} projections",
+            2 * d
+        );
+        let built = build(&program);
+        let bf = built
+            .functions
+            .iter()
+            .find(|f| f.name == "f")
+            .expect("`f` should exist");
+        assert_eq!(
+            crate::mir::certify::certify(bf),
+            Ok(()),
+            "next[0] chain depth {d} should certify"
+        );
+    }
+}

@@ -1,0 +1,16 @@
+// GIVEN a copyable struct holding nested arrays
+// WHEN a discarded expression reads an out-of-bounds outer index before an inner index
+// THEN the compiled program panics with index 99 out of bounds at the outer index span
+struct Inner {
+    xs: [i64]
+}
+
+struct Outer {
+    ys: [Inner]
+}
+
+fn main() {
+    let o = Outer(ys: [Inner(xs: [1])])
+    let _ = o.ys[99].xs[0]
+    print(o.ys[0].xs[0])
+}

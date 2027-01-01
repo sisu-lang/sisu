@@ -1,0 +1,26 @@
+// GIVEN an array of counted `NoCopy` structs with a non-optional boxed field holding an array
+// WHEN a discarded expression reads an out-of-bounds outer index before the boxed field and inner index
+// THEN the compiled program panics with index 99 out of bounds at the outer index span
+struct Token: NoCopy {
+    name: string
+}
+
+struct A: NoCopy {
+    b: B
+    t: Token
+}
+
+struct B: NoCopy {
+    _a: A?
+    _t: Token
+    xs: [Token]
+}
+
+fn main() {
+    let grid = [A(
+        b: B(_a: None, _t: Token(name: "b" + "t"), xs: [Token(name: "x" + "0")]),
+        t: Token(name: "a" + "t")
+    )]
+    let _ = grid[99].b.xs[0]
+    print(grid[0].t.name)
+}
