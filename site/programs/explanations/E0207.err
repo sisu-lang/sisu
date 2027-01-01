@@ -1,0 +1,10 @@
+error[E0207]: a result has one error type
+ --> E0207.sisu:9:43
+  |
+9 | fn copy(space: i64) -> string | ReadError | WriteError {
+  |                                           ^^^^^^^^^^^^ second error type
+  |
+  = help: declare one enum with a variant for each cause
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0207

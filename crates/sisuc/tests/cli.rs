@@ -3869,7 +3869,7 @@ fn build_should_report_e0160_and_not_panic_for_a_chain_of_32_enums_that_main_mat
 /// THEN it exits 1 with one E0160 at 13:6, and no other enum or type is reported
 #[test]
 fn build_should_report_one_e0160_when_a_class_an_array_an_optional_and_a_result_hold_the_enum() {
-    let main = "struct C {\n    e: E0\n}\nfn main() {\n    let c = C(e: E0.End)\n    let xs = [E0.End]\n    let o: E0? = E0.End\n    let r: Result<E1, E1> = Result.Ok(E1.End)\n    print(c.e)\n    print(xs.len())\n    print(o ?? E0.End)\n    print(r)\n}\n";
+    let main = "extend E1: Error {}\nstruct C {\n    e: E0\n}\nfn main() {\n    let c = C(e: E0.End)\n    let xs = [E0.End]\n    let o: E0? = E0.End\n    let r: Result<E1, E1> = Result.Ok(E1.End)\n    print(c.e)\n    print(xs.len())\n    print(o ?? E0.End)\n    print(r)\n}\n";
     let source = format!("{}{main}", enum_chain(0));
     let out = run_on("payload_holders", &source, &["build", "--emit", "ir"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -3932,9 +3932,11 @@ fn build_should_label_a_use_of_an_instance_that_is_too_large() {
 #[test]
 fn build_should_name_the_result_that_holds_an_instance_of_a_generic_enum() {
     let pairs = format!("{}i64{}", "P<".repeat(28), ">".repeat(28));
-    let holder = format!("Result<Result<{pairs}, i64>, i64>");
+    let written = format!("Result<Result<{pairs}, string>, string>");
+    // The name of an instance is its enum's name and its arguments, and the argument is a result.
+    let holder = format!("Result<{pairs} | string, string>");
     let source = format!(
-        "enum P<T> {{\n    End\n    A(T, T)\n}}\nfn main() {{\n    let r: {holder} = Result.Err(1)\n    print(r)\n}}\n"
+        "enum P<T> {{\n    End\n    A(T, T)\n}}\nfn main() {{\n    let r: {written} = Result.Err(\"e\")\n    print(r)\n}}\n"
     );
     let out = run_on(
         "payload_result_instance",

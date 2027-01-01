@@ -286,7 +286,7 @@ pub(crate) struct MutSelf {
     pub(crate) annotation: Option<Span>,
 }
 
-/// A method of an interface: a signature with no body.
+/// A method of an interface: a signature, with an optional default body in `lang.sisu`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Requirement {
     pub(crate) attrs: Vec<Attribute>,
@@ -300,6 +300,9 @@ pub(crate) struct Requirement {
     pub(crate) mut_self: Option<MutSelf>,
     pub(crate) params: Vec<Param>,
     pub(crate) ret: Option<TypeExpr>,
+    /// A default body, accepted by the parser only in the prelude and by the checker only in
+    /// `lang.sisu`.
+    pub(crate) default_body: Option<Block>,
     /// `fn` through the return type.
     pub(crate) span: Span,
 }
@@ -351,6 +354,12 @@ impl TypeExpr {
                 }
             }
             TypeKind::Array(element) | TypeKind::Any(element) => element.member_roots(out),
+            TypeKind::Result { ok, errs } => {
+                ok.member_roots(out);
+                for (err, _) in errs {
+                    err.member_roots(out);
+                }
+            }
             TypeKind::Function { params, ret } => {
                 for param in params {
                     param.ty.member_roots(out);
@@ -368,6 +377,9 @@ impl TypeExpr {
             TypeKind::Member { .. } => true,
             TypeKind::Applied(applied) => applied.args.iter().any(TypeExpr::names_member),
             TypeKind::Array(element) | TypeKind::Any(element) => element.names_member(),
+            TypeKind::Result { ok, errs } => {
+                ok.names_member() || errs.iter().any(|(err, _)| err.names_member())
+            }
             TypeKind::Function { params, ret } => {
                 params.iter().any(|param| param.ty.names_member()) || ret.names_member()
             }
@@ -398,6 +410,10 @@ impl TypeExpr {
                         .any(|binding| binding.ty.names_local_member(local))
             }
             TypeKind::Array(element) | TypeKind::Any(element) => element.names_local_member(local),
+            TypeKind::Result { ok, errs } => {
+                ok.names_local_member(local)
+                    || errs.iter().any(|(err, _)| err.names_local_member(local))
+            }
             TypeKind::Function { params, ret } => {
                 params
                     .iter()
@@ -426,6 +442,12 @@ pub(crate) enum TypeKind {
     /// `any I` or `any I<A>`, a value of any type that conforms to the interface. The inner type
     /// is the interface, a `Name` or an `Applied`, with no `?`.
     Any(Box<TypeExpr>),
+    /// `ok | A`: a result. It holds the success `ok` and each error type with the span of the `|`
+    /// before it. A chain `i64 | A | B` is one flat node, and only parentheses nest.
+    Result {
+        ok: Box<TypeExpr>,
+        errs: Vec<(TypeExpr, Span)>,
+    },
     /// `(T1, T2) -> R`, with a `ParamMode` on each parameter type.
     Function {
         params: Vec<FnParamType>,
@@ -1031,6 +1053,20 @@ impl fmt::Display for TypeExpr {
             // Parentheses only where a `?` follows: `any I?` is not written.
             TypeKind::Any(interface) if self.optional > 0 => write!(f, "(any {interface})")?,
             TypeKind::Any(interface) => write!(f, "any {interface}")?,
+            TypeKind::Result { ok, errs } => {
+                // Parentheses around a result in a `?` or beside a `|` are part of the type.
+                if self.optional > 0 {
+                    f.write_str("(")?;
+                }
+                write_side(f, ok)?;
+                for (err, _) in errs {
+                    f.write_str(" | ")?;
+                    write_side(f, err)?;
+                }
+                if self.optional > 0 {
+                    f.write_str(")")?;
+                }
+            }
             TypeKind::Function { params, ret } => {
                 if self.optional > 0 {
                     f.write_str("(")?;
@@ -1057,6 +1093,19 @@ impl fmt::Display for TypeExpr {
             f.write_str("?")?;
         }
         Ok(())
+    }
+}
+
+/// Writes a side of a `|`, in parentheses when it is a result or a function type.
+fn write_side(f: &mut fmt::Formatter<'_>, side: &TypeExpr) -> fmt::Result {
+    if matches!(
+        side.kind,
+        TypeKind::Result { .. } | TypeKind::Function { .. }
+    ) && side.optional == 0
+    {
+        write!(f, "({side})")
+    } else {
+        write!(f, "{side}")
     }
 }
 
@@ -2071,5 +2120,79 @@ mod tests {
             fn_ty.to_string(),
             "((i64, mut Self.A, move bool) -> Self.B)?"
         );
+    }
+
+    #[test]
+    fn result_type_should_walk_members_and_format_parentheses() {
+        // GIVEN result types with member roots, local members, optional wraps, and nested sides
+        let ident = |name: &str| Ident {
+            name: Symbol::intern(name),
+            span: Span::new(0, 0),
+        };
+        let ty = |name: &str| TypeExpr {
+            kind: TypeKind::Name(Symbol::intern(name)),
+            optional: 0,
+            span: Span::new(0, 0),
+            bare: Span::new(0, 0),
+        };
+        let self_member = |name: &str| TypeExpr {
+            kind: TypeKind::Member {
+                base: Box::new(TypeExpr {
+                    kind: TypeKind::SelfType,
+                    optional: 0,
+                    span: Span::new(0, 0),
+                    bare: Span::new(0, 0),
+                }),
+                name: ident(name),
+            },
+            optional: 0,
+            span: Span::new(0, 0),
+            bare: Span::new(0, 0),
+        };
+        let named_member = |base: &str, name: &str| TypeExpr {
+            kind: TypeKind::Member {
+                base: Box::new(ty(base)),
+                name: ident(name),
+            },
+            optional: 0,
+            span: Span::new(0, 0),
+            bare: Span::new(0, 0),
+        };
+        let result = |ok: TypeExpr, err: TypeExpr, optional: u16| TypeExpr {
+            kind: TypeKind::Result {
+                ok: Box::new(ok),
+                errs: vec![(err, Span::new(0, 0))],
+            },
+            optional,
+            span: Span::new(0, 0),
+            bare: Span::new(0, 0),
+        };
+        let roots_ty = result(named_member("S", "A"), named_member("E", "B"), 0);
+        let err_member_ty = result(ty("i64"), self_member("E"), 0);
+        let ok_member_ty = result(self_member("A"), ty("string"), 0);
+        let opt_ty = result(ty("i64"), ty("string"), 1);
+        let fn_ty = TypeExpr {
+            kind: TypeKind::Function {
+                params: Vec::new(),
+                ret: Box::new(ty("i64")),
+            },
+            optional: 0,
+            span: Span::new(0, 0),
+            bare: Span::new(0, 0),
+        };
+        let nested_ty = result(result(ty("i64"), ty("string"), 0), fn_ty, 0);
+        // WHEN queried for member roots, membership, local membership, and Display
+        let mut roots = Vec::new();
+        roots_ty.member_roots(&mut roots);
+        // THEN both sides contribute roots, membership flags, and required parentheses
+        assert_eq!(roots.len(), 2);
+        assert!(ok_member_ty.names_member());
+        assert!(err_member_ty.names_member());
+        assert!(ok_member_ty.names_local_member(&|_| false));
+        assert!(err_member_ty.names_local_member(&|_| false));
+        assert!(!opt_ty.names_member());
+        assert!(!opt_ty.names_local_member(&|_| false));
+        assert_eq!(opt_ty.to_string(), "(i64 | string)?");
+        assert_eq!(nested_ty.to_string(), "(i64 | string) | (() -> i64)");
     }
 }

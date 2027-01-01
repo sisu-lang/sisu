@@ -1,0 +1,55 @@
+// GIVEN results with move-only (`NoCopy`) success or error types
+// WHEN `??` runs on temporaries, moved locals, and copyable-`ok` locals
+// THEN each case runs cleanly without leaking or moving live values
+struct File: NoCopy {
+    name: string
+}
+
+fn open_file(ok: bool, tag: string) -> File | string {
+    if ok {
+        Ok(File(name: "a.txt:" + tag))
+    } else {
+        Err("missing:" + tag)
+    }
+}
+
+struct MoveErr: NoCopy, Error {
+    msg: string
+
+    fn to_string(self) -> string {
+        self.msg
+    }
+}
+
+fn open_num(ok: bool, tag: string) -> i64 | MoveErr {
+    if ok {
+        Ok(9)
+    } else {
+        Err(MoveErr(msg: "no:" + tag))
+    }
+}
+
+fn main() {
+    let tag = read_line() ?? "ok"
+    let yes = tag == "ok"
+    let no = tag != "ok"
+
+    let f1 = open_file(yes, tag) ?? File(name: "fb:" + tag)
+    print(f1.name) // a.txt:ok
+
+    let r = open_file(yes, tag)
+    let f2 = (move r) ?? File(name: "fb:" + tag)
+    print(f2.name) // a.txt:ok
+
+    let f3 = open_file(no, tag) ?? File(name: "fb:" + tag)
+    print(f3.name) // fb:ok
+
+    print(open_num(yes, tag) ?? 0) // 9
+    print(open_num(no, tag) ?? 4) // 4
+
+    let rn1 = open_num(yes, tag)
+    print((move rn1) ?? 0) // 9
+
+    let rn2 = open_num(no, tag)
+    print(rn2 ?? 5) // 5
+}

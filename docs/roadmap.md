@@ -82,7 +82,13 @@ before milestone 9.
   such as `c?.n = 2` or `c?.n += 1` writes only when every `?.` step holds a
   value, and else does not run its right side
   ([ADR 0037](adr/0037-assignment-through-optional-chaining.md))
-- the prelude enum `Result<T, E>`, with the bare names `Ok` and `Err`
+- the prelude enum `Result<T: NoCopy, E: NoCopy & Error>`, with the bare names
+  `Ok` and `Err`, and the shorthand `T | E` (milestone 12, stage 2). `string`
+  conforms to `Error`. `??` works on results, a plain value lifts to one-layer
+  `Ok`, and `if let`, `while let` and `let ... else` require `Ok(...)` or
+  `Err(...)` (`E0131`). A result has one error type (`E0207`), rejects
+  `any Error` (`E0208`), reports an unused result as an error (`E0209`), and
+  warns when printed directly (`W0015`). `fail` and `?` are still planned
 - `unit` is a value type (milestone 12, stage 1). A call of a function with
   no return type gives a `unit` value. So do a block with no tail and a
   `loop` that ends at a bare `break`. `let u = print("a")` binds one, and
@@ -183,7 +189,9 @@ before milestone 9.
   that nests past 256 levels (`E0071`) or holds more than 100,000 distinct
   types (`E0162`). The checker replaces each alias, so no later stage
   sees one
-- the prelude's interfaces `Display`, `Eq`, `Ord` and `NoCopy`. `print`,
+- the language interfaces `Display`, `Eq`, `Ord`, `NoCopy`, `Iterator`,
+  `Iterable`, `Error` (with default `source` returning `None`) and `Convert<T>`
+  in `lang.sisu`. `print`,
   interpolation and `to_string()` use `Display`, and every copyable type that can
   be a type argument has one: a struct prints its fields, or the text of its own
   `to_string`. `==` and `!=` use `Eq`, and `<`, `<=`, `>` and `>=` use `Ord`.
@@ -804,7 +812,7 @@ Bug fixes run continuously alongside feature work.
 | --- | --- | --- | --- |
 | 9 | Function types (plain, `mut`, `move`), closures that capture by copy, interface extensions, associated type bindings, `Iterator`/`Iterable`/`for`, `Range<T>` values, and lazy/eager iterator methods (`map`, `filter`, `take`, `take_while`, `filter_some`, `count`, `any`, `all`, `find`, `fold`, `to_array`, `sum`) | `closures.sisu` passes (including move-only parameters and `for line in move lines`), `words.filter(w => w.len() > 3).count()` runs, and the lazy pipeline runs within 10% of the hand-written loop | Done |
 | Ergonomics and agent tools | Short contextual `.Variant`, `is` patterns and `let`-chains ([ADR 0067](adr/0067-pattern-expressions-let-chains-and-array-patterns.md)), in-place `for a in mut accounts` loops, `sisu fix`, and built-in `sisu guide` | `selfhost/lexer.sisu` drops boilerplate `match` predicates and `Kind.` prefixes, `for a in mut xs` updates elements in place, `sisu fix` applies safe fixes, and `sisu guide` prints a tested quick guide | Planned |
-| 12 | Error handling: `T \| E` (`Result<T, E>`), `?`, `fail`, `AnyError`, `@from`, `.context(string)`, and basic file functions ([ADR 0051](adr/0051-a-failure-is-written-t-or-e.md)) | File I/O code has no nested error checks | Planned |
+| 12 | Error handling: `T \| E` (`Result<T, E>`), `?`, `fail`, `AnyError`, `@from`, `.context(string)`, and basic file functions ([ADR 0051](adr/0051-a-failure-is-written-t-or-e.md)) | File I/O code has no nested error checks | In progress (stages 1–2 done) |
 | Resource cleanup | Implicit `drop { ... }` blocks on move-only `NoCopy` structs ([ADR 0057](adr/0057-move-only-structs.md), [ADR 0062](adr/0062-nocopy-structs-use-implicit-drop-blocks.md)), with no `defer` keyword | A `NoCopy` wrapper closes its handle automatically on scope exit, overwrite, and early return | Planned |
 | 10 | Named arguments, default parameters, label shorthand (`name:`), named patterns (`Rect(h:, w:)`), tuples, newtypes with opt-in forwarding, update syntax, `p as name`, operator interfaces, and generated `Ord` and `Hash` | Named arguments, defaults, label shorthand, tuples, newtypes, update syntax, operators, and `Hash` run cleanly | Planned |
 | Core completeness | Bitwise operator interfaces on user types, and done: raw/multiline strings (`r"..."`, `"""..."""`), byte literals (`b'a'`, `b"..."`, `br"..."`), checked/saturating/wrapping integer ops, float bit conversions, and endian byte conversions (`to_le_bytes`, `from_be_bytes`) | Bitwise operator interfaces and binary/text helpers compile cleanly | In progress |

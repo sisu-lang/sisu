@@ -7,7 +7,7 @@ use super::*;
 
 /// The interfaces and structs that the rows name. A row's program follows it, so a position in a
 /// row is counted from the end of this text: `lines` gives the number of its lines.
-const DECLS: &str = "interface Shape {\n    fn area(self) -> f64\n}\ninterface Named {\n    fn name(self) -> string\n}\ninterface Solid: Named {\n    fn volume(self) -> f64\n}\ninterface Convert<T> {\n    fn convert(self) -> T\n}\nstruct Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n}\nstruct Rect: Shape {\n    w: f64\n    fn area(self) -> f64 { self.w }\n}\nstruct Cube: Solid {\n    s: f64\n    fn name(self) -> string { \"cube\" }\n    fn volume(self) -> f64 { self.s }\n}\nstruct Kelvin {\n    k: f64\n}\nstruct Celsius: Convert<Kelvin> {\n    c: f64\n    fn convert(self) -> Kelvin { Kelvin(k: self.c) }\n}\n";
+const DECLS: &str = "interface Shape {\n    fn area(self) -> f64\n}\ninterface Named {\n    fn name(self) -> string\n}\ninterface Solid: Named {\n    fn volume(self) -> f64\n}\nstruct Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n}\nstruct Rect: Shape {\n    w: f64\n    fn area(self) -> f64 { self.w }\n}\nstruct Cube: Solid {\n    s: f64\n    fn name(self) -> string { \"cube\" }\n    fn volume(self) -> f64 { self.s }\n}\nstruct Kelvin {\n    k: f64\n}\nstruct Celsius: Convert<Kelvin> {\n    c: f64\n    fn convert(self) -> Kelvin { Kelvin(k: self.c) }\n}\n";
 
 /// In the body of an alias, E0147 has help only where `any` can name the interface: an alias takes
 /// no bound. The fixtures `E0147-alias`, `E0147-alias-optional` and `E0147-alias-not-any` pin the
@@ -53,11 +53,12 @@ fn can_be_any_should_read_each_interface_once() {
     // `5` conforms to none of them, so each annotation reports that, and no other.
     assert_eq!(ds.len(), 10, "{ds:?}");
     assert!(ds.iter().all(|d| d.code() == Code::NotConform));
-    // Each interface joins the closure of `any I30` once and is read for its reason once.
+    // Each of the thirty interfaces joins the closure of `any I30` once and is read for its
+    // reason once; `lang.sisu`'s `Error` (which inherits `Display`) accounts for the other 4.
     assert_eq!(
         crate::check::any::ANY_VISITS.get(),
-        60,
-        "each of the thirty interfaces should be read twice, however many annotations name `I30`"
+        64,
+        "each of the thirty interfaces should be read twice, plus `Error` and `Display` from `lang.sisu`"
     );
 }
 

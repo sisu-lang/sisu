@@ -341,8 +341,8 @@ fn interfaces_extend_and_bounds_should_parse() {
             "(interface Shape (: Display) (fn area (self) f64))",
         ),
         (
-            "interface Convert<T> { fn convert(self) -> T }",
-            "(interface Convert<T> (fn convert (self) T))",
+            "interface Into<T> { fn into(self) -> T }",
+            "(interface Into<T> (fn into (self) T))",
         ),
         (
             "interface Source {\n    type Item: Same & Named\n    fn next(self) -> Item?\n}",

@@ -9,9 +9,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -47,9 +44,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -84,9 +78,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -124,9 +115,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -163,9 +151,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -201,9 +186,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -243,9 +225,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -281,9 +260,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -321,9 +297,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -360,9 +333,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -402,9 +372,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -441,9 +408,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -482,9 +446,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -520,9 +481,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -562,9 +520,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -601,9 +556,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -639,9 +591,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -685,9 +634,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -723,9 +669,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -764,9 +707,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -803,9 +743,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -844,9 +781,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -882,9 +816,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -924,9 +855,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -962,9 +890,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -1005,9 +930,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -1042,9 +964,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -1088,9 +1007,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -1129,9 +1045,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -1176,9 +1089,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -1214,9 +1124,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -1257,9 +1164,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -1321,7 +1225,7 @@ fn main() {
     let x: any Eq = 5
 }
 === expect codes ===
-E0164 70:16
+E0164 67:16
 === case interfaces_should_not_be_any_when_a_requirement_needs_the_type [1: `Ord` takes another `Self`] ===
 === source ===
 interface Shape {
@@ -1332,9 +1236,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -1396,7 +1297,7 @@ fn main() {
     let x: any Ord = 5
 }
 === expect codes ===
-E0164 70:16
+E0164 67:16
 === case interfaces_should_not_be_any_when_a_requirement_needs_the_type [2: a generic requirement] ===
 === source ===
 interface Shape {
@@ -1407,9 +1308,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -1471,7 +1369,7 @@ fn main() {
     let x: any Mapper = 5
 }
 === expect codes ===
-E0164 70:16
+E0164 67:16
 === case interfaces_should_not_be_any_when_a_requirement_needs_the_type [3: an associated type] ===
 === source ===
 interface Shape {
@@ -1482,9 +1380,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -1546,7 +1441,7 @@ fn main() {
     let x: any Holds = 5
 }
 === expect codes ===
-E0164 70:16
+E0164 67:16
 === case interfaces_should_not_be_any_when_a_requirement_needs_the_type [4: a requirement that returns `Self`] ===
 === source ===
 interface Shape {
@@ -1557,9 +1452,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -1621,7 +1513,7 @@ fn main() {
     let x: any Dup = 5
 }
 === expect codes ===
-E0164 70:16
+E0164 67:16
 === case interfaces_should_not_be_any_when_a_requirement_needs_the_type [5: a requirement that returns `[Self]`] ===
 === source ===
 interface Shape {
@@ -1632,9 +1524,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -1696,7 +1585,7 @@ fn main() {
     let x: any Dups = 5
 }
 === expect codes ===
-E0164 70:16
+E0164 67:16
 === case interfaces_should_not_be_any_when_a_requirement_needs_the_type [6: an inherited requirement that takes `Self`] ===
 === source ===
 interface Shape {
@@ -1707,9 +1596,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -1771,7 +1657,7 @@ fn main() {
     let x: any Sorted = 5
 }
 === expect codes ===
-E0164 70:16
+E0164 67:16
 === case interfaces_should_not_be_any_when_a_requirement_needs_the_type [7: an interface that inherits the inheriting one] ===
 === source ===
 interface Shape {
@@ -1782,9 +1668,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -1846,7 +1729,7 @@ fn main() {
     let x: any Deep = 5
 }
 === expect codes ===
-E0164 70:16
+E0164 67:16
 === case interfaces_should_not_be_any_when_a_requirement_needs_the_type [8: a requirement that returns `Self?`] ===
 === source ===
 interface Shape {
@@ -1857,9 +1740,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -1921,7 +1801,7 @@ fn main() {
     let x: any Opt = 5
 }
 === expect codes ===
-E0164 70:16
+E0164 67:16
 === case interfaces_should_not_be_any_when_a_requirement_needs_the_type [9: a requirement that takes `[Self]`] ===
 === source ===
 interface Shape {
@@ -1932,9 +1812,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -1996,7 +1873,7 @@ fn main() {
     let x: any Many = 5
 }
 === expect codes ===
-E0164 70:16
+E0164 67:16
 === case interfaces_should_not_be_any_when_a_requirement_needs_the_type [10: a requirement that returns a class of `Self`] ===
 === source ===
 interface Shape {
@@ -2007,9 +1884,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2071,7 +1945,7 @@ fn main() {
     let x: any Wrap = 5
 }
 === expect codes ===
-E0164 70:16
+E0164 67:16
 === case interfaces_should_not_be_any_when_a_requirement_needs_the_type [11: a requirement that returns an enum of `Self`] ===
 === source ===
 interface Shape {
@@ -2082,9 +1956,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2146,7 +2017,7 @@ fn main() {
     let x: any Choose = 5
 }
 === expect codes ===
-E0164 70:16
+E0164 67:16
 === case interfaces_should_not_be_any_when_a_requirement_needs_the_type [12: a requirement that returns an `any` value of `Self`] ===
 === source ===
 interface Shape {
@@ -2157,9 +2028,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2221,7 +2089,7 @@ fn main() {
     let x: any Back = 5
 }
 === expect codes ===
-E0164 70:16
+E0164 67:16
 === case interfaces_should_not_be_any_when_a_requirement_needs_the_type [13: `Display`] ===
 === source ===
 interface Shape {
@@ -2232,9 +2100,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2271,9 +2136,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -2309,9 +2171,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -2336,7 +2195,7 @@ fn main() {
     let s: Shape = Circle(r: 1.0)
 }
 === expect codes ===
-E0147 34:12
+E0147 31:12
 === case an_interface_should_not_be_a_type [1: a language interface where a type belongs] ===
 === source ===
 interface Shape {
@@ -2347,9 +2206,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2375,7 +2231,7 @@ fn main() {
     let e: Eq = 5
 }
 === expect codes ===
-E0147 34:12
+E0147 31:12
 === case an_interface_should_not_be_a_type [2: an interface with one `?`] ===
 === source ===
 interface Shape {
@@ -2386,9 +2242,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2413,7 +2266,7 @@ struct Celsius: Convert<Kelvin> {
 fn f(_x: Shape?) {}
 fn main() {}
 === expect codes ===
-E0147 33:10
+E0147 30:10
 === case an_interface_should_not_be_a_type [3: an interface with two `?`] ===
 === source ===
 interface Shape {
@@ -2424,9 +2277,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2451,7 +2301,7 @@ struct Celsius: Convert<Kelvin> {
 fn f(_x: Shape??) {}
 fn main() {}
 === expect codes ===
-E0147 33:10
+E0147 30:10
 === case any_should_take_the_name_of_an_interface_and_its_arguments [0: a class after `any`] ===
 === source ===
 interface Shape {
@@ -2462,9 +2312,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2490,7 +2337,7 @@ fn main() {
     let s: any Circle = Circle(r: 1.0)
 }
 === expect codes ===
-E0148 34:16
+E0148 31:16
 === case any_should_take_the_name_of_an_interface_and_its_arguments [1: a built-in type after `any`] ===
 === source ===
 interface Shape {
@@ -2501,9 +2348,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2529,7 +2373,7 @@ fn main() {
     let s: any i64 = 5
 }
 === expect codes ===
-E0148 34:16
+E0148 31:16
 === case any_should_take_the_name_of_an_interface_and_its_arguments [2: a type parameter after `any`] ===
 === source ===
 interface Shape {
@@ -2540,9 +2384,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2569,7 +2410,7 @@ fn f<T>(x: T) {
 }
 fn main() {}
 === expect codes ===
-E0148 34:16
+E0148 31:16
 === case any_should_take_the_name_of_an_interface_and_its_arguments [3: a generic interface without its arguments] ===
 === source ===
 interface Shape {
@@ -2580,9 +2421,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2608,7 +2446,7 @@ fn main() {
     let s: any Convert = Celsius(c: 1.0)
 }
 === expect codes ===
-E0137 34:16
+E0137 31:16
 === case any_should_take_the_name_of_an_interface_and_its_arguments [4: an unknown name after `any`] ===
 === source ===
 interface Shape {
@@ -2619,9 +2457,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2647,7 +2482,7 @@ fn main() {
     let s: any Bogus = 5
 }
 === expect codes ===
-E0030 34:16
+E0030 31:16
 === case a_value_should_convert_to_any_only_where_it_conforms [0: a value that does not conform] ===
 === source ===
 interface Shape {
@@ -2658,9 +2493,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2686,7 +2518,7 @@ fn main() {
     let s: any Shape = 5
 }
 === expect codes ===
-E0154 34:24
+E0154 31:24
 === case a_value_should_convert_to_any_only_where_it_conforms [1: an object that does not conform] ===
 === source ===
 interface Shape {
@@ -2697,9 +2529,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2725,7 +2554,7 @@ fn main() {
     let s: any Shape = Kelvin(k: 1.0)
 }
 === expect codes ===
-E0154 34:24
+E0154 31:24
 === case a_value_should_convert_to_any_only_where_it_conforms [2: an optional whose type does not conform, which does not conv] ===
 === source ===
 interface Shape {
@@ -2736,9 +2565,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2765,7 +2591,7 @@ fn main() {
     let s: any Shape = m
 }
 === expect codes ===
-E0032 35:24
+E0032 32:24
 === case a_value_should_convert_to_any_only_where_it_conforms [3: an optional of a number, where an optional interface value i] ===
 === source ===
 interface Shape {
@@ -2776,9 +2602,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2805,7 +2628,7 @@ fn main() {
     let d: (any Display)? = x
 }
 === expect codes ===
-E0032 35:29
+E0032 32:29
 === case a_value_should_convert_to_any_only_where_it_conforms [4: an enum that does not conform] ===
 === source ===
 interface Shape {
@@ -2816,9 +2639,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2847,7 +2667,7 @@ fn main() {
     let s: any Shape = Num.One(1)
 }
 === expect codes ===
-E0154 37:24
+E0154 34:24
 === case a_value_should_convert_to_any_only_where_it_conforms [5: a bounded parameter that does not conform] ===
 === source ===
 interface Shape {
@@ -2858,9 +2678,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2885,7 +2702,7 @@ struct Celsius: Convert<Kelvin> {
 fn wrap<T: Display>(x: T) -> any Shape { x }
 fn main() {}
 === expect codes ===
-E0154 33:42
+E0154 30:42
 === case a_value_should_convert_to_any_only_where_it_conforms [6: an optional of the class where an optional interface value i] ===
 === source ===
 interface Shape {
@@ -2896,9 +2713,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -2937,9 +2751,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -2965,7 +2776,7 @@ fn make() -> any Shape {
 }
 fn main() {}
 === expect codes ===
-E0154 34:5
+E0154 31:5
 === case a_value_should_convert_to_any_only_where_it_conforms [8: an object that is in error, as the value of a body] ===
 === source ===
 interface Shape {
@@ -2976,9 +2787,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3005,7 +2813,7 @@ fn make() -> any Shape {
 }
 fn main() {}
 === expect codes ===
-E0032 34:15
+E0032 31:15
 === case a_value_should_convert_to_any_only_where_it_conforms [9: an object that is in error, as the value of a `let`] ===
 === source ===
 interface Shape {
@@ -3016,9 +2824,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3044,7 +2849,7 @@ fn main() {
     let s: any Shape = Circle(r: true)
 }
 === expect codes ===
-E0032 34:34
+E0032 31:34
 === case a_value_should_convert_to_any_only_where_it_conforms [10: a default of `??` that does not conform] ===
 === source ===
 interface Shape {
@@ -3055,9 +2860,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3084,7 +2886,7 @@ fn pick(o: (any Shape)?) -> any Shape {
 }
 fn main() {}
 === expect codes ===
-E0154 34:10
+E0154 31:10
 === case an_interface_value_should_have_no_equality_or_order [0: `==` on an interface value] ===
 === source ===
 interface Shape {
@@ -3095,9 +2897,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3124,7 +2923,7 @@ fn f(a: any Shape, b: any Shape) {
 }
 fn main() {}
 === expect codes ===
-E0159 34:13
+E0159 31:13
 === case an_interface_value_should_have_no_equality_or_order [1: `<` on an interface value] ===
 === source ===
 interface Shape {
@@ -3135,9 +2934,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3164,7 +2960,7 @@ fn f(a: any Shape, b: any Shape) {
 }
 fn main() {}
 === expect codes ===
-E0159 34:13
+E0159 31:13
 === case an_interface_value_should_not_be_extended [0: `extend` of an interface value] ===
 === source ===
 interface Shape {
@@ -3175,9 +2971,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3202,7 +2995,7 @@ struct Celsius: Convert<Kelvin> {
 extend any Shape {}
 fn main() {}
 === expect codes ===
-E0155 33:8
+E0155 30:8
 === case an_interface_value_should_have_only_the_methods_of_its_interface [0: a method that the interface lacks] ===
 === source ===
 interface Shape {
@@ -3213,9 +3006,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3242,7 +3032,7 @@ fn f(s: any Shape) {
 }
 fn main() {}
 === expect codes ===
-E0063 34:7
+E0063 31:7
 === case a_call_should_open_at_an_any_context_that_its_arguments_convert_to [0: two arguments of different classes, which each convert to `a] ===
 === source ===
 interface Shape {
@@ -3253,9 +3043,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3295,9 +3082,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -3335,9 +3119,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -3373,9 +3154,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3413,9 +3191,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -3451,7 +3226,7 @@ fn main() {
     let x: any Run = Box(value: 0)
 }
 === expect codes ===
-E0140 41:26
+E0140 38:26
 === case a_conversion_should_close_an_instantiation_cycle [1] ===
 === source ===
 interface Shape {
@@ -3462,9 +3237,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3510,9 +3282,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -3546,8 +3315,8 @@ fn main() {
     let b: any K = 5
 }
 === expect codes ===
-E0164 42:16
-E0164 43:16
+E0164 39:16
+E0164 40:16
 === case a_join_should_stay_a_mismatch_where_neither_side_converts_to_the_other [0: two classes that both conform, in an `if`] ===
 === source ===
 interface Shape {
@@ -3558,9 +3327,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3586,7 +3352,7 @@ fn main() {
     let r = if true { Circle(r: 1.0) } else { Rect(w: 1.0) }
 }
 === expect codes ===
-E0032 34:13
+E0032 31:13
 === case a_join_should_stay_a_mismatch_where_neither_side_converts_to_the_other [1: three classes in an `else if` chain, where the earlier branc] ===
 === source ===
 interface Shape {
@@ -3597,9 +3363,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3625,7 +3388,7 @@ fn main() {
     let r = if true { Circle(r: 1.0) } else if false { Rect(w: 1.0) } else { Cube(s: 1.0) }
 }
 === expect codes ===
-E0032 34:13
+E0032 31:13
 === case a_join_should_stay_a_mismatch_where_neither_side_converts_to_the_other [2: a `Some` of a class after a `Some` of another class: the cla] ===
 === source ===
 interface Shape {
@@ -3636,9 +3399,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3664,7 +3424,7 @@ fn main() {
     let r = if true { Some(Circle(r: 1.0)) } else { Some(Rect(w: 1.0)) }
 }
 === expect codes ===
-E0032 34:13
+E0032 31:13
 === case a_join_should_stay_a_mismatch_where_neither_side_converts_to_the_other [3: a `Some` of a class after a value that is no object: the `So] ===
 === source ===
 interface Shape {
@@ -3675,9 +3435,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3703,7 +3460,7 @@ fn main() {
     let r = if true { 1 } else { Some(Circle(r: 1.0)) }
 }
 === expect codes ===
-E0032 34:13
+E0032 31:13
 === case a_join_should_stay_a_mismatch_where_neither_side_converts_to_the_other [4: a `Some` of a class after another class: the class is the mi] ===
 === source ===
 interface Shape {
@@ -3714,9 +3471,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3742,7 +3496,7 @@ fn main() {
     let r = if true { Circle(r: 1.0) } else { Some(Rect(w: 1.0)) }
 }
 === expect codes ===
-E0032 34:13
+E0032 31:13
 === case a_join_should_stay_a_mismatch_where_neither_side_converts_to_the_other [5: a `Some` of a class after a `Some` of another class, in a lo] ===
 === source ===
 interface Shape {
@@ -3753,9 +3507,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3784,7 +3535,7 @@ fn main() {
     }
 }
 === expect codes ===
-E0032 34:13
+E0032 31:13
 === case a_join_should_stay_a_mismatch_where_neither_side_converts_to_the_other [6: a `Some` of a `Some` of a class after one of another class:] ===
 === source ===
 interface Shape {
@@ -3795,9 +3546,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3823,7 +3571,7 @@ fn main() {
     let r = if true { Some(Some(Circle(r: 1.0))) } else { Some(Some(Rect(w: 1.0))) }
 }
 === expect codes ===
-E0032 34:13
+E0032 31:13
 === case a_join_should_stay_a_mismatch_where_neither_side_converts_to_the_other [7: a `Some` of a `Some` of a class after one of another class,] ===
 === source ===
 interface Shape {
@@ -3834,9 +3582,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3865,7 +3610,7 @@ fn main() {
     }
 }
 === expect codes ===
-E0032 34:13
+E0032 31:13
 === case a_join_should_stay_a_mismatch_where_neither_side_converts_to_the_other [8: a `Some` of a class after the class, in a loop: they join to] ===
 === source ===
 interface Shape {
@@ -3876,9 +3621,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3918,9 +3660,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -3948,7 +3687,7 @@ fn main() {
     }
 }
 === expect codes ===
-E0032 34:13
+E0032 31:13
 === case a_join_should_stay_a_mismatch_where_neither_side_converts_to_the_other [10: two classes that both conform, in an array literal] ===
 === source ===
 interface Shape {
@@ -3959,9 +3698,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -3987,7 +3723,7 @@ fn main() {
     let r = [Circle(r: 1.0), Rect(w: 1.0)]
 }
 === expect codes ===
-E0032 34:13
+E0032 31:13
 === case a_join_should_stay_a_mismatch_where_neither_side_converts_to_the_other [11: two `any` values of unrelated interfaces, in an `if`] ===
 === source ===
 interface Shape {
@@ -3998,9 +3734,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4028,7 +3761,7 @@ fn main() {
     let r = if true { s } else { k }
 }
 === expect codes ===
-E0032 36:13
+E0032 33:13
 === case a_join_should_stay_a_mismatch_where_neither_side_converts_to_the_other [12: two `any` values of unrelated interfaces, as `break` values,] ===
 === source ===
 interface Shape {
@@ -4039,9 +3772,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4072,7 +3802,7 @@ fn main() {
     }
 }
 === expect codes ===
-E0032 36:13
+E0032 33:13
 === case a_join_should_stay_a_mismatch_where_neither_side_converts_to_the_other [13: two `any` values of unrelated interfaces, in an array litera] ===
 === source ===
 interface Shape {
@@ -4083,9 +3813,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4113,7 +3840,7 @@ fn main() {
     let r = [s, k]
 }
 === expect codes ===
-E0032 36:13
+E0032 33:13
 === case a_join_should_stay_a_mismatch_where_neither_side_converts_to_the_other [14: an optional object and an `any` value] ===
 === source ===
 interface Shape {
@@ -4124,9 +3851,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4154,7 +3878,7 @@ fn main() {
     let r = if true { o } else { s }
 }
 === expect codes ===
-E0032 36:13
+E0032 33:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [0: a `match`: s, Circle(r: 1.0), Cube(s: 1.0)] ===
 === source ===
 interface Shape {
@@ -4166,9 +3890,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -4202,7 +3923,7 @@ fn main() {
     }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [1: a `match`: s, Cube(s: 1.0), Circle(r: 1.0)] ===
 === source ===
 interface Shape {
@@ -4214,9 +3935,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -4250,7 +3968,7 @@ fn main() {
     }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [2: a `match`: Circle(r: 1.0), s, Cube(s: 1.0)] ===
 === source ===
 interface Shape {
@@ -4261,9 +3979,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4298,7 +4013,7 @@ fn main() {
     }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [3: a `match`: Circle(r: 1.0), Cube(s: 1.0), s] ===
 === source ===
 interface Shape {
@@ -4309,9 +4024,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4346,7 +4058,7 @@ fn main() {
     }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [4: a `match`: Cube(s: 1.0), s, Circle(r: 1.0)] ===
 === source ===
 interface Shape {
@@ -4357,9 +4069,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4394,7 +4103,7 @@ fn main() {
     }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [5: a `match`: Cube(s: 1.0), Circle(r: 1.0), s] ===
 === source ===
 interface Shape {
@@ -4405,9 +4114,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4442,7 +4148,7 @@ fn main() {
     }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [6: an `else if` chain: s, Circle(r: 1.0), Cube(s: 1.0)] ===
 === source ===
 interface Shape {
@@ -4453,9 +4159,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4486,7 +4189,7 @@ fn main() {
     let r = if c { s } else if d { Circle(r: 1.0) } else { Cube(s: 1.0) }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [7: an `else if` chain: s, Cube(s: 1.0), Circle(r: 1.0)] ===
 === source ===
 interface Shape {
@@ -4497,9 +4200,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4530,7 +4230,7 @@ fn main() {
     let r = if c { s } else if d { Cube(s: 1.0) } else { Circle(r: 1.0) }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [8: an `else if` chain: Circle(r: 1.0), s, Cube(s: 1.0)] ===
 === source ===
 interface Shape {
@@ -4541,9 +4241,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4574,7 +4271,7 @@ fn main() {
     let r = if c { Circle(r: 1.0) } else if d { s } else { Cube(s: 1.0) }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [9: an `else if` chain: Circle(r: 1.0), Cube(s: 1.0), s] ===
 === source ===
 interface Shape {
@@ -4585,9 +4282,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4618,7 +4312,7 @@ fn main() {
     let r = if c { Circle(r: 1.0) } else if d { Cube(s: 1.0) } else { s }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [10: an `else if` chain: Cube(s: 1.0), s, Circle(r: 1.0)] ===
 === source ===
 interface Shape {
@@ -4629,9 +4323,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4662,7 +4353,7 @@ fn main() {
     let r = if c { Cube(s: 1.0) } else if d { s } else { Circle(r: 1.0) }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [11: an `else if` chain: Cube(s: 1.0), Circle(r: 1.0), s] ===
 === source ===
 interface Shape {
@@ -4673,9 +4364,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4706,7 +4394,7 @@ fn main() {
     let r = if c { Cube(s: 1.0) } else if d { Circle(r: 1.0) } else { s }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [12: a nested `if`: s, Circle(r: 1.0), Cube(s: 1.0)] ===
 === source ===
 interface Shape {
@@ -4717,9 +4405,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4750,7 +4435,7 @@ fn main() {
     let r = if c { s } else { if d { Circle(r: 1.0) } else { Cube(s: 1.0) } }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [13: a nested `if`: s, Cube(s: 1.0), Circle(r: 1.0)] ===
 === source ===
 interface Shape {
@@ -4761,9 +4446,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4794,7 +4476,7 @@ fn main() {
     let r = if c { s } else { if d { Cube(s: 1.0) } else { Circle(r: 1.0) } }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [14: a nested `if`: Circle(r: 1.0), s, Cube(s: 1.0)] ===
 === source ===
 interface Shape {
@@ -4805,9 +4487,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4838,7 +4517,7 @@ fn main() {
     let r = if c { Circle(r: 1.0) } else { if d { s } else { Cube(s: 1.0) } }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [15: a nested `if`: Circle(r: 1.0), Cube(s: 1.0), s] ===
 === source ===
 interface Shape {
@@ -4849,9 +4528,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4882,7 +4558,7 @@ fn main() {
     let r = if c { Circle(r: 1.0) } else { if d { Cube(s: 1.0) } else { s } }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [16: a nested `if`: Cube(s: 1.0), s, Circle(r: 1.0)] ===
 === source ===
 interface Shape {
@@ -4893,9 +4569,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4926,7 +4599,7 @@ fn main() {
     let r = if c { Cube(s: 1.0) } else { if d { s } else { Circle(r: 1.0) } }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [17: a nested `if`: Cube(s: 1.0), Circle(r: 1.0), s] ===
 === source ===
 interface Shape {
@@ -4937,9 +4610,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -4970,7 +4640,7 @@ fn main() {
     let r = if c { Cube(s: 1.0) } else { if d { Circle(r: 1.0) } else { s } }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [18: an array literal: s, Circle(r: 1.0), Cube(s: 1.0)] ===
 === source ===
 interface Shape {
@@ -4981,9 +4651,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5014,7 +4681,7 @@ fn main() {
     let r = [s, Circle(r: 1.0), Cube(s: 1.0)]
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [19: an array literal: s, Cube(s: 1.0), Circle(r: 1.0)] ===
 === source ===
 interface Shape {
@@ -5025,9 +4692,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5058,7 +4722,7 @@ fn main() {
     let r = [s, Cube(s: 1.0), Circle(r: 1.0)]
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [20: an array literal: Circle(r: 1.0), s, Cube(s: 1.0)] ===
 === source ===
 interface Shape {
@@ -5069,9 +4733,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5102,7 +4763,7 @@ fn main() {
     let r = [Circle(r: 1.0), s, Cube(s: 1.0)]
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [21: an array literal: Circle(r: 1.0), Cube(s: 1.0), s] ===
 === source ===
 interface Shape {
@@ -5113,9 +4774,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5146,7 +4804,7 @@ fn main() {
     let r = [Circle(r: 1.0), Cube(s: 1.0), s]
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [22: an array literal: Cube(s: 1.0), s, Circle(r: 1.0)] ===
 === source ===
 interface Shape {
@@ -5157,9 +4815,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5190,7 +4845,7 @@ fn main() {
     let r = [Cube(s: 1.0), s, Circle(r: 1.0)]
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [23: an array literal: Cube(s: 1.0), Circle(r: 1.0), s] ===
 === source ===
 interface Shape {
@@ -5201,9 +4856,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5234,7 +4886,7 @@ fn main() {
     let r = [Cube(s: 1.0), Circle(r: 1.0), s]
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [24: a `loop`: s, Circle(r: 1.0), Cube(s: 1.0)] ===
 === source ===
 interface Shape {
@@ -5246,9 +4898,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -5282,7 +4931,7 @@ fn main() {
     }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [25: a `loop`: s, Cube(s: 1.0), Circle(r: 1.0)] ===
 === source ===
 interface Shape {
@@ -5294,9 +4943,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -5330,7 +4976,7 @@ fn main() {
     }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [26: a `loop`: Circle(r: 1.0), s, Cube(s: 1.0)] ===
 === source ===
 interface Shape {
@@ -5341,9 +4987,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5378,7 +5021,7 @@ fn main() {
     }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [27: a `loop`: Circle(r: 1.0), Cube(s: 1.0), s] ===
 === source ===
 interface Shape {
@@ -5389,9 +5032,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5426,7 +5066,7 @@ fn main() {
     }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [28: a `loop`: Cube(s: 1.0), s, Circle(r: 1.0)] ===
 === source ===
 interface Shape {
@@ -5437,9 +5077,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5474,7 +5111,7 @@ fn main() {
     }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [29: a `loop`: Cube(s: 1.0), Circle(r: 1.0), s] ===
 === source ===
 interface Shape {
@@ -5485,9 +5122,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5522,7 +5156,7 @@ fn main() {
     }
 }
 === expect codes ===
-E0032 39:13
+E0032 36:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [30: the default of `??`: s, Circle(r: 1.0), Cube(s: 1.0)] ===
 === source ===
 interface Shape {
@@ -5533,9 +5167,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5566,7 +5197,7 @@ fn main() {
     let r = o ?? if c { s } else if d { Circle(r: 1.0) } else { Cube(s: 1.0) }
 }
 === expect codes ===
-E0032 39:15
+E0032 36:15
 === case a_join_should_report_the_member_that_leaves_its_any_type [31: the default of `??`: s, Cube(s: 1.0), Circle(r: 1.0)] ===
 === source ===
 interface Shape {
@@ -5577,9 +5208,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5610,7 +5238,7 @@ fn main() {
     let r = o ?? if c { s } else if d { Cube(s: 1.0) } else { Circle(r: 1.0) }
 }
 === expect codes ===
-E0032 39:15
+E0032 36:15
 === case a_join_should_report_the_member_that_leaves_its_any_type [32: the default of `??`: Circle(r: 1.0), s, Cube(s: 1.0)] ===
 === source ===
 interface Shape {
@@ -5621,9 +5249,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5654,7 +5279,7 @@ fn main() {
     let r = o ?? if c { Circle(r: 1.0) } else if d { s } else { Cube(s: 1.0) }
 }
 === expect codes ===
-E0032 39:15
+E0032 36:15
 === case a_join_should_report_the_member_that_leaves_its_any_type [33: the default of `??`: Circle(r: 1.0), Cube(s: 1.0), s] ===
 === source ===
 interface Shape {
@@ -5665,9 +5290,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5698,7 +5320,7 @@ fn main() {
     let r = o ?? if c { Circle(r: 1.0) } else if d { Cube(s: 1.0) } else { s }
 }
 === expect codes ===
-E0032 39:15
+E0032 36:15
 === case a_join_should_report_the_member_that_leaves_its_any_type [34: the default of `??`: Cube(s: 1.0), s, Circle(r: 1.0)] ===
 === source ===
 interface Shape {
@@ -5709,9 +5331,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5742,7 +5361,7 @@ fn main() {
     let r = o ?? if c { Cube(s: 1.0) } else if d { s } else { Circle(r: 1.0) }
 }
 === expect codes ===
-E0032 39:15
+E0032 36:15
 === case a_join_should_report_the_member_that_leaves_its_any_type [35: the default of `??`: Cube(s: 1.0), Circle(r: 1.0), s] ===
 === source ===
 interface Shape {
@@ -5753,9 +5372,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5786,7 +5402,7 @@ fn main() {
     let r = o ?? if c { Cube(s: 1.0) } else if d { Circle(r: 1.0) } else { s }
 }
 === expect codes ===
-E0032 39:15
+E0032 36:15
 === case a_join_should_report_the_member_that_leaves_its_any_type [36: a number, after an `any` value] ===
 === source ===
 interface Shape {
@@ -5797,9 +5413,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5826,7 +5439,7 @@ fn main() {
     let r = if true { s } else { 5 }
 }
 === expect codes ===
-E0032 35:13
+E0032 32:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [37: a number in an array literal, after an `any` value] ===
 === source ===
 interface Shape {
@@ -5837,9 +5450,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5866,7 +5476,7 @@ fn main() {
     let r = [s, 5]
 }
 === expect codes ===
-E0032 35:13
+E0032 32:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [38: a type parameter that has no bound, after an `any` value] ===
 === source ===
 interface Shape {
@@ -5877,9 +5487,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5906,7 +5513,7 @@ fn f<T>(t: T, s: any Shape) {
 }
 fn main() {}
 === expect codes ===
-E0032 34:13
+E0032 31:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [39: a `Some` of a class that does not conform, after an `any` va] ===
 === source ===
 interface Shape {
@@ -5917,9 +5524,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5946,7 +5550,7 @@ fn main() {
     let r = if true { x } else { Some(Circle(r: 1.0)) }
 }
 === expect codes ===
-E0032 35:13
+E0032 32:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [40: a `Some` of a class that does not conform, after an `any` va] ===
 === source ===
 interface Shape {
@@ -5957,9 +5561,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -5989,7 +5590,7 @@ fn main() {
     }
 }
 === expect codes ===
-E0032 35:13
+E0032 32:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [41: a `Some` of a class that conforms, after an `any` value, in] ===
 === source ===
 interface Shape {
@@ -6000,9 +5601,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -6043,9 +5641,6 @@ interface Named {
 interface Solid: Named {
     fn volume(self) -> f64
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Circle: Shape {
     r: f64
     fn area(self) -> f64 { self.r }
@@ -6071,7 +5666,7 @@ fn main() {
     let r = if true { x } else { Some(5) }
 }
 === expect codes ===
-E0032 35:13
+E0032 32:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [43: a branch with no value, after an `any` value and a class] ===
 === source ===
 interface Shape {
@@ -6082,9 +5677,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -6111,7 +5703,7 @@ fn main() {
     let r = if true { s } else if false { Rect(w: 1.0) } else { print(1) }
 }
 === expect codes ===
-E0043 35:65
+E0043 32:65
 === case a_join_should_report_the_member_that_leaves_its_any_type [44: a branch with no value, after an `any` value and a class, as] ===
 === source ===
 interface Shape {
@@ -6122,9 +5714,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -6152,7 +5741,7 @@ fn main() {
     let r = if c { s } else if c { Rect(w: 1.0) } else { let z = 1 }
 }
 === expect codes ===
-E0043 36:58
+E0043 33:58
 === case a_join_should_report_the_member_that_leaves_its_any_type [45: a nested join that leaves its own `any` type, under an `any`] ===
 === source ===
 interface Shape {
@@ -6163,9 +5752,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -6195,7 +5781,7 @@ fn main() {
     let r = if c { s } else { if d { k } else { Circle(r: 1.0) } }
 }
 === expect codes ===
-E0032 38:13
+E0032 35:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [46: a `Some` of a value that is no object, then an `any` value] ===
 === source ===
 interface Shape {
@@ -6206,9 +5792,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -6236,7 +5819,7 @@ fn main() {
     let r = if c { Some(5) } else { s }
 }
 === expect codes ===
-E0032 36:13
+E0032 33:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [47: an optional class that does not conform, then an optional `a] ===
 === source ===
 interface Shape {
@@ -6247,9 +5830,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -6277,7 +5857,7 @@ fn main() {
     let r = o ?? k
 }
 === expect codes ===
-E0032 36:15
+E0032 33:15
 === case a_join_should_report_the_member_that_leaves_its_any_type [48: an optional value that is no object, then an `any` default] ===
 === source ===
 interface Shape {
@@ -6288,9 +5868,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -6318,7 +5895,7 @@ fn main() {
     let r = i ?? s
 }
 === expect codes ===
-E0032 36:15
+E0032 33:15
 === case a_join_should_report_the_member_that_leaves_its_any_type [49: an optional class that does not conform, then an `any` defau] ===
 === source ===
 interface Shape {
@@ -6329,9 +5906,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -6359,7 +5933,7 @@ fn main() {
     let r = o ?? s
 }
 === expect codes ===
-E0032 36:15
+E0032 33:15
 === case a_join_should_report_the_member_that_leaves_its_any_type [50: an optional `any` value, then a default that does not confor] ===
 === source ===
 interface Shape {
@@ -6370,9 +5944,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -6399,7 +5970,7 @@ fn main() {
     let r = o ?? Cube(s: 1.0)
 }
 === expect codes ===
-E0032 35:15
+E0032 32:15
 === case a_join_should_report_the_member_that_leaves_its_any_type [51: an `any` value, then an object that does not conform to its] ===
 === source ===
 interface Shape {
@@ -6410,9 +5981,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -6439,7 +6007,7 @@ fn main() {
     let r = if true { s } else { Circle(r: 1.0) }
 }
 === expect codes ===
-E0032 35:13
+E0032 32:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [52: a `Some` of a `Some` of a class that does not conform, after] ===
 === source ===
 interface Shape {
@@ -6450,9 +6018,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -6479,7 +6044,7 @@ fn main() {
     let r = if true { Some(Some(s)) } else { Some(Some(Kelvin(k: 1.0))) }
 }
 === expect codes ===
-E0032 35:13
+E0032 32:13
 === case a_join_should_report_the_member_that_leaves_its_any_type [53: three layers of `Some` of a class that does not conform, aft] ===
 === source ===
 interface Shape {
@@ -6490,9 +6055,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -6519,7 +6081,7 @@ fn main() {
     let r = if true { Some(Some(Some(s))) } else { Some(Some(Some(Kelvin(k: 1.0)))) }
 }
 === expect codes ===
-E0032 35:13
+E0032 32:13
 === case a_join_should_report_the_member_that_leaves_it_against_the_written_type [0: an `if`] ===
 === source ===
 interface Shape {
@@ -6530,9 +6092,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -6561,8 +6120,8 @@ fn main() {
     let r: (any Shape)? = if true { o } else { s }
 }
 === expect diagnostic ===
-E0032 37:37 "o"
-secondary: 37:12
+E0032 34:37 "o"
+secondary: 34:12
 === case a_join_should_report_the_member_that_leaves_it_against_the_written_type [1: a `match`] ===
 === source ===
 interface Shape {
@@ -6573,9 +6132,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -6607,8 +6163,8 @@ fn main() {
     }
 }
 === expect diagnostic ===
-E0032 39:14 "o"
-secondary: 37:12
+E0032 36:14 "o"
+secondary: 34:12
 === case a_join_should_report_the_member_that_leaves_it_against_the_written_type [2: a class, then an optional class] ===
 === source ===
 interface Shape {
@@ -6619,9 +6175,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -6650,8 +6203,8 @@ fn main() {
     let r: (any Shape)? = if true { Circle(r: 1.0) } else { o }
 }
 === expect diagnostic ===
-E0032 37:61 "o"
-secondary: 37:12
+E0032 34:61 "o"
+secondary: 34:12
 === case a_join_should_report_the_member_that_leaves_it_against_the_written_type [3: an `any` value under a class it does not fit] ===
 === source ===
 interface Shape {
@@ -6662,9 +6215,6 @@ interface Named {
 }
 interface Solid: Named {
     fn volume(self) -> f64
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Circle: Shape {
     r: f64
@@ -6693,5 +6243,5 @@ fn main() {
     let r: Circle? = if true { s } else { o }
 }
 === expect diagnostic ===
-E0032 37:32 "s"
-secondary: 37:12
+E0032 34:32 "s"
+secondary: 34:12

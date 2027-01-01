@@ -722,7 +722,7 @@ struct GapNum: GapLess {
 }
 fn gap_same<T: GapSame>(a: T) -> bool { a.same(a) }
 struct GapTwo<A, B> { _a: [A]; _b: B }
-fn gap_result<E>() -> Result<i64, E> { Ok(7) }
+fn gap_result<E: Error>() -> Result<i64, E> { Ok(7) }
 fn gap_empty<X>() -> GapTwo<X, bool> { GapTwo(_a: [], _b: true) }
 fn gap_wait<T>(_c: GapTwo<T, bool>, _d: Result<T, string>) -> i64 { 1 }
 fn gap_wide<T>(a: T, _b: T?) -> T { a }
@@ -2217,8 +2217,46 @@ impl Gen<'_> {
             "true",
         );
         calls.push("let _ = 5.eq(5) || 1.5.less(2.5)");
+        self.result_bounds(calls);
         if enum_value {
             calls.site("let _ = lang_eq(", "N0.A", ")", "Eq", NO_BOUND);
+        }
+    }
+
+    /// Declares `lang_error`, `lang_convert`, `LangErr` and result helpers exercising `T | E`,
+    /// `??`, optional-result fallback lift, `if let Ok`, `match`, `let _ =`, and `.source()`.
+    fn result_bounds(&mut self, calls: &mut Calls) {
+        self.w.text(
+            "fn lang_error<T: Error>(x: T) -> i64 {\n    if x.to_string() == \"\" {\n        5\n    } else if let _s = x.source() {\n        5\n    } else {\n        5\n    }\n}\nfn lang_convert<T: Convert<string>>(x: T) -> string { x.convert() }\nenum LangErr: Error {\n    Failed(msg: string)\n}\nextend LangErr: Convert<string> {\n    fn convert(self) -> string { self.to_string() }\n}\nfn lang_res_str(ok: bool) -> i64 | string {\n    if ok { 1 } else { Err(\"bad\") }\n}\nfn lang_res_err(ok: bool) -> i64 | LangErr {\n    if ok { 2 } else { Err(LangErr.Failed(msg: \"err\")) }\n}\nfn lang_res_opt(ok: bool) -> i64? | string {\n    if ok { Some(1) } else { Err(\"none\") }\n}",
+        );
+        self.w.line();
+        calls.site("let _ = lang_error(", "\"e\"", ")", "Error", NO_BOUND);
+        calls.site(
+            "let _ = lang_error(",
+            "LangErr.Failed(msg: \"x\")",
+            ")",
+            "Error",
+            NO_BOUND,
+        );
+        calls.site(
+            "let _ = lang_convert(",
+            "LangErr.Failed(msg: \"x\")",
+            ")",
+            "Convert<string>",
+            NO_BOUND,
+        );
+        for line in [
+            "let _ = LangErr.Failed(msg: \"x\").source()",
+            "let _ = lang_res_str(false)",
+            "let _ = lang_res_err(true)",
+            "let _ = lang_res_str(true) ?? 0",
+            "let _ = lang_res_err(false) ?? 0",
+            "let lang_zero: i64 = 0",
+            "let _ = lang_res_opt(false) ?? lang_zero",
+            "let _ = if let Ok(lang_v) = lang_res_str(true) { lang_v } else { 0 }",
+            "let _ = match lang_res_err(false) { Ok(lang_v) => lang_v; Err(_) => 0 }",
+        ] {
+            calls.push(line);
         }
     }
 
@@ -4157,14 +4195,12 @@ fn it_first<S: Iterable<Item = i64>>(s: S) -> i64? {
         }
         self.w.close();
         let body = self.w.swap(header);
-        // Every other enum lists `Eq`, which the compiler writes for it; every other enum of
-        // three lists `Display`. Neither takes a byte.
-        let listed = if id.is_multiple_of(2) {
-            ": Eq"
-        } else if id % 3 == 1 {
-            ": Display"
-        } else {
-            ""
+        // Even enums list `Eq`. Odd enums list `Error`, and `Display` too when `id % 3 == 1`.
+        // Neither takes a byte.
+        let listed = match (id.is_multiple_of(2), id % 3) {
+            (true, _) => ": Eq",
+            (false, 1) => ": Display, Error",
+            (false, _) => ": Error",
         };
         self.w.text(&format!("enum E{id}{listed} "));
         self.w.paste(&body);

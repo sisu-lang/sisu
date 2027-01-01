@@ -1036,6 +1036,7 @@ impl Statement {
                 | Comma
                 | Colon
                 | TokenKind::Amp
+                | TokenKind::Pipe
                 | Lt
                 | LBracket
                 | RBracket
@@ -1846,6 +1847,7 @@ fn continues_params(source: &str, code: &str, tokens: &[Token], brackets: &mut B
         .unwrap_or(code.len())];
     let listed = code.starts_with([',', ':', ']', '?'])
         || code.starts_with('&') && !code.starts_with("&&") && !code.starts_with("&=")
+        || code.starts_with('|') && !code.starts_with("||") && !code.starts_with("|=")
         || code.starts_with('>') && !code.starts_with(">=") && !code.starts_with(">>=")
         || !after_rparen
             && word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')

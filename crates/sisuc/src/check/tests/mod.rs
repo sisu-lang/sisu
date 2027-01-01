@@ -57,6 +57,7 @@ mod prelude;
 mod ranges;
 mod recursion;
 mod reports;
+mod results;
 mod shadowing;
 mod strings;
 mod structs;
@@ -66,14 +67,14 @@ mod unused;
 mod unused_names;
 
 /// The `PARAM_STEPS` that checking `LANG_SOURCE` and `HIDDEN_SOURCE` takes.
-/// `LANG_SOURCE` takes 27 steps: `Display` (3), `Eq` (3), `Ord` (4), `NoCopy` (2),
-/// `Iterator` (3), `Iterable` (6), and `Range<T>` (6).
+/// `LANG_SOURCE` takes 38 steps: `Display` (3), `Eq` (3), `Ord` (4), `NoCopy` (2),
+/// `Iterator` (3), `Iterable` (6), `Error` (5), `Convert<T>` (6), and `Range<T>` (6).
 /// Each interface uses 2 base steps for `Self`, and `Range<T>` uses 1 base step for `T`.
 /// `HIDDEN_SOURCE` takes 334 steps across `$ArrayIter<T>`, `$MapIter<U, T, I>`,
 /// `$FilterIter<T, I>`, `$TakeIter<T, I>`, `$TakeWhileIter<T, I>`, `$FilterSomeIter<T, I>`,
 /// `extend Iterable`, `[T]: Iterable`, `Range<i64>: Iterator`, and `Range<T>: Display`.
-/// Total: 27 + 334 = 361.
-const LANG_PARAM_STEPS: usize = 361;
+/// Total: 38 + 334 = 372.
+const LANG_PARAM_STEPS: usize = 372;
 
 thread_local! {
     /// Whether this test judges unused names; `judge_unused` sets it.
@@ -148,6 +149,7 @@ fn lowered(src: &str) -> String {
         "(fn $TakeIter",
         "(fn $TakeWhileIter",
         "(fn $FilterSomeIter",
+        "(fn Self.source ",
         "(fn Self.Iterable.",
         "(fn [T].Iterable.",
         "(fn Range<",

@@ -275,9 +275,6 @@ interface Source {
     type Item: Same
     fn next(self) -> Item?
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Node {
     id: i64
 }
@@ -577,9 +574,6 @@ interface Marker {
 interface Source {
     type Item: Same
     fn next(self) -> Item?
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Node {
     id: i64
@@ -881,9 +875,6 @@ interface Source {
     type Item: Same
     fn next(self) -> Item?
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Node {
     id: i64
 }
@@ -1182,9 +1173,6 @@ interface Source {
     type Item: Same
     fn next(self) -> Item?
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Node {
     id: i64
 }
@@ -1482,9 +1470,6 @@ interface Marker {
 interface Source {
     type Item: Same
     fn next(self) -> Item?
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Node {
     id: i64
@@ -1786,9 +1771,6 @@ interface Source {
     type Item: Same
     fn next(self) -> Item?
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Node {
     id: i64
 }
@@ -1843,9 +1825,6 @@ interface Marker {
 interface Source {
     type Item: Same
     fn next(self) -> Item?
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Node {
     id: i64
@@ -1902,9 +1881,6 @@ interface Source {
     type Item: Same
     fn next(self) -> Item?
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Node {
     id: i64
 }
@@ -1959,9 +1935,6 @@ interface Source {
     type Item: Same
     fn next(self) -> Item?
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Node {
     id: i64
 }
@@ -2015,9 +1988,6 @@ interface Marker {
 interface Source {
     type Item: Same
     fn next(self) -> Item?
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Node {
     id: i64
@@ -2074,9 +2044,6 @@ interface Source {
     type Item: Same
     fn next(self) -> Item?
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Node {
     id: i64
 }
@@ -2131,9 +2098,6 @@ interface Marker {
 interface Source {
     type Item: Same
     fn next(self) -> Item?
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Node {
     id: i64
@@ -2197,9 +2161,6 @@ interface Marker {
 interface Source {
     type Item: Same
     fn next(self) -> Item?
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Node {
     id: i64
@@ -2265,9 +2226,6 @@ interface Source {
     type Item: Same
     fn next(self) -> Item?
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Node {
     id: i64
 }
@@ -2331,9 +2289,6 @@ interface Marker {
 interface Source {
     type Item: Same
     fn next(self) -> Item?
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Node {
     id: i64
@@ -2941,9 +2896,6 @@ interface Source {
     type Item: Same
     fn next(self) -> Item?
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Node {
     id: i64
 }
@@ -3009,9 +2961,6 @@ interface Marker {
 interface Source {
     type Item: Same
     fn next(self) -> Item?
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Node {
     id: i64
@@ -3259,9 +3208,6 @@ interface Source {
     type Item: Same
     fn next(self) -> Item?
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Node {
     id: i64
 }
@@ -3324,9 +3270,6 @@ interface Source {
     type Item: Same
     fn next(self) -> Item?
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Node {
     id: i64
 }
@@ -3387,9 +3330,6 @@ interface Source {
     type Item: Same
     fn next(self) -> Item?
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Node {
     id: i64
 }
@@ -3449,9 +3389,6 @@ interface Marker {
 interface Source {
     type Item: Same
     fn next(self) -> Item?
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Node {
     id: i64
@@ -3514,9 +3451,6 @@ interface Source {
     type Item: Same
     fn next(self) -> Item?
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Node {
     id: i64
 }
@@ -3572,9 +3506,6 @@ interface Marker {
 interface Source {
     type Item: Same
     fn next(self) -> Item?
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Node {
     id: i64
@@ -4910,8 +4841,8 @@ fn main() {}
 interface Source {
     type Item
 }
-interface Convert<X> {}
-interface J<S: Source & Convert<S.Item>> {}
+interface Into<X> {}
+interface J<S: Source & Into<S.Item>> {}
 fn main() {}
 === expect clean ===
 === case associated_type_member_bounds_should_resolve_on_demand [8: inherited interface declaring member-bound assoc type] ===

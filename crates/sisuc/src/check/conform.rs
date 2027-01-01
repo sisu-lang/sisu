@@ -181,7 +181,9 @@ impl Checker<'_> {
         }
         for (interface, conformance) in self.conformances.iter() {
             for &method in &conformance.methods {
-                self.meets.entry(method).or_default().push(interface);
+                if let tir::Meets::Own(func) = method {
+                    self.meets.entry(func).or_default().push(interface);
+                }
             }
         }
         // A broken block may be named late: what was answered before it is asked again.
@@ -315,7 +317,7 @@ impl Checker<'_> {
                         Type::intern(TypeKind::Enum(id, own_args(&info.type_params))),
                     )
                 }
-                Holder::Array | Holder::Number(_) | Holder::Interface(_) => {
+                Holder::Array | Holder::String | Holder::Number(_) | Holder::Interface(_) => {
                     unreachable!("only the body of a class, a struct or an enum lists conformances")
                 }
             };
@@ -351,7 +353,10 @@ impl Checker<'_> {
                                     reason: NoCopyReason::Enum,
                                 });
                             }
-                            Holder::Array | Holder::Number(_) | Holder::Interface(_) => {
+                            Holder::Array
+                            | Holder::String
+                            | Holder::Number(_)
+                            | Holder::Interface(_) => {
                                 unreachable!("only a struct or an enum lists conformances")
                             }
                         }
@@ -384,7 +389,9 @@ impl Checker<'_> {
                 let info = &self.enums[e.0];
                 (info.type_params.clone(), info.bounds.clone())
             }
-            Source::Body(Holder::Array | Holder::Number(_) | Holder::Interface(_)) => {
+            Source::Body(
+                Holder::Array | Holder::String | Holder::Number(_) | Holder::Interface(_),
+            ) => {
                 unreachable!("only the body of a class, a struct or an enum lists conformances")
             }
             Source::Block(b) => {
@@ -586,7 +593,7 @@ impl Checker<'_> {
                 let methods = match holder {
                     Holder::Struct(s) => &self.structs[s.0].methods,
                     Holder::Enum(e) => &self.enums[e.0].methods,
-                    Holder::Array | Holder::Number(_) | Holder::Interface(_) => {
+                    Holder::Array | Holder::String | Holder::Number(_) | Holder::Interface(_) => {
                         unreachable!(
                             "only the body of a class, a struct or an enum lists conformances"
                         )
@@ -713,7 +720,9 @@ impl Checker<'_> {
         match source {
             Source::Body(Holder::Struct(s)) => self.structs[s.0].methods.get(&name).copied(),
             Source::Body(Holder::Enum(e)) => self.enums[e.0].methods.get(&name).copied(),
-            Source::Body(Holder::Array | Holder::Number(_) | Holder::Interface(_)) => {
+            Source::Body(
+                Holder::Array | Holder::String | Holder::Number(_) | Holder::Interface(_),
+            ) => {
                 unreachable!("only the body of a class, a struct or an enum lists conformances")
             }
             Source::Block(b) => {
@@ -763,13 +772,16 @@ impl Checker<'_> {
                     .any(|&o| checker.written_method(o, name).is_some());
                 match found {
                     None if elsewhere => {}
+                    None if let Some(default) = requirement.default => {
+                        methods.push(tir::Meets::Default(default));
+                    }
                     None => {
                         missing.push(checker.required_text(p.source, &p.interface, requirement));
                     }
                     // Its own error is reported.
                     Some(Declared::Poisoned(_)) => {}
                     Some(Declared::Known(f)) if checker.meets(requirement, f, &base) => {
-                        methods.push(f);
+                        methods.push(tir::Meets::Own(f));
                     }
                     Some(Declared::Known(_)) if elsewhere => {}
                     Some(Declared::Known(f)) => {
@@ -903,7 +915,9 @@ impl Checker<'_> {
         match source {
             Source::Body(Holder::Struct(s)) => &self.structs[s.0].assoc,
             Source::Body(Holder::Enum(e)) => &self.enums[e.0].assoc,
-            Source::Body(Holder::Array | Holder::Number(_) | Holder::Interface(_)) => {
+            Source::Body(
+                Holder::Array | Holder::String | Holder::Number(_) | Holder::Interface(_),
+            ) => {
                 unreachable!("only the body of a class, a struct or an enum lists conformances")
             }
             Source::Block(b) => &self.extensions[b].assoc,
@@ -1013,7 +1027,9 @@ impl Checker<'_> {
                 let body = match holder {
                     Holder::Struct(s) => self.structs[s.0].methods.get(&iter_sym).copied(),
                     Holder::Enum(e) => self.enums[e.0].methods.get(&iter_sym).copied(),
-                    Holder::Array | Holder::Number(_) | Holder::Interface(_) => None,
+                    Holder::Array | Holder::String | Holder::Number(_) | Holder::Interface(_) => {
+                        None
+                    }
                 };
                 if let Some(Declared::Known(func)) = body {
                     conflicts.push(self.signatures[func.0].span);
@@ -1142,7 +1158,7 @@ impl Checker<'_> {
     /// the type may need, and each missing one is its own report. The closure records which entry
     /// inherits each other, so a report reads that and does not search.
     fn inherited_conformances(&mut self, p: &Pending) {
-        if matches!(p.target.kind(), TypeKind::Array(_)) {
+        if matches!(p.target.kind(), TypeKind::Array(_) | TypeKind::String) {
             return;
         }
         let holder =

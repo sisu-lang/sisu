@@ -1,0 +1,14 @@
+// GIVEN a result type whose error type is `any Error`
+// WHEN `sisu check` runs
+// THEN it reports E0208 at `any Error`
+enum LoadError: Error {
+    Missing
+}
+
+fn load() -> i64 | any Error {
+    Err(LoadError.Missing)
+}
+
+fn main() {
+    print(load() ?? 0)
+}

@@ -12,7 +12,7 @@ fn main() {
 mode: checked_with_prelude
 === source ===
 fn main() {
-    let r: Result<u8, i64> = Ok(1 + loop { break 2 })
+    let r: Result<u8, string> = Ok(1 + loop { break 2 })
     print(r)
 }
 
@@ -55,12 +55,12 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<u8, i64> = Ok(-loop { break 2 })
+    let r: Result<u8, string> = Ok(-loop { break 2 })
     print(r)
 }
 
 === expect errors ===
-E0042 7:33
+E0042 7:36
 === case negated_or_later_argument_should_give_the_error_of_its_twin [1: n557_20] ===
 mode: checked_with_prelude
 === source ===
@@ -70,13 +70,13 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<[u8], i64> = Ok([k, loop { break 2 }])
+    let r: Result<[u8], string> = Ok([k, loop { break 2 }])
     print(r)
 }
 
 === expect errors ===
-E0032 7:36
 E0032 7:39
+E0032 7:42
 === case negated_or_later_argument_should_give_the_error_of_its_twin [2: a6] ===
 mode: checked_with_prelude
 === source ===
@@ -87,28 +87,29 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<u8, i64> = Ok(-id(2))
+    let r: Result<u8, string> = Ok(-id(2))
     print(r)
 }
 
 === expect errors ===
-E0042 8:33
+E0042 8:36
 === case negated_or_later_argument_should_give_the_error_of_its_twin [3: a7] ===
 mode: checked_with_prelude
 === source ===
 fn id<T>(x: T) -> T { x }
 enum Bx<T> { B(v: T) }
 enum E { P(v: u8) }
+enum Either<A, B> { Left(A); Right(B) }
 fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<i64, u8> = Err(-loop { break 2 })
+    let r: Either<i64, u8> = Either.Right(-loop { break 2 })
     print(r)
 }
 
 === expect errors ===
-E0042 8:34
+E0042 9:43
 === case negated_or_later_argument_should_give_the_error_of_its_twin [4: a10] ===
 mode: checked_with_prelude
 === source ===
@@ -119,12 +120,12 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<u8, i64> = Ok(1 + -loop { break 2 })
+    let r: Result<u8, string> = Ok(1 + -loop { break 2 })
     print(r)
 }
 
 === expect errors ===
-E0042 8:37
+E0042 8:40
 === case negated_or_later_argument_should_give_the_error_of_its_twin [5: a20] ===
 mode: checked_with_prelude
 === source ===
@@ -135,12 +136,12 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<u8, i64> = Ok(1 + loop { break 300 })
+    let r: Result<u8, string> = Ok(1 + loop { break 300 })
     print(r)
 }
 
 === expect errors ===
-E0040 8:50
+E0040 8:53
 === case negated_or_later_argument_should_give_the_error_of_its_twin [6: a21] ===
 mode: checked_with_prelude
 === source ===
@@ -151,12 +152,12 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<[u8], bool> = Ok([300; 2])
+    let r: Result<[u8], string> = Ok([300; 2])
     print(r)
 }
 
 === expect errors ===
-E0040 8:37
+E0040 8:39
 === case negated_or_later_argument_should_give_the_error_of_its_twin [7: a23] ===
 mode: checked_with_prelude
 === source ===
@@ -167,12 +168,12 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<u8, i64> = Ok(1 + loop { break k })
+    let r: Result<u8, string> = Ok(1 + loop { break k })
     print(r)
 }
 
 === expect errors ===
-E0032 8:33
+E0032 8:36
 === case negated_or_later_argument_should_give_the_error_of_its_twin [8: d17] ===
 mode: checked_with_prelude
 === source ===
@@ -513,7 +514,7 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<[u8], bool> = Ok([v; 2])
+    let r: Result<[u8], string> = Ok([v; 2])
     print(r)
 }
 
@@ -527,12 +528,12 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<[u8], bool> = Ok([k; 2])
+    let r: Result<[u8], string> = Ok([k; 2])
     print(r)
 }
 
 === expect errors ===
-E0032 7:37
+E0032 7:39
 === case fill_or_sum_argument_should_keep_its_report_before_and_after [3: n509_16] ===
 mode: checked_with_prelude
 === source ===
@@ -598,7 +599,7 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<u8, i64> = Ok(v + loop { break 2 })
+    let r: Result<u8, string> = Ok(v + loop { break 2 })
     print(r)
 }
 
@@ -612,12 +613,12 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<u8, i64> = Ok(k + 1)
+    let r: Result<u8, string> = Ok(k + 1)
     print(r)
 }
 
 === expect errors ===
-E0032 7:33
+E0032 7:36
 === case fill_or_sum_argument_should_keep_its_report_before_and_after [9: n557_10] ===
 mode: checked_with_prelude
 === source ===
@@ -627,7 +628,7 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<u8, i64> = Ok({ loop { break 2 } })
+    let r: Result<u8, string> = Ok({ loop { break 2 } })
     print(r)
 }
 
@@ -641,13 +642,13 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<u8, i64> = Ok(Bx.B(v: 1) == Bx.B(v: 1) ?? 3)
+    let r: Result<u8, string> = Ok(Bx.B(v: 1) == Bx.B(v: 1) ?? 3)
     print(r)
 }
 
 === expect errors ===
-E0032 7:33
-E0048 7:47
+E0032 7:36
+E0048 7:50
 === case fill_or_sum_argument_should_keep_its_report_before_and_after [11: n557_18] ===
 mode: checked_with_prelude
 === source ===
@@ -657,7 +658,7 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<[u8], i64> = Ok([loop { break 2 }, v])
+    let r: Result<[u8], string> = Ok([loop { break 2 }, v])
     print(r)
 }
 
@@ -671,7 +672,7 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<[u8], i64> = Ok([2, loop { break 2 }])
+    let r: Result<[u8], string> = Ok([2, loop { break 2 }])
     print(r)
 }
 
@@ -699,7 +700,7 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<u8, i64> = Ok(if c == 9 { v } else { 1 + loop { break 2 } })
+    let r: Result<u8, string> = Ok(if c == 9 { v } else { 1 + loop { break 2 } })
     print(r)
 }
 
@@ -727,7 +728,7 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<u8, i64> = Ok((loop { break 2 }))
+    let r: Result<u8, string> = Ok((loop { break 2 }))
     print(r)
 }
 
@@ -771,12 +772,12 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<u8, i64> = Ok(k * loop { break 2 })
+    let r: Result<u8, string> = Ok(k * loop { break 2 })
     print(r)
 }
 
 === expect errors ===
-E0032 8:33
+E0032 8:36
 === case fill_or_sum_argument_should_keep_its_report_before_and_after [20: `-` of a call leads a sum] ===
 mode: checked_with_prelude
 === source ===
@@ -913,7 +914,7 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<[u8], bool> = Ok([5; 2])
+    let r: Result<[u8], string> = Ok([5; 2])
     print(r)
 }
 
@@ -927,7 +928,7 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<u8, i64> = Ok(1 + loop { break 2 })
+    let r: Result<u8, string> = Ok(1 + loop { break 2 })
     print(r)
 }
 
@@ -941,12 +942,12 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<u8, i64> = Ok(-loop { break 2 })
+    let r: Result<u8, string> = Ok(-loop { break 2 })
     print(r)
 }
 
 === expect errors ===
-E0042 7:33
+E0042 7:36
 === case each_ranking_cause_should_take_the_written_context [3: n557_17] ===
 mode: checked_with_prelude
 === source ===
@@ -956,7 +957,7 @@ fn main() {
     let v: u8 = 1
     let c = 1
     let k: i64 = 2
-    let r: Result<[u8], i64> = Ok([v, loop { break 2 }])
+    let r: Result<[u8], string> = Ok([v, loop { break 2 }])
     print(r)
 }
 
@@ -1178,8 +1179,8 @@ fn mkl<X>() -> [X?] { [None] }
 enum Bx<T> { B(v: T) }
 fn mkb<X>() -> Bx<X?> { mkb() }
 fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
-fn mkr<X>() -> Result<X?, bool> { Ok(None) }
-fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn mkr<X>() -> Result<X?, string> { Ok(None) }
+fn unr<T>(r: Result<T, string>) -> T { unr(r) }
 fn main() {
     let c = 1
     let o: u8? = None
@@ -1198,8 +1199,8 @@ fn mkl<X>() -> [X?] { [None] }
 enum Bx<T> { B(v: T) }
 fn mkb<X>() -> Bx<X?> { mkb() }
 fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
-fn mkr<X>() -> Result<X?, bool> { Ok(None) }
-fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn mkr<X>() -> Result<X?, string> { Ok(None) }
+fn unr<T>(r: Result<T, string>) -> T { unr(r) }
 fn main() {
     let c = 1
     let o: u8? = None
@@ -1218,8 +1219,8 @@ fn mkl<X>() -> [X?] { [None] }
 enum Bx<T> { B(v: T) }
 fn mkb<X>() -> Bx<X?> { mkb() }
 fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
-fn mkr<X>() -> Result<X?, bool> { Ok(None) }
-fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn mkr<X>() -> Result<X?, string> { Ok(None) }
+fn unr<T>(r: Result<T, string>) -> T { unr(r) }
 fn main() {
     let c = 1
     let o: u8? = None
@@ -1238,8 +1239,8 @@ fn mkl<X>() -> [X?] { [None] }
 enum Bx<T> { B(v: T) }
 fn mkb<X>() -> Bx<X?> { mkb() }
 fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
-fn mkr<X>() -> Result<X?, bool> { Ok(None) }
-fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn mkr<X>() -> Result<X?, string> { Ok(None) }
+fn unr<T>(r: Result<T, string>) -> T { unr(r) }
 fn main() {
     let c = 1
     let o: u8? = None
@@ -1258,8 +1259,8 @@ fn mkl<X>() -> [X?] { [None] }
 enum Bx<T> { B(v: T) }
 fn mkb<X>() -> Bx<X?> { mkb() }
 fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
-fn mkr<X>() -> Result<X?, bool> { Ok(None) }
-fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn mkr<X>() -> Result<X?, string> { Ok(None) }
+fn unr<T>(r: Result<T, string>) -> T { unr(r) }
 fn main() {
     let c = 1
     let o: u8? = None
@@ -1278,8 +1279,8 @@ fn mkl<X>() -> [X?] { [None] }
 enum Bx<T> { B(v: T) }
 fn mkb<X>() -> Bx<X?> { mkb() }
 fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
-fn mkr<X>() -> Result<X?, bool> { Ok(None) }
-fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn mkr<X>() -> Result<X?, string> { Ok(None) }
+fn unr<T>(r: Result<T, string>) -> T { unr(r) }
 fn main() {
     let c = 1
     let o: u8? = None
@@ -1298,13 +1299,13 @@ fn mkl<X>() -> [X?] { [None] }
 enum Bx<T> { B(v: T) }
 fn mkb<X>() -> Bx<X?> { mkb() }
 fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
-fn mkr<X>() -> Result<X?, bool> { Ok(None) }
-fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn mkr<X>() -> Result<X?, string> { Ok(None) }
+fn unr<T>(r: Result<T, string>) -> T { unr(r) }
 fn main() {
     let c = 1
     let o: u8? = None
     let w: u8? = Some(3)
-    let r: Result<i64?, bool> = Ok(first(mkl()))
+    let r: Result<i64?, string> = Ok(first(mkl()))
 }
 
 === expect errors ===
@@ -1318,8 +1319,8 @@ fn mkl<X>() -> [X?] { [None] }
 enum Bx<T> { B(v: T) }
 fn mkb<X>() -> Bx<X?> { mkb() }
 fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
-fn mkr<X>() -> Result<X?, bool> { Ok(None) }
-fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn mkr<X>() -> Result<X?, string> { Ok(None) }
+fn unr<T>(r: Result<T, string>) -> T { unr(r) }
 fn main() {
     let c = 1
     let o: u8? = None
@@ -1338,8 +1339,8 @@ fn mkl<X>() -> [X?] { [None] }
 enum Bx<T> { B(v: T) }
 fn mkb<X>() -> Bx<X?> { mkb() }
 fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
-fn mkr<X>() -> Result<X?, bool> { Ok(None) }
-fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn mkr<X>() -> Result<X?, string> { Ok(None) }
+fn unr<T>(r: Result<T, string>) -> T { unr(r) }
 fn main() {
     let c = 1
     let o: u8? = None
@@ -1358,8 +1359,8 @@ fn mkl<X>() -> [X?] { [None] }
 enum Bx<T> { B(v: T) }
 fn mkb<X>() -> Bx<X?> { mkb() }
 fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
-fn mkr<X>() -> Result<X?, bool> { Ok(None) }
-fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn mkr<X>() -> Result<X?, string> { Ok(None) }
+fn unr<T>(r: Result<T, string>) -> T { unr(r) }
 fn main() {
     let c = 1
     let o: u8? = None
@@ -1378,8 +1379,8 @@ fn mkl<X>() -> [X?] { [None] }
 enum Bx<T> { B(v: T) }
 fn mkb<X>() -> Bx<X?> { mkb() }
 fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
-fn mkr<X>() -> Result<X?, bool> { Ok(None) }
-fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn mkr<X>() -> Result<X?, string> { Ok(None) }
+fn unr<T>(r: Result<T, string>) -> T { unr(r) }
 fn main() {
     let c = 1
     let o: u8? = None
@@ -1398,8 +1399,8 @@ fn mkl<X>() -> [X?] { [None] }
 enum Bx<T> { B(v: T) }
 fn mkb<X>() -> Bx<X?> { mkb() }
 fn unb<T>(b: Bx<T>) -> T { match b { Bx.B(v) => v } }
-fn mkr<X>() -> Result<X?, bool> { Ok(None) }
-fn unr<T>(r: Result<T, bool>) -> T { unr(r) }
+fn mkr<X>() -> Result<X?, string> { Ok(None) }
+fn unr<T>(r: Result<T, string>) -> T { unr(r) }
 fn main() {
     let c = 1
     let o: u8? = None

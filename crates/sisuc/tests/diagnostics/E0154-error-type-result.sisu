@@ -1,0 +1,8 @@
+// GIVEN a result type with a parenthesized result as its error type
+// WHEN `sisu check` runs
+// THEN it reports E0154 with the built-in error-type help
+fn load() -> i64 | (string | string) {
+    panic("no")
+}
+
+fn main() {}

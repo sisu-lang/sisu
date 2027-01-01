@@ -101,7 +101,8 @@ pub(crate) enum Inlining {
 pub(crate) struct InterfaceId(pub(crate) usize);
 
 /// The prelude's language interfaces and `Range<T>`, which the compiler maps operators, `print`,
-/// interpolation, move-only structs, and iteration to by name. Only the checker sets them.
+/// interpolation, move-only structs, iteration, errors, and conversions to by name. Only the
+/// checker sets them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LangInterfaces {
     pub(crate) display: InterfaceId,
@@ -110,6 +111,8 @@ pub(crate) struct LangInterfaces {
     pub(crate) no_copy: InterfaceId,
     pub(crate) iterator: InterfaceId,
     pub(crate) iterable: InterfaceId,
+    pub(crate) error: InterfaceId,
+    pub(crate) convert: InterfaceId,
     pub(crate) range: StructId,
 }
 
@@ -367,6 +370,23 @@ impl Interface {
 /// those of the interface, and the index of the associated type among the interface's.
 pub(crate) type ChoicePlace = (InterfaceId, usize, usize);
 
+/// How a conformance meets one requirement of its interface: a method written for the target type,
+/// or the interface's default body declared in `lang.sisu`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Meets {
+    Own(FuncId),
+    Default(FuncId),
+}
+
+impl Meets {
+    /// Returns the underlying function id.
+    pub(crate) fn func(self) -> FuncId {
+        match self {
+            Self::Own(id) | Self::Default(id) => id,
+        }
+    }
+}
+
 /// The conformance of the class or enum `target` to an interface with the arguments `args`
 /// (without `Self`). `type_params` is how many type parameters of an `extend` block the target
 /// binds: they are the `Param`s of `target` and `args`. `methods` hold, in the order of the
@@ -380,7 +400,7 @@ pub(crate) struct Conformance {
     pub(crate) type_params: usize,
     pub(crate) target: Type,
     pub(crate) args: TypeArgs,
-    pub(crate) methods: Vec<FuncId>,
+    pub(crate) methods: Vec<Meets>,
     pub(crate) assoc: Vec<Option<Type>>,
     pub(crate) bounds: Vec<Vec<ParamBound>>,
     /// Per type parameter, whether the conformance allows a move-only argument (`NoCopy`).
@@ -462,7 +482,7 @@ impl Conformances {
             .enumerate()
             .flat_map(|(i, list)| {
                 list.iter()
-                    .filter(|c| c.methods.iter().all(|f| f.0 < func_limit))
+                    .filter(|c| c.methods.iter().all(|m| m.func().0 < func_limit))
                     .cloned()
                     .map(move |c| (InterfaceId(i), c))
             })
@@ -555,6 +575,7 @@ pub(crate) fn head_of(ty: Type) -> Option<Head> {
         TypeKind::Struct(id, _) => Some(Head::Struct(id)),
         TypeKind::Enum(id, _) => Some(Head::Enum(id)),
         TypeKind::Array(_) => Some(Head::Array),
+        TypeKind::String => Some(Head::String),
         _ => None,
     }
 }
@@ -1716,7 +1737,7 @@ pub(crate) fn propagate_move_only(
             p.ty.for_each_value_holder(&mut seen, &mut stack, &mut |head| match head {
                 Head::Enum(id) => holders[id.0].push(node),
                 Head::Struct(id) => holders[count + id.0].push(node),
-                Head::Interface(_) | Head::Assoc(..) | Head::Array => {}
+                Head::Interface(_) | Head::Assoc(..) | Head::Array | Head::String => {}
             });
         }
     }
@@ -3543,6 +3564,7 @@ impl Program {
             Head::Interface(id) => &self.interfaces[id.0].name,
             Head::Assoc(interface, k) => &self.interfaces[interface.0].assoc[k as usize],
             Head::Array => "[]",
+            Head::String => "string",
         }
     }
 }

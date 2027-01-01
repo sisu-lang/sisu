@@ -1,0 +1,41 @@
+// GIVEN type mismatches whose found types are result forms
+// WHEN `sisu check` reports them
+// THEN each prints with `|` and only the parentheses it needs
+enum ParseError: Error {
+    Bad
+}
+
+enum E: Error {
+    X
+}
+
+enum A: Error {
+    X
+}
+
+enum B: Error {
+    Y
+}
+
+fn f1(x: Result<i64, ParseError>) -> bool {
+    x
+}
+
+fn f2(x: Option<Result<i64, E>>) -> bool {
+    x
+}
+
+fn f3(x: Result<Option<i64>, E>) -> bool {
+    x
+}
+
+fn f4(x: Result<Result<i64, A>, B>) -> bool {
+    x
+}
+
+fn main() {
+    let _ = f1
+    let _ = f2
+    let _ = f3
+    let _ = f4
+}

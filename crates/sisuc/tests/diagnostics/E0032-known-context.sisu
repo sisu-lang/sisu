@@ -3,7 +3,7 @@ struct Two<A, B> {
     b: B
 }
 
-fn mk<E>() -> Result<i64, E> {
+fn mk<E: Error>() -> Result<i64, E> {
     Ok(1)
 }
 

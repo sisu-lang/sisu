@@ -54,7 +54,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0043](E0043.md) | error | expression without a value |
 | [E0044](E0044.md) | error | comparison of a value that is never `None` with `None` |
 | [E0047](E0047.md) | error | comparison of values of different types |
-| [E0048](E0048.md) | error | `??` on a value that is not optional |
+| [E0048](E0048.md) | error | `??` on a value that is not optional or a result |
 | [E0049](E0049.md) | error | `?.` on a value that is not optional |
 | [E0050](E0050.md) | error | a type that cannot be inferred |
 | [E0051](E0051.md) | error | `let`, `if let` or `while let` on a value that is not an enum or optional |
@@ -209,6 +209,9 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0204](E0204.md) | error | wrong closure parameter count |
 | [E0205](E0205.md) | error | wrong closure parameter mode |
 | [E0206](E0206.md) | error | syntax from another language |
+| [E0207](E0207.md) | error | result with more than one error type |
+| [E0208](E0208.md) | error | `any Error` as the error type of a result |
+| [E0209](E0209.md) | error | result that is not used |
 | [W0001](W0001.md) | warning | unreachable code |
 | [W0002](W0002.md) | warning | variable that is never reassigned |
 | [W0003](W0003.md) | warning | `todo` left in the program |

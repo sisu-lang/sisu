@@ -1,0 +1,31 @@
+error[E0026]: `Error` is a built-in interface
+ --> E0026-error.sisu:4:11
+  |
+4 | interface Error {}
+  |           ^^^^^
+
+error[E0026]: `Convert` is a built-in interface
+ --> E0026-error.sisu:6:11
+  |
+6 | interface Convert<T> {
+  |           ^^^^^^^
+
+error[E0026]: `Error` is a built-in interface
+  --> E0026-error.sisu:10:6
+   |
+10 | enum Error {
+   |      ^^^^^
+
+error[E0034]: `Error` is already an interface
+  --> E0026-error.sisu:10:6
+   |
+10 | enum Error {
+   |      ^^^^^
+   |
+  ::: E0026-error.sisu:4:11
+   |
+ 4 | interface Error {}
+   |           ----- first defined here
+
+sisu: 4 errors
+sisu: for more on a code, run `sisu explain <code>`: E0026, E0034

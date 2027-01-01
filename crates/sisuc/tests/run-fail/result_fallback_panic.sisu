@@ -1,0 +1,11 @@
+// GIVEN a failing `i64 | string` result
+// WHEN `??` runs with `panic("no")` on the right side
+// THEN the program panics with exit code 101
+fn fail_i64() -> i64 | string {
+    Err("boom")
+}
+
+fn main() {
+    let r = fail_i64()
+    print(r ?? panic("no"))
+}

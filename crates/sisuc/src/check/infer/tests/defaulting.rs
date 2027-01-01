@@ -1266,6 +1266,7 @@ fn leaf_part_and_leaf_fits_should_handle_nested_arrays_params_and_nominals() {
     assert_eq!(
         leaf_part(
             &table,
+            None,
             Type::optional(param),
             hole,
             Type::array(Type::I64),
@@ -1276,6 +1277,7 @@ fn leaf_part_and_leaf_fits_should_handle_nested_arrays_params_and_nominals() {
     assert_eq!(
         leaf_part(
             &table,
+            None,
             Type::optional(other),
             hole,
             Type::array(Type::I64),
@@ -1284,7 +1286,7 @@ fn leaf_part_and_leaf_fits_should_handle_nested_arrays_params_and_nominals() {
         None
     );
     assert_eq!(
-        leaf_part(&table, Type::optional(param), hole, Type::I64, 1),
+        leaf_part(&table, None, Type::optional(param), hole, Type::I64, 1),
         None
     );
 
@@ -1322,7 +1324,14 @@ fn leaf_part_and_leaf_fits_should_handle_nested_arrays_params_and_nominals() {
     let opt_arr_opt_arr_param = Type::optional(Type::array(Type::optional(Type::array(param))));
     let opt_arr_arr_i64 = Type::optional(Type::array(Type::array(Type::I64)));
     assert_eq!(
-        leaf_part(&table, opt_arr_opt_arr_param, hole, opt_arr_arr_i64, 1),
+        leaf_part(
+            &table,
+            None,
+            opt_arr_opt_arr_param,
+            hole,
+            opt_arr_arr_i64,
+            1
+        ),
         None
     );
     assert!(!leaf_fits(opt_arr_opt_arr_param, opt_arr_arr_i64, 1));
@@ -1906,4 +1915,65 @@ fn defaulting_helpers_should_handle_function_trie_wild_and_matching_edges() {
     assert!(!table.types_match_defaulting(fn_int_v, fn_two, &mut state));
     assert!(!table.types_match_defaulting(fn_int_v, fn_bool, &mut state));
     assert!(table.types_match_defaulting(fn_int_v, fn_i64, &mut state));
+}
+
+#[test]
+fn leaf_part_should_handle_result_and_array_layers() {
+    // GIVEN a result enum id, a hole parameter, another parameter, and an open variable
+    let hole = Symbol::intern("T");
+    let param = Type::intern(TypeKind::Param(hole, MARK_INDEX));
+    let other = Type::intern(TypeKind::Param(Symbol::intern("U"), MARK_INDEX));
+    let res_id = tir::EnumId(99);
+    let res = |ok| {
+        Type::intern(TypeKind::Enum(
+            res_id,
+            TypeArgs::intern(&[ok, Type::STRING]),
+        ))
+    };
+    let mut table = Table::default();
+    let open = table.fresh(Kind::Any, at(1));
+
+    // WHEN `leaf_part` matches result, array, optional, and mismatched inner types
+    // THEN matching layers return the leaf and mismatched layers return `None`
+    assert_eq!(
+        leaf_part(&table, Some(res_id), res(param), hole, res(Type::I64), 1),
+        Some(Type::I64)
+    );
+    assert_eq!(
+        leaf_part(
+            &table,
+            Some(res_id),
+            res(param),
+            hole,
+            Type::array(Type::I64),
+            1
+        ),
+        Some(Type::array(Type::I64))
+    );
+    assert_eq!(
+        leaf_part(&table, Some(res_id), res(param), hole, open, 1),
+        None
+    );
+    assert_eq!(
+        leaf_part(
+            &table,
+            Some(res_id),
+            res(other),
+            hole,
+            Type::optional(Type::I64),
+            1
+        ),
+        None
+    );
+    assert_eq!(
+        leaf_part(
+            &table,
+            Some(res_id),
+            res(open),
+            hole,
+            Type::optional(Type::I64),
+            1
+        ),
+        None
+    );
 }

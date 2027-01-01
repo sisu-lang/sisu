@@ -181,7 +181,7 @@ fn g<T>(x: T?, y: T) -> T { y }\n\
 fn f<T>(x: [T], y: T) -> T { y }\n\
 fn h<T>(a: T, b: T?) -> T { a }\n\
 fn bad(x: i64) -> u8 { 1 }\n\
-fn show(r: Result<u8, bool>) {}\n\
+fn show(r: Result<u8, string>) {}\n\
 fn u() {}\n\
 interface Seen {\n\
     fn seen(self) -> i64\n\
@@ -335,8 +335,8 @@ fn join_should_keep_the_result_that_main_gives() {
         ("let x = [a, 1 + 2]", "[u8]"),
         ("let x = loop { if c { break a }; break 1 + 2 }", "u8"),
         (
-            "let x: Result<[u8], bool> = Ok(dbg([7]))",
-            "Result<[u8], bool>",
+            "let x: Result<[u8], string> = Ok(dbg([7]))",
+            "[u8] | string",
         ),
         ("let x: [u8] = id([5; 2])", "[u8]"),
         ("let x: u8 = id(1 + loop { break 2 })", "u8"),
@@ -860,14 +860,8 @@ fn if_and_match_should_join_in_each_order() {
             "let x = if c { Boxed(v: 1) } else { Boxed(v: a) }",
             "Boxed<u8>",
         ),
-        (
-            "let x = if c { Ok(1) } else { Err(\"s\") }",
-            "Result<i64, string>",
-        ),
-        (
-            "let x = if c { Err(\"s\") } else { Ok(1) }",
-            "Result<i64, string>",
-        ),
+        ("let x = if c { Ok(1) } else { Err(\"s\") }", "i64 | string"),
+        ("let x = if c { Err(\"s\") } else { Ok(1) }", "i64 | string"),
         (
             "let tt: Two<u8?, u8?> = Two(a: None, b: None)\nlet x = if c { dup(1) } else { tt }",
             "Two<u8?, u8?>",

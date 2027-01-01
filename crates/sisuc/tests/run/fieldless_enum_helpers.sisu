@@ -71,6 +71,8 @@ struct Cell {
     k: Kind
 }
 
+extend Kind: Error {}
+
 // `!b` gives the other result, and the `match` turns it back.
 fn res(b: bool, levels: i64) -> Result<Kind, Kind> {
     if levels == 0 {

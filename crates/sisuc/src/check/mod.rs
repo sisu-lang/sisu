@@ -81,9 +81,7 @@ use infer::{WriteBack, Written};
 use interface::{
     AppliedBound, Bounds, InterfaceInfo, PendingBound, Required, Scope, Slot, Waiting,
 };
-use names::{
-    ConstantId, ItemId, NameMaps, Position, Resolved, is_language_interface, is_language_struct,
-};
+use names::{ConstantId, ItemId, NameMaps, Position, Resolved};
 use prelude::PRELUDE;
 use reports::{Diagnostics, Reported};
 pub(crate) use unused_names::is_judged;
@@ -221,6 +219,7 @@ enum Holder {
     Enum(tir::EnumId),
     Interface(tir::InterfaceId),
     Array,
+    String,
     Number(crate::number::NumberType),
 }
 
@@ -603,6 +602,8 @@ struct DeferredAsType {
     layers: usize,
     /// Whether the name is in an alias body.
     alias: bool,
+    /// Whether the name is `Error`, written as the error type of a result.
+    error_type: bool,
 }
 
 /// The program's text and the positions the lexer and parser found in it; never changes.
@@ -851,6 +852,8 @@ struct Checker<'src> {
     enums: Vec<EnumInfo>,
     /// Indexed by `InterfaceId`, so a duplicate interface has requirements of its own.
     interfaces: Vec<InterfaceInfo>,
+    /// Default requirement bodies declared in `lang.sisu`: `(interface, req_idx, name, func)`.
+    default_requirements: Vec<(tir::InterfaceId, usize, Symbol, tir::FuncId)>,
     /// For each method that meets a requirement, its interfaces: a call of it uses them.
     meets: FxHashMap<tir::FuncId, Vec<tir::InterfaceId>>,
     /// The methods that a conformance names for a requirement, also those that do not meet it. A
@@ -1709,18 +1712,26 @@ pub(crate) fn check_with_mode<'src>(
     let items: Vec<&ast::Item> = (program.items.iter())
         .chain(prelude.program.items.iter().filter(|item| !option(item)))
         .collect();
-    let declared = checker.declare_items(&items, program.items.len(), &program.broken);
+    let (declared, defaults) = checker.declare_items(&items, program.items.len(), &program.broken);
     checker.fold_constants(&items);
     (checker.lowered_enums, checker.lowered_structs) = checker.lower_types();
     for d in payload_limit::diagnostics(&checker.lowered_enums, &checker.lowered_structs, &[]) {
         checker.diagnostics.error(d);
     }
     checker.check_main(&declared, &program.broken, mode, has_broken_test_attr);
-    checker.closures.reset(declared.len());
+    checker.closures.reset(declared.len() + defaults.len());
     // Every body is checked, so this collects into a `Vec` before it gives up on a `None`.
     let mut functions: Vec<_> = (declared.iter().enumerate())
         .map(|(i, &(f, owner))| checker.method_or_function(f, tir::FuncId(i), owner))
         .collect();
+    let self_param_ty = Type::intern(TypeKind::Param(Symbol::intern("Self"), 0));
+    functions.extend((defaults.iter().enumerate()).map(|(i, f)| {
+        checker.method_or_function(
+            f,
+            tir::FuncId(declared.len() + i),
+            SelfType::Known(self_param_ty),
+        )
+    }));
     let lifted = std::mem::take(&mut checker.closures.lifted);
     functions.extend(lifted);
     let unbuilt = std::mem::take(&mut checker.unbuilt);
@@ -1927,6 +1938,7 @@ impl<'src> Checker<'src> {
             structs: Vec::new(),
             enums: Vec::new(),
             interfaces: Vec::new(),
+            default_requirements: Vec::new(),
             meets: FxHashMap::default(),
             named_for_requirement: FxHashSet::default(),
             plain_self_requirement: FxHashSet::default(),
@@ -2150,11 +2162,20 @@ impl<'src> Checker<'src> {
             }
             for (ty, at, value) in deferred_prints {
                 let resolved = self.normalize_concrete(table.default_open(ty));
-                if matches!(resolved.kind(), TypeKind::Optional(_))
-                    && !resolved.holds_infer()
-                    && !table.reported_open(ty)
-                {
-                    self.warn(DiagnosticKind::PrintsOptional { value, at });
+                if !resolved.holds_infer() && !table.reported_open(ty) {
+                    if matches!(resolved.kind(), TypeKind::Optional(_)) {
+                        self.warn(DiagnosticKind::PrintsOptional {
+                            value,
+                            at,
+                            result: false,
+                        });
+                    } else if self.result_args(resolved).is_some() {
+                        self.warn(DiagnosticKind::PrintsOptional {
+                            value,
+                            at,
+                            result: true,
+                        });
+                    }
                 }
             }
             debug_assert!(
@@ -2345,7 +2366,7 @@ impl Checker<'_> {
         items: &[&'a ast::Item],
         user_items: usize,
         broken: &[ast::Broken],
-    ) -> Vec<(&'a ast::Function, SelfType)> {
+    ) -> (Vec<(&'a ast::Function, SelfType)>, Vec<ast::Function>) {
         self.collect_names(items, user_items, broken);
         self.lang = self.language_interfaces();
         self.conformances
@@ -2354,6 +2375,7 @@ impl Checker<'_> {
         self.resolve_aliases();
         self.interface_signatures(items);
         let declared = self.collect_signatures(items);
+        let defaults = self.collect_default_methods(items);
         // The first queries for a generated conformance come before the bodies, in
         // `conformances`, so the enums that a query must not expand are known first: those that
         // grow, and those no value can be built of. Each has its own error, which stands alone.
@@ -2368,7 +2390,79 @@ impl Checker<'_> {
             .set_move_only(move_only_structs, move_only_enums);
         self.conformances(items);
         self.collect_ambiguous_methods();
-        declared
+        (declared, defaults)
+    }
+
+    /// Registers `lang.sisu` default requirement bodies as standalone generic methods and stores
+    /// their `FuncId`s on `RequirementInfo::default`.
+    fn collect_default_methods(&mut self, items: &[&ast::Item]) -> Vec<ast::Function> {
+        let mut defaults = Vec::new();
+        for item in items {
+            let ast::Item::Interface(interface) = item else {
+                continue;
+            };
+            if !crate::front_end::in_lang(interface.name.span) {
+                continue;
+            }
+            let Some(iface_idx) =
+                (self.interfaces.iter()).position(|info| info.name.span == interface.name.span)
+            else {
+                continue;
+            };
+            let iface_id = tir::InterfaceId(iface_idx);
+            for (r, req) in interface.methods.iter().enumerate() {
+                let Some(body) = req.default_body.clone() else {
+                    continue;
+                };
+                let func = tir::FuncId(self.signatures.len());
+                let info = &self.interfaces[iface_id.0];
+                let req_info = &info.requirements[r];
+                let mut type_params = info.type_params.clone();
+                type_params.extend_from_slice(&req_info.own);
+                self.signatures.push(Signature {
+                    name: format!("{}.{}", info.name.name, req.name.name),
+                    type_params,
+                    own: req_info.own.len(),
+                    bounds: req_info.bounds.clone(),
+                    params: req_info.params.clone(),
+                    modes: req_info.modes.clone(),
+                    self_mode: if req_info.self_mut.is_some() {
+                        ast::ParamMode::Mut
+                    } else {
+                        ast::ParamMode::Plain
+                    },
+                    self_span: Some(req.self_param),
+                    param_names: req_info.param_names.clone(),
+                    ret: req_info.ret,
+                    anys: Vec::new(),
+                    param_shown: vec![None; req_info.params.len()],
+                    ret_shown: None,
+                    param_spans: req_info.params_at.clone(),
+                    ret_span: req_info.ret_at,
+                    span: req.name.span,
+                    header: req.span,
+                    conformance: None,
+                    extension: None,
+                    facts: Facts::default(),
+                });
+                self.interfaces[iface_id.0].requirements[r].default = Some(func);
+                self.default_requirements
+                    .push((iface_id, r, req.name.name, func));
+                defaults.push(ast::Function {
+                    attrs: req.attrs.clone(),
+                    name: req.name.clone(),
+                    type_params: req.type_params.clone(),
+                    angles: req.angles,
+                    self_param: Some(req.self_param),
+                    mut_self: req.mut_self.clone(),
+                    params: req.params.clone(),
+                    ret: req.ret.clone(),
+                    body,
+                    span: req.span,
+                });
+            }
+        }
+        defaults
     }
 
     /// Collects every method name that two or more interfaces or conformances can answer.
@@ -2472,6 +2566,8 @@ impl Checker<'_> {
             no_copy: find("NoCopy"),
             iterator: find("Iterator"),
             iterable: find("Iterable"),
+            error: find("Error"),
+            convert: find("Convert"),
             range: find_struct("Range"),
         }
     }
@@ -2643,6 +2739,20 @@ impl Checker<'_> {
         reason = "one arm per kind of item, so the names of all of them are collected in one place"
     )]
     fn collect_names(&mut self, items: &[&ast::Item], user_items: usize, broken: &[ast::Broken]) {
+        for item in &items[user_items..] {
+            match item {
+                ast::Item::Interface(interface)
+                    if crate::front_end::in_lang(interface.name.span) =>
+                {
+                    self.names
+                        .add_lang_name(interface.name.name, BuiltIn::Interface);
+                }
+                ast::Item::Struct(s) if crate::front_end::in_lang(s.name.span) => {
+                    self.names.add_lang_name(s.name.name, BuiltIn::Type);
+                }
+                _ => {}
+            }
+        }
         self.prelude_functions = prelude_function_names(items[user_items..].iter().copied());
         let mut first = FxHashMap::default();
         // The top-level items that a prelude function's name rejected, and the items that
@@ -2861,12 +2971,10 @@ impl Checker<'_> {
     /// it, so that its uses do not cascade. The prelude's own declarations take the language
     /// interfaces' names as well, in the interface names.
     fn built_in(&mut self, name: &ast::Ident) -> bool {
-        let kind = if built_in_type(name.name.as_str()).is_some()
-            || (!name.span.in_prelude() && is_language_struct(name.name.as_str()))
-        {
+        let kind = if built_in_type(name.name.as_str()).is_some() {
             Some(BuiltIn::Type)
-        } else if !name.span.in_prelude() && is_language_interface(name.name.as_str()) {
-            Some(BuiltIn::Interface)
+        } else if !name.span.in_prelude() {
+            self.names.lang_name(name.name)
         } else {
             None
         };
@@ -2929,8 +3037,7 @@ impl Checker<'_> {
             // code reads. A built-in type never gets here: `built_in` keeps a user item of its
             // name out of `first`, as `first_callable` does for a prelude function.
             if name.span.in_prelude() && !span.in_prelude() {
-                return is_language_interface(name.name.as_str())
-                    || is_language_struct(name.name.as_str());
+                return self.names.is_lang_name(name.name);
             }
             self.report_redeclared(first, kind, owner, name);
             return false;
@@ -3021,7 +3128,11 @@ impl Checker<'_> {
         let owner = self.holder_info(holder).type_params.clone();
         let receiver = Type::intern(match holder {
             Holder::Struct(id) => TypeKind::Struct(id, own_args(&owner)),
-            Holder::Enum(_) | Holder::Interface(_) | Holder::Array | Holder::Number(_) => {
+            Holder::Enum(_)
+            | Holder::Interface(_)
+            | Holder::Array
+            | Holder::String
+            | Holder::Number(_) => {
                 unreachable!("`collect_signatures` should pass only a struct")
             }
         });
@@ -3067,6 +3178,7 @@ impl Checker<'_> {
                             Holder::Enum(_)
                             | Holder::Interface(_)
                             | Holder::Array
+                            | Holder::String
                             | Holder::Number(_) => {
                                 unreachable!("`collect_signatures` should pass only a struct")
                             }
@@ -3118,7 +3230,11 @@ impl Checker<'_> {
     pub(super) fn holder_info(&mut self, holder: Holder) -> &mut ClassInfo {
         match holder {
             Holder::Struct(id) => &mut self.structs[id.0],
-            Holder::Enum(_) | Holder::Interface(_) | Holder::Array | Holder::Number(_) => {
+            Holder::Enum(_)
+            | Holder::Interface(_)
+            | Holder::Array
+            | Holder::String
+            | Holder::Number(_) => {
                 unreachable!("`collect_signatures` should pass only a struct")
             }
         }
@@ -3366,6 +3482,7 @@ impl Checker<'_> {
             },
             ast::TypeKind::Member { base, name } => self.member_type(ty, base, name)?,
             ast::TypeKind::Any(interface) => self.resolve_any(interface)?,
+            ast::TypeKind::Result { ok, errs } => self.result_type(ok, errs)?,
             ast::TypeKind::Function { params, ret } => {
                 let mut param_tys = Vec::with_capacity(params.len());
                 let mut modes = Vec::with_capacity(params.len());
@@ -3377,13 +3494,193 @@ impl Checker<'_> {
                 Type::function(&param_tys, ret_ty, &modes)
             }
         };
-        // Only an applied name can be an instance that grows: a plain name has no arguments.
-        // Arguments on a parameter or a built-in type are E0137, and no instance has that type.
-        if let (Some(written), ast::TypeKind::Applied(applied)) = (&mut self.written, &ty.kind) {
-            // Without the `?`: the type that grows is the instance, not the optional of it.
-            written.push((named, Span::new(ty.span.start(), applied.angles.end())));
+        // Only an applied name or a result can be an instance that grows: a plain name has no
+        // arguments. Arguments on a parameter or a built-in type are E0137, and no instance has
+        // that type. Without `?`: the type that grows is the instance, not the optional of it.
+        if let Some(written) = &mut self.written {
+            match &ty.kind {
+                ast::TypeKind::Applied(applied) => {
+                    written.push((named, Span::new(ty.span.start(), applied.angles.end())));
+                }
+                ast::TypeKind::Result { .. } => written.push((named, ty.bare)),
+                _ => {}
+            }
         }
         Ok((0..ty.optional).fold(named, |ty, _| optional_of(ty)))
+    }
+
+    /// The prelude's `Result` enum id, when present and valid.
+    pub(super) fn result_id(&self) -> Option<tir::EnumId> {
+        match self.names.enum_id(Symbol::RESULT) {
+            Some(Declared::Known(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Whether `id` is the prelude's `Result` enum.
+    pub(super) fn is_result(&self, id: tir::EnumId) -> bool {
+        self.result_id() == Some(id)
+    }
+
+    /// The `(ok, err)` types when `ty` is an instance of the prelude's `Result`.
+    pub(super) fn result_args(&self, ty: Type) -> Option<(Type, Type)> {
+        let TypeKind::Enum(id, args) = ty.kind() else {
+            return None;
+        };
+        if !self.is_result(id) {
+            return None;
+        }
+        let &[ok, err] = args.get() else {
+            return None;
+        };
+        Some((ok, err))
+    }
+
+    /// The type that one wrapper makes a `want`: the payload of `T?`, or the success of `T | E`.
+    /// Where `want` is expected, a value of this type gets that wrapper (see `wrap_payload`).
+    pub(super) fn one_layer(&self, want: Type) -> Option<Type> {
+        one_layer_with(want, self.result_id())
+    }
+
+    /// `one_layer(want)` paired with the `Conversion` step that wraps it (`Wrap` or `Ok(want)`).
+    pub(super) fn one_wrap(&self, want: Type) -> Option<(Type, any::Conversion)> {
+        let payload = self.one_layer(want)?;
+        let step = if matches!(want.kind(), TypeKind::Optional(_)) {
+            any::Conversion::Wrap
+        } else {
+            any::Conversion::Ok(want)
+        };
+        Some((payload, step))
+    }
+
+    /// Resolves the target type inside `Conversion::Ok`, leaving other steps unchanged.
+    pub(super) fn resolve_step(&self, step: any::Conversion) -> any::Conversion {
+        match step {
+            any::Conversion::Ok(want) => any::Conversion::Ok(self.table.resolve(want)),
+            other => other,
+        }
+    }
+
+    /// The number of leading optional or result wrapper layers on `ty`.
+    pub(super) fn wrapper_depth(&self, mut ty: Type) -> usize {
+        let mut depth = 0;
+        loop {
+            ty = self.table.resolve(ty);
+            let Some(inner) = self.one_layer(ty) else {
+                return depth;
+            };
+            depth += 1;
+            ty = inner;
+        }
+    }
+
+    /// `e`, a value of `one_layer(want)`, in the one wrapper that makes it a `want`: `Some` for an
+    /// optional, `Ok` for a result.
+    pub(super) fn wrap_payload(&self, e: tir::Expr, want: Type) -> tir::Expr {
+        let TypeKind::Enum(id, _) = want.kind() else {
+            return wrap(e, want);
+        };
+        if !self.is_result(id) {
+            return wrap(e, want);
+        }
+        let (_, variant) = self
+            .result_variant(Symbol::OK)
+            .expect("a result type should come with the prelude's `Ok`");
+        let span = e.span;
+        let kind = tir::ExprKind::Variant {
+            id,
+            variant,
+            args: vec![e],
+        };
+        tir::Expr::new(kind, want, span)
+    }
+
+    /// Makes a block of type `T` one of `ty`, the optional or the result of `T`, by wrapping its
+    /// value. A block with no value is a `unit`: it gets a `unit` at `span` as its value first.
+    pub(super) fn wrap_block(&self, block: &mut CheckedBlock, ty: Type, span: Span) {
+        match block {
+            Ok(block) => {
+                let value = (block.value.take()).map_or_else(
+                    || tir::Expr::new(tir::ExprKind::Unit, Type::UNIT, span),
+                    |value| *value,
+                );
+                block.value = Some(Box::new(self.wrap_payload(value, ty)));
+                block.ty = ty;
+            }
+            Err(poisoned) => poisoned.ty = Some(ty),
+        }
+    }
+
+    /// Builds `Result<ok, err>` when the prelude's `Result` enum is available.
+    pub(super) fn result_instance(&self, ok: Type, err: Type) -> Option<Type> {
+        let id = self.result_id()?;
+        Some(Type::intern(TypeKind::Enum(
+            id,
+            TypeArgs::intern(&[ok, err]),
+        )))
+    }
+
+    /// Resolves `ty` in the error position of a result, giving bare `Error` the error-type help.
+    fn resolve_error_side(&mut self, ty: &ast::TypeExpr) -> Result<Type, Reported> {
+        if let ast::TypeKind::Name(name) = &ty.kind
+            && let Resolved::Item(ItemId::Interface(id)) =
+                self.meaning(*name, names::Site::new(Position::Type, false))
+            && id == self.lang.error
+        {
+            self.deprecated_item(ty.bare, Resolved::Item(ItemId::Interface(id)));
+            return Err(self.interface_as_type(id, name.to_string(), ty, ty.bare, true));
+        }
+        self.resolve(ty)
+    }
+
+    /// The prelude's `Result<ok, err>`, which `ok | err` writes. A chain with more than one error
+    /// type is reported at its second `|`, and its parts are resolved for their own errors only.
+    fn result_type(
+        &mut self,
+        ok: &ast::TypeExpr,
+        errs: &[(ast::TypeExpr, Span)],
+    ) -> Result<Type, Reported> {
+        let ok_type = self.resolve(ok);
+        let err_types: Vec<Result<Type, Reported>> = errs
+            .iter()
+            .map(|(err, _)| self.resolve_error_side(err))
+            .collect();
+        if let [_, (second, bar), ..] = errs {
+            return Err(self.error(DiagnosticKind::OneErrorType {
+                second: bar.to(second.span),
+            }));
+        }
+        let (ok_type, err_type) = (ok_type?, err_types[0]?);
+        let Some(id) = self.result_id() else {
+            return Err(self.proof(ok.span)); // proof: missing prelude `Result`
+        };
+        self.reaches_prelude(id.0 >= self.prelude.enums, ok.span);
+        let ty = Type::intern(TypeKind::Enum(id, TypeArgs::intern(&[ok_type, err_type])));
+        let err_expr = &errs[0].0;
+        self.bounded(
+            self.enums[id.0].bounded,
+            ty,
+            &[ok.clone(), err_expr.clone()],
+        )?;
+        Ok(ty)
+    }
+
+    /// Resolves enum type arguments for `id`, marking `Result`'s error argument so a bare `Error`
+    /// there receives the error-type help.
+    fn enum_args(
+        &mut self,
+        id: tir::EnumId,
+        ident: &ast::Ident,
+        declared: &[Symbol],
+        args: &[ast::TypeExpr],
+        angles: Span,
+    ) -> Result<TypeArgs, Reported> {
+        if !self.is_result(id) || args.len() != 2 {
+            return self.type_args(ident, declared, args, angles);
+        }
+        let ok = self.resolve(&args[0]);
+        let err = self.resolve_error_side(&args[1]);
+        Ok(TypeArgs::intern(&[ok?, err?]))
     }
 
     /// The type `name`, written in `ty` with the type arguments `args` in `angles`.
@@ -3439,7 +3736,7 @@ impl Checker<'_> {
             }
             Resolved::Item(ItemId::Alias(id)) => self.alias(id, ty, name, args, angles),
             Resolved::Item(ItemId::Interface(id)) => {
-                Err(self.interface_as_type(id, name.to_string(), ty, ident().span))
+                Err(self.interface_as_type(id, name.to_string(), ty, ident().span, false))
             }
             Resolved::BuiltinType(named) => plain(self, named),
             Resolved::Item(ItemId::Struct(id)) => {
@@ -3462,7 +3759,7 @@ impl Checker<'_> {
                     TypeArgs::NONE
                 } else {
                     let declared = self.enums[id.0].type_params.clone();
-                    self.type_args(&ident(), &declared, args, angles)?
+                    self.enum_args(id, &ident(), &declared, args, angles)?
                 };
                 let ty = Type::intern(TypeKind::Enum(id, list));
                 self.bounded(self.enums[id.0].bounded, ty, args)?;
@@ -3672,19 +3969,24 @@ impl Checker<'_> {
                 c.any_block(&mut body, want, value_span(&f.body), c.returns());
             }
             if let Some(want) = ret
-                && let TypeKind::Optional(payload) = want.kind()
+                && let Some(payload) = c.one_layer(want)
                 && block_type(&body).map(|ty| c.resolved(ty)) == Some(payload)
             {
                 // A `unit` body is a value of a `unit?` function only when it ends in one: a
                 // valueless `if` is E0043, and an empty body or an `if` without an `else` gets
                 // E0031, as an `i64?` body does. An `if` without an `else` lower down in the
-                // value is E0043 (see `lift_block`).
+                // value is E0043 (see `lift_block`). A `unit | E` body that reaches its end
+                // succeeds.
                 let valueless = (body.as_ref().ok())
                     .and_then(|block| block.value.as_deref())
                     .and_then(|e| c.valueless(e));
+                let result = !matches!(want.kind(), TypeKind::Optional(_));
                 if let Some((at, if_let)) = valueless {
                     body = Err(Poisoned::untyped(c.no_value(at, expr::no_else(if_let))));
-                } else if payload != Type::UNIT || tail(&f.body).is_some_and(|e| !without_else(e)) {
+                } else if payload != Type::UNIT
+                    || result
+                    || tail(&f.body).is_some_and(|e| !without_else(e))
+                {
                     c.lift_block(&mut body, want, value_span(&f.body));
                 }
             }
@@ -4025,6 +4327,7 @@ impl Checker<'_> {
                 .name
                 .as_str(),
             Head::Array => "[]",
+            Head::String => "string",
         }
     }
 
@@ -4048,6 +4351,19 @@ impl Checker<'_> {
         let want_name = self.want_name(span, want);
         let got_name = self.type_name(got);
         let same_iterator_name = self.same_iterator_name(want, got, &want_name, &got_name);
+        // A value two wrappers short, one of them `Ok`, gets the outer one written. Two `?`
+        // layers keep the help of `layers` instead.
+        let wrap = (self.one_layer(want))
+            .filter(|&inner| self.one_layer(inner) == Some(got) && !beyond_one_layer(want, got))
+            .zip(source)
+            .map(|(_, e)| MismatchFix::Wrap {
+                wrapper: if matches!(want.kind(), TypeKind::Optional(_)) {
+                    "Some"
+                } else {
+                    "Ok"
+                },
+                value: e.span,
+            });
         DiagnosticKind::Mismatch {
             want: Expected::Types(vec![want_name]),
             got: got_name,
@@ -4065,6 +4381,7 @@ impl Checker<'_> {
                 .and_then(|(to, e)| {
                     format_conversion(self.source, to, e.span).map(MismatchFix::Convert)
                 })
+                .or(wrap)
                 .or_else(|| self.wrap_in_closure_help(source, want, got)),
             conversion,
             layers: beyond_one_layer(want, got),
@@ -4200,26 +4517,24 @@ fn beyond_one_layer(ty: Type, inner: Type) -> bool {
     false
 }
 
+/// The type that one wrapper makes a `want`: the payload of `T?`, or the success of `T | E` when
+/// `result` is the prelude's `Result` enum id.
+pub(super) fn one_layer_with(want: Type, result: Option<tir::EnumId>) -> Option<Type> {
+    if let TypeKind::Optional(payload) = want.kind() {
+        Some(payload)
+    } else if let TypeKind::Enum(id, args) = want.kind()
+        && result == Some(id)
+    {
+        args.get().first().copied()
+    } else {
+        None
+    }
+}
+
 /// `e`, of type `T`, where its optional `ty` is expected.
 fn wrap(e: tir::Expr, ty: Type) -> tir::Expr {
     let span = e.span;
     tir::Expr::new(tir::ExprKind::Wrap(Box::new(e)), ty, span)
-}
-
-/// Makes a block of type `T` one of the optional `ty` by wrapping its value. A block with no value
-/// is a `unit`: it gets a `unit` at `span` as its value first.
-fn wrap_block(block: &mut CheckedBlock, ty: Type, span: Span) {
-    match block {
-        Ok(block) => {
-            let value = (block.value.take()).map_or_else(
-                || tir::Expr::new(tir::ExprKind::Unit, Type::UNIT, span),
-                |value| *value,
-            );
-            block.value = Some(Box::new(wrap(value, ty)));
-            block.ty = ty;
-        }
-        Err(poisoned) => poisoned.ty = Some(ty),
-    }
 }
 
 /// The names of the free functions among the prelude's `items`.

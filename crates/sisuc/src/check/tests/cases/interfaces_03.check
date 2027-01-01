@@ -5087,9 +5087,6 @@ fn main() {
     let k = Kelvin(d: 1.0)
     let f: Fahrenheit = c.convert()
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Fahrenheit {
     d: f64
 }
@@ -5122,9 +5119,6 @@ fn main() {
     let c = Celsius(d: 1.0)
     let k = Kelvin(d: 1.0)
     let _ = take_kelvin(c.convert())
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Fahrenheit {
     d: f64
@@ -5162,9 +5156,6 @@ fn main() {
     let k = Kelvin(d: 1.0)
     let _ = kelvin_of(c)
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Fahrenheit {
     d: f64
 }
@@ -5197,9 +5188,6 @@ fn main() {
     let c = Celsius(d: 1.0)
     let k = Kelvin(d: 1.0)
     let _ = Holder(k: c.convert())
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Fahrenheit {
     d: f64
@@ -5236,9 +5224,6 @@ fn main() {
     let c = Celsius(d: 1.0)
     let k = Kelvin(d: 1.0)
     let _ = to(c)
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Fahrenheit {
     d: f64
@@ -5278,9 +5263,6 @@ fn main() {
     let k = Kelvin(d: 1.0)
     let _ = both(c)
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Fahrenheit {
     d: f64
 }
@@ -5313,9 +5295,6 @@ fn main() {
     let c = Celsius(d: 1.0)
     let k = Kelvin(d: 1.0)
     let f: Fahrenheit? = c.convert()
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Fahrenheit {
     d: f64
@@ -5350,9 +5329,6 @@ fn main() {
     let k = Kelvin(d: 1.0)
     let _ = take(c.convert(), k)
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Fahrenheit {
     d: f64
 }
@@ -5385,9 +5361,6 @@ fn main() {
     let c = Celsius(d: 1.0)
     let k = Kelvin(d: 1.0)
     let _ = unbox(Box(value: c.convert()), k)
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Fahrenheit {
     d: f64
@@ -5434,9 +5407,6 @@ fn main() {
     let k = Kelvin(d: 1.0)
     let _ = take(Meter(d: 1.0).convert(1), k)
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Fahrenheit {
     d: f64
 }
@@ -5482,9 +5452,6 @@ fn main() {
     let k = Kelvin(d: 1.0)
     let _ = take(Meter(d: 1.0).pick<i64>(1), k)
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Fahrenheit {
     d: f64
 }
@@ -5526,9 +5493,6 @@ fn main() {
     let k = Kelvin(d: 1.0)
     let _ = fed(Probe(d: 1.0))
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Fahrenheit {
     d: f64
 }
@@ -5564,9 +5528,6 @@ fn main() {
     let c = Celsius(d: 1.0)
     let k = Kelvin(d: 1.0)
     let n: i64 = Box(value: 1).convert()
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Fahrenheit {
     d: f64
@@ -5608,9 +5569,6 @@ fn main() {
     let s: string = Box(value: 1).convert()
     let n: i64 = Box(value: 1).convert()
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Fahrenheit {
     d: f64
 }
@@ -5650,9 +5608,6 @@ fn main() {
     let k = Kelvin(d: 1.0)
     let a: [i64] = Box(value: 1).convert()
     let n: i64 = Box(value: 1).convert()
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Fahrenheit {
     d: f64
@@ -5947,9 +5902,6 @@ fn main() {
     let f: Fahrenheit = c.convert()
     let o: Kelvin = c.convert()
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Fahrenheit {
     d: f64
 }
@@ -5987,9 +5939,6 @@ extend<T> Box<T>: Convert<T> {
 }
 fn main() {
     let n: i64 = Box(value: 1).convert()
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Fahrenheit {
     d: f64
@@ -6038,9 +5987,6 @@ interface Marker {
 interface Source {
     type Item: Same
     fn next(self) -> Item?
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Node {
     id: i64
@@ -6093,9 +6039,6 @@ interface Source {
     type Item: Same
     fn next(self) -> Item?
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Node {
     id: i64
 }
@@ -6138,9 +6081,6 @@ interface Marker {
 interface Source {
     type Item: Same
     fn next(self) -> Item?
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Node {
     id: i64
@@ -6201,9 +6141,6 @@ interface Marker {
 interface Source {
     type Item: Same
     fn next(self) -> Item?
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Node {
     id: i64
@@ -6266,9 +6203,6 @@ interface Source {
     type Item: Same
     fn next(self) -> Item?
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Node {
     id: i64
 }
@@ -6324,9 +6258,6 @@ interface Marker {
 interface Source {
     type Item: Same
     fn next(self) -> Item?
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Node {
     id: i64
@@ -6385,9 +6316,6 @@ interface Source {
     type Item: Same
     fn next(self) -> Item?
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Node {
     id: i64
 }
@@ -6440,9 +6368,6 @@ interface Source {
     type Item: Same
     fn next(self) -> Item?
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Node {
     id: i64
 }
@@ -6490,9 +6415,6 @@ interface Source {
     type Item: Same
     fn next(self) -> Item?
 }
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Node {
     id: i64
 }
@@ -6539,9 +6461,6 @@ interface Marker {
 interface Source {
     type Item: Same
     fn next(self) -> Item?
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Node {
     id: i64
@@ -6593,9 +6512,6 @@ interface Marker {
 interface Source {
     type Item: Same
     fn next(self) -> Item?
-}
-interface Convert<T> {
-    fn convert(self) -> T
 }
 struct Node {
     id: i64

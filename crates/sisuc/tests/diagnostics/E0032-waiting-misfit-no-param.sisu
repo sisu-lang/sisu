@@ -7,7 +7,11 @@ fn f<T, U>(p: Two<Result<T, string>, U>) -> T {
     panic("e")
 }
 
-fn mk<E>() -> Two<Result<i64, i64>, [E]> {
+struct BadErr: Error {
+    fn to_string(self) -> string { "bad" }
+}
+
+fn mk<E>() -> Two<Result<i64, BadErr>, [E]> {
     panic("e")
 }
 

@@ -1,0 +1,16 @@
+// GIVEN a type alias for `any Error` used as a result's error type
+// WHEN `sisu check` runs
+// THEN it reports E0208 at the alias use
+type AE = any Error
+
+enum LoadError: Error {
+    Missing
+}
+
+fn load() -> i64 | AE {
+    Err(LoadError.Missing)
+}
+
+fn main() {
+    print(load() ?? 0)
+}

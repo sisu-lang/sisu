@@ -1,7 +1,3 @@
-interface Convert<T> {
-    fn convert(self) -> T
-}
-
 interface Wide: Convert<i64> {
     fn wide(self) -> f64
 }

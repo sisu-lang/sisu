@@ -1,0 +1,14 @@
+// GIVEN a result type with an optional error type `i64 | ParseError?`
+// WHEN `sisu check` runs
+// THEN it reports E0154 suggesting `(i64 | ParseError)?`
+enum ParseError: Error {
+    Bad
+}
+
+fn load() -> i64 | ParseError? {
+    Ok(1)
+}
+
+fn main() {
+    print(load() ?? 0)
+}

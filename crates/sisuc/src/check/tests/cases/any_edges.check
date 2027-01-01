@@ -63,7 +63,7 @@ struct Two<A, B> {
     b: B
 }
 fn mka<X>() -> Two<any Source<X>, bool> { panic("e") }
-fn mkr<E>() -> Result<any Source<i64>, E> { panic("e") }
+fn mkr<E: Error>() -> Result<any Source<i64>, E> { panic("e") }
 fn g<T>(_c: Two<T, bool>, _d: Result<T, string>) -> i64 { 0 }
 fn main() { print(g(mka(), mkr())) }
 

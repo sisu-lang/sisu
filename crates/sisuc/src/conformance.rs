@@ -1920,7 +1920,7 @@ impl Unifier {
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
-    use crate::tir::{Conformance, EnumId, FuncId};
+    use crate::tir::{Conformance, EnumId};
 
     const BOX: usize = 0;
     const PAIR: usize = 1;
@@ -1961,7 +1961,7 @@ mod tests {
                     type_params,
                     target,
                     args: TypeArgs::intern(args),
-                    methods: Vec::<FuncId>::new(),
+                    methods: Vec::new(),
                     assoc: Vec::new(),
                     bounds: Vec::new(),
                     no_copy: Vec::new(),
@@ -2437,7 +2437,7 @@ mod tests {
                     type_params: 0,
                     target: circle,
                     args: tag(k),
-                    methods: Vec::<FuncId>::new(),
+                    methods: Vec::new(),
                     assoc: Vec::new(),
                     bounds: Vec::new(),
                     no_copy: Vec::new(),
@@ -2551,7 +2551,7 @@ mod tests {
                     type_params,
                     target,
                     args: TypeArgs::NONE,
-                    methods: Vec::<FuncId>::new(),
+                    methods: Vec::new(),
                     assoc,
                     bounds: Vec::new(),
                     no_copy: Vec::new(),
@@ -2662,7 +2662,7 @@ mod tests {
                     type_params,
                     target,
                     args: TypeArgs::NONE,
-                    methods: Vec::<FuncId>::new(),
+                    methods: Vec::new(),
                     assoc,
                     bounds: Vec::new(),
                     no_copy: Vec::new(),
@@ -2712,7 +2712,7 @@ mod tests {
                     type_params,
                     target,
                     args: TypeArgs::NONE,
-                    methods: Vec::<FuncId>::new(),
+                    methods: Vec::new(),
                     assoc,
                     bounds: Vec::new(),
                     no_copy: Vec::new(),
@@ -3076,6 +3076,8 @@ mod tests {
             no_copy: InterfaceId(3),
             iterator: InterfaceId(4),
             iterable: InterfaceId(5),
+            error: InterfaceId(6),
+            convert: InterfaceId(7),
             range: StructId(0),
         };
         // `enum E { A(S.Item) }` where nothing chooses the `Item` of the struct `S`.
@@ -4013,7 +4015,7 @@ mod tests {
                     type_params: 0,
                     target,
                     args: TypeArgs::NONE,
-                    methods: Vec::<FuncId>::new(),
+                    methods: Vec::new(),
                     assoc,
                     bounds: Vec::new(),
                     no_copy: Vec::new(),
@@ -4098,7 +4100,7 @@ mod tests {
                     type_params: 0,
                     target,
                     args: TypeArgs::NONE,
-                    methods: Vec::<FuncId>::new(),
+                    methods: Vec::new(),
                     assoc: vec![Some(rhs)],
                     bounds: Vec::new(),
                     no_copy: Vec::new(),
@@ -4221,7 +4223,7 @@ mod tests {
                 type_params: 1,
                 target: boxed(param(0)),
                 args: TypeArgs::NONE,
-                methods: Vec::<FuncId>::new(),
+                methods: Vec::new(),
                 assoc: vec![Some(param(0))],
                 bounds: Vec::new(),
                 no_copy: Vec::new(),
@@ -4293,7 +4295,7 @@ mod tests {
                 type_params: 0,
                 target: bad_wrap,
                 args: TypeArgs::NONE,
-                methods: Vec::<FuncId>::new(),
+                methods: Vec::new(),
                 assoc: vec![Some(boxed(item(bad)))],
                 bounds: Vec::new(),
                 no_copy: Vec::new(),
@@ -4352,6 +4354,8 @@ mod tests {
             no_copy: InterfaceId(3),
             iterator: InterfaceId(4),
             iterable: InterfaceId(5),
+            error: InterfaceId(8),
+            convert: InterfaceId(9),
             range: StructId(99),
         };
         let i_custom = InterfaceId(6);
