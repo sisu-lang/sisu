@@ -156,12 +156,12 @@ Some expressions combine values into one type. Each combined value is a *member*
 **Rules**
 
 - The type of a join is the type of one of its members. Each other member converts to that type ([ADR 0052](../adr/0052-a-join-takes-the-type-of-one-of-its-members.md)). [E0032](../diagnostics/E0032.md)
-- A `T` converts to a `T?`. A value of a type that conforms to an interface `I` converts to an `any I`.
+- A `T` converts to a `T?` or a `T | E`. A value of a type that conforms to an interface `I` converts to an `any I`.
 - When a member is optional, the type of another member with `?` added can be the type of the join. With an `e: any Seen`, `[e, Some(Eye(v: 1))]` is a `[(any Seen)?]`.
 - A join never makes an `any I` that no member has. With a `Lid` and an `Eye` that conform to `Seen`, `[Eye(v: 1), Lid(v: 2)]` is an error. [E0032](../diagnostics/E0032.md)
 - When the members are optional at different depths, the type has each of these `?`. So `[[[1, None], None], None]` is a `[[[i64?]?]?]`.
 - A value that is already made, such as a local, converts at its top only. With an `m: i64?` and an `xs: [i64]`, `if c { [m] } else { [1] }` is a `[i64?]`, but `if c { [m] } else { xs }` is an error. [E0032](../diagnostics/E0032.md)
-- The order of the members changes neither the type nor the error. `??` is the exception: its left side must be optional, though it takes a type from its right side too, as in `None ?? 0`. [E0048](../diagnostics/E0048.md) [E0050](../diagnostics/E0050.md)
+- The order of the members changes neither the type nor the error. `??` is the exception: its left side must be an optional or a result, though it takes a type from its right side too, as in `None ?? 0` or `Err("x") ?? 0`. [E0048](../diagnostics/E0048.md) [E0050](../diagnostics/E0050.md)
 - The operands of `&&` and `||` are no members. Each must be a `bool`.
 - An expected type is the type of the join for these members: branches and arms, array elements, `break` values and the `??` pair. A member that does not convert to it is an error at the member: expected that type, found the type of the member. [E0032](../diagnostics/E0032.md)
 - A generic call decides `T` from its arguments first ([Generics](generics.md#inference)). A comparison gives a `bool`, so an expected type does not go to its operands.
