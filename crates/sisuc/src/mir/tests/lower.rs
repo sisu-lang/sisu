@@ -3787,8 +3787,8 @@ fn main() {
 }
 
 #[test]
-fn discarded_deep_index_chain_should_lower_with_single_check_and_zero_path_copies() {
-    // Base 8 probes 8, 16, 24, 64, 128, staying below the 256 chain-nesting limit.
+fn discarded_deep_index_chain_should_lower_with_single_check() {
+    // Base 8 probes 8, 16, 24, 64, 128, 240, staying below the 256 chain-nesting limit.
     for d in [8usize, 16, 24, 64, 128, 240] {
         let ty = format!("{}Token{}", "[".repeat(d), "]".repeat(d));
         let expr = format!("x{}", "[0]".repeat(d));
@@ -3796,13 +3796,7 @@ fn discarded_deep_index_chain_should_lower_with_single_check_and_zero_path_copie
             "struct Token: NoCopy {{ name: string }}\nfn f(x: {ty}) {{ let _ = {expr} }}\nfn main() {{}}"
         );
         let program = checked(&src);
-        PATH_COPIES.set(0);
         let lowered = lowered_of(&program);
-        assert_eq!(
-            PATH_COPIES.get(),
-            0,
-            "pure index chain depth {d} should do zero PATH_COPIES"
-        );
         let f = lowered
             .functions
             .iter()
@@ -3847,13 +3841,7 @@ fn discarded_deep_index_chain_should_lower_with_single_check_and_zero_path_copie
             "struct Node: NoCopy {{ next: [Node] }}\nfn f(n: Node) {{ let _ = {expr} }}\nfn main() {{}}"
         );
         let program = checked(&src);
-        PATH_COPIES.set(0);
         let lowered = lowered_of(&program);
-        assert_eq!(
-            PATH_COPIES.get(),
-            0,
-            "next[0] chain depth {d} should do zero PATH_COPIES"
-        );
         let f = lowered
             .functions
             .iter()

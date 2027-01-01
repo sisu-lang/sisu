@@ -174,6 +174,15 @@ pub(super) enum Dest {
     Discard,
 }
 
+impl Dest {
+    fn local(self) -> Option<LocalId> {
+        match self {
+            Dest::Local(local) => Some(local),
+            Dest::Temp | Dest::Discard => None,
+        }
+    }
+}
+
 impl From<Option<LocalId>> for Dest {
     fn from(dest: Option<LocalId>) -> Self {
         match dest {
@@ -662,11 +671,7 @@ impl<'a> Lowering<'a> {
     /// Copies an unmarked `mut` argument's value into its temporary.
     fn copy_in_part(&mut self, m: &tir::MutArg) {
         self.locals[m.temp.0].scope = self.here();
-        let temp = if valued(self.locals[m.temp.0].ty) {
-            Dest::Local(m.temp)
-        } else {
-            Dest::Discard
-        };
+        let temp = self.target_dest(self.locals[m.temp.0].ty, Dest::Local(m.temp));
         let _ = self.into(&m.read, temp);
     }
 
@@ -1984,11 +1989,7 @@ impl<'a> Lowering<'a> {
         match stmt {
             Stmt::Let { local, init } => {
                 self.locals[local.0].scope = self.here();
-                let dest = if valued(self.locals[local.0].ty) {
-                    Dest::Local(*local)
-                } else {
-                    Dest::Discard
-                };
+                let dest = self.target_dest(self.locals[local.0].ty, Dest::Local(*local));
                 self.into(init, dest)?;
                 if self.tracks_scope(*local) {
                     self.scope.push((*local, false));
@@ -2458,24 +2459,15 @@ impl<'a> Lowering<'a> {
         Some(None)
     }
 
-    /// Resolves the shared join destination for multi-arm control flow (`if`, `match`, `loop`).
+    /// Resolves `dest` for a value of type `ty`, discarding unvalued types.
     pub(super) fn target_dest(&mut self, ty: Type, dest: Dest) -> Dest {
+        if !valued(ty) {
+            return Dest::Discard;
+        }
         match dest {
             Dest::Discard => Dest::Discard,
-            Dest::Local(local) => {
-                if valued(ty) {
-                    Dest::Local(local)
-                } else {
-                    Dest::Discard
-                }
-            }
-            Dest::Temp => {
-                if valued(ty) {
-                    Dest::Local(self.temp(ty))
-                } else {
-                    Dest::Discard
-                }
-            }
+            Dest::Local(local) => Dest::Local(local),
+            Dest::Temp => Dest::Local(self.temp(ty)),
         }
     }
 
@@ -2483,118 +2475,121 @@ impl<'a> Lowering<'a> {
     #[deny(clippy::wildcard_enum_match_arm)]
     #[expect(
         clippy::too_many_lines,
-        reason = "exhaustive match over every ExprKind for discard semantics"
+        reason = "exhaustive match over every ExprKind for control-flow and discard semantics"
     )]
     fn into(&mut self, e: &Expr, dest: Dest) -> Lowered {
-        match dest {
-            Dest::Local(local) => self.lower_value(e, Some(local)),
-            Dest::Temp => self.lower_value(e, None),
-            Dest::Discard => match &e.kind {
-                ExprKind::Unit
-                | ExprKind::Int(_)
-                | ExprKind::Float(_)
-                | ExprKind::Bool(_)
-                | ExprKind::Char(_)
-                | ExprKind::None
-                | ExprKind::Str(_)
-                | ExprKind::ByteStr(_)
-                | ExprKind::Local(_)
-                | ExprKind::FuncRef { .. } => Some(None),
-                ExprKind::StructField { .. } | ExprKind::Index { .. } => self.discard_place(e),
-                ExprKind::Block(block) => self.block(block, Dest::Discard),
-                ExprKind::If {
-                    cond,
+        match &e.kind {
+            ExprKind::Block(block) => return self.block(block, dest),
+            ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+                cover,
+            } => {
+                let cond = self.operand(cond)?;
+                return self.branches(
+                    BranchTerm::Bool(cond),
+                    None,
                     then_block,
-                    else_block,
-                    cover,
-                } => {
-                    let cond = self.operand(cond)?;
-                    self.branches(
-                        BranchTerm::Bool(cond),
-                        None,
-                        then_block,
-                        else_block.as_deref(),
-                        cover.as_deref(),
-                        e.ty,
-                        Dest::Discard,
-                    )
-                }
-                ExprKind::IfSome {
-                    bind,
-                    scrutinee,
-                    then_block,
-                    else_block,
-                    cover,
-                    ..
-                } => self.if_some(
+                    else_block.as_deref(),
+                    cover.as_deref(),
+                    e.ty,
+                    dest,
+                );
+            }
+            ExprKind::IfSome {
+                bind,
+                scrutinee,
+                then_block,
+                else_block,
+                cover,
+                ..
+            } => {
+                return self.if_some(
                     *bind,
                     scrutinee,
                     then_block,
                     else_block.as_deref(),
                     cover.as_deref(),
                     e.ty,
-                    Dest::Discard,
-                ),
-                ExprKind::Match {
-                    scrutinee,
-                    temp,
-                    arms,
-                    cover,
-                    ..
-                } => self.match_expr(
-                    scrutinee,
-                    *temp,
-                    arms,
-                    cover.as_deref(),
-                    e.ty,
-                    Dest::Discard,
-                ),
-                ExprKind::Loop { body, .. } => self.loop_expr(body, e.ty, Dest::Discard),
-                ExprKind::TypeName(_) => unreachable!("mono should fold TypeName"),
-                ExprKind::Move { .. }
-                | ExprKind::Call { .. }
-                | ExprKind::CallValue { .. }
-                | ExprKind::MutCall { .. }
-                | ExprKind::Pop { .. }
-                | ExprKind::Binary { .. }
-                | ExprKind::Interpolate { .. }
-                | ExprKind::Concat { .. }
-                | ExprKind::Compare { .. }
-                | ExprKind::Math { .. }
-                | ExprKind::Equal { .. }
-                | ExprKind::Struct { .. }
-                | ExprKind::Variant { .. }
-                | ExprKind::Wrap(_)
-                | ExprKind::Convert { .. }
-                | ExprKind::Print { .. }
-                | ExprKind::Dbg { .. }
-                | ExprKind::Panic(_)
-                | ExprKind::Assert { .. }
-                | ExprKind::ReadLine
-                | ExprKind::ArrayLit(_)
-                | ExprKind::ArrayFill { .. }
-                | ExprKind::Slice { .. }
-                | ExprKind::Len(_)
-                | ExprKind::Chars(_)
-                | ExprKind::Bytes(_)
-                | ExprKind::ToBytes { .. }
-                | ExprKind::FromBytes { .. }
-                | ExprKind::Words(_)
-                | ExprKind::FromChars(_)
-                | ExprKind::Unary { .. }
-                | ExprKind::ToAny(_)
-                | ExprKind::Closure { .. }
-                | ExprKind::Break { .. }
-                | ExprKind::Continue { .. }
-                | ExprKind::Return(_)
-                | ExprKind::InterfaceCall { .. }
-                | ExprKind::DynCall { .. } => {
-                    let value = self.lower_value(e, None)?;
-                    self.discard(value);
-                    Some(None)
+                    dest,
+                );
+            }
+            ExprKind::Match {
+                scrutinee,
+                temp,
+                arms,
+                cover,
+                ..
+            } => {
+                return self.match_expr(scrutinee, *temp, arms, cover.as_deref(), e.ty, dest);
+            }
+            ExprKind::Loop { body, .. } => return self.loop_expr(body, e.ty, dest),
+            ExprKind::TypeName(_) => unreachable!("mono should fold TypeName"),
+            ExprKind::Unit
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Char(_)
+            | ExprKind::None
+            | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
+            | ExprKind::Local(_)
+            | ExprKind::FuncRef { .. } => {
+                if dest == Dest::Discard {
+                    return Some(None);
                 }
-            },
+            }
+            ExprKind::StructField { .. } | ExprKind::Index { .. } => {
+                if dest == Dest::Discard {
+                    return self.discard_place(e);
+                }
+            }
+            ExprKind::Move { .. }
+            | ExprKind::Call { .. }
+            | ExprKind::CallValue { .. }
+            | ExprKind::MutCall { .. }
+            | ExprKind::Pop { .. }
+            | ExprKind::Binary { .. }
+            | ExprKind::Interpolate { .. }
+            | ExprKind::Concat { .. }
+            | ExprKind::Compare { .. }
+            | ExprKind::Math { .. }
+            | ExprKind::Equal { .. }
+            | ExprKind::Struct { .. }
+            | ExprKind::Variant { .. }
+            | ExprKind::Wrap(_)
+            | ExprKind::Convert { .. }
+            | ExprKind::Print { .. }
+            | ExprKind::Dbg { .. }
+            | ExprKind::Panic(_)
+            | ExprKind::Assert { .. }
+            | ExprKind::ReadLine
+            | ExprKind::ArrayLit(_)
+            | ExprKind::ArrayFill { .. }
+            | ExprKind::Slice { .. }
+            | ExprKind::Len(_)
+            | ExprKind::Chars(_)
+            | ExprKind::Bytes(_)
+            | ExprKind::ToBytes { .. }
+            | ExprKind::FromBytes { .. }
+            | ExprKind::Words(_)
+            | ExprKind::FromChars(_)
+            | ExprKind::Unary { .. }
+            | ExprKind::ToAny(_)
+            | ExprKind::Closure { .. }
+            | ExprKind::Break { .. }
+            | ExprKind::Continue { .. }
+            | ExprKind::Return(_)
+            | ExprKind::InterfaceCall { .. }
+            | ExprKind::DynCall { .. } => {}
         }
+        let value = self.lower_value(e, dest.local())?;
+        if dest == Dest::Discard {
+            self.discard(value);
+            return Some(None);
+        }
+        Some(value)
     }
 
     /// The value of `e` into `dest`, or into a new temporary when `dest` is `None`.
@@ -2971,58 +2966,13 @@ impl<'a> Lowering<'a> {
                     none,
                 });
             }
-            ExprKind::If {
-                cond,
-                then_block,
-                else_block,
-                cover,
-            } => {
-                let cond = self.operand(cond)?;
-                return self.branches(
-                    BranchTerm::Bool(cond),
-                    None,
-                    then_block,
-                    else_block.as_deref(),
-                    cover.as_deref(),
-                    e.ty,
-                    Dest::from(dest),
-                );
+            ExprKind::Block(_)
+            | ExprKind::If { .. }
+            | ExprKind::IfSome { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::Loop { .. } => {
+                unreachable!("`into` should lower control-flow expressions directly")
             }
-            ExprKind::IfSome {
-                bind,
-                scrutinee,
-                then_block,
-                else_block,
-                cover,
-                ..
-            } => {
-                return self.if_some(
-                    *bind,
-                    scrutinee,
-                    then_block,
-                    else_block.as_deref(),
-                    cover.as_deref(),
-                    e.ty,
-                    Dest::from(dest),
-                );
-            }
-            ExprKind::Match {
-                scrutinee,
-                temp,
-                arms,
-                cover,
-                ..
-            } => {
-                return self.match_expr(
-                    scrutinee,
-                    *temp,
-                    arms,
-                    cover.as_deref(),
-                    e.ty,
-                    Dest::from(dest),
-                );
-            }
-            ExprKind::Loop { body, .. } => return self.loop_expr(body, e.ty, Dest::from(dest)),
             ExprKind::Break { depth, value } => {
                 let at = self.jump_target(*depth);
                 // A value that never completes leaves no edge to the exit.
@@ -3058,7 +3008,6 @@ impl<'a> Lowering<'a> {
                 self.terminate(Terminator::Return(value));
                 return None;
             }
-            ExprKind::Block(block) => return self.block(block, Dest::from(dest)),
             ExprKind::MutCall {
                 call,
                 muts,
@@ -3786,11 +3735,7 @@ impl<'a> Lowering<'a> {
                 item_ty,
                 span,
             );
-            let item_dest = if valued(item_ty) {
-                Dest::Local(item)
-            } else {
-                Dest::Discard
-            };
+            let item_dest = self.target_dest(item_ty, Dest::Local(item));
             self.into(&item_expr, item_dest)?;
         }
         self.push(Statement::Assign {
