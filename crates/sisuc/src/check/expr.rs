@@ -10,10 +10,7 @@ use super::names::{self, Resolved};
 use super::reports::Reported;
 use super::stmt::optional_unit;
 use super::use_kind::Use;
-use super::{
-    Checked, CheckedBlock, Checker, Expectation, Origin, Poisoned, SelfType, payload, type_of,
-    wrap, wrap_block,
-};
+use super::{Checked, CheckedBlock, Checker, Expectation, Origin, Poisoned, SelfType, type_of};
 use crate::ast::{self, ExprKind, UnaryOp};
 use crate::conformance::ensure_stack;
 use crate::diagnostic::{
@@ -262,7 +259,7 @@ impl Checker<'_> {
         negative: Option<Span>,
         expected: Expectation,
     ) -> Checked {
-        let ty_for_help = expected.ty().map(payload);
+        let ty_for_help = expected.ty().map(|ty| self.one_layer(ty).unwrap_or(ty));
         let Some(value) = ast::signed_int(magnitude, negative) else {
             let float_expected = ty_for_help.and_then(Type::float_type);
             let reported = self.report_integer_too_large(at, literal, negative, float_expected);
@@ -285,7 +282,7 @@ impl Checker<'_> {
             });
             return Ok(tir::Expr::new(tir::ExprKind::Int(value), ty, at));
         }
-        let ty = literal_type(expected.ty());
+        let ty = self.literal_type(expected.ty());
         if let Some(float) = ty.float_type() {
             #[expect(
                 clippy::cast_precision_loss,
@@ -402,7 +399,11 @@ impl Checker<'_> {
             self.table.float_literal(var, span, lit.f32);
             return Ok(tir::Expr::new(tir::ExprKind::Float(lit.f64), var, span));
         }
-        match expected.ty().map(payload).and_then(Type::float_type) {
+        match expected
+            .ty()
+            .map(|ty| self.one_layer(ty).unwrap_or(ty))
+            .and_then(Type::float_type)
+        {
             Some(FloatType::F32) => {
                 if !lit.f32.is_finite() {
                     let reported = self.error(DiagnosticKind::FloatOutOfRange {
@@ -800,12 +801,9 @@ impl Checker<'_> {
         let fn_ty = Type::function(&param_types, ret_ty, &modes);
         if let Some(want) = expected.ty() {
             let want = self.table.resolve(want);
-            let target = if let TypeKind::Optional(inner) = want.kind()
-                && matches!(inner.kind(), TypeKind::Function(..))
-            {
-                inner
-            } else {
-                want
+            let target = match self.one_layer(want) {
+                Some(inner) if matches!(inner.kind(), TypeKind::Function(..)) => inner,
+                _ => want,
             };
             if let TypeKind::Function(wp, wr, wm) = target.kind()
                 && !types.get().is_empty()
@@ -853,7 +851,11 @@ impl Checker<'_> {
             }
             return Err(Poisoned::untyped(self.untyped_binding(span)));
         }
-        match self.resolve_name(name, names::Site::value(quiet), use_.converted()) {
+        match self.resolve_name(
+            name,
+            names::Site::value(quiet),
+            use_.converted(self.result_id()),
+        ) {
             Resolved::Local { local, ty, .. } => {
                 if let Some(ty) = ty {
                     return Ok(tir::Expr::new(tir::ExprKind::Local(local), ty, span));
@@ -999,10 +1001,15 @@ impl Checker<'_> {
             return Some((at, NoValueCause::NoElse { if_let, returning }));
         }
         // An open `Any` variable takes the `unit`, as a type parameter does (`unit` is a value).
+        // A `unit` is the success of a `unit | E`, as a plain value is the success of a result.
         let unwanted = type_of(checked) == Some(Type::UNIT)
             && expected.ty().is_some_and(|want| {
                 let want = self.table.default_open(want);
-                !takes_unit(want) && !open_any(want)
+                !takes_unit(want)
+                    && !open_any(want)
+                    && self
+                        .one_layer(want)
+                        .is_none_or(|ok| !takes_unit(ok) && !open_any(ok))
             });
         unwanted.then(|| {
             let value = checked.as_ref().ok();
@@ -1105,16 +1112,17 @@ impl Checker<'_> {
         }
     }
 
-    /// `e`, a `T`, wrapped to `want`, its optional. A `unit` whose value an `if` without an
-    /// `else` gives has no value to wrap: E0043 at that `if` (see `unlifted`), unless no code uses
-    /// the value of the join being settled (see `ExprFlags::dropped_join`).
+    /// `e`, a `T`, wrapped to `want`, its optional or its result (see `wrap_payload`). A `unit`
+    /// whose value an `if` without an `else` gives has no value to wrap: E0043 at that `if` (see
+    /// `no_lift`), unless no code uses the value of the join being settled (see
+    /// `ExprFlags::dropped_join`).
     pub(super) fn lift(&mut self, e: tir::Expr, want: Type) -> Checked {
         match self
-            .unlifted(&e)
+            .no_lift(&e, want)
             .filter(|_| !self.body.hints.flags.dropped_join)
         {
             Some((at, if_let)) => Err(Poisoned::typed(want, self.no_value(at, no_else(if_let)))),
-            None => Ok(wrap(e, want)),
+            None => Ok(self.wrap_payload(e, want)),
         }
     }
 
@@ -1123,12 +1131,12 @@ impl Checker<'_> {
     pub(super) fn lift_block(&mut self, block: &mut CheckedBlock, want: Type, span: Span) {
         let at = (block.as_ref().ok())
             .and_then(|block| block.value.as_deref())
-            .and_then(|e| self.unlifted(e));
+            .and_then(|value| self.no_lift(value, want));
         match at {
             Some((at, if_let)) => {
                 *block = Err(Poisoned::typed(want, self.no_value(at, no_else(if_let))));
             }
-            None => wrap_block(block, want, span),
+            None => self.wrap_block(block, want, span),
         }
     }
 
@@ -1415,7 +1423,17 @@ impl Checker<'_> {
             Expectation::Required(ty, _) if matches!(ty.kind(), TypeKind::Optional(_)) => {
                 return Ok(tir::Expr::new(tir::ExprKind::None, ty, span));
             }
-            Expectation::Required(ty, _) if self.table.is_open_any(ty) => {
+            // A `None` is the success of a `T? | E`: one wrapper, `Ok`.
+            Expectation::Required(ty, _)
+                if let Some(ok) = self.one_layer(ty)
+                    && matches!(ok.kind(), TypeKind::Optional(_)) =>
+            {
+                let none = tir::Expr::new(tir::ExprKind::None, ok, span);
+                return Ok(self.wrap_payload(none, ty));
+            }
+            Expectation::Required(ty, _)
+                if self.table.is_open_any(self.one_layer(ty).unwrap_or(ty)) =>
+            {
                 let ty = Type::optional(self.table.fresh_literal(Literal::None, span));
                 return Ok(tir::Expr::new(tir::ExprKind::None, ty, span));
             }
@@ -1518,12 +1536,14 @@ pub(super) fn operator(op: ast::BinaryOp) -> Option<(tir::BinaryOp, Type)> {
     })
 }
 
-/// The type literals take beside a value of type `ty`: `ty` when it (or its optional payload) is
-/// a numeric type, else `i64`.
-pub(super) fn literal_type(ty: Option<Type>) -> Type {
-    ty.map(payload)
-        .filter(|t| t.is_number())
-        .unwrap_or(Type::I64)
+impl Checker<'_> {
+    /// The type literals take beside a value of type `ty`: the peeled payload when it is a
+    /// numeric type, else `i64`.
+    pub(super) fn literal_type(&self, ty: Option<Type>) -> Type {
+        ty.map(|ty| self.one_layer(ty).unwrap_or(ty))
+            .filter(|t| t.is_number())
+            .unwrap_or(Type::I64)
+    }
 }
 
 /// Whether `e` is the empty optional, as `None`, `Option.None`, `Option<T>.None` or `.None`.
@@ -1742,6 +1762,17 @@ impl Checker<'_> {
     /// no value, whatever its branch has, as for an `i64?`.
     pub(super) fn unlifted(&self, e: &tir::Expr) -> Option<(Span, bool)> {
         without_value(e, ValueWalk::Lifted, self)
+    }
+
+    /// Where `e`, a value that `lift` wraps to `want`, has no value to wrap. Lifted to an optional,
+    /// it is `unlifted`. Lifted to a result, it is `valueless`: no `None` stands beside the
+    /// success, so an `if` without an `else` and with no value in its branch gives a `unit`.
+    fn no_lift(&self, e: &tir::Expr, want: Type) -> Option<(Span, bool)> {
+        if matches!(want.kind(), TypeKind::Optional(_)) {
+            self.unlifted(e)
+        } else {
+            self.valueless(e)
+        }
     }
 }
 

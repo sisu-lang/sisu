@@ -454,6 +454,7 @@ pub(crate) enum Head {
     Interface(InterfaceId),
     Assoc(InterfaceId, u32),
     Array,
+    String,
 }
 
 /// The nominal head of a `Struct`, `Enum`, or `Any` type.
@@ -705,6 +706,10 @@ enum Step<'a> {
     Type(Type),
     Close(&'static str),
     Arrow,
+    /// The ` | ` of a result. A cut leaves it out.
+    Bar,
+    /// A type in parentheses: the `(`, then the type and the `)`.
+    Paren(Type),
     Rest(&'a [Type]),
     FnRest(&'a [Type], &'a [ParamMode]),
     Assoc(InterfaceId, u32),
@@ -817,7 +822,12 @@ fn write_steps<'n>(
                 continue;
             }
             Step::Rest([]) | Step::FnRest([], _) => continue,
-            Step::Type(_) | Step::Rest(_) | Step::FnRest(_, _) | Step::Arrow
+            Step::Type(_)
+            | Step::Rest(_)
+            | Step::FnRest(_, _)
+            | Step::Arrow
+            | Step::Bar
+            | Step::Paren(_)
                 if out.len() + owed >= NAME_LIMIT =>
             {
                 // The cut elides only what has not begun: a type or the rest of a list. A type
@@ -833,13 +843,28 @@ fn write_steps<'n>(
                             out.push('.');
                             out.push_str(head(Head::Assoc(*interface, *k)));
                         }
-                        Step::Type(_) | Step::Rest(_) | Step::FnRest(_, _) | Step::Arrow => {}
+                        Step::Type(_)
+                        | Step::Rest(_)
+                        | Step::FnRest(_, _)
+                        | Step::Arrow
+                        | Step::Bar
+                        | Step::Paren(_) => {}
                     }
                 }
                 return true;
             }
             Step::Arrow => {
                 out.push_str(" -> ");
+                continue;
+            }
+            Step::Bar => {
+                out.push_str(" | ");
+                continue;
+            }
+            Step::Paren(inner) => {
+                out.push('(');
+                owed += 1;
+                steps.extend([Step::Close(")"), Step::Type(inner)]);
                 continue;
             }
             Step::Assoc(interface, k) => {
@@ -876,6 +901,10 @@ fn write_steps<'n>(
                 continue;
             }
         }
+        if let Some((ok, err)) = result_parts(ty, &head) {
+            steps.extend(result_steps(ok, err, &head));
+            continue;
+        }
         let args = match ty.kind() {
             TypeKind::Struct(id, args) => {
                 if hidden_struct.is_some_and(|f| f(id)) && !args.get().is_empty() {
@@ -903,8 +932,10 @@ fn write_steps<'n>(
                 continue;
             }
             TypeKind::Optional(payload) => {
-                // `any I?` and `() -> unit?` do not mean optional interface or function values.
-                if matches!(payload.kind(), TypeKind::Any(..) | TypeKind::Function(..)) {
+                // `any I?`, `() -> unit?`, and `(T | E)?` do not mean optional inner values.
+                if matches!(payload.kind(), TypeKind::Any(..) | TypeKind::Function(..))
+                    || is_result(payload, &head)
+                {
                     out.push('(');
                     owed += 2;
                     steps.extend([Step::Close(")?"), Step::Type(payload)]);
@@ -975,6 +1006,36 @@ fn push_mode(out: &mut String, mode: ParamMode) {
         ParamMode::Mut => out.push_str("mut "),
         ParamMode::Move => out.push_str("move "),
     }
+}
+
+/// The success and the error type of `ty`, when it is the prelude's `Result`, which a program
+/// writes `T | E`. The name `Result` is reserved, so no other enum has it.
+fn result_parts<'n>(ty: Type, head: &impl Fn(Head) -> &'n str) -> Option<(Type, Type)> {
+    match ty.kind() {
+        TypeKind::Enum(id, args) if head(Head::Enum(id)) == "Result" => match args.get() {
+            [ok, err] => Some((*ok, *err)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The steps that write the result `ok | err`, the last first: a side that is a result or a
+/// function type has parentheses.
+fn result_steps<'a, 'n>(ok: Type, err: Type, head: &impl Fn(Head) -> &'n str) -> [Step<'a>; 3] {
+    let side = |side: Type| {
+        if is_result(side, head) || matches!(side.kind(), TypeKind::Function(..)) {
+            Step::Paren(side)
+        } else {
+            Step::Type(side)
+        }
+    };
+    [side(err), Step::Bar, side(ok)]
+}
+
+/// Whether `ty` is a result, which needs parentheses beside a `|` and before a `?`.
+fn is_result<'n>(ty: Type, head: &impl Fn(Head) -> &'n str) -> bool {
+    result_parts(ty, head).is_some()
 }
 
 /// Writes `<` for a nonempty `args` to `out`, and pushes `<a, b>` onto `steps` with `a` on top.
@@ -1310,6 +1371,23 @@ impl Type {
         self.names().has(FLAG_OPTIONAL)
     }
 
+    /// Whether the type is `target`, or holds it, other than under an associated type.
+    /// Each distinct type is visited once.
+    pub(crate) fn holds_enum(self, target: EnumId) -> bool {
+        match self.kind() {
+            TypeKind::Enum(id, _) if id == target => return true,
+            _ if self.depth() == 0 => return false,
+            _ => {}
+        }
+        let (mut found, mut seen, mut stack) = (false, FxHashSet::default(), Vec::new());
+        self.walk_parts((false, true), &mut seen, &mut stack, &mut |kind| {
+            if matches!(kind, TypeKind::Enum(id, _) if id == target) {
+                found = true;
+            }
+        });
+        found
+    }
+
     /// Whether the type holds an `any` type, anywhere inside it.
     pub(crate) fn holds_any(self) -> bool {
         self.names().has(FLAG_ANY)
@@ -1323,7 +1401,7 @@ impl Type {
             return Vec::new();
         }
         let (mut found, mut seen, mut stack) = (Vec::new(), FxHashSet::default(), Vec::new());
-        self.walk_parts(true, &mut seen, &mut stack, &mut |kind| {
+        self.walk_parts((true, true), &mut seen, &mut stack, &mut |kind| {
             if let TypeKind::Any(interface, _) = kind
                 && !found.contains(&interface)
             {
@@ -1342,7 +1420,7 @@ impl Type {
         stack: &mut Vec<Type>,
         f: &mut dyn FnMut(Head),
     ) {
-        self.walk_parts(false, seen, stack, &mut |kind| {
+        self.walk_parts((false, false), seen, stack, &mut |kind| {
             if let TypeKind::Struct(id, _) = kind {
                 f(Head::Struct(id));
             } else if let TypeKind::Enum(id, _) = kind {
@@ -1351,12 +1429,11 @@ impl Type {
         });
     }
 
-    /// Shared iterative descent over `self`: when `any_only` is true, skips subtrees without
-    /// `any` and enters associated types and function types; otherwise skips `any`, associated
-    /// types, and function types.
+    /// Shared iterative descent over `self`: `any_only` skips subtrees without `any` and enters
+    /// associated types; `all_non_assoc` enters `any` and function types too.
     fn walk_parts(
         self,
-        any_only: bool,
+        (any_only, all_non_assoc): (bool, bool),
         seen: &mut FxHashSet<Type>,
         stack: &mut Vec<Type>,
         visit: &mut dyn FnMut(TypeKind),
@@ -1384,11 +1461,11 @@ impl Type {
                     visit(kind);
                     stack.extend(args.get());
                 }
-                TypeKind::Any(_, args) if any_only => {
+                TypeKind::Any(_, args) if all_non_assoc => {
                     visit(kind);
                     stack.extend(args.get());
                 }
-                TypeKind::Function(params, ret, _) if any_only => {
+                TypeKind::Function(params, ret, _) if all_non_assoc => {
                     stack.push(ret);
                     stack.extend(params.get());
                 }
@@ -1420,7 +1497,7 @@ impl Type {
             found |= match head {
                 Head::Struct(id) => struct_move_only(id),
                 Head::Enum(id) => enum_move_only(id),
-                Head::Interface(_) | Head::Assoc(..) | Head::Array => {
+                Head::Interface(_) | Head::Assoc(..) | Head::Array | Head::String => {
                     unreachable!("for_each_value_holder should yield only struct or enum heads")
                 }
             };
@@ -1743,7 +1820,7 @@ mod tests {
             let cut = write_type(&mut out, ty, |head| match head {
                 Head::Struct(_) => &long,
                 Head::Assoc(_, k) => ["B", "C"][k as usize],
-                Head::Enum(_) | Head::Interface(_) | Head::Array => {
+                Head::Enum(_) | Head::Interface(_) | Head::Array | Head::String => {
                     unreachable!("the type holds no enum and no interface")
                 }
             });
@@ -2623,6 +2700,8 @@ mod tests {
             no_copy: InterfaceId(3),
             iterator: InterfaceId(4),
             iterable: InterfaceId(5),
+            error: InterfaceId(6),
+            convert: InterfaceId(7),
             range: StructId(0),
         };
         let fn_ty = Type::function(&[Type::I64], Type::BOOL, &[ParamMode::Plain]);
@@ -2796,5 +2875,20 @@ mod tests {
         );
         assert!(!cut);
         assert_eq!(out, "HiddenZero");
+    }
+
+    #[test]
+    fn holds_enum_should_find_nested_result_enum() {
+        // GIVEN an optional wrapping an enum type
+        let target = EnumId(7);
+        let other = EnumId(8);
+        let nested = Type::optional(Type::intern(TypeKind::Enum(
+            target,
+            TypeArgs::intern(&[Type::I64, Type::STRING]),
+        )));
+        // WHEN queried for both the wrapped enum and an unrelated enum
+        // THEN only the wrapped enum matches
+        assert!(nested.holds_enum(target));
+        assert!(!nested.holds_enum(other));
     }
 }

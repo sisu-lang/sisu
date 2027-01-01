@@ -33,6 +33,17 @@ interface Iterable {
     fn iter(self) -> Iter
 }
 
+// What can stand for a failure: the error side of a `Result`. `source` is the error that caused
+// this one; a conformance that does not write it gets this body, which gives `None`.
+interface Error: Display {
+    fn source(self) -> (any Error)? { None }
+}
+
+// A conversion of a value to a `T`.
+interface Convert<T> {
+    fn convert(self) -> T
+}
+
 // A range value built by `..` and `..=`.
 struct Range<T> {
     start: T

@@ -1,0 +1,10 @@
+error[E0154]: `ParseError` is not an error type
+ --> E0154-error-type-user.sisu:8:20
+  |
+8 | fn load() -> i64 | ParseError {
+  |                    ^^^^^^^^^^ does not conform to `Error`
+  |
+  = help: conform it: `enum ParseError: Error`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0154

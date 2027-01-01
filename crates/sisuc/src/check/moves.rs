@@ -3281,9 +3281,21 @@ impl MoveWalker<'_, '_> {
                 );
             }
             ExprKind::Match {
-                scrutinee, arms, ..
+                scrutinee,
+                arms,
+                cover,
+                ..
             } => {
-                self.walk_match(scrutinee, arms, value_branch_demand(demand, expr.ty));
+                if cover
+                    .as_deref()
+                    .is_some_and(|c| c.origin == tir::CoverOrigin::Coalesce)
+                    && let [ok_arm, err_arm] = arms.as_slice()
+                    && let [bind] = ok_arm.bindings.as_slice()
+                {
+                    self.walk_result_coalesce(scrutinee, *bind, &err_arm.body);
+                } else {
+                    self.walk_match(scrutinee, arms, value_branch_demand(demand, expr.ty));
+                }
             }
             ExprKind::Is { scrutinee, .. } => {
                 self.walk_expr(scrutinee, Demand::Read);
@@ -4152,6 +4164,27 @@ impl MoveWalker<'_, '_> {
                 );
             }
         }
+    }
+
+    fn walk_result_coalesce(&mut self, scrutinee: &Expr, bind: LocalId, else_block: &Block) {
+        let ok_move_only = self.is_move_only(self.func.locals[bind.0].ty);
+        self.walk_expr(
+            scrutinee,
+            if ok_move_only {
+                Demand::Own
+            } else {
+                Demand::Read
+            },
+        );
+        if bind.0 < self.roles.len() {
+            self.roles[bind.0] = LocalRole::OwnedBinding;
+        }
+        self.walk_branch(
+            |_| {},
+            |this| {
+                this.walk_block(else_block, Demand::Own);
+            },
+        );
     }
 
     #[expect(

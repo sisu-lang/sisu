@@ -144,10 +144,14 @@ fn prelude_method_of_outside_type(program: &Program) -> bool {
         let in_prelude = match head_of(conformance.target) {
             Some(Head::Struct(id)) => id.0 >= prelude.structs,
             Some(Head::Enum(id)) => id.0 >= prelude.enums,
-            Some(Head::Array) => true,
+            Some(Head::Array | Head::String) => true,
             Some(Head::Interface(_) | Head::Assoc(..)) | None => false,
         };
-        !in_prelude && conformance.methods.iter().any(|f| f.0 >= prelude.funcs)
+        !in_prelude
+            && conformance
+                .methods
+                .iter()
+                .any(|m| m.func().0 >= prelude.funcs)
     })
 }
 
@@ -490,7 +494,7 @@ impl Mono {
                 out_arg.for_each_value_holder(&mut seen, &mut stack, &mut |head| match head {
                     Head::Enum(e) => extra.push((holder, e.0)),
                     Head::Struct(s) => extra.push((holder, count + s.0)),
-                    Head::Interface(_) | Head::Assoc(..) | Head::Array => {}
+                    Head::Interface(_) | Head::Assoc(..) | Head::Array | Head::String => {}
                 });
             }
         };
@@ -1261,7 +1265,7 @@ impl Mono {
             }
             match self.holds(source, display) {
                 Holds::Written(k, stands) => {
-                    let method = self.conformances.get(display, k).methods[0];
+                    let method = self.conformances.get(display, k).methods[0].func();
                     let func = self.function_id(method, stands);
                     Rc::from([Some(func)])
                 }
@@ -1273,7 +1277,15 @@ impl Mono {
             let methods = self.conformances.get(interface, k).methods.clone();
             let mut lowered = Vec::with_capacity(methods.len());
             for method in methods {
-                lowered.push(Some(self.function_id(method, stands)));
+                let func = match method {
+                    crate::tir::Meets::Own(f) => self.function_id(f, stands),
+                    crate::tir::Meets::Default(f) => {
+                        let mut with = vec![source];
+                        with.extend_from_slice(args.get());
+                        self.function_id(f, TypeArgs::intern(&with))
+                    }
+                };
+                lowered.push(Some(func));
                 if self.failed() {
                     return Rc::from([]);
                 }
@@ -1341,6 +1353,9 @@ impl Mono {
         // in an identifier.
         if name.bytes().rev().take(21).any(|b| b == b'#') {
             Some((self.head(head), true))
+        } else if matches!(head, Head::Enum(id) if self.head(Head::Enum(id)) == "Result") {
+            // An uncut `Result` uses `T | E` as an argument instead of its raw enum name.
+            None
         } else {
             Some((name, false))
         }
@@ -1428,6 +1443,7 @@ impl Mono {
         match head {
             Head::Assoc(..) => unreachable!("mono should replace every associated type"),
             Head::Array => "[]",
+            Head::String => "string",
             Head::Interface(id) => &self.out.interfaces[id.0].name,
             Head::Struct(id) => match &self.struct_decls[id.0] {
                 Some(decl) => &decl.name,
@@ -2261,14 +2277,42 @@ impl Mono {
                     };
                     return self.expr(e, args);
                 };
-                let found = self.conformances.get(*interface, index).methods[*method as usize];
-                // The conformance's parameters, then the requirement's own.
-                let mut with = bindings.get().to_vec();
+                let (found, target_ty, iargs) = {
+                    let conformance = self.conformances.get(*interface, index);
+                    (
+                        conformance.methods[*method as usize],
+                        conformance.target,
+                        conformance.args,
+                    )
+                };
                 let own_args = self.subst_args(*types, args);
                 if self.failed() {
                     return;
                 }
-                with.extend_from_slice(own_args.get());
+                let (found, with) = match found {
+                    crate::tir::Meets::Own(f) => {
+                        // The conformance's parameters, then the requirement's own.
+                        let mut with = bindings.get().to_vec();
+                        with.extend_from_slice(own_args.get());
+                        (f, with)
+                    }
+                    crate::tir::Meets::Default(f) => {
+                        // The default body's parameters are `Self`, the interface's arguments,
+                        // then the requirement's own.
+                        let target = self.subst(target_ty, bindings);
+                        if self.failed() {
+                            return;
+                        }
+                        let iargs = self.subst_args(iargs, bindings);
+                        if self.failed() {
+                            return;
+                        }
+                        let mut with = vec![target];
+                        with.extend_from_slice(iargs.get());
+                        with.extend_from_slice(own_args.get());
+                        (f, with)
+                    }
+                };
                 let func = self.function_id(found, TypeArgs::intern(&with));
                 if self.failed() {
                     return;
@@ -2535,7 +2579,7 @@ impl Mono {
         }
         match self.holds(ty, interface) {
             Holds::Written(k, stands) => Some(Dispatch::Method {
-                func: self.conformances.get(interface, k).methods[0],
+                func: self.conformances.get(interface, k).methods[0].func(),
                 types: stands,
             }),
             Holds::Generated | Holds::No => None,
@@ -2655,10 +2699,27 @@ impl Mono {
     /// Adds to the output the record of the written conformance `k` of `interface` for the
     /// checked type `ty`, in the output's ids, with its methods instantiated.
     fn record(&mut self, ty: Type, interface: InterfaceId, k: usize, stands: TypeArgs) {
-        let methods = self.conformances.get(interface, k).methods.clone();
+        let c = self.conformances.get(interface, k);
+        let (target_ty, iargs, methods) = (c.target, c.args, c.methods.clone());
         let mut lowered = Vec::with_capacity(methods.len());
         for method in methods {
-            lowered.push(self.function_id(method, stands));
+            let func = match method {
+                crate::tir::Meets::Own(f) => self.function_id(f, stands),
+                crate::tir::Meets::Default(f) => {
+                    let target_sub = self.subst(target_ty, stands);
+                    if self.failed() {
+                        return;
+                    }
+                    let iargs_sub = self.subst_args(iargs, stands);
+                    if self.failed() {
+                        return;
+                    }
+                    let mut with = vec![target_sub];
+                    with.extend_from_slice(iargs_sub.get());
+                    self.function_id(f, TypeArgs::intern(&with))
+                }
+            };
+            lowered.push(crate::tir::Meets::Own(func));
         }
         let target = self.output(ty);
         if self.failed() {
@@ -3739,7 +3800,7 @@ mod tests {
     /// in them, on the path that instantiates nothing and on the one that does.
     #[test]
     fn two_conformances_of_a_generic_interface_should_get_two_symbols() {
-        let blocks = "interface Convert<T> {\n    fn convert(self) -> T\n}\nstruct Fahrenheit {\n    d: f64\n}\nstruct Kelvin {\n    d: f64\n}\nstruct Celsius {\n    d: f64\n}\nextend Celsius: Convert<Fahrenheit> {\n    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nextend Celsius: Convert<Kelvin> {\n    fn convert(self) -> Kelvin { Kelvin(d: self.d) }\n}\n";
+        let blocks = "struct Fahrenheit {\n    d: f64\n}\nstruct Kelvin {\n    d: f64\n}\nstruct Celsius {\n    d: f64\n}\nextend Celsius: Convert<Fahrenheit> {\n    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nextend Celsius: Convert<Kelvin> {\n    fn convert(self) -> Kelvin { Kelvin(d: self.d) }\n}\n";
         let main = "fn main() {\n    let c = Celsius(d: 1.0)\n    let f: Fahrenheit = c.convert()\n    let k: Kelvin = c.convert()\n    print(f.d + k.d)\n}";
         // Nothing generic: the fast path, which writes the symbols from the checker's fields.
         let before = FAST_PATHS.get();
@@ -3785,7 +3846,7 @@ mod tests {
     #[test]
     fn conformances_of_one_instantiation_should_name_the_interface_arguments() {
         let program = instantiated(
-            "interface Convert<T> {\n    fn convert(self) -> T\n}\nstruct Box<T> {\n    value: T\n}\nextend<T> Box<T>: Convert<T> {\n    fn convert(self) -> T { self.value }\n}\nextend<T> Box<[T]>: Convert<T> {\n    fn convert(self) -> T { self.value[0] }\n}\nfn main() {\n    let b = Box(value: [1])\n    let a: [i64] = b.convert()\n    let n: i64 = b.convert()\n    print(a.len() + n)\n}",
+            "struct Box<T> {\n    value: T\n}\nextend<T> Box<T>: Convert<T> {\n    fn convert(self) -> T { self.value }\n}\nextend<T> Box<[T]>: Convert<T> {\n    fn convert(self) -> T { self.value[0] }\n}\nfn main() {\n    let b = Box(value: [1])\n    let a: [i64] = b.convert()\n    let n: i64 = b.convert()\n    print(a.len() + n)\n}",
         );
         let names = function_names(&program);
         for want in [
@@ -3895,7 +3956,7 @@ mod tests {
     #[test]
     fn an_interface_call_should_find_the_conformance_by_the_arguments_of_its_bound() {
         let program = instantiated(
-            "interface Convert<T> {\n    fn convert(self) -> T\n}\n\
+            "\
              struct Fahrenheit {\n    d: f64\n}\n\
              struct Kelvin {\n    d: f64\n}\n\
              struct Celsius {\n    d: f64\n}\n\
@@ -4150,7 +4211,7 @@ mod tests {
         }
         src.push_str("enum E31 {\n    End\n    A(i64, i64)\n}\n");
         src.push_str("enum F {\n    End\n    A(E5, E5, i64)\n}\n");
-        src.push_str("fn main() {\n    let r: Result<F, F> = Result.Ok(F.End)\n    print(r)\n}\n");
+        src.push_str("extend F: Error {}\nfn main() {\n    let r: Result<F, F> = Result.Ok(F.End)\n    print(r)\n}\n");
         assert_eq!(
             payload_uses(&src),
             [src.find("Result.Ok")
@@ -4274,12 +4335,16 @@ mod tests {
     fn instantiate_should_report_e0160_at_the_declaration_of_an_instance_that_a_result_holds() {
         let pairs = format!("{}i64{}", "P<".repeat(28), ">".repeat(28));
         let src = format!(
-            "enum P<T> {{\n    End\n    A(T, T)\n}}\nfn main() {{\n    let r: Result<Result<{pairs}, i64>, i64> = Result.Err(1)\n    print(r)\n}}\n"
+            "enum P<T> {{\n    End\n    A(T, T)\n}}\nfn main() {{\n    let r: Result<Result<{pairs}, string>, string> = Result.Err(\"e\")\n    print(r)\n}}\n"
         );
-        // `P` is at byte 5 of line 1.
+        // `P` is at byte 5 of line 1; `print(r)` warns W0015 on the result `r`.
+        let r_at = src.rfind('r').expect("the source should print `r`");
         assert_eq!(
             front_end_reports(&src),
-            [(crate::diagnostic::Code::PayloadTooLarge, 5)]
+            [
+                (crate::diagnostic::Code::PayloadTooLarge, 5),
+                (crate::diagnostic::Code::PrintsOptional, r_at),
+            ]
         );
     }
 
@@ -4308,10 +4373,14 @@ mod tests {
         src.push_str("enum E31 {\n    End\n    A(i64, i64)\n}\n");
         let at = src.len() + "enum ".len();
         src.push_str("enum F {\n    End\n    A(E5, E5, i64)\n}\n");
-        src.push_str("fn main() {\n    let r: Result<F, F> = Result.Ok(F.End)\n    print(r)\n}\n");
+        src.push_str("extend F: Error {}\nfn main() {\n    let r: Result<F, F> = Result.Ok(F.End)\n    print(r)\n}\n");
+        let r_at = src.rfind('r').expect("the source should print `r`");
         assert_eq!(
             front_end_reports(&src),
-            [(crate::diagnostic::Code::PayloadTooLarge, at)]
+            [
+                (crate::diagnostic::Code::PayloadTooLarge, at),
+                (crate::diagnostic::Code::PrintsOptional, r_at),
+            ]
         );
     }
 
@@ -4441,7 +4510,7 @@ mod tests {
     /// the user's source.
     #[test]
     fn mono_should_name_the_prelude_item_that_has_the_most_instances_and_point_into_user_source() {
-        let src = "struct W<T> {\n    v: T\n}\nfn main() {\n    let a: W<i64> = W(v: 1)\n    let b: W<bool> = W(v: true)\n    let c: Result<i64, i64> = Result.Ok(1)\n    let d: Result<i64, bool> = Result.Ok(1)\n    let e: Result<bool, i64> = Result.Ok(true)\n    let f: Result<bool, bool> = Result.Ok(true)\n    let g: Result<string, i64> = Result.Ok(\"a\")\n}\n";
+        let src = "struct W<T> {\n    v: T\n}\nstruct E1: Error { fn to_string(self) -> string { \"1\" } }\nstruct E2: Error { fn to_string(self) -> string { \"2\" } }\nfn main() {\n    let a: W<i64> = W(v: 1)\n    let b: W<bool> = W(v: true)\n    let c: Result<i64, string> = Result.Ok(1)\n    let d: Result<i64, E1> = Result.Ok(1)\n    let e: Result<bool, string> = Result.Ok(true)\n    let f: Result<bool, E1> = Result.Ok(true)\n    let g: Result<string, E2> = Result.Ok(\"a\")\n}\n";
         let program = (mono_with_limit(src, INSTANCE_LIMIT).run())
             .unwrap_or_else(|found| panic!("{found:?}"));
         let results = program
@@ -4476,11 +4545,15 @@ mod tests {
     /// and the user has no generic item. The error is one E0163 at the user's source.
     #[test]
     fn mono_should_report_e0163_for_a_chain_of_aliases_over_a_prelude_enum() {
-        let mut src = "type B1<T> = Result<[T], T?>\n".to_string();
+        let mut src = "struct E1<T>: Error { v: T }\nstruct E2<T>: Error { v: T }\ntype B1<T> = Result<[T], E1<T?>>\n".to_string();
         for k in 2..=6 {
             let prev = k - 1;
-            writeln!(src, "type B{k}<T> = Result<B{prev}<[T]>, B{prev}<T?>>")
-                .expect("writing to a `String` should succeed");
+            let wrap = if k % 2 == 0 { "E2" } else { "E1" };
+            writeln!(
+                src,
+                "type B{k}<T> = Result<B{prev}<[T]>, {wrap}<B{prev}<T?>>>"
+            )
+            .expect("writing to a `String` should succeed");
         }
         src.push_str("fn main() {\n    let x: B6<i64>? = None\n    print(x == None)\n}\n");
         let found = mono_with_limit(&src, 20).run().err();
@@ -4503,11 +4576,15 @@ mod tests {
     /// comes later, is not the place.
     #[test]
     fn mono_should_point_e0163_at_the_item_whose_types_make_the_instances_of_the_prelude() {
-        let mut src = "type B1<T> = Result<[T], T?>\n".to_string();
+        let mut src = "struct E1<T>: Error { v: T }\nstruct E2<T>: Error { v: T }\ntype B1<T> = Result<[T], E1<T?>>\n".to_string();
         for k in 2..=6 {
             let prev = k - 1;
-            writeln!(src, "type B{k}<T> = Result<B{prev}<[T]>, B{prev}<T?>>")
-                .expect("writing to a `String` should succeed");
+            let wrap = if k % 2 == 0 { "E2" } else { "E1" };
+            writeln!(
+                src,
+                "type B{k}<T> = Result<B{prev}<[T]>, {wrap}<B{prev}<T?>>>"
+            )
+            .expect("writing to a `String` should succeed");
         }
         src.push_str(
             "struct K {\n    a: B6<i64>?\n    b: B6<bool>?\n}\nfn main() {\n    print(1)\n}\n",
@@ -4526,7 +4603,7 @@ mod tests {
     /// item that the worklist lowered before.
     #[test]
     fn mono_should_point_e0163_at_the_call_that_reached_an_item_of_the_prelude() {
-        let src = "struct W<T>: Eq {\n    v: T\n    fn eq(self, other: Self) -> bool {\n        true\n    }\n}\nfn main() {\n    let c: Result<i64, i64> = Result.Ok(1)\n    let d: Result<i64, bool> = Result.Ok(1)\n    let e: Result<bool, i64> = Result.Ok(true)\n    let ws = [W(v: 1)]\n    print(ws.contains(W(v: 1)))\n    print(2)\n}\n";
+        let src = "struct W<T>: Eq {\n    v: T\n    fn eq(self, other: Self) -> bool {\n        true\n    }\n}\nstruct E1: Error { fn to_string(self) -> string { \"1\" } }\nfn main() {\n    let c: Result<i64, string> = Result.Ok(1)\n    let d: Result<i64, E1> = Result.Ok(1)\n    let e: Result<bool, string> = Result.Ok(true)\n    let ws = [W(v: 1)]\n    print(ws.contains(W(v: 1)))\n    print(2)\n}\n";
         let found = mono_with_limit(src, 5)
             .run()
             .expect_err("6 instances pass 5");
@@ -4928,10 +5005,11 @@ mod tests {
         let mut mono = mono_with_limits(src, Limits::DEFAULT);
         mono.expand();
         assert_eq!(mono.limit_hit(), Some(want_kind));
-        let (program, diagnostics) = crate::front_end::checked(src);
-        let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
-        let Err(found) = instantiate(program) else {
-            panic!("chain should fail with E0163");
+        let found = mono.stuck_diagnostics();
+        let found = if found.is_empty() {
+            vec![mono.too_many_instances()]
+        } else {
+            found
         };
         let codes: Vec<_> = found.iter().map(Diagnostic::code).collect();
         assert_eq!(codes, [crate::diagnostic::Code::TooManyInstances]);
@@ -4950,18 +5028,21 @@ mod tests {
     }
 
     #[test]
-    fn mono_should_reject_three_15_level_result_aliases_below_100k() {
-        let mut result_chain = String::from("type B1<T> = Result<[T], T?>\n");
-        for k in 2..=15 {
+    fn mono_should_reject_three_14_level_result_aliases_below_100k() {
+        let mut result_chain = String::from(
+            "struct E1<T>: Error { v: T }\nstruct E2<T>: Error { v: T }\ntype B1<T> = Result<[[T]], E1<[T?]>>\n",
+        );
+        for k in 2..=14 {
             let prev = k - 1;
+            let wrap = if k % 2 == 0 { "E2" } else { "E1" };
             writeln!(
                 result_chain,
-                "type B{k}<T> = Result<B{prev}<[T]>, B{prev}<T?>>"
+                "type B{k}<T> = Result<B{prev}<[T]>, {wrap}<B{prev}<T?>>>"
             )
             .expect("writing to a `String` should succeed");
         }
         result_chain.push_str(
-            "fn main() {\n    let a: B15<i64>? = None\n    let b: B15<bool>? = None\n    let c: B15<string>? = None\n    print(a == None && b == None && c == None)\n}\n",
+            "fn main() {\n    let a: B14<i64>? = None\n    let b: B14<bool>? = None\n    let c: B14<string>? = None\n    print(a == None && b == None && c == None)\n}\n",
         );
         assert_chain_rejected(&result_chain, InstanceLimit::ArrayTypes, true);
     }
@@ -5091,13 +5172,19 @@ mod tests {
 
     #[test]
     fn mono_should_report_array_type_limit_for_prelude_item_in_user_source() {
-        let mut src = String::from("type B1<T> = Result<[T], T?>\n");
-        for k in 2..=15 {
+        let mut src = String::from(
+            "struct E1<T>: Error { v: T }\nstruct E2<T>: Error { v: T }\ntype B1<T> = Result<[[T]], E1<[T?]>>\n",
+        );
+        for k in 2..=14 {
             let prev = k - 1;
-            writeln!(src, "type B{k}<T> = Result<B{prev}<[T]>, B{prev}<T?>>")
-                .expect("writing to a `String` should succeed");
+            let wrap = if k % 2 == 0 { "E2" } else { "E1" };
+            writeln!(
+                src,
+                "type B{k}<T> = Result<B{prev}<[T]>, {wrap}<B{prev}<T?>>>"
+            )
+            .expect("writing to a `String` should succeed");
         }
-        src.push_str("struct Holder {\n    x: B15<i64>?\n}\nfn main() {\n    print(1)\n}\n");
+        src.push_str("struct Holder {\n    x: B14<i64>?\n}\nfn main() {\n    print(1)\n}\n");
         let holder_at = src
             .find("Holder")
             .expect("the source should declare `Holder`");

@@ -153,7 +153,7 @@ fn main() {
 
 - The value is an optional or an enum, and the pattern is one that `if let` takes ([Patterns](enums.md#patterns), [`if let` and `while let`](enums.md#if-let-and-while-let)). [E0051](../diagnostics/E0051.md)
 - On an optional, a plain name binds the value inside: `let v = o else { return }`.
-- A pattern that accepts every value is an error. Use `match`, or a plain `let` for a name or `_`. [E0131](../diagnostics/E0131.md)
+- A pattern that accepts every value is an error. Use `match`, or a plain `let` for a name or `_`. On a result, write `Ok(x)` rather than a plain `let`. [E0131](../diagnostics/E0131.md)
 - A `let` whose pattern is not a single name or `_` needs an `else` block. When the pattern always matches, the help says "use `match`". [E0174](../diagnostics/E0174.md)
 - `let mut name = value else { ... }` makes a binding that can change. `mut` is allowed only before a single name. Before any other pattern, it is an error. [E0011](../diagnostics/E0011.md)
 - A `let ... else` takes no type annotation: the value's type gives the names their types. [E0011](../diagnostics/E0011.md)
@@ -719,7 +719,7 @@ fn main() {
 
 **Rules**
 
-- In a function whose return type is not `unit`, each `return` needs a value. [E0036](../diagnostics/E0036.md)
+- In a function whose return type is not `unit` or `unit | E`, each `return` needs a value. A bare `return` in a `unit | E` function returns `Ok(())`. [E0036](../diagnostics/E0036.md)
 - The value of a `return` must have the return type. Where the type is a `T?`, a `T` becomes a `T?`. [E0032](../diagnostics/E0032.md)
 - In a function that returns `unit`, `return` stands alone or returns a `unit` value. [E0037](../diagnostics/E0037.md)
 - The value must be an expression that has a value, so `return panic("stop")` is an error. [E0043](../diagnostics/E0043.md)
@@ -745,7 +745,7 @@ fn main() {
 
 ### The end of a function
 
-A function with a return type must not reach the end of its body without a value. Each path through the body must end in a value or in a statement that never finishes ([E0031](../diagnostics/E0031.md)).
+A function with a return type must not reach the end of its body without a value. Each path through the body must end in a value or in a statement that never finishes. A `unit | E` body may reach its end without a value (returning `Ok(())`), while `unit?` and other return types cannot ([E0031](../diagnostics/E0031.md)).
 
 ```sisu
 fn first_even(xs: [i64]) -> i64 {

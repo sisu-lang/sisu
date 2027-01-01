@@ -18,6 +18,7 @@ use crate::diagnostic::{
 use crate::lang::{self, Dispatch};
 use crate::number::{FloatType, IntType, NumberType};
 use crate::source::Span;
+use crate::symbol::Symbol;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -198,9 +199,12 @@ impl Checker<'_> {
         };
         let guide = expected
             .ty()
-            .map(payload)
+            .map(|ty| self.one_layer(ty).unwrap_or(ty))
             .filter(|ty| NEGATABLE.contains(ty))
-            .or_else(|| self.pick_guide(span).map(|(ty, _)| payload(ty)))
+            .or_else(|| {
+                self.pick_guide(span)
+                    .map(|(ty, _)| self.one_layer(ty).unwrap_or(ty))
+            })
             .map(|ty| (operand.span, ty, super::PickMode::Exact));
         let before = self.diagnostics.mark();
         let checked = self.with_pick_guide(guide, |c| c.value(operand, given));
@@ -218,7 +222,7 @@ impl Checker<'_> {
         {
             let open_assoc = self.is_open_local_assoc(ty);
             let number = (!open_assoc)
-                .then(|| expected.ty().map(payload))
+                .then(|| expected.ty().map(|ty| self.one_layer(ty).unwrap_or(ty)))
                 .flatten()
                 .filter(|t| t.is_number());
             // The operand of `-(-x)` already waits with the check of its own `-`.
@@ -387,7 +391,11 @@ impl Checker<'_> {
     ) -> Result<Type, Poisoned> {
         match expected {
             Expectation::Member => Ok(ty),
-            Expectation::Required(want, _) if self.unify_use(ty, payload(want), whole).is_ok() => {
+            Expectation::Required(want, _)
+                if self
+                    .unify_use(ty, self.one_layer(want).unwrap_or(want), whole)
+                    .is_ok() =>
+            {
                 Ok(self.table.resolve(ty))
             }
             Expectation::Required(..) => self.close_join(ty, (at, whole), Expectation::None),
@@ -899,9 +907,11 @@ impl Checker<'_> {
         // A compound assignment's conflict reports at its operator: its place does not convert.
         let number = match expected {
             Expectation::Required(ty, origin)
-                if arithmetic && !operator.compound() && payload(ty).is_number() =>
+                if arithmetic
+                    && !operator.compound()
+                    && self.one_layer(ty).unwrap_or(ty).is_number() =>
             {
-                Some((payload(ty), origin))
+                Some((self.one_layer(ty).unwrap_or(ty), origin))
             }
             _ => None,
         };
@@ -2166,7 +2176,12 @@ impl Checker<'_> {
             && let Some((side, value, beside)) = [(0, a, b), (1, b, a)]
                 .into_iter()
                 .find(|&(_, ty, beside)| {
-                    ty == Type::UNIT && !takes_unit(beside) && !open_any(beside)
+                    ty == Type::UNIT
+                        && !takes_unit(beside)
+                        && !open_any(beside)
+                        && self
+                            .one_layer(beside)
+                            .is_none_or(|ok| !takes_unit(ok) && !open_any(ok))
                 })
                 .map(|(i, _, beside)| (sides[i], &values[i], beside))
         {
@@ -2191,6 +2206,9 @@ impl Checker<'_> {
         if let Some(i) = none
             && let Some(ty) = types[1 - i].filter(|ty| !ty.holds_infer())
             && !matches!(ty.kind(), TypeKind::Optional(_))
+            && self
+                .one_layer(ty)
+                .is_none_or(|ok| !matches!(ok.kind(), TypeKind::Optional(_)))
             && !self.none_written(sides[1 - i])
         {
             let value = path(sides[1 - i]);
@@ -2295,7 +2313,8 @@ impl Checker<'_> {
         // no `Eq` has no `==`.
         let eq = self.lang.eq;
         let operation = self.operator_dispatch(ty, eq, span);
-        if none.is_none() && operation == Operation::Missing {
+        let none_tests_optional = none.is_some() && matches!(ty.kind(), TypeKind::Optional(_));
+        if !none_tests_optional && operation == Operation::Missing {
             let op = if negated { "!=" } else { "==" };
             // It is at the first side of that type or its payload, as at the `any` side of
             // `1 == d`.
@@ -2328,7 +2347,7 @@ impl Checker<'_> {
             Operation::Poison => return Err(Poisoned::untyped(self.proof(span))), // proof: declaration
             Operation::Missing => Dispatch::Generated,
         };
-        self.record_compared(lhs, rhs, [Some(l.ty), Some(r.ty)]);
+        self.record_compared(none_tests_optional, [Some(l.ty), Some(r.ty)]);
         self.nan_comparison(negated, (lhs, &l), (rhs, &r));
         if matches!(dispatch, Dispatch::Method { .. }) {
             let written = Lowered::Operator(eq, if negated { "!=" } else { "==" });
@@ -2345,11 +2364,10 @@ impl Checker<'_> {
         })
     }
 
-    /// Records that `==` reads the values of the two sides of types `types`, which are
-    /// `first` and `second` as written. A comparison with `None` tests presence and reads no
-    /// field.
-    fn record_compared(&mut self, first: &ast::Expr, second: &ast::Expr, types: [Option<Type>; 2]) {
-        if !self.none_written(first) && !self.none_written(second) {
+    /// Records that `==` reads the values of the two sides of types `types`. A comparison with
+    /// `None` that tests an optional tests presence and reads no field.
+    fn record_compared(&mut self, none_tests_optional: bool, types: [Option<Type>; 2]) {
+        if !none_tests_optional {
             for ty in types.into_iter().flatten() {
                 self.record_shown(ty, self.lang.eq);
             }
@@ -2427,12 +2445,14 @@ impl Checker<'_> {
                 value.ty = self.table.resolve(value.ty);
             }
         }
-        // A non-optional left side closes non-local roots as it would alone. An optional left
-        // side stays open so `??` joins its payload with the default (`None ?? 0`).
+        // A non-optional left side closes non-local roots as it would alone. An optional or
+        // result left side stays open so `??` settles its payload or success (`None ?? 0`,
+        // `Err("x") ?? 0`).
         if let Some(ty) = type_of(&scrutinee)
             && let open = self.table.resolve(ty)
             && open.holds_infer()
             && !matches!(open.kind(), TypeKind::Optional(_))
+            && !matches!(open.kind(), TypeKind::Enum(id, _) if self.is_result(id))
             // A failed left side has reported: its close is silent.
             && let close = if scrutinee.is_err() { Expectation::Poisoned } else { Expectation::None }
             && let Err(failed) = self.close_join(ty, (lhs.span, lhs.span), close)
@@ -2440,6 +2460,14 @@ impl Checker<'_> {
             scrutinee = Err(failed);
         }
         let lhs_type = type_of(&scrutinee).map(|ty| self.table.resolve(ty));
+        if let Some(TypeKind::Enum(id, args)) = lhs_type.map(Type::kind)
+            && self.is_result(id)
+        {
+            let [ok, err] = *args.get() else {
+                unreachable!("the prelude's `Result` should have two type arguments");
+            };
+            return self.coalesce_result(span, (lhs, rhs), expected, scrutinee, ok, err);
+        }
         let Some(TypeKind::Optional(payload)) = lhs_type.map(Type::kind) else {
             // Report an open left operand before `fallback` checks `rhs`, so
             // `Expectation::Poisoned` cannot poison or bind a shared local first.
@@ -2646,6 +2674,197 @@ impl Checker<'_> {
                 Err(Poisoned::typed(ty, failed.reported()))
             }
         }
+    }
+
+    /// The fallback `other` of a `??` that is one `?` short of `want`: a `T` beside a `T?`
+    /// becomes `Some` of it. A value that has no value to lift is reported by `lift`.
+    fn lift_fallback(&mut self, other: Checked, want: Type) -> Checked {
+        other.and_then(|e| self.lift(e, want))
+    }
+
+    /// `lhs ?? rhs` where `lhs` is a result with success type `ok` and error type `err`: the
+    /// success, or `rhs` on a failure. `rhs` is a value of `ok` (with one-layer optional lift for
+    /// `T? | E`) or `never`, and runs only on failure. When `ok` is open (`Err("x") ?? 0`),
+    /// `rhs` settles `?T`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "open `?T` join, closed fallback checks, and `Match` lowering read in one place"
+    )]
+    fn coalesce_result(
+        &mut self,
+        span: Span,
+        (lhs, rhs): (&ast::Expr, &ast::Expr),
+        expected: Expectation,
+        mut scrutinee: Checked,
+        ok: Type,
+        err: Type,
+    ) -> Checked {
+        if err.holds_infer()
+            && let close = if scrutinee.is_err() {
+                Expectation::Poisoned
+            } else {
+                Expectation::None
+            }
+            && let Err(failed) = self.close_join(err, (lhs.span, lhs.span), close)
+        {
+            scrutinee = Err(failed);
+        }
+        let ok = self.table.resolve(ok);
+        let head = operator_head(&self.source, [lhs.span, rhs.span], "??");
+        let (bind, read, other, ty) = if ok.holds_infer() {
+            let bind = self.fresh(ok);
+            let mut read = match &scrutinee {
+                Ok(_) => Ok(local(bind, ok, lhs.span)),
+                Err(failed) => Err(Poisoned::typed(ok, failed.reported())),
+            };
+            let mut other = self.fallback(rhs, Expectation::Member);
+            let heading = Heading {
+                head,
+                whole: span,
+                returns: None,
+            };
+            let mut members = [
+                JoinMember {
+                    value: &mut read,
+                    at: Place::Whole,
+                    label: lhs.span,
+                },
+                JoinMember {
+                    value: &mut other,
+                    at: Place::Whole,
+                    label: rhs.span,
+                },
+            ];
+            let given = match expected {
+                Expectation::Required(want, _)
+                    if self.lifted_whole(&members, want) || self.agreed_whole(&members, want) =>
+                {
+                    Expectation::None
+                }
+                Expectation::Required(..) | Expectation::Poisoned => expected,
+                _ => Expectation::Member,
+            };
+            let ty = self
+                .join_form(JoinForm::Coalesce, heading, &mut members, given, None)
+                .and_then(|ty| self.close_join(ty, (span, span), expected))?;
+            self.body.memos.settled_joins.insert(span);
+            (bind, read, other, ty)
+        } else {
+            let other = self.fallback(rhs, Expectation::Required(ok, Origin::None));
+            // A value converts to an `any` success type, unless it is a wider `any` type.
+            let other = match type_of(&other) {
+                Some(got) if got != ok && !self.converts_to_any(ok, got) => {
+                    match self.any_conversion(rhs.span, other, ok, got, Origin::None) {
+                        Ok((failed, true)) => return failed,
+                        Ok((converted, false)) | Err(converted) => converted,
+                    }
+                }
+                _ => other,
+            };
+            let other = match type_of(&other).or_else(|| self.misfit_type(&other)) {
+                Some(ty) if ty == ok || ty == Type::NEVER => other,
+                Some(ty) if self.one_layer(ok) == Some(ty) => self.lift_fallback(other, ok),
+                Some(ty) => {
+                    let want = self.table.resolve(ok);
+                    if let Some(steps) = self.conversion_at(ty, want, rhs.span) {
+                        other.and_then(|e| self.apply(e, &steps))
+                    } else {
+                        let d = self.mismatch(rhs.span, Some(rhs), ok, ty, Origin::None);
+                        let reported = self.diagnostics.error(d);
+                        self.settle_misfit(&other);
+                        return Err(Poisoned::untyped(reported));
+                    }
+                }
+                None => {
+                    let reported =
+                        known_type(&other).expect_err("a value with no type should have failed");
+                    return Err(Poisoned::untyped(reported));
+                }
+            };
+            let bind = self.fresh(ok);
+            let read = Ok(local(bind, ok, lhs.span));
+            (bind, read, other, ok)
+        };
+        let (scrutinee, mut value, other) = match (scrutinee, read, other) {
+            (Ok(scrutinee), Ok(value), Ok(other)) => (scrutinee, value, other),
+            (Err(failed), ..) | (_, Err(failed), _) | (.., Err(failed)) => {
+                return Err(Poisoned::typed(ty, failed.reported()));
+            }
+        };
+        // The node takes the type of the read, which the join may have closed or widened.
+        value.ty = self.table.resolve(value.ty);
+        let (Some((_, success)), Some((_, failure))) = (
+            self.result_variant(Symbol::OK),
+            self.result_variant(Symbol::ERR),
+        ) else {
+            unreachable!("a value of type `Result` should come with the prelude's `Ok` and `Err`")
+        };
+        let arm = |kind, bindings, value| tir::Arm {
+            pattern: tir::Pattern {
+                kind,
+                span: lhs.span,
+            },
+            bindings,
+            guard: None,
+            body: tir::Block {
+                stmts: Vec::new(),
+                value: Some(Box::new(value)),
+                ty,
+            },
+            reachable: true,
+            made: false,
+            cover_arm: None,
+            cover_guard_false: None,
+            cover_span: None,
+            cover_guard_if: None,
+        };
+        let wild = tir::Pattern {
+            kind: tir::PatternKind::Wild,
+            span: lhs.span,
+        };
+        let bound = tir::Pattern {
+            kind: tir::PatternKind::Bind(bind),
+            span: lhs.span,
+        };
+        let arms = vec![
+            arm(
+                tir::PatternKind::Variant {
+                    variant: success,
+                    fields: vec![bound],
+                },
+                vec![bind],
+                value,
+            ),
+            arm(
+                tir::PatternKind::Variant {
+                    variant: failure,
+                    fields: vec![wild],
+                },
+                Vec::new(),
+                other,
+            ),
+        ];
+        let cover = Some(Box::new(tir::BranchCover {
+            origin: tir::CoverOrigin::Coalesce,
+            then_span: head,
+            then_body: Some(lhs.span),
+            else_span: head,
+            else_body: Some(rhs.span),
+            header_span: Some(lhs.span.to(head)),
+            then_id: None,
+            else_id: None,
+        }));
+        Ok(tir::Expr::new(
+            tir::ExprKind::Match {
+                temp: self.fresh(scrutinee.ty),
+                scrutinee: Box::new(scrutinee),
+                arms,
+                cover,
+                cover_header: None,
+            },
+            ty,
+            span,
+        ))
     }
 }
 
@@ -3198,7 +3417,14 @@ impl Checker<'_> {
         let default_r = self.table.default_open(rhs);
         if let Some(unit_span) = [(lhs_span, lhs, default_r), (rhs_span, rhs, default_l)]
             .into_iter()
-            .find(|&(_, ty, beside)| ty == Type::UNIT && !takes_unit(beside) && !open_any(beside))
+            .find(|&(_, ty, beside)| {
+                ty == Type::UNIT
+                    && !takes_unit(beside)
+                    && !open_any(beside)
+                    && self
+                        .one_layer(beside)
+                        .is_none_or(|ok| !takes_unit(ok) && !open_any(ok))
+            })
             .map(|(span, _, _)| span)
         {
             poison_pair(self);
@@ -3220,7 +3446,12 @@ impl Checker<'_> {
         }
         if let Some(i) = none {
             let other = if i == 0 { rhs } else { lhs };
-            if !other.holds_infer() && !matches!(other.kind(), TypeKind::Optional(_)) {
+            if !other.holds_infer()
+                && !matches!(other.kind(), TypeKind::Optional(_))
+                && self
+                    .one_layer(other)
+                    .is_none_or(|ok| !matches!(ok.kind(), TypeKind::Optional(_)))
+            {
                 poison_pair(self);
                 self.diagnostics.error(DiagnosticKind::NeverNone {
                     value: non_none_path,

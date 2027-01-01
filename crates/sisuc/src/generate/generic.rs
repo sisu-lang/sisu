@@ -259,9 +259,24 @@ impl Gen<'_> {
         let declared = 0..self.scope.generics.len();
         for g in declared.chain([RESULT]) {
             for _ in 0..=self.pick(2) {
-                let args: Vec<Ty> = (0..self.scope.generic(g).params)
-                    .map(|_| self.type_arg())
-                    .collect();
+                let args: Vec<Ty> = if g == RESULT {
+                    let ok = self.type_arg();
+                    let errs = self.scope.error_enums();
+                    let err_pool: Vec<Ty> = std::iter::once(Ty::String)
+                        .chain(errs.into_iter().filter(|t| t.floor() <= ARG_FLOOR))
+                        .collect();
+                    let err = if err_pool.len() == 1 {
+                        drop(self.type_arg());
+                        Ty::String
+                    } else {
+                        err_pool[self.pick(err_pool.len())].clone()
+                    };
+                    vec![ok, err]
+                } else {
+                    (0..self.scope.generic(g).params)
+                        .map(|_| self.type_arg())
+                        .collect()
+                };
                 let ty = self.instance(g, &args);
                 if !self.scope.generic_types.contains(&ty) {
                     self.scope.generic_types.push(ty);

@@ -768,7 +768,7 @@ fn main() {
 
 - The value is an enum or an optional. [E0051](../diagnostics/E0051.md)
 - For an enum, the pattern is any pattern.
-- When the pattern accepts every value of the enum, the test means nothing and the use is an error. Use a `match`. For an `if let` whose pattern is a name or `_`, use a plain `let`. [E0131](../diagnostics/E0131.md)
+- When the pattern accepts every value of the enum, the test means nothing and the use is an error. Use a `match`. For an `if let` whose pattern is a name or `_`, use a plain `let`. On a result, write `Ok(x)` rather than a plain `let`. [E0131](../diagnostics/E0131.md)
 - For an optional `T?`, the pattern follows the rules of [Patterns on an optional](#patterns-on-an-optional). At the top, a name is bound to the value inside the optional, and the block does not run for `None` ([Types](types.md#optionals)).
 
 **Scope and value**

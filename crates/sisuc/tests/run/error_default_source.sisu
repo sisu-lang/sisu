@@ -1,0 +1,55 @@
+// GIVEN `string`, an enum `P: Error` holding a heap `string`, and a struct `Outer: Error` that overrides `source`
+// WHEN `.source()` is called concretely, through `<E: Error>`, and through `any Error`
+// THEN default conformances return `None` and the override returns `Some(cause)`
+enum P: Error {
+    A(string)
+    fn to_string(self) -> string {
+        match self {
+            A(msg) => msg
+        }
+    }
+}
+
+struct Outer: Error {
+    cause: any Error
+    fn to_string(self) -> string {
+        "outer"
+    }
+    fn source(self) -> (any Error)? {
+        Some(self.cause)
+    }
+}
+
+fn describe(src: (any Error)?) -> string {
+    match src {
+        Some(e) => "Some({e})"
+        None => "None"
+    }
+}
+
+fn generic_source<E: Error>(err: E) -> (any Error)? {
+    err.source()
+}
+
+fn dyn_source(err: any Error) -> (any Error)? {
+    err.source()
+}
+
+fn main() {
+    let heap = "boom" + "-1"
+    let p = P.A(heap)
+    print(describe("x".source())) // None
+    print(describe(p.source())) // None
+    print(p) // boom-1
+
+    print(describe(generic_source("y"))) // None
+    print(describe(generic_source(P.A("inner" + "-2")))) // None
+
+    let boxed_default: any Error = P.A("boxed" + "-3")
+    print(describe(dyn_source(boxed_default))) // None
+
+    let outer = Outer(cause: P.A("root" + "-4"))
+    print(describe(outer.source())) // Some(root-4)
+    print(describe(generic_source(outer))) // Some(root-4)
+    print(describe(dyn_source(outer))) // Some(root-4)
+}

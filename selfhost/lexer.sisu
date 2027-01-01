@@ -386,7 +386,7 @@ fn ends_in_list(kind: Kind) -> bool {
 // Whether a line that starts with a token of this kind goes on with an open bound list. A `.`
 // that goes on is `QuestionDot` or `Dot`, which every line continues.
 fn goes_on_in_list(kind: Kind) -> bool {
-    kind is Ident | Comma | Colon | RBracket | Question | QuestionQuestion | Amp | Gt | Shr
+    kind is Ident | Comma | Colon | RBracket | Question | QuestionQuestion | Amp | Pipe | Gt | Shr
 }
 
 // What the first token of a statement was, and whether the statement may take a bound list.
@@ -420,7 +420,7 @@ struct Statement {
     fn keep_list_open(mut self, kind: Kind) -> bool {
         let opened = self.params
         let stays = match kind {
-            Ident | Comma | Colon | Amp | Lt | LBracket | RBracket | LParen | RParen | Arrow |
+            Ident | Comma | Colon | Amp | Pipe | Lt | LBracket | RBracket | LParen | RParen | Arrow |
             Mut | Move | Dot | Question | QuestionQuestion | SelfType => true
             Gt => self.nested > 0
             Shr => self.nested > 1

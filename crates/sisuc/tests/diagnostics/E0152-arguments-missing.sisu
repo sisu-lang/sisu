@@ -1,4 +1,4 @@
-interface Convert<T> {
+interface Into<T> {
     fn convert(self) -> T
     fn scale(self, by: T) -> Self
 }
@@ -7,7 +7,7 @@ struct Meter {
     d: f64
 }
 
-extend Meter: Convert<i64> {}
+extend Meter: Into<i64> {}
 
 fn main() {
     print(Meter(d: 1.0).d)

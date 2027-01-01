@@ -982,3 +982,280 @@ fn scan_type_should_accept_function_types_and_keep_comparisons() {
         assert!(p.diagnostics.is_empty(), "{src}: {:?}", p.diagnostics);
     }
 }
+
+#[test]
+fn bar_chain_should_parse_flat() {
+    // GIVEN result types written with `|`, parentheses, `any`, and function types
+    let alias_ty = |written: &str| {
+        let src = format!("type T = {written}\nfn main() {{}}\n");
+        let p = parsed(&src);
+        assert!(p.diagnostics.is_empty(), "{written}: {:?}", p.diagnostics);
+        let Item::Alias(alias) = &p.program.items[0] else {
+            panic!("expected type alias for {written}");
+        };
+        alias.ty.clone()
+    };
+    let name = |s: &str| Symbol::intern(s);
+
+    // WHEN `i64 | A | B` is parsed
+    // THEN it produces one flat `TypeKind::Result` with two error entries
+    let flat = alias_ty("i64 | A | B");
+    assert_eq!(flat.optional, 0);
+    let crate::ast::TypeKind::Result { ok, errs } = &flat.kind else {
+        panic!("expected flat TypeKind::Result");
+    };
+    assert!(matches!(ok.kind, crate::ast::TypeKind::Name(s) if s == name("i64")));
+    assert_eq!(errs.len(), 2);
+    assert!(matches!(errs[0].0.kind, crate::ast::TypeKind::Name(s) if s == name("A")));
+    assert!(matches!(errs[1].0.kind, crate::ast::TypeKind::Name(s) if s == name("B")));
+
+    // WHEN `(i64 | A) | B` is parsed
+    // THEN the inner grouped result stays nested inside `ok`
+    let nested = alias_ty("(i64 | A) | B");
+    let crate::ast::TypeKind::Result { ok, errs } = &nested.kind else {
+        panic!("expected nested TypeKind::Result");
+    };
+    assert_eq!(errs.len(), 1);
+    assert!(matches!(errs[0].0.kind, crate::ast::TypeKind::Name(s) if s == name("B")));
+    let crate::ast::TypeKind::Result {
+        ok: inner_ok,
+        errs: inner_errs,
+    } = &ok.kind
+    else {
+        panic!("expected inner TypeKind::Result in ok");
+    };
+    assert!(matches!(inner_ok.kind, crate::ast::TypeKind::Name(s) if s == name("i64")));
+    assert_eq!(inner_errs.len(), 1);
+    assert!(matches!(inner_errs[0].0.kind, crate::ast::TypeKind::Name(s) if s == name("A")));
+
+    // WHEN `any Display | string` is parsed
+    // THEN `any Display` is the success type and `string` is the error type
+    let any_ok = alias_ty("any Display | string");
+    let crate::ast::TypeKind::Result { ok, errs } = &any_ok.kind else {
+        panic!("expected TypeKind::Result for any Display | string");
+    };
+    assert!(matches!(&ok.kind, crate::ast::TypeKind::Any(inner)
+        if matches!(inner.kind, crate::ast::TypeKind::Name(s) if s == name("Display"))));
+    assert_eq!(errs.len(), 1);
+    assert!(matches!(errs[0].0.kind, crate::ast::TypeKind::Name(s) if s == name("string")));
+
+    // WHEN `(() -> unit) | IoError` is parsed
+    // THEN the grouped function type is `ok` and `IoError` is `errs[0]`
+    let fn_ok = alias_ty("(() -> unit) | IoError");
+    let crate::ast::TypeKind::Result { ok, errs } = &fn_ok.kind else {
+        panic!("expected TypeKind::Result for (() -> unit) | IoError");
+    };
+    assert!(matches!(ok.kind, crate::ast::TypeKind::Function { .. }));
+    assert_eq!(errs.len(), 1);
+    assert!(matches!(errs[0].0.kind, crate::ast::TypeKind::Name(s) if s == name("IoError")));
+}
+
+#[test]
+fn bar_in_a_type_argument_list_should_scan() {
+    // GIVEN expression-position calls and paths whose type arguments contain `|`
+    let first_expr = |src: &str| {
+        let f = first_fn(&format!("fn main() {{ {src} }}"));
+        let StmtKind::Expr(expr) = &f.body.stmts[0].kind else {
+            panic!("expected expression statement for {src}");
+        };
+        expr.clone()
+    };
+    let name = Symbol::intern;
+
+    // WHEN `id<i64 | string>(x)` is parsed
+    // THEN its single type argument is a flat `TypeKind::Result`
+    let call_simple = first_expr("id<i64 | string>(x)");
+    let ExprKind::Call { types, .. } = &call_simple.kind else {
+        panic!("expected Call for id<i64 | string>(x)");
+    };
+    assert_eq!(types.len(), 1);
+    assert_eq!(types[0].optional, 0);
+    let crate::ast::TypeKind::Result { ok, errs } = &types[0].kind else {
+        panic!("expected Result type arg for id<i64 | string>(x)");
+    };
+    assert!(matches!(ok.kind, crate::ast::TypeKind::Name(s) if s == name("i64")));
+    assert_eq!(errs.len(), 1);
+    assert!(matches!(errs[0].0.kind, crate::ast::TypeKind::Name(s) if s == name("string")));
+
+    // WHEN `id<() -> i64 | string>(f)` is parsed
+    // THEN it is a function type returning `i64 | string`, not a result type
+    let call_fn_ret = first_expr("id<() -> i64 | string>(f)");
+    let ExprKind::Call { types, .. } = &call_fn_ret.kind else {
+        panic!("expected Call for id<() -> i64 | string>(f)");
+    };
+    assert_eq!(types.len(), 1);
+    let crate::ast::TypeKind::Function { params, ret } = &types[0].kind else {
+        panic!("expected Function type arg for id<() -> i64 | string>(f)");
+    };
+    assert_eq!(params.as_slice(), []);
+    let crate::ast::TypeKind::Result { ok, errs } = &ret.kind else {
+        panic!("expected Result return type for id<() -> i64 | string>(f)");
+    };
+    assert!(matches!(ok.kind, crate::ast::TypeKind::Name(s) if s == name("i64")));
+    assert_eq!(errs.len(), 1);
+    assert!(matches!(errs[0].0.kind, crate::ast::TypeKind::Name(s) if s == name("string")));
+
+    // WHEN `id<(() -> unit) | IoError>(f)` is parsed
+    // THEN the grouped function type is `ok` and `IoError` is `errs[0]`
+    let call_fn_ok = first_expr("id<(() -> unit) | IoError>(f)");
+    let ExprKind::Call { types, .. } = &call_fn_ok.kind else {
+        panic!("expected Call for id<(() -> unit) | IoError>(f)");
+    };
+    assert_eq!(types.len(), 1);
+    let crate::ast::TypeKind::Result { ok, errs } = &types[0].kind else {
+        panic!("expected Result type arg for id<(() -> unit) | IoError>(f)");
+    };
+    assert!(matches!(ok.kind, crate::ast::TypeKind::Function { .. }));
+    assert_eq!(errs.len(), 1);
+    assert!(matches!(errs[0].0.kind, crate::ast::TypeKind::Name(s) if s == name("IoError")));
+
+    // WHEN `id<(i64 | string) | IoError>(x)` is parsed
+    // THEN the inner grouped result sits inside `ok` and `IoError` is `errs[0]`
+    let call_nested = first_expr("id<(i64 | string) | IoError>(x)");
+    let ExprKind::Call { types, .. } = &call_nested.kind else {
+        panic!("expected Call for id<(i64 | string) | IoError>(x)");
+    };
+    assert_eq!(types.len(), 1);
+    let crate::ast::TypeKind::Result { ok, errs } = &types[0].kind else {
+        panic!("expected outer Result type arg for id<(i64 | string) | IoError>(x)");
+    };
+    assert_eq!(errs.len(), 1);
+    assert!(matches!(errs[0].0.kind, crate::ast::TypeKind::Name(s) if s == name("IoError")));
+    let crate::ast::TypeKind::Result {
+        ok: inner_ok,
+        errs: inner_errs,
+    } = &ok.kind
+    else {
+        panic!("expected inner Result type arg in ok");
+    };
+    assert!(matches!(inner_ok.kind, crate::ast::TypeKind::Name(s) if s == name("i64")));
+    assert_eq!(inner_errs.len(), 1);
+    assert!(matches!(inner_errs[0].0.kind, crate::ast::TypeKind::Name(s) if s == name("string")));
+
+    // WHEN `id<(i64 | string)?>(x)` and `id<i64 | A | B>(x)` are parsed
+    // THEN optional grouping and flat `|` chains scan cleanly
+    let call_opt = first_expr("id<(i64 | string)?>(x)");
+    let ExprKind::Call { types, .. } = &call_opt.kind else {
+        panic!("expected Call for id<(i64 | string)?>(x)");
+    };
+    assert_eq!(types.len(), 1);
+    assert_eq!(types[0].optional, 1);
+    assert!(matches!(types[0].kind, crate::ast::TypeKind::Result { .. }));
+
+    let call_chain = first_expr("id<i64 | A | B>(x)");
+    let ExprKind::Call { types, .. } = &call_chain.kind else {
+        panic!("expected Call for id<i64 | A | B>(x)");
+    };
+    assert_eq!(types.len(), 1);
+    let crate::ast::TypeKind::Result { errs, .. } = &types[0].kind else {
+        panic!("expected Result type arg for id<i64 | A | B>(x)");
+    };
+    assert_eq!(errs.len(), 2);
+}
+
+#[test]
+fn comparison_should_keep_its_parse() {
+    // GIVEN expressions with `<`, `|`, and `>` that stay comparisons
+    let first_expr = |src: &str| {
+        let f = first_fn(&format!("fn main() {{ {src} }}"));
+        let StmtKind::Expr(expr) = &f.body.stmts[0].kind else {
+            panic!("expected expression statement for {src}");
+        };
+        expr.clone()
+    };
+    let name = Symbol::intern;
+
+    // WHEN `f(a < b, c > d)` and `f(a < (b), c > (d))` are parsed
+    // THEN each stays a call with two comparison arguments
+    for src in ["f(a < b, c > d)", "f(a < (b), c > (d))"] {
+        let e = first_expr(src);
+        let ExprKind::Call { args, .. } = &e.kind else {
+            panic!("expected Call for {src}");
+        };
+        assert_eq!(args.len(), 2, "{src}");
+        assert!(
+            matches!(args[0].value.kind, ExprKind::Compare { .. }),
+            "{src}"
+        );
+        assert!(
+            matches!(args[1].value.kind, ExprKind::Compare { .. }),
+            "{src}"
+        );
+    }
+
+    // WHEN `x < y | z.len()` is parsed
+    // THEN `|` binds tighter than `<` so it stays a comparison whose right side is `y | z.len()`
+    let e = first_expr("x < y | z.len()");
+    let ExprKind::Compare { ops, operands, .. } = &e.kind else {
+        panic!("expected Compare for x < y | z.len()");
+    };
+    assert_eq!(ops, &[crate::ast::CompareOp::Lt]);
+    assert_eq!(operands.len(), 2);
+    let ExprKind::Binary { op, lhs, rhs, .. } = &operands[1].kind else {
+        panic!("expected Binary rhs for x < y | z.len()");
+    };
+    assert_eq!(*op, crate::ast::BinaryOp::BitOr);
+    assert!(matches!(lhs.kind, ExprKind::Name(s) if s == name("y")));
+    assert!(matches!(rhs.kind, ExprKind::MethodCall { .. }));
+
+    // WHEN `a < b | c > d` is parsed (no `(` or `.` after `>`)
+    // THEN the parser reports E0195 because it stays two comparisons joined by `|`
+    let d = parse_diagnostic("fn main() { a < b | c > d }");
+    assert_eq!(d.code(), Code::NeedsParentheses);
+
+    // Changed expectations (ADR 0059 Option A): accepting `|` inside `<...>` matches the
+    // existing ambiguity of `f(a < b, d > (e))`, so both below parse as `a<..., d>(e)`.
+    for src in ["f(a < b | c, d > (e))", "f(a < (b | c), d > (e))"] {
+        let e = first_expr(src);
+        let ExprKind::Call { callee, args, .. } = &e.kind else {
+            panic!("expected Call for {src}");
+        };
+        assert_eq!(callee.name, name("f"), "{src}");
+        assert_eq!(args.len(), 1, "{src}");
+        let ExprKind::Call {
+            callee: inner_callee,
+            types,
+            args: inner_args,
+            ..
+        } = &args[0].value.kind
+        else {
+            panic!("expected inner Call a<..., d>(e) for {src}");
+        };
+        assert_eq!(inner_callee.name, name("a"), "{src}");
+        assert_eq!(types.len(), 2, "{src}");
+        assert!(
+            matches!(types[0].kind, crate::ast::TypeKind::Result { .. }),
+            "{src}"
+        );
+        assert!(
+            matches!(types[1].kind, crate::ast::TypeKind::Name(s) if s == name("d")),
+            "{src}"
+        );
+        assert_eq!(inner_args.len(), 1, "{src}");
+    }
+}
+
+#[test]
+fn scan_of_a_bar_chain_should_stay_linear() {
+    // GIVEN long `|` chains in type-argument lists and in comparison chains
+    let scanned_type_arg = |n: usize| {
+        let chain = vec!["i64"; n].join(" | ");
+        SCANNED.set(0);
+        first_fn(&format!("fn main() {{ id<{chain}>(x) }}"));
+        SCANNED.get()
+    };
+    let scanned_cmp = |n: usize| {
+        let chain = vec!["a < a"; n].join(" | ");
+        SCANNED.set(0);
+        drop(parsed(&format!("fn main() {{ print({chain}) }}")));
+        SCANNED.get()
+    };
+    // WHEN scanned at sizes 1000, 2000, and 3000
+    // THEN the token scan count stays linear
+    crate::mir::tests::assert_near_linear(
+        scanned_type_arg(1000),
+        scanned_type_arg(2000),
+        scanned_type_arg(3000),
+    );
+    crate::mir::tests::assert_near_linear(scanned_cmp(1000), scanned_cmp(2000), scanned_cmp(3000));
+}

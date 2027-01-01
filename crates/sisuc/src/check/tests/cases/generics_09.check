@@ -38,52 +38,52 @@ fn main() {
 }
 === expect errors ===
 E0032 14:11
-=== case failed_argument_with_a_written_type_should_not_mismatch_a_generic_parameter [0: h(Result<i64, bool>.Ok(missing))] ===
+=== case failed_argument_with_a_written_type_should_not_mismatch_a_generic_parameter [0: h(Result<i64, string>.Ok(missing))] ===
 mode: checked_with_prelude
 === source ===
 enum G0<T, U> {
     V4(U)
     V5(T)
 }
-struct Box2<T, U> {
+struct Box2<T, U: Error> {
     a: T
     b: U
     fn swap<V>(self, v: Result<V, U>) {}
 }
-fn h<T, U>(v: Result<T, U>) {}
+fn h<T, U: Error>(v: Result<T, U>) {}
 fn g<T, U>(v: G0<T, U>) {}
-fn hw<T, U>(v: Result<T, U>, w: T) {}
+fn hw<T, U: Error>(v: Result<T, U>, w: T) {}
 fn h13<T, U>(v14: G0<T, U>, v15: T) -> T { v15 }
-fn k<T>(v: Result<T, bool>) {}
+fn k<T>(v: Result<T, string>) {}
 fn h2<T>(v: Result<T, string>) {}
 fn main() {
-    h(Result<i64, bool>.Ok(missing))
+    h(Result<i64, string>.Ok(missing))
 }
 === expect errors ===
-E0033 17:28
-=== case failed_argument_with_a_written_type_should_not_mismatch_a_generic_parameter [1: h(Result<i64, bool>.Err(missing))] ===
+E0033 17:30
+=== case failed_argument_with_a_written_type_should_not_mismatch_a_generic_parameter [1: h(Result<i64, string>.Err(missing))] ===
 mode: checked_with_prelude
 === source ===
 enum G0<T, U> {
     V4(U)
     V5(T)
 }
-struct Box2<T, U> {
+struct Box2<T, U: Error> {
     a: T
     b: U
     fn swap<V>(self, v: Result<V, U>) {}
 }
-fn h<T, U>(v: Result<T, U>) {}
+fn h<T, U: Error>(v: Result<T, U>) {}
 fn g<T, U>(v: G0<T, U>) {}
-fn hw<T, U>(v: Result<T, U>, w: T) {}
+fn hw<T, U: Error>(v: Result<T, U>, w: T) {}
 fn h13<T, U>(v14: G0<T, U>, v15: T) -> T { v15 }
-fn k<T>(v: Result<T, bool>) {}
+fn k<T>(v: Result<T, string>) {}
 fn h2<T>(v: Result<T, string>) {}
 fn main() {
-    h(Result<i64, bool>.Err(missing))
+    h(Result<i64, string>.Err(missing))
 }
 === expect errors ===
-E0033 17:29
+E0033 17:31
 === case failed_argument_with_a_written_type_should_not_mismatch_a_generic_parameter [2: g(G0<i64, bool>.V4(missing))] ===
 mode: checked_with_prelude
 === source ===
@@ -91,16 +91,16 @@ enum G0<T, U> {
     V4(U)
     V5(T)
 }
-struct Box2<T, U> {
+struct Box2<T, U: Error> {
     a: T
     b: U
     fn swap<V>(self, v: Result<V, U>) {}
 }
-fn h<T, U>(v: Result<T, U>) {}
+fn h<T, U: Error>(v: Result<T, U>) {}
 fn g<T, U>(v: G0<T, U>) {}
-fn hw<T, U>(v: Result<T, U>, w: T) {}
+fn hw<T, U: Error>(v: Result<T, U>, w: T) {}
 fn h13<T, U>(v14: G0<T, U>, v15: T) -> T { v15 }
-fn k<T>(v: Result<T, bool>) {}
+fn k<T>(v: Result<T, string>) {}
 fn h2<T>(v: Result<T, string>) {}
 fn main() {
     g(G0<i64, bool>.V4(missing))
@@ -114,45 +114,45 @@ enum G0<T, U> {
     V4(U)
     V5(T)
 }
-struct Box2<T, U> {
+struct Box2<T, U: Error> {
     a: T
     b: U
     fn swap<V>(self, v: Result<V, U>) {}
 }
-fn h<T, U>(v: Result<T, U>) {}
+fn h<T, U: Error>(v: Result<T, U>) {}
 fn g<T, U>(v: G0<T, U>) {}
-fn hw<T, U>(v: Result<T, U>, w: T) {}
+fn hw<T, U: Error>(v: Result<T, U>, w: T) {}
 fn h13<T, U>(v14: G0<T, U>, v15: T) -> T { v15 }
-fn k<T>(v: Result<T, bool>) {}
+fn k<T>(v: Result<T, string>) {}
 fn h2<T>(v: Result<T, string>) {}
 fn main() {
     g(G0<i64, bool>.V5(missing))
 }
 === expect errors ===
 E0033 17:24
-=== case failed_argument_with_a_written_type_should_not_mismatch_a_generic_parameter [4: hw(Result<i64, bool>.Ok(missing), 1)] ===
+=== case failed_argument_with_a_written_type_should_not_mismatch_a_generic_parameter [4: hw(Result<i64, string>.Ok(missing), 1)] ===
 mode: checked_with_prelude
 === source ===
 enum G0<T, U> {
     V4(U)
     V5(T)
 }
-struct Box2<T, U> {
+struct Box2<T, U: Error> {
     a: T
     b: U
     fn swap<V>(self, v: Result<V, U>) {}
 }
-fn h<T, U>(v: Result<T, U>) {}
+fn h<T, U: Error>(v: Result<T, U>) {}
 fn g<T, U>(v: G0<T, U>) {}
-fn hw<T, U>(v: Result<T, U>, w: T) {}
+fn hw<T, U: Error>(v: Result<T, U>, w: T) {}
 fn h13<T, U>(v14: G0<T, U>, v15: T) -> T { v15 }
-fn k<T>(v: Result<T, bool>) {}
+fn k<T>(v: Result<T, string>) {}
 fn h2<T>(v: Result<T, string>) {}
 fn main() {
-    hw(Result<i64, bool>.Ok(missing), 1)
+    hw(Result<i64, string>.Ok(missing), 1)
 }
 === expect errors ===
-E0033 17:29
+E0033 17:31
 === case failed_argument_with_a_written_type_should_not_mismatch_a_generic_parameter [5: print(h13(G0<i64, bool>.V4(missing(1)), 7))] ===
 mode: checked_with_prelude
 === source ===
@@ -160,16 +160,16 @@ enum G0<T, U> {
     V4(U)
     V5(T)
 }
-struct Box2<T, U> {
+struct Box2<T, U: Error> {
     a: T
     b: U
     fn swap<V>(self, v: Result<V, U>) {}
 }
-fn h<T, U>(v: Result<T, U>) {}
+fn h<T, U: Error>(v: Result<T, U>) {}
 fn g<T, U>(v: G0<T, U>) {}
-fn hw<T, U>(v: Result<T, U>, w: T) {}
+fn hw<T, U: Error>(v: Result<T, U>, w: T) {}
 fn h13<T, U>(v14: G0<T, U>, v15: T) -> T { v15 }
-fn k<T>(v: Result<T, bool>) {}
+fn k<T>(v: Result<T, string>) {}
 fn h2<T>(v: Result<T, string>) {}
 fn main() {
     print(h13(G0<i64, bool>.V4(missing(1)), 7))
@@ -183,116 +183,117 @@ enum G0<T, U> {
     V4(U)
     V5(T)
 }
-struct Box2<T, U> {
+struct Box2<T, U: Error> {
     a: T
     b: U
     fn swap<V>(self, v: Result<V, U>) {}
 }
-fn h<T, U>(v: Result<T, U>) {}
+fn h<T, U: Error>(v: Result<T, U>) {}
 fn g<T, U>(v: G0<T, U>) {}
-fn hw<T, U>(v: Result<T, U>, w: T) {}
+fn hw<T, U: Error>(v: Result<T, U>, w: T) {}
 fn h13<T, U>(v14: G0<T, U>, v15: T) -> T { v15 }
-fn k<T>(v: Result<T, bool>) {}
+fn k<T>(v: Result<T, string>) {}
 fn h2<T>(v: Result<T, string>) {}
 fn main() {
     print(h13(G0<i64, bool>.V4({ let _ = missing; false }), 7))
 }
 === expect errors ===
 E0033 17:42
-=== case failed_argument_with_a_written_type_should_not_mismatch_a_generic_parameter [7: k(Result<i64, bool>.Ok(missing))] ===
+=== case failed_argument_with_a_written_type_should_not_mismatch_a_generic_parameter [7: k(Result<i64, string>.Ok(missing))] ===
 mode: checked_with_prelude
 === source ===
 enum G0<T, U> {
     V4(U)
     V5(T)
 }
-struct Box2<T, U> {
+struct Box2<T, U: Error> {
     a: T
     b: U
     fn swap<V>(self, v: Result<V, U>) {}
 }
-fn h<T, U>(v: Result<T, U>) {}
+fn h<T, U: Error>(v: Result<T, U>) {}
 fn g<T, U>(v: G0<T, U>) {}
-fn hw<T, U>(v: Result<T, U>, w: T) {}
+fn hw<T, U: Error>(v: Result<T, U>, w: T) {}
 fn h13<T, U>(v14: G0<T, U>, v15: T) -> T { v15 }
-fn k<T>(v: Result<T, bool>) {}
+fn k<T>(v: Result<T, string>) {}
 fn h2<T>(v: Result<T, string>) {}
 fn main() {
-    k(Result<i64, bool>.Ok(missing))
+    k(Result<i64, string>.Ok(missing))
 }
 === expect errors ===
-E0033 17:28
-=== case failed_argument_with_a_written_type_should_not_mismatch_a_generic_parameter [8: h2(Result<i64, bool>.Ok(missing))] ===
+E0033 17:30
+=== case failed_argument_with_a_written_type_should_not_mismatch_a_generic_parameter [8: h2(Result<i64, string>.Ok(missing))] ===
 mode: checked_with_prelude
 === source ===
 enum G0<T, U> {
     V4(U)
     V5(T)
 }
-struct Box2<T, U> {
+struct Box2<T, U: Error> {
     a: T
     b: U
     fn swap<V>(self, v: Result<V, U>) {}
 }
-fn h<T, U>(v: Result<T, U>) {}
+struct BadErr: Error { fn to_string(self) -> string { "bad" } }
+fn h<T, U: Error>(v: Result<T, U>) {}
 fn g<T, U>(v: G0<T, U>) {}
-fn hw<T, U>(v: Result<T, U>, w: T) {}
+fn hw<T, U: Error>(v: Result<T, U>, w: T) {}
 fn h13<T, U>(v14: G0<T, U>, v15: T) -> T { v15 }
-fn k<T>(v: Result<T, bool>) {}
+fn k<T>(v: Result<T, string>) {}
+fn h2<T>(v: Result<T, BadErr>) {}
+fn main() {
+    h2(Result<i64, string>.Ok(missing))
+}
+=== expect errors ===
+E0032 18:5
+E0033 18:31
+=== case failed_argument_with_a_written_type_should_not_mismatch_a_generic_parameter [9: hw(Result<i64, string>.Ok(missing), "s")] ===
+mode: checked_with_prelude
+=== source ===
+enum G0<T, U> {
+    V4(U)
+    V5(T)
+}
+struct Box2<T, U: Error> {
+    a: T
+    b: U
+    fn swap<V>(self, v: Result<V, U>) {}
+}
+fn h<T, U: Error>(v: Result<T, U>) {}
+fn g<T, U>(v: G0<T, U>) {}
+fn hw<T, U: Error>(v: Result<T, U>, w: T) {}
+fn h13<T, U>(v14: G0<T, U>, v15: T) -> T { v15 }
+fn k<T>(v: Result<T, string>) {}
 fn h2<T>(v: Result<T, string>) {}
 fn main() {
-    h2(Result<i64, bool>.Ok(missing))
+    hw(Result<i64, string>.Ok(missing), "s")
 }
 === expect errors ===
 E0032 17:5
-E0033 17:29
-=== case failed_argument_with_a_written_type_should_not_mismatch_a_generic_parameter [9: hw(Result<i64, bool>.Ok(missing), "s")] ===
+E0033 17:31
+=== case failed_argument_with_a_written_type_should_not_mismatch_a_generic_parameter [10: Box2(a: 1, b: true).swap(Result<i64, string>.Ok(missing))] ===
 mode: checked_with_prelude
 === source ===
 enum G0<T, U> {
     V4(U)
     V5(T)
 }
-struct Box2<T, U> {
+struct Box2<T, U: Error> {
     a: T
     b: U
     fn swap<V>(self, v: Result<V, U>) {}
 }
-fn h<T, U>(v: Result<T, U>) {}
+fn h<T, U: Error>(v: Result<T, U>) {}
 fn g<T, U>(v: G0<T, U>) {}
-fn hw<T, U>(v: Result<T, U>, w: T) {}
+fn hw<T, U: Error>(v: Result<T, U>, w: T) {}
 fn h13<T, U>(v14: G0<T, U>, v15: T) -> T { v15 }
-fn k<T>(v: Result<T, bool>) {}
+fn k<T>(v: Result<T, string>) {}
 fn h2<T>(v: Result<T, string>) {}
 fn main() {
-    hw(Result<i64, bool>.Ok(missing), "s")
+    Box2(a: 1, b: "e").swap(Result<i64, string>.Ok(missing))
 }
 === expect errors ===
-E0032 17:5
-E0033 17:29
-=== case failed_argument_with_a_written_type_should_not_mismatch_a_generic_parameter [10: Box2(a: 1, b: true).swap(Result<i64, bool>.Ok(missing))] ===
-mode: checked_with_prelude
-=== source ===
-enum G0<T, U> {
-    V4(U)
-    V5(T)
-}
-struct Box2<T, U> {
-    a: T
-    b: U
-    fn swap<V>(self, v: Result<V, U>) {}
-}
-fn h<T, U>(v: Result<T, U>) {}
-fn g<T, U>(v: G0<T, U>) {}
-fn hw<T, U>(v: Result<T, U>, w: T) {}
-fn h13<T, U>(v14: G0<T, U>, v15: T) -> T { v15 }
-fn k<T>(v: Result<T, bool>) {}
-fn h2<T>(v: Result<T, string>) {}
-fn main() {
-    Box2(a: 1, b: true).swap(Result<i64, bool>.Ok(missing))
-}
-=== expect errors ===
-E0033 17:51
+E0033 17:52
 === case late_arguments_under_a_closed_place_should_check_clean [0: a late call under a struct, an optional and an array] ===
 prelude: std
 === source ===

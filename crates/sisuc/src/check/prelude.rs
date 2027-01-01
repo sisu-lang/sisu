@@ -286,7 +286,8 @@ impl Checker<'_> {
         }
         if let Some(ty) = type_of(checked) {
             let ty = self.table.resolve(ty);
-            if matches!(ty.kind(), TypeKind::Optional(_)) {
+            let result = self.result_args(ty).is_some();
+            if matches!(ty.kind(), TypeKind::Optional(_)) || result {
                 if self.table.default_open(ty).holds_infer() {
                     self.table_state
                         .deferred_prints
@@ -295,6 +296,7 @@ impl Checker<'_> {
                     self.warn(DiagnosticKind::PrintsOptional {
                         value: path(value),
                         at: value.span,
+                        result,
                     });
                 }
             } else if self.table.is_open_any(ty)

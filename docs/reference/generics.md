@@ -181,7 +181,7 @@ For example, `first([]) ?? 1` and `id(s.name()) == 7` infer from the other side.
 
 - An inner call takes its missing types from the outer call. In `let r: Result<i64, string> = id(Ok(1))`, `r` gives `T` for `id`, and `T` gives `E` for `Ok`.
 - An inner call also takes the parts of the parameter type that are already known. For `unwrap<T>(r: Result<T, string>)`, `unwrap(Ok(1))` gets `string` for `E` from the parameter.
-- An inner call waits when only a later argument can fix one of its type parameters. Take `fn mk2<X>() -> Two<X, bool>`, `fn mk<E>() -> Result<i64, E>` and `g<T>(c: Two<T, bool>, d: Result<T, string>)`. In `g(mk2(), mk())`, `mk()` fixes `T` as `i64`, and then `mk2()` gives `Two<i64, bool>`.
+- An inner call waits when only a later argument can fix one of its type parameters. Take `fn mk2<X>() -> Two<X, bool>`, `fn mk<E: Error>() -> Result<i64, E>` and `g<T>(c: Two<T, bool>, d: Result<T, string>)`. In `g(mk2(), mk())`, `mk()` fixes `T` as `i64`, and then `mk2()` gives `Two<i64, bool>`.
 - A call that waits is checked when its last open type parameter is fixed. If one stays open, it is checked after the other arguments.
 - A call of a function, a construction, `Ok`, `Err`, a variant and a method with type parameters of its own can wait.
 - A call under `Some(...)`, an array literal or another call can wait too. With `fn g2<T>(c: [Two<T, bool>], d: Result<T, string>)`, `g2([mk2()], mk())` gives `Two<i64, bool>` to `mk2()`.
@@ -190,7 +190,7 @@ For example, `first([]) ?? 1` and `id(s.name()) == 7` infer from the other side.
 
 - An integer literal argument takes the type that the expected type gives. This is also true under `dbg`, a block, an `if`, a `match` or another generic call: `let d: u8 = id({ 250 })` is valid.
 - A concrete argument gives the literals of the same type parameter their type. In `pick(1, x)` and `pick(x, 1)` with an `x: u8`, `T` is `u8`.
-- A `loop` argument is a member of the join of its type parameter, and its `break` values are a join too ([Joins](expressions.md#joins)). With a `v: u8`, `pick(v, loop { break 1 })` and `pick(loop { break 1 }, v)` are each valid, and `T` is `u8`. With no other member, the `break` values give the type: `id(loop { break 1 })` is an `i64`. An expected type gives the type of the loop too: `let r: Result<u8, i64> = Ok(loop { break 1 })` and `let x: u8? = id(loop { break 1 })` are valid. With an `o: u8?`, so is `o ?? id(loop { break 1 })`.
+- A `loop` argument is a member of the join of its type parameter, and its `break` values are a join too ([Joins](expressions.md#joins)). With a `v: u8`, `pick(v, loop { break 1 })` and `pick(loop { break 1 }, v)` are each valid, and `T` is `u8`. With no other member, the `break` values give the type: `id(loop { break 1 })` is an `i64`. An expected type gives the type of the loop too: `let r: Result<u8, string> = Ok(loop { break 1 })` and `let x: u8? = id(loop { break 1 })` are valid. With an `o: u8?`, so is `o ?? id(loop { break 1 })`.
 - A `loop` whose `break` sits inside an open associated-type argument or an outer `break` value fixes its type before an enclosing join. An explicit type on the loop, such as `let r: u8 = loop { ... }`, still types its `break`s.
 
 **Optionals**
@@ -252,8 +252,8 @@ fn main() {
 - When the arguments of one type parameter do not agree, the error is at the call, and it names each argument and its type. For `f<A, B>(a: A, p: Two<A, B>)`, `f("s", Two(a: 1, b: true))` reports `f`: the arguments for `A` of this call have different types, with `"s"` and `Two(a: 1, b: true)` as the two arguments.
 - When the argument has the wrong shape, the error is at the whole argument. For an array parameter `[T]` whose `T` the call has not fixed, `take(5)` reports `5`: expected an array, found `i64`. For a `Box<U>` parameter, it writes `_` for each open type parameter and reports expected `Box<_>`, found `i64`.
 - An optional parameter type keeps the type in the message. For `fn topt<T>(xs: [T]?)`, `topt(5)` reports expected `[_]?`, found `i64`.
-- A call that waits also keeps the type. `take(Ok(1))` reports `Ok(1)`: expected `[_]`, found `Result<i64, _>`.
-- A call that waited is an argument of the join too. For `fn mks<E>() -> Result<string, E>`, `fn mkr<X>() -> Two<i64, Two<X, bool>>` and `gn<T>(c: Two<T, Two<T, bool>>, d: Result<T, string>)`, `gn(mkr(), mks())` reports `gn`: the arguments for `T` of this call have different types.
+- A call that waits also keeps the type. `take(Ok(1))` reports `Ok(1)`: expected `[_]`, found `i64 | _`.
+- A call that waited is an argument of the join too. For `fn mks<E: Error>() -> Result<string, E>`, `fn mkr<X>() -> Two<i64, Two<X, bool>>` and `gn<T>(c: Two<T, Two<T, bool>>, d: Result<T, string>)`, `gn(mkr(), mks())` reports `gn`: the arguments for `T` of this call have different types.
 - A result that cannot fit the expected type gives the error of a call that is not generic, also when a type parameter stays open. `let y: i64 = mk2()` reports expected `i64`, found `Two<_, bool>`. [E0032](../diagnostics/E0032.md)
 - `1 == mk2()` reports cannot compare `i64` with `Two<_, bool>`. [E0047](../diagnostics/E0047.md)
 
@@ -742,7 +742,7 @@ fn main() {
 
 ### Display, Eq and Ord
 
-`Display`, `Eq`, `Ord`, `NoCopy`, `Iterator` and `Iterable` are interfaces of the language. A program cannot declare its own top-level interface with one of those names ([E0026](../diagnostics/E0026.md)). `print` and interpolation use `Display`. `==` and `!=` use `Eq`. `<`, `<=`, `>` and `>=` use `Ord`. [Ownership and move-only values](ownership.md) covers `NoCopy`. [Iterators](closures.md#iterators) covers `Iterator` and `Iterable`.
+`Display`, `Eq`, `Ord`, `NoCopy`, `Iterator`, `Iterable`, `Error` and `Convert` are interfaces of the language. A program cannot declare its own top-level interface with one of those names ([E0026](../diagnostics/E0026.md)). `print` and interpolation use `Display`. `==` and `!=` use `Eq`. `<`, `<=`, `>` and `>=` use `Ord`. [Ownership and move-only values](ownership.md) covers `NoCopy`. [Iterators](closures.md#iterators) covers `Iterator` and `Iterable`. [Errors and Result](errors.md) covers `Error` and `Convert`.
 
 ```sisu
 struct Point {

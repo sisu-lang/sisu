@@ -1,15 +1,15 @@
 error[E0154]: `Circle` does not conform to `Convert<i64>`
-  --> E0154-inherited-arguments.sisu:13:16
-   |
-13 | extend Circle: Wide {
-   |                ^^^^
-   |
-  ::: E0154-inherited-arguments.sisu:5:17
-   |
- 5 | interface Wide: Convert<i64> {
-   |                 ------------ `Wide` requires `Convert<i64>`
-   |
-   = help: write `extend Circle: Convert<i64> { ... }`
+ --> E0154-inherited-arguments.sisu:9:16
+  |
+9 | extend Circle: Wide {
+  |                ^^^^
+  |
+ ::: E0154-inherited-arguments.sisu:1:17
+  |
+1 | interface Wide: Convert<i64> {
+  |                 ------------ `Wide` requires `Convert<i64>`
+  |
+  = help: write `extend Circle: Convert<i64> { ... }`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0154

@@ -447,7 +447,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -490,7 +490,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -533,7 +533,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -576,7 +576,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -619,7 +619,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -661,7 +661,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -704,7 +704,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -746,7 +746,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -790,7 +790,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -832,7 +832,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -875,7 +875,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -919,7 +919,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -962,7 +962,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1006,7 +1006,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1049,7 +1049,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1094,7 +1094,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1137,7 +1137,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1180,7 +1180,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1223,7 +1223,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1266,7 +1266,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1309,7 +1309,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1352,7 +1352,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1395,7 +1395,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1438,7 +1438,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1482,7 +1482,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1526,7 +1526,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1570,7 +1570,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1614,7 +1614,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1658,7 +1658,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1702,7 +1702,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1746,7 +1746,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1790,7 +1790,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1833,7 +1833,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1876,7 +1876,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1919,7 +1919,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -1962,7 +1962,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -2005,7 +2005,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -2048,7 +2048,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -2093,7 +2093,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -2138,7 +2138,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -2183,7 +2183,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -2227,7 +2227,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -2271,7 +2271,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -2315,7 +2315,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -2359,7 +2359,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -2403,7 +2403,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -2448,7 +2448,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -2493,7 +2493,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -2536,7 +2536,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -2579,7 +2579,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -2598,7 +2598,7 @@ E0154 37:7
 === case a_waiting_call_inside_a_waiting_call_should_bind_the_parameter [0] ===
 prelude: std
 === source ===
-fn f<T>(r: Result<Result<T, bool>, string>) {}
+fn f<T>(r: Result<Result<T, string>, string>) {}
 fn main() {
     f(Ok(Ok(1)))
 }
@@ -2607,7 +2607,7 @@ fn main() {
 === case a_waiting_call_inside_a_waiting_call_should_bind_the_parameter [1] ===
 prelude: std
 === source ===
-fn f<T>(r: Result<Result<T, bool>, string>) {}
+fn f<T>(r: Result<Result<T, string>, string>) {}
 fn main() {
     f(Ok(Ok("s")))
 }
@@ -2644,7 +2644,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(f([[mk(true)]]))
 }
@@ -2680,7 +2680,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(f3([[[mk(true)]]]))
 }
@@ -2716,7 +2716,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(fopt([[mk(true)]]))
 }
@@ -2752,7 +2752,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(fopt([[mk(true), None]]))
 }
@@ -2788,7 +2788,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(fopt([[None, mk(true)]]))
 }
@@ -2824,7 +2824,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(fopt([[None], [mk(true)]]))
 }
@@ -2860,7 +2860,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(fto([[mk(true)]]))
 }
@@ -2896,7 +2896,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(fto([[1, None]]))
 }
@@ -2932,7 +2932,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(fto([[None], [1]]))
 }
@@ -2968,7 +2968,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(fto([[Some(1), None]]))
 }
@@ -3004,7 +3004,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(fto([[1], [Some(2)]]))
 }
@@ -3040,7 +3040,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(fto([[None]]))
 }
@@ -3077,7 +3077,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(f([[mk(true)], [mk(false)]]))
 }
@@ -3113,7 +3113,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(f([[mk(true)], []]))
 }
@@ -3149,7 +3149,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(f([[], [mk(true)]]))
 }
@@ -3185,7 +3185,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(f3([[[mk(true)], []], [[mk(false)]]]))
 }
@@ -3221,7 +3221,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(f([[]]))
 }
@@ -3258,7 +3258,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(f([[], []]))
 }
@@ -3295,7 +3295,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(f([[mk(true)], [mk(1)]]))
 }
@@ -3332,7 +3332,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(f([[mk(true), mk(1)], [mk(false)]]))
 }
@@ -3369,7 +3369,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(f3([[[mk(true)], [mk(2)]]]))
 }
@@ -3406,7 +3406,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(fto([[1], ["s"]]))
 }
@@ -3443,7 +3443,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(f2([[mk2(true)]]))
 }
@@ -3479,7 +3479,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(f2([[mk(true)]]))
 }
@@ -3516,7 +3516,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(f2([[mk2(true)], [mk2(1)]]))
 }
@@ -3553,7 +3553,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(fs(Some([[mk(true)]])))
 }
@@ -3589,7 +3589,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(f(id([[mk(true)]])))
 }
@@ -3625,7 +3625,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(fa([[mkw()]]))
 }
@@ -3661,7 +3661,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(fa([[mkw(), mkw()], [mkw()]]))
 }
@@ -3697,7 +3697,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(fb([[mkw(), None]]))
 }
@@ -3733,7 +3733,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(fa([[mkw()], [mkv()]]))
 }
@@ -3770,7 +3770,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(gl(idl([[mk(true)]]), true))
 }
@@ -3806,7 +3806,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     print(gl2(idl([[mk(true)], [mk(false)]]), mkb()))
 }
@@ -3842,7 +3842,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     let x = [mk(true)]
     print(f([x]))
@@ -3879,7 +3879,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     let x = [mk(true)]
     print(f([[mk(false)], x]))
@@ -3916,7 +3916,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     let x = [mk(1)]
     print(f([[mk(false)], x]))
@@ -3954,7 +3954,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     let y = mk(true)
     print(f3([[[y]]]))
@@ -3991,7 +3991,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     let y = mk(true)
     print(f3([[[mk(false)], [y]], [[mk(true)]]]))
@@ -4028,7 +4028,7 @@ fn fb<T: I>(_x: [[Two<T.Item, T>?]]) -> i64 { 0 }
 fn idl<T>(xs: [T]) -> [T] { xs }
 fn gl<T>(_c: [[Two<T, i64>]], _d: T) -> i64 { 0 }
 fn gl2<T>(_c: [[Two<T, i64>]], _d: Result<T, string>) -> i64 { 0 }
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 fn main() {
     let y = mk(true)
     print(f3([[[mk(false)], [y]], [[mk(1)]]]))
@@ -4063,7 +4063,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -4118,7 +4118,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -4173,7 +4173,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -4228,7 +4228,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -4283,7 +4283,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -4338,7 +4338,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -4393,7 +4393,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -4448,7 +4448,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -4503,7 +4503,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -4558,7 +4558,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -4614,7 +4614,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -4670,7 +4670,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -4726,7 +4726,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -4780,7 +4780,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -4836,7 +4836,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -4890,7 +4890,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -4945,7 +4945,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -4999,7 +4999,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -5056,7 +5056,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -5114,7 +5114,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -5172,7 +5172,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -5230,7 +5230,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -5287,7 +5287,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -5343,7 +5343,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -5399,7 +5399,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -5455,7 +5455,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -5511,7 +5511,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -5568,7 +5568,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -5624,7 +5624,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -5678,7 +5678,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -5732,7 +5732,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -5786,7 +5786,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -5840,7 +5840,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -5896,7 +5896,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -5952,7 +5952,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -6006,7 +6006,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -6063,7 +6063,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -6117,7 +6117,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -6171,7 +6171,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -6226,7 +6226,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -6280,7 +6280,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -6335,7 +6335,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -6389,7 +6389,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {
@@ -6444,7 +6444,7 @@ struct G<T> {
     }
 }
 fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }
-fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }
+fn okr<E: Error>(x: E) -> Result<E, string> { Ok(x) }
 fn id<T>(x: T) -> T { x }
 fn pr<E, F>(x: E) -> Two<E, F>? { None }
 interface I {

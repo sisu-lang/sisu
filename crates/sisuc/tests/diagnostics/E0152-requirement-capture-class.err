@@ -1,7 +1,7 @@
 error[E0152]: `Box` does not meet `Mix`
-  --> E0152-requirement-capture-class.sisu:17:13
+  --> E0152-requirement-capture-class.sisu:13:13
    |
-17 | extend Box: Mix<M_2> {}
+13 | extend Box: Mix<M_2> {}
    |             ^^^^^^^^
    |
    = help: fn mix<M_22: Convert<M_2>>(self, other: M_22) -> M_2

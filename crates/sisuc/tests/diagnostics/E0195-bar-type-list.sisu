@@ -1,0 +1,9 @@
+// GIVEN integer bindings x, lo, and hi
+// WHEN `|` appears between `<` and `>` followed by a parenthesized expression
+// THEN it reports E0195 suggesting parentheses or `||`
+fn main() {
+    let x = 1
+    let lo = 0
+    let hi = 5
+    if x < lo | x > (hi - 1) {}
+}

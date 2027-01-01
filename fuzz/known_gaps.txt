@@ -43,7 +43,6 @@ check/place.rs	sisuc::check::place::spilled_index
 ## Only a bounded generic type alias that opens in a join reaches these helpers. The generator does not emit bounded generic type aliases. `generic_join_any_and_bounded_alias_should_run.sisu` reaches them.
 check/generic.rs	<sisuc::check::Checker>::check_open_wait
 check/generic.rs	<sisuc::check::Checker>::resolve_open_wait_type
-check/join.rs	<sisuc::check::Checker>::open_wrap_if_needed
 ## Only a bounded generic call or bounded generic type alias that opens in a join or expected-type check reaches this helper. The generator does not emit that shape. `generic_join_any_and_bounded_alias_should_run.sisu` reaches it.
 check/interface.rs	<sisuc::check::Checker>::applied_bound_has_local_arg
 ## Only a multi-depth optional join with nested `any` type arguments reaches this helper. The generator does not emit nested `any` type arguments in multi-depth optional joins. `generic_join_any_and_bounded_alias_should_run.sisu` reaches it.
@@ -180,7 +179,7 @@ check/alias.rs	<sisuc::check::Checker>::use_checks_in_call
 check/closure.rs	<sisuc::check::closure::ClosureState>::has_closures
 ## Only an unannotated array literal mixing a closure and a non-closure on the ranked path (when `ambiguous_methods` is non-empty) reaches `array_early_pick`. The generator's `cl_ops` in `generate/item.rs` carries an explicit `[(i64) -> i64]` type annotation. `ranked_path_closure_joins_should_guide_closures_in_array_if_and_match` reaches it.
 check/array.rs	<sisuc::check::Checker>::array_early_pick
-## No fixed seed reaches these pre-existing functions after numeric-op, byte-conversion, and closure generator rules shifted the seeds. Zero new closure functions are gaps.
+## No fixed seed reaches these pre-existing functions after numeric-op, byte-conversion, closure, and `Result` error-bound generator rules shifted the seeds. Zero new closure, `Error`, or `Convert` functions are gaps.
 check/infer.rs	<sisuc::check::infer::KahnRootKey as core::hash::Hash>::hash
 check/infer.rs	<sisuc::check::infer::Table>::default_numeric_ty
 check/infer/resolve.rs	<sisuc::check::infer::Table>::holds_open_any
@@ -188,6 +187,9 @@ check/infer/shape.rs	sisuc::check::infer::shape::outside_roots
 check/infer/shape.rs	sisuc::check::infer::shape::push_outside_roots
 check/join.rs	<sisuc::check::Checker>::deferred_join_mut
 check/join.rs	<sisuc::check::join::FinalKahn>::register_or_update_producer
+codegen/enums.rs	<sisuc::codegen::Codegen>::take_boxed
+codegen/enums.rs	<sisuc::codegen::Codegen>::take_boxed_token
+codegen/enums.rs	<sisuc::codegen::Codegen>::take_layers_token
 ## Seed shifts from the `is` expression rule skip the complex-index mut-call prelude path in the fixed seeds.
 mir/lower.rs	<sisuc::mir::lower::Lowering>::prelude_operand
 check/join.rs	sisuc::check::join::cached_open_roots
@@ -214,3 +216,7 @@ check/closure.rs	<sisuc::check::closure::SiblingGuides>::record_type
 ## Seed shifts from the `.Variant` rule skip these pre-existing generic-call meeting helpers in the fixed seeds.
 check/generic.rs	<sisuc::check::Checker>::meets_late
 check/generic.rs	<sisuc::check::Checker>::meets_whole
+## Only valid programs with deferred open-type joins, open-let unused diagnostics, and `AppliedBound::watch_len` reach these pre-existing helpers from `a4dc07eca` and `#859`. No fixed seed reaches them after the Task 8 generator updates.
+check/interface.rs	<sisuc::check::interface::AppliedBound>::watch_len
+check/join.rs	<sisuc::check::Checker>::open_wrap_if_needed
+check/stmt.rs	<sisuc::check::Checker>::report_deferred_unused

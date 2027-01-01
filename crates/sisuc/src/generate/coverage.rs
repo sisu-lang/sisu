@@ -107,6 +107,14 @@ const EXCLUDED: &[(&str, &str)] = &[
         "a private worklist item of `types::write_steps`, which is no type",
     ),
     (
+        "types::Step::Bar",
+        "a private worklist item of `types::write_steps`, which is no type",
+    ),
+    (
+        "types::Step::Paren",
+        "a private worklist item of `types::write_steps`, which is no type",
+    ),
+    (
         "tir::CompileMode::Check",
         "a build mode, not a program construct",
     ),
@@ -1378,6 +1386,9 @@ fn names_bounded_then_inside(f: &ast::Function) -> bool {
             ast::TypeKind::Applied(applied) => applied.args.iter().any(|arg| names(arg, name)),
             ast::TypeKind::Array(element) | ast::TypeKind::Any(element) => names(element, name),
             ast::TypeKind::Member { base, .. } => names(base, name),
+            ast::TypeKind::Result { ok, errs } => {
+                names(ok, name) || errs.iter().any(|(err, _)| names(err, name))
+            }
             ast::TypeKind::Function { params, ret } => {
                 params.iter().any(|param| names(&param.ty, name)) || names(ret, name)
             }
@@ -2081,6 +2092,13 @@ impl Walk {
                     self.type_expr(&param.ty);
                 }
                 self.type_expr(ret);
+            }
+            ast::TypeKind::Result { ok, errs } => {
+                self.mark("ast::TypeKind::Result");
+                self.type_expr(ok);
+                for (err, _) in errs {
+                    self.type_expr(err);
+                }
             }
         }
     }
@@ -3623,8 +3641,17 @@ impl Walk {
             }
         }
         for (interface, conformance) in program.conformances.iter() {
+            if conformance.target == Type::STRING {
+                self.mark("types::Head::String");
+            }
+            for &method in &conformance.methods {
+                match method {
+                    tir::Meets::Own(_) => self.mark("tir::Meets::Own"),
+                    tir::Meets::Default(_) => self.mark("tir::Meets::Default"),
+                }
+            }
             if conformance.type_params == 0 && concrete[&(interface, conformance.target)] > 1 {
-                let blocks = (conformance.methods.iter().map(|f| f.0))
+                let blocks = (conformance.methods.iter().map(|m| m.func().0))
                     .filter(|&f| program.functions[f].conformance.is_some());
                 self.picked.extend(blocks);
             }
@@ -5221,6 +5248,9 @@ fn names_self(ty: &ast::TypeExpr) -> bool {
         ast::TypeKind::Array(element) | ast::TypeKind::Any(element) => names_self(element),
         ast::TypeKind::Applied(applied) => applied.args.iter().any(names_self),
         ast::TypeKind::Member { base, .. } => names_self(base),
+        ast::TypeKind::Result { ok, errs } => {
+            names_self(ok) || errs.iter().any(|(err, _)| names_self(err))
+        }
         ast::TypeKind::Function { params, ret } => {
             params.iter().any(|param| names_self(&param.ty)) || names_self(ret)
         }
@@ -8418,7 +8448,6 @@ fn gap_point_keys_should_mark_what_the_checker_did() {
         (
             "a bound waits for a later parameter",
             r"interface Source { type Item; fn next(self) -> Item }
-interface Convert<T> { fn convert(self) -> T }
 interface Holds<Y> { type Item; fn held(self) -> Item }
 struct Count: Source { type Item = i64; n: i64; fn next(self) -> Item { self.n } }
 struct Twice: Convert<i64> { k: i64; fn convert(self) -> i64 { self.k * 2 } }
@@ -8430,7 +8459,6 @@ fn main() { print(chain(Pair(k: 5), Count(n: 6), Twice(k: 7))) }",
         (
             "a bound names an earlier parameter",
             r"interface Source { type Item; fn next(self) -> Item }
-interface Convert<T> { fn convert(self) -> T }
 struct Count: Source { type Item = i64; n: i64; fn next(self) -> Item { self.n } }
 struct Twice: Convert<i64> { k: i64; fn convert(self) -> i64 { self.k * 2 } }
 fn after<S: Source, T: Convert<S.Item>>(s: S, t: T) -> [S.Item] { [s.next(), t.convert()] }
@@ -8440,7 +8468,6 @@ fn main() { print(after(Count(n: 1), Twice(k: 2))) }",
         (
             "a bound names the parameter itself",
             r"interface Source { type Item; fn next(self) -> Item }
-interface Convert<T> { fn convert(self) -> T }
 struct Both: Source, Convert<i64> { type Item = i64; n: i64; fn next(self) -> Item { self.n }; fn convert(self) -> i64 { self.n + 1 } }
 fn own<S: Source & Convert<S.Item>>(s: S) -> S.Item { s.convert() }
 fn main() { print(own(Both(n: 8))) }",
@@ -8514,8 +8541,7 @@ fn main() { print(one(P())) }",
         ),
         (
             "overlap test resolves a parameter",
-            r"interface Convert<T> { fn convert(self) -> T }
-struct Cell<T> { value: T }
+            r"struct Cell<T> { value: T }
 extend<T> Cell<T>: Convert<T> { fn convert(self) -> T { self.value } }
 extend<U> Cell<U>: Convert<[U]> { fn convert(self) -> [U] { [self.value] } }
 fn main() { let c = Cell(value: 1); let n: i64 = c.convert(); print(n) }",
@@ -8523,8 +8549,7 @@ fn main() { let c = Cell(value: 1); let n: i64 = c.convert(); print(n) }",
         ),
         (
             "overlap test with no such parameter",
-            r#"interface Convert<T> { fn convert(self) -> T }
-struct Cell<T> { value: T }
+            r#"struct Cell<T> { value: T }
 extend<T> Cell<T>: Convert<T> { fn convert(self) -> T { self.value } }
 extend Cell<i64>: Convert<string> { fn convert(self) -> string { "c" } }
 fn main() { let c = Cell(value: 1); let n: i64 = c.convert(); print(n) }"#,
@@ -8596,7 +8621,7 @@ fn main() { print(same(Rack(v: Num(n: 1)))) }",
         (
             "a parameter waits on an unbound callee type",
             r"struct Two<A, B> { _a: [A]; _b: B }
-fn res<E>() -> Result<i64, E> { Ok(7) }
+fn res<E: Error>() -> Result<i64, E> { Ok(7) }
 fn empty<X>() -> Two<X, bool> { Two(_a: [], _b: true) }
 fn wait<T>(_c: Two<T, bool>, _d: Result<T, string>) -> i64 { 1 }
 fn main() { print(wait(empty(), res())) }",
@@ -8605,7 +8630,7 @@ fn main() { print(wait(empty(), res())) }",
         (
             "the same with a callee that is not generic",
             r"struct Two<A, B> { _a: [A]; _b: B }
-fn res<E>() -> Result<i64, E> { Ok(7) }
+fn res<E: Error>() -> Result<i64, E> { Ok(7) }
 fn empty() -> Two<i64, bool> { Two(_a: [], _b: true) }
 fn wait<T>(_c: Two<T, bool>, _d: Result<T, string>) -> i64 { 1 }
 fn main() { print(wait(empty(), res())) }",
@@ -8924,7 +8949,6 @@ fn main() { let b: Bit? = put<Bit>(true); print(b == None) }",
         (
             "an associated type bound names a member that comes later",
             r"interface Holds<Y> { type Item; fn gets(self) -> Item }
-interface Convert<T> { fn convert(self) -> T }
 struct Boxed: Holds<i64> { type Item = i64; k: i64; fn gets(self) -> Item { self.k } }
 struct Wrap: Holds<Boxed> { type Item = Boxed; b: Boxed; fn gets(self) -> Item { self.b } }
 struct Out: Convert<Boxed> { k: i64; fn convert(self) -> Boxed { Boxed(k: self.k) } }
@@ -8949,7 +8973,6 @@ fn main() { print(members(Membered(), Out(k: 99))) }",
         (
             "an associated type bound names no member",
             r"interface Holds<Y> { type Item; fn gets(self) -> Item }
-interface Convert<T> { fn convert(self) -> T }
 struct Boxed: Holds<i64> { type Item = i64; k: i64; fn gets(self) -> Item { self.k } }
 struct Wrap: Holds<Boxed> { type Item = Boxed; b: Boxed; fn gets(self) -> Item { self.b } }
 struct Out: Convert<Boxed> { k: i64; fn convert(self) -> Boxed { Boxed(k: self.k) } }
@@ -8970,7 +8993,6 @@ fn main() { print(members(Membered(), Out(k: 99))) }",
         (
             "an associated type bound names a member that comes earlier",
             r"interface Holds<Y> { type Item; fn gets(self) -> Item }
-interface Convert<T> { fn convert(self) -> T }
 struct Boxed: Holds<i64> { type Item = i64; k: i64; fn gets(self) -> Item { self.k } }
 struct Wrap: Holds<Boxed> { type Item = Boxed; b: Boxed; fn gets(self) -> Item { self.b } }
 struct Out: Convert<Boxed> { k: i64; fn convert(self) -> Boxed { Boxed(k: self.k) } }
@@ -8995,7 +9017,6 @@ fn main() { print(members(Membered(), Out(k: 99))) }",
         (
             "a parameter bound names a member of Self",
             r"interface Holds<Y> { type Item; fn gets(self) -> Item }
-interface Convert<T> { fn convert(self) -> T }
 struct Boxed: Holds<i64> { type Item = i64; k: i64; fn gets(self) -> Item { self.k } }
 struct Wrap: Holds<Boxed> { type Item = Boxed; b: Boxed; fn gets(self) -> Item { self.b } }
 struct Out: Convert<Boxed> { k: i64; fn convert(self) -> Boxed { Boxed(k: self.k) } }
@@ -9022,7 +9043,6 @@ fn main() { print(scored(Scorer(), Out(k: 7))) }",
         (
             "a parameter bound names no member of Self",
             r"interface Holds<Y> { type Item; fn gets(self) -> Item }
-interface Convert<T> { fn convert(self) -> T }
 struct Boxed: Holds<i64> { type Item = i64; k: i64; fn gets(self) -> Item { self.k } }
 struct Wrap: Holds<Boxed> { type Item = Boxed; b: Boxed; fn gets(self) -> Item { self.b } }
 struct Out: Convert<Boxed> { k: i64; fn convert(self) -> Boxed { Boxed(k: self.k) } }
@@ -12669,7 +12689,7 @@ fn generated_shapes_should_call_every_requirement_of_a_conformed_interface() {
             let written = interface.to_string();
             let name = written.split('<').next().unwrap_or_default();
             // The language interfaces are the prelude's, and the program declares none.
-            if ["Display", "Eq", "Ord"].contains(&name) {
+            if ["Display", "Eq", "Ord", "Error", "Convert"].contains(&name) {
                 continue;
             }
             let requirements = program.items.iter().find_map(|item| match item {
@@ -13210,11 +13230,13 @@ fn generated_programs_should_name_each_language_interface() {
         ("fn lang_eq<T: Eq>", false),
         ("fn lang_ord<T: Ord>", false),
         ("fn lang_display<T: Display>", false),
+        ("fn lang_error<T: Error>", false),
+        ("fn lang_convert<T: Convert<string>>", false),
         ("fn lang_pinned<T: Pinned>", false),
         ("lang_eq(N0.A)", false),
         ("fn to_string(self) -> string", false),
     ]);
-    let (mut class, mut enumeration) = (false, false);
+    let (mut class, mut enumeration, mut error_enum) = (false, false, false);
     search_seeds(SEEDS, |n| {
         let text = generate(&seed(n)).plain;
         for (form, seen) in &mut wanted {
@@ -13222,16 +13244,19 @@ fn generated_programs_should_name_each_language_interface() {
         }
         let lines = || text.lines();
         class |= lines().any(|l| l.starts_with("struct S") && l.contains(": Display {"));
-        enumeration |= lines().any(|l| {
-            l.starts_with("enum E") && (l.contains(": Eq {") || l.contains(": Display {"))
+        enumeration |= lines()
+            .any(|l| l.starts_with("enum E") && (l.contains(": Eq") || l.contains(": Display")));
+        error_enum |= lines().any(|l| {
+            l.starts_with("enum E") && (l.contains(": Error {") || l.contains(", Error {"))
         });
-        class && enumeration && wanted.values().all(|seen| *seen)
+        class && enumeration && error_enum && wanted.values().all(|seen| *seen)
     });
     for (form, seen) in wanted {
         assert!(seen, "no seed writes {form}");
     }
     assert!(class, "no seed lists Display after a class");
     assert!(enumeration, "no seed lists Eq or Display after an enum");
+    assert!(error_enum, "no seed lists Error after an enum");
 }
 
 /// GIVEN the plain programs, with no fixed gap form, of the seeds `0..FUZZ_SEEDS`, which the
@@ -13404,11 +13429,11 @@ fn declarations_should_name_the_conformances_the_compiler_writes() {
         headers,
         [
             "enum E0: Eq {",
-            "enum E1: Display {",
+            "enum E1: Display, Error {",
             "enum E2: Eq {",
-            "enum E3 {",
+            "enum E3: Error {",
             "enum E4: Eq {",
-            "enum E5 {"
+            "enum E5: Error {"
         ]
     );
 }
@@ -13911,6 +13936,12 @@ fn type_names_any_param(ty: &ast::TypeExpr, params: &[ast::TypeParam]) -> bool {
             type_names_any_param(inner, params)
         }
         ast::TypeKind::Member { base, .. } => type_names_any_param(base, params),
+        ast::TypeKind::Result { ok, errs } => {
+            type_names_any_param(ok, params)
+                || errs
+                    .iter()
+                    .any(|(err, _)| type_names_any_param(err, params))
+        }
         ast::TypeKind::Function {
             params: fn_params,
             ret,

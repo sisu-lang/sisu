@@ -1,0 +1,11 @@
+// GIVEN a local `r` whose type is a result
+// WHEN `r` is interpolated inside `print`
+// THEN W0015 names `r` and suggests `r ?? ...` or `match`
+fn total() -> i64 | string {
+    Err("missing")
+}
+
+fn main() {
+    let r = total()
+    print("{r}")
+}

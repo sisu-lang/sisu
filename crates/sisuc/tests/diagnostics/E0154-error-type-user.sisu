@@ -1,0 +1,14 @@
+// GIVEN a result type with a user enum that does not conform to `Error`
+// WHEN `sisu check` runs
+// THEN it reports E0154 suggesting `enum ParseError: Error`
+enum ParseError {
+    Bad
+}
+
+fn load() -> i64 | ParseError {
+    Ok(1)
+}
+
+fn main() {
+    print(load() ?? 0)
+}

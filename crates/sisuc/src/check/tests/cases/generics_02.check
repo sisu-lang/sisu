@@ -4774,7 +4774,7 @@ struct Point {
 fn main() {}
 === expect call-types pair ===
 ["[f64]", "[[f64]]"]
-=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [0: let r: Result<[u8], bool> = Ok(dbg([1]))] ===
+=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [0: let r: Result<[u8], string> = Ok(dbg([1]))] ===
 prelude: std
 === source ===
 fn id<T>(x: T) -> T { x }
@@ -4787,12 +4787,16 @@ fn bound<T: Ord>(a: T?, b: T) -> T { b }
 fn main() {
     let c = true
     let x: u8 = 3
-    let r: Result<[u8], bool> = Ok(dbg([1]))
+    let r: Result<[u8], string> = Ok(dbg([1]))
 }
 === expect clean ===
 === case literals_under_a_transparent_form_should_take_the_type_of_the_call [1: let r: Result<bool, [u8]> = Err(({ [1] }))] ===
 prelude: std
 === source ===
+enum Either<A, B> {
+    Left(A)
+    Right(B)
+}
 fn id<T>(x: T) -> T { x }
 fn pick<T>(a: T, b: T) -> T { a }
 enum Two<A, B> { P(A, B) }
@@ -4803,10 +4807,10 @@ fn bound<T: Ord>(a: T?, b: T) -> T { b }
 fn main() {
     let c = true
     let x: u8 = 3
-    let r: Result<bool, [u8]> = Err(({ [1] }))
+    let r: Either<bool, [u8]> = Either.Right(({ [1] }))
 }
 === expect clean ===
-=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [2: let r: Result<u8, bool> = Ok(dbg(1))] ===
+=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [2: let r: Result<u8, string> = Ok(dbg(1))] ===
 prelude: std
 === source ===
 fn id<T>(x: T) -> T { x }
@@ -4819,10 +4823,10 @@ fn bound<T: Ord>(a: T?, b: T) -> T { b }
 fn main() {
     let c = true
     let x: u8 = 3
-    let r: Result<u8, bool> = Ok(dbg(1))
+    let r: Result<u8, string> = Ok(dbg(1))
 }
 === expect clean ===
-=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [3: let r: Result<u8, bool> = Ok({ 1 })] ===
+=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [3: let r: Result<u8, string> = Ok({ 1 })] ===
 prelude: std
 === source ===
 fn id<T>(x: T) -> T { x }
@@ -4835,10 +4839,10 @@ fn bound<T: Ord>(a: T?, b: T) -> T { b }
 fn main() {
     let c = true
     let x: u8 = 3
-    let r: Result<u8, bool> = Ok({ 1 })
+    let r: Result<u8, string> = Ok({ 1 })
 }
 === expect clean ===
-=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [4: let r: Result<u8, bool> = Ok(if c { 1 } else { 2 })] ===
+=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [4: let r: Result<u8, string> = Ok(if c { 1 } else { 2 })] ===
 prelude: std
 === source ===
 fn id<T>(x: T) -> T { x }
@@ -4851,10 +4855,10 @@ fn bound<T: Ord>(a: T?, b: T) -> T { b }
 fn main() {
     let c = true
     let x: u8 = 3
-    let r: Result<u8, bool> = Ok(if c { 1 } else { 2 })
+    let r: Result<u8, string> = Ok(if c { 1 } else { 2 })
 }
 === expect clean ===
-=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [5: let r: Result<u8, bool> = Ok(match c { true => 1 false => 2] ===
+=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [5: let r: Result<u8, string> = Ok(match c { true => 1 false => 2] ===
 prelude: std
 === source ===
 fn id<T>(x: T) -> T { x }
@@ -4867,13 +4871,13 @@ fn bound<T: Ord>(a: T?, b: T) -> T { b }
 fn main() {
     let c = true
     let x: u8 = 3
-    let r: Result<u8, bool> = Ok(match c {
+    let r: Result<u8, string> = Ok(match c {
  true => 1
  false => 2
  })
 }
 === expect clean ===
-=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [6: let r: Result<[u8], bool> = Ok(if c { [1] } else { [2] })] ===
+=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [6: let r: Result<[u8], string> = Ok(if c { [1] } else { [2] })] ===
 prelude: std
 === source ===
 fn id<T>(x: T) -> T { x }
@@ -4886,10 +4890,10 @@ fn bound<T: Ord>(a: T?, b: T) -> T { b }
 fn main() {
     let c = true
     let x: u8 = 3
-    let r: Result<[u8], bool> = Ok(if c { [1] } else { [2] })
+    let r: Result<[u8], string> = Ok(if c { [1] } else { [2] })
 }
 === expect clean ===
-=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [7: let r: Result<[u8], bool> = Ok([dbg(1)])] ===
+=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [7: let r: Result<[u8], string> = Ok([dbg(1)])] ===
 prelude: std
 === source ===
 fn id<T>(x: T) -> T { x }
@@ -4902,10 +4906,10 @@ fn bound<T: Ord>(a: T?, b: T) -> T { b }
 fn main() {
     let c = true
     let x: u8 = 3
-    let r: Result<[u8], bool> = Ok([dbg(1)])
+    let r: Result<[u8], string> = Ok([dbg(1)])
 }
 === expect clean ===
-=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [8: let r: Result<[u8], bool> = Ok([{ 1 }])] ===
+=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [8: let r: Result<[u8], string> = Ok([{ 1 }])] ===
 prelude: std
 === source ===
 fn id<T>(x: T) -> T { x }
@@ -4918,7 +4922,7 @@ fn bound<T: Ord>(a: T?, b: T) -> T { b }
 fn main() {
     let c = true
     let x: u8 = 3
-    let r: Result<[u8], bool> = Ok([{ 1 }])
+    let r: Result<[u8], string> = Ok([{ 1 }])
 }
 === expect clean ===
 === case literals_under_a_transparent_form_should_take_the_type_of_the_call [9: let r: u8 = id(dbg(1))] ===
@@ -5017,7 +5021,7 @@ fn main() {
     let r: u8?? = Some(Some(1))
 }
 === expect clean ===
-=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [15: let r: Result<u8?, bool> = Ok(Some(1))] ===
+=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [15: let r: Result<u8?, string> = Ok(Some(1))] ===
 prelude: std
 === source ===
 fn id<T>(x: T) -> T { x }
@@ -5030,10 +5034,10 @@ fn bound<T: Ord>(a: T?, b: T) -> T { b }
 fn main() {
     let c = true
     let x: u8 = 3
-    let r: Result<u8?, bool> = Ok(Some(1))
+    let r: Result<u8?, string> = Ok(Some(1))
 }
 === expect clean ===
-=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [16: let r: Result<u8??, bool> = Ok(Some(Some(1)))] ===
+=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [16: let r: Result<u8??, string> = Ok(Some(Some(1)))] ===
 prelude: std
 === source ===
 fn id<T>(x: T) -> T { x }
@@ -5046,10 +5050,10 @@ fn bound<T: Ord>(a: T?, b: T) -> T { b }
 fn main() {
     let c = true
     let x: u8 = 3
-    let r: Result<u8??, bool> = Ok(Some(Some(1)))
+    let r: Result<u8??, string> = Ok(Some(Some(1)))
 }
 === expect clean ===
-=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [17: let r: Result<u8?, bool> = Ok(if c { 1 } else { None })] ===
+=== case literals_under_a_transparent_form_should_take_the_type_of_the_call [17: let r: Result<u8?, string> = Ok(if c { 1 } else { None })] ===
 prelude: std
 === source ===
 fn id<T>(x: T) -> T { x }
@@ -5062,7 +5066,7 @@ fn bound<T: Ord>(a: T?, b: T) -> T { b }
 fn main() {
     let c = true
     let x: u8 = 3
-    let r: Result<u8?, bool> = Ok(if c { 1 } else { None })
+    let r: Result<u8?, string> = Ok(if c { 1 } else { None })
 }
 === expect clean ===
 === case literals_under_a_transparent_form_should_take_the_type_of_the_call [18: let r: u8? = id(Some(1))] ===

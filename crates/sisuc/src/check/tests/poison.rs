@@ -109,3 +109,22 @@ fn a_chain_fixture_should_read_a_poisoned_value_as_any_reader() {
         red.join("\n")
     );
 }
+
+#[test]
+fn rejected_error_side_should_report_once() {
+    // GIVEN a function with a rejected error side on a parameter type
+    with_prelude();
+    let src = "\
+fn f(a: i64 | bool) -> i64 { 1 }
+fn main() {
+    let s: string = f(1)
+    let _ = s
+}
+";
+    // WHEN the program is checked
+    // THEN it reports the unmet bound on the parameter and keeps calls typed `i64`
+    codes(
+        src,
+        &[(Code::NotConform, (1, 15)), (Code::Mismatch, (3, 21))],
+    );
+}

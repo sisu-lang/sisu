@@ -100,6 +100,7 @@ O2_SHAPES = (
     "side-by-side sum",
     "is chain",
     "let chain",
+    "result fallbacks",
 )
 # The shapes whose programs are errors, so that nothing after `check` runs for them. The value
 # is the error code that each of their programs above size 0 must give.
@@ -1341,6 +1342,28 @@ def side_by_side_sum(k: int) -> str:
     )
 
 
+def result_fallbacks(k: int) -> str:
+    """Return a program whose `main` runs `k + 1` side-by-side `r ?? d` expressions."""
+    # Size 0 keeps one fallback so `step` and `total` are used cleanly.
+    lines = "".join(f"    total += step(n + {tag(i)}) ?? {tag(i)}\n" for i in range(k + 1))
+    return (
+        "@noinline\n"
+        "fn step(n: i64) -> i64 | string {\n"
+        "    if n % 2 == 0 {\n"
+        "        Ok(n)\n"
+        "    } else {\n"
+        '        Err("odd")\n'
+        "    }\n"
+        "}\n\n"
+        "fn main(args: [string]) {\n"
+        "    let n = args.len()\n"
+        "    let mut total = 0\n"
+        f"{lines}"
+        '    print("{total}")\n'
+        "}\n"
+    )
+
+
 def asserts(k: int) -> str:
     """Return a program whose `main` runs `k` comparison `assert` statements side by side."""
     # Exercises comparison `assert` branches and cold failure formatting at -O2.
@@ -1504,6 +1527,7 @@ SHAPES = {
     "filter count chain": (4, filter_count_chain),
     # n = 100: 8n = 800 side-by-side `xs.sum()` calls in `main`.
     "side-by-side sum": (100, side_by_side_sum),
+    "result fallbacks": (100, result_fallbacks),
     "asserts": (250, asserts),
     "is chain": (100, is_chain),
     "let chain": (100, let_chain),

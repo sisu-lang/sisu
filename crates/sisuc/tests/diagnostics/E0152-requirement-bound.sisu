@@ -1,7 +1,3 @@
-interface Convert<T> {
-    fn convert(self) -> T
-}
-
 interface Mix<T> {
     fn mix<U: Convert<T>>(self, other: U) -> T
 }

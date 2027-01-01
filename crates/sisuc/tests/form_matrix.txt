@@ -827,7 +827,7 @@ let _a: [(any Pet)?] = [$]
 let _a: i64?? = $
 let _a: i64??? = $
 let _a: [i64?]? = $
-let _a: Result<i64?, bool>? = $
+let _a: Result<i64?, string>? = $
 Nq(v: $)
 nq($)
 let _a: i64?? = if c { Some(Some(1)) } else { $ }
@@ -992,11 +992,11 @@ let _y: f64 = "b" + $
 # An argument of a generic call under a written context: the value of an array fill, a side of an
 # arithmetic operator, the operand of `-`, a later element, and the right side of `==`, which
 # hints the optional of the left side.
-let _r: Result<[u8], bool> = Ok([$; 2])
-let _r: Result<u8, bool> = Ok(1 + $)
-let _r: Result<u8, bool> = Ok($ + 1)
-let _r: Result<u8, bool> = Ok(-$)
-let _r: Result<[u8], bool> = Ok([1, $])
+let _r: Result<[u8], string> = Ok([$; 2])
+let _r: Result<u8, string> = Ok(1 + $)
+let _r: Result<u8, string> = Ok($ + 1)
+let _r: Result<u8, string> = Ok(-$)
+let _r: Result<[u8], string> = Ok([1, $])
 let _x = k == id($)
 # A comparison, and contexts that discard the value: a branch beside an empty `else`, and an arm
 # beside a `None` arm of a `match` that is a statement.

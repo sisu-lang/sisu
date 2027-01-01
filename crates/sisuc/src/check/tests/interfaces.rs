@@ -10,7 +10,7 @@ use crate::conformance::CHOICE_DEPTH_LIMIT;
 
 /// The interfaces and classes the rows name, and an empty `main`, after the line a row tests,
 /// which is line 1 (a row of several lines moves them down).
-const DECLS: &str = "interface Shape {\n    fn area(self) -> f64\n}\ninterface Named {\n    fn name(self) -> string\n}\ninterface Convert<T> {\n    fn convert(self) -> T\n}\ninterface Pair2<A, B> {\n    fn first(self) -> A\n}\ninterface Same {\n    fn same(self, other: Self) -> bool\n}\nstruct Circle {\n    r: f64\n}\nstruct Box<T> {\n    value: T\n}\nstruct Stack<T> {\n    items: [T]\n}\nfn main() {}";
+const DECLS: &str = "interface Shape {\n    fn area(self) -> f64\n}\ninterface Named {\n    fn name(self) -> string\n}\ninterface Pair2<A, B> {\n    fn first(self) -> A\n}\ninterface Same {\n    fn same(self, other: Self) -> bool\n}\nstruct Circle {\n    r: f64\n}\nstruct Box<T> {\n    value: T\n}\nstruct Stack<T> {\n    items: [T]\n}\nfn main() {}";
 
 /// `line` on line 1, then `DECLS`.
 fn with_decls(line: &str) -> String {
@@ -47,9 +47,9 @@ fn inherited_requirements_should_be_found_without_arguments() {
         clean(&src);
         INHERIT_VISITS.get()
     };
-    // `Ord` inherits `Eq`: one visit more.
-    assert_eq!(visits(12), 66 + 1);
-    assert_eq!(visits(24), 276 + 1);
+    // `Ord` inherits `Eq` and `Error` inherits `Display`: two visits more.
+    assert_eq!(visits(12), 66 + 2);
+    assert_eq!(visits(24), 276 + 2);
 }
 
 /// A requirement adds its own type parameters to the scope of its interface and drops them, so
@@ -333,7 +333,7 @@ fn conformances_should_list_their_methods_in_the_order_of_the_requirements() {
                 program.type_name(c.target),
                 c.methods
                     .iter()
-                    .map(|f| program.functions[f.0].name.clone())
+                    .map(|f| program.functions[f.func().0].name.clone())
                     .collect(),
             )
         })
@@ -619,7 +619,7 @@ fn a_method_should_find_the_choices_of_its_class_without_copying_them() {
 /// that is checked clean beside the interfaces it names.
 fn bound_steps(list: &str) -> (usize, usize) {
     let src = format!(
-        "interface Source {{\n    type Item\n}}\ninterface Holds<Y> {{\n    type Item\n}}\ninterface Convert<Y> {{}}\n{list}\nfn main() {{}}"
+        "interface Source {{\n    type Item\n}}\ninterface Holds<Y> {{\n    type Item\n}}\ninterface Into<Y> {{}}\n{list}\nfn main() {{}}"
     );
     BOUND_STEPS.set(0);
     SCOPES_KEPT.set(0);
@@ -658,7 +658,7 @@ fn bounds_that_write_associated_types_should_be_read_a_fixed_number_of_times() {
         format!("fn f<{}>() {{}}", params.join(", "))
     };
     let repeated = |n: usize| {
-        let bounds: Vec<String> = (0..n).map(|_| "Convert<S.Item>".to_string()).collect();
+        let bounds: Vec<String> = (0..n).map(|_| "Into<S.Item>".to_string()).collect();
         format!("fn f<S: Source & {}>(_s: S) {{}}", bounds.join(" & "))
     };
     let beside = |n: usize| {
@@ -698,7 +698,7 @@ fn bounds_that_write_associated_types_should_be_read_a_fixed_number_of_times() {
     let many = |n: usize| {
         let declared: Vec<String> = (0..n).map(|i| format!("    type A{i}\n")).collect();
         let bounds: Vec<String> = (0..n).map(|_| "Big<R.Item>".to_string()).collect();
-        let writers: Vec<String> = (0..n).map(|i| format!("U{i}: Convert<T.A{i}>")).collect();
+        let writers: Vec<String> = (0..n).map(|i| format!("U{i}: Into<T.A{i}>")).collect();
         format!(
             "interface Big<X> {{\n{}}}\nfn f<R: Source, T: {}, {}>() {{}}",
             declared.concat(),
@@ -709,9 +709,7 @@ fn bounds_that_write_associated_types_should_be_read_a_fixed_number_of_times() {
     let roots = |n: usize| {
         let declared: Vec<String> = (0..n).map(|i| format!("    type A{i}\n")).collect();
         let owners: Vec<String> = (0..n).map(|i| format!("S{i}: Big<R.Item>")).collect();
-        let writers: Vec<String> = (0..n)
-            .map(|i| format!("U{i}: Convert<S{i}.A{i}>"))
-            .collect();
+        let writers: Vec<String> = (0..n).map(|i| format!("U{i}: Into<S{i}.A{i}>")).collect();
         format!(
             "interface Big<X> {{\n{}}}\nfn f<R: Source, {}, {}>() {{}}",
             declared.concat(),
@@ -756,7 +754,7 @@ fn a_bound_should_build_what_its_interface_declares_once_and_probe_a_type_once()
     let functions = |n: usize| {
         let declared: Vec<String> = (0..n).map(|i| format!("    type A{i}\n")).collect();
         let each: Vec<String> = (0..n)
-            .map(|i| format!("fn g{i}<S: Big, U: Convert<S.A0>>(_s: S, _u: U) {{}}"))
+            .map(|i| format!("fn g{i}<S: Big, U: Into<S.A0>>(_s: S, _u: U) {{}}"))
             .collect();
         format!(
             "interface Big {{\n{}}}\n{}\nfn main() {{}}",
@@ -825,7 +823,7 @@ fn a_bound_should_build_what_its_interface_declares_once_and_probe_a_type_once()
 
 /// `src` and the interface `Convert`, which no shape of a counting test declares.
 fn with_convert_interface(src: &str) -> String {
-    format!("interface Convert<Y> {{}}\n{src}")
+    format!("interface Into<Y> {{}}\n{src}")
 }
 
 /// A type written through a parameter, as `S.Name`, is found by its name in an index of the
@@ -1515,7 +1513,7 @@ fn a_component_without_a_negative_weight_should_not_be_searched() {
 /// The generic interface `Convert`, three classes of degrees, two conformances of `Celsius` to it
 /// and the items the generic-interface rows use. A row is a whole program, and these follow it, so
 /// that a position in the row is its own line and column.
-const CONVERT: &str = "interface Convert<T> {\n    fn convert(self) -> T\n}\nstruct Fahrenheit {\n    d: f64\n}\nstruct Kelvin {\n    d: f64\n}\nstruct Celsius {\n    d: f64\n}\nextend Celsius: Convert<Fahrenheit> {\n    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nextend Celsius: Convert<Kelvin> {\n    fn convert(self) -> Kelvin { Kelvin(d: self.d) }\n}\nstruct Holder {\n    k: Kelvin\n}\nstruct Box<T> {\n    value: T\n}\nfn take_kelvin(k: Kelvin) -> f64 { k.d }\nfn take<T>(a: T, b: T) -> T { a }\nfn unbox<T>(b: Box<T>, x: T) -> T { x }\n";
+const CONVERT: &str = "struct Fahrenheit {\n    d: f64\n}\nstruct Kelvin {\n    d: f64\n}\nstruct Celsius {\n    d: f64\n}\nextend Celsius: Convert<Fahrenheit> {\n    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nextend Celsius: Convert<Kelvin> {\n    fn convert(self) -> Kelvin { Kelvin(d: self.d) }\n}\nstruct Holder {\n    k: Kelvin\n}\nstruct Box<T> {\n    value: T\n}\nfn take_kelvin(k: Kelvin) -> f64 { k.d }\nfn take<T>(a: T, b: T) -> T { a }\nfn unbox<T>(b: Box<T>, x: T) -> T { x }\n";
 
 /// `row`, a program, then `CONVERT`.
 fn with_convert(row: &str) -> String {
@@ -1991,7 +1989,7 @@ fn let_name_pos(src: &str, needle: &str) -> usize {
 }
 
 /// A program with three distinct `Convert<T>` answers on `Celsius` and an untyped `let x`.
-const CONVERT_THREE: &str = "interface Convert<T> {\n    fn convert(self) -> T\n}\nstruct Fahrenheit {\n    d: f64\n}\nstruct Kelvin {\n    d: f64\n}\nstruct Rankine {\n    d: f64\n}\nstruct Celsius {\n    d: f64\n}\nextend Celsius: Convert<Fahrenheit> {\n    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nextend Celsius: Convert<Kelvin> {\n    fn convert(self) -> Kelvin { Kelvin(d: self.d) }\n}\nextend Celsius: Convert<Rankine> {\n    fn convert(self) -> Rankine { Rankine(d: self.d) }\n}\nfn main() {\n    let c = Celsius(d: 100.0)\n    let x = c.convert()\n    print(c.d)\n}";
+const CONVERT_THREE: &str = "struct Fahrenheit {\n    d: f64\n}\nstruct Kelvin {\n    d: f64\n}\nstruct Rankine {\n    d: f64\n}\nstruct Celsius {\n    d: f64\n}\nextend Celsius: Convert<Fahrenheit> {\n    fn convert(self) -> Fahrenheit { Fahrenheit(d: self.d) }\n}\nextend Celsius: Convert<Kelvin> {\n    fn convert(self) -> Kelvin { Kelvin(d: self.d) }\n}\nextend Celsius: Convert<Rankine> {\n    fn convert(self) -> Rankine { Rankine(d: self.d) }\n}\nfn main() {\n    let c = Celsius(d: 100.0)\n    let x = c.convert()\n    print(c.d)\n}";
 
 #[test]
 fn different_results_should_name_each_answer() {
@@ -2092,9 +2090,9 @@ fn different_results_should_name_each_answer() {
     assert_eq!(
         fixes(CONVERT_THREE, &ds_three[0]),
         vec![
-            (false, vec![(27, 10, "", ": Fahrenheit".to_string())]),
-            (false, vec![(27, 10, "", ": Kelvin".to_string())]),
-            (false, vec![(27, 10, "", ": Rankine".to_string())]),
+            (false, vec![(24, 10, "", ": Fahrenheit".to_string())]),
+            (false, vec![(24, 10, "", ": Kelvin".to_string())]),
+            (false, vec![(24, 10, "", ": Rankine".to_string())]),
         ]
     );
 }

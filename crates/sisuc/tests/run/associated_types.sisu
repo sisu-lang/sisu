@@ -45,10 +45,6 @@ extend Words: Source {
     }
 }
 
-interface Convert<T> {
-    fn convert(self) -> T
-}
-
 struct Twice: Convert<i64> {
     k: i64
 

@@ -9,10 +9,13 @@ enum Option<T> {
 }
 
 // The result of work that can fail: a value, or the reason it failed.
-enum Result<T: NoCopy, E: NoCopy> {
+enum Result<T: NoCopy, E: NoCopy & Error> {
     Ok(T)
     Err(E)
 }
+
+// A message is an error, so a small program can fail with one.
+extend string: Error {}
 
 // The methods of the integer types that Sisu code writes. Float methods are built in.
 // Signed types also define `abs`, which panics on `T.min`.

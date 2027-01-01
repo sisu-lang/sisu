@@ -1324,9 +1324,6 @@ fn main() {}
 === case generic_interface_should_not_warn_when_a_call_selects_its_conformance [0] ===
 unused: keep
 === source ===
-interface Convert<T> {
-    fn convert(self) -> T
-}
 struct Fahrenheit {
     d: f64
 }

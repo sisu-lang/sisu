@@ -1814,7 +1814,7 @@ impl Checker<'_> {
             });
         let ret_ok = want_ret == got_ret
             || matches!(want_ret.kind(), TypeKind::Optional(p) if p == got_ret)
-            || super::any::any_target(want_ret).is_some_and(|(target, _)| {
+            || super::any::any_target(want_ret, self.result_id()).is_some_and(|(target, _)| {
                 if let TypeKind::Any(iface, iargs) = target.kind() {
                     super::any::can_convert(got_ret)
                         && !self.is_move_only(got_ret)

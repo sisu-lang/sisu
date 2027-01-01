@@ -1,13 +1,13 @@
 error[E0063]: `T` has no method `area`
-  --> E0063-bound-no-help.sisu:14:7
+  --> E0063-bound-no-help.sisu:10:7
    |
-14 |     x.area()
+10 |     x.area()
    |       ^^^^
 
 error[E0063]: `T` has no method `convert`
-  --> E0063-bound-no-help.sisu:18:7
+  --> E0063-bound-no-help.sisu:14:7
    |
-18 |     x.convert()
+14 |     x.convert()
    |       ^^^^^^^
 
 sisu: 2 errors

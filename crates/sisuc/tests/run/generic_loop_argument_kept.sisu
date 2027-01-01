@@ -58,11 +58,11 @@ fn main() {
     print(pick(v, loop { break 4 }))                             // 200
 
     // The first `break` has its type, under a written type.
-    let d: Result<u8, i64> = Ok(loop { if c == 0 { break v }; break 5 })
+    let d: Result<u8, string> = Ok(loop { if c == 0 { break v }; break 5 })
     if let Ok(x) = d { print(x) }                                // 5
     let e: u8? = id(loop { if c == 0 { break o }; break 6 })
     print(e ?? 0)                                                // 6
-    let f: Result<Tag, i64> = Ok(loop { break Tag(name: "t" + "g") })
+    let f: Result<Tag, string> = Ok(loop { break Tag(name: "t" + "g") })
     if let Ok(x) = f { print(x.name) }                           // tg
 
     // A loop with no generic call around it has its written type.

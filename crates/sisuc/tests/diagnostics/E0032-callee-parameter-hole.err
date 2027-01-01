@@ -14,7 +14,7 @@ error[E0032]: expected `[T]`, found `[T]?`
 30 |     none()
    |     ^^^^^^
 
-error[E0032]: expected `[_]`, found `Result<_, string>`
+error[E0032]: expected `[_]`, found `_ | string`
   --> E0032-callee-parameter-hole.sisu:34:16
    |
 34 |     print(take(Err("x")))

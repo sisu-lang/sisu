@@ -1164,7 +1164,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -1237,7 +1237,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -1310,7 +1310,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -1384,7 +1384,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -1457,7 +1457,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -1530,7 +1530,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -1603,7 +1603,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -1676,7 +1676,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -1749,7 +1749,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -1820,7 +1820,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -1891,7 +1891,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -1962,7 +1962,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -2033,7 +2033,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -2103,7 +2103,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -2174,7 +2174,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -2245,7 +2245,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -2316,7 +2316,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -2387,7 +2387,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -2458,7 +2458,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -2529,7 +2529,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -2601,7 +2601,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -2671,7 +2671,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -2759,7 +2759,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -2830,7 +2830,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -2901,7 +2901,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -2972,7 +2972,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -3043,7 +3043,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64
@@ -3114,7 +3114,7 @@ fn g<T>(x: T?, y: T) -> T { y }
 fn f<T>(x: [T], y: T) -> T { y }
 fn h<T>(a: T, b: T?) -> T { a }
 fn bad(x: i64) -> u8 { 1 }
-fn show(r: Result<u8, bool>) {}
+fn show(r: Result<u8, string>) {}
 fn u() {}
 interface Seen {
 fn seen(self) -> i64

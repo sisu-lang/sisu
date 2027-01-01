@@ -1,0 +1,16 @@
+// GIVEN a function `load` that returns an optional-success result
+// WHEN `if let text = load()` binds the whole result
+// THEN E0131 reports prose help and no fix
+enum LoadError: Error {
+    Missing
+}
+
+fn load() -> string? | LoadError {
+    Err(LoadError.Missing)
+}
+
+fn main() {
+    if let text = load() {
+        let _ = text
+    }
+}

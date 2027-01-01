@@ -457,7 +457,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             .get(interface, k)
             .methods
             .first()
-            .copied()
+            .map(|m| m.func())
     }
 
     /// `@sisu_rc.eq.<T>(a, b)` for a class, an enum or a struct `ty` whose `Eq` is written: a call

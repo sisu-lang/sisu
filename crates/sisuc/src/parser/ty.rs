@@ -16,6 +16,14 @@ enum ParenType {
     Grouped(TypeExpr, Span),
 }
 
+/// What a scanned `(...)` type turned out to be.
+enum ScannedParen {
+    /// A function type `(...) -> R`, which already consumed `R`'s own `?` and `|`.
+    Function,
+    /// A grouped type `(T)` or `(any I)`, which continues into `?` and `|`.
+    Grouped,
+}
+
 /// A lookahead position used by `type_args_follow`, tracking how many bytes of `tokens[at]`
 /// have been consumed by single-`>` splits (`>>`, `>>=`, `>=`).
 #[derive(Clone, Copy)]
@@ -37,6 +45,42 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_type_inner(&mut self, allow_bindings: bool) -> Result<TypeExpr, Diagnostic> {
+        let base = self.depth;
+        let mut reach = base;
+        let first = self.child(base, &mut reach, |p| p.parse_postfix_type(allow_bindings))?;
+        if !self.at(&TokenKind::Pipe) {
+            self.depth = reach;
+            return Ok(first);
+        }
+        // `|` binds tighter than `->`: `ParenType::Function` returns early from
+        // `parse_postfix_type`, so `() -> unit | IoError` parses as a function returning
+        // `unit | IoError`. Each operand shares `base` depth so a long flat chain stays under
+        // `MAX_DEPTH`.
+        let start = first.span;
+        let mut errs = Vec::new();
+        while let Some(bar) = self.eat(&TokenKind::Pipe) {
+            let err = self.child(base, &mut reach, |p| p.parse_postfix_type(false))?;
+            errs.push((err, bar.span));
+        }
+        self.depth = reach;
+        let end = errs
+            .last()
+            .expect("the loop should push at least one error type")
+            .0
+            .span;
+        let span = start.to(end);
+        Ok(TypeExpr {
+            kind: TypeKind::Result {
+                ok: Box::new(first),
+                errs,
+            },
+            optional: 0,
+            span,
+            bare: span,
+        })
+    }
+
+    fn parse_postfix_type(&mut self, allow_bindings: bool) -> Result<TypeExpr, Diagnostic> {
         self.descend()?;
         let start = self.peek().span;
         let mut optional = 0;
@@ -470,24 +514,27 @@ impl<'a> Parser<'a> {
     }
 
     /// Scans a `(...)` type after its opening `(`, handling `() -> R`, `(mode? T, ...) -> R`,
-    /// `(any I)`, and `(T)?` while rejecting plain `(expr)` comparisons.
-    fn scan_paren_type(&self, cursor: &mut ScanCursor, depth: usize) -> bool {
+    /// `(any I)`, `(T)?`, `(T) | E`, and `(A | B)` while rejecting plain `(expr)` comparisons.
+    fn scan_paren_type(&self, cursor: &mut ScanCursor, depth: usize) -> Option<ScannedParen> {
         let any = self.scans_any(cursor.at + 1);
         cursor.at += 1;
         if *self.scanned_kind(*cursor) == TokenKind::RParen {
             cursor.at += 1;
             if *self.scanned_kind(*cursor) != TokenKind::Arrow {
-                return false;
+                return None;
             }
             cursor.at += 1;
-            return self.scan_type(cursor, depth + 1);
+            return self
+                .scan_type(cursor, depth + 1)
+                .then_some(ScannedParen::Function);
         }
         let mut_or_move = matches!(self.scanned_kind(*cursor), TokenKind::Mut | TokenKind::Move);
         if mut_or_move {
             cursor.at += 1;
         }
-        if !self.scan_type(cursor, depth + 1) {
-            return false;
+        let mut saw_bar = false;
+        if !self.scan_type_inner(cursor, depth + 1, &mut saw_bar) {
+            return None;
         }
         if mut_or_move || *self.scanned_kind(*cursor) == TokenKind::Comma {
             while *self.scanned_kind(*cursor) == TokenKind::Comma {
@@ -499,38 +546,65 @@ impl<'a> Parser<'a> {
                     cursor.at += 1;
                 }
                 if !self.scan_type(cursor, depth + 1) {
-                    return false;
+                    return None;
                 }
             }
             if *self.scanned_kind(*cursor) != TokenKind::RParen {
-                return false;
+                return None;
             }
             cursor.at += 1;
             if *self.scanned_kind(*cursor) != TokenKind::Arrow {
-                return false;
+                return None;
             }
             cursor.at += 1;
-            return self.scan_type(cursor, depth + 1);
+            return self
+                .scan_type(cursor, depth + 1)
+                .then_some(ScannedParen::Function);
         }
         if *self.scanned_kind(*cursor) != TokenKind::RParen {
-            return false;
+            return None;
         }
         cursor.at += 1;
         if *self.scanned_kind(*cursor) == TokenKind::Arrow {
             cursor.at += 1;
-            return self.scan_type(cursor, depth + 1);
+            return self
+                .scan_type(cursor, depth + 1)
+                .then_some(ScannedParen::Function);
         }
-        any || matches!(
-            self.scanned_kind(*cursor),
-            TokenKind::Question | TokenKind::QuestionQuestion
-        )
+        (any || saw_bar
+            || matches!(
+                self.scanned_kind(*cursor),
+                TokenKind::Question | TokenKind::QuestionQuestion | TokenKind::Pipe
+            ))
+        .then_some(ScannedParen::Grouped)
     }
 
-    /// Scans a type: a name or `Self` with args and `.Name`s, `any Name` with args, or `[type]`.
-    /// Each trailing `?` layer adds one level of depth. A parenthesized type counts in an
-    /// expression only when it starts with `any` or `?` follows `)`. Other parentheses after `<`
-    /// belong to an expression: `f(a < (b), c > (d))` is two comparisons.
-    fn scan_type(&self, cursor: &mut ScanCursor, mut depth: usize) -> bool {
+    /// Scans a type, including flat `|` result chains.
+    fn scan_type(&self, cursor: &mut ScanCursor, depth: usize) -> bool {
+        let mut saw_bar = false;
+        self.scan_type_inner(cursor, depth, &mut saw_bar)
+    }
+
+    /// Scans a postfix type followed by zero or more `|` error types at the same `depth`,
+    /// setting `*saw_bar` when a top-level `|` is consumed.
+    fn scan_type_inner(&self, cursor: &mut ScanCursor, depth: usize, saw_bar: &mut bool) -> bool {
+        if !self.scan_postfix_type(cursor, depth) {
+            return false;
+        }
+        while *self.scanned_kind(*cursor) == TokenKind::Pipe {
+            *saw_bar = true;
+            cursor.at += 1;
+            if !self.scan_postfix_type(cursor, depth) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Scans a postfix type: a name or `Self` with args and `.Name`s, `any Name` with args,
+    /// `[type]`, or a parenthesized/function type, followed by optional `?` layers. Each trailing
+    /// `?` layer adds one level of depth.
+    fn scan_postfix_type(&self, cursor: &mut ScanCursor, mut depth: usize) -> bool {
         if depth > MAX_DEPTH {
             return false;
         }
@@ -546,20 +620,13 @@ impl<'a> Parser<'a> {
                 }
                 cursor.at += 1;
             }
-            TokenKind::LParen => {
-                if !self.scan_paren_type(cursor, depth) {
-                    return false;
-                }
-                // `() -> R` and `(T) -> R` consume `R`'s own `?`; only grouped `(T)`/`(any I)`
-                // continues into the caller's `?` loop.
-                if *self.scanned_kind(*cursor) == TokenKind::Question
-                    || *self.scanned_kind(*cursor) == TokenKind::QuestionQuestion
-                {
-                    // Fall through to the `?` loop below for grouped optional types.
-                } else {
-                    return true;
-                }
-            }
+            TokenKind::LParen => match self.scan_paren_type(cursor, depth) {
+                // `() -> R` and `(T) -> R` already consumed `R`'s own `?` and `|`.
+                Some(ScannedParen::Function) => return true,
+                // Grouped `(T)`/`(any I)` continues into the `?` loop below and the caller's `|`.
+                Some(ScannedParen::Grouped) => {}
+                None => return false,
+            },
             TokenKind::Ident(_) | TokenKind::SelfType => {
                 if self.scans_any(cursor.at) {
                     // The interface is a level deeper, as `parse_any` counts it.

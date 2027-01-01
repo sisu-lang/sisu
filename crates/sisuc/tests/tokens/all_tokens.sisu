@@ -457,6 +457,9 @@ fn q() -> Foo<A
     & B> { }
 struct A extend<T: B
     & C> { }
+// A `|` keeps a generic bound list open across a line break.
+fn pipe_bound<T: Foo<i64
+    | string>>() { }
 // The `=` of `type X = ...` and of `type X<A> = ...` starts a type only as the first `=` of a
 // `type` with no `:` or `->` before it. Another token in its place, such as `>=`, starts none.
 type X >= Box<i64>

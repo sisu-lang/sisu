@@ -1173,7 +1173,7 @@ const PARTIAL_DECLS: &str = "enum Two<A, B> {\n    P(A, B)\n}\n\
     struct C {\n    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {\n        Two.P(a, b)\n    }\n}\n\
     struct G<T> {\n    fn pair<B>(self, a: T, b: B) -> Two<T, B> {\n        Two.P(a, b)\n    }\n}\n\
     fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two.P(a, b) }\n\
-    fn okr<E>(x: E) -> Result<E, i64> { Ok(x) }\n\
+    fn okr<E>(x: E) -> Result<E, string> { Ok(x) }\n\
     fn id<T>(x: T) -> T { x }\n\
     fn pr<E, F>(x: E) -> Two<E, F>? { None }\n\
     interface I {\n    type Item\n}\n\
@@ -1291,7 +1291,7 @@ const PART_ROWS: &[PartialRow<'static>] = {
             &[(Mismatch, "h(")],
         ),
         (
-            "fn h<U, V>(a: U, b: Result<U, V>) {}\n",
+            "fn h<U, V: Error>(a: U, b: Result<U, V>) {}\n",
             "h(true, okr(\"s\"))",
             &[(Mismatch, "h(")],
         ),
@@ -1850,12 +1850,12 @@ fn a_nested_array_literal_should_resolve_its_type_a_linear_number_of_times() {
 /// parameter. `gr`, `gb` and `gv` take a call that binds some of its own parameters.
 const WAIT_CALL_DECLS: &str = "struct Two<A, B> {\n    a: A\n    b: B\n}\n\
     struct Bx<A, B> {\n    a: A\n}\n\
-    fn mk<E>() -> Result<i64, E> { Ok(1) }\n\
-    fn mks<E>() -> Result<string, E> { Ok(\"s\") }\n\
+    fn mk<E: Error>() -> Result<i64, E> { Ok(1) }\n\
+    fn mks<E: Error>() -> Result<string, E> { Ok(\"s\") }\n\
     fn mk2<X>() -> Two<X, bool> { panic(\"e\") }\n\
     fn id<T>(x: T) -> T { x }\n\
     fn g<T>(_c: Two<T, bool>, _d: Result<T, string>) -> i64 { 0 }\n\
-    fn gr<T>(_c: Result<bool, T>, _d: Result<T, string>) -> i64 { 0 }\n\
+    fn gr<T: Error>(_c: Result<bool, T>, _d: Result<T, string>) -> i64 { 0 }\n\
     fn gb<T>(_c: Bx<i64, T>, _d: Result<T, string>) -> i64 { 0 }\n\
     fn g3<T, U>(_c: Two<T, bool>, _e: Two<U, T>, _d: Result<U, string>) -> i64 { 0 }\n\
     enum Mb<T, U> { A(T) }\n\
@@ -1863,7 +1863,7 @@ const WAIT_CALL_DECLS: &str = "struct Two<A, B> {\n    a: A\n    b: B\n}\n\
     fn g2<T>(_c: Two<T, bool>, _e: Two<T, bool>, _d: Result<T, string>) -> i64 { 0 }\n\
     interface I {\n    type Item\n}\n\
     struct W: I {\n    type Item = i64\n}\n\
-    fn mkw<E>() -> Result<W, E> { Ok(W()) }\n\
+    fn mkw<E: Error>() -> Result<W, E> { Ok(W()) }\n\
     fn ga<T: I>(_c: Two<T.Item, bool>, _d: Result<T, string>) -> i64 { 0 }\n\
     fn mkv<X>() -> Two<i64, X> { panic(\"e\") }\n\
     fn mkt<X>() -> Two<X, i64> { panic(\"e\") }\n\
@@ -1885,12 +1885,12 @@ const WAIT_CALL_DECLS: &str = "struct Two<A, B> {\n    a: A\n    b: B\n}\n\
     fn gn2<T>(_c: Two<T, bool>, _d: Result<T, string>) -> i64 { 0 }\n\
     fn mkx<X>() -> X { panic(\"e\") }\n\
     fn mkla<X>() -> [Two<i64, X>] { [] }\n\
-    fn mkt2<E>() -> Result<Two<i64, i64>, E> { panic(\"e\") }\n\
+    fn mkt2<E: Error>() -> Result<Two<i64, i64>, E> { panic(\"e\") }\n\
     fn gla<T>(_c: [T], _d: Result<T, string>) -> i64 { 0 }\n\
     fn mkxx<X>() -> Two<Two<X, bool>, W> { panic(\"e\") }\n\
     interface Holds<Y> {\n    type Item\n}\n\
     struct H: Holds<string> {\n    type Item = i64\n}\n\
-    fn mkh<E>() -> Result<H, E> { Ok(H()) }\n\
+    fn mkh<E: Error>() -> Result<H, E> { Ok(H()) }\n\
     fn mkxh<X>() -> Two<X, H> { panic(\"e\") }\n\
     fn gh<T: Holds<U>, U>(_c: Two<T.Item, T>, _d: Result<T, string>, _e: Result<U, string>) -> i64 { 0 }\n\
     fn mkxa<X>() -> Two<X, Two<H, string>> { panic(\"e\") }\n\
@@ -1902,7 +1902,7 @@ const WAIT_CALL_DECLS: &str = "struct Two<A, B> {\n    a: A\n    b: B\n}\n\
     fn gy<T, U>(_c: Two<T, [U]>, _d: Result<T, string>, _e: Result<U, string>) -> i64 { 0 }\n\
     fn gw2<T, U>(_a: Two<U, bool>, _c: Two<T, [U]>, _d: Result<T, string>) -> i64 { 0 }\n\
     struct WV: I {\n    type Item = [i64]\n}\n\
-    fn mkwv<E>() -> Result<WV, E> { Ok(WV()) }\n\
+    fn mkwv<E: Error>() -> Result<WV, E> { Ok(WV()) }\n\
     fn mkb<X, Y>(y: Y) -> Two<X, [Y]> { panic(\"e\") }\n\
     fn gz<T: I>(_c: Two<T, T.Item>, _d: Result<T, string>) -> i64 { 0 }\n\
     type BX<X> = Bx<i64, X>\n\
@@ -1915,8 +1915,8 @@ const WAIT_CALL_ROWS: &[(&str, &[(Code, &str)])] = {
     &[
         // The later argument binds `T`, and the call before it gets `Two<i64, bool>`.
         ("print(g(mk2(), mk()))", &[]),
-        // `Ok(true)` leaves `E`; `mk()` binds `T`. A construction waits too.
-        ("print(gr(Ok(true), mk()))", &[]),
+        // `Ok(true)` leaves `E`; `mks()` binds `T`. A construction waits too.
+        ("print(gr(Ok(true), mks()))", &[]),
         ("print(gb(Bx(a: 1), mk()))", &[]),
         // `mk()` binds `U`, which wakes the second `mk2()`; that binds `T`, which wakes the
         // first.
@@ -1934,11 +1934,11 @@ const WAIT_CALL_ROWS: &[(&str, &[(Code, &str)])] = {
         ("print(g(mk2<i64>(), mk()))", &[]),
         ("print(ga(mk2(), mkw()))", &[]),
         ("let r: i64 = g(mk2(), Ok(1))\nprint(r)", &[]),
-        // Nothing binds `T`: both calls wait for it, and the sweep ends. They are checked in
-        // order, with no wait, as before.
+        // Nothing binds `T`: both calls wait for it, and the sweep ends. Both `mk2()` calls leave
+        // their own parameter open, and each reports `CannotInfer`.
         (
             "print(g(mk2(), mk2()))",
-            &[(CannotInfer, "mk2()"), (Mismatch, "mk2())")],
+            &[(CannotInfer, "mk2()"), (CannotInfer, "mk2())")],
         ),
         (
             "print(g(mk2(), Err(\"e\")))",
@@ -2007,11 +2007,9 @@ const WAIT_CALL_ROWS: &[(&str, &[(Code, &str)])] = {
         ("print(gn(mkr(), mks()))", &[(Mismatch, "gn(")]),
         // A call under another call takes the type argument that another member gives too.
         ("print(g(id(mk2()), mk()))", &[]),
-        // A call that is wrong for its parameter reports the mismatch, as it did.
-        (
-            "print(g(mk(), mk2()))",
-            &[(Mismatch, "mk()"), (Mismatch, "mk2())")],
-        ),
+        // A call that is wrong for its parameter reports the mismatch, matching the `T?` twin:
+        // `mk2()` wraps into `Result<T, string>` and binds `T` to its own return type.
+        ("print(g(mk(), mk2()))", &[(Mismatch, "mk()")]),
     ]
 };
 
@@ -2073,7 +2071,7 @@ fn waiting_calls_should_be_tested_a_linear_number_of_times() {
         let args = vec!["mk2()"; n].join(", ");
         let src = format!(
             "struct Two<A, B> {{\n    a: A\n    b: B\n}}\n\
-             fn mk<E>() -> Result<i64, E> {{ Ok(1) }}\n\
+             fn mk<E: Error>() -> Result<i64, E> {{ Ok(1) }}\n\
              fn mk2<X>() -> Two<X, bool> {{ panic(\"e\") }}\n\
              fn c<{}>({}) -> i64 {{ 0 }}\n\
              fn main() {{\n    print(c({args}, mk()))\n}}",
@@ -2095,7 +2093,7 @@ fn waiting_calls_should_be_tested_a_linear_number_of_times() {
             .collect();
         let src = format!(
             "struct Tup<{}> {{\n{}}}\n\
-             fn mk<E>() -> Result<i64, E> {{ Ok(1) }}\n\
+             fn mk<E: Error>() -> Result<i64, E> {{ Ok(1) }}\n\
              fn mkz<X>() -> Tup<{}> {{ panic(\"e\") }}\n\
              fn gk<{}>(_c: Tup<{}>, {}) -> i64 {{ 0 }}\n\
              fn main() {{\n    print(gk(mkz(), {}))\n}}",

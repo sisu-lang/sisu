@@ -6,7 +6,7 @@ use super::generic::{PickWait, mismatch_poison, mismatched};
 use super::join::{Heading, JoinForm, JoinMember, Place};
 use super::place::{Change, is_struct};
 use super::reports::Reported;
-use super::{Checked, Checker, Declared, Expectation, Misfit, Origin, Poisoned, payload, type_of};
+use super::{Checked, Checker, Declared, Expectation, Misfit, Origin, Poisoned, type_of};
 use crate::ast;
 use crate::diagnostic::{
     Definition, Diagnostic, DiagnosticKind, Expected, IndexUsage, Literal, UnwrapHelp,
@@ -67,8 +67,11 @@ impl Checker<'_> {
             expected,
             Expectation::Required(want, _)
                 if inner == Expectation::None
-                    && (expected_element(Some(want)).is_some()
-                        || self.table.is_open_any(payload(self.table.resolve(want))))
+                    && (expected_element(Some(want), &self.table, self.result_id()).is_some()
+                        || self.table.is_open_any({
+                            let want = self.table.resolve(want);
+                            self.one_layer(want).unwrap_or(want)
+                        }))
         );
         let open_let = if keep_open {
             Some(span)
@@ -209,7 +212,8 @@ impl Checker<'_> {
         outer_target: Option<(Type, Span)>,
     ) -> Vec<Checked> {
         let outer_guide = self.pick_guide(span).and_then(|(ty, mode)| {
-            expected_element(Some(ty)).map(|el| (el, mode.inside_container()))
+            expected_element(Some(ty), &self.table, self.result_id())
+                .map(|el| (el, mode.inside_container()))
         });
         let guide_ctx = self.should_guide_contextual_members(member, elements);
         let mut values: Vec<Checked> = if self.ambiguous_methods.is_empty()
@@ -311,7 +315,8 @@ impl Checker<'_> {
     /// Checks the fill value of `[value; len]`, forwarding any outer array pick guide to `value`.
     fn element_value_at(&mut self, value: &ast::Expr, hint: Expectation, span: Span) -> Checked {
         let guide = self.pick_guide(span).and_then(|(ty, mode)| {
-            expected_element(Some(ty)).map(|el| (value.span, el, mode.inside_container()))
+            expected_element(Some(ty), &self.table, self.result_id())
+                .map(|el| (value.span, el, mode.inside_container()))
         });
         self.with_pick_guide(guide, |c| c.value(value, hint))
     }
@@ -322,14 +327,16 @@ impl Checker<'_> {
     /// join, and the context meets their type.
     fn element_expectation(&self, expected: Expectation) -> Expectation {
         match expected {
-            Expectation::Required(..) => match expected_element(expected.ty()) {
-                Some(element)
-                    if !self.bare_variable(element) || self.optional_open_number(element) =>
-                {
-                    Expectation::Required(element, expected.origin())
+            Expectation::Required(..) => {
+                match expected_element(expected.ty(), &self.table, self.result_id()) {
+                    Some(element)
+                        if !self.bare_variable(element) || self.optional_open_number(element) =>
+                    {
+                        Expectation::Required(element, expected.origin())
+                    }
+                    _ => Expectation::None,
                 }
-                _ => Expectation::None,
-            },
+            }
             other => other,
         }
     }
@@ -344,19 +351,19 @@ impl Checker<'_> {
     /// `[]` under `expected`: an array of the expected element type. An expected optional of an
     /// open variable, and a member, give it an open element, which the join gives its type.
     fn empty_array(&mut self, span: Span, expected: Expectation) -> Checked {
-        if let Some(element) = expected_element(expected.ty()) {
+        if let Some(element) = expected_element(expected.ty(), &self.table, self.result_id()) {
             return self.array(span, element, Vec::new(), false);
         }
-        // An optional of an open variable, an open `Any` context, or an untyped `let` takes `[]`
-        // with an open element variable.
+        // An optional or result of an open variable, an open `Any` context, or an untyped `let`
+        // takes `[]` with an open element variable.
         let open = (expected == Expectation::None && self.open_let_value(span))
             || expected.ty().is_some_and(|ty| {
                 let mut ty = self.table.resolve(ty);
-                let optional = matches!(ty.kind(), TypeKind::Optional(_));
-                while let TypeKind::Optional(inner) = ty.kind() {
-                    ty = inner;
+                let wrapped = self.one_layer(ty).is_some();
+                while let Some(inner) = self.one_layer(ty) {
+                    ty = self.table.resolve(inner);
                 }
-                (optional && matches!(ty.kind(), TypeKind::Infer(_))) || self.table.is_open_any(ty)
+                (wrapped && matches!(ty.kind(), TypeKind::Infer(_))) || self.table.is_open_any(ty)
             });
         let d = match expected {
             // A member's `[]` is an `[Any]`: the join gives its element.
@@ -424,14 +431,15 @@ impl Checker<'_> {
         len: &ast::Expr,
         expected: Expectation,
     ) -> Checked {
-        let element = expected_element(expected.ty());
+        let element = expected_element(expected.ty(), &self.table, self.result_id());
         // Without an element type, an untyped `let` or an open `Any` context keeps `value` open
         // while still running whole joins on its own value.
         let open = element.is_none()
             && ((expected == Expectation::None && self.open_let_value(span))
-                || expected
-                    .ty()
-                    .is_some_and(|ty| self.table.is_open_any(payload(self.table.resolve(ty)))));
+                || expected.ty().is_some_and(|ty| {
+                    let ty = self.table.resolve(ty);
+                    self.table.is_open_any(self.one_layer(ty).unwrap_or(ty))
+                }));
         let hint = match element {
             Some(element) => Expectation::Required(element, expected.origin()),
             None if matches!(expected, Expectation::Poisoned | Expectation::Member) => expected,
@@ -948,10 +956,16 @@ pub(super) fn optional_element(ty: Type) -> Option<Type> {
     }
 }
 
-/// `E`, when `expected` is `[E]` or `[E]?`.
-fn expected_element(expected: Option<Type>) -> Option<Type> {
-    match expected.map(payload).map(Type::kind) {
-        Some(TypeKind::Array(element)) => Some(element),
+/// `E`, when `expected` is `[E]`, `[E]?`, or `[E] | Err`.
+fn expected_element(
+    expected: Option<Type>,
+    table: &super::infer::Table,
+    result: Option<tir::EnumId>,
+) -> Option<Type> {
+    let ty = table.resolve(expected?);
+    let inner = super::one_layer_with(ty, result).map_or(ty, |inner| table.resolve(inner));
+    match inner.kind() {
+        TypeKind::Array(element) => Some(element),
         _ => None,
     }
 }
