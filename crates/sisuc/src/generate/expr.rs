@@ -942,8 +942,11 @@ impl Gen<'_> {
         };
         // `Ok(..)` and `Err(..)` take their `Result` from the type that the `let` writes.
         let is_result = matches!(ty, Ty::Enum { applied: Some(a), .. } if a.generic == RESULT);
-        if is_result && std::mem::take(&mut self.ctx.bare) && self.pick(2) == 0 {
+        let bare = std::mem::take(&mut self.ctx.bare);
+        if is_result && bare && self.pick(2) == 0 {
             self.w.text(&name);
+        } else if !is_result && bare && self.mut_pick(8) == 0 {
+            self.w.text(&format!(".{name}"));
         } else {
             self.w.text(&format!("{enum_name}.{name}"));
         }

@@ -42,13 +42,32 @@ fn digits_after_a_field_dot_should_not_be_a_name() {
     }
 }
 
+#[test]
+fn dot_variant_should_preserve_float_error_and_line_continuation() {
+    // GIVEN a leading-dot float and a statement followed by a line-initial `.len()`
+    // WHEN the parser parses both programs
+    // THEN `.5` still reports `FloatNeedsDigits` and `.len()` continues the previous statement
+    let float_d = parse_diagnostic("fn main() {\n    let _ = .5\n}");
+    assert_eq!(float_d.code(), Code::FloatNeedsDigits);
+
+    let file = parse_ok("fn main() {\n    let xs = [1, 2]\n    .len()\n}");
+    let Item::Function(f) = &file.items[0] else {
+        panic!("expected function");
+    };
+    assert_eq!(f.body.stmts.len(), 1);
+    let StmtKind::Let { init, .. } = &f.body.stmts[0].kind else {
+        panic!("expected let");
+    };
+    assert!(matches!(init.kind, ExprKind::MethodCall { .. }));
+}
+
 /// Anything else after a leading `.` is an expression that is missing.
 #[test]
 fn leading_dot_without_decimal_integer_should_not_be_a_float() {
     for src in [
         "fn main() {\n    let x = . 5\n}",
         "fn main() {\n    let x = .0x5\n}",
-        "fn main() {\n    let x = .x\n}",
+        "fn main() {\n    let x = .+\n}",
     ] {
         assert_eq!(parse_err(src), (Code::Expected, 2, 13), "{src}");
     }

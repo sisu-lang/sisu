@@ -331,10 +331,10 @@ impl Checker<'_> {
     }
 
     /// Checks the `then` and `else` blocks, deferring any branch that waits for a context pick
-    /// or closure-literal guidance.
+    /// or contextual-member guidance.
     #[expect(
         clippy::too_many_lines,
-        reason = "fast path, closure-guided branch order, and pick-wait branch order live together"
+        reason = "fast path, contextual-guided branch order, and pick-wait branch order live together"
     )]
     fn check_two_branches(
         &mut self,
@@ -345,36 +345,42 @@ impl Checker<'_> {
         then: impl FnOnce(&mut Self, Expectation) -> CheckedBlock,
     ) -> (CheckedBlock, CheckedBlock) {
         let outer_guide = self.pick_guide(span);
-        let (then_closure, guide_closures) = if self.has_concrete_fn_expectation(member_exp) {
-            (false, false)
-        } else {
-            let then_c = self.block_is_closure_member(then_block);
-            let else_c = self.block_is_closure_member(else_block);
-            (then_c, then_c != else_c)
+        let then_need = self
+            .block_contextual_need(then_block)
+            .filter(|&n| !self.has_concrete_contextual_expectation(member_exp, n));
+        let else_need = self
+            .block_contextual_need(else_block)
+            .filter(|&n| !self.has_concrete_contextual_expectation(member_exp, n));
+        let guide_need = match (then_need, else_need) {
+            (Some(need), None) => Some((true, need)),
+            (None, Some(need)) => Some((false, need)),
+            _ => None,
         };
         if self.ambiguous_methods.is_empty()
             || matches!(member_exp, Expectation::Required(ty, _) if !self.table.resolve(ty).holds_infer())
         {
-            if guide_closures && then_closure {
-                self.body.hints.flags.dropped = dropped.then_some(else_block.span);
-                let mut other = self.block(else_block, member_exp);
-                let closure_exp = self
-                    .peek_closure_block_fn(&mut other)
-                    .map_or(member_exp, |ty| Expectation::Required(ty, Origin::None));
+            if let Some((then_waits, need)) = guide_need {
+                if then_waits {
+                    self.body.hints.flags.dropped = dropped.then_some(else_block.span);
+                    let mut other = self.block(else_block, member_exp);
+                    let guides = self.peek_sibling_guides_block(&mut other);
+                    let ctx_exp = guides.expectation_for(need, member_exp);
+                    self.body.hints.flags.dropped = dropped.then_some(then_block.span);
+                    let first = then(self, ctx_exp);
+                    return (first, other);
+                }
                 self.body.hints.flags.dropped = dropped.then_some(then_block.span);
-                let first = then(self, closure_exp);
+                let mut first = then(self, member_exp);
+                let guides = self.peek_sibling_guides_block(&mut first);
+                let else_exp = guides.expectation_for(need, member_exp);
+                self.body.hints.flags.dropped = dropped.then_some(else_block.span);
+                let other = self.block(else_block, else_exp);
                 return (first, other);
             }
             self.body.hints.flags.dropped = dropped.then_some(then_block.span);
-            let mut first = then(self, member_exp);
-            let else_exp = if guide_closures {
-                self.peek_closure_block_fn(&mut first)
-                    .map_or(member_exp, |ty| Expectation::Required(ty, Origin::None))
-            } else {
-                member_exp
-            };
+            let first = then(self, member_exp);
             self.body.hints.flags.dropped = dropped.then_some(else_block.span);
-            let other = self.block(else_block, else_exp);
+            let other = self.block(else_block, member_exp);
             return (first, other);
         }
         let wait_exp = if matches!(member_exp, Expectation::Required(..)) {
@@ -394,33 +400,35 @@ impl Checker<'_> {
         };
         let then_guide = outer_guide.map(|(ty, allow)| (then_block.span, ty, allow));
         let else_guide = outer_guide.map(|(ty, allow)| (else_block.span, ty, allow));
-        if guide_closures {
+        if let Some((then_waits, need)) = guide_need {
             return self.ranked(|c| {
-                if then_closure {
+                if then_waits {
                     c.body.hints.flags.dropped = dropped.then_some(else_block.span);
                     let other = c.with_pick_guide(else_guide, |c| c.block(else_block, member_exp));
-                    let (other, early) = pick_from(c, other, value_span(else_block));
+                    let (mut other, early) = pick_from(c, other, value_span(else_block));
                     let guide = effective_pick_guide(early, outer_guide)
                         .map(|(ty, allow)| (then_block.span, ty, allow));
-                    let closure_exp = c.closure_member_expectation(
-                        [block_type(&other), early.map(|(raw, _)| raw)],
-                        wait_exp,
+                    let mut guides = c.peek_sibling_guides_block(&mut other);
+                    guides.merge(
+                        c.collect_sibling_guides([block_type(&other), early.map(|(raw, _)| raw)]),
                     );
+                    let ctx_exp = guides.expectation_for(need, wait_exp);
                     c.body.hints.flags.dropped = dropped.then_some(then_block.span);
-                    let first = c.with_pick_guide(guide, |c| then(c, closure_exp));
+                    let first = c.with_pick_guide(guide, |c| then(c, ctx_exp));
                     (first, other)
                 } else {
                     c.body.hints.flags.dropped = dropped.then_some(then_block.span);
                     let first = c.with_pick_guide(then_guide, |c| then(c, member_exp));
-                    let (first, early) = pick_from(c, first, value_span(then_block));
+                    let (mut first, early) = pick_from(c, first, value_span(then_block));
                     let guide = effective_pick_guide(early, outer_guide)
                         .map(|(ty, allow)| (else_block.span, ty, allow));
-                    let closure_exp = c.closure_member_expectation(
-                        [block_type(&first), early.map(|(raw, _)| raw)],
-                        wait_exp,
+                    let mut guides = c.peek_sibling_guides_block(&mut first);
+                    guides.merge(
+                        c.collect_sibling_guides([block_type(&first), early.map(|(raw, _)| raw)]),
                     );
+                    let ctx_exp = guides.expectation_for(need, wait_exp);
                     c.body.hints.flags.dropped = dropped.then_some(else_block.span);
-                    let other = c.with_pick_guide(guide, |c| c.block(else_block, closure_exp));
+                    let other = c.with_pick_guide(guide, |c| c.block(else_block, ctx_exp));
                     (first, other)
                 }
             });
@@ -482,12 +490,24 @@ impl Checker<'_> {
         match expected {
             Expectation::Required(want, _)
                 if !self.optional_open_number(want)
+                    && !self.enum_or_optional_enum(want)
                     && (self.bare_variable(want) || self.table.holds_local(want)) =>
             {
                 Expectation::None
             }
             _ => expected,
         }
+    }
+
+    /// Whether `ty` resolves to an enum or a one-layer optional enum (even with open type args).
+    fn enum_or_optional_enum(&self, ty: Type) -> bool {
+        let resolved = self.table.resolve(ty);
+        let inner = if let TypeKind::Optional(inner) = resolved.kind() {
+            self.table.resolve(inner)
+        } else {
+            resolved
+        };
+        matches!(inner.kind(), TypeKind::Enum(..))
     }
 
     /// Whether `ty` is an inference variable with no type yet, or an optional of one.

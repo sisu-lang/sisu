@@ -118,6 +118,10 @@ impl Parser<'_> {
     /// One alternative of a pattern: `_`, `None`, a name, `Num(p, ...)`, `Expr.Num(p, ...)`,
     /// `Expr.Idle`, `Option.None`, a literal, or a range of two literals. A range with one bound
     /// is an error. The caller has counted its level.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "all pattern-alternative forms stay in one match"
+    )]
     fn single(&mut self) -> Result<Pattern, Diagnostic> {
         let base = self.depth;
         let mut reach = base;
@@ -215,6 +219,30 @@ impl Parser<'_> {
             }
             TokenKind::StrHead(_) => return Err(self.interpolated_pattern()),
             TokenKind::DotDot | TokenKind::DotDotEq => return Err(self.range_without_start()),
+            TokenKind::Dot
+                if matches!(
+                    self.tokens.get(self.pos + 1).map(|t| &t.kind),
+                    Some(TokenKind::Ident(_) | TokenKind::NoneKw)
+                ) =>
+            {
+                let dot = self.bump().span;
+                let next_start = self.peek().span.start();
+                let fuses = dot
+                    .start()
+                    .checked_sub(1)
+                    .filter(|&prev| prev >= self.source.start())
+                    .and_then(|prev| self.source.slice(prev..dot.start()).bytes().next())
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_');
+                let comment_in_gap = self.removal_end(dot.start(), next_start) != next_start;
+                return Err(DiagnosticKind::PatternForm {
+                    form: ForeignPattern::LeadingDot {
+                        remove: dot,
+                        safe: !fuses && !comment_in_gap,
+                    },
+                    at: dot,
+                }
+                .into());
+            }
             _ => return Err(self.expected("a pattern")),
         };
         // A name or a literal can start a range; no other pattern is a bound.

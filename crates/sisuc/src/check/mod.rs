@@ -1519,10 +1519,10 @@ pub(super) struct SpanMemos {
     /// is at `mk2()`. In `g(py(true, none()))` at `Two<i64?, i64>`, with `py<X, Y>(y: Y, x: X) ->
     /// Two<X, Y>`, it is at `true` (see `Checker::blamed_part`).
     lone_args: FxHashMap<Span, LoneArgs>,
-    /// What `expr_is_closure_member` answered for each expression, by its span.
-    closure_members: FxHashMap<Span, bool>,
-    /// Candidate function type peeked from each held-back join expression, by its span.
-    closure_join_fns: FxHashMap<Span, Option<Type>>,
+    /// What `contextual_need` answered for each expression, by its span.
+    contextual_needs: FxHashMap<Span, Option<closure::ContextualNeed>>,
+    /// Sibling guide types peeked from each held-back join expression, by its span.
+    sibling_guides: FxHashMap<Span, closure::SiblingGuides>,
 }
 
 /// State that lives for one function, method or constant body.

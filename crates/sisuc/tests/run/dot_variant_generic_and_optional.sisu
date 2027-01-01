@@ -1,0 +1,44 @@
+// GIVEN generic enums, open-variable targets, optionals, function optionals, and NoCopy optionals
+// WHEN contextual `.Variant`, `.Some`, and `.None` expressions are used
+// THEN each resolves from its expected type and prints the expected value
+enum Boxed<T> {
+    One(T)
+    Empty
+}
+
+enum Kind {
+    Ident
+}
+
+struct H: NoCopy {
+    v: i64
+}
+
+fn id<T>(x: Boxed<T>) -> Boxed<T> {
+    x
+}
+
+fn main() {
+    let b1: Boxed<i64> = .One(5)
+    print(b1) // One(5)
+    let b2: Boxed<i64> = .Empty
+    print(b2) // Empty
+    print(id(.One(5))) // One(5)
+    let mut r = Boxed.Empty
+    r = if true { .One(1) } else { .Empty }
+    print(r) // One(1)
+    let k: Kind? = .Ident
+    print(k.to_string()) // Ident
+    let o1: i64? = .Some(4)
+    print(o1.to_string()) // 4
+    let o2: i64? = .None
+    print(o2.to_string()) // None
+    let o3: Kind?? = .Some(.Ident)
+    print(o3.to_string()) // Ident
+    let f: (() -> unit)? = None
+    print(f == .None) // true
+    let xs: [H?] = [.None; 2]
+    print(xs.len()) // 2
+    let _h = H(v: 1)
+    let _ = _h.v
+}

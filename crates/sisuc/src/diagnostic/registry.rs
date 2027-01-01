@@ -259,6 +259,7 @@ codes! {
     ClosureParamMode = "E0205",
     ForeignSyntax = "E0206",
     BindingInIs = "E0207",
+    DotVariantNeedsEnum = "E0209",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -740,6 +741,9 @@ pub(crate) enum DiagnosticKind {
         at: Span,
         suggestion: Option<Suggestion>,
     },
+    /// A `.Variant` expression that cannot resolve an enum type, expects a non-enum, or writes
+    /// type arguments (`E0209`).
+    DotVariantNeedsEnum { form: DotVariantForm, at: Span },
     /// An attribute at `at` written in another way (`AttributeForm`).
     AttributeForm { at: Span, kind: AttributeFormKind },
     /// An attribute at `at` that marks no declaration (`AttributeMisplaced`). `trailing` is true
@@ -3013,6 +3017,24 @@ pub(crate) enum ForeignPattern {
     },
     /// Type arguments, `Option<i64>.Some(v)`; the fix deletes them, unless `fix` is false because
     /// a comment lies in them. The type of the matched value gives them.
+    TypeArgs { fix: bool },
+    /// A leading `.` before a variant name, `.Variant`; deleting `remove` is safe when it cannot
+    /// fuse tokens and no comment lies in the gap.
+    LeadingDot { remove: Span, safe: bool },
+}
+
+/// The three error forms of `E0209` (`DotVariantNeedsEnum`).
+pub(crate) enum DotVariantForm {
+    /// No concrete enum or optional type is available at the expression site.
+    Unknown {
+        name: String,
+        enums: Vec<String>,
+        dot: Span,
+        safe: bool,
+    },
+    /// The expected type is known and is neither an enum nor a one-layer optional enum.
+    NotEnum { name: String, expected: String },
+    /// Written type arguments follow `.Variant`; `fix` is true when no comment lies inside them.
     TypeArgs { fix: bool },
 }
 
@@ -5982,6 +6004,57 @@ impl From<DiagnosticKind> for Diagnostic {
                 };
                 Diagnostic::coded(code, at, format!("`is` cannot bind `{name}`")).with_help(help)
             }
+            DiagnosticKind::DotVariantNeedsEnum { form, at } => match form {
+                DotVariantForm::Unknown {
+                    name,
+                    enums,
+                    dot,
+                    safe,
+                } => {
+                    let d =
+                        Diagnostic::coded(code, at, format!("cannot infer an enum type for `.{name}`"));
+                    match enums.as_slice() {
+                        [only] => {
+                            let replacement = format!("{only}.");
+                            let msg = format!("write `{only}.{name}`");
+                            let fix = Fix {
+                                message: msg,
+                                safe,
+                                edits: vec![Edit {
+                                    span: dot,
+                                    replacement,
+                                }],
+                            };
+                            d.with_help(format!("write `{only}.{name}`")).with_fix(fix)
+                        }
+                        [first, second, ..] => d.with_help(format!(
+                            "write the enum name, such as `{first}.{name}` or `{second}.{name}`"
+                        )),
+                        [] => d.with_help(format!(
+                            "write the enum name before `.`, such as `Enum.{name}`"
+                        )),
+                    }
+                }
+                DotVariantForm::NotEnum { name, expected } => Diagnostic::coded(
+                    code,
+                    at,
+                    format!("expected `{expected}`, which is not an enum, for `.{name}`"),
+                )
+                .with_help(format!("write a value of type `{expected}`")),
+                DotVariantForm::TypeArgs { fix } => {
+                    let d = Diagnostic::coded(
+                        code,
+                        at,
+                        "a `.Variant` expression takes no type arguments",
+                    )
+                    .with_help("remove the type arguments; the expected type gives them");
+                    if fix {
+                        d.with_fix(safe_fix("remove the type arguments", at, ""))
+                    } else {
+                        d
+                    }
+                }
+            },
             DiagnosticKind::AttributeForm { at, kind } => match kind {
                 AttributeFormKind::SameLine { next, gap, indent } => {
                     Diagnostic::coded(code, at, "attribute on the same line as what follows it")
@@ -8542,6 +8615,19 @@ impl From<DiagnosticKind> for Diagnostic {
                     } else {
                         d
                     }
+                }
+                ForeignPattern::LeadingDot { remove, safe } => {
+                    let fix = Fix {
+                        message: "remove `.`".to_string(),
+                        safe,
+                        edits: vec![Edit {
+                            span: remove,
+                            replacement: String::new(),
+                        }],
+                    };
+                    Diagnostic::coded(code, remove, "a pattern does not start with `.`")
+                        .with_help("write the variant name without `.`")
+                        .with_fix(fix)
                 }
             },
             DiagnosticKind::CannotMatch { ty, at } => {

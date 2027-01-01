@@ -1,0 +1,15 @@
+error[E0123]: a pattern does not start with `.`
+  --> E0123-leading-dot.sisu:12:9
+   |
+12 |         .Ident => 1
+   |         ^
+   |
+   = help: write the variant name without `.`
+help: remove `.`
+   |
+12 -         .Ident => 1
+12 +         Ident => 1
+   |
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0123

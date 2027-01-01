@@ -1,0 +1,11 @@
+// GIVEN a binding of type `i64` initialized with `.Ident`
+// WHEN `sisu check` runs
+// THEN it reports E0209 (`NotEnum`) with no autofix
+enum Kind {
+    Ident
+}
+
+fn main() {
+    let n: i64 = .Ident
+    print(n)
+}

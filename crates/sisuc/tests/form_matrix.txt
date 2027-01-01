@@ -683,6 +683,10 @@ move _mv_xs[0]
 move _mv_h?.f
 move _mv_f
 move MV_X
+.A
+.V(1, 2)
+.None
+.Some(1)
 
 [failed values]
 # A type parameter read: in the function whose bound failed, `u` is unknown.

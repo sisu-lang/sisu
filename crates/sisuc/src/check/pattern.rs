@@ -302,31 +302,34 @@ impl Checker<'_> {
         let (blocks, ty) = {
             let binding = self.let_name(span);
             let outer_guide = self.pick_guide(span);
-            let guide_closures =
-                self.should_guide_closure_members(member_exp, arms.iter().map(|arm| &arm.body));
+            let guide_ctx =
+                self.should_guide_contextual_members(member_exp, arms.iter().map(|arm| &arm.body));
             let mut blocks: Vec<CheckedBlock> = if self.ambiguous_methods.is_empty()
                 || matches!(member_exp, Expectation::Required(ty, _) if !self.table.resolve(ty).holds_infer())
             {
-                if guide_closures {
+                if guide_ctx {
                     let mut slots: Vec<Option<CheckedBlock>> =
                         (0..arms.len()).map(|_| None).collect();
-                    let mut closure_indices = Vec::new();
+                    let mut deferred = Vec::new();
                     for (i, arm) in arms.iter().enumerate() {
-                        if self.expr_is_closure_member(&arm.body) {
-                            closure_indices.push(i);
+                        if let Some(need) = self
+                            .contextual_need(&arm.body)
+                            .filter(|&n| !self.has_concrete_contextual_expectation(member_exp, n))
+                        {
+                            deferred.push((i, need));
                         } else {
                             slots[i] = Some(check_arm(self, i, member_exp));
                         }
                     }
-                    let closure_exp = slots
-                        .iter_mut()
-                        .find_map(|slot| {
-                            slot.as_mut()
-                                .and_then(|block| self.peek_closure_block_fn(block))
-                        })
-                        .map_or(member_exp, |ty| Expectation::Required(ty, Origin::None));
-                    for i in closure_indices {
-                        slots[i] = Some(check_arm(self, i, closure_exp));
+                    let mut guides = super::closure::SiblingGuides::default();
+                    for slot in &mut slots {
+                        if let Some(block) = slot.as_mut() {
+                            guides.merge(self.peek_sibling_guides_block(block));
+                        }
+                    }
+                    for (i, need) in deferred {
+                        let ctx_exp = guides.expectation_for(need, member_exp);
+                        slots[i] = Some(check_arm(self, i, ctx_exp));
                     }
                     slots
                         .into_iter()
@@ -349,10 +352,14 @@ impl Checker<'_> {
                     let mut early_indices: Vec<usize> = Vec::new();
                     let mut self_settling: Vec<usize> = Vec::new();
                     let mut pure_waiting: Vec<usize> = Vec::new();
-                    let mut closure_indices: Vec<usize> = Vec::new();
+                    let mut deferred: Vec<(usize, super::closure::ContextualNeed)> = Vec::new();
                     for i in 0..arms.len() {
-                        if guide_closures && c.expr_is_closure_member(&arms[i].body) {
-                            closure_indices.push(i);
+                        if guide_ctx
+                            && let Some(need) = c
+                                .contextual_need(&arms[i].body)
+                                .filter(|&n| !c.has_concrete_contextual_expectation(member_exp, n))
+                        {
+                            deferred.push((i, need));
                             continue;
                         }
                         match c.arm_pick_wait(&form, &arms[i]) {
@@ -405,20 +412,20 @@ impl Checker<'_> {
                         }
                         early_indices.extend(group);
                     }
-                    if !closure_indices.is_empty() {
+                    if !deferred.is_empty() {
                         let early = pick_early(c, &mut slots, &early_indices);
                         let effective = super::branch::effective_pick_guide(early, outer_guide);
-                        let closure_exp = c.closure_member_expectation(
-                            early_indices
-                                .iter()
-                                .filter_map(|&i| slots[i].as_ref().map(super::block_type))
-                                .chain(iter::once(early.map(|(raw, _)| raw))),
-                            wait_exp,
-                        );
-                        for i in closure_indices {
+                        let mut guides = super::closure::SiblingGuides::default();
+                        for &i in &early_indices {
+                            if let Some(block) = slots[i].as_mut() {
+                                guides.merge(c.peek_sibling_guides_block(block));
+                            }
+                        }
+                        guides.merge(c.collect_sibling_guides([early.map(|(raw, _)| raw)]));
+                        for (i, need) in deferred {
+                            let ctx_exp = guides.expectation_for(need, wait_exp);
                             let guide = effective.map(|(ty, allow)| (arm_key(&arms[i]), ty, allow));
-                            slots[i] =
-                                Some(c.with_pick_guide(guide, |c| check_arm(c, i, closure_exp)));
+                            slots[i] = Some(c.with_pick_guide(guide, |c| check_arm(c, i, ctx_exp)));
                         }
                     }
                     slots

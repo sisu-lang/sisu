@@ -1,0 +1,15 @@
+error[E0209]: a `.Variant` expression takes no type arguments
+ --> E0209-type-args.sisu:9:29
+  |
+9 |     let b: Boxed<i64> = .One<i64>(1)
+  |                             ^^^^^
+  |
+  = help: remove the type arguments; the expected type gives them
+help: remove the type arguments
+  |
+9 -     let b: Boxed<i64> = .One<i64>(1)
+9 +     let b: Boxed<i64> = .One(1)
+  |
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0209

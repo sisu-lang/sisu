@@ -200,3 +200,17 @@ codegen/layout.rs	<sisuc::codegen::Codegen>::in_memory
 check/infer.rs	<sisuc::check::infer::Table>::held_expr_mut
 check/infer.rs	<sisuc::check::infer::Table>::held_value
 check/infer.rs	<sisuc::check::infer::Table>::rehold
+## Only unannotated joins mixing contextual `.Variant` or closure members with concrete siblings reach these helpers. The generator emits `.Variant` only in direct typed positions (`ctx.bare`). `dot_variant_sibling_guidance.sisu` and `nested_joins_and_else_if_chains_should_guide_sibling_closures` reach them.
+check/array.rs	<sisuc::check::Checker>::check_array_elements_guided
+check/closure.rs	<sisuc::check::Checker>::peek_sibling_guides_block
+check/closure.rs	<sisuc::check::Checker>::peek_sibling_guides_expr
+check/closure.rs	<sisuc::check::Checker>::peek_sibling_guides_member
+check/closure.rs	<sisuc::check::Checker>::peek_sibling_guides_tir_block
+check/closure.rs	<sisuc::check::closure::ContextualNeed>::combine
+check/closure.rs	<sisuc::check::closure::SiblingGuides>::expectation_for
+check/closure.rs	<sisuc::check::closure::SiblingGuides>::is_full
+check/closure.rs	<sisuc::check::closure::SiblingGuides>::merge
+check/closure.rs	<sisuc::check::closure::SiblingGuides>::record_type
+## Seed shifts from the `.Variant` rule skip these pre-existing generic-call meeting helpers in the fixed seeds.
+check/generic.rs	<sisuc::check::Checker>::meets_late
+check/generic.rs	<sisuc::check::Checker>::meets_whole

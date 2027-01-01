@@ -23,6 +23,7 @@ mod closures;
 mod conformances;
 mod constants;
 mod conversions;
+mod dot_variant;
 mod enums;
 mod extend;
 mod failed_bounds;

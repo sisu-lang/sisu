@@ -345,10 +345,6 @@ impl Checker<'_> {
     /// built, or an error. Through an alias, the variant has the type that the alias names, and
     /// the alias's parameters are the type arguments that the arguments bind. `typed` is whether
     /// the member is written with type arguments.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "variant lookup, form checks and payload dispatch stay in one match"
-    )]
     pub(super) fn enum_path(
         &mut self,
         span: Span,
@@ -390,6 +386,19 @@ impl Checker<'_> {
             self.stray(args);
             return Err(Poisoned::untyped(reported));
         };
+        self.enum_variant_checked(span, (id, variant), member, call, site, through)
+    }
+
+    /// Checks a resolved enum variant (`id`, `variant`) shared by `Enum.Variant` and `.Variant`.
+    fn enum_variant_checked(
+        &mut self,
+        span: Span,
+        (id, variant): (EnumId, usize),
+        member: &ast::Ident,
+        call: Option<(&[ast::Arg], Span)>,
+        site: Site<'_>,
+        through: Option<&Through>,
+    ) -> Checked {
         self.record(Used::Variant(id, variant), span);
         if let Some((args, _)) = call {
             self.refuse_variant_mut((id, variant), member, site, args);
@@ -468,6 +477,185 @@ impl Checker<'_> {
             variant,
             args,
         }))
+    }
+
+    /// Checks a contextual `.Variant`, `.Some`, or `.None` expression against `expected`.
+    pub(super) fn dot_variant(
+        &mut self,
+        span: Span,
+        dot: Span,
+        name: &ast::Ident,
+        args: Option<&(Vec<ast::Arg>, Span)>,
+        expected: Expectation,
+    ) -> Checked {
+        let call = args.map(|(args, parens)| (args.as_slice(), *parens));
+        let args_slice = call.map_or(&[][..], |(args, _)| args);
+        let (ty, origin) = match expected {
+            Expectation::Poisoned => {
+                self.stray(args_slice);
+                return Err(Poisoned::untyped(self.poisoned_context(span)));
+            }
+            Expectation::Required(ty, origin) => (self.table.resolve(ty), origin),
+            Expectation::Member | Expectation::None => {
+                return self.dot_variant_unknown(span, dot, name, args_slice);
+            }
+        };
+        if self.table.is_open_any(ty) {
+            return self.dot_variant_unknown(span, dot, name, args_slice);
+        }
+        if let TypeKind::Enum(id, type_args) = ty.kind() {
+            self.dot_enum_variant(span, id, type_args, dot, name, call, origin)
+        } else if let TypeKind::Optional(inner) = ty.kind() {
+            let opt_site = Site {
+                name: &ast::Ident {
+                    name: Symbol::OPTION,
+                    span: dot,
+                },
+                written: &[],
+                angles: Span::new(0, 0),
+                parens: None,
+                expected: Expectation::Required(ty, origin),
+            };
+            match name.name {
+                Symbol::NONE if call.is_none() => Ok(tir::Expr::new(tir::ExprKind::None, ty, span)),
+                Symbol::NONE | Symbol::SOME => self.option_path(span, opt_site, name, call, None),
+                _ => {
+                    let inner_resolved = self.table.resolve(inner);
+                    if let TypeKind::Enum(id, type_args) = inner_resolved.kind() {
+                        let built =
+                            self.dot_enum_variant(span, id, type_args, dot, name, call, origin)?;
+                        Ok(tir::Expr::new(
+                            tir::ExprKind::Wrap(Box::new(built)),
+                            ty,
+                            span,
+                        ))
+                    } else if self.table.is_open_any(inner_resolved) {
+                        self.dot_variant_unknown(span, dot, name, args_slice)
+                    } else {
+                        self.dot_variant_not_enum(span, ty, name, args_slice)
+                    }
+                }
+            }
+        } else {
+            self.dot_variant_not_enum(span, ty, name, args_slice)
+        }
+    }
+
+    /// Checks `.Variant` once an enum `id` with instantiated `type_args` is known.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "contextual enum variant checking needs span, dot, enum, args, name, and origin"
+    )]
+    fn dot_enum_variant(
+        &mut self,
+        span: Span,
+        id: EnumId,
+        type_args: TypeArgs,
+        dot: Span,
+        name: &ast::Ident,
+        call: Option<(&[ast::Arg], Span)>,
+        origin: Origin,
+    ) -> Checked {
+        self.deprecated_use(span, super::attribute::DeprecatedDecl::Enum(id));
+        let info = &self.enums[id.0];
+        let enum_ident = ast::Ident {
+            name: info.name.name,
+            span: dot,
+        };
+        let enum_name = info.name.name.as_str().to_string();
+        let Some(&variant) = info.index.get(&name.name) else {
+            let variants = info
+                .variants
+                .iter()
+                .map(|v| (v.name.name.as_str(), Definition::Variant));
+            let suggestion = suggestion(name.name.as_str(), variants);
+            let reported = self.error(DiagnosticKind::UnknownVariant {
+                enum_name,
+                name: name.name.to_string(),
+                at: name.span,
+                suggestion,
+            });
+            self.stray(call.map_or(&[][..], |(args, _)| args));
+            return Err(Poisoned::untyped(reported));
+        };
+        let enum_ty = Type::intern(TypeKind::Enum(id, type_args));
+        let through = (!info.type_params.is_empty()).then(|| Through {
+            params: Vec::new(),
+            ty: enum_ty,
+            checks: std::rc::Rc::from([]),
+        });
+        let site = Site {
+            name: &enum_ident,
+            written: &[],
+            angles: Span::new(0, 0),
+            parens: None,
+            expected: Expectation::Required(enum_ty, origin),
+        };
+        self.enum_variant_checked(span, (id, variant), name, call, site, through.as_ref())
+    }
+
+    /// Reports `E0209` (`Unknown`) for a `.Variant` with no known enum type.
+    fn dot_variant_unknown(
+        &mut self,
+        span: Span,
+        dot: Span,
+        name: &ast::Ident,
+        args: &[ast::Arg],
+    ) -> Checked {
+        self.stray(args);
+        let enums = self.enums_with_variant(name.name);
+        let safe = enums.len() == 1
+            && self.body.state.in_constant.is_none()
+            && !(dot.start() > self.source.user.start()
+                && self
+                    .source
+                    .text(Span::new(dot.start() - 1, dot.start()))
+                    .bytes()
+                    .next()
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_'));
+        let reported = self.error(DiagnosticKind::DotVariantNeedsEnum {
+            form: crate::diagnostic::DotVariantForm::Unknown {
+                name: name.name.to_string(),
+                enums,
+                dot,
+                safe,
+            },
+            at: span,
+        });
+        Err(Poisoned::untyped(reported))
+    }
+
+    /// Reports `E0209` (`NotEnum`) for a `.Variant` whose expected type is not an enum.
+    fn dot_variant_not_enum(
+        &mut self,
+        span: Span,
+        ty: Type,
+        name: &ast::Ident,
+        args: &[ast::Arg],
+    ) -> Checked {
+        self.stray(args);
+        let expected = self.type_name(self.table.default_open(ty));
+        let reported = self.error(DiagnosticKind::DotVariantNeedsEnum {
+            form: crate::diagnostic::DotVariantForm::NotEnum {
+                name: name.name.to_string(),
+                expected,
+            },
+            at: span,
+        });
+        Err(Poisoned::untyped(reported))
+    }
+
+    /// Names of in-scope declared enums that declare a variant named `name`, in declaration order.
+    fn enums_with_variant(&self, name: Symbol) -> Vec<String> {
+        let mut found = Vec::new();
+        for (i, info) in self.enums.iter().enumerate() {
+            if matches!(self.names.enum_id(info.name.name), Some(Declared::Known(id)) if id.0 == i)
+                && info.index.contains_key(&name)
+            {
+                found.push(info.name.name.to_string());
+            }
+        }
+        found
     }
 
     /// E0167 for each `mut` argument of `Enum.member(args)`, a variant of the enum `id`.

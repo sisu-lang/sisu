@@ -1,0 +1,16 @@
+// GIVEN a `match` arm pattern starting with `.Ident`
+// WHEN `sisu check` runs
+// THEN it reports E0123 on `.` with a safe fix removing `.`
+enum Kind {
+    Ident
+    Other
+}
+
+fn main() {
+    let k = Kind.Ident
+    let n = match k {
+        .Ident => 1
+        Other => 2
+    }
+    print(n)
+}

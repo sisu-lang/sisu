@@ -181,6 +181,107 @@ struct ExpectedFn {
     modes: crate::types::ModeList,
 }
 
+/// What contextual type a deferred join member needs from its parent or sibling expressions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ContextualNeed {
+    /// A closure literal waiting for a function type.
+    Fn,
+    /// A `.Variant` (other than `.Some` / `.None`) waiting for an enum type.
+    Enum,
+    /// A `.Some` / `.None` (or a branch/match combining `Enum` and `OptionVariant`) waiting for
+    /// an optional type.
+    OptionVariant,
+}
+
+impl ContextualNeed {
+    /// Combines two non-diverging branch or arm needs; `Enum` + `OptionVariant` becomes
+    /// `OptionVariant`, while `Fn` cannot combine with variant needs.
+    fn combine(self, other: Self) -> Option<Self> {
+        match (self, other) {
+            (Self::Fn, Self::Fn) => Some(Self::Fn),
+            (Self::Enum, Self::Enum) => Some(Self::Enum),
+            (Self::OptionVariant | Self::Enum, Self::OptionVariant)
+            | (Self::OptionVariant, Self::Enum) => Some(Self::OptionVariant),
+            _ => None,
+        }
+    }
+}
+
+/// Guide types collected in one linear pass over checked concrete siblings.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct SiblingGuides {
+    pub(super) function: Option<Type>,
+    pub(super) enum_: Option<Type>,
+    pub(super) optional: Option<Type>,
+}
+
+impl SiblingGuides {
+    /// Records one checked sibling type into any unfilled guide slot.
+    pub(super) fn record_type(&mut self, table: &Table, ty: Type) {
+        let resolved = table.resolve(ty);
+        let inner = super::payload(resolved);
+        if self.function.is_none() && matches!(inner.kind(), TypeKind::Function(..)) {
+            self.function = Some(inner);
+        }
+        if self.optional.is_none() && matches!(resolved.kind(), TypeKind::Optional(_)) {
+            self.optional = Some(resolved);
+        }
+        if self.enum_.is_none() && matches!(inner.kind(), TypeKind::Enum(..)) {
+            self.enum_ = Some(inner);
+        }
+    }
+
+    /// Merges guide slots discovered in another sibling or held-back join.
+    pub(super) fn merge(&mut self, other: Self) {
+        if self.function.is_none() {
+            self.function = other.function;
+        }
+        if self.enum_.is_none() {
+            self.enum_ = other.enum_;
+        }
+        if self.optional.is_none() {
+            self.optional = other.optional;
+        }
+    }
+
+    /// Selects the expectation for a member with contextual `need`, or `fallback` if unguided.
+    pub(super) fn expectation_for(
+        self,
+        need: ContextualNeed,
+        fallback: Expectation,
+    ) -> Expectation {
+        let guide = match need {
+            ContextualNeed::Fn => self.function,
+            ContextualNeed::Enum => self.enum_,
+            ContextualNeed::OptionVariant => {
+                self.optional.or_else(|| self.enum_.map(super::optional_of))
+            }
+        };
+        guide.map_or(fallback, |ty| Expectation::Required(ty, Origin::None))
+    }
+
+    fn is_full(self) -> bool {
+        self.function.is_some() && self.enum_.is_some() && self.optional.is_some()
+    }
+}
+
+fn expr_diverges(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Block(block) => block_diverges(block),
+        _ => e.is_jump() || matches!(e.kind, ast::ExprKind::Todo { .. }),
+    }
+}
+
+fn block_diverges(block: &ast::Block) -> bool {
+    matches!(
+        block.stmts.last(),
+        Some(ast::Stmt {
+            kind: ast::StmtKind::Expr(e),
+            ..
+        }) if expr_diverges(e)
+    )
+}
+
 /// Collects live `return` values inside a closure expression, stopping at nested closures.
 fn take_returns_in_expr(
     expr: &mut tir::Expr,
@@ -728,127 +829,199 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `expected` already supplies a concrete (infer-free) function type.
-    pub(super) fn has_concrete_fn_expectation(&self, expected: Expectation) -> bool {
+    /// Whether `expected` already supplies a concrete (infer-free) type for `need`.
+    pub(super) fn has_concrete_contextual_expectation(
+        &self,
+        expected: Expectation,
+        need: ContextualNeed,
+    ) -> bool {
         let Expectation::Required(ty, _) = expected else {
             return false;
         };
         let resolved = self.table.resolve(ty);
-        !resolved.holds_infer() && matches!(super::payload(resolved).kind(), TypeKind::Function(..))
+        if resolved.holds_infer() {
+            return false;
+        }
+        match need {
+            ContextualNeed::Fn => matches!(super::payload(resolved).kind(), TypeKind::Function(..)),
+            ContextualNeed::Enum => matches!(super::payload(resolved).kind(), TypeKind::Enum(..)),
+            ContextualNeed::OptionVariant => matches!(resolved.kind(), TypeKind::Optional(_)),
+        }
     }
 
-    /// Whether `expr` is a closure literal, directly, as the tail of a block, or an `if` whose
-    /// `then` and `else` blocks are both closure members. Memoized by span in `self.body.memos`.
-    pub(super) fn expr_is_closure_member(&mut self, expr: &ast::Expr) -> bool {
-        if let Some(&cached) = self.body.memos.closure_members.get(&expr.span) {
+    /// Whether `expr` needs a contextual type from its parent or siblings. Covers closures,
+    /// `.Variant`, `.Some`, `.None`, and `Block`/`If`/`Match` propagation with diverging branches
+    /// treated as neutral. Memoized by span.
+    pub(super) fn contextual_need(&mut self, expr: &ast::Expr) -> Option<ContextualNeed> {
+        if let Some(&cached) = self.body.memos.contextual_needs.get(&expr.span) {
             return cached;
         }
         let result = match &expr.kind {
-            ast::ExprKind::Closure(_) => true,
-            ast::ExprKind::Block(block) => self.block_is_closure_member(block),
+            ast::ExprKind::Closure(_) => Some(ContextualNeed::Fn),
+            ast::ExprKind::DotVariant { name, .. } => {
+                if matches!(name.name, Symbol::SOME | Symbol::NONE) {
+                    Some(ContextualNeed::OptionVariant)
+                } else {
+                    Some(ContextualNeed::Enum)
+                }
+            }
+            ast::ExprKind::Block(block) => self.block_contextual_need(block),
             ast::ExprKind::If {
                 then_block,
                 else_block: Some(else_block),
                 ..
             } => {
-                self.block_is_closure_member(then_block) && self.block_is_closure_member(else_block)
+                let mut combined: Option<ContextualNeed> = None;
+                let mut ok = true;
+                for block in [then_block, else_block] {
+                    if block_diverges(block) {
+                        continue;
+                    }
+                    let Some(need) = self.block_contextual_need(block) else {
+                        ok = false;
+                        break;
+                    };
+                    combined = match combined {
+                        None => Some(need),
+                        Some(prev) => {
+                            let Some(next) = prev.combine(need) else {
+                                ok = false;
+                                break;
+                            };
+                            Some(next)
+                        }
+                    };
+                }
+                if ok { combined } else { None }
             }
-            _ => false,
+            ast::ExprKind::Match { arms, .. } => {
+                let mut combined: Option<ContextualNeed> = None;
+                let mut ok = true;
+                for arm in arms {
+                    if expr_diverges(&arm.body) {
+                        continue;
+                    }
+                    let Some(need) = self.contextual_need(&arm.body) else {
+                        ok = false;
+                        break;
+                    };
+                    combined = match combined {
+                        None => Some(need),
+                        Some(prev) => {
+                            let Some(next) = prev.combine(need) else {
+                                ok = false;
+                                break;
+                            };
+                            Some(next)
+                        }
+                    };
+                }
+                if ok { combined } else { None }
+            }
+            _ => None,
         };
-        self.body.memos.closure_members.insert(expr.span, result);
+        self.body.memos.contextual_needs.insert(expr.span, result);
         result
     }
 
-    /// Whether `block` ends in a closure member.
-    pub(super) fn block_is_closure_member(&mut self, block: &ast::Block) -> bool {
-        super::tail(block).is_some_and(|e| self.expr_is_closure_member(e))
+    /// What contextual type `block` needs from its siblings, if any.
+    pub(super) fn block_contextual_need(&mut self, block: &ast::Block) -> Option<ContextualNeed> {
+        super::tail(block).and_then(|e| self.contextual_need(e))
     }
 
-    /// Whether a join with expectation `expected` mixes closure and non-closure members and needs
-    /// closure guidance.
-    pub(super) fn should_guide_closure_members<'a>(
+    /// Whether a join with expectation `expected` mixes contextual and non-contextual members
+    /// where at least one contextual member still lacks a concrete expectation.
+    pub(super) fn should_guide_contextual_members<'a>(
         &mut self,
         expected: Expectation,
         items: impl IntoIterator<Item = &'a ast::Expr>,
     ) -> bool {
-        if self.has_concrete_fn_expectation(expected) {
-            return false;
-        }
-        let mut has_closure = false;
-        let mut has_non_closure = false;
+        let mut has_need = false;
+        let mut has_non = false;
         for expr in items {
-            if self.expr_is_closure_member(expr) {
-                has_closure = true;
+            if let Some(need) = self.contextual_need(expr) {
+                if self.has_concrete_contextual_expectation(expected, need) {
+                    has_non = true;
+                } else {
+                    has_need = true;
+                }
             } else {
-                has_non_closure = true;
+                has_non = true;
             }
-            if has_closure && has_non_closure {
+            if has_need && has_non {
                 return true;
             }
         }
         false
     }
 
-    /// Picks a candidate function type from checked non-closure join members to guide closure
-    /// members once. Falls back to `fallback` when no non-closure member has a function type.
-    pub(super) fn closure_member_expectation(
+    /// Collects `SiblingGuides` from checked non-contextual `Option<Type>`s in one pass.
+    pub(super) fn collect_sibling_guides(
         &self,
-        non_closure_tys: impl IntoIterator<Item = Option<Type>>,
-        fallback: Expectation,
-    ) -> Expectation {
-        for ty in non_closure_tys.into_iter().flatten() {
-            let resolved = self.table.resolve(ty);
-            let inner = super::payload(resolved);
-            if matches!(inner.kind(), TypeKind::Function(..)) {
-                return Expectation::Required(inner, Origin::None);
+        tys: impl IntoIterator<Item = Option<Type>>,
+    ) -> SiblingGuides {
+        let mut guides = SiblingGuides::default();
+        for ty in tys.into_iter().flatten() {
+            guides.record_type(&self.table, ty);
+            if guides.is_full() {
+                break;
             }
         }
-        fallback
+        guides
     }
 
-    /// Peeks a candidate function type from one checked non-closure join member.
-    pub(super) fn peek_closure_member_fn(&mut self, value: &mut super::Checked) -> Option<Type> {
+    /// Peeks `SiblingGuides` from one checked join member expression.
+    pub(super) fn peek_sibling_guides_member(
+        &mut self,
+        value: &mut super::Checked,
+    ) -> SiblingGuides {
         value
             .as_mut()
             .ok()
-            .and_then(|expr| self.peek_closure_expr_fn(expr))
+            .map_or_else(SiblingGuides::default, |expr| {
+                self.peek_sibling_guides_expr(expr)
+            })
     }
 
-    /// Peeks a candidate function type from one checked non-closure block.
-    pub(super) fn peek_closure_block_fn(
+    /// Peeks `SiblingGuides` from one checked block.
+    pub(super) fn peek_sibling_guides_block(
         &mut self,
         block: &mut super::CheckedBlock,
-    ) -> Option<Type> {
+    ) -> SiblingGuides {
         block
             .as_mut()
             .ok()
-            .and_then(|b| self.peek_closure_tir_block_fn(b))
+            .map_or_else(SiblingGuides::default, |b| {
+                self.peek_sibling_guides_tir_block(b)
+            })
     }
 
-    /// Peeks a candidate function type from `expr` through held-back join forms (`Block`, `Dbg`,
-    /// `Wrap`, `If`, `IfSome`, `Match`, `Loop`). Span memoization keeps each expression at one
-    /// visit.
+    /// Peeks `SiblingGuides` from `expr` through held-back join forms (`Block`, `Dbg`, `Wrap`,
+    /// `If`, `IfSome`, `Match`, `Loop`). Span memoization keeps each expression at one visit.
     #[expect(
         clippy::too_many_lines,
-        reason = "exhaustive ExprKind match for closure join peeking"
+        reason = "exhaustive ExprKind match for contextual sibling join peeking"
     )]
-    fn peek_closure_expr_fn(&mut self, expr: &mut tir::Expr) -> Option<Type> {
-        let inner = super::payload(self.table.resolve(expr.ty));
-        if matches!(inner.kind(), TypeKind::Function(..)) {
-            return Some(inner);
+    fn peek_sibling_guides_expr(&mut self, expr: &mut tir::Expr) -> SiblingGuides {
+        let mut guides = SiblingGuides::default();
+        let resolved = self.table.resolve(expr.ty);
+        guides.record_type(&self.table, resolved);
+        if !self.table.is_open_var(super::payload(resolved)) {
+            return guides;
         }
-        if !self.table.is_open_var(inner) {
-            return None;
-        }
-        if let Some(&cached) = self.body.memos.closure_join_fns.get(&expr.span) {
-            return cached;
+        if let Some(&cached) = self.body.memos.sibling_guides.get(&expr.span) {
+            guides.merge(cached);
+            return guides;
         }
         #[cfg(test)]
         super::join::VALUE_STEPS.set(super::join::VALUE_STEPS.get() + 1);
-        let found = match &mut expr.kind {
-            tir::ExprKind::Block(block) => self.peek_closure_tir_block_fn(block),
+        let mut inner_guides = SiblingGuides::default();
+        match &mut expr.kind {
+            tir::ExprKind::Block(block) => {
+                inner_guides.merge(self.peek_sibling_guides_tir_block(block));
+            }
             tir::ExprKind::Dbg { operand, .. } | tir::ExprKind::Wrap(operand) => {
-                self.peek_closure_expr_fn(operand)
+                inner_guides.merge(self.peek_sibling_guides_expr(operand));
             }
             tir::ExprKind::If {
                 then_block,
@@ -859,27 +1032,33 @@ impl Checker<'_> {
                 then_block,
                 else_block,
                 ..
-            } => self.peek_closure_tir_block_fn(then_block).or_else(|| {
-                else_block
-                    .as_deref_mut()
-                    .and_then(|b| self.peek_closure_tir_block_fn(b))
-            }),
-            tir::ExprKind::Match { arms, .. } => arms
-                .iter_mut()
-                .find_map(|arm| self.peek_closure_tir_block_fn(&mut arm.body)),
+            } => {
+                inner_guides.merge(self.peek_sibling_guides_tir_block(then_block));
+                if !inner_guides.is_full()
+                    && let Some(else_block) = else_block.as_deref_mut()
+                {
+                    inner_guides.merge(self.peek_sibling_guides_tir_block(else_block));
+                }
+            }
+            tir::ExprKind::Match { arms, .. } => {
+                for arm in arms {
+                    inner_guides.merge(self.peek_sibling_guides_tir_block(&mut arm.body));
+                    if inner_guides.is_full() {
+                        break;
+                    }
+                }
+            }
             tir::ExprKind::Loop {
                 body,
                 crossed,
                 stashed: false,
                 ..
             } => {
-                let mut hit = None;
                 super::parts::loop_break_values(body, *crossed, &mut |val| {
-                    if hit.is_none() {
-                        hit = self.peek_closure_expr_fn(val);
+                    if !inner_guides.is_full() {
+                        inner_guides.merge(self.peek_sibling_guides_expr(val));
                     }
                 });
-                hit
             }
             tir::ExprKind::Loop { stashed: true, .. }
             | tir::ExprKind::Int(_)
@@ -931,25 +1110,28 @@ impl Checker<'_> {
             | tir::ExprKind::Pop { .. }
             | tir::ExprKind::MutCall { .. }
             | tir::ExprKind::Is { .. }
-            | tir::ExprKind::ByteStr(_) => None,
-        };
-        self.body.memos.closure_join_fns.insert(expr.span, found);
-        found
+            | tir::ExprKind::ByteStr(_) => {}
+        }
+        self.body
+            .memos
+            .sibling_guides
+            .insert(expr.span, inner_guides);
+        guides.merge(inner_guides);
+        guides
     }
 
-    /// Peeks a candidate function type from a checked TIR block's tail expression.
-    fn peek_closure_tir_block_fn(&mut self, block: &mut tir::Block) -> Option<Type> {
-        let inner = super::payload(self.table.resolve(block.ty));
-        if matches!(inner.kind(), TypeKind::Function(..)) {
-            return Some(inner);
+    /// Peeks `SiblingGuides` from a checked TIR block's tail expression.
+    fn peek_sibling_guides_tir_block(&mut self, block: &mut tir::Block) -> SiblingGuides {
+        let mut guides = SiblingGuides::default();
+        let resolved = self.table.resolve(block.ty);
+        guides.record_type(&self.table, resolved);
+        if !self.table.is_open_var(super::payload(resolved)) {
+            return guides;
         }
-        if !self.table.is_open_var(inner) {
-            return None;
+        if let Some(val) = block.value.as_deref_mut() {
+            guides.merge(self.peek_sibling_guides_expr(val));
         }
-        block
-            .value
-            .as_deref_mut()
-            .and_then(|val| self.peek_closure_expr_fn(val))
+        guides
     }
 
     /// Name and `owner_params` of the enclosing declaration for `<enclosing>.closure.<n>`.

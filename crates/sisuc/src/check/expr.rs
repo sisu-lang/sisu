@@ -462,6 +462,9 @@ impl Checker<'_> {
                 }
             }
             ExprKind::NoneLit => self.none(e.span, expected),
+            ExprKind::DotVariant { dot, name, args } => {
+                self.dot_variant(e.span, *dot, name, args.as_ref(), expected)
+            }
             ExprKind::Name(name) => self.name(e.span, *name, &[], use_),
             ExprKind::Call {
                 callee,
@@ -1528,9 +1531,11 @@ pub(super) fn literal_type(ty: Option<Type>) -> Type {
         .unwrap_or(Type::I64)
 }
 
-/// Whether `e` is the empty optional, as `None`, `Option.None` or `Option<T>.None`.
+/// Whether `e` is the empty optional, as `None`, `Option.None`, `Option<T>.None` or `.None`.
 pub(super) fn none_literal(e: &ast::Expr) -> bool {
-    matches!(e.kind, ExprKind::NoneLit) || option_none(e).is_some()
+    matches!(e.kind, ExprKind::NoneLit)
+        || matches!(&e.kind, ExprKind::DotVariant { name, args: None, .. } if name.name == Symbol::NONE)
+        || option_none(e).is_some()
 }
 
 /// Whether `e` is the empty optional without a type argument: `None` or `Option.None`.

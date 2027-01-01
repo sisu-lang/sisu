@@ -818,6 +818,7 @@ impl<'a> Parser<'a> {
             | T::StrHead(_)
             | T::True
             | T::False => LetHead::Pattern,
+            T::Dot if matches!(kind(1), Some(T::Ident(_) | T::NoneKw)) => LetHead::Pattern,
             T::Ident(_) => match kind(1) {
                 // A `{` after the name is Rust's `Rect { w, h }`, which `single` reports.
                 Some(T::LParen | T::LBrace | T::Pipe | T::DotDot | T::DotDotEq) => LetHead::Pattern,

@@ -624,6 +624,12 @@ pub(crate) enum ExprKind {
     },
     SelfValue,
     NoneLit,
+    /// Contextual enum or optional variant shorthand (`.Variant`, `.None`, `.Some(x)`).
+    DotVariant {
+        dot: Span,
+        name: Ident,
+        args: Option<(Vec<Arg>, Span)>,
+    },
     /// `safe` is `base?.name`.
     Field {
         base: Box<Expr>,
@@ -1671,6 +1677,14 @@ impl fmt::Display for Expr {
             }
             ExprKind::SelfValue => f.write_str("self"),
             ExprKind::NoneLit => f.write_str("None"),
+            ExprKind::DotVariant { name, args, .. } => match args {
+                None => write!(f, ".{}", name.name),
+                Some((args, _)) => {
+                    write!(f, "(.{}", name.name)?;
+                    spaced(f, args)?;
+                    f.write_str(")")
+                }
+            },
             ExprKind::Field { base, name, safe } => {
                 write!(f, "({} {base} {})", dot(*safe), name.name)
             }

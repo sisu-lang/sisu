@@ -867,6 +867,7 @@ pub(super) fn single_term(e: &ast::Expr) -> bool {
         | ExprKind::Applied { .. }
         | ExprKind::SelfValue
         | ExprKind::NoneLit
+        | ExprKind::DotVariant { .. }
         | ExprKind::Call { .. }
         | ExprKind::Todo { .. }
         | ExprKind::Field { .. }

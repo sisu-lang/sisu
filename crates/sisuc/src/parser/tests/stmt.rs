@@ -1463,10 +1463,10 @@ fn semicolon_after_complete_item_should_separate_top_level_brace() {
 
 #[test]
 fn semicolon_beside_a_continuation_should_parse() {
-    // Removing either `;` would join `x` and `.f()`, so neither is called redundant.
+    // Removing either `;` would join `x` and `?.f()`, so neither is called redundant.
     for (src, at) in [
-        ("fn main() {\n    x\n    ; .f()\n}", (3, 5)),
-        ("fn main() {\n    x;\n    .f()\n}", (3, 5)),
+        ("fn main() {\n    x\n    ; ?.f()\n}", (3, 5)),
+        ("fn main() {\n    x;\n    ?.f()\n}", (3, 5)),
     ] {
         assert_eq!(parse_err(src), (Code::Expected, at.0, at.1), "{src}");
     }

@@ -4635,6 +4635,13 @@ impl Checker<'_> {
             let origin = call.declarer.origin(i);
             return mark(self.operand(e, Expectation::Required(filled, origin)));
         }
+        if matches!(e.kind, ast::ExprKind::DotVariant { .. })
+            && (matches!(filled.kind(), TypeKind::Optional(_))
+                || matches!(payload(filled).kind(), TypeKind::Enum(..)))
+        {
+            let origin = call.declarer.origin(i);
+            return mark(self.operand(e, Expectation::Required(filled, origin)));
+        }
         // A method call is no join: the parts that are still open stay open in its context. An
         // associated type of an open parameter is no context: the argument decides the parameter.
         // The members may decide a part of the context. That part reaches each call inside a
@@ -5624,7 +5631,8 @@ impl Checker<'_> {
             | K::Todo { .. }
             | K::Byte(_)
             | K::ByteStr(_)
-            | K::Closure(_) => false,
+            | K::Closure(_)
+            | K::DotVariant { .. } => false,
         });
         self.table_state.mentions_ambiguous.insert(e.span, found);
         found
@@ -5876,7 +5884,8 @@ impl Checker<'_> {
                 }
                 | K::Byte(_)
                 | K::ByteStr(_)
-                | K::Closure(_) => false,
+                | K::Closure(_)
+                | K::DotVariant { .. } => false,
             }
         });
         self.table_state.pick_neutral.insert(e.span, neutral);
@@ -6047,7 +6056,8 @@ impl Checker<'_> {
             | K::Todo { .. }
             | K::Byte(_)
             | K::ByteStr(_)
-            | K::Closure(_) => false,
+            | K::Closure(_)
+            | K::DotVariant { .. } => false,
         });
         self.table_state.pure_pick_wait.insert(e.span, pure);
         pure
@@ -6404,7 +6414,7 @@ impl Checker<'_> {
             | K::Todo { .. }
             | K::Byte(_)
             | K::ByteStr(_) => Some(Expectation::Member),
-            K::Closure(_) => None,
+            K::Closure(_) | K::DotVariant { .. } => None,
         })
     }
 
@@ -8186,7 +8196,7 @@ impl Checker<'_> {
             | K::Continue { .. }
             | K::Byte(_)
             | K::ByteStr(_) => Ranked::CONCRETE,
-            K::Closure(_) => Ranked::WAITS,
+            K::Closure(_) | K::DotVariant { .. } => Ranked::WAITS,
         }
     }
 

@@ -11,8 +11,8 @@ use crate::ast::{
     Ident, Part, Pattern, Range as RangeExpr, Stmt, StmtKind, UnaryOp,
 };
 use crate::diagnostic::{
-    self, ColonBound, Diagnostic, DiagnosticKind, ForeignRange, ForeignSyntaxForm, LogicalWord,
-    PowerFix, SpecForm, SpecLimit,
+    self, ColonBound, Diagnostic, DiagnosticKind, DotVariantForm, ForeignRange, ForeignSyntaxForm,
+    LogicalWord, PowerFix, SpecForm, SpecLimit,
 };
 use crate::lexer::{Token, TokenKind};
 use crate::source::Span;
@@ -1293,6 +1293,42 @@ impl<'a> Parser<'a> {
                     fix: Span::new(token.span.start(), token.span.start()),
                 }
                 .into());
+            }
+            TokenKind::Dot
+                if matches!(
+                    self.tokens.get(self.pos + 1).map(|t| &t.kind),
+                    Some(TokenKind::Ident(_) | TokenKind::NoneKw)
+                ) =>
+            {
+                let dot = self.bump().span;
+                let name = if self.at(&TokenKind::NoneKw) {
+                    Ident {
+                        name: Symbol::NONE,
+                        span: self.bump().span,
+                    }
+                } else {
+                    self.ident("a variant name")?
+                };
+                if self.at(&TokenKind::Lt) && self.type_args_follow() {
+                    let (_, at) = self.type_args()?;
+                    let fix = self.removal_end(at.start(), at.end()) == at.end();
+                    return Err(DiagnosticKind::DotVariantNeedsEnum {
+                        form: DotVariantForm::TypeArgs { fix },
+                        at,
+                    }
+                    .into());
+                }
+                let (args, span) = if self.at(&TokenKind::LParen) {
+                    let open = self.peek().span;
+                    let (args, close) = self.args()?;
+                    (Some((args, open.to(close))), dot.to(close))
+                } else {
+                    (None, dot.to(name.span))
+                };
+                return Ok(Expr {
+                    kind: ExprKind::DotVariant { dot, name, args },
+                    span,
+                });
             }
             TokenKind::True | TokenKind::False => {
                 self.bump();

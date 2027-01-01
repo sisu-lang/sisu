@@ -1,0 +1,10 @@
+error[E0209]: expected `i64`, which is not an enum, for `.Ident`
+ --> E0209-not-enum.sisu:9:18
+  |
+9 |     let n: i64 = .Ident
+  |                  ^^^^^^
+  |
+  = help: write a value of type `i64`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0209

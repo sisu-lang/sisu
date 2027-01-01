@@ -653,6 +653,10 @@ impl<'a> Finder<'a> {
         eff
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive ExprKind match for swap effects"
+    )]
     fn visit_expr(&mut self, e: &'a Expr) -> Effects {
         #[cfg(test)]
         tick_visit();
@@ -741,6 +745,15 @@ impl<'a> Finder<'a> {
                 then_block,
                 else_block,
             } => self.visit_if_let(pattern, value, then_block, else_block.as_ref()),
+            ExprKind::DotVariant { args, .. } => {
+                let mut eff = Effects::default();
+                if let Some((args, _)) = args {
+                    for arg in args {
+                        eff.merge(self.visit_expr(&arg.value));
+                    }
+                }
+                eff
+            }
             ExprKind::Is { scrutinee, .. } => self.visit_expr(scrutinee),
             ExprKind::Match {
                 scrutinee, arms, ..
@@ -1150,6 +1163,9 @@ fn one_type_parameter(f: &Function, args: &[Arg]) -> Option<(usize, usize)> {
 fn is_open_none(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::NoneLit => true,
+        ExprKind::DotVariant {
+            name, args: None, ..
+        } if name.name.as_str() == "None" => true,
         ExprKind::Field { base, name, .. } => {
             matches!(&base.kind, ExprKind::Name(n) if n.as_str() == "Option")
                 && name.name.as_str() == "None"

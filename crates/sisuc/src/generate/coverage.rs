@@ -3099,6 +3099,12 @@ impl Walk {
             }
             ast::ExprKind::SelfValue => self.mark("ast::ExprKind::SelfValue"),
             ast::ExprKind::NoneLit => self.mark("ast::ExprKind::NoneLit"),
+            ast::ExprKind::DotVariant { args, .. } => {
+                self.mark("ast::ExprKind::DotVariant");
+                if let Some((args, _)) = args {
+                    self.ast_args(args);
+                }
+            }
             ast::ExprKind::Field { base, name, safe } => {
                 self.mark("ast::ExprKind::Field");
                 self.mark(&format!("ast::ExprKind::Field.safe = {safe}"));
@@ -10939,6 +10945,9 @@ fn pure_expr(expr: &ast::Expr, env: &PurityEnv<'_>, locals: &FxHashMap<Symbol, b
         | ast::ExprKind::SelfValue
         | ast::ExprKind::Name(_) => true,
         ast::ExprKind::Block(block) => pure_block(block, env, locals),
+        ast::ExprKind::DotVariant { args, .. } => args
+            .as_ref()
+            .is_none_or(|(args, _)| args.iter().all(|a| pure_expr(&a.value, env, locals))),
         ast::ExprKind::If {
             cond,
             then_block,
