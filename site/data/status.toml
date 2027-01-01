@@ -216,10 +216,15 @@ horizon = "horizon-1"
 notes = [["ADR 0059", "docs/adr/0059-bitwise-operators-precedence-and-shifts.md"], ["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]
 
 [[area.feature]]
-text = "Pattern expressions (<code>is</code>), <code>let</code>-chains, <code>.Variant</code>, and <code>for a in mut xs</code> loops"
+text = "Pattern expressions (<code>is</code>), <code>let</code>-chains, and contextual <code>.Variant</code>"
+state = "works"
+notes = [["ADR 0067", "docs/adr/0067-pattern-expressions-let-chains-and-array-patterns.md"], ["ADR 0019", "docs/adr/0019-enums-are-values-named-through-their-enum.md"], ["Reference: enums", "docs/reference/enums.md"], ["Reference: operators", "docs/reference/operators.md"]]
+
+[[area.feature]]
+text = "In-place <code>for a in mut xs</code> loops"
 state = "planned"
 horizon = "horizon-1"
-notes = [["ADR 0067", "docs/adr/0067-pattern-expressions-let-chains-and-array-patterns.md"], ["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]
+notes = [["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"]]
 
 [[area.feature]]
 text = "Modules and <code>pub</code>"

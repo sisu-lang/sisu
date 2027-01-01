@@ -406,7 +406,30 @@ fn main() {
 }
 ```
 
-A `while let` loop tests a pattern in place of a condition ([Enums and patterns](enums.md#if-let-and-while-let)).
+A `while let` loop tests a pattern in place of a condition ([Enums and patterns](enums.md#if-let-and-while-let)). A `while` header can also chain `let` clauses and `bool` expressions with `&&`, with the same rules as [`if` `let`-chains](expressions.md#let-chains).
+
+```sisu
+fn next(mut i: i64) -> i64? {
+    if i >= 4 {
+        return None
+    }
+    let out = i
+    i += 1
+    out
+}
+
+fn main() {
+    let mut i = 0
+    while let x = next(mut i) && x < 2 {
+        print(x)
+    }
+}
+```
+
+```output
+0
+1
+```
 
 **Rules**
 

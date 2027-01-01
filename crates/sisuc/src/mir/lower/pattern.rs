@@ -404,7 +404,7 @@ impl Lowering<'_> {
         self.open_guards(bindings);
         let mut or_tried = FxHashMap::default();
         let fail = self.target(Kind::Fail);
-        self.test(pattern, &place, scrutinee.ty, fail, &mut or_tried);
+        self.test(pattern, &place, scrutinee.ty, fail, Some(&mut or_tried));
         let pass = self.here();
         self.close_guards(guards);
         let fail = self.targets[fail.0]
@@ -510,7 +510,13 @@ impl Lowering<'_> {
             self.open_guards(&arm.bindings);
             let mut or_tried = FxHashMap::default();
             let fail = self.target(Kind::Fail);
-            let retry = self.test(&arm.pattern, &place, scrutinee.ty, fail, &mut or_tried);
+            let retry = self.test(
+                &arm.pattern,
+                &place,
+                scrutinee.ty,
+                fail,
+                Some(&mut or_tried),
+            );
             let passed = match &arm.guard {
                 None => true,
                 Some(guard) => self.guard_holds(guard, retry, arm.cover_guard_false),
@@ -1069,13 +1075,17 @@ impl Lowering<'_> {
     /// pattern with no `|`, the retry target of its last sub-test for a variant, and for an `|`
     /// a switch that resumes the alternative that matched. Each statement that reads `place`
     /// keeps its own copy of it, and the tests after it still need it.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per PatternKind variant keeps pattern test lowering flat"
+    )]
     fn test(
         &mut self,
         pattern: &Pattern,
         place: &Place,
         ty: Type,
         fail: Target,
-        or_tried: &mut FxHashMap<usize, LocalId>,
+        mut or_tried: Option<&mut FxHashMap<usize, LocalId>>,
     ) -> Target {
         match &pattern.kind {
             PatternKind::Wild => fail,
@@ -1109,7 +1119,7 @@ impl Lowering<'_> {
                         variant: *variant,
                         field,
                     });
-                    retry = self.test(sub, &at, payload.ty, retry, or_tried);
+                    retry = self.test(sub, &at, payload.ty, retry, or_tried.as_deref_mut());
                 }
                 retry
             }
@@ -1167,9 +1177,14 @@ impl Lowering<'_> {
                 fail
             }
             PatternKind::Or(alternatives) => {
-                let (retry, tried) = self.alternatives(alternatives, place, ty, fail, or_tried);
-                or_tried.insert(std::ptr::from_ref(pattern) as usize, tried);
-                retry
+                if let Some(or_tried) = or_tried {
+                    let (retry, tried) = self.alternatives(alternatives, place, ty, fail, or_tried);
+                    or_tried.insert(std::ptr::from_ref(pattern) as usize, tried);
+                    retry
+                } else {
+                    self.alternatives_no_retry(alternatives, place, ty, fail);
+                    fail
+                }
             }
             PatternKind::Some(_) | PatternKind::None => {
                 self.test_optional(pattern, place, ty, fail, or_tried)
@@ -1185,7 +1200,7 @@ impl Lowering<'_> {
         place: &Place,
         ty: Type,
         fail: Target,
-        or_tried: &mut FxHashMap<usize, LocalId>,
+        or_tried: Option<&mut FxHashMap<usize, LocalId>>,
     ) -> Target {
         let payload = crate::types::expect_optional(ty);
         let (next, other) = (self.new_block(), self.realize(fail));
@@ -1253,7 +1268,7 @@ impl Lowering<'_> {
                 dispatch,
             });
             self.current = Some(start);
-            retries.push(self.test(alternative, place, ty, next, or_tried));
+            retries.push(self.test(alternative, place, ty, next, Some(or_tried)));
             self.goto(join);
             starts.push((index_const(i), start));
         }
@@ -1270,6 +1285,37 @@ impl Lowering<'_> {
             fail,
         });
         (target, tried)
+    }
+
+    /// Lowers `a0 | ... | am` as a straight-line DAG with no `tried` local or loop header,
+    /// for binding-free and guard-free `is` pattern tests.
+    fn alternatives_no_retry(
+        &mut self,
+        alternatives: &[Pattern],
+        place: &Place,
+        ty: Type,
+        fail: Target,
+    ) {
+        let join = self.new_block();
+        for (i, alternative) in alternatives.iter().enumerate() {
+            let is_last = i + 1 == alternatives.len();
+            let alt_fail = if is_last {
+                fail
+            } else {
+                self.target(Kind::Fail)
+            };
+            self.test(alternative, place, ty, alt_fail, None);
+            if self.current.is_some() {
+                self.goto(join);
+            }
+            if !is_last {
+                let Some(next_bb) = self.targets[alt_fail.0].block else {
+                    break;
+                };
+                self.current = Some(next_bb);
+            }
+        }
+        self.current = Some(join);
     }
 
     /// Dedicated read-only place resolver used only by `lower_is`, accepting counted and uncounted
@@ -1332,9 +1378,7 @@ impl Lowering<'_> {
         BorrowedPlace::NotBorrowable
     }
 
-    /// Lowers `scrutinee is pattern` into `dest`, testing places in place and releasing any owned
-    /// temporary on both the pass and fail paths before joining.
-    pub(super) fn lower_is(&mut self, scrutinee: &Expr, pattern: &Pattern, dest: Dest) -> Lowered {
+    fn prepare_is(&mut self, scrutinee: &Expr) -> Option<(Place, Option<LocalId>)> {
         let (place, owned) = match self.test_place(scrutinee) {
             BorrowedPlace::Diverged => return None,
             BorrowedPlace::Place(place) => (place, None),
@@ -1349,6 +1393,26 @@ impl Lowering<'_> {
         {
             self.scope.push((temp, false));
         }
+        Some((place, owned))
+    }
+
+    fn finish_is_scope(&mut self, owned: Option<LocalId>) {
+        if let Some(temp) = owned
+            && self.tracks_scope(temp)
+        {
+            let popped = self.scope.pop();
+            debug_assert_eq!(
+                popped,
+                Some((temp, false)),
+                "the `is` scrutinee temp should top the scope stack"
+            );
+        }
+    }
+
+    /// Lowers `scrutinee is pattern` into `dest`, testing places in place and releasing any owned
+    /// temporary on both the pass and fail paths before joining.
+    pub(super) fn lower_is(&mut self, scrutinee: &Expr, pattern: &Pattern, dest: Dest) -> Lowered {
+        let (place, owned) = self.prepare_is(scrutinee)?;
         let dest = self.target_dest(Type::BOOL, dest);
         let result = match dest {
             Dest::Discard => None,
@@ -1356,8 +1420,7 @@ impl Lowering<'_> {
             Dest::Temp => unreachable!("target_dest should resolve Dest::Temp"),
         };
         let fail = self.target(Kind::Fail);
-        let mut or_tried = FxHashMap::default();
-        let _retry = self.test(pattern, &place, scrutinee.ty, fail, &mut or_tried);
+        let _retry = self.test(pattern, &place, scrutinee.ty, fail, None);
         let join = self.new_block();
         if self.current.is_some() {
             if let Some(out) = result {
@@ -1380,16 +1443,7 @@ impl Lowering<'_> {
             self.release(owned);
             self.goto(join);
         }
-        if let Some(temp) = owned
-            && self.tracks_scope(temp)
-        {
-            let popped = self.scope.pop();
-            debug_assert_eq!(
-                popped,
-                Some((temp, false)),
-                "the `is` scrutinee temp should top the scope stack"
-            );
-        }
+        self.finish_is_scope(owned);
         self.current = Some(join);
         Some(result)
     }
@@ -1411,6 +1465,35 @@ impl Lowering<'_> {
         let clause_cover = clause.cover();
         match clause {
             crate::tir::CondClause::Cond { expr, .. } => {
+                // Branch straight from the pattern test so condition `is` creates no bool temp.
+                if let ExprKind::Is { scrutinee, pattern } = &expr.kind {
+                    let Some((place, owned)) = self.prepare_is(scrutinee) else {
+                        return false;
+                    };
+                    let fail = self.target(Kind::Fail);
+                    let _ = self.test(pattern, &place, scrutinee.ty, fail, None);
+                    let pass_bb = self.current;
+                    if let Some(fail_bb) = self.targets[fail.0].block {
+                        self.current = Some(fail_bb);
+                        self.release(owned);
+                        let else_id = if self.verify {
+                            clause_cover.and_then(|c| c.else_id)
+                        } else {
+                            None
+                        };
+                        self.cover(else_id);
+                        let target = self.resolve_fail(frames, else_entry);
+                        self.goto(target);
+                    }
+                    self.finish_is_scope(owned);
+                    let Some(pass_bb) = pass_bb else {
+                        return false;
+                    };
+                    self.current = Some(pass_bb);
+                    self.release(owned);
+                    self.cover(clause_cover.and_then(|c| c.then_id));
+                    return true;
+                }
                 let Some(cond) = self.operand(expr) else {
                     return false;
                 };
@@ -1554,7 +1637,7 @@ impl Lowering<'_> {
                 self.open_guards(bindings);
                 let mut or_tried = FxHashMap::default();
                 let fail = self.target(Kind::Fail);
-                let _ = self.test(pattern, &place, scrutinee.ty, fail, &mut or_tried);
+                let _ = self.test(pattern, &place, scrutinee.ty, fail, Some(&mut or_tried));
                 let pass_bb = self.current;
 
                 // Own-failure edge: end uncommitted borrows, release own scrutinee temp, cover,

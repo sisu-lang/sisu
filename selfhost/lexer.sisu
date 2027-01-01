@@ -196,17 +196,11 @@ struct Text: Iterator {
 
 // gap: a `char` has no classification methods, so these two read the ranges.
 fn is_digit(c: char) -> bool {
-    match c {
-        '0'..='9' => true
-        _ => false
-    }
+    c is '0'..='9'
 }
 
 fn is_alpha(c: char) -> bool {
-    match c {
-        'a'..='z' | 'A'..='Z' => true
-        _ => false
-    }
+    c is 'a'..='z' | 'A'..='Z'
 }
 
 // Moves the cursor past the chars that `predicate` accepts.
@@ -225,37 +219,37 @@ fn unexpected(text: Text, at: i64) -> string {
 
 fn keyword(word: string) -> Kind {
     match word {
-        "fn" => Kind.Fn
-        "let" => Kind.Let
-        "mut" => Kind.Mut
-        "var" => Kind.Var
-        "import" | "pub" | "class" | "test" | "extern" | "as" => Kind.Reserved
-        "move" => Kind.Move
-        "todo" => Kind.Todo
-        "if" => Kind.If
-        "else" => Kind.Else
-        "while" => Kind.While
-        "for" => Kind.For
-        "loop" => Kind.Loop
-        "in" => Kind.In
-        "return" => Kind.Return
-        "break" => Kind.Break
-        "continue" => Kind.Continue
-        "struct" => Kind.Struct
-        "const" => Kind.Const
-        "enum" => Kind.Enum
-        "interface" => Kind.Interface
-        "extend" => Kind.Extend
-        "type" => Kind.Type
-        "match" => Kind.Match
-        "is" => Kind.Is
-        "None" => Kind.NoneKw
-        "self" => Kind.SelfKw
-        "Self" => Kind.SelfType
-        "true" => Kind.True
-        "false" => Kind.False
-        "_" => Kind.Underscore
-        _ => Kind.Ident
+        "fn" => .Fn
+        "let" => .Let
+        "mut" => .Mut
+        "var" => .Var
+        "import" | "pub" | "class" | "test" | "extern" | "as" => .Reserved
+        "move" => .Move
+        "todo" => .Todo
+        "if" => .If
+        "else" => .Else
+        "while" => .While
+        "for" => .For
+        "loop" => .Loop
+        "in" => .In
+        "return" => .Return
+        "break" => .Break
+        "continue" => .Continue
+        "struct" => .Struct
+        "const" => .Const
+        "enum" => .Enum
+        "interface" => .Interface
+        "extend" => .Extend
+        "type" => .Type
+        "match" => .Match
+        "is" => .Is
+        "None" => .NoneKw
+        "self" => .SelfKw
+        "Self" => .SelfType
+        "true" => .True
+        "false" => .False
+        "_" => .Underscore
+        _ => .Ident
     }
 }
 
@@ -272,82 +266,82 @@ fn eat(mut text: Text, want: char) -> bool {
 // The operator or punctuation that starts with `c`, by longest match.
 fn symbol(c: char, mut text: Text) -> Kind? {
     match c {
-        '+' => if eat(mut text, '=') { Kind.PlusEq } else { Kind.Plus }
+        '+' => if eat(mut text, '=') { .PlusEq } else { .Plus }
         '-' => if eat(mut text, '=') {
-            Kind.MinusEq
+            .MinusEq
         } else if eat(mut text, '>') {
-            Kind.Arrow
+            .Arrow
         } else {
-            Kind.Minus
+            .Minus
         }
         '*' => if eat(mut text, '=') {
-            Kind.StarEq
+            .StarEq
         } else if eat(mut text, '*') {
-            Kind.StarStar
+            .StarStar
         } else {
-            Kind.Star
+            .Star
         }
-        '/' => if eat(mut text, '=') { Kind.SlashEq } else { Kind.Slash }
-        '%' => if eat(mut text, '=') { Kind.PercentEq } else { Kind.Percent }
+        '/' => if eat(mut text, '=') { .SlashEq } else { .Slash }
+        '%' => if eat(mut text, '=') { .PercentEq } else { .Percent }
         '=' => if eat(mut text, '=') {
-            Kind.EqEq
+            .EqEq
         } else if eat(mut text, '>') {
-            Kind.FatArrow
+            .FatArrow
         } else {
-            Kind.Eq
+            .Eq
         }
-        '!' => if eat(mut text, '=') { Kind.NotEq } else { Kind.Bang }
+        '!' => if eat(mut text, '=') { .NotEq } else { .Bang }
         '<' => if eat(mut text, '<') {
-            if eat(mut text, '=') { Kind.ShlEq } else { Kind.Shl }
+            if eat(mut text, '=') { .ShlEq } else { .Shl }
         } else if eat(mut text, '=') {
-            Kind.Le
+            .Le
         } else {
-            Kind.Lt
+            .Lt
         }
         '>' => if eat(mut text, '>') {
-            if eat(mut text, '=') { Kind.ShrEq } else { Kind.Shr }
+            if eat(mut text, '=') { .ShrEq } else { .Shr }
         } else if eat(mut text, '=') {
-            Kind.Ge
+            .Ge
         } else {
-            Kind.Gt
+            .Gt
         }
         '&' => if eat(mut text, '&') {
-            Kind.AndAnd
+            .AndAnd
         } else if eat(mut text, '=') {
-            Kind.AmpEq
+            .AmpEq
         } else {
-            Kind.Amp
+            .Amp
         }
         '|' => if eat(mut text, '|') {
-            Kind.OrOr
+            .OrOr
         } else if eat(mut text, '=') {
-            Kind.PipeEq
+            .PipeEq
         } else {
-            Kind.Pipe
+            .Pipe
         }
-        '^' => if eat(mut text, '=') { Kind.CaretEq } else { Kind.Caret }
-        '~' => Kind.Tilde
-        '(' => Kind.LParen
-        ')' => Kind.RParen
-        '{' => Kind.LBrace
-        '}' => Kind.RBrace
-        ',' => Kind.Comma
-        ':' => Kind.Colon
+        '^' => if eat(mut text, '=') { .CaretEq } else { .Caret }
+        '~' => .Tilde
+        '(' => .LParen
+        ')' => .RParen
+        '{' => .LBrace
+        '}' => .RBrace
+        ',' => .Comma
+        ':' => .Colon
         '.' => if eat(mut text, '.') {
-            if eat(mut text, '=') { Kind.DotDotEq } else { Kind.DotDot }
+            if eat(mut text, '=') { .DotDotEq } else { .DotDot }
         } else {
-            Kind.Dot
+            .Dot
         }
-        '[' => Kind.LBracket
-        ']' => Kind.RBracket
-        ';' => Kind.Semicolon
-        '@' => Kind.At
+        '[' => .LBracket
+        ']' => .RBracket
+        ';' => .Semicolon
+        '@' => .At
         '?' => if eat(mut text, '.') {
-            Kind.QuestionDot
+            .QuestionDot
         } else if eat(mut text, '?') {
-            Kind.QuestionQuestion
+            .QuestionQuestion
         } else {
-            Kind.Question
+            .Question
         }
         _ => None
     }
@@ -374,37 +368,25 @@ fn opener(kind: Kind) -> char? {
 
 // Whether a line break after a token of this kind ends a statement (Go's rule).
 fn can_end_statement(kind: Kind) -> bool {
-    match kind {
-        Ident | Underscore | Int | Float | Char | Byte | ByteStr | Str | StrTail | True | False | Return | Todo |
-        Break | Continue | NoneKw | SelfKw | SelfType | Question | RParen | RBracket |
-        RBrace => true
-        _ => false
-    }
+    kind is Ident | Underscore | Int | Float | Char | Byte | ByteStr | Str | StrTail | True |
+        False | Return | Todo | Break | Continue | NoneKw | SelfKw | SelfType | Question |
+        RParen | RBracket | RBrace
 }
 
 // Whether a token of this kind starts a header, which a `}` ends.
 fn declares(kind: Kind) -> bool {
-    match kind {
-        Fn | Struct | Enum | Interface | Extend => true
-        _ => false
-    }
+    kind is Fn | Struct | Enum | Interface | Extend
 }
 
 // Whether a line break may follow a token of this kind inside an open bound list.
 fn ends_in_list(kind: Kind) -> bool {
-    match kind {
-        Ident | Gt | Shr | RBracket | RParen | Question | QuestionQuestion | SelfType => true
-        _ => false
-    }
+    kind is Ident | Gt | Shr | RBracket | RParen | Question | QuestionQuestion | SelfType
 }
 
 // Whether a line that starts with a token of this kind goes on with an open bound list. A `.`
 // that goes on is `QuestionDot` or `Dot`, which every line continues.
 fn goes_on_in_list(kind: Kind) -> bool {
-    match kind {
-        Ident | Comma | Colon | RBracket | Question | QuestionQuestion | Amp | Gt | Shr => true
-        _ => false
-    }
+    kind is Ident | Comma | Colon | RBracket | Question | QuestionQuestion | Amp | Gt | Shr
 }
 
 // What the first token of a statement was, and whether the statement may take a bound list.
@@ -451,8 +433,8 @@ struct Statement {
 
 // gap: the parameters of a constructor have no defaults, so `fresh()` lists every field.
 fn fresh() -> Statement {
-    Statement(head: Head.Unseen, annotation: None, tokens: 0, params: false, nested: 0,
-        first: Start.Unseen, grouped: false)
+    Statement(head: .Unseen, annotation: None, tokens: 0, params: false, nested: 0,
+        first: .Unseen, grouped: false)
 }
 
 // Reads the tokens in order and keeps the statement that they end in, one for each open
@@ -468,31 +450,27 @@ struct Tracker {
     }
 
     fn feed(mut self, kind: Kind) {
-        if self.current.first == Start.Unseen {
-            self.current.first = if kind == Kind.Type {
-                Start.TypeWord
-            } else {
-                Start.Other
-            }
+        if self.current.first == .Unseen {
+            self.current.first = if kind == .Type { .TypeWord } else { .Other }
         }
-        if self.current.head == Head.Unseen {
-            self.current.head = if declares(kind) { Head.Declaration } else { Head.Plain }
+        if self.current.head == .Unseen {
+            self.current.head = if declares(kind) { .Declaration } else { .Plain }
         }
         self.current.tokens += 1
         let opened = self.current.keep_list_open(kind)
         match kind {
             LBrace | LParen | LBracket | StrHead => {
-                let block = kind == Kind.LBrace
+                let block = kind == .LBrace
                 self.enclosing.push(self.current)
-                let head = if block { Head.Unseen } else { self.current.head }
-                let first = if block { Start.Unseen } else { self.current.first }
+                let head = if block { .Unseen } else { self.current.head }
+                let first = if block { .Unseen } else { self.current.first }
                 self.current = Statement(head: head, annotation: None, tokens: 0, params: false,
                     nested: 0, first: first, grouped: !block)
             }
             RBrace | RParen | RBracket | StrTail => {
                 let around = self.enclosing.pop() ?? fresh()
                 // The `}` that ends the body of a declaration ends the item.
-                let ends_item = kind == Kind.RBrace && around.head == Head.Declaration
+                let ends_item = kind == .RBrace && around.head == .Declaration
                 self.current = if ends_item && !around.grouped { fresh() } else { around }
             }
             Newline | Semicolon => {
@@ -500,7 +478,7 @@ struct Tracker {
             }
             Colon | Arrow => {
                 self.current.annotation = 0
-                if kind == Kind.Colon {
+                if kind == .Colon {
                     self.open_bounds(opened)
                 }
             }
@@ -509,13 +487,10 @@ struct Tracker {
                 // associated type's choice or of an alias.
                 // An `=` inside `< ... >` is an associated type binding (`Item = T`), so keep
                 // the open annotation depth until `>` closes it.
-                let binding = if let a = self.current.annotation {
-                    kind == Kind.Eq && a < 0
+                if let a = self.current.annotation && kind == .Eq && a < 0 {
+                    // Keep the open annotation depth until `>` closes it.
                 } else {
-                    false
-                }
-                if !binding {
-                    let chooses = kind == Kind.Eq && self.current.annotation == None && self.current.first == Start.TypeWord
+                    let chooses = kind == .Eq && self.current.annotation == None && self.current.first == .TypeWord
                     self.current.annotation = if chooses { 0 } else { None }
                 }
             }
@@ -542,7 +517,7 @@ struct Tracker {
                 if self.current.params {
                     self.current.nested += 1
                 } else {
-                    self.current.params = self.current.head == Head.Declaration && opens_list(self.prev, self.current.tokens)
+                    self.current.params = self.current.head == .Declaration && opens_list(self.prev, self.current.tokens)
                 }
             }
             _ => {}
@@ -554,7 +529,7 @@ struct Tracker {
     // Outside one, the `:` of a `type Item:` opens the list of its bounds.
     fn open_bounds(mut self, in_list: bool) {
         let in_bounds = in_list && self.current.nested == 0
-        if !in_bounds && self.current.tokens == 3 && self.prev == Kind.Ident && self.current.first == Start.TypeWord {
+        if !in_bounds && self.current.tokens == 3 && self.prev == .Ident && self.current.first == .TypeWord {
             self.current.params = true
         }
     }
@@ -571,12 +546,9 @@ fn opens_list(prev: Kind, tokens: i64) -> bool {
 
 // Whether a token of this kind is an identifier, keyword or reserved word.
 fn is_word(kind: Kind) -> bool {
-    match kind {
-        Ident | Underscore | Fn | Let | Mut | Var | Reserved | Todo | If | Else | While | For |
+    kind is Ident | Underscore | Fn | Let | Mut | Var | Reserved | Todo | If | Else | While | For |
         Loop | In | Return | Break | Continue | Struct | Const | Enum | Interface |
-        Extend | Type | Match | Is | NoneKw | SelfKw | SelfType | True | False => true
-        _ => false
-    }
+        Extend | Type | Match | Is | NoneKw | SelfKw | SelfType | True | False
 }
 
 // Position within an attribute: `@`, a word, `.` word pairs, and an optional balanced `( ... )`.
@@ -635,9 +607,9 @@ fn float_rest(mut text: Text) -> bool {
         take_while(mut text, c => is_digit(c) || c == '_')
         float = true
     }
-    if text.peek(0) == 'e' || text.peek(0) == 'E' {
+    if text.peek(0) is 'e' | 'E' {
         let _ = text.next()
-        if text.peek(0) == '+' || text.peek(0) == '-' {
+        if text.peek(0) is '+' | '-' {
             let _ = text.next()
         }
         take_while(mut text, c => is_digit(c) || c == '_')
@@ -693,7 +665,7 @@ fn raw_is_multiline(text: Text, quote_at: i64, hashes: i64) -> bool {
         return true
     }
     let mut j = quote_at + 3
-    while text.peek(j) == ' ' || text.peek(j) == '\t' {
+    while text.peek(j) is ' ' | '\t' {
         j += 1
     }
     text.peek(j) == None
@@ -712,7 +684,7 @@ fn is_byte_start(text: Text) -> bool {
         return false
     }
     let next = text.peek(1)
-    if next == '\'' || next == '"' {
+    if next is '\'' | '"' {
         return true
     }
     if next == 'r' {
@@ -763,11 +735,11 @@ struct Lexer {
     fn flush_pending(mut self, kind: Kind) {
         if let p = self.pending {
             self.pending = None
-            let goes_on = kind == Kind.Dot || kind == Kind.QuestionDot ||
-                p.params && goes_on_in_list(kind) && (!p.rparen || kind != Kind.Ident) ||
-                p.arrow && kind == Kind.Arrow
+            let goes_on = kind is Dot | QuestionDot ||
+                p.params && goes_on_in_list(kind) && (!p.rparen || kind != .Ident) ||
+                p.arrow && kind == .Arrow
             if !goes_on {
-                self.put(Kind.Newline, p.line, p.col, "")
+                self.put(.Newline, p.line, p.col, "")
             }
         }
     }
@@ -782,22 +754,22 @@ struct Lexer {
     // Advances the attribute state for `kind` at the current open-bracket depth.
     fn step_attr(mut self, kind: Kind) {
         let was = self.attr
-        if was == Attr.Args && self.open.len() >= self.attr_open {
+        if was == .Args && self.open.len() >= self.attr_open {
             return
         }
-        if was == Attr.Args && kind == Kind.RParen {
-            self.attr = Attr.Done
-        } else if (was == Attr.At || was == Attr.Dot) && is_word(kind) {
-            self.attr = Attr.Name
-        } else if was == Attr.Name && kind == Kind.Dot {
-            self.attr = Attr.Dot
-        } else if was == Attr.Name && kind == Kind.LParen {
-            self.attr = Attr.Args
+        if was == .Args && kind == .RParen {
+            self.attr = .Done
+        } else if was is At | Dot && is_word(kind) {
+            self.attr = .Name
+        } else if was == .Name && kind == .Dot {
+            self.attr = .Dot
+        } else if was == .Name && kind == .LParen {
+            self.attr = .Args
             self.attr_open = self.open.len()
-        } else if kind == Kind.At {
-            self.attr = Attr.At
+        } else if kind == .At {
+            self.attr = .At
         } else {
-            self.attr = Attr.Idle
+            self.attr = .Idle
         }
     }
 
@@ -808,15 +780,15 @@ struct Lexer {
 
     // Adds a token with explicit end coordinates to the tokens, and tells the tracker.
     fn put_span(mut self, kind: Kind, line: i64, col: i64, end_line: i64, end_col: i64, spelled: string) {
-        let separator = kind == Kind.Semicolon && self.in_block()
-        if self.open.len() == 0 && self.attr != Attr.At && self.attr != Attr.Dot {
+        let separator = kind == .Semicolon && self.in_block()
+        if self.open.len() == 0 && !(self.attr is At | Dot) {
             if declares(kind) {
                 self.self_ending = true
-            } else if kind == Kind.Const || kind == Kind.Type {
+            } else if kind is Const | Type {
                 self.self_ending = false
             }
         }
-        let after_attr = self.attr == Attr.Name || self.attr == Attr.Done
+        let after_attr = self.attr is Name | Done
         self.step_attr(kind)
         if separator {
             let between_items = self.open.len() == 0 && self.self_ending && !after_attr
@@ -827,12 +799,12 @@ struct Lexer {
         } else {
             // The `;`s before this token end the statement, whatever the first of them does.
             if self.trailing > 0 {
-                self.tracker.feed(Kind.Semicolon)
+                self.tracker.feed(.Semicolon)
             }
             self.tracker.feed(kind)
             self.trailing = 0
         }
-        if kind != Kind.Semicolon {
+        if kind != .Semicolon {
             self.last_code = kind
         }
         self.tokens.push(Token(kind: kind, line: line, col: col, end_line: end_line,
@@ -848,7 +820,7 @@ struct Lexer {
         }
         let last = self.tokens[n - self.trailing - 1].kind
         can_end_statement(last) ||
-            (last == Kind.Gt || last == Kind.Shr || last == Kind.QuestionQuestion) && self.tracker.annotates()
+            last is Gt | Shr | QuestionQuestion && self.tracker.annotates()
     }
 
     // The end of a line, whose text is `text`. The `Newline` goes at the column after the text.
@@ -859,8 +831,8 @@ struct Lexer {
         if self.interps > 0 {
             panic(unexpected(text, text.cs.len()))
         }
-        if self.attr != Attr.Idle && self.attr != Attr.Args {
-            self.attr = Attr.Idle
+        if !(self.attr is Idle | Args) {
+            self.attr = .Idle
             self.tracker.current = fresh()
         }
         if self.pending == None && self.ends_statement() {
@@ -868,8 +840,8 @@ struct Lexer {
             let last = self.tokens[n - 1].kind
             let in_list = self.trailing == 0 && ends_in_list(last)
             let params = in_list && self.tracker.current.params
-            let rparen = self.trailing == 0 && last == Kind.RParen
-            let arrow = self.trailing == 0 && (self.tracker.current.head == Head.Declaration || self.tracker.current.annotation != None)
+            let rparen = self.trailing == 0 && last == .RParen
+            let arrow = self.trailing == 0 && (self.tracker.current.head == .Declaration || self.tracker.current.annotation != None)
             self.pending = Pending(line: text.line, col: text.cs.len() + 1, params: params, rparen: rparen, arrow: arrow)
         }
     }
@@ -880,7 +852,7 @@ struct Lexer {
             self.scan_multi_line(mut text, true)
         }
         while let c = text.peek(0) {
-            if c == ' ' || c == '\t' || c == '\r' {
+            if c is ' ' | '\t' | '\r' {
                 let _ = text.next()
             } else if c == '/' && text.peek(1) == '/' {
                 text.at = text.cs.len()
@@ -898,7 +870,7 @@ struct Lexer {
                 self.open_multi(mut text, false, 0)
             } else if c == '"' {
                 self.string_part(mut text, false)
-            } else if (c == '}' || c == ':') && self.at_end() {
+            } else if c is '}' | ':' && self.at_end() {
                 if c == '}' {
                     if self.open.top() == 'M' {
                         let start = text.at
@@ -936,7 +908,7 @@ struct Lexer {
                     skip_escape(mut text, start)
                 }
             }
-            self.push(Kind.Byte, text, start, text.slice(start, text.at))
+            self.push(.Byte, text, start, text.slice(start, text.at))
         } else if second == '"' {
             let _ = text.next()
             let _ = text.next()
@@ -949,7 +921,7 @@ struct Lexer {
                     skip_escape(mut text, start)
                 }
             }
-            self.push(Kind.ByteStr, text, start, text.slice(start, text.at))
+            self.push(.ByteStr, text, start, text.slice(start, text.at))
         } else {
             let hashes = count_hashes(text, 2)
             for _ in 0..2 + hashes + 1 {
@@ -964,7 +936,7 @@ struct Lexer {
                     break
                 }
             }
-            self.push(Kind.ByteStr, text, start, text.slice(start, text.at))
+            self.push(.ByteStr, text, start, text.slice(start, text.at))
         }
     }
 
@@ -987,17 +959,17 @@ struct Lexer {
                 break
             }
         }
-        self.push(Kind.Str, text, start, text.slice(start, text.at))
+        self.push(.Str, text, start, text.slice(start, text.at))
     }
 
     fn open_multi(mut self, mut text: Text, raw: bool, hashes: i64) {
-        self.flush_pending(Kind.Str)
+        self.flush_pending(.Str)
         let start = text.at
         let open_len = (if raw { 1 + hashes } else { 0 }) + 3
         for _ in 0..open_len {
             let _ = text.next()
         }
-        while text.peek(0) == ' ' || text.peek(0) == '\t' {
+        while text.peek(0) is ' ' | '\t' {
             let _ = text.next()
         }
         self.multi = MultiState(active: true, raw: raw, hashes: hashes,
@@ -1008,7 +980,7 @@ struct Lexer {
     fn scan_multi_line(mut self, mut text: Text, at_line_start: bool) {
         let from = text.at
         if at_line_start {
-            while text.peek(0) == ' ' || text.peek(0) == '\t' {
+            while text.peek(0) is ' ' | '\t' {
                 let _ = text.next()
             }
             if closes_multi(text, self.multi.hashes) {
@@ -1016,7 +988,7 @@ struct Lexer {
                     let _ = text.next()
                 }
                 self.multi.buf += text.slice(from, text.at)
-                let kind = if self.multi.resumed { Kind.StrTail } else { Kind.Str }
+                let kind = if self.multi.resumed { .StrTail } else { Kind.Str }
                 self.put_span(kind, self.multi.start_line, self.multi.start_col,
                     text.line, text.at + 1, self.multi.buf)
                 self.multi.active = false
@@ -1027,7 +999,7 @@ struct Lexer {
             if !self.multi.raw && c == '{' {
                 let _ = text.next()
                 self.multi.buf += text.slice(from, text.at)
-                let kind = if self.multi.resumed { Kind.StrMiddle } else { Kind.StrHead }
+                let kind = if self.multi.resumed { .StrMiddle } else { Kind.StrHead }
                 self.put_span(kind, self.multi.start_line, self.multi.start_col,
                     text.line, text.at + 1, self.multi.buf)
                 self.multi.active = false
@@ -1059,10 +1031,9 @@ struct Lexer {
         let _ = text.next()
         // A digit run after a `.` is a tuple index or a fraction. The parser reads it. No fraction
         // and no exponent goes on after it.
-        let after_dot = self.last_code == Kind.Dot || self.last_code == Kind.QuestionDot
+        let after_dot = self.last_code is Dot | QuestionDot
         let p = text.peek(0)
-        let prefixed = first == '0' &&
-            (p == 'x' || p == 'X' || p == 'b' || p == 'B' || p == 'o' || p == 'O')
+        let prefixed = first == '0' && p is 'x' | 'X' | 'b' | 'B' | 'o' | 'O'
         let mut float = false
         if prefixed {
             let _ = text.next()
@@ -1073,7 +1044,7 @@ struct Lexer {
                 float = float_rest(mut text)
             }
         }
-        let kind = if float { Kind.Float } else { Kind.Int }
+        let kind = if float { .Float } else { Kind.Int }
         self.push(kind, text, start, text.slice(start, text.at))
     }
 
@@ -1089,7 +1060,7 @@ struct Lexer {
                 skip_escape(mut text, start)
             }
         }
-        self.push(Kind.Char, text, start, text.slice(start, text.at))
+        self.push(.Char, text, start, text.slice(start, text.at))
     }
 
     // The text of a string literal. It starts at the `"`, or, when `resumed`, at the `}` that ends
@@ -1117,9 +1088,9 @@ struct Lexer {
         }
         // gap: a `match` takes no tuple pattern, so the two flags are two nested `if`s.
         let kind = if brace {
-            if resumed { Kind.StrMiddle } else { Kind.StrHead }
+            if resumed { .StrMiddle } else { Kind.StrHead }
         } else {
-            if resumed { Kind.StrTail } else { Kind.Str }
+            if resumed { .StrTail } else { Kind.Str }
         }
         if brace {
             self.open.push('"')
@@ -1149,7 +1120,7 @@ struct Lexer {
             }
             let _ = text.next()
         }
-        self.push(Kind.FormatSpec, text, start, text.slice(start, text.at))
+        self.push(.FormatSpec, text, start, text.slice(start, text.at))
     }
 
     fn operator(mut self, mut text: Text) {
@@ -1175,7 +1146,7 @@ struct Lexer {
         }
         if let p = self.pending {
             self.pending = None
-            self.put(Kind.Newline, p.line, p.col, "")
+            self.put(.Newline, p.line, p.col, "")
         }
     }
 }
@@ -1192,39 +1163,35 @@ enum Judgement {
 fn judge(tokens: [Token], i: i64, end: i64, semi: Semi) -> Judgement {
     let first = tokens[i]
     let has_prev = i > 0
-    let prev = if has_prev { tokens[i - 1].kind } else { Kind.Newline }
+    let prev = if has_prev { tokens[i - 1].kind } else { .Newline }
     let has_next = end < tokens.len()
-    let next = if has_next { tokens[end].kind } else { Kind.Eof }
-    let break_before = !has_prev || prev == Kind.Newline || tokens[i - 1].end_line != first.line
-    let break_after = !has_next || next == Kind.Newline || tokens[end].line != first.line
+    let next = if has_next { tokens[end].kind } else { .Eof }
+    let break_before = !has_prev || prev == .Newline || tokens[i - 1].end_line != first.line
+    let break_after = !has_next || next == .Newline || tokens[end].line != first.line
     // A `>` or `??` that closes a type annotation ends a statement, as at a line's end.
     // The last token of a whole attribute ends a statement for `;` only.
     let ends = semi.after_attr || has_prev && (can_end_statement(prev) ||
-        (prev == Kind.Gt || prev == Kind.Shr || prev == Kind.QuestionQuestion) && semi.annotates)
-    if next == Kind.Dot || next == Kind.QuestionDot {
+        prev is Gt | Shr | QuestionQuestion && semi.annotates)
+    if next is Dot | QuestionDot {
         // Without the `;`, the line break before the `.` would continue the line.
-        if ends && !break_before {
-            Judgement.Separator
-        } else {
-            Judgement.Kept
-        }
-    } else if has_prev && !ends && prev != Kind.LBrace && prev != Kind.Newline && !break_before {
+        if ends && !break_before { .Separator } else { .Kept }
+    } else if has_prev && !ends && !(prev is LBrace | Newline) && !break_before {
         // Without the `;`, the lines would join into a different statement.
-        Judgement.Kept
-    } else if next == Kind.Else || break_before || break_after || prev == Kind.LBrace ||
-        next == Kind.RBrace || semi.between_items && starts_item(next) {
-        Judgement.Redundant
-    } else if semi.between_items && prev != Kind.RBrace && next == Kind.LBrace {
+        .Kept
+    } else if next == .Else || break_before || break_after || prev == .LBrace ||
+        next == .RBrace || semi.between_items && starts_item(next) {
+        .Redundant
+    } else if semi.between_items && prev != .RBrace && next == .LBrace {
         // The `;` cuts an item's header, and no item starts with `{`.
-        Judgement.Kept
+        .Kept
     } else {
-        Judgement.Separator
+        .Separator
     }
 }
 
 // Whether a token of this kind starts a top-level item, which needs no `;` before it.
 fn starts_item(kind: Kind) -> bool {
-    declares(kind) || kind == Kind.Const || kind == Kind.Type || kind == Kind.At
+    declares(kind) || kind is Const | Type | At
 }
 
 // The second pass: prints the tokens, and the `Eof` after the last one that is not a `Newline`.
@@ -1234,7 +1201,7 @@ struct Printer {
 
     fn show(mut self, t: Token) {
         print(t)
-        if t.kind != Kind.Newline {
+        if t.kind != .Newline {
             self.eof_line = t.end_line
             self.eof_col = t.end_col
         }
@@ -1247,15 +1214,15 @@ fn separate(tokens: [Token], semis: [Semi]) {
     let mut k = 0
     while i < tokens.len() {
         let t = tokens[i]
-        if t.kind == Kind.Semicolon && k < semis.len() && semis[k].at == i {
+        if t.kind == .Semicolon && k < semis.len() && semis[k].at == i {
             let mut end = i
-            while end < tokens.len() && tokens[end].kind == Kind.Semicolon {
+            while end < tokens.len() && tokens[end].kind == .Semicolon {
                 end += 1
             }
             let verdict = judge(tokens, i, end, semis[k])
-            if verdict == Judgement.Separator {
-                printer.show(make_token(Kind.Newline, t.line, t.col, ""))
-            } else if verdict == Judgement.Kept {
+            if verdict == .Separator {
+                printer.show(make_token(.Newline, t.line, t.col, ""))
+            } else if verdict == .Kept {
                 printer.show(t)
             }
             k += end - i
@@ -1265,15 +1232,15 @@ fn separate(tokens: [Token], semis: [Semi]) {
             i += 1
         }
     }
-    print(make_token(Kind.Eof, printer.eof_line, printer.eof_col, ""))
+    print(make_token(.Eof, printer.eof_line, printer.eof_col, ""))
 }
 
 fn main() {
     let tracker = Tracker(current: fresh(), enclosing: Stack(head: None, size: 0),
-        prev: Kind.Newline)
+        prev: .Newline)
     let mut lexer = Lexer(tokens: [], semis: [], open: Stack(head: None, size: 0), interps: 0,
-        tracker: tracker, trailing: 0, self_ending: false, attr: Attr.Idle, attr_open: 0,
-        last_code: Kind.Newline, pending: None, multi: idle_multi())
+        tracker: tracker, trailing: 0, self_ending: false, attr: .Idle, attr_open: 0,
+        last_code: .Newline, pending: None, multi: idle_multi())
     let mut last = Text(cs: [], line: 1, at: 0)
     let mut line = 0
     while let row = read_line() {

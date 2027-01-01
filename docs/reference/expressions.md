@@ -125,6 +125,39 @@ fn main() {
 }
 ```
 
+### `let`-chains
+
+An `if` header can join `let pattern = value` clauses and `bool` expressions with `&&`, in any order. Clauses run from left to right and stop at the first failure. Each `let` clause binds names for later clauses and the `then` block, never for `else`.
+
+```sisu
+fn main() {
+    let a: i64? = Some(2)
+    let b: i64? = Some(3)
+    if let x = a && x > 1 && let y = b {
+        print(x + y)             // 5
+    }
+    if (false || true) && let x = a {
+        print(x)                 // 2
+    }
+}
+```
+
+**Rules**
+
+- A header with any `let` clause cannot mix unparenthesized `||` with it. Put parentheses around `||` groups. [E0208](../diagnostics/E0208.md)
+- A jump such as `return` inside a `let` clause value needs parentheses before `&&`.
+- An irrefutable `let` clause is allowed beside a `bool` or refutable clause. If every clause always matches, it is an error. [E0131](../diagnostics/E0131.md)
+- `let pattern = value` is only allowed in `if` and `while` `&&` headers, not inside `||`, `!`, parentheses or `match` guards. [E0011](../diagnostics/E0011.md)
+
+```sisu
+fn main() {
+    let o: i64? = Some(1)
+    if true || let x = o {       // error[E0208]
+        print(x)
+    }
+}
+```
+
 ## match
 
 A `match` is an expression. Its value is the value of the arm that matches. The values of the arms follow the rules of the branches of an `if`. [Enums and patterns](enums.md#match) tells the patterns, the guards and the coverage rules.

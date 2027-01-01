@@ -1251,3 +1251,36 @@ fn main() {
         "{printed}"
     );
 }
+
+#[test]
+fn is_alternatives_in_if_should_lower_without_tried_loop_or_bool_temp() {
+    // GIVEN an `if` testing an `|` pattern and an `if` testing a counted temporary
+    let src = "enum Tok { Plus; Minus; Num(i64) }\n\
+        fn make() -> string? { Some(\"ok\") }\n\
+        fn check(t: Tok) -> i64 {\n\
+            let a = if t is Plus | Minus | Num(1..=10) { 1 } else { 0 }\n\
+            let b = if make() is Some(_) { 2 } else { 0 }\n\
+            a + b\n\
+        }\n";
+    // WHEN the program lowers to mir
+    let program = lowered_program(src);
+    let f = func(&program, "check");
+    // THEN there is no `tried` backtracking local and no temporary assigned `Const::Bool(true)`
+    assert!(
+        all_named(f, "tried").is_empty(),
+        "should emit no `tried` local"
+    );
+    let bool_true_assign = f.blocks.iter().flat_map(|b| &b.stmts).any(|stmt| {
+        matches!(
+            stmt,
+            Statement::Assign {
+                value: Rvalue::Use(Operand::Const(Const::Bool(true))),
+                ..
+            }
+        )
+    });
+    assert!(
+        !bool_true_assign,
+        "should branch straight from `is` without materializing a `bool` temp"
+    );
+}

@@ -1,6 +1,8 @@
 # Pattern expressions (`is`), `let`-chains, and array patterns
 
-Status: proposed, 2026-12-30; amended 2026-12-31. Amends
+Status: accepted for Horizon 1 (`is` and `let`-chains built, 2027-01-01);
+array patterns remain proposed for Horizon 2. Proposed 2026-12-30; amended
+2026-12-31. Amends
 [ADR 0044](0044-let-else-and-jumps-are-expressions.md) decision 1. Builds on
 [ADR 0001](0001-newline-terminated-statements.md),
 [ADR 0004](0004-python-syntax-rust-semantics-swift-memory-model.md),
@@ -410,17 +412,17 @@ Checked against primary sources via GitHits on 2026-12-30.
   `needs_drop` values (coordinated with ADR 0062).
 - [ADR 0044](0044-let-else-and-jumps-are-expressions.md) decision 1 is
   amended to allow irrefutable array patterns in plain `let` without `else`.
-- `docs/reference/values.md` ("Equality") updates its note that Sisu has no
-  `is` once Horizon 1 `is` lands.
+- `docs/reference/values.md` ("Equality") no longer says that Sisu has no
+  `is`.
 - [ADR 0033](0033-every-language-feature-has-a-generator-rule.md) requires
   generator rules for `is`, `let`-chains, and array patterns when built.
-- [docs/roadmap.md](../roadmap.md) schedules `is` and `let`-chains in Horizon 1
-  right after Milestone 9, and keeps array patterns in Horizon 2.
+- [docs/roadmap.md](../roadmap.md) records `is` and `let`-chains as built in
+  Horizon 1 right after Milestone 9, and keeps array patterns in Horizon 2.
   ADR 0068 supersedes conditional compilation (`@cfg`).
-- Exact diagnostic codes and fix texts for `is` and `let`-chains wait for the
-  Horizon 1 spec.
-  Codes for array patterns and `NoCopy` `[T]` or `FixedArray<T, N>` bindings
-  wait for the Horizon 2 spec.
+- Horizon 1 diagnostics for `is` and `let`-chains use `E0024`, `E0032`,
+  `E0123`, `E0131`, `E0142`, `E0195`, `E0207`, and `E0208` (and `E0209` for
+  contextual `.Variant`). Codes for array patterns and `NoCopy` `[T]` or
+  `FixedArray<T, N>` bindings wait for the Horizon 2 spec.
 
 ## Reconsider when
 

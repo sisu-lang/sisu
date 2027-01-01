@@ -93,9 +93,11 @@ before milestone 9.
   (`E0043`)
 - enums, declared with `enum` and a list of variants, each with no payload,
   labeled fields (`Rect(w: i64, h: i64)`) or unlabeled ones (`Num(i64)`);
-  `Expr.Num(2)` builds a value, an enum has methods and compares with `==`,
-  and a recursive enum such as `Add(Expr, Expr)` works with no annotation,
-  its recursive fields stored behind counted boxes; enum values never change
+  `Expr.Num(2)` builds a value. Contextual `.Num(2)` does the same where the
+  expected type supplies the enum (`.Some(x)` and `.None` work on `T?`, and
+  `.Variant` wraps one `E?` layer; `E0209`). An enum has methods and compares
+  with `==`. A recursive enum such as `Add(Expr, Expr)` needs no annotation,
+  and stores recursive fields behind counted boxes. Enum values never change
 - structs, declared with `struct`. A struct value holds its fields inline. It is
   copied when it is bound, passed, stored or returned
   ([ADR 0046](adr/0046-structs-replace-classes.md)). A struct has fields with no
@@ -215,8 +217,12 @@ before milestone 9.
   be alternatives
   (`Add(Num(0), x) | Add(x, Num(0))`), and an arm may add a guard,
   `n if n > 0 =>`; a `match` that misses a value does not compile and names
-  one it misses, such as `Mul(_, _)`, and an arm that no value reaches warns
-  (`W0006`); `if let` and `while let` take the same patterns on an enum
+  one it misses, such as `Mul(_, _)`. An arm that no value reaches warns
+  (`W0006`). `value is pattern` tests a pattern as a `bool` with no bindings
+  (`E0207`, `E0131`). `if` and `while` chain `let` clauses and `bool`
+  expressions with `&&` (`E0208`)
+  ([ADR 0067](adr/0067-pattern-expressions-let-chains-and-array-patterns.md)).
+  `if let` and `while let` take the same patterns on an enum
 - `f64`, written `2.5`, `1e-3` or `3.0e8`, with IEEE 754 arithmetic and
   comparisons (`nan` is not equal to itself, and `-0.0` equals `0.0`);
   `i64(x)`, an `i64?` that is `None` unless `x` is a whole number in range,
@@ -803,7 +809,7 @@ Bug fixes run continuously alongside feature work.
 | # | Milestone | Done when | Status |
 | --- | --- | --- | --- |
 | 9 | Function types (plain, `mut`, `move`), closures that capture by copy, interface extensions, associated type bindings, `Iterator`/`Iterable`/`for`, `Range<T>` values, and lazy/eager iterator methods (`map`, `filter`, `take`, `take_while`, `filter_some`, `count`, `any`, `all`, `find`, `fold`, `to_array`, `sum`) | `closures.sisu` passes (including move-only parameters and `for line in move lines`), `words.filter(w => w.len() > 3).count()` runs, and the lazy pipeline runs within 10% of the hand-written loop | Done |
-| Ergonomics and agent tools | Short contextual `.Variant`, `is` patterns and `let`-chains ([ADR 0067](adr/0067-pattern-expressions-let-chains-and-array-patterns.md)), in-place `for a in mut accounts` loops, `sisu fix`, and built-in `sisu guide` | `selfhost/lexer.sisu` drops boilerplate `match` predicates and `Kind.` prefixes, `for a in mut xs` updates elements in place, `sisu fix` applies safe fixes, and `sisu guide` prints a tested quick guide | Planned |
+| Ergonomics and agent tools | Done: contextual `.Variant`, `is` patterns and `let`-chains ([ADR 0067](adr/0067-pattern-expressions-let-chains-and-array-patterns.md)). Remaining: in-place `for a in mut accounts` loops, `sisu fix`, and built-in `sisu guide` | `selfhost/lexer.sisu` drops boilerplate `match` predicates and `Kind.` prefixes, `for a in mut xs` updates elements in place, `sisu fix` applies safe fixes, and `sisu guide` prints a tested quick guide | In progress |
 | 12 | Error handling: `T \| E` (`Result<T, E>`), `?`, `fail`, `AnyError`, `@from`, `.context(string)`, and basic file functions ([ADR 0051](adr/0051-a-failure-is-written-t-or-e.md)) | File I/O code has no nested error checks | Planned |
 | Resource cleanup | Implicit `drop { ... }` blocks on move-only `NoCopy` structs ([ADR 0057](adr/0057-move-only-structs.md), [ADR 0062](adr/0062-nocopy-structs-use-implicit-drop-blocks.md)), with no `defer` keyword | A `NoCopy` wrapper closes its handle automatically on scope exit, overwrite, and early return | Planned |
 | 10 | Named arguments, default parameters, label shorthand (`name:`), named patterns (`Rect(h:, w:)`), tuples, newtypes with opt-in forwarding, update syntax, `p as name`, operator interfaces, and generated `Ord` and `Hash` | Named arguments, defaults, label shorthand, tuples, newtypes, update syntax, operators, and `Hash` run cleanly | Planned |
@@ -1397,10 +1403,11 @@ concurrent TCP service with graceful shutdown and task-isolated panic recovery.
 
 ### Language additions
 
-- **Array patterns (split from Horizon 1 `is` and `let`-chains).** Proposed in
+- **Array patterns (split from Horizon 1 `is` and `let`-chains).**
   [ADR 0067](adr/0067-pattern-expressions-let-chains-and-array-patterns.md)
-  (amended 2026-12-31). `is` pattern expressions and `&&` `let`-chains land in
-  Horizon 1 right after Milestone 9. Array patterns (`[]`, `[a, b]`,
+  (accepted for Horizon 1 on 2027-01-01). `is` pattern expressions and `&&`
+  `let`-chains are built in Horizon 1 right after Milestone 9. Array patterns
+  (`[]`, `[a, b]`,
   `[first, ..rest]`, `[..init, last]`) land in Horizon 2 alongside
   `FixedArray<T, N>`. Copyable `[T]` binds O(1) ADR 0042 slices, copyable
   `FixedArray<T, N>` binds inline `..rest`, and both `NoCopy` `[T]` and
