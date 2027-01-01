@@ -2644,13 +2644,14 @@ impl Checker<'_> {
             scrutinee = Err(failed);
         }
         let ok = self.table.resolve(ok);
-        let (other, ok) = if ok.holds_infer() {
-            let mut other = self.fallback(rhs, Expectation::Member);
+        let head = operator_head(&self.source, [lhs.span, rhs.span], "??");
+        let (bind, read, other, ty) = if ok.holds_infer() {
+            let bind = self.fresh(ok);
             let mut read = match &scrutinee {
-                Ok(_) => Ok(local(self.fresh(ok), ok, lhs.span)),
+                Ok(_) => Ok(local(bind, ok, lhs.span)),
                 Err(failed) => Err(Poisoned::typed(ok, failed.reported())),
             };
-            let head = operator_head(&self.source, [lhs.span, rhs.span], "??");
+            let mut other = self.fallback(rhs, Expectation::Member);
             let heading = Heading {
                 head,
                 whole: span,
@@ -2680,7 +2681,8 @@ impl Checker<'_> {
             let ty = self
                 .join_form(JoinForm::Coalesce, heading, &mut members, given, None)
                 .and_then(|ty| self.close_join(ty, (span, span), expected))?;
-            (other, ty)
+            self.body.memos.settled_joins.insert(span);
+            (bind, read, other, ty)
         } else {
             let other = self.fallback(rhs, Expectation::Required(ok, Origin::None));
             // A value converts to an `any` success type, unless it is a wider `any` type.
@@ -2708,21 +2710,24 @@ impl Checker<'_> {
                     return Err(Poisoned::untyped(reported));
                 }
             };
-            (other, ok)
+            let bind = self.fresh(ok);
+            let read = Ok(local(bind, ok, lhs.span));
+            (bind, read, other, ok)
         };
-        let (scrutinee, other) = match (scrutinee, other) {
-            (Ok(scrutinee), Ok(other)) => (scrutinee, other),
-            (Err(failed), _) | (_, Err(failed)) => {
-                return Err(Poisoned::typed(ok, failed.reported()));
+        let (scrutinee, mut value, other) = match (scrutinee, read, other) {
+            (Ok(scrutinee), Ok(value), Ok(other)) => (scrutinee, value, other),
+            (Err(failed), ..) | (_, Err(failed), _) | (.., Err(failed)) => {
+                return Err(Poisoned::typed(ty, failed.reported()));
             }
         };
+        // The node takes the type of the read, which the join may have closed or widened.
+        value.ty = self.table.resolve(value.ty);
         let (Some((_, success)), Some((_, failure))) = (
             self.result_variant(Symbol::OK),
             self.result_variant(Symbol::ERR),
         ) else {
             unreachable!("a value of type `Result` should come with the prelude's `Ok` and `Err`")
         };
-        let bind = self.fresh(ok);
         let arm = |kind, bindings, value| tir::Arm {
             pattern: tir::Pattern {
                 kind,
@@ -2733,7 +2738,7 @@ impl Checker<'_> {
             body: tir::Block {
                 stmts: Vec::new(),
                 value: Some(Box::new(value)),
-                ty: ok,
+                ty,
             },
             reachable: true,
             made: false,
@@ -2757,7 +2762,7 @@ impl Checker<'_> {
                     fields: vec![bound],
                 },
                 vec![bind],
-                local(bind, ok, lhs.span),
+                value,
             ),
             arm(
                 tir::PatternKind::Variant {
@@ -2768,15 +2773,25 @@ impl Checker<'_> {
                 other,
             ),
         ];
+        let cover = Some(Box::new(tir::BranchCover {
+            origin: tir::CoverOrigin::Coalesce,
+            then_span: head,
+            then_body: Some(lhs.span),
+            else_span: head,
+            else_body: Some(rhs.span),
+            header_span: Some(lhs.span.to(head)),
+            then_id: None,
+            else_id: None,
+        }));
         Ok(tir::Expr::new(
             tir::ExprKind::Match {
                 temp: self.fresh(scrutinee.ty),
                 scrutinee: Box::new(scrutinee),
                 arms,
-                cover: None,
+                cover,
                 cover_header: None,
             },
-            ok,
+            ty,
             span,
         ))
     }

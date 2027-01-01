@@ -4363,6 +4363,15 @@ impl<'src> Checker<'src> {
         result_ok: Option<Type>,
     ) -> Result<(), Reported> {
         let args = self.resolve_applied_args(bound);
+        let prelude = bound.at.in_prelude();
+        if prelude
+            && bound.interface == self.lang.error
+            && let TypeKind::Any(iface, _) = ty.kind()
+            && iface == self.lang.error
+        {
+            let alias_use = !self.source.type_text(at).trim_start().starts_with("any ");
+            return Err(self.error(DiagnosticKind::CatchAllSpelling { at, alias_use }));
+        }
         if self.conforms(ty, bound.interface, args) {
             self.probe_associated(ty, bound.interface, args);
             self.record_shown(ty, bound.interface);
@@ -4390,7 +4399,6 @@ impl<'src> Checker<'src> {
             }
             return Ok(());
         }
-        let prelude = bound.at.in_prelude();
         let mut advice = self.bound_advice(ty, bound.interface, args, prelude, need);
         let leaf = advice.leaf;
         // A class or an enum may conform, when the types that stand for its parameters do. The
@@ -4447,14 +4455,23 @@ impl<'src> Checker<'src> {
             return ErrorSide::Param(add.clone());
         }
         match nominal(err) {
-            Some((Nominal::Struct(id), _)) if advice.make.is_some() => {
-                declared("struct", self.structs[id.0].name.name)
+            Some((Nominal::Struct(id), _)) if id.0 < self.prelude.structs => {
+                if advice.make.is_some() {
+                    declared("struct", self.structs[id.0].name.name)
+                } else {
+                    ErrorSide::Failing
+                }
             }
-            Some((Nominal::Enum(id), _)) if advice.make.is_some() => {
-                declared("enum", self.enums[id.0].name.name)
+            Some((Nominal::Enum(id), _)) if id.0 < self.prelude.enums => {
+                if advice.make.is_some() {
+                    declared("enum", self.enums[id.0].name.name)
+                } else {
+                    ErrorSide::Failing
+                }
             }
-            Some((Nominal::Struct(_) | Nominal::Enum(_), _)) => ErrorSide::Failing,
-            Some((Nominal::Any(_), _)) | None => ErrorSide::BuiltIn,
+            Some((Nominal::Struct(_) | Nominal::Enum(_) | Nominal::Any(_), _)) | None => {
+                ErrorSide::BuiltIn
+            }
         }
     }
 

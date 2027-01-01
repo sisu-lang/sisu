@@ -122,10 +122,10 @@ impl Checker<'_> {
         name: String,
         ty: &ast::TypeExpr,
         at: Span,
+        error_type: bool,
     ) -> Reported {
         let written = self.source.type_text(ty.bare).into_owned();
         let alias = self.body.types.alias.is_some();
-        let error_type = self.error_side == Some(ty.span) && interface == self.lang.error;
         self.report_as_type(DeferredAsType {
             interface,
             name,

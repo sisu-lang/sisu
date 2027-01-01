@@ -445,7 +445,7 @@ fn catch_all_error_should_be_rejected_on_every_result_path() {
     let rejected = [
         "type R<T, E> = T | E\nfn f() -> R<i64, any Error> { Ok(1) }\nfn main() {}\n",
         "fn main() {\n    let _r = Ok<i64, any Error>(1)\n}\n",
-        "fn main() {\n    let e: any Error = \"boom\"\n    let _r = Err(e)\n}\n",
+        "fn main() {\n    let e: any Error = \"boom\"\n    let _r = Err(e) ?? 0\n}\n",
     ];
     // WHEN `Result<T, any Error>` is formed via a generic alias, `Ok`, or `Err`
     // THEN each reports E0207
@@ -454,6 +454,16 @@ fn catch_all_error_should_be_rejected_on_every_result_path() {
         assert_eq!(ds.len(), 1, "{src}: {ds:?}");
         assert_eq!(ds[0].code(), Code::CatchAllSpelling, "{src}: {ds:?}");
     }
+
+    // WHEN `Err(e)` has no annotation or fallback to infer `T`
+    // THEN it reports `CatchAllSpelling` alongside `CannotInfer`
+    let unannotated = "fn main() {\n    let e: any Error = \"boom\"\n    let _r = Err(e)\n}\n";
+    let (_, ds) = checked(unannotated);
+    assert!(
+        ds.iter().any(|d| d.code() == Code::CatchAllSpelling),
+        "{ds:?}"
+    );
+    assert!(ds.iter().any(|d| d.code() == Code::CannotInfer), "{ds:?}");
 
     // WHEN a user type parameter has bound `E: Error`
     // THEN `any Error` is still accepted
