@@ -1608,3 +1608,105 @@ fn plain_receiver_nocopy_with_direct_sibling_mut_should_keep_direct_local() {
         assert!(!f.contains("copy "), "row `{row}` should not copy:\n{f}");
     }
 }
+
+/// GIVEN generic `mut self` calls whose conformances take plain `self` with a `move b: Buf` arg
+/// WHEN MIR is built for `NoCopy`, copyable, 3-way `apart`, and safe `?.` receivers
+/// THEN `lower_mut_call_arg` moves the prelude temporary directly into each call without copying it
+#[test]
+fn plain_receiver_should_move_prelude_temp_without_copy() {
+    let absorb_iface = "struct Buf: NoCopy { xs: [i64] }\n\
+                        interface I { fn absorb(mut self, move b: Buf) -> Buf }\n";
+    let absorb_impl = "extend S: I {\n\
+                           fn absorb(self, move b: Buf) -> Buf {\n\
+                               let mut c = move b\n\
+                               c.xs.push(self.n)\n\
+                               c\n\
+                           }\n\
+                       }\n";
+    let rows = [
+        (
+            "NoCopy receiver with move b",
+            format!(
+                "{absorb_iface}struct S: NoCopy {{ n: i64 }}\n{absorb_impl}\
+                 fn run<T: I & NoCopy>(mut a: [T], move b: Buf) -> Buf {{ a[0].absorb(move b) }}\n\
+                 fn main() {{ let mut a = [S(n: 1)]; let mut b = Buf(xs: []); b = run(mut a, move b); print(b.xs.len()) }}"
+            ),
+            1usize,
+        ),
+        (
+            "copyable receiver with move b",
+            format!(
+                "{absorb_iface}struct S {{ n: i64 }}\n{absorb_impl}\
+                 fn run<T: I>(mut a: [T], move b: Buf) -> Buf {{ a[0].absorb(move b) }}\n\
+                 fn main() {{ let mut a = [S(n: 1)]; let mut b = Buf(xs: []); b = run(mut a, move b); print(b.xs.len()) }}"
+            ),
+            1,
+        ),
+        (
+            "apart 3-way branch with move b",
+            "struct Buf: NoCopy { xs: [i64] }\n\
+             struct S { xs: [i64] }\n\
+             interface I { fn absorb3(mut self, mut x: Self, mut y: Self, move b: Buf) -> Buf }\n\
+             extend S: I {\n\
+                 fn absorb3(self, mut x: S, mut y: S, move b: Buf) -> Buf {\n\
+                     x.xs.push(1); y.xs.push(2)\n\
+                     let mut c = move b; c.xs.push(self.xs.len()); c\n\
+                 }\n\
+             }\n\
+             fn run<T: I>(mut a: [T], i: i64, j: i64, k: i64, move b: Buf) -> Buf {\n\
+                 a[i].absorb3(mut a[j], mut a[k], move b)\n\
+             }\n\
+             fn main() {\n\
+                 let mut a = [S(xs: [0]), S(xs: [1]), S(xs: [2])]\n\
+                 let mut b = Buf(xs: []); b = run(mut a, 0, 1, 2, move b); print(b.xs.len())\n\
+             }"
+            .to_owned(),
+            2,
+        ),
+        (
+            "safe plain receiver with sibling mut and move b",
+            "struct Buf: NoCopy { xs: [i64] }\n\
+             struct S: NoCopy { n: i64 }\n\
+             interface I { fn absorb(mut self, mut other: [i64], move b: Buf) -> Buf }\n\
+             extend S: I {\n\
+                 fn absorb(self, mut other: [i64], move b: Buf) -> Buf {\n\
+                     other.push(self.n)\n\
+                     let mut c = move b; c.xs.push(other.len()); c\n\
+                 }\n\
+             }\n\
+             fn run<T: I & NoCopy>(mut opt: T?, mut a: [[i64]], move b: Buf, clear: bool) -> Buf? {\n\
+                 opt?.absorb(mut a[0], { if clear { opt = None }; move b })\n\
+             }\n\
+             fn main() {\n\
+                 let mut opt: S? = S(n: 1); let mut a = [[10]]; let b = Buf(xs: [])\n\
+                 print(run(mut opt, mut a, move b, false)?.xs?.len() ?? -1)\n\
+             }"
+            .to_owned(),
+            1,
+        ),
+    ];
+    for (row, src, expected_moves) in rows {
+        let printed = built(&src);
+        let f = raw_function(&printed, "run<S>");
+        let move_line = f
+            .lines()
+            .find(|line| line.contains(" = move b#"))
+            .unwrap_or_else(|| panic!("row `{row}` should move `b` into a prelude temp:\n{f}"));
+        let prelude_temp = move_line
+            .split(" = move b#")
+            .next()
+            .expect("split should yield lhs")
+            .trim();
+        let copy_pat = format!("= copy {prelude_temp}");
+        assert!(
+            !f.contains(&copy_pat),
+            "row `{row}` should not copy prelude temp `{prelude_temp}`:\n{f}"
+        );
+        let call_arg = format!("move {prelude_temp})");
+        assert_eq!(
+            f.matches(&call_arg).count(),
+            expected_moves,
+            "row `{row}` should pass `move {prelude_temp}` directly into {expected_moves} call(s):\n{f}"
+        );
+    }
+}
