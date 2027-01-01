@@ -1,0 +1,10 @@
+error[E0188]: `tok` is in use here, and this also reaches it
+  --> E0188-interpolate.sisu:17:23
+   |
+17 |     print("{tok}:{eat(move tok)}")
+   |             ---       ^^^^^^^^ this reaches `tok`
+   |             |
+   |             the call reads `tok` for its whole run
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0188

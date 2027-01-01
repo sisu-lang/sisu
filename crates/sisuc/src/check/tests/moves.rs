@@ -2623,3 +2623,565 @@ fn main() {{
         .collect();
     assert!(!errs.is_empty(), "bad moves batch3: {ds:?}");
 }
+
+const INTERP_PREAMBLE: &str = r#"
+struct Token: NoCopy {
+    name: string
+    fn close(move self) -> i64 { self.name.len() }
+}
+extend Token: Display {
+    fn to_string(self) -> string { self.name }
+}
+struct Pair: NoCopy { a: Token; b: Token }
+struct Tag: NoCopy { id: i64 }
+extend Tag: Display {
+    fn to_string(self) -> string { "{self.id}" }
+}
+fn eat(move t: Token) -> i64 { t.name.len() }
+fn eat_tag(move t: Tag) -> i64 { t.id }
+fn eat_str(move s: string) -> i64 { s.len() }
+fn bump(mut t: Token) -> i64 { t.name = "z"; 1 }
+fn bump_tag(mut t: Tag) -> i64 { t.id = 9; 1 }
+fn take_one(mut xs: [Token]) -> i64 { let _ = xs.pop(); 1 }
+fn add_one(mut xs: [Token]) -> i64 { xs.push(Token(name: "x")); 1 }
+"#;
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single table covering every failing interpolation held-read overlap neighbour"
+)]
+fn interpolation_held_read_overlap_should_report_e0188() {
+    let p = INTERP_PREAMBLE;
+    let rows = [
+        (
+            "counted NoCopy local moved in later part",
+            format!(
+                "{p}\nfn main() {{ let tok = Token(name: \"a\" + \"b\"); print(\"{{tok}}:{{eat(move tok)}}\") }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "counted NoCopy local mutated via mut arg in later part",
+            format!(
+                "{p}\nfn main() {{ let mut tok = Token(name: \"a\" + \"b\"); print(\"{{tok}}:{{bump(mut tok)}}\"); print(tok.name) }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "counted NoCopy local assigned in block in later part",
+            format!(
+                "{p}\nfn main() {{ let mut tok = Token(name: \"a\" + \"b\"); print(\"{{tok}}:{{ {{ tok = Token(name: \"z\" + \"w\"); 1 }} }}\") }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "NoCopy move self call in later part",
+            format!(
+                "{p}\nfn main() {{ let tok = Token(name: \"a\" + \"b\"); print(\"{{tok}}:{{tok.close()}}\") }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "NoCopy struct field moved in later part",
+            format!(
+                "{p}\nfn main() {{ let p = Pair(a: Token(name: \"a\" + \"b\"), b: Token(name: \"c\")); print(\"{{p.a}}:{{eat(move p.a)}}\") }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "NoCopy struct field mutated in later part",
+            format!(
+                "{p}\nfn main() {{ let mut p = Pair(a: Token(name: \"a\" + \"b\"), b: Token(name: \"c\")); print(\"{{p.a}}:{{bump(mut p.a)}}\") }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "NoCopy array element vs later mut array pop",
+            format!(
+                "{p}\nfn main() {{ let mut xs = [Token(name: \"a\" + \"b\")]; print(\"{{xs[0]}}:{{take_one(mut xs)}}\") }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "NoCopy array element vs later mut array push",
+            format!(
+                "{p}\nfn main() {{ let mut xs = [Token(name: \"a\" + \"b\")]; print(\"{{xs[0]}}:{{add_one(mut xs)}}\") }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "NoCopy array element vs same literal index mut",
+            format!(
+                "{p}\nfn main() {{ let mut xs = [Token(name: \"a\" + \"b\")]; print(\"{{xs[0]}}:{{bump(mut xs[0])}}\") }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "NoCopy array element vs dynamic index mut",
+            format!(
+                "{p}\nfn main() {{ let mut xs = [Token(name: \"a\" + \"b\")]; let i = 0; let j = 0; print(\"{{xs[i]}}:{{bump(mut xs[j])}}\") }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "generic NoCopy Display local moved in later part",
+            format!(
+                "{p}\nfn eat_g<T: NoCopy>(move t: T) -> i64 {{ 1 }}\nfn run<T: NoCopy & Display>(move t: T) {{ print(\"{{t}}:{{eat_g(move t)}}\") }}\nfn main() {{ run(Token(name: \"a\" + \"b\")) }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "nested interpolation moving outer NoCopy local",
+            format!(
+                "{p}\nfn main() {{ let tok = Token(name: \"a\" + \"b\"); let inner = Token(name: \"c\"); print(\"{{tok}}:{{\"{{inner}}:{{eat(move tok)}}\"}}\") }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "exiting branch moving NoCopy local",
+            format!(
+                "{p}\nfn run(c: bool) -> string {{ let tok = Token(name: \"a\" + \"b\"); let s = \"early\"; \"{{tok}}:{{if c {{ return s }} else {{ eat(move tok) }}}}\" }}\nfn main() {{ print(run(false)) }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "exiting branch mutating NoCopy local",
+            format!(
+                "{p}\nfn run(c: bool) -> string {{ let mut tok = Token(name: \"a\" + \"b\"); let s = \"early\"; \"{{tok}}:{{if c {{ return s }} else {{ bump(mut tok) }}}}\" }}\nfn main() {{ print(run(false)) }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "uncounted NoCopy local moved in later part",
+            format!(
+                "{p}\nfn main() {{ let tag = Tag(id: 7); print(\"{{tag}}:{{eat_tag(move tag)}}\") }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "uncounted NoCopy local mutated in later part",
+            format!(
+                "{p}\nfn main() {{ let mut tag = Tag(id: 7); print(\"{{tag}}:{{bump_tag(mut tag)}}\") }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "counted copyable string moved in later part",
+            format!(
+                "{p}\nfn main() {{ let s = \"a\" + \"b\"; print(\"{{s}}:{{eat_str(move s)}}\") }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "counted copyable field moved in later part",
+            format!(
+                "{p}\nfn main() {{ let tok = Token(name: \"a\" + \"b\"); print(\"{{tok.name}}:{{eat(move tok)}}\") }}"
+            ),
+            vec![Overlap],
+        ),
+    ];
+    check_rows("interpolation_held_read_overlap", &rows);
+
+    let span_rows = [
+        (
+            "local move spans",
+            format!(
+                "{p}\nfn main() {{ let tok = Token(name: \"a\" + \"b\"); print(\"{{tok}}:{{eat(move tok)}}\") }}"
+            ),
+            "move tok",
+            "tok",
+        ),
+        (
+            "local mut spans",
+            format!(
+                "{p}\nfn main() {{ let mut tok = Token(name: \"a\" + \"b\"); print(\"{{tok}}:{{bump(mut tok)}}\") }}"
+            ),
+            "mut tok",
+            "tok",
+        ),
+        (
+            "struct field move spans",
+            format!(
+                "{p}\nfn main() {{ let p = Pair(a: Token(name: \"a\" + \"b\"), b: Token(name: \"c\")); print(\"{{p.a}}:{{eat(move p.a)}}\") }}"
+            ),
+            "move p.a",
+            "p.a",
+        ),
+        (
+            "array element vs mut array spans",
+            format!(
+                "{p}\nfn main() {{ let mut xs = [Token(name: \"a\" + \"b\")]; print(\"{{xs[0]}}:{{take_one(mut xs)}}\") }}"
+            ),
+            "mut xs",
+            "xs[0]",
+        ),
+    ];
+    for (label, src, want_primary, want_secondary) in span_rows {
+        let (_, ds) = checked(&src);
+        let errs: Vec<&Diagnostic> = ds
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .collect();
+        assert_eq!(errs.len(), 1, "row `{label}`: {ds:?}");
+        assert_eq!(errs[0].code(), Overlap, "row `{label}`: {ds:?}");
+        assert_eq!(
+            &src[errs[0].span().range()],
+            want_primary,
+            "row `{label}` primary span"
+        );
+        let sec: Vec<&str> = errs[0]
+            .secondary()
+            .iter()
+            .map(|(span, _)| &src[span.range()])
+            .collect();
+        assert_eq!(sec, vec![want_secondary], "row `{label}` secondary span");
+    }
+}
+
+#[test]
+fn interpolation_non_overlapping_reads_should_stay_clean() {
+    let p = INTERP_PREAMBLE;
+    let rows = [
+        (
+            "disjoint NoCopy struct fields mutate, unchanged",
+            format!(
+                "{p}\nfn main() {{ let mut p = Pair(a: Token(name: \"a\" + \"b\"), b: Token(name: \"c\")); print(\"{{p.a}}:{{bump(mut p.b)}}\") }}"
+            ),
+            vec![],
+        ),
+        (
+            "disjoint NoCopy struct fields move, unchanged",
+            format!(
+                "{p}\nfn main() {{ let p = Pair(a: Token(name: \"a\" + \"b\"), b: Token(name: \"c\")); print(\"{{p.a}}:{{eat(move p.b)}}\") }}"
+            ),
+            vec![],
+        ),
+        (
+            "disjoint literal array indexes mutate, unchanged",
+            format!(
+                "{p}\nfn main() {{ let mut xs = [Token(name: \"a\" + \"b\"), Token(name: \"c\")]; print(\"{{xs[0]}}:{{bump(mut xs[1])}}\") }}"
+            ),
+            vec![],
+        ),
+        (
+            "same NoCopy local read twice, unchanged",
+            format!(
+                "{p}\nfn main() {{ let tok = Token(name: \"a\" + \"b\"); print(\"{{tok}}:{{tok}}\") }}"
+            ),
+            vec![],
+        ),
+        (
+            "copyable string mutated in block in later part, unchanged",
+            format!(
+                "{p}\nfn main() {{ let mut s = \"a\" + \"b\"; print(\"{{s}}:{{ {{ s = \"z\"; 1 }} }}\"); print(s) }}"
+            ),
+            vec![],
+        ),
+        (
+            "copyable field mutated via parent in later part, unchanged",
+            format!(
+                "{p}\nfn main() {{ let mut tok = Token(name: \"a\" + \"b\"); print(\"{{tok.name}}:{{bump(mut tok)}}\"); print(tok.name) }}"
+            ),
+            vec![],
+        ),
+        (
+            "exiting branch with no overlap, unchanged",
+            format!(
+                "{p}\nfn run(c: bool) -> string {{ let tok = Token(name: \"a\" + \"b\"); let s = \"early\"; \"{{tok}}:{{if c {{ return s }} else {{ 1 }}}}\" }}\nfn main() {{ print(run(false)); print(run(true)) }}"
+            ),
+            vec![],
+        ),
+        (
+            "diverging middle part before later part and post-if move, unchanged",
+            format!(
+                "{p}\nfn run(c: bool) -> string {{ let tok = Token(name: \"a\" + \"b\"); let s = \"early\"; if c {{ \"{{tok}}:{{return s}}:{{eat(move tok)}}\" }}; let _ = eat(move tok); \"done\" }}\nfn main() {{ print(run(false)); print(run(true)) }}"
+            ),
+            vec![],
+        ),
+    ];
+    check_rows("interpolation_non_overlapping_reads", &rows);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive classification over every tir::ExprKind variant with live overlap probes"
+)]
+fn every_multi_operand_read_expr_kind_should_be_classified_for_held_overlap() {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum HeldReadClass {
+        MultiOperandHeldRead(&'static str),
+        MultiOperandPrimitiveRead,
+        ControlFlowOrBinding,
+        OwnDemandAggregate,
+        SingleOrLeaf,
+    }
+
+    fn classify_expr_kind(kind: &tir::ExprKind) -> HeldReadClass {
+        use tir::ExprKind;
+        match kind {
+            ExprKind::Interpolate { .. } => HeldReadClass::MultiOperandHeldRead("Interpolate"),
+            ExprKind::Compare { .. } => HeldReadClass::MultiOperandHeldRead("Compare"),
+            ExprKind::Concat { .. } => HeldReadClass::MultiOperandHeldRead("Concat"),
+            ExprKind::Equal { .. } => HeldReadClass::MultiOperandHeldRead("Equal"),
+            ExprKind::Index { .. } => HeldReadClass::MultiOperandHeldRead("Index"),
+            ExprKind::Slice { .. } => HeldReadClass::MultiOperandHeldRead("Slice"),
+            ExprKind::Assert { .. } => HeldReadClass::MultiOperandHeldRead("Assert"),
+            ExprKind::Call { .. } => HeldReadClass::MultiOperandHeldRead("Call"),
+            ExprKind::CallValue { .. } => HeldReadClass::MultiOperandHeldRead("CallValue"),
+            ExprKind::InterfaceCall { .. } => HeldReadClass::MultiOperandHeldRead("InterfaceCall"),
+            ExprKind::DynCall { .. } => HeldReadClass::MultiOperandHeldRead("DynCall"),
+            ExprKind::MutCall { .. } => HeldReadClass::MultiOperandHeldRead("MutCall"),
+            ExprKind::Math { .. } => HeldReadClass::MultiOperandPrimitiveRead,
+            ExprKind::If { .. }
+            | ExprKind::IfSome { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::Loop { .. }
+            | ExprKind::Block(_) => HeldReadClass::ControlFlowOrBinding,
+            ExprKind::Variant { .. }
+            | ExprKind::Struct { .. }
+            | ExprKind::ArrayLit(_)
+            | ExprKind::ArrayFill { .. } => HeldReadClass::OwnDemandAggregate,
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
+            | ExprKind::None
+            | ExprKind::Unit
+            | ExprKind::Local(_)
+            | ExprKind::StructField { .. }
+            | ExprKind::Wrap(_)
+            | ExprKind::ToAny(_)
+            | ExprKind::FuncRef { .. }
+            | ExprKind::Closure { .. }
+            | ExprKind::Convert { .. }
+            | ExprKind::Print { .. }
+            | ExprKind::Dbg { .. }
+            | ExprKind::Panic(_)
+            | ExprKind::ReadLine
+            | ExprKind::TypeName(_)
+            | ExprKind::Len(_)
+            | ExprKind::Chars(_)
+            | ExprKind::Bytes(_)
+            | ExprKind::ToBytes { .. }
+            | ExprKind::FromBytes { .. }
+            | ExprKind::Words(_)
+            | ExprKind::FromChars(_)
+            | ExprKind::Unary { .. }
+            | ExprKind::Move { .. }
+            | ExprKind::Binary { .. }
+            | ExprKind::Break { .. }
+            | ExprKind::Continue { .. }
+            | ExprKind::Return(_)
+            | ExprKind::Pop { .. } => HeldReadClass::SingleOrLeaf,
+        }
+    }
+
+    let p = INTERP_PREAMBLE;
+    let extra = r#"
+fn eat_arr(move xs: [string]) -> i64 { xs.len() }
+fn two_move(a: Token, move b: Token) -> i64 { a.name.len() + b.name.len() }
+fn two_mut(a: Token, mut b: Token) -> i64 { b.name = "z"; a.name.len() }
+interface Reader { fn take_two(self, a: Token, move b: Token) -> i64 }
+struct Impl {}
+extend Impl: Reader {
+    fn take_two(self, a: Token, move b: Token) -> i64 { a.name.len() + b.name.len() }
+}
+"#;
+    let valid_all = format!(
+        "{p}\n{extra}\n\
+fn use_iface<T: Reader>(r: T, a: Token, move b: Token) -> i64 {{ r.take_two(a, move b) }}\n\
+fn main() {{\n\
+    let tok = Token(name: \"a\" + \"b\")\n\
+    let s = \"a\" + \"b\"\n\
+    let xs = [\"a\" + \"b\"]\n\
+    let mut mtok = Token(name: \"c\")\n\
+    let f: (Token, move Token) -> i64 = two_move\n\
+    let r: any Reader = Impl()\n\
+    let _ = \"{{tok}}\"\n\
+    let _ = s < \"z\"\n\
+    let _ = 1.0.min(2.0)\n\
+    let _ = s + \"z\"\n\
+    let _ = s == \"z\"\n\
+    let _ = xs[0]\n\
+    let _ = xs[0..1]\n\
+    assert(s == \"ab\")\n\
+    let _ = two_move(tok, Token(name: \"d\"))\n\
+    let _ = f(tok, Token(name: \"e\"))\n\
+    let _ = use_iface(Impl(), tok, Token(name: \"f\"))\n\
+    let _ = r.take_two(tok, Token(name: \"g\"))\n\
+    let _ = two_mut(tok, mut mtok)\n\
+}}"
+    );
+    let (prog, ds) = checked(&valid_all);
+    let prog = prog.expect("valid multi-operand program should lower to TIR");
+    assert!(errors(&valid_all, &ds).is_empty(), "{ds:?}");
+    let mut seen = Vec::new();
+    let mut saw_math = false;
+    let mut exprs = Vec::new();
+    for func in &prog.functions {
+        func.body.exprs(&mut exprs);
+    }
+    for expr in exprs {
+        match classify_expr_kind(&expr.kind) {
+            HeldReadClass::MultiOperandHeldRead(name) => seen.push(name),
+            HeldReadClass::MultiOperandPrimitiveRead => saw_math = true,
+            HeldReadClass::ControlFlowOrBinding
+            | HeldReadClass::OwnDemandAggregate
+            | HeldReadClass::SingleOrLeaf => {}
+        }
+    }
+    assert!(saw_math, "valid probe should lower an ExprKind::Math node");
+    // `DynCall` is lowered from `InterfaceCall` during monomorphization, so `check` emits
+    // `InterfaceCall` for `any Reader` calls.
+    for want in [
+        "Interpolate",
+        "Compare",
+        "Concat",
+        "Equal",
+        "Index",
+        "Slice",
+        "Assert",
+        "Call",
+        "CallValue",
+        "InterfaceCall",
+        "MutCall",
+    ] {
+        assert!(
+            seen.contains(&want),
+            "valid probe should lower an ExprKind::{want} node, saw {seen:?}"
+        );
+    }
+
+    let probes = [
+        (
+            "Interpolate",
+            format!(
+                "{p}\n{extra}\nfn main() {{ let tok = Token(name: \"a\" + \"b\"); print(\"{{tok}}:{{eat(move tok)}}\") }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "Compare",
+            format!(
+                "{p}\n{extra}\nfn main() {{ let s = \"a\" + \"b\"; print(s < {{ let _ = eat_str(move s); \"z\" }}) }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "Concat",
+            format!(
+                "{p}\n{extra}\nfn main() {{ let s = \"a\" + \"b\"; print(s + {{ let _ = eat_str(move s); \"z\" }}) }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "Equal",
+            format!(
+                "{p}\n{extra}\nfn main() {{ let s = \"a\" + \"b\"; print(s == {{ let _ = eat_str(move s); \"z\" }}) }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "Index",
+            format!(
+                "{p}\n{extra}\nfn main() {{ let mut xs = [Token(name: \"a\" + \"b\")]; print(xs[{{ let _ = take_one(mut xs); 0 }}]) }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "Slice",
+            format!(
+                "{p}\n{extra}\nfn main() {{ let xs = [\"a\" + \"b\"]; let _ = xs[{{ eat_arr(move xs) }}..1] }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "Assert",
+            format!(
+                "{p}\n{extra}\nfn main() {{ let s = \"a\" + \"b\"; assert(s == {{ let _ = eat_str(move s); \"z\" }}) }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "Call",
+            format!(
+                "{p}\n{extra}\nfn main() {{ let tok = Token(name: \"a\" + \"b\"); print(two_move(tok, move tok)) }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "CallValue",
+            format!(
+                "{p}\n{extra}\nfn main() {{ let f: (Token, move Token) -> i64 = two_move; let tok = Token(name: \"a\" + \"b\"); print(f(tok, move tok)) }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "InterfaceCall",
+            format!(
+                "{p}\n{extra}\nfn use_iface<T: Reader>(r: T, move tok: Token) -> i64 {{ r.take_two(tok, move tok) }}\nfn main() {{ let tok = Token(name: \"a\" + \"b\"); print(use_iface(Impl(), move tok)) }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "DynCall",
+            format!(
+                "{p}\n{extra}\nfn main() {{ let r: any Reader = Impl(); let tok = Token(name: \"a\" + \"b\"); print(r.take_two(tok, move tok)) }}"
+            ),
+            vec![Overlap],
+        ),
+        (
+            "MutCall",
+            format!(
+                "{p}\n{extra}\nfn main() {{ let mut tok = Token(name: \"a\" + \"b\"); print(two_mut(tok, mut tok)) }}"
+            ),
+            vec![Overlap],
+        ),
+    ];
+    check_rows("multi_operand_read_expr_kind_overlap", &probes);
+}
+
+#[test]
+fn interpolation_held_read_should_scale_linearly() {
+    // Base 16 grows 16x to 256 parts, more than 10x the two-part overlap minimum.
+    assert_near_linear_at(16, |n| {
+        let mut s = String::from(
+            "struct Token: NoCopy { name: string }\n\
+             extend Token: Display { fn to_string(self) -> string { self.name } }\n\
+             fn main() {\n",
+        );
+        for i in 0..n {
+            let _ = writeln!(s, "let t{i} = Token(name: \"a\" + \"b\")");
+        }
+        s.push_str("print(\"");
+        for i in 0..n {
+            let _ = write!(s, "{{t{i}}}");
+        }
+        s.push_str("\")\n}");
+        measure_steps(&s)
+    });
+
+    // Base 16 grows 16x to 256 repeated copyable reads followed by 256 copyable mutations.
+    assert_near_linear_at(16, |n| {
+        let mut s = String::from(
+            "struct Keep: NoCopy {}\n\
+             fn bump_str(mut x: string) -> i64 { x = \"z\"; 1 }\n\
+             fn main() {\n\
+             let _keep = Keep()\n\
+             let mut v = \"a\" + \"b\"\n\
+             print(\"",
+        );
+        for _ in 0..n {
+            s.push_str("{v}");
+        }
+        for _ in 0..n {
+            s.push_str("{bump_str(mut v)}");
+        }
+        s.push_str("\")\n}");
+        measure_steps(&s)
+    });
+}
