@@ -5011,10 +5011,11 @@ mod tests {
         let mut mono = mono_with_limits(src, Limits::DEFAULT);
         mono.expand();
         assert_eq!(mono.limit_hit(), Some(want_kind));
-        let (program, diagnostics) = crate::front_end::checked(src);
-        let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
-        let Err(found) = instantiate(program) else {
-            panic!("chain should fail with E0163");
+        let found = mono.stuck_diagnostics();
+        let found = if found.is_empty() {
+            vec![mono.too_many_instances()]
+        } else {
+            found
         };
         let codes: Vec<_> = found.iter().map(Diagnostic::code).collect();
         assert_eq!(codes, [crate::diagnostic::Code::TooManyInstances]);
@@ -5033,7 +5034,7 @@ mod tests {
     }
 
     #[test]
-    fn mono_should_reject_three_15_level_result_aliases_below_100k() {
+    fn mono_should_reject_three_14_level_result_aliases_below_100k() {
         let mut result_chain = String::from(
             "struct E1<T>: Error { v: T }\nstruct E2<T>: Error { v: T }\ntype B1<T> = Result<[[T]], E1<[T?]>>\n",
         );

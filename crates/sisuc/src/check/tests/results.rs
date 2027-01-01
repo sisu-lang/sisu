@@ -138,3 +138,22 @@ fn main() {
 ";
     codes(as_field, &[(Code::MethodNotField, (3, 17))]);
 }
+
+#[test]
+fn default_body_in_prelude_outside_lang_should_report_interface_body() {
+    // GIVEN a prelude interface requirement with a default method body
+    // WHEN the checker runs directly against that prelude
+    // THEN it reports E0146 because the body is not in `lang.sisu`
+    let prelude = prelude_program("interface I { fn m(self) -> i64 { 1 } }");
+    let src = "fn main() {}\n";
+    let (_, ds) = check_with_mode(
+        &parse_ok(src),
+        &prelude,
+        src,
+        &[],
+        tir::CompileMode::Check,
+        false,
+    );
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::InterfaceBody);
+}

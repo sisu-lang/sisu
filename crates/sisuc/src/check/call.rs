@@ -819,7 +819,8 @@ impl Checker<'_> {
                         c.stray_call(type_of(&checked), method.name, args);
                         return Err(value);
                     }
-                    // A built-in's generated `to_string`, `eq` and `less` report their own list.
+                    // A built-in's generated `to_string`, `eq` and `less` report their own list,
+                    // and a `lang.sisu` default method reports its own `E0137` in `invoke_default`.
                     deferred = !matches!(method.name.as_str(), "to_string" | "eq" | "less")
                         && type_of(&checked).map(array::innermost).is_some_and(|ty| {
                             matches!(
@@ -828,7 +829,7 @@ impl Checker<'_> {
                                     | TypeKind::String
                                     | TypeKind::Int(_)
                                     | TypeKind::Float(_)
-                            )
+                            ) && c.default_method_on(ty, method.name).is_none()
                         });
                     // A built-in's method takes no type arguments, so two that could be values
                     // were comparisons, of the method's result: the help calls one that takes
