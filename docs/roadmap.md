@@ -1145,7 +1145,7 @@ Each is small once its milestone's main feature exists:
   field lacks the interface, the error stands on the declaration, not on a
   distant `Map` key. `==` and `print` need no declaration: a
   copyable struct, enum or tuple has them when its fields do. Function values
-  have neither until "Equality, hashing and order" decides otherwise. The list
+  have no `==` (`E0047`) and print as `<(T1, T2) -> R>` (milestone 9). The list
   is fixed by the compiler: this replaces derive macros, not user code
   generation.
 - `mut self` requirements in interfaces (built with structs, part 2). A
@@ -1932,8 +1932,7 @@ on real systems software and self-hosting:
 - **Nested optionals.** Resolved in milestone 8
   ([ADR 0024](adr/0024-optionals-nest.md)): optionals nest, `??` and `if let`
   peel one layer, and `?.` flattens one.
-- **Equality, hashing and order.** Resolved in milestone 8, except for
-  function values:
+- **Equality, hashing and order.** Resolved in milestones 8 and 9:
   - Structs: [ADR 0046](adr/0046-structs-replace-classes.md) superseded
     [ADR 0022](adr/0022-classes-compare-by-identity.md). A copyable struct has
     generated `==` when every field has `Eq`.
@@ -1942,8 +1941,8 @@ on real systems software and self-hosting:
     itself and `-0.0 == 0.0`, and it gets no `Hash`.
   - `Hash`'s shape is decided for milestone 11:
     `interface Hash: Eq { fn hash(self, mut h: Hasher) }`.
-  - Function values: whether they have `==` and `print`, and so what a
-    struct that holds one gets.
+  - Function values: no `==` (`E0047`), and they print as `<(T1, T2) -> R>`
+    (milestone 9).
 - **Integer widths and wrapping.** Closed by
   [ADR 0056](adr/0056-number-types-convert-only-when-written.md) and
   [ADR 0059](adr/0059-bitwise-operators-precedence-and-shifts.md). All eight
