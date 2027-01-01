@@ -985,6 +985,12 @@ fn prelude_iterable_method_on_move_only_iterator_should_report_move_only_needs_c
             false,
         ),
         (
+            "plain self",
+            "extend Lines {\n    fn bad(self) -> i64 {\n        self.count()\n    }\n}\nfn main() {}",
+            (move_iter_line(3), 9),
+            false,
+        ),
+        (
             "temporary",
             "fn main() {\n    let _ = open_lines().count()\n}",
             (move_iter_line(2), 13),
@@ -1462,6 +1468,132 @@ fn mismatch_iterator_help_should_apply_only_to_top_level_distinct_iterators() {
         };
         assert_eq!(d.code(), Code::Mismatch, "row: {name}; {ds:?}");
         assert_eq!(d.help().is_some(), want_help, "row: {name}; {ds:?}");
+        assert!(
+            !d.span().in_prelude(),
+            "row: {name}; diagnostic should not point into prelude: {ds:?}"
+        );
+    }
+}
+
+#[test]
+fn function_field_on_iterator_or_iterable_should_beat_missing_extension_fallback() {
+    let cases = [
+        (
+            "copyable Iterator with sum field",
+            "\
+struct Words: Iterator {
+    type Item = string
+    left: i64
+    sum: () -> i64
+    fn next(mut self) -> string? {
+        if self.left == 0 { return None }
+        self.left -= 1
+        \"a\"
+    }
+}
+fn five() -> i64 { 5 }
+fn main() {
+    let w = Words(left: 1, sum: five)
+    print(w.sum())
+}
+",
+        ),
+        (
+            "move-only Iterator with count field",
+            "\
+struct Lines: NoCopy, Iterator {
+    type Item = string
+    left: i64
+    count: () -> i64
+    fn next(mut self) -> string? {
+        if self.left == 0 { return None }
+        self.left -= 1
+        \"a\"
+    }
+}
+fn five() -> i64 { 5 }
+fn main() {
+    let w = Lines(left: 1, count: five)
+    print(w.count())
+}
+",
+        ),
+        (
+            "Iterable struct with sum field",
+            "\
+struct Words: Iterator {
+    type Item = string
+    left: i64
+    fn next(mut self) -> string? {
+        if self.left == 0 { return None }
+        self.left -= 1
+        \"a\"
+    }
+}
+struct WordBag: Iterable {
+    type Item = string
+    type Iter = Words
+    sum: () -> i64
+    fn iter(self) -> Words { Words(left: 1) }
+}
+fn five() -> i64 { 5 }
+fn main() {
+    let b = WordBag(sum: five)
+    print(b.sum())
+}
+",
+        ),
+        (
+            "Iterable struct with count field",
+            "\
+struct Words: Iterator {
+    type Item = string
+    left: i64
+    fn next(mut self) -> string? {
+        if self.left == 0 { return None }
+        self.left -= 1
+        \"a\"
+    }
+}
+struct WordBag: Iterable {
+    type Item = string
+    type Iter = Words
+    count: () -> i64
+    fn iter(self) -> Words { Words(left: 1) }
+}
+fn five() -> i64 { 5 }
+fn main() {
+    let b = WordBag(count: five)
+    print(b.count())
+}
+",
+        ),
+    ];
+    for (name, src) in cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        assert!(ds.is_empty(), "row: {name}; diags: {ds:?}");
+    }
+}
+
+#[test]
+fn undirected_join_mismatch_iterator_help_should_fire_for_distinct_iterators() {
+    let cases = [
+        (
+            "if with filter and map",
+            "fn main() {\n    let xs = [1, 2]\n    let c = true\n    let it = if c { xs.filter(x => x > 0) } else { xs.map(x => x) }\n    print(it.count())\n}\n",
+        ),
+        (
+            "array with filter and map",
+            "fn main() {\n    let xs = [1, 2]\n    let a = [xs.filter(x => x > 0), xs.map(x => x)]\n    print(a.len())\n}\n",
+        ),
+    ];
+    for (name, src) in cases {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let [d] = ds.as_slice() else {
+            panic!("row: {name}; expected one diagnostic: {ds:?}");
+        };
+        assert_eq!(d.code(), Code::Mismatch, "row: {name}; {ds:?}");
+        assert!(d.help().is_some(), "row: {name}; {ds:?}");
         assert!(
             !d.span().in_prelude(),
             "row: {name}; diagnostic should not point into prelude: {ds:?}"
