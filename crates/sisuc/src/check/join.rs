@@ -4549,7 +4549,10 @@ mod tests {
     /// `if true { then } else { other }`, of the type `ty`.
     pub(super) fn if_else(then: tir::Expr, other: tir::Expr, ty: Type, n: usize) -> tir::Expr {
         let kind = ExprKind::If {
-            cond: Box::new(tir::Expr::new(ExprKind::Bool(true), Type::BOOL, at(n))),
+            clauses: vec![tir::CondClause::Cond {
+                expr: tir::Expr::new(ExprKind::Bool(true), Type::BOOL, at(n)),
+                cover: None,
+            }],
             then_block: block(then),
             else_block: Some(Box::new(block(other))),
             cover: None,
@@ -4570,7 +4573,10 @@ mod tests {
             ty: Type::UNIT,
         };
         let kind = ExprKind::If {
-            cond: Box::new(tir::Expr::new(ExprKind::Bool(true), Type::BOOL, at(n))),
+            clauses: vec![tir::CondClause::Cond {
+                expr: tir::Expr::new(ExprKind::Bool(true), Type::BOOL, at(n)),
+                cover: None,
+            }],
             then_block,
             else_block: None,
             cover: None,

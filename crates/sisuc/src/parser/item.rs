@@ -960,6 +960,7 @@ impl Parser<'_> {
             checked_end: None,
             recovered: Vec::new(),
             header: false,
+            stop_before_let: false,
             no_closure: false,
             pattern_site: PatternSite::Arm,
             warnings: Vec::new(),

@@ -2925,7 +2925,7 @@ impl Gen<'_> {
         let open_arm = open.as_ref().map(|_| self.pick(2));
         self.w.text("(if ");
         let cond_start = self.w.at();
-        let (cond, mut binding) = self.condition();
+        let (cond, mut binding, has_let) = self.condition();
         let cond_text = cond_start..self.w.at();
         let mut parts = vec![cond];
         let mut arms = Vec::new();
@@ -2991,7 +2991,7 @@ impl Gen<'_> {
         // With no expected type, the first branch types the `if`, so a `[]`, `None` or `7`
         // there would not be the `ty` it should.
         if open_arm.is_some() || !(synth && ty.inferred()) {
-            self.swap(cond_text, &arms);
+            self.swap(cond_text, &arms, has_let);
         }
         Info::of(&parts, size, true)
     }
@@ -3021,9 +3021,9 @@ impl Gen<'_> {
     /// Now and then swaps the arms of an `if` with the condition `cond` and the arms `arms`, if
     /// it has two, and negates the condition, in the rewritten copy (decision 2). A `let`
     /// condition has no negation.
-    pub(crate) fn swap(&mut self, cond: Range<usize>, arms: &[Range<usize>]) {
+    pub(crate) fn swap(&mut self, cond: Range<usize>, arms: &[Range<usize>], has_let: bool) {
         let [a, b] = arms else { return };
-        let plain = !self.w.out.rewritten[cond.clone()].starts_with("let ");
+        let plain = !has_let && !self.w.out.rewritten[cond.clone()].starts_with("let ");
         if plain
             && allowed(Rewrite::Swap, &Site::default())
             && self.rewrite_pick(8) == 7
@@ -3033,11 +3033,27 @@ impl Gen<'_> {
         }
     }
 
-    /// The head of an `if`: a condition, or `let p = e` of an optional `e` (`let_pattern`), and
-    /// what the first branch binds.
-    pub(crate) fn condition(&mut self) -> (Info, Option<Var>) {
+    /// The head of an `if`: a condition, `let p = e`, or a 2-clause `let`-chain, and what the
+    /// first branch binds, plus whether any clause is a `let`.
+    pub(crate) fn condition(&mut self) -> (Info, Option<Var>, bool) {
         if self.pick(4) != 3 || !self.spend(1) {
-            return (self.expr(&Ty::Bool, 0), None);
+            if self.pick(8) == 4 && self.spend(1) {
+                self.w.text("(");
+                self.expr(&Ty::Bool, 0);
+                self.w.text(") && ");
+                let payload = match self.bare_type() {
+                    Ty::Optional(payload) => *payload,
+                    ty => ty,
+                };
+                let (pattern, name) = self.let_pattern(&payload, true);
+                self.w.text(&format!("let {pattern} = "));
+                self.ctx.synth = true;
+                let value = self.expr(&Ty::Optional(Box::new(payload.clone())), MAX_SIZE);
+                let loops = self.cost.depth();
+                let binding = name.map(|name| Var::new(name, payload, false, value.size, 0, loops));
+                return (value, binding, true);
+            }
+            return (self.expr(&Ty::Bool, 0), None, false);
         }
         let payload = match self.bare_type() {
             Ty::Optional(payload) => *payload,
@@ -3049,7 +3065,18 @@ impl Gen<'_> {
         let value = self.expr(&Ty::Optional(Box::new(payload.clone())), MAX_SIZE);
         let loops = self.cost.depth();
         let binding = name.map(|name| Var::new(name, payload, false, value.size, 0, loops));
-        (value, binding)
+        if self.pick(3) == 0 && self.spend(1) {
+            self.w.text(" && (");
+            let pushed = binding.is_some();
+            if let Some(var) = binding {
+                self.scope.vars.push(var);
+            }
+            self.in_header(|g| g.expr(&Ty::Bool, 0));
+            let binding = if pushed { self.scope.vars.pop() } else { None };
+            self.w.text(")");
+            return (value, binding, true);
+        }
+        (value, binding, true)
     }
 
     /// `branch`, written below a later branch of an `if` that has no expected type if `untyped`.

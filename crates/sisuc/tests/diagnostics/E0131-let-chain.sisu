@@ -1,0 +1,14 @@
+// GIVEN an `if` `let`-chain whose every clause always matches
+// WHEN the compiler checks the program
+// THEN it reports E0131 across the chain's pattern span
+enum Wrap {
+    One(i64)
+}
+
+fn main() {
+    let w1 = Wrap.One(1)
+    let w2 = Wrap.One(2)
+    if let One(a) = w1 && let One(b) = w2 {
+        print(a + b)
+    }
+}

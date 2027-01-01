@@ -1,0 +1,243 @@
+use std::fmt::Write as _;
+
+use super::*;
+use crate::check::moves::MOVE_STEPS;
+use crate::mir::tests::assert_near_linear_at;
+
+fn check_src(src: &str) -> (Option<tir::Program>, Vec<Diagnostic>) {
+    crate::front_end::front_end(src)
+}
+
+// GIVEN an `if let` chain whose `else` block refers to a binding from the header
+// WHEN the front end checks the program
+// THEN it reports `E0033` for the unbound name
+#[test]
+fn let_chain_bindings_should_not_be_visible_in_else() {
+    let src = "\
+fn main() {
+    let o: i64? = Some(1)
+    if let a = o && a > 0 {
+        print(a)
+    } else {
+        print(a)
+    }
+}";
+    let (_, diags) = check_src(src);
+    let codes: Vec<_> = diags.iter().map(Diagnostic::code).collect();
+    assert_eq!(codes, vec![Code::BindingNotFound], "{diags:?}");
+}
+
+// GIVEN move-only structs and enums used in `if` and `while` `let`-chains
+// WHEN the move checker validates holds, partial moves, and loop-carried moves
+// THEN illegal moves report `E0188` or `E0184`, and clearing clause bindings allows loop reuse
+#[test]
+fn let_chain_nocopy_should_enforce_holds_partial_moves_and_loop_moves() {
+    let cases: &[(&str, &str, Vec<Code>)] = &[
+        (
+            "move held place in later clause",
+            "\
+struct Res: NoCopy { v: i64 }
+enum Pair { Both(Res, Res); One(Res) }
+fn check(p: Pair) -> bool { true }
+fn f(move p: Pair) {
+    if let Both(a, _) = p && check(move p) {
+        print(a.v)
+    }
+}
+fn main() {}",
+            vec![Code::Overlap],
+        ),
+        (
+            "move held place in body",
+            "\
+struct Res: NoCopy { v: i64 }
+enum Pair { Both(Res, Res); One(Res) }
+fn consume(p: Pair) {}
+fn f(move p: Pair) {
+    if let Both(a, _) = p && true {
+        consume(move p)
+    }
+}
+fn main() {}",
+            vec![Code::Overlap],
+        ),
+        (
+            "read conditionally moved place in else",
+            "\
+struct Res: NoCopy { v: i64 }
+fn consume(r: Res) {}
+fn f(cond: bool, move opt: Res?) {
+    if cond && let Some(r) = move opt {
+        consume(move r)
+    } else {
+        print(opt == None)
+    }
+}
+fn main() {}",
+            vec![Code::UseAfterMove],
+        ),
+        (
+            "read conditionally moved place after if",
+            "\
+struct Res: NoCopy { v: i64 }
+fn consume(r: Res) {}
+fn f(cond: bool, move opt: Res?) {
+    if cond && let Some(r) = move opt {
+        consume(move r)
+    }
+    print(opt == None)
+}
+fn main() {}",
+            vec![Code::UseAfterMove],
+        ),
+        (
+            "move outer local in while let chain",
+            "\
+struct Res: NoCopy { v: i64 }
+fn consume(r: Res) {}
+fn f(cond: bool, move outer: Res?) {
+    while cond && let Some(r) = move outer {
+        consume(move r)
+    }
+}
+fn main() {}",
+            vec![Code::UseAfterMove],
+        ),
+        (
+            "positive control clears clause bindings in while let chain",
+            "\
+struct Res: NoCopy { v: i64 }
+fn make() -> Res? { None }
+fn consume(r: Res) {}
+fn f(cond: bool) {
+    while cond && let Some(x) = make() {
+        consume(move x)
+    }
+}
+fn main() {}",
+            vec![],
+        ),
+    ];
+    for (label, src, want) in cases {
+        let (_, diags) = check_src(src);
+        let got: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(got, *want, "{label}: {diags:?}");
+    }
+}
+
+// GIVEN invalid `if` and `while` `let`-chain constructs
+// WHEN the front end checks each program
+// THEN each program reports the expected diagnostic code at the expected span
+#[test]
+fn let_chain_invalid_uses_should_report_expected_codes() {
+    let rows: &[(&str, &str, Code, &str)] = &[
+        (
+            "or after let",
+            "fn f(o: i64?, flag: bool) { if let x = o || flag { } }\nfn main() {}",
+            Code::LetChainOr,
+            "||",
+        ),
+        (
+            "or before let",
+            "fn f(o: i64?, flag: bool) { if flag || let x = o { } }\nfn main() {}",
+            Code::LetChainOr,
+            "||",
+        ),
+        (
+            "earlier or mixed with later let",
+            "fn f(a: bool, b: bool, o: i64?) { if a || b && let x = o { } }\nfn main() {}",
+            Code::LetChainOr,
+            "||",
+        ),
+        (
+            "or in while header",
+            "fn f(o: i64?, flag: bool) { while let x = o || flag { } }\nfn main() {}",
+            Code::LetChainOr,
+            "||",
+        ),
+        (
+            "all-irrefutable if let chain",
+            "enum W { One(i64) }\nfn f(w1: W, w2: W) { if let One(a) = w1 && let One(b) = w2 { print(a + b) } }\nfn main() {}",
+            Code::AlwaysMatches,
+            "One(a) = w1 && let One(b)",
+        ),
+        (
+            "all-irrefutable while let chain",
+            "enum W { One(i64) }\nfn f(w1: W, w2: W) { while let One(a) = w1 && let One(b) = w2 { break } }\nfn main() {}",
+            Code::AlwaysMatches,
+            "One(a) = w1 && let One(b)",
+        ),
+        (
+            "bare name on non-optional inside let chain",
+            "fn f(flag: bool) { if flag && let x = 5 { print(x) } }\nfn main() {}",
+            Code::UnwrapNeedsOptional,
+            "5",
+        ),
+        (
+            "let inside parentheses",
+            "fn f(o: i64?) { if (let x = o) { } }\nfn main() {}",
+            Code::Expected,
+            "let",
+        ),
+        (
+            "let under unary not",
+            "fn f(o: i64?) { if !let x = o { } }\nfn main() {}",
+            Code::Expected,
+            "let",
+        ),
+        (
+            "let in match guard",
+            "fn f(o: i64?) -> i64 { match 1 { n if let x = o => n\n _ => 0 } }\nfn main() {}",
+            Code::Expected,
+            "let",
+        ),
+    ];
+    for (label, src, code, needle) in rows {
+        let (_, diags) = check_src(src);
+        assert!(
+            !diags.is_empty(),
+            "{label}: expected diagnostic {code:?}, got none"
+        );
+        let first = &diags[0];
+        assert_eq!(first.code(), *code, "{label}: {diags:?}");
+        let got = &src[first.span().start()..first.span().end()];
+        assert!(
+            got.contains(needle) || needle.contains(got),
+            "{label}: expected span covering `{needle}`, got `{got}` ({diags:?})"
+        );
+    }
+}
+
+// GIVEN `n`-clause `if let` chains
+// WHEN the move checker analyzes them
+// THEN `MOVE_STEPS` scales near-linearly with `n`
+#[test]
+fn let_chain_move_checker_should_scale_near_linearly() {
+    let measure = |n: usize| {
+        let mut src = String::from(
+            "struct Res: NoCopy { v: i64 }\nfn make() -> Res? { None }\nfn main() {\n    if ",
+        );
+        for i in 0..n {
+            if i > 0 {
+                src.push_str(" && ");
+            }
+            let _ = write!(src, "let Some(x{i}) = make()");
+        }
+        src.push_str(" {\n        print(x0.v)\n    }\n}");
+        let parsed = parse_ok(&src);
+        let prelude = prelude_program(PRELUDE_SOURCE);
+        MOVE_STEPS.set(0);
+        let (_, diags) = check(&parsed, &prelude, &src, &[]);
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .collect();
+        assert!(errors.is_empty(), "n={n}: {errors:?}");
+        MOVE_STEPS.get()
+    };
+    assert_near_linear_at(16, measure);
+}

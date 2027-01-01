@@ -66,8 +66,16 @@ pub(super) fn read_jump(checked: Checked) -> Checked {
 fn missing_else(mut e: &ast::Expr) -> Option<bool> {
     loop {
         let (if_let, else_block) = match &e.kind {
-            ExprKind::If { else_block, .. } => (false, else_block),
-            ExprKind::IfLet { else_block, .. } => (true, else_block),
+            ExprKind::If {
+                clauses,
+                else_block,
+                ..
+            } => (
+                clauses
+                    .iter()
+                    .any(|c| matches!(c, ast::CondClause::Let { .. })),
+                else_block,
+            ),
             _ => return None,
         };
         let Some(block) = else_block else {
@@ -665,23 +673,10 @@ impl Checker<'_> {
             } => self.binary(e.span, (*op, *op_span), lhs, rhs, expected, (false, None)),
             ExprKind::Compare { operands, ops, .. } => self.compare(e.span, operands, ops),
             ExprKind::If {
-                cond,
+                clauses,
                 then_block,
                 else_block,
-            } => self.if_expr(e.span, cond, then_block, else_block.as_ref(), expected),
-            ExprKind::IfLet {
-                pattern,
-                value,
-                then_block,
-                else_block,
-            } => self.if_let(
-                e.span,
-                pattern,
-                value,
-                then_block,
-                else_block.as_ref(),
-                expected,
-            ),
+            } => self.if_expr(e.span, clauses, then_block, else_block.as_ref(), expected),
             ExprKind::Match {
                 keyword,
                 scrutinee,
@@ -1065,7 +1060,7 @@ impl Checker<'_> {
             return NoValueCause::Plain;
         }
         let name = match &e.kind {
-            ExprKind::If { .. } | ExprKind::IfLet { .. } => {
+            ExprKind::If { .. } => {
                 // A branch with no value of its own gives the `if` the value `unit`. Where an
                 // optional is wanted, an `if` without an `else` has no value (see `unlifted`).
                 let optional =
@@ -1652,9 +1647,7 @@ impl Checker<'_> {
                 ExprKind::ArrayFill { .. }
                 | ExprKind::Match { .. }
                 | ExprKind::Loop { breaks: true, .. } => true,
-                ExprKind::If { else_block, .. } | ExprKind::IfLet { else_block, .. } => {
-                    else_block.is_some()
-                }
+                ExprKind::If { else_block, .. } => else_block.is_some(),
                 ExprKind::Block(block) => {
                     super::tail(block).is_some_and(|tail| self.nested_join(tail))
                 }
@@ -1818,7 +1811,11 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
             ..
         } => {
             if else_block.is_none() && (lifted || has_value(then_block)) {
-                let if_let = matches!(e.kind, tir::ExprKind::IfSome { .. });
+                let if_let = if let tir::ExprKind::If { clauses, .. } = &e.kind {
+                    clauses.iter().any(tir::CondClause::is_let)
+                } else {
+                    matches!(e.kind, tir::ExprKind::IfSome { .. })
+                };
                 return Some((e.span, if_let));
             }
             tail(then_block).or_else(|| else_block.as_deref().and_then(tail))

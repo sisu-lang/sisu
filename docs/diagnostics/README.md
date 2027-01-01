@@ -210,6 +210,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0205](E0205.md) | error | wrong closure parameter mode |
 | [E0206](E0206.md) | error | syntax from another language |
 | [E0207](E0207.md) | error | binding in `is` pattern |
+| [E0208](E0208.md) | error | `||` mixed with `let` in a condition |
 | [E0209](E0209.md) | error | cannot infer an enum type for `.Variant` |
 | [W0001](W0001.md) | warning | unreachable code |
 | [W0002](W0002.md) | warning | variable that is never reassigned |

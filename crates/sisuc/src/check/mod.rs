@@ -4057,9 +4057,7 @@ impl Checker<'_> {
                 .zip(source.filter(|e| {
                     !matches!(
                         e.kind,
-                        ast::ExprKind::If { .. }
-                            | ast::ExprKind::IfLet { .. }
-                            | ast::ExprKind::Match { .. }
+                        ast::ExprKind::If { .. } | ast::ExprKind::Match { .. }
                     )
                 }))
                 .and_then(|(to, e)| {
@@ -4149,9 +4147,6 @@ fn without_else(e: &ast::Expr) -> bool {
     matches!(
         e.kind,
         ast::ExprKind::If {
-            else_block: None,
-            ..
-        } | ast::ExprKind::IfLet {
             else_block: None,
             ..
         }

@@ -211,15 +211,6 @@ fn written(qualifier: Option<&ast::Ident>, name: &ast::Ident) -> String {
     }
 }
 
-/// An empty block of type `unit`: the `_` arm an `if let` with no `else` lowers to.
-fn empty_block() -> tir::Block {
-    tir::Block {
-        stmts: Vec::new(),
-        value: None,
-        ty: Type::UNIT,
-    }
-}
-
 /// Where the value of `arm` is: its body, or the value of its block (see `value_span`).
 fn arm_value_span(arm: &ast::Arm) -> Span {
     match &arm.body.kind {
@@ -903,8 +894,9 @@ impl Checker<'_> {
                     self.keep_snapshot(snapshot);
                 }
                 // A `let` with no `else` reports its own error, which needs the same test.
+                // Multi-clause `let`-chains check irrefutability across the whole chain instead.
                 if let (Some(keyword), Some(ty), Ok((pattern, _))) = (keyword, ty, &checked)
-                    && !matches!(keyword, Unwrap::Let)
+                    && !matches!(keyword, Unwrap::Let | Unwrap::LetChain { .. })
                     && let ty = self.table.default_open(ty)
                     && !self.table.is_open_var(ty)
                     && self.always_matches(ty, pattern)
@@ -933,6 +925,21 @@ impl Checker<'_> {
             .and_then(|arm| arm.guard.as_ref())
             .map(|guard| self.expect(guard, Expectation::Required(Type::BOOL, Origin::None)));
         (bound, guard)
+    }
+
+    /// Returns whether a checked `LetPattern` always matches `value`.
+    pub(super) fn pattern_always_matches(&self, value: &LetValue, bound: &LetPattern) -> bool {
+        let (
+            LetValue::Match { ty: Some(ty), .. },
+            LetPattern::Match {
+                pattern: Ok((pat, _)),
+            },
+        ) = (value, bound)
+        else {
+            return false;
+        };
+        let ty = self.table.default_open(*ty);
+        !self.table.is_open_var(ty) && self.always_matches(ty, pat)
     }
 
     /// Whether `pattern`, checked at a position of the enum or optional type `ty`, matches every
@@ -2452,55 +2459,6 @@ impl Checker<'_> {
                 }
             }
             _ => {}
-        }
-    }
-
-    /// `if let pattern = value`'s lowering on an enum, given its checked parts: a `match` of
-    /// `pattern => then` and `_ => else`, or of `_ => {}` when there is no `else`.
-    pub(super) fn if_let_match(
-        &mut self,
-        scrutinee: tir::Expr,
-        (pattern, bindings): (tir::Pattern, Vec<tir::LocalId>),
-        then_block: tir::Block,
-        else_block: Option<tir::Block>,
-        cover: Option<Box<tir::BranchCover>>,
-    ) -> tir::ExprKind {
-        let span = pattern.span;
-        let other = tir::Pattern {
-            kind: tir::PatternKind::Wild,
-            span,
-        };
-        tir::ExprKind::Match {
-            temp: self.fresh(scrutinee.ty),
-            scrutinee: Box::new(scrutinee),
-            arms: vec![
-                tir::Arm {
-                    pattern,
-                    bindings,
-                    guard: None,
-                    body: then_block,
-                    reachable: true,
-                    made: false,
-                    cover_arm: None,
-                    cover_guard_false: None,
-                    cover_span: None,
-                    cover_guard_if: None,
-                },
-                tir::Arm {
-                    pattern: other,
-                    bindings: Vec::new(),
-                    guard: None,
-                    made: else_block.is_none(),
-                    body: else_block.unwrap_or_else(empty_block),
-                    reachable: true,
-                    cover_arm: None,
-                    cover_guard_false: None,
-                    cover_span: None,
-                    cover_guard_if: None,
-                },
-            ],
-            cover,
-            cover_header: None,
         }
     }
 }

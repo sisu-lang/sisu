@@ -229,8 +229,8 @@ impl Lowering<'_> {
             BorrowedPlace::Diverged => return None,
             BorrowedPlace::NotBorrowable => {
                 let optional = self.temp_of(scrutinee)?;
-                return self.branches(
-                    super::BranchTerm::Present(optional),
+                return self.branch_present(
+                    optional,
                     Some((bind, optional, false)),
                     then_block,
                     else_block,
@@ -248,8 +248,8 @@ impl Lowering<'_> {
             value: Rvalue::Borrow(place),
         });
         self.scope.push((optional, true));
-        let value = self.branches(
-            super::BranchTerm::Present(optional),
+        let value = self.branch_present(
+            optional,
             Some((bind, optional, true)),
             then_block,
             else_block,
@@ -1393,6 +1393,273 @@ impl Lowering<'_> {
         self.current = Some(join);
         Some(result)
     }
+
+    /// Lowers one `CondClause` of an `If` chain. Returns `false` if evaluation or matching
+    /// cannot continue to the next clause (diverged or always-failing).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles Cond, LetSome, and LetPattern clauses with own-failure cleanup and box reuse"
+    )]
+    pub(super) fn lower_if_clause(
+        &mut self,
+        clause: &crate::tir::CondClause,
+        frames: &mut Vec<ClauseCleanup>,
+        guarded_to_clear: &mut Vec<LocalId>,
+        seeds: &mut Vec<(LocalId, Vec<(Inline, usize)>)>,
+        else_entry: &mut Option<BlockId>,
+    ) -> bool {
+        let clause_cover = clause.cover();
+        match clause {
+            crate::tir::CondClause::Cond { expr, .. } => {
+                let Some(cond) = self.operand(expr) else {
+                    return false;
+                };
+                let then_bb = self.new_block();
+                let else_id = if self.verify {
+                    clause_cover.and_then(|c| c.else_id)
+                } else {
+                    None
+                };
+                let fail_bb = if else_id.is_some() {
+                    self.new_block()
+                } else {
+                    self.resolve_fail(frames, else_entry)
+                };
+                self.terminate(Terminator::Branch {
+                    cond,
+                    then: then_bb,
+                    else_: fail_bb,
+                });
+                if let Some(id) = else_id {
+                    self.current = Some(fail_bb);
+                    self.push(Statement::Cover(id));
+                    let target = self.resolve_fail(frames, else_entry);
+                    self.goto(target);
+                }
+                self.current = Some(then_bb);
+                self.cover(clause_cover.and_then(|c| c.then_id));
+                true
+            }
+            crate::tir::CondClause::LetSome {
+                bind, scrutinee, ..
+            } => {
+                let clause_scope_mark = self.scope.len();
+                let (optional, borrowed) = match self.borrowed_place(scrutinee) {
+                    BorrowedPlace::Diverged => return false,
+                    BorrowedPlace::NotBorrowable => {
+                        let Some(optional) = self.temp_of(scrutinee) else {
+                            return false;
+                        };
+                        (optional, false)
+                    }
+                    BorrowedPlace::Place(place) => {
+                        let optional = self.temp(scrutinee.ty);
+                        self.owners.insert(optional, place.local);
+                        self.push(Statement::Assign {
+                            dest: Some(optional),
+                            value: Rvalue::Borrow(place),
+                        });
+                        self.scope.push((optional, true));
+                        (optional, true)
+                    }
+                };
+                let then_bb = self.new_block();
+                let else_id = if self.verify {
+                    clause_cover.and_then(|c| c.else_id)
+                } else {
+                    None
+                };
+                let own_release = borrowed;
+                let fail_bb = if else_id.is_some() || own_release {
+                    self.new_block()
+                } else {
+                    self.resolve_fail(frames, else_entry)
+                };
+                self.terminate(Terminator::IfPresent {
+                    optional,
+                    some: then_bb,
+                    none: fail_bb,
+                });
+                if else_id.is_some() || own_release {
+                    self.current = Some(fail_bb);
+                    if borrowed {
+                        self.push(Statement::End(optional));
+                    }
+                    if let Some(id) = else_id {
+                        self.push(Statement::Cover(id));
+                    }
+                    let target = self.resolve_fail(frames, else_entry);
+                    self.goto(target);
+                }
+                self.current = Some(then_bb);
+                self.cover(clause_cover.and_then(|c| c.then_id));
+                self.bind_payload(*bind, optional, borrowed);
+                if borrowed {
+                    guarded_to_clear.push(*bind);
+                }
+                let entries = self.scope[clause_scope_mark..].to_vec();
+                if !entries.is_empty() {
+                    frames.push(ClauseCleanup {
+                        entries,
+                        block: None,
+                    });
+                }
+                true
+            }
+            crate::tir::CondClause::LetPattern {
+                pattern,
+                bindings,
+                scrutinee,
+                ..
+            } => {
+                let clause_scope_mark = self.scope.len();
+                let borrowed = match self.borrowed_place(scrutinee) {
+                    BorrowedPlace::Diverged => return false,
+                    BorrowedPlace::NotBorrowable => None,
+                    BorrowedPlace::Place(place) => Some(place),
+                };
+                let borrows = borrowed.is_some();
+                let seed = (borrowed.as_ref())
+                    .filter(|place| {
+                        place.projections.is_empty()
+                            && matches!(scrutinee.ty.kind(), TypeKind::Enum(..))
+                            && self.borrowed.get(place.local.0) == Some(&true)
+                            && !self.is_move_only(scrutinee.ty)
+                    })
+                    .map(|place| place.local)
+                    .filter(|&local| {
+                        self.frames.is_empty() && self.mentions.last_in(local, scrutinee)
+                    });
+                let temp = self.temp(scrutinee.ty);
+                let (place, counted) = if let Some(place) = borrowed {
+                    (place, false)
+                } else {
+                    self.locals[temp.0].scope = self.here();
+                    if self.into(scrutinee, Dest::Local(temp)).is_none() {
+                        return false;
+                    }
+                    (whole(temp), self.locals[temp.0].counted)
+                };
+                if counted && self.tracks_scope(temp) {
+                    self.scope.push((temp, false));
+                }
+                for &binding in bindings {
+                    self.owners.insert(binding, place.local);
+                }
+                let start = self.here();
+                for &binding in bindings {
+                    self.locals[binding.0].scope = start;
+                }
+                let guards = self.guard.len();
+                self.open_guards(bindings);
+                let mut or_tried = FxHashMap::default();
+                let fail = self.target(Kind::Fail);
+                let _ = self.test(pattern, &place, scrutinee.ty, fail, &mut or_tried);
+                let pass_bb = self.current;
+
+                // Own-failure edge: end uncommitted borrows, release own scrutinee temp, cover,
+                // then jump through the reverse-drop cleanup chain for prior clauses.
+                if let Some(fail_bb) = self.targets[fail.0].block {
+                    self.blocks[fail_bb.0]
+                        .stmts
+                        .extend(bindings.iter().map(|&binding| Statement::End(binding)));
+                    self.current = Some(fail_bb);
+                    if counted {
+                        if self.tracks_scope(temp) {
+                            self.push(Statement::ScopeRelease(temp));
+                        } else {
+                            self.push(Statement::Release(temp));
+                        }
+                    }
+                    self.cover(clause_cover.and_then(|c| c.else_id));
+                    let target = self.resolve_fail(frames, else_entry);
+                    self.goto(target);
+                }
+
+                self.current = pass_bb;
+                let parts = if counted
+                    && (matches!(scrutinee.ty.kind(), TypeKind::Enum(..))
+                        || (matches!(scrutinee.ty.kind(), TypeKind::Optional(..))
+                            && self.is_move_only(scrutinee.ty)))
+                {
+                    self.parts(pattern, &place, scrutinee.ty, bindings)
+                } else {
+                    None
+                };
+                if parts.is_none()
+                    && counted
+                    && self.is_move_only(scrutinee.ty)
+                    && self.needs_move_or(pattern, scrutinee.ty, bindings)
+                {
+                    self.close_guards(guards);
+                    self.commit_move_or(temp, pattern, &place, scrutinee.ty, bindings, &or_tried);
+                } else {
+                    self.commit(temp, counted, borrows, guards, bindings, parts);
+                }
+                if borrows {
+                    guarded_to_clear.extend(bindings.iter().copied());
+                }
+                self.cover(clause_cover.and_then(|c| c.then_id));
+                if let Some(param) = seed {
+                    let noted = self.noted(pattern, &place, scrutinee.ty, bindings);
+                    seeds.push((param, noted));
+                }
+                let entries = self.scope[clause_scope_mark..].to_vec();
+                if !entries.is_empty() {
+                    frames.push(ClauseCleanup {
+                        entries,
+                        block: None,
+                    });
+                }
+                true
+            }
+        }
+    }
+
+    /// Lazily realizes the `O(n)` reverse-drop cleanup chain for committed clause bindings
+    /// leading to `else_entry`.
+    // shortcut: copyable counted bindings rely on `mir::drops` last-use releases on failure edges
+    // rather than explicit cleanup blocks (ADR 0067), matching nested `if let` today.
+    fn resolve_fail(
+        &mut self,
+        frames: &mut [ClauseCleanup],
+        else_entry: &mut Option<BlockId>,
+    ) -> BlockId {
+        let saved = self.current;
+        let mut target = None;
+        let mut start = 0;
+        for i in (0..frames.len()).rev() {
+            if let Some(bb) = frames[i].block {
+                target = Some(bb);
+                start = i + 1;
+                break;
+            }
+        }
+        let mut next =
+            target.unwrap_or_else(|| *else_entry.get_or_insert_with(|| self.new_block()));
+        for frame in &mut frames[start..] {
+            let bb = self.new_block();
+            self.current = Some(bb);
+            for &(local, borrowed) in frame.entries.iter().rev() {
+                self.push(if borrowed {
+                    Statement::End(local)
+                } else {
+                    Statement::ScopeRelease(local)
+                });
+            }
+            self.goto(next);
+            frame.block = Some(bb);
+            next = bb;
+        }
+        self.current = saved;
+        next
+    }
+}
+
+/// Committed scope entries for one `let`-chain clause and its lazy cleanup block.
+pub(super) struct ClauseCleanup {
+    entries: Vec<(LocalId, bool)>,
+    block: Option<BlockId>,
 }
 
 /// The value of `tried` that names the alternative `index`.

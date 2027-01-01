@@ -1344,14 +1344,28 @@ mod tests {
         );
         // AND at least one generated call in `main` is wrapped with `@b<n>`/`@a<n>`
         let lines: Vec<&str> = main.lines().collect();
-        let wraps_call = lines.windows(3).any(|w| {
-            w[0].trim_start().starts_with("print(\"@b")
-                && w[2].trim_start().starts_with("print(\"@a")
-                && !w[1].contains("keep_id(")
-                && !w[1].contains("keep_any(")
-                && !w[1].contains("keep_bump(")
-                && !w[1].contains("keep_copy.bump(")
-                && !w[1].contains("shapes()")
+        let wraps_call = lines.iter().enumerate().any(|(i, line)| {
+            let trimmed = line.trim_start();
+            let Some(id) = trimmed
+                .strip_prefix("print(\"@b")
+                .and_then(|rest| rest.split_once(' ').map(|(id, _)| id))
+            else {
+                return false;
+            };
+            let end_prefix = format!("print(\"@a{id} ");
+            let Some(end) = lines[i + 1..]
+                .iter()
+                .position(|l| l.trim_start().starts_with(&end_prefix))
+            else {
+                return false;
+            };
+            let body = lines[i + 1..i + 1 + end].join("\n");
+            !body.is_empty()
+                && !body.contains("keep_id(")
+                && !body.contains("keep_any(")
+                && !body.contains("keep_bump(")
+                && !body.contains("keep_copy.bump(")
+                && !body.contains("shapes()")
         });
         assert!(
             wraps_call,

@@ -458,6 +458,26 @@ pub(crate) struct Block {
     pub(crate) span: Span,
 }
 
+/// One clause of an `if` or `while` header: a boolean expression or `let pattern = value`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CondClause {
+    Cond(Expr),
+    Let {
+        let_kw: Span,
+        pattern: Pattern,
+        value: Expr,
+    },
+}
+
+impl CondClause {
+    /// The expression evaluated by this clause (`cond` or `value`).
+    pub(crate) fn expr(&self) -> &Expr {
+        match self {
+            CondClause::Cond(expr) | CondClause::Let { value: expr, .. } => expr,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Stmt {
     pub(crate) kind: StmtKind,
@@ -490,20 +510,12 @@ pub(crate) enum StmtKind {
         value: Expr,
         else_block: Option<Block>,
     },
-    /// `while cond { body }`; `keyword` is the `while` token's span. Each loop's `label` is its
-    /// loop label.
+    /// `while clauses { body }`; `keyword` is the `while` token's span. Each loop's `label` is
+    /// its loop label.
     While {
         label: Option<Ident>,
         keyword: Span,
-        cond: Expr,
-        body: Block,
-    },
-    /// `while let pattern = value { body }`.
-    WhileLet {
-        label: Option<Ident>,
-        keyword: Span,
-        pattern: Pattern,
-        value: Expr,
+        clauses: Vec<CondClause>,
         body: Block,
     },
     /// `for name in source { body }`.
@@ -691,17 +703,10 @@ pub(crate) enum ExprKind {
     /// `a..b` and its forms. The checker accepts it as a `for` source, an index or a string's
     /// `get` argument.
     Range(Range),
-    /// `else if` is an `else_block` holding one `Expr` statement with the inner `if`.
+    /// `if clauses { then } else { else }`; `else if` and `else if let` fold into an `else_block`
+    /// holding one `Expr` statement with the inner `if`.
     If {
-        cond: Box<Expr>,
-        then_block: Block,
-        else_block: Option<Block>,
-    },
-    /// `if let pattern = value { then } else { else }`; `else if` and `else if let` fold into
-    /// `else_block` as for `If`.
-    IfLet {
-        pattern: Pattern,
-        value: Box<Expr>,
+        clauses: Vec<CondClause>,
         then_block: Block,
         else_block: Option<Block>,
     },
@@ -1070,6 +1075,17 @@ impl fmt::Display for TypeExpr {
         }
         Ok(())
     }
+}
+
+/// Writes each `CondClause` after a space.
+fn fmt_cond_clauses(f: &mut fmt::Formatter<'_>, clauses: &[CondClause]) -> fmt::Result {
+    for clause in clauses {
+        match clause {
+            CondClause::Cond(expr) => write!(f, " {expr}")?,
+            CondClause::Let { pattern, value, .. } => write!(f, " (let {pattern} {value})")?,
+        }
+    }
+    Ok(())
 }
 
 /// Writes each item after a space.
@@ -1565,15 +1581,21 @@ impl fmt::Display for Stmt {
                 }
             }
             StmtKind::While {
-                label, cond, body, ..
-            } => write!(f, "(while{} {cond} {body})", Label(label)),
-            StmtKind::WhileLet {
                 label,
-                pattern,
-                value,
+                clauses,
                 body,
                 ..
-            } => write!(f, "(while-let{} {pattern} {value} {body})", Label(label)),
+            } => match clauses.as_slice() {
+                [CondClause::Cond(cond)] => write!(f, "(while{} {cond} {body})", Label(label)),
+                [CondClause::Let { pattern, value, .. }] => {
+                    write!(f, "(while-let{} {pattern} {value} {body})", Label(label))
+                }
+                _ => {
+                    write!(f, "(while{} (&&", Label(label))?;
+                    fmt_cond_clauses(f, clauses)?;
+                    write!(f, ") {body})")
+                }
+            },
             StmtKind::For {
                 label,
                 name,
@@ -1727,23 +1749,21 @@ impl fmt::Display for Expr {
             ExprKind::Index { base, index } => write!(f, "(index {base} {index})"),
             ExprKind::Range(range) => range.fmt(f),
             ExprKind::If {
-                cond,
+                clauses,
                 then_block,
                 else_block,
             } => {
-                write!(f, "(if {cond} {then_block}")?;
-                if let Some(else_block) = else_block {
-                    write!(f, " {else_block}")?;
+                match clauses.as_slice() {
+                    [CondClause::Cond(cond)] => write!(f, "(if {cond} {then_block}")?,
+                    [CondClause::Let { pattern, value, .. }] => {
+                        write!(f, "(if-let {pattern} {value} {then_block}")?;
+                    }
+                    _ => {
+                        f.write_str("(if (&&")?;
+                        fmt_cond_clauses(f, clauses)?;
+                        write!(f, ") {then_block}")?;
+                    }
                 }
-                f.write_str(")")
-            }
-            ExprKind::IfLet {
-                pattern,
-                value,
-                then_block,
-                else_block,
-            } => {
-                write!(f, "(if-let {pattern} {value} {then_block}")?;
                 if let Some(else_block) = else_block {
                     write!(f, " {else_block}")?;
                 }
@@ -1944,14 +1964,14 @@ mod tests {
                 stmt(StmtKind::While {
                     label: None,
                     keyword: sp(),
-                    cond: cmp.clone(),
+                    clauses: vec![CondClause::Cond(cmp.clone())],
                     body: block(vec![]),
                 }),
                 stmt(StmtKind::Expr(expr(ExprKind::If {
-                    cond: Box::new(expr(ExprKind::Unary {
+                    clauses: vec![CondClause::Cond(expr(ExprKind::Unary {
                         op: UnaryOp::Not,
                         operand: Box::new(expr(ExprKind::Bool(true))),
-                    })),
+                    }))],
                     then_block: block(vec![stmt(StmtKind::Expr(expr(ExprKind::Return {
                         keyword: Span::new(0, 0),
                         value: None,

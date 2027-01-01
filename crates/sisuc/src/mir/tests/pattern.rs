@@ -639,10 +639,10 @@ fn borrowed_if_let_exits_should_end_its_temporary() {
     }
 }
 
-/// A borrowed `if let` whose arms both return has no join: each `return` ends the optional
-/// once, and nothing else ends it.
+/// A borrowed `if let` whose arms both return has no join: the `then` return ends the optional
+/// once, and the `none` edge ends it once before `else` runs.
 #[test]
-fn borrowed_if_let_with_no_join_ends_the_optional_at_each_return() {
+fn borrowed_if_let_with_no_join_should_end_optional_twice() {
     let src = "fn size(q: string?) -> i64 {\n    if let s = q {\n        return s.len()\n    } else {\n        return 0\n    }\n}";
     has(&built(src), "size", &["fn size(q#0: borrow string?)"]);
     let f = built_function(src, "size");
@@ -660,9 +660,6 @@ fn borrowed_if_let_with_no_join_ends_the_optional_at_each_return() {
         .expect("`q` should be borrowed into a temporary");
     let returns = blocks_where(&f, |term| matches!(term, Terminator::Return(_)));
     assert_eq!(returns.len(), 2, "{f:?}");
-    for &block in &returns {
-        assert_eq!(ends(&f, block, optional), 1, "bb{}: {f:?}", block.0);
-    }
     let all = (0..f.blocks.len())
         .map(|b| ends(&f, BlockId(b), optional))
         .sum::<usize>();

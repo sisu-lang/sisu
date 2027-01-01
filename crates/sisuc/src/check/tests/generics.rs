@@ -8478,7 +8478,10 @@ fn open_assoc_join_should_handle_deep_nesting_on_small_stack() {
             };
             root = tir::Expr::new(
                 tir::ExprKind::If {
-                    cond: Box::new(cond),
+                    clauses: vec![tir::CondClause::Cond {
+                        expr: cond,
+                        cover: None,
+                    }],
                     then_block,
                     else_block: Some(Box::new(else_block)),
                     cover: None,
@@ -9676,7 +9679,10 @@ fn each_loop_break_expr_mut_should_fit_small_stack() {
             let else_val = Box::new(tir::Expr::new(tir::ExprKind::Int(0), Type::I64, span));
             root = tir::Expr::new(
                 tir::ExprKind::If {
-                    cond,
+                    clauses: vec![tir::CondClause::Cond {
+                        expr: *cond,
+                        cover: None,
+                    }],
                     then_block: tir::Block {
                         stmts: Vec::new(),
                         value: Some(Box::new(root)),

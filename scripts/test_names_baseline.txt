@@ -89,12 +89,9 @@ crates/sisuc/src/check/tests/mod.rs::loop_tail_is_not_the_block_value
 crates/sisuc/src/check/tests/mod.rs::lowers_coalesce
 crates/sisuc/src/check/tests/mod.rs::lowers_compound_assign
 crates/sisuc/src/check/tests/mod.rs::lowers_continue
-crates/sisuc/src/check/tests/mod.rs::lowers_else_if_let
-crates/sisuc/src/check/tests/mod.rs::lowers_if_let
 crates/sisuc/src/check/tests/mod.rs::lowers_not_equal
 crates/sisuc/src/check/tests/mod.rs::lowers_safe_field
 crates/sisuc/src/check/tests/mod.rs::lowers_safe_method_with_an_argument
-crates/sisuc/src/check/tests/mod.rs::lowers_while_let
 crates/sisuc/src/check/tests/mod.rs::lowers_while_to_loop
 crates/sisuc/src/check/tests/mod.rs::missing_binding_suggests_the_closest_open_binding
 crates/sisuc/src/check/tests/mod.rs::missing_function_suggests_the_closest
@@ -108,7 +105,6 @@ crates/sisuc/src/check/tests/mod.rs::none_on_the_left_takes_the_other_type
 crates/sisuc/src/check/tests/mod.rs::optional_value_after_payload_widens_the_loop
 crates/sisuc/src/check/tests/mod.rs::shadowing_makes_two_locals
 crates/sisuc/src/check/tests/mod.rs::spills_call_argument
-crates/sisuc/src/check/tests/mod.rs::spills_class_optional_before_exit_in_if_let
 crates/sisuc/src/check/tests/mod.rs::spills_every_operand_through_the_last_exit
 crates/sisuc/src/check/tests/mod.rs::spills_for_an_exit_in_a_nested_assignment
 crates/sisuc/src/check/tests/mod.rs::spills_keep_source_order
@@ -117,7 +113,6 @@ crates/sisuc/src/check/tests/mod.rs::unknown_optional_type_underlines_the_name
 crates/sisuc/src/check/tests/mod.rs::widening_leaves_a_never_value_unwrapped
 crates/sisuc/src/check/tests/mod.rs::widening_walk_enters_only_crossed_loops
 crates/sisuc/src/check/tests/mod.rs::wraps_a_value_beside_an_optional_call
-crates/sisuc/src/check/tests/mod.rs::wraps_an_if_let_binding_beside_none
 crates/sisuc/src/check/tests/patterns.rs::already_converted_match_stays_grouped
 crates/sisuc/src/check/tests/patterns.rs::forty_alternatives
 crates/sisuc/src/check/tests/patterns.rs::gap_help
@@ -603,7 +598,6 @@ crates/sisuc/src/mir/tests/pattern.rs::binding_moves_from_a_copied_scrutinee
 crates/sisuc/src/mir/tests/pattern.rs::binding_returned_from_a_borrowed_if_let_makes_the_parameter_owned
 crates/sisuc/src/mir/tests/pattern.rs::binding_returned_from_a_borrowed_match_makes_the_parameter_owned
 crates/sisuc/src/mir/tests/pattern.rs::borrowed_arm_exits_end_its_bindings
-crates/sisuc/src/mir/tests/pattern.rs::borrowed_if_let_with_no_join_ends_the_optional_at_each_return
 crates/sisuc/src/mir/tests/pattern.rs::guard_false_goes_to_next_arm_or_retry
 crates/sisuc/src/mir/tests/pattern.rs::ifsome_moves_the_payload
 crates/sisuc/src/mir/tests/pattern.rs::literals_switch_on_the_value

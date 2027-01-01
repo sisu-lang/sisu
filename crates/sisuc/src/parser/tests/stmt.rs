@@ -1617,3 +1617,34 @@ fn mut_at_a_statement_start_should_be_expected_with_no_fix() {
         assert_eq!(fix_edits(&d), None, "{src}");
     }
 }
+
+// GIVEN a `let`-chain header containing `return` or `break` before `&& let` or `&& cond`
+// WHEN the parser parses it without parentheses around the jump
+// THEN `jump_value` clears `stop_before_let` so the jump binds across the trailing `&&`
+#[test]
+fn jump_in_let_chain_header_should_bind_across_and_let() {
+    let src =
+        "fn f(o: i64?, p: i64?) -> i64 { if (o ?? return 0) == 0 && let y = p { y } else { 1 } }";
+    let parsed = parse(lex(src).expect("source should lex"), false);
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "{src}: {:?}",
+        parsed.diagnostics
+    );
+    for src in [
+        "fn f(o: bool?, p: i64?) { if o ?? return false && let y = p { } }",
+        "fn f(o: i64?, p: i64?) { if let x = o ?? return 0 && let y = p { } }",
+    ] {
+        let d = parse_diagnostic(src);
+        assert_eq!(d.code(), Code::Expected, "{src}: {d:?}");
+        assert_eq!(&src[d.span().start()..d.span().end()], "let", "{src}");
+    }
+    let src = "fn f(o: i64?) { if let x = o ?? return 0 && x > 0 { } }";
+    let parsed = parse(lex(src).expect("source should lex"), false);
+    let printed = parsed.program.to_string();
+    assert!(
+        parsed.diagnostics.is_empty() && printed.contains("(return (&& 0 (> x 0)))"),
+        "{src}: got `{printed}` diags={:?}",
+        parsed.diagnostics
+    );
+}

@@ -259,6 +259,7 @@ codes! {
     ClosureParamMode = "E0205",
     ForeignSyntax = "E0206",
     BindingInIs = "E0207",
+    LetChainOr = "E0208",
     DotVariantNeedsEnum = "E0209",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
@@ -741,6 +742,8 @@ pub(crate) enum DiagnosticKind {
         at: Span,
         suggestion: Option<Suggestion>,
     },
+    /// An unparenthesized `||` mixed with `let` in an `if` or `while` condition (`E0208`).
+    LetChainOr { at: Span },
     /// A `.Variant` expression that cannot resolve an enum type, expects a non-enum, or writes
     /// type arguments (`E0209`).
     DotVariantNeedsEnum { form: DotVariantForm, at: Span },
@@ -2211,13 +2214,17 @@ pub(crate) enum Unwrap {
     Let,
     /// An `is` pattern expression.
     Is,
+    /// A multi-clause `let`-chain in `if` or `while` where every clause always matches.
+    LetChain {
+        is_while: bool,
+    },
 }
 
 impl Unwrap {
     pub(crate) fn word(self) -> &'static str {
         match self {
-            Unwrap::IfLet => "if let",
-            Unwrap::WhileLet => "while let",
+            Unwrap::IfLet | Unwrap::LetChain { is_while: false } => "if let",
+            Unwrap::WhileLet | Unwrap::LetChain { is_while: true } => "while let",
             Unwrap::LetElse => "let ... else",
             Unwrap::Let => "let",
             Unwrap::Is => "is",
@@ -6004,6 +6011,12 @@ impl From<DiagnosticKind> for Diagnostic {
                 };
                 Diagnostic::coded(code, at, format!("`is` cannot bind `{name}`")).with_help(help)
             }
+            DiagnosticKind::LetChainOr { at } => Diagnostic::coded(
+                code,
+                at,
+                "`||` cannot mix with `let` in a condition",
+            )
+            .with_help("put parentheses around `||` conditions, such as `(a || b)`"),
             DiagnosticKind::DotVariantNeedsEnum { form, at } => match form {
                 DotVariantForm::Unknown {
                     name,
@@ -8791,13 +8804,16 @@ impl From<DiagnosticKind> for Diagnostic {
                         }
                     }
                 }
-                Unwrap::WhileLet => Diagnostic::coded(
+                Unwrap::WhileLet | Unwrap::LetChain { is_while: true } => Diagnostic::coded(
                     code,
                     at,
                     "`while let` always matches here, so the pattern never ends the loop",
                 ),
                 Unwrap::Let => unreachable!("a `let` with no `else` reports E0174, not E0131"),
                 Unwrap::Is => Diagnostic::coded(code, at, "`is` always matches here"),
+                Unwrap::LetChain { is_while: false } => {
+                    Diagnostic::coded(code, at, "`if let` always matches here")
+                }
             },
             DiagnosticKind::ForeignRange { form, at } => match form {
                 ForeignRange::Exclusive { start, end, remove } => {

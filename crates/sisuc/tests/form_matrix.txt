@@ -1231,3 +1231,8 @@ assert($)
 assert($, "msg")
 assert($ == k)
 assert(true, $)
+# `let`-chains in `if` and `while` headers.
+if let _x = $ && true {}
+if c && let _x = $ {}
+if let _x = $ && let _y = Some(1) {}
+while let _x = $ && false {}

@@ -11,9 +11,10 @@ use super::{
     is_failed_some, is_jumped, value_span,
 };
 use crate::ast;
-use crate::diagnostic::Unwrap;
+use crate::diagnostic::{DiagnosticKind, Plain, Unwrap};
 use crate::source::Span;
 use crate::tir::{self, Type, TypeKind};
+use rustc_hash::FxHashMap;
 
 /// `span`, the span of an `if` with no `else`, when its `then` block has a value: such an `if` has
 /// none (see `Poisoned::valueless`). `if_let` says that it is an `if let`, and goes with it.
@@ -108,9 +109,78 @@ impl Checker<'_> {
         })
     }
 
-    /// Without an `else`, `unit`. With one, the branches joined (see `branches`), also when the
-    /// condition failed.
+    /// Checks an `if` or `if let` chain expression over `clauses`. Without an `else`, its type is
+    /// `unit`. With one, the branches join (see `branches`), also when a header clause failed.
     pub(super) fn if_expr(
+        &mut self,
+        span: Span,
+        clauses: &[ast::CondClause],
+        then_block: &ast::Block,
+        else_block: Option<&ast::Block>,
+        expected: Expectation,
+    ) -> Checked {
+        if let [ast::CondClause::Cond(cond)] = clauses {
+            return self.if_cond_single(span, cond, then_block, else_block, expected);
+        }
+        if let [ast::CondClause::Let { pattern, value, .. }] = clauses {
+            return self.if_let_single(span, pattern, value, then_block, else_block, expected);
+        }
+        let dropped = self.body.hints.flags.dropped == Some(span);
+        let has_let = clauses
+            .iter()
+            .any(|c| matches!(c, ast::CondClause::Let { .. }));
+        let (checked_clauses, mut header_scopes, head_part) =
+            self.check_cond_clauses(clauses, false);
+        let (then, other, ty) = self.branches(
+            span,
+            (then_block, else_block),
+            (expected, dropped, head_part.is_some()),
+            |_| None,
+            |c, expected| {
+                let count = header_scopes.len();
+                c.body.state.scopes.append(&mut header_scopes);
+                let block = c.block(then_block, expected);
+                header_scopes.extend(
+                    c.body
+                        .state
+                        .scopes
+                        .drain(c.body.state.scopes.len() - count..),
+                );
+                block
+            },
+        );
+        for scope in header_scopes {
+            self.body.state.scopes.push(scope);
+            self.pop_scope();
+        }
+        let valueless = valueless_join((span, has_let), else_block, &then);
+        let part = head_part
+            .or_else(|| then.as_ref().err().map(Poisoned::reported))
+            .or_else(|| {
+                other
+                    .as_ref()
+                    .and_then(|o| o.as_ref().err().map(Poisoned::reported))
+            });
+        match (checked_clauses, then, other.transpose(), ty) {
+            (Some(clauses), Ok(then_block), Ok(else_block), Ok(ty)) => Ok(tir::Expr::new(
+                tir::ExprKind::If {
+                    clauses,
+                    then_block,
+                    else_block: else_block.map(Box::new),
+                    cover: None,
+                },
+                ty,
+                span,
+            )),
+            (.., ty) => self.failed_join(ty, part).map_err(|failed| Poisoned {
+                valueless,
+                ..failed
+            }),
+        }
+    }
+
+    /// Checks a single-clause boolean `if cond { ... }`.
+    fn if_cond_single(
         &mut self,
         span: Span,
         cond: &ast::Expr,
@@ -159,7 +229,10 @@ impl Checker<'_> {
                 }));
                 Ok(tir::Expr::new(
                     tir::ExprKind::If {
-                        cond: Box::new(cond),
+                        clauses: vec![tir::CondClause::Cond {
+                            expr: cond,
+                            cover: None,
+                        }],
                         then_block,
                         else_block: else_block.map(Box::new),
                         cover,
@@ -175,11 +248,9 @@ impl Checker<'_> {
         }
     }
 
-    /// `if let pattern = value { ... }`, typed as `if`; what `pattern` binds is in scope in the
-    /// first block. On an optional it is an `IfSome`, on an enum a `Match` (`if_let_match`).
-    /// A `value` that is neither is reported, and the branches are still joined: what `pattern`
-    /// binds is then untyped, so a branch that uses it fails.
-    pub(super) fn if_let(
+    /// Checks a single-clause `if let pattern = value { ... }`, producing a unified
+    /// `tir::ExprKind::If` with one `LetSome` or `LetPattern` clause.
+    fn if_let_single(
         &mut self,
         span: Span,
         pattern: &ast::Pattern,
@@ -221,27 +292,27 @@ impl Checker<'_> {
             self.source
                 .token_in_gap(Span::new(then_ast_span.end(), eb.start()), "else")
         });
-        let cover = || {
-            Some(Box::new(tir::BranchCover {
-                origin: tir::CoverOrigin::If,
-                then_span: if_kw,
-                then_body: Some(then_ast_span),
-                else_span,
-                else_body: else_ast_span,
-                header_span: Some(if_kw.to(value_expr_span)),
-                then_id: None,
-                else_id: None,
-            }))
-        };
+        let cover = Some(Box::new(tir::BranchCover {
+            origin: tir::CoverOrigin::If,
+            then_span: if_kw,
+            then_body: Some(then_ast_span),
+            else_span,
+            else_body: else_ast_span,
+            header_span: Some(if_kw.to(value_expr_span)),
+            then_id: None,
+            else_id: None,
+        }));
         let kind = match (scrutinee, then, other.transpose(), bound) {
             (Ok(scrutinee), Ok(then_block), Ok(else_block), LetPattern::Some { bind }) => {
-                tir::ExprKind::IfSome {
-                    origin: Box::new(tir::IfSomeOrigin::IfLet),
-                    bind,
-                    scrutinee: Box::new(scrutinee),
+                tir::ExprKind::If {
+                    clauses: vec![tir::CondClause::LetSome {
+                        bind,
+                        scrutinee,
+                        cover: None,
+                    }],
                     then_block,
                     else_block: else_block.map(Box::new),
-                    cover: cover(),
+                    cover,
                 }
             }
             (
@@ -249,9 +320,20 @@ impl Checker<'_> {
                 Ok(then_block),
                 Ok(else_block),
                 LetPattern::Match {
-                    pattern: Ok(pattern),
+                    pattern: Ok((pattern, bindings)),
                 },
-            ) => self.if_let_match(scrutinee, pattern, then_block, else_block, cover()),
+            ) => tir::ExprKind::If {
+                clauses: vec![tir::CondClause::LetPattern {
+                    pattern,
+                    bindings,
+                    scrutinee,
+                    irrefutable: false,
+                    cover: None,
+                }],
+                then_block,
+                else_block: else_block.map(Box::new),
+                cover,
+            },
             (scrutinee, then, other, bound) => {
                 // A pattern at an `Error` position fails with the scrutinee, which comes first.
                 let pattern = match bound {
@@ -271,6 +353,117 @@ impl Checker<'_> {
             }
         };
         Ok(tir::Expr::new(kind, ty, span))
+    }
+
+    /// Checks multi-clause `clauses` left to right. Returns the checked clauses when none failed,
+    /// the scopes pushed for `let` clauses, and the first failure proof.
+    #[expect(
+        clippy::type_complexity,
+        reason = "returns checked clauses, header scopes, and optional first error for if/while callers"
+    )]
+    pub(super) fn check_cond_clauses(
+        &mut self,
+        clauses: &[ast::CondClause],
+        is_while: bool,
+    ) -> (
+        Option<Vec<tir::CondClause>>,
+        Vec<FxHashMap<crate::symbol::Symbol, super::Binding>>,
+        Option<Reported>,
+    ) {
+        let mut out = Vec::with_capacity(clauses.len());
+        let mut scopes = 0usize;
+        let mut first_err = None;
+        let mut all_irrefutable = clauses.len() > 1;
+        let mut pat_span: Option<Span> = None;
+        let keyword = Unwrap::LetChain { is_while };
+        for clause in clauses {
+            match clause {
+                ast::CondClause::Cond(expr) => {
+                    all_irrefutable = false;
+                    let checked = if clauses.len() > 1 && expr.is_jump() {
+                        self.expr(expr, Expectation::Required(Type::BOOL, Origin::Condition))
+                    } else {
+                        self.operand(expr, Expectation::Required(Type::BOOL, Origin::Condition))
+                            .0
+                    };
+                    match checked {
+                        Ok(expr) => out.push(tir::CondClause::Cond { expr, cover: None }),
+                        Err(failed) => {
+                            first_err.get_or_insert_with(|| failed.reported());
+                        }
+                    }
+                }
+                ast::CondClause::Let { pattern, value, .. } => {
+                    pat_span = Some(match pat_span {
+                        None => pattern.span,
+                        Some(prev) => prev.to(pattern.span),
+                    });
+                    let (scrutinee, form, _) = self.let_value(keyword, pattern, value);
+                    self.body.state.scopes.push(FxHashMap::default());
+                    let (bound, _) = self.bind_pattern(Some(keyword), &form, pattern, None);
+                    // Keep the scope active for subsequent clauses; count how many were pushed.
+                    scopes += 1;
+                    let irrefutable = self.pattern_always_matches(&form, &bound);
+                    if !irrefutable {
+                        all_irrefutable = false;
+                    }
+                    match (scrutinee, bound) {
+                        (Ok(scrutinee), LetPattern::Some { bind }) => {
+                            out.push(tir::CondClause::LetSome {
+                                bind,
+                                scrutinee,
+                                cover: None,
+                            });
+                        }
+                        (
+                            Ok(scrutinee),
+                            LetPattern::Match {
+                                pattern: Ok((pattern, bindings)),
+                            },
+                        ) => {
+                            out.push(tir::CondClause::LetPattern {
+                                pattern,
+                                bindings,
+                                scrutinee,
+                                irrefutable,
+                                cover: None,
+                            });
+                        }
+                        (scrutinee, bound) => {
+                            let pat_err = match bound {
+                                LetPattern::Match { pattern: Err(own) } => own,
+                                LetPattern::Match { pattern: Ok(_) } | LetPattern::Some { .. } => {
+                                    None
+                                }
+                            };
+                            let err = scrutinee.err().map(|p| p.reported()).or(pat_err);
+                            if let Some(err) = err {
+                                first_err.get_or_insert(err);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let header_scopes = self
+            .body
+            .state
+            .scopes
+            .drain(self.body.state.scopes.len() - scopes..)
+            .collect();
+        if first_err.is_none()
+            && all_irrefutable
+            && let Some(at) = pat_span
+        {
+            let reported = self.error(DiagnosticKind::AlwaysMatches {
+                keyword,
+                at,
+                plain: Plain::No,
+            });
+            first_err = Some(reported);
+        }
+        let checked = if first_err.is_none() { Some(out) } else { None };
+        (checked, header_scopes, first_err)
     }
 
     /// The blocks of the `if` or `if let` at `span`, `then` checking the first, and their type:

@@ -5529,10 +5529,6 @@ impl Checker<'_> {
 
     /// Pure syntactic check of whether `e` can reach a method name in `self.ambiguous_methods`.
     #[deny(clippy::wildcard_enum_match_arm)]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "exhaustive match over ast::ExprKind keeps every node form in one dispatch"
-    )]
     fn mentions_ambiguous_method(&mut self, e: &ast::Expr) -> bool {
         use ast::ExprKind as K;
         if self.ambiguous_methods.is_empty() {
@@ -5555,11 +5551,6 @@ impl Checker<'_> {
             K::ArrayLit(els) => els.iter().any(|el| self.mentions_ambiguous_method(el)),
             K::ArrayFill { value, .. } => self.mentions_ambiguous_method(value),
             K::If {
-                then_block,
-                else_block: Some(else_block),
-                ..
-            }
-            | K::IfLet {
                 then_block,
                 else_block: Some(else_block),
                 ..
@@ -5621,9 +5612,6 @@ impl Checker<'_> {
                 ..
             }
             | K::If {
-                else_block: None, ..
-            }
-            | K::IfLet {
                 else_block: None, ..
             }
             | K::Loop { .. }
@@ -5830,11 +5818,6 @@ impl Checker<'_> {
                     then_block,
                     else_block: Some(else_block),
                     ..
-                }
-                | K::IfLet {
-                    then_block,
-                    else_block: Some(else_block),
-                    ..
                 } => {
                     self.block_is_pick_neutral(then_block) && self.block_is_pick_neutral(else_block)
                 }
@@ -5879,9 +5862,6 @@ impl Checker<'_> {
                 | K::Binary { .. }
                 | K::Unary { .. }
                 | K::If {
-                    else_block: None, ..
-                }
-                | K::IfLet {
                     else_block: None, ..
                 }
                 | K::Byte(_)
@@ -5935,31 +5915,34 @@ impl Checker<'_> {
             K::ArrayFill { value, .. } => self.pick_wait(value) == PickWait::PureWaiting,
             K::Block(block) => self.block_pick_wait(block, |_| None) == PickWait::PureWaiting,
             K::If {
+                clauses,
                 then_block,
                 else_block: Some(else_block),
-                ..
-            } => {
-                let branch_pure = |c: &mut Self, b: &ast::Block| {
-                    c.block_is_pick_neutral(b)
-                        || c.block_pick_wait(b, |_| None) == PickWait::PureWaiting
-                };
-                branch_pure(self, then_block) && branch_pure(self, else_block)
-            }
-            K::IfLet {
-                pattern,
-                value,
-                then_block,
-                else_block: Some(else_block),
-            } => {
-                let form = self.if_let_ahead_form(pattern, value);
-                let then_pure = self.block_is_pick_neutral(then_block)
-                    || self.block_pick_wait(then_block, |c| {
-                        Some(c.bind_pattern(Some(Unwrap::IfLet), &form, pattern, None))
-                    }) == PickWait::PureWaiting;
-                then_pure
-                    && (self.block_is_pick_neutral(else_block)
-                        || self.block_pick_wait(else_block, |_| None) == PickWait::PureWaiting)
-            }
+            } => match clauses.as_slice() {
+                [ast::CondClause::Let { pattern, value, .. }] => {
+                    let form = self.if_let_ahead_form(pattern, value);
+                    let then_pure = self.block_is_pick_neutral(then_block)
+                        || self.block_pick_wait(then_block, |c| {
+                            Some(c.bind_pattern(Some(Unwrap::IfLet), &form, pattern, None))
+                        }) == PickWait::PureWaiting;
+                    then_pure
+                        && (self.block_is_pick_neutral(else_block)
+                            || self.block_pick_wait(else_block, |_| None) == PickWait::PureWaiting)
+                }
+                _ if clauses
+                    .iter()
+                    .any(|c| matches!(c, ast::CondClause::Let { .. })) =>
+                {
+                    false
+                }
+                _ => {
+                    let branch_pure = |c: &mut Self, b: &ast::Block| {
+                        c.block_is_pick_neutral(b)
+                            || c.block_pick_wait(b, |_| None) == PickWait::PureWaiting
+                    };
+                    branch_pure(self, then_block) && branch_pure(self, else_block)
+                }
+            },
             K::Is { scrutinee, .. } => {
                 self.is_pick_neutral(scrutinee)
                     || self.pick_wait(scrutinee) == PickWait::PureWaiting
@@ -6046,9 +6029,6 @@ impl Checker<'_> {
                 ..
             }
             | K::If {
-                else_block: None, ..
-            }
-            | K::IfLet {
                 else_block: None, ..
             }
             | K::Loop { .. }
@@ -6242,73 +6222,91 @@ impl Checker<'_> {
                 self.walk_block_takes_member(block.span, Some(block), value, carried_only, |_| None)
             }
             K::If {
-                cond,
+                clauses,
                 then_block,
                 else_block: Some(else_block),
-            } => {
-                let has_tail = |b: &ast::Block| tail(b).is_some_and(|t| !t.is_jump());
-                if (has_tail(then_block) || has_tail(else_block))
-                    && !self.body.memos.ahead_at.contains_key(&(cond.span, false))
-                {
-                    let (checked, jumped, breaks) = self.with_expr_flags(
-                        |f| f.indexed = false,
-                        |c| {
-                            c.check_ahead(|c| {
-                                c.operand(
-                                    cond,
-                                    Expectation::Required(Type::BOOL, Origin::Condition),
-                                )
-                                .0
+            } => match clauses.as_slice() {
+                [ast::CondClause::Cond(cond)] => {
+                    let has_tail = |b: &ast::Block| tail(b).is_some_and(|t| !t.is_jump());
+                    if (has_tail(then_block) || has_tail(else_block))
+                        && !self.body.memos.ahead_at.contains_key(&(cond.span, false))
+                    {
+                        let (checked, jumped, breaks) = self.with_expr_flags(
+                            |f| f.indexed = false,
+                            |c| {
+                                c.check_ahead(|c| {
+                                    c.operand(
+                                        cond,
+                                        Expectation::Required(Type::BOOL, Origin::Condition),
+                                    )
+                                    .0
+                                })
+                            },
+                        );
+                        self.keep(
+                            (cond.span, false),
+                            Some(Ahead::Cond(checked)),
+                            jumped,
+                            breaks,
+                        );
+                    }
+                    let walk = |c: &mut Self, b: &ast::Block| {
+                        tail(b)
+                            .filter(|t| !t.is_jump())
+                            .map_or(Some(Expectation::Member), |t| {
+                                c.walk_block_takes_member(b.span, Some(b), t, carried_only, |_| {
+                                    None
+                                })
                             })
-                        },
-                    );
-                    self.keep(
-                        (cond.span, false),
-                        Some(Ahead::Cond(checked)),
-                        jumped,
-                        breaks,
-                    );
+                    };
+                    (walk(self, then_block).is_some() && walk(self, else_block).is_some())
+                        .then_some(Expectation::Member)
                 }
-                let walk = |c: &mut Self, b: &ast::Block| {
-                    tail(b)
-                        .filter(|t| !t.is_jump())
-                        .map_or(Some(Expectation::Member), |t| {
-                            c.walk_block_takes_member(b.span, Some(b), t, carried_only, |_| None)
-                        })
-                };
-                (walk(self, then_block).is_some() && walk(self, else_block).is_some())
-                    .then_some(Expectation::Member)
-            }
-            K::IfLet {
-                pattern,
-                value,
-                then_block,
-                else_block: Some(else_block),
-            } => {
-                let form = self.if_let_ahead_form(pattern, value);
-                let then_ok = tail(then_block).filter(|t| !t.is_jump()).is_none_or(|t| {
-                    self.walk_block_takes_member(
-                        then_block.span,
-                        Some(then_block),
-                        t,
-                        carried_only,
-                        |c| Some(c.bind_pattern(Some(Unwrap::IfLet), &form, pattern, None)),
-                    )
-                    .is_some()
-                });
-                let else_ok = then_ok
-                    && tail(else_block).filter(|t| !t.is_jump()).is_none_or(|t| {
+                [ast::CondClause::Let { pattern, value, .. }] => {
+                    let form = self.if_let_ahead_form(pattern, value);
+                    let then_ok = tail(then_block).filter(|t| !t.is_jump()).is_none_or(|t| {
                         self.walk_block_takes_member(
-                            else_block.span,
-                            Some(else_block),
+                            then_block.span,
+                            Some(then_block),
                             t,
                             carried_only,
-                            |_| None,
+                            |c| Some(c.bind_pattern(Some(Unwrap::IfLet), &form, pattern, None)),
                         )
                         .is_some()
                     });
-                else_ok.then_some(Expectation::Member)
-            }
+                    let else_ok = then_ok
+                        && tail(else_block).filter(|t| !t.is_jump()).is_none_or(|t| {
+                            self.walk_block_takes_member(
+                                else_block.span,
+                                Some(else_block),
+                                t,
+                                carried_only,
+                                |_| None,
+                            )
+                            .is_some()
+                        });
+                    else_ok.then_some(Expectation::Member)
+                }
+                _ if clauses
+                    .iter()
+                    .any(|c| matches!(c, ast::CondClause::Let { .. })) =>
+                {
+                    Some(Expectation::Member)
+                }
+                _ => {
+                    let walk = |c: &mut Self, b: &ast::Block| {
+                        tail(b)
+                            .filter(|t| !t.is_jump())
+                            .map_or(Some(Expectation::Member), |t| {
+                                c.walk_block_takes_member(b.span, Some(b), t, carried_only, |_| {
+                                    None
+                                })
+                            })
+                    };
+                    (walk(self, then_block).is_some() && walk(self, else_block).is_some())
+                        .then_some(Expectation::Member)
+                }
+            },
             K::Match {
                 scrutinee, arms, ..
             } => {
@@ -6404,9 +6402,6 @@ impl Checker<'_> {
                 ..
             }
             | K::If {
-                else_block: None, ..
-            }
-            | K::IfLet {
                 else_block: None, ..
             }
             | K::Loop { .. }
@@ -8135,19 +8130,24 @@ impl Checker<'_> {
                 None => Ranked::CONCRETE,
             },
             K::If {
+                clauses,
                 then_block,
                 else_block: Some(else_block),
-                ..
-            } => {
-                let blocks = [then_block, else_block].into_iter();
-                combine_branches(blocks.map(|b| self.block_rank(b, fit, |_| None)))
-            }
-            K::IfLet {
-                pattern,
-                value,
-                then_block,
-                else_block: Some(else_block),
-            } => self.if_let_rank(pattern, value, then_block, else_block, fit),
+            } => match clauses.as_slice() {
+                [ast::CondClause::Let { pattern, value, .. }] => {
+                    self.if_let_rank(pattern, value, then_block, else_block, fit)
+                }
+                _ if clauses
+                    .iter()
+                    .any(|c| matches!(c, ast::CondClause::Let { .. })) =>
+                {
+                    Ranked::CONCRETE
+                }
+                _ => {
+                    let blocks = [then_block, else_block].into_iter();
+                    combine_branches(blocks.map(|b| self.block_rank(b, fit, |_| None)))
+                }
+            },
             K::Match {
                 scrutinee, arms, ..
             } => {
@@ -8188,9 +8188,6 @@ impl Checker<'_> {
             | K::Index { .. }
             | K::Range(_)
             | K::If {
-                else_block: None, ..
-            }
-            | K::IfLet {
                 else_block: None, ..
             }
             | K::Return { .. }

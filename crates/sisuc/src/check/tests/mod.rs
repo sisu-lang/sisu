@@ -38,6 +38,7 @@ pub(crate) mod interfaces;
 mod is_pattern;
 mod iterators;
 pub(super) mod joins;
+mod let_chains;
 mod let_else;
 pub(super) mod let_inference;
 mod let_open;
@@ -2937,12 +2938,12 @@ fn no_spill_with_only_scalars_before_the_exit() {
 
 /// A class-optional operand holds a reference, and an `if let` can exit.
 #[test]
-fn spills_class_optional_before_exit_in_if_let() {
+fn if_let_should_spill_class_optional_before_exit() {
     assert_eq!(
         printed_g(
             "fn maybe() -> B? { None }\nfn h(b: B?, n: i64) {}\nfn g(c: bool, n: B?) -> i64 {\n    h(maybe(), if let x = n { return 0 } else { 1 })\n    2\n}"
         ),
-        "(fn g ((c#0 bool) (n#1 B?)) i64 (block (block (let #3 (call maybe)) (let #4 (if-some x#2 n#1 (block (return 0)) (block 1))) (call h #3 #4)) 2))"
+        "(fn g ((c#0 bool) (n#1 B?)) i64 (block (block (let #3 (call maybe)) (let #4 (if (&& (let-some x#2 n#1)) (block (return 0)) (block 1))) (call h #3 #4)) 2))"
     );
 }
 
@@ -3335,11 +3336,11 @@ fn optional_positions_should_wrap_values() {
 }
 
 #[test]
-fn lowers_else_if_let() {
+fn else_if_let_should_lower_to_nested_if_clauses() {
     f_contains(
         T,
         "fn f(a: T?, b: T?) -> i64 {\n    if let x = a { x.v } else if let y = b { y.v } else { 0 }\n}",
-        "(if-some x#2 a#0 (block (. x#2 v)) (block (if-some y#3 b#1 (block (. y#3 v)) (block 0))))",
+        "(if (&& (let-some x#2 a#0)) (block (. x#2 v)) (block (if (&& (let-some y#3 b#1)) (block (. y#3 v)) (block 0))))",
     );
 }
 
@@ -3382,11 +3383,11 @@ fn joins_a_value_then_none() {
 }
 
 #[test]
-fn wraps_an_if_let_binding_beside_none() {
+fn if_let_binding_beside_none_should_wrap_in_some() {
     f_contains(
         T,
         "fn f(n: T?) {\n    let y = if let x = n { x } else { None }\n}",
-        "(let y#2 (if-some x#1 n#0 (block (wrap x#1)) (block None)))",
+        "(let y#2 (if (&& (let-some x#1 n#0)) (block (wrap x#1)) (block None)))",
     );
 }
 
@@ -3401,20 +3402,20 @@ fn wraps_a_value_beside_an_optional_call() {
 }
 
 #[test]
-fn lowers_if_let() {
+fn if_let_should_lower_to_if_clause() {
     f_contains(
         T,
         "fn f(n: T?) -> i64 {\n    if let x = n { x.v } else { 0 }\n}",
-        "(if-some x#1 n#0 (block (. x#1 v)) (block 0))",
+        "(if (&& (let-some x#1 n#0)) (block (. x#1 v)) (block 0))",
     );
 }
 
 #[test]
-fn lowers_while_let() {
+fn while_let_should_lower_to_loop_with_if_clause() {
     f_contains(
         T,
         "fn f(l: T?) -> i64 {\n    let mut n = 0\n    let mut node = l\n    while let x = node {\n        n += 1\n        node = x.next\n    }\n    n\n}",
-        "(loop (block (if-some x#3 node#2 (block (= n#1 (+ n#1 1)) (= node#2 (. x#3 next))) (block (break)))))",
+        "(loop (block (if (&& (let-some x#3 node#2)) (block (= n#1 (+ n#1 1)) (= node#2 (. x#3 next))) (block (break)))))",
     );
 }
 

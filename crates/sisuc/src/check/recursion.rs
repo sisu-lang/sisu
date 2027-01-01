@@ -188,12 +188,25 @@ impl Walk {
                 flow
             }
             ExprKind::If {
-                cond: scrutinee,
+                clauses,
                 then_block,
                 else_block,
                 ..
+            } => {
+                let mut first = Flow::PASS;
+                let mut clause_open = open;
+                for clause in clauses {
+                    let next = self.walk(clause.expr(), clause_open, calls);
+                    clause_open = clause_open && !next.recurses;
+                    first = first.then(next);
+                }
+                let then = self.block(then_block, clause_open, calls);
+                let other = else_block
+                    .as_ref()
+                    .map_or(Flow::PASS, |block| self.block(block, open, calls));
+                first.then(then.or(other))
             }
-            | ExprKind::IfSome {
+            ExprKind::IfSome {
                 scrutinee,
                 then_block,
                 else_block,

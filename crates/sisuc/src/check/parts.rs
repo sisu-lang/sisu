@@ -134,13 +134,22 @@ pub(super) fn each_loop_break_expr_mut(
         if let ExprKind::Block(block) | ExprKind::Loop { body: block, .. } = &mut e.kind {
             each_loop_break_block_mut(block, inner, crossed, on_before, on_after, on_for_array);
         } else if let ExprKind::If {
-            cond,
+            clauses,
             then_block,
             else_block,
             ..
         } = &mut e.kind
         {
-            each_loop_break_expr_mut(cond, inner, crossed, on_before, on_after, on_for_array);
+            for clause in clauses {
+                each_loop_break_expr_mut(
+                    clause.expr_mut(),
+                    inner,
+                    crossed,
+                    on_before,
+                    on_after,
+                    on_for_array,
+                );
+            }
             each_loop_break_block_mut(
                 then_block,
                 inner,

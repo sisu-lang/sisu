@@ -2800,3 +2800,80 @@ fn t() {
     assert_eq!(verb_ro.status.code(), Some(0), "{verb_ro:?}");
     fs::set_permissions(&ro_cache, fs::Permissions::from_mode(0o700)).expect("restores perms");
 }
+
+/// GIVEN `@test` functions for an `if let` chain, an irrefutable clause, and a `while` chain
+/// WHEN `sisu verify --format json` runs on them
+/// THEN coverage reaches 100% with zero coverage misses
+#[test]
+fn verify_should_pass_full_coverage_on_let_chains_and_irrefutable_clauses() {
+    let dir = TempDir::new(
+        "let_chains_coverage",
+        &[(
+            "main.sisu",
+            "\
+enum Wrap {
+    One(i64)
+}
+
+fn check_chain(o1: i64?, o2: i64?) -> i64 {
+    if let a = o1 && a > 0 && let b = o2 {
+        a + b
+    } else {
+        0
+    }
+}
+
+fn check_irrefutable(flag: bool, w: Wrap) -> i64 {
+    if flag && let One(n) = w {
+        n
+    } else {
+        0
+    }
+}
+
+fn sum_while(xs: [i64?]) -> i64 {
+    let mut i = 0
+    let mut total = 0
+    while i < xs.len() && let v = xs[i] && v > 0 {
+        total += v
+        i += 1
+    }
+    total
+}
+
+@test
+fn covers_all_let_chain_paths() {
+    assert(check_chain(None, Some(1)) == 0)
+    assert(check_chain(Some(-1), Some(1)) == 0)
+    assert(check_chain(Some(2), None) == 0)
+    assert(check_chain(Some(2), Some(3)) == 5)
+    assert(check_irrefutable(false, Wrap.One(4)) == 0)
+    assert(check_irrefutable(true, Wrap.One(4)) == 4)
+    assert(sum_while([Some(1), Some(2), None]) == 3)
+    assert(sum_while([Some(1), Some(-1)]) == 1)
+    assert(sum_while([Some(1), Some(2)]) == 3)
+}
+",
+        )],
+    );
+    let out = run_sisu(dir.path(), &["verify", "--format", "json", "main.sisu"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines = parse_json_lines(&out.stdout);
+    assert!(
+        misses(&lines).is_empty(),
+        "unexpected coverage misses: {:?}",
+        misses(&lines)
+    );
+    let summary = lines
+        .iter()
+        .find(|v| v["kind"] == "verify_summary")
+        .expect("verify_summary line");
+    assert_eq!(summary["gates"]["coverage"], "pass", "{summary:?}");
+    assert_eq!(summary["counts"]["coverage_pct"], 100.0, "{summary:?}");
+}

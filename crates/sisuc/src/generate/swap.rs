@@ -7,8 +7,8 @@ use std::ops::Range;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ast::{
-    Arg, Arm, BinaryOp, Block, Expr, ExprKind, ForSource, Function, Item, Member, Pattern,
-    PatternKind, Program, Range as Rng, Stmt, StmtKind, TypeKind,
+    Arg, Arm, BinaryOp, Block, CondClause, Expr, ExprKind, ForSource, Function, Item, Member,
+    Pattern, PatternKind, Program, Range as Rng, Stmt, StmtKind, TypeKind,
 };
 use crate::diagnostic::Severity;
 use crate::source::Span;
@@ -585,26 +585,23 @@ impl<'a> Finder<'a> {
                 }
                 eff
             }
-            StmtKind::While { cond, body, .. } => {
+            StmtKind::While { clauses, body, .. } => {
                 self.loop_stack.push(None);
-                let mut eff = self.visit_expr(cond);
-                eff.merge(self.visit_block(body));
-                self.loop_stack.pop();
-                eff
-            }
-            StmtKind::WhileLet {
-                pattern,
-                value,
-                body,
-                ..
-            } => {
-                self.loop_stack.push(None);
-                let mut eff = self.visit_expr(value);
+                let mut eff = Effects::default();
                 let mark = self.undo.len();
                 let mut names = Vec::new();
-                collect_pattern_names(pattern, &mut names);
-                for &name in &names {
-                    self.shadow_name(name);
+                for clause in clauses {
+                    match clause {
+                        CondClause::Cond(cond) => eff.merge(self.visit_expr(cond)),
+                        CondClause::Let { pattern, value, .. } => {
+                            eff.merge(self.visit_expr(value));
+                            collect_pattern_names(pattern, &mut names);
+                            for &name in &names {
+                                self.shadow_name(name);
+                            }
+                            names.clear();
+                        }
+                    }
                 }
                 let mut body_eff = self.visit_block(body);
                 self.restore_scope(mark, &mut body_eff);
@@ -735,16 +732,40 @@ impl<'a> Finder<'a> {
             }
             ExprKind::Range(r) => self.visit_range(r),
             ExprKind::If {
-                cond,
+                clauses,
                 then_block,
                 else_block,
-            } => self.visit_if(cond, then_block, else_block.as_ref()),
-            ExprKind::IfLet {
-                pattern,
-                value,
-                then_block,
-                else_block,
-            } => self.visit_if_let(pattern, value, then_block, else_block.as_ref()),
+            } => match clauses.as_slice() {
+                [CondClause::Cond(cond)] => self.visit_if(cond, then_block, else_block.as_ref()),
+                [CondClause::Let { pattern, value, .. }] => {
+                    self.visit_if_let(pattern, value, then_block, else_block.as_ref())
+                }
+                _ => {
+                    let mut eff = Effects::default();
+                    let mark = self.undo.len();
+                    let mut names = Vec::new();
+                    for clause in clauses {
+                        match clause {
+                            CondClause::Cond(cond) => eff.merge(self.visit_expr(cond)),
+                            CondClause::Let { pattern, value, .. } => {
+                                eff.merge(self.visit_expr(value));
+                                collect_pattern_names(pattern, &mut names);
+                                for &name in &names {
+                                    self.shadow_name(name);
+                                }
+                                names.clear();
+                            }
+                        }
+                    }
+                    let mut then_eff = self.visit_block(then_block);
+                    self.restore_scope(mark, &mut then_eff);
+                    eff.merge(then_eff);
+                    if let Some(eb) = else_block {
+                        eff.merge(self.visit_block(eb));
+                    }
+                    eff
+                }
+            },
             ExprKind::DotVariant { args, .. } => {
                 let mut eff = Effects::default();
                 if let Some((args, _)) = args {
@@ -1054,7 +1075,6 @@ impl<'a> Finder<'a> {
             matches!(
                 e.kind,
                 ExprKind::If { .. }
-                    | ExprKind::IfLet { .. }
                     | ExprKind::Match { .. }
                     | ExprKind::Loop { .. }
                     | ExprKind::Block(_)

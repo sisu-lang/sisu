@@ -54,19 +54,17 @@ fn right_operand(e: &Expr) -> Option<&Expr> {
 /// An `else if` chain is as open as its last `if`.
 fn ends_in_open_if(e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::If { else_block, .. } | ExprKind::IfLet { else_block, .. } => {
-            match else_block {
-                None => true,
-                Some(block) => match &block.stmts[..] {
-                    // The parser gives an `else if` the span of its inner `if`, and an
-                    // `else { if ... }` the span of its braces.
-                    [stmt] if stmt.span == block.span => {
-                        matches!(&stmt.kind, StmtKind::Expr(inner) if ends_in_open_if(inner))
-                    }
-                    _ => false,
-                },
-            }
-        }
+        ExprKind::If { else_block, .. } => match else_block {
+            None => true,
+            Some(block) => match &block.stmts[..] {
+                // The parser gives an `else if` the span of its inner `if`, and an
+                // `else { if ... }` the span of its braces.
+                [stmt] if stmt.span == block.span => {
+                    matches!(&stmt.kind, StmtKind::Expr(inner) if ends_in_open_if(inner))
+                }
+                _ => false,
+            },
+        },
         _ => right_operand(e).is_some_and(ends_in_open_if),
     }
 }
@@ -158,26 +156,19 @@ impl<'a> Parser<'a> {
             TokenKind::While => {
                 let keyword = self.bump().span;
                 self.open_loop(label.as_ref(), true);
-                if let Some((pattern, value)) = self.child(base, &mut reach, Self::let_binding)? {
-                    self.header_body(&value)?;
-                    self.enter_loop_body();
-                    StmtKind::WhileLet {
-                        label,
-                        keyword,
-                        pattern,
-                        value,
-                        body: self.child(base, &mut reach, Self::block)?,
-                    }
-                } else {
-                    let cond = self.child(base, &mut reach, |p| p.headed(true, Self::expr))?;
-                    self.header_body(&cond)?;
-                    self.enter_loop_body();
-                    StmtKind::While {
-                        label,
-                        keyword,
-                        cond,
-                        body: self.child(base, &mut reach, Self::block)?,
-                    }
+                let clauses = self.child(base, &mut reach, Self::cond_clauses)?;
+                self.header_body(
+                    clauses
+                        .last()
+                        .expect("a condition should have at least one clause")
+                        .expr(),
+                )?;
+                self.enter_loop_body();
+                StmtKind::While {
+                    label,
+                    keyword,
+                    clauses,
+                    body: self.child(base, &mut reach, Self::block)?,
                 }
             }
             TokenKind::For => {
@@ -417,7 +408,12 @@ impl<'a> Parser<'a> {
         }
         let braced = self.at(&TokenKind::LBrace);
         let end = self.tokens[self.pos - 1].span.end();
-        match self.child(base, reach, Self::expr) {
+        match self.child(base, reach, |p| {
+            let outer_stop = std::mem::replace(&mut p.stop_before_let, false);
+            let res = p.expr();
+            p.stop_before_let = outer_stop;
+            res
+        }) {
             Ok(value) => Ok(Some(Box::new(value))),
             Err(error) => match self.scrutinee {
                 Some(first) if braced && self.brackets_closed(first, keyword_pos) => {
@@ -598,9 +594,6 @@ impl<'a> Parser<'a> {
                     kind: ExprKind::If {
                         else_block: None,
                         ..
-                    } | ExprKind::IfLet {
-                        else_block: None,
-                        ..
                     },
                     ..
                 })
@@ -661,20 +654,6 @@ impl<'a> Parser<'a> {
     fn type_fix_join(&self, else_at: usize) -> Option<Span> {
         self.else_gap(else_at)
             .filter(|gap| self.source.slice(gap.start()..gap.end()).contains('\n'))
-    }
-
-    /// `let pattern = value`, after `if` or `while`; `None` when no `let` follows.
-    pub(super) fn let_binding(&mut self) -> Result<Option<(Pattern, Expr)>, Diagnostic> {
-        if self.eat(&TokenKind::Let).is_none() {
-            return Ok(None);
-        }
-        let base = self.depth;
-        let mut reach = base;
-        let pattern = self.child(base, &mut reach, |p| p.pattern_in(PatternSite::Let))?;
-        self.expect(&TokenKind::Eq)?;
-        let value = self.child(base, &mut reach, |p| p.headed(true, Self::expr))?;
-        self.depth = reach;
-        Ok(Some((pattern, value)))
     }
 
     /// The error where more follows `stmt` on its line. A statement that ends in C's `switch`

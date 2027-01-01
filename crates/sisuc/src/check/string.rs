@@ -899,11 +899,6 @@ pub(super) fn single_term(e: &ast::Expr) -> bool {
             then_block,
             else_block,
             ..
-        }
-        | ExprKind::IfLet {
-            then_block,
-            else_block,
-            ..
         } => e.span.end() != else_block.as_ref().unwrap_or(then_block).span.end(),
         ExprKind::Closure(closure) => e.span != closure.params_span.to(closure.body.span),
     }

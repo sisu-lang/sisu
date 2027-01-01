@@ -579,6 +579,29 @@ fn walk_place(map: &mut CoverageMap, place: &mut tir::Place) {
     }
 }
 
+fn walk_clauses(map: &mut CoverageMap, clauses: &mut [tir::CondClause]) {
+    let multi = clauses.len() > 1;
+    for clause in clauses {
+        walk_expr(map, clause.expr_mut());
+        if multi && !clause.is_irrefutable() {
+            let span = clause.expr().span;
+            let cover = clause.cover_mut().get_or_insert_with(|| {
+                Box::new(tir::BranchCover {
+                    origin: tir::CoverOrigin::LogicalAnd,
+                    then_span: span,
+                    then_body: Some(span),
+                    else_span: span,
+                    else_body: Some(span),
+                    header_span: Some(span),
+                    then_id: None,
+                    else_id: None,
+                })
+            });
+            number_branch(map, cover);
+        }
+    }
+}
+
 fn walk_if_blocks(
     map: &mut CoverageMap,
     then_block: &mut tir::Block,
@@ -627,12 +650,16 @@ fn walk_loop_header(map: &mut CoverageMap, cover: &mut tir::LoopCover, body: &mu
     };
     match &mut header.kind {
         tir::ExprKind::If {
-            cond: head,
+            clauses,
             then_block,
             else_block,
             cover: slot,
+        } => {
+            walk_clauses(map, clauses);
+            *slot = Some(header_cover);
+            walk_if_blocks(map, then_block, else_block.as_deref_mut());
         }
-        | tir::ExprKind::IfSome {
+        tir::ExprKind::IfSome {
             scrutinee: head,
             then_block,
             else_block,
@@ -887,12 +914,12 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
             walk_expr(map, rhs);
         }
         tir::ExprKind::If {
-            cond,
+            clauses,
             then_block,
             else_block,
             cover,
         } => {
-            walk_expr(map, cond);
+            walk_clauses(map, clauses);
             if let Some(cover) = cover {
                 number_branch(map, cover);
             }
@@ -2534,11 +2561,14 @@ fn set_str(mut a: [Box?]) {
         let if_expr = || {
             tir::Expr::new(
                 tir::ExprKind::If {
-                    cond: Box::new(tir::Expr::new(
-                        tir::ExprKind::Bool(true),
-                        crate::types::Type::BOOL,
-                        Span::new(0, 0),
-                    )),
+                    clauses: vec![tir::CondClause::Cond {
+                        expr: tir::Expr::new(
+                            tir::ExprKind::Bool(true),
+                            crate::types::Type::BOOL,
+                            Span::new(0, 0),
+                        ),
+                        cover: None,
+                    }],
                     then_block: tir::Block {
                         stmts: Vec::new(),
                         value: None,

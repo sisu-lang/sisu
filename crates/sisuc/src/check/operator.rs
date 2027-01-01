@@ -358,10 +358,6 @@ impl Checker<'_> {
             ExprKind::If {
                 else_block: Some(_),
                 ..
-            }
-            | ExprKind::IfLet {
-                else_block: Some(_),
-                ..
             } => Some((JoinForm::If, self.source.head(e.span, "if".len()))),
             ExprKind::Match { .. } => {
                 Some((JoinForm::Match, self.source.head(e.span, "match".len())))

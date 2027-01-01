@@ -7,8 +7,8 @@ use super::CLOSURE_SCANNED;
 use super::pattern::RangeOp;
 use super::{Height, Parser, PatternSite, is_place};
 use crate::ast::{
-    Align, Arg, BinaryOp, Block, Closure, ClosureParam, CompareOp, Expr, ExprKind, FormatSpec,
-    Ident, Part, Pattern, Range as RangeExpr, Stmt, StmtKind, UnaryOp,
+    Align, Arg, BinaryOp, Block, Closure, ClosureParam, CompareOp, CondClause, Expr, ExprKind,
+    FormatSpec, Ident, Part, Range as RangeExpr, Stmt, StmtKind, UnaryOp,
 };
 use crate::diagnostic::{
     self, ColonBound, Diagnostic, DiagnosticKind, DotVariantForm, ForeignRange, ForeignSyntaxForm,
@@ -375,12 +375,6 @@ fn is_named(e: &Expr) -> bool {
     }
 }
 
-/// What follows `if`: a condition, or the `let pattern = value` of an `if let`.
-enum Head {
-    Cond(Expr),
-    Let(Pattern, Expr),
-}
-
 impl<'a> Parser<'a> {
     pub(super) fn expr(&mut self) -> Result<Expr, Diagnostic> {
         self.range_expr(false)
@@ -389,6 +383,11 @@ impl<'a> Parser<'a> {
     /// Runs `parse` with `header` set to `header`, and restores it after, also on an error.
     pub(super) fn headed<T>(&mut self, header: bool, parse: impl FnOnce(&mut Self) -> T) -> T {
         let outer = mem::replace(&mut self.header, header);
+        let outer_stop = if header {
+            self.stop_before_let
+        } else {
+            mem::replace(&mut self.stop_before_let, false)
+        };
         let outer_closure = if header {
             self.no_closure
         } else {
@@ -396,6 +395,7 @@ impl<'a> Parser<'a> {
         };
         let parsed = parse(self);
         self.header = outer;
+        self.stop_before_let = outer_stop;
         self.no_closure = outer_closure;
         parsed
     }
@@ -571,6 +571,15 @@ impl<'a> Parser<'a> {
     /// Parses an expression, or a range `a..b`, `a..=b`, `a..`, `..b`, `..=b` or `..`, which
     /// binds looser than every operator.
     pub(super) fn range_expr(&mut self, source: bool) -> Result<Expr, Diagnostic> {
+        self.range_expr_inner(1, source)
+    }
+
+    /// Parses an expression or range whose bounds start at precedence level `min`.
+    fn range_expr_from(&mut self, min: u8) -> Result<Expr, Diagnostic> {
+        self.range_expr_inner(min, false)
+    }
+
+    fn range_expr_inner(&mut self, min: u8, source: bool) -> Result<Expr, Diagnostic> {
         self.descend()?;
         if !source && self.closure_follows() {
             return self.closure();
@@ -579,7 +588,7 @@ impl<'a> Parser<'a> {
         let start = if self.at_range_op() {
             None
         } else {
-            let start = self.binary_top()?;
+            let start = self.binary_from(min)?;
             if !self.at_range_op() {
                 return Ok(start);
             }
@@ -594,9 +603,9 @@ impl<'a> Parser<'a> {
             let Some(start) = start else {
                 // Nothing to write the fix from: the error is the operand that is missing.
                 self.pos = pos;
-                return self.binary_top();
+                return self.binary_from(min);
             };
-            let end = self.binary_top().ok().map(|end| end.span);
+            let end = self.binary_from(min).ok().map(|end| end.span);
             return Err(self.foreign_range(at, lt, Some(start.span), end, source));
         }
         // The range is the parent of its bounds: one level more, as an operator is.
@@ -604,7 +613,7 @@ impl<'a> Parser<'a> {
         self.reach(wrapped)?;
         self.depth = base.link();
         let end = if range_end_starts(&self.peek().kind, self.header) {
-            Some(self.binary_top()?)
+            Some(self.binary_from(min)?)
         } else {
             None
         };
@@ -630,9 +639,9 @@ impl<'a> Parser<'a> {
         matches!(self.peek().kind, TokenKind::DotDot | TokenKind::DotDotEq)
     }
 
-    /// Runs `self.binary(1)` and checks its unparenthesized bitwise mixes once.
-    fn binary_top(&mut self) -> Result<Expr, Diagnostic> {
-        let expr = self.binary(1)?;
+    /// Runs `self.binary(min)` and checks its unparenthesized bitwise mixes once.
+    fn binary_from(&mut self, min: u8) -> Result<Expr, Diagnostic> {
+        let expr = self.binary(min)?;
         self.check_bitwise_mixes(&expr);
         Ok(expr)
     }
@@ -648,6 +657,15 @@ impl<'a> Parser<'a> {
         let mut lhs = self.unary()?;
         loop {
             let kind = &self.peek().kind;
+            if self.stop_before_let
+                && matches!(kind, TokenKind::AndAnd | TokenKind::OrOr)
+                && self
+                    .tokens
+                    .get(self.pos + 1)
+                    .is_some_and(|t| t.kind == TokenKind::Let)
+            {
+                return Ok(lhs);
+            }
             if compare_op(kind).is_some() {
                 if min > 4 {
                     return Ok(lhs);
@@ -812,7 +830,7 @@ impl<'a> Parser<'a> {
         };
         // Not `expr`: `xs[0:1..2]` reads `1` and meets the `..` where the `]` should be.
         let end = if range_end_starts(&self.peek().kind, false) {
-            Some(self.binary_top()?)
+            Some(self.binary_from(1)?)
         } else {
             None
         };
@@ -1713,17 +1731,87 @@ impl<'a> Parser<'a> {
         .into()
     }
 
+    /// Parses the condition clauses of an `if` or `while` header.
+    pub(super) fn cond_clauses(&mut self) -> Result<Vec<CondClause>, Diagnostic> {
+        self.headed(true, |p| {
+            let base = p.depth;
+            let mut reach = base;
+            let mut clauses = Vec::new();
+            if p.at(&TokenKind::Let) {
+                let clause = p.parse_let_clause(base, &mut reach)?;
+                clauses.push(clause);
+            } else {
+                let outer_stop = mem::replace(&mut p.stop_before_let, true);
+                let first = p.child(base, &mut reach, |p| p.range_expr_from(1));
+                p.stop_before_let = outer_stop;
+                let first = first?;
+                let next_is_let = p
+                    .tokens
+                    .get(p.pos + 1)
+                    .is_some_and(|t| t.kind == TokenKind::Let);
+                if p.at(&TokenKind::OrOr) && next_is_let {
+                    return Err(DiagnosticKind::LetChainOr { at: p.peek().span }.into());
+                }
+                if !(p.at(&TokenKind::AndAnd) && next_is_let) {
+                    p.depth = reach;
+                    return Ok(vec![CondClause::Cond(first)]);
+                }
+                if !is_parenthesized(&first)
+                    && let ExprKind::Binary {
+                        op: BinaryOp::Or,
+                        op_span,
+                        ..
+                    } = first.kind
+                {
+                    return Err(DiagnosticKind::LetChainOr { at: op_span }.into());
+                }
+                Self::flatten_and_clauses(first, &mut clauses);
+            }
+            while p.eat(&TokenKind::AndAnd).is_some() {
+                let clause = if p.at(&TokenKind::Let) {
+                    p.parse_let_clause(base, &mut reach)?
+                } else {
+                    let expr = p.child(base, &mut reach, |p| p.range_expr_from(3))?;
+                    CondClause::Cond(expr)
+                };
+                clauses.push(clause);
+            }
+            if p.at(&TokenKind::OrOr) {
+                return Err(DiagnosticKind::LetChainOr { at: p.peek().span }.into());
+            }
+            p.depth = reach;
+            Ok(clauses)
+        })
+    }
+
+    /// Parses one `let pattern = value` clause inside an `if` or `while` header.
+    fn parse_let_clause(
+        &mut self,
+        base: Height,
+        reach: &mut Height,
+    ) -> Result<CondClause, Diagnostic> {
+        let let_kw = self.expect(&TokenKind::Let)?.span;
+        let pattern = self.child(base, reach, |p| p.pattern_in(PatternSite::Let))?;
+        self.expect(&TokenKind::Eq)?;
+        let value = self.child(base, reach, |p| p.range_expr_from(3))?;
+        Ok(CondClause::Let {
+            let_kw,
+            pattern,
+            value,
+        })
+    }
+
     fn if_expr(&mut self) -> Result<Expr, Diagnostic> {
         let start = self.expect(&TokenKind::If)?.span;
         let base = self.depth;
         let mut reach = base;
-        let head = match self.child(base, &mut reach, Self::let_binding)? {
-            Some((pattern, value)) => Head::Let(pattern, value),
-            None => Head::Cond(self.child(base, &mut reach, |p| p.headed(true, Self::expr))?),
-        };
-        self.header_body(match &head {
-            Head::Cond(e) | Head::Let(_, e) => e,
-        })?;
+        let clauses = self.child(base, &mut reach, Self::cond_clauses)?;
+        self.header_body(
+            clauses
+                .last()
+                .expect("a condition should have at least one clause")
+                .expr(),
+        )?;
         let then_block = self.child(base, &mut reach, Self::block)?;
         let mut end = then_block.span;
         let else_block = if let Some(else_token) = self.eat(&TokenKind::Else) {
@@ -1757,23 +1845,14 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let kind = match head {
-            Head::Cond(cond) => ExprKind::If {
-                cond: Box::new(cond),
-                then_block,
-                else_block,
-            },
-            Head::Let(pattern, value) => ExprKind::IfLet {
-                pattern,
-                value: Box::new(value),
-                then_block,
-                else_block,
-            },
-        };
         self.depth = reach;
         Ok(Expr {
             span: start.to(end),
-            kind,
+            kind: ExprKind::If {
+                clauses,
+                then_block,
+                else_block,
+            },
         })
     }
 
@@ -1820,6 +1899,26 @@ impl<'a> Parser<'a> {
                 (!starts_operand(after) && *after != TokenKind::LBrace).then_some(false)
             }
             _ => None,
+        }
+    }
+
+    /// Flattens top-level unparenthesized `&&` terms into `out` in left-to-right order.
+    fn flatten_and_clauses(root: Expr, out: &mut Vec<CondClause>) {
+        let mut stack = vec![root];
+        while let Some(expr) = stack.pop() {
+            if !is_parenthesized(&expr)
+                && let ExprKind::Binary {
+                    op: BinaryOp::And,
+                    lhs,
+                    rhs,
+                    ..
+                } = expr.kind
+            {
+                stack.push(*rhs);
+                stack.push(*lhs);
+            } else {
+                out.push(CondClause::Cond(expr));
+            }
         }
     }
 
