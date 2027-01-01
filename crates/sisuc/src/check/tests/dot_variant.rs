@@ -500,3 +500,53 @@ fn dot_variant_sibling_guides_should_stop_when_all_slots_are_full() {
     assert!(prog.is_some(), "{diags:?}");
     assert!(diags.is_empty(), "{diags:?}");
 }
+
+// GIVEN an open `Err(...)` left side of `??` with an outer enum or optional expected type
+// WHEN the front end checks a contextual `.Variant` or `.None` fallback
+// THEN it forwards the expected type and accepts the expression without `E0212`
+#[test]
+fn dot_variant_should_infer_from_expected_type_after_open_result_coalesce() {
+    let cases = [
+        (
+            "enum target with .Plus",
+            "enum Kind { Plus; Minus }\nfn main() { let k: Kind = Err(\"bad\") ?? .Plus; print(k) }",
+        ),
+        (
+            "optional enum target with .Plus",
+            "enum Kind { Plus; Minus }\nfn main() { let k: Kind? = Err(\"bad\") ?? .Plus; print(k.to_string()) }",
+        ),
+        (
+            "optional enum target with .None",
+            "enum Kind { Plus; Minus }\nfn main() { let k: Kind? = Err(\"bad\") ?? .None; print(k.to_string()) }",
+        ),
+    ];
+    for (label, src) in cases {
+        let (prog, diags) = check_with_prelude(src);
+        assert!(prog.is_some(), "{label}: {diags:?}");
+        assert!(diags.is_empty(), "{label}: {diags:?}");
+    }
+}
+
+// GIVEN untyped `.None` or `.Some(x)` expressions
+// WHEN the front end reports `E0212`
+// THEN the fix replaces `.` with `Option.` rather than falling back to `Enum.`
+#[test]
+fn dot_variant_untyped_option_variants_should_suggest_option() {
+    let cases = [
+        "fn main() { let _ = .None }",
+        "fn main() { let _ = .Some(1) }",
+    ];
+    for src in cases {
+        let (_, diags) = check_with_prelude(src);
+        let d = diags
+            .iter()
+            .find(|d| d.code() == Code::DotVariantNeedsEnum)
+            .unwrap_or_else(|| panic!("{src}: expected E0212, got {diags:?}"));
+        assert!(
+            d.fixes()
+                .iter()
+                .any(|f| f.edits().iter().any(|e| e.replacement() == "Option.")),
+            "{src}: {diags:?}"
+        );
+    }
+}

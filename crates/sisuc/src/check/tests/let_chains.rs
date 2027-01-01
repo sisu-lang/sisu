@@ -212,6 +212,56 @@ fn let_chain_invalid_uses_should_report_expected_codes() {
     }
 }
 
+// GIVEN a multi-clause `let`-chain binding a `Result` (`T | E`) with a bare name or `_`
+// WHEN the front end checks the program
+// THEN each `Result` binding reports `E0131` with a label and no duplicate generic `E0131`
+#[test]
+fn let_chain_result_binding_should_report_plain_result_without_duplicate() {
+    let cases = [
+        (
+            "if let bare name on result",
+            "fn main() {\n    let r: i64 | string = Ok(42)\n    if let x = r && true { print(x) }\n}",
+            1,
+        ),
+        (
+            "while let bare name on result",
+            "fn main() {\n    let r: i64 | string = Ok(42)\n    while let x = r && true { break }\n}",
+            1,
+        ),
+        (
+            "if let wildcard on result before cond",
+            "fn connect(n: i64) -> i64 | string { Ok(n) }\nfn main() {\n    if let _ = connect(0) && true { }\n}",
+            1,
+        ),
+        (
+            "if cond then let wildcard on result",
+            "fn connect(n: i64) -> i64 | string { Ok(n) }\nfn main() {\n    let ready = true\n    if ready && let _ = connect(0) { }\n}",
+            1,
+        ),
+        (
+            "two result bare bindings in one chain",
+            "fn main() {\n    let r1: i64 | string = Ok(1)\n    let r2: i64 | string = Ok(2)\n    if let a = r1 && let b = r2 { print(a); print(b) }\n}",
+            2,
+        ),
+    ];
+    for (label, src, want_count) in cases {
+        let (_, diags) = check_src(src);
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .collect();
+        let codes: Vec<_> = errors.iter().map(|d| d.code()).collect();
+        assert_eq!(
+            codes,
+            vec![Code::AlwaysMatches; want_count],
+            "{label}: {diags:?}"
+        );
+        for diag in errors {
+            assert!(diag.label().is_some(), "{label}: {diags:?}");
+        }
+    }
+}
+
 // GIVEN `n`-clause `if let` chains
 // WHEN the move checker analyzes them
 // THEN `MOVE_STEPS` scales near-linearly with `n`

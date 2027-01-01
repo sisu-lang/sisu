@@ -150,6 +150,36 @@ fn foreign_syntax_habits_should_report_e0206_at_offending_token() {
             2,
             13,
         ),
+        (
+            "if_let_and",
+            "fn f(n: i64) -> i64? { Some(n) }\nfn main() {\n    if let x = f(1) and x > 0 { print(x) }\n}\n",
+            3,
+            21,
+        ),
+        (
+            "while_let_and",
+            "fn f(n: i64) -> i64? { Some(n) }\nfn main() {\n    while let x = f(1) and x > 0 { break }\n}\n",
+            3,
+            24,
+        ),
+        (
+            "if_let_or",
+            "fn f(n: i64) -> i64? { Some(n) }\nfn main() {\n    if let x = f(1) or x > 0 { print(x) }\n}\n",
+            3,
+            21,
+        ),
+        (
+            "if_let_chain_cond_and",
+            "fn f(n: i64) -> i64? { Some(n) }\nfn main() {\n    let c = true\n    if let x = f(1) && c and x > 0 { print(x) }\n}\n",
+            4,
+            26,
+        ),
+        (
+            "if_let_ternary",
+            "fn f(n: i64) -> i64? { Some(n) }\nfn main() {\n    if let x = f(1) ? 2 : 3 { print(x) }\n}\n",
+            3,
+            21,
+        ),
     ];
 
     for (name, src, want_line, want_col) in cases {
