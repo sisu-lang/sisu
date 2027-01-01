@@ -4881,39 +4881,52 @@ fn main(args: [string]) {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// An array is three scalar parameters, and its length has the range of a length. Once the slots
-/// are values, the body of `len` is the length parameter itself: it loads nothing.
+/// An array is three scalar parameters, and its length has the per-element range of a length. Once
+/// the slots are values, the body of `len` is the length parameter itself: it loads nothing.
 ///
 /// ```text
-/// GIVEN a function that takes an array and returns its length
+/// GIVEN a function that takes an `[i64]` array or a zero-sized `[Empty]` array
 /// WHEN it is compiled and its slots become values
-/// THEN it takes ptr, ptr and an i64 that is noundef and in [0, 2^63), and its body has no load
+/// THEN `[i64]` gets `range(i64 0, 1152921504606846973)`, `[Empty]` keeps 2^63, and `f` has no load
 /// ```
 #[test]
 fn array_parameter_should_be_three_scalars_with_a_ranged_length() {
     let context = Context::create();
     let module = optimized_at(
         &context,
-        "fn f(xs: [i64]) -> i64 {\n    xs.len()\n}\n\nfn main() {\n    print(f([1]))\n}",
+        "struct Empty {}\n\
+fn f(xs: [i64]) -> i64 {\n    xs.len()\n}\n\
+fn g(xs: [Empty]) -> i64 {\n    xs.len()\n}\n\
+fn main() {\n    print(f([1]))\n    print(g([Empty()]))\n}",
         OptLevel::O0,
     );
-    // `mem2reg` only, so that `f` stays a function and its slots become values.
+    // `mem2reg` only, so that `f` and `g` stay functions and their slots become values.
     let ir = module.print_to_string().to_string();
-    let header = ir
+    let header_f = ir
         .lines()
         .find(|line| line.contains("@sisu.f("))
         .unwrap_or_else(|| panic!("no `f` in\n{ir}"));
-    // LLVM prints the exclusive bound 2^63 as an `i64`, which is -9223372036854775808.
+    // `i64` elements have size 8, align 8, header offset 24: `largest() + 1 = 1152921504606846973`.
     assert!(
-        header.contains("(ptr ") && header.contains(", ptr "),
-        "{header}"
+        header_f.contains("(ptr ") && header_f.contains(", ptr "),
+        "{header_f}"
     );
     assert!(
-        header.contains("i64 noundef range(i64 0, -9223372036854775808)"),
-        "{header}"
+        header_f.contains("i64 noundef range(i64 0, 1152921504606846973)"),
+        "{header_f}"
     );
-    let body = function_body(&ir, "@sisu.f(");
-    assert!(!body.contains("load "), "{body}");
+    let body_f = function_body(&ir, "@sisu.f(");
+    assert!(!body_f.contains("load "), "{body_f}");
+
+    let header_g = ir
+        .lines()
+        .find(|line| line.contains("@sisu.g("))
+        .unwrap_or_else(|| panic!("no `g` in\n{ir}"));
+    // Zero-sized elements keep `[0, 2^63)`, printed by LLVM as `-9223372036854775808`.
+    assert!(
+        header_g.contains("i64 noundef range(i64 0, -9223372036854775808)"),
+        "{header_g}"
+    );
 }
 
 /// An optional array keeps its `None` in a null block: it is the same three words, and `None` is
@@ -11078,5 +11091,50 @@ fn main() {
         body.matches("@sisu_panic_bounds(").count(),
         2,
         "2D Statement::Check should emit one bounds check per index:\n{body}"
+    );
+}
+
+#[test]
+fn array_fill_should_reuse_count_without_smax_and_assume_largest() {
+    // GIVEN a function that fills an `[i64]` array with `[0; n]` and a function that computes
+    // `c * 2` for an index bounded by an `[i64]` array's length
+    // WHEN compiled at `-O0` (for raw fill IR) and `-O2` (for overflow elimination)
+    // THEN fill emits no `llvm.smax`, assumes `count ule largest()`, and `-O2` drops overflow panic
+    let fill_src = "fn build(n: i64) -> [i64] {\n    [0; n]\n}\n\
+fn main(args: [string]) {\n    print(build(args.len()).len())\n}\n";
+    let context = Context::create();
+    let raw = compiled_at(&context, fill_src, OptLevel::O0)
+        .print_to_string()
+        .to_string();
+    let build = function_body(&raw, "@sisu.build(");
+    assert!(
+        !build.contains("@llvm.smax."),
+        "array_fill should not emit llvm.smax:\n{build}"
+    );
+    assert!(
+        build.contains("@llvm.assume("),
+        "array_fill should emit llvm.assume for count range:\n{build}"
+    );
+    // `i64` elements: `largest() = (i64::MAX - 7 - 24) / 8 = 1152921504606846972`.
+    assert!(
+        build.contains("icmp ule i64 ") && build.contains("1152921504606846972"),
+        "array_fill should assume count <= largest() for [i64]:\n{build}"
+    );
+
+    let overflow_src = "fn twice(xs: [i64], c: i64) -> i64 {\n    if c >= 0 && c < xs.len() {\n        c * 2\n    } else {\n        0\n    }\n}\n\
+fn main(args: [string]) {\n    print(twice([1, 2, 3], args.len()))\n}\n";
+    let opt = optimized_after(&context, overflow_src, OptLevel::O2, |module| {
+        keep_functions(module, "twice");
+    })
+    .print_to_string()
+    .to_string();
+    let twice = function_body(&opt, "@sisu.twice(");
+    assert!(
+        !twice.contains("@sisu_panic("),
+        "c < [i64].len() should eliminate overflow panic on c * 2 at -O2:\n{twice}"
+    );
+    assert!(
+        !twice.contains("smul.with.overflow"),
+        "c < [i64].len() should eliminate smul.with.overflow on c * 2 at -O2:\n{twice}"
     );
 }

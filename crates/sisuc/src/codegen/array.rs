@@ -70,12 +70,13 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.store_tagged(self.cap_ptr(array), len.into(), self.header_tag);
     }
 
-    /// The length in the header of the block `array`, marked `!range [0, 2^63)` and `!noundef`.
-    /// `alloc_array`, `array_push` and `array_pop` are the only writers of a length, in a header
-    /// or in a value. Neither writes a negative one. `array_push` stores `len + 1` only after it
-    /// checks that this many elements fit, and `array_pop` stores `len - 1` only when `len > 0`.
-    /// A new write of a length must keep this true.
-    pub(super) fn header_len(&self, array: PointerValue<'ctx>) -> IntValue<'ctx> {
+    /// The length in the header of the block `array` of `element`s, marked
+    /// `!range [0, largest() + 1)` and `!noundef`. `alloc_array`, `array_push` and `array_pop` are
+    /// the only writers of a length, in a header or in a value. Neither writes a negative one.
+    /// `array_push` stores `len + 1` only after it checks that this many elements fit, and
+    /// `array_pop` stores `len - 1` only when `len > 0`. A new write of a length must keep this
+    /// true.
+    pub(super) fn header_len(&self, element: Type, array: PointerValue<'ctx>) -> IntValue<'ctx> {
         let len = self
             .load_tagged(
                 self.context.i64_type().into(),
@@ -84,7 +85,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 self.header_tag,
             )
             .into_int_value();
-        self.mark_len(len);
+        self.mark_len_range(len, self.array_layout(element).largest());
         len
     }
 
@@ -423,8 +424,8 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.branch_on(starts, whole, quarter);
 
         self.builder.position_at_end(whole);
-        let held = if let TypeKind::Array(_) = ty.kind() {
-            self.header_len(block)
+        let held = if let TypeKind::Array(element) = ty.kind() {
+            self.header_len(element, block)
         } else {
             self.string_len(block)
         };
@@ -581,7 +582,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         );
         // A dead block, count below 1, would otherwise pass for a shared one and be copied.
         self.check_count(array, RC_FAULT_RELEASE);
-        let held = self.header_len(array);
+        let held = self.header_len(element, array);
         let first = self.array_data(element, array);
         // The set elements after the push: the header's `len` and one, or for a copy, which holds
         // only the value's elements, the value's `len` and one.
@@ -817,7 +818,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             .build_int_nuw_sub(len, one, "len")
             .expect(POSITIONED);
         let popped = self.load_element(element, data, new_len);
-        let held = self.header_len(array);
+        let held = self.header_len(element, array);
         let first = self.array_data(element, array);
         let count = self.load_count(array, "count");
         let is_alone = self.int_compare(IntPredicate::EQ, count, one);
@@ -877,10 +878,10 @@ impl<'ctx> Codegen<'ctx, '_> {
         );
     }
 
-    /// `intrinsic` (`llvm.umin`, `llvm.umax`, or `llvm.smax`) of the `i64`s `a` and `b`.
+    /// `intrinsic` (`llvm.umin` or `llvm.umax`) of the `i64`s `a` and `b`.
     fn int_extreme(&self, intrinsic: &str, a: IntValue<'ctx>, b: IntValue<'ctx>) -> IntValue<'ctx> {
         let function = Intrinsic::find(intrinsic)
-            .expect("LLVM should provide `llvm.umin`, `llvm.umax`, and `llvm.smax` by name")
+            .expect("LLVM should provide `llvm.umin` and `llvm.umax` by name")
             .get_declaration(&self.module, &[a.get_type().into()])
             .expect("the integer extreme intrinsics should be overloaded on any integer width");
         self.builder
@@ -957,10 +958,11 @@ impl<'ctx> Codegen<'ctx, '_> {
             .try_as_basic_value()
             .basic()
             .expect("`@sisu_rc.fill.[T]` should return the value, as `helper` declares it");
-        // Clamp `count` at zero so the returned length stays linked to `count` and non-negative
-        // without `llvm.assume`. `@sisu_rc.fill.[T]` panics on a negative count.
-        let len = self.int_extreme("llvm.smax", count, self.context.i64_type().const_zero());
-        self.make_value(self.value_block(result), self.value_data(result), len)
+        // `@sisu_rc.fill.[T]` panics when `count < 0` or `count > layout.largest()`. Keep `count`
+        // as the single length SSA value and assume its exact range.
+        let value = self.make_value(self.value_block(result), self.value_data(result), count);
+        self.assume_len(ty, value);
+        value
     }
 
     /// `@sisu_rc.fill.[T](filler, count, at, at_len)`: allocates and fills an array of `count`
@@ -1166,7 +1168,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         let array = param(function);
         if element.is_counted(&self.program.enums, &self.program.structs) {
             let data = self.array_data(element, array);
-            self.count_loop(self.header_len(array), |index| {
+            self.count_loop(self.header_len(element, array), |index| {
                 // A move-only element may have been zeroed by `MoveOut`, so do not mark `!nonnull`.
                 let value = self.load_place(
                     element,

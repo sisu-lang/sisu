@@ -894,20 +894,24 @@ impl<'ctx> Codegen<'ctx, '_> {
         Some((self.entry_alloca(ty, "result"), ty))
     }
 
-    /// States to LLVM that the length of `value`, a value returned by a call, is not negative:
-    /// a callee's `range` attribute holds for a parameter and not for a returned struct, so the
-    /// caller asserts it. Does nothing unless `ty` is an array, a string, or the optional of one.
+    /// States to LLVM that the length of `value`, a value returned by a call or filled by
+    /// `@sisu_rc.fill.[T]`, is in `[0, len_max_inclusive(ty)]`: a callee's `range` attribute holds
+    /// for a parameter and not for a returned struct, so the caller asserts it with one unsigned
+    /// compare. Does nothing unless `ty` is an array, a string, or the optional of one.
     pub(super) fn assume_len(&self, ty: Type, value: BasicValueEnum<'ctx>) {
         if !three_words(ty) {
             return;
         }
         let len = self.value_len(value);
-        let not_negative =
-            self.int_compare(IntPredicate::SGE, len, self.context.i64_type().const_zero());
+        let max = self
+            .context
+            .i64_type()
+            .const_int(self.len_max_inclusive(ty), false);
+        let in_range = self.int_compare(IntPredicate::ULE, len, max);
         let assume = Intrinsic::find("llvm.assume")
             .and_then(|assume| assume.get_declaration(&self.module, &[]))
             .expect("LLVM should provide `llvm.assume`, which takes no type parameters");
-        self.call(assume, &[not_negative.into()]);
+        self.call(assume, &[in_range.into()]);
     }
 
     /// Emits a direct or indirect call to `target` with `sig`. Splits non-`mut` arguments,
@@ -1115,8 +1119,9 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     /// Gives the length parameter of each array or string value in `tys` the facts that a length
-    /// has: `noundef`, and `range(i64 0, 2^63)`, as `mark_len` gives a length that is loaded. The
-    /// parameters of `tys` start at parameter `first` of `function`, as `joined_params` reads them.
+    /// has: `noundef`, and `range(i64 0, max_inclusive + 1)`, as `mark_len_range` gives a length
+    /// that is loaded. The parameters of `tys` start at parameter `first` of `function`, as
+    /// `joined_params` reads them.
     pub(super) fn mark_len_params(&self, function: FunctionValue<'ctx>, first: u32, tys: &[Type]) {
         self.mark_sig_len_params(function, first, tys, &[]);
     }
@@ -1173,27 +1178,30 @@ impl<'ctx> Codegen<'ctx, '_> {
                     self.context
                         .create_enum_attribute(Attribute::get_named_enum_kind_id("noundef"), 0),
                 );
-                function.add_attribute(len, non_negative(&self.context));
+                function.add_attribute(
+                    len,
+                    len_range_attr(&self.context, self.len_max_inclusive(ty)),
+                );
             }
             at += count;
         }
     }
 }
 
-/// The attribute `range(i64 0, 2^63)`: a value that is not negative. Inkwell 0.11.0 has
-/// no constructor for a constant-range attribute, so this calls the `llvm-sys` that inkwell
-/// re-exports. Do not format the attribute with `{:?}`: inkwell's `Debug` of an `Attribute`
+/// The attribute `range(i64 0, max_inclusive + 1)`: a length in `[0, max_inclusive]`. Inkwell
+/// 0.11.0 has no constructor for a constant-range attribute, so this calls the `llvm-sys` that
+/// inkwell re-exports. Do not format the attribute with `{:?}`: inkwell's `Debug` of an `Attribute`
 /// panics for one that is not a string, enum or type attribute (`attributes.rs`).
 #[expect(
     unsafe_code,
     reason = "inkwell has no constructor for a constant-range attribute, so this calls its llvm-sys"
 )]
-fn non_negative<'ctx>(context: &impl AsContextRef<'ctx>) -> Attribute {
+fn len_range_attr<'ctx>(context: &impl AsContextRef<'ctx>, max_inclusive: u64) -> Attribute {
     const BITS: u32 = 64;
     let lower = [0_u64];
-    // The upper bound is exclusive, and `1 << 63` is 2^63; LLVM prints it as
-    // `i64 -9223372036854775808`.
-    let upper = [1_u64 << 63];
+    // The upper bound is exclusive and wraps: for `i64::MAX`, `1 << 63` is 2^63, which LLVM prints
+    // as `i64 -9223372036854775808`.
+    let upper = [max_inclusive.wrapping_add(1)];
     // SAFETY: `context` is a live context, and `lower` and `upper` each hold the one word that
     // `BITS` bits need, as `LLVMCreateConstantRangeAttribute` reads.
     let raw = unsafe {
@@ -1207,6 +1215,11 @@ fn non_negative<'ctx>(context: &impl AsContextRef<'ctx>) -> Attribute {
     };
     // SAFETY: `raw` is the valid, non-null attribute that LLVM just made in `context`.
     unsafe { Attribute::new(raw) }
+}
+
+/// The attribute `range(i64 0, 2^63)`: a value that is not negative.
+fn non_negative<'ctx>(context: &impl AsContextRef<'ctx>) -> Attribute {
+    len_range_attr(context, i64::MAX.cast_unsigned())
 }
 
 /// The row of `RUNTIME` or `ALLOCATOR_RUNTIME` named `name`.

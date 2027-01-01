@@ -1084,17 +1084,32 @@ impl<'ctx> Codegen<'ctx, '_> {
             .expect("an array or string value should have three words")
     }
 
-    /// Marks `len`, a load of a length, `!range [0, 2^63)` and `!noundef`: a length is never
-    /// negative (see `header_len`).
-    pub(super) fn mark_len(&self, len: IntValue<'ctx>) {
+    /// The largest valid length of a value of `ty`: `ArrayLayout::largest()` for an array or an
+    /// optional array (whose `None` length is 0), and `i64::MAX` for a string or anything else.
+    pub(super) fn len_max_inclusive(&self, ty: Type) -> u64 {
+        let inner = if let TypeKind::Optional(inner) = ty.kind() {
+            inner
+        } else {
+            ty
+        };
+        if let TypeKind::Array(element) = inner.kind() {
+            self.array_layout(element).largest()
+        } else {
+            i64::MAX.cast_unsigned()
+        }
+    }
+
+    /// Marks `len`, a load of a length, `!range [0, max_inclusive]` and `!noundef`.
+    pub(super) fn mark_len_range(&self, len: IntValue<'ctx>, max_inclusive: u64) {
         let i64_type = self.context.i64_type();
         let load: InstructionValue<'ctx> = len
             .as_instruction_value()
             .expect("a load should be an instruction");
-        // The upper bound is exclusive and wraps, so `1 << 63` is 2^63.
+        // The upper bound is exclusive and wraps, so `i64::MAX + 1` (`1 << 63`) is 2^63.
+        let upper = max_inclusive.wrapping_add(1);
         let range = self.context.metadata_node(&[
             i64_type.const_zero().into(),
-            i64_type.const_int(1 << 63, false).into(),
+            i64_type.const_int(upper, false).into(),
         ]);
         load.set_metadata(range, self.context.get_kind_id("range"))
             .expect("a range should be a metadata node");
@@ -1105,28 +1120,38 @@ impl<'ctx> Codegen<'ctx, '_> {
         .expect("an empty node should be a metadata node");
     }
 
-    /// Word `index` of the array or string value at `place`, named `name` and loaded with the
-    /// TBAA tag `tag` when given. The length word, 2, is marked as `mark_len` does: a length that
-    /// is loaded from anywhere carries the facts of a length.
+    /// Marks `len`, a load of a length, `!range [0, 2^63)` and `!noundef`: a length is never
+    /// negative (see `header_len`).
+    pub(super) fn mark_len(&self, len: IntValue<'ctx>) {
+        self.mark_len_range(len, i64::MAX.cast_unsigned());
+    }
+
+    /// Word `index` of the array or string value of type `ty` at `place`, named `name` and loaded
+    /// with the TBAA tag `tag` when given. The length word, 2, is marked as `mark_len_range` does:
+    /// a length that is loaded from anywhere carries the facts of a length.
     pub(super) fn load_word(
         &self,
+        ty: Type,
         place: PointerValue<'ctx>,
         index: u32,
         name: &str,
         tag: Option<MetadataValue<'ctx>>,
     ) -> BasicValueEnum<'ctx> {
-        let ty: BasicTypeEnum<'ctx> = if index == 2 {
+        let word_ty: BasicTypeEnum<'ctx> = if index == 2 {
             self.context.i64_type().into()
         } else {
             self.context.ptr_type(AddressSpace::default()).into()
         };
         let at = self.words_ptr(place, index);
         let word = match tag {
-            Some(tag) => self.load_tagged(ty, at, name, tag),
-            None => self.builder.build_load(ty, at, name).expect(POSITIONED),
+            Some(tag) => self.load_tagged(word_ty, at, name, tag),
+            None => self
+                .builder
+                .build_load(word_ty, at, name)
+                .expect(POSITIONED),
         };
         if index == 2 {
-            self.mark_len(word.into_int_value());
+            self.mark_len_range(word.into_int_value(), self.len_max_inclusive(ty));
         }
         word
     }
@@ -1149,37 +1174,44 @@ impl<'ctx> Codegen<'ctx, '_> {
 
     fn load_words_with(
         &self,
+        ty: Type,
         place: PointerValue<'ctx>,
         tag: Option<MetadataValue<'ctx>>,
         mark_live: bool,
     ) -> BasicValueEnum<'ctx> {
-        let block = self.load_word(place, 0, "block", tag).into_pointer_value();
+        let block = self
+            .load_word(ty, place, 0, "block", tag)
+            .into_pointer_value();
         if mark_live {
             self.mark_nonnull(block);
         }
-        let data = self.load_word(place, 1, "data", tag).into_pointer_value();
-        let len = self.load_word(place, 2, "len", tag).into_int_value();
+        let data = self
+            .load_word(ty, place, 1, "data", tag)
+            .into_pointer_value();
+        let len = self.load_word(ty, place, 2, "len", tag).into_int_value();
         self.make_value(block, data, len)
     }
 
-    /// The array or string value at `place`, as three loads, so that its length carries `!range`
-    /// and `!noundef`. Each load has the TBAA tag `tag`, when `place` has one.
+    /// The array or string value of type `ty` at `place`, as three loads, so that its length
+    /// carries `!range` and `!noundef`. Each load has the TBAA tag `tag`, when `place` has one.
     pub(super) fn load_words(
         &self,
+        ty: Type,
         place: PointerValue<'ctx>,
         tag: Option<MetadataValue<'ctx>>,
     ) -> BasicValueEnum<'ctx> {
-        self.load_words_with(place, tag, false)
+        self.load_words_with(ty, place, tag, false)
     }
 
     /// Like `load_words`, for a proven-live non-optional array or string: marks the block load
     /// `!nonnull` and `!noundef` unless `--rc-checks` is on.
     pub(super) fn load_live_words(
         &self,
+        ty: Type,
         place: PointerValue<'ctx>,
         tag: Option<MetadataValue<'ctx>>,
     ) -> BasicValueEnum<'ctx> {
-        self.load_words_with(place, tag, true)
+        self.load_words_with(ty, place, tag, true)
     }
 
     /// The value of type `ty` at `place`, with the TBAA tag `tag` when given. An array or a string
@@ -1193,7 +1225,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         tag: Option<MetadataValue<'ctx>>,
     ) -> BasicValueEnum<'ctx> {
         if three_words(ty) {
-            return self.load_words(place, tag);
+            return self.load_words(ty, place, tag);
         }
         let llvm_ty = self
             .llvm_type(ty)
@@ -1219,9 +1251,9 @@ impl<'ctx> Codegen<'ctx, '_> {
     ) -> BasicValueEnum<'ctx> {
         if three_words(ty) {
             return if is_nonnull_counted(ty) {
-                self.load_live_words(place, tag)
+                self.load_live_words(ty, place, tag)
             } else {
-                self.load_words(place, tag)
+                self.load_words(ty, place, tag)
             };
         }
         let value = self.load_place(ty, place, name, tag);

@@ -534,7 +534,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         if self.mut_params.get(local.0).copied().unwrap_or(false)
             && layout::three_words(self.types[local.0])
         {
-            return self.load_words(ptr, None);
+            return self.load_words(self.types[local.0], ptr, None);
         }
         // Name the load after the local (the slot pointer carries its name).
         let name = ptr.get_name().to_string_lossy();
@@ -1066,8 +1066,8 @@ impl<'ctx> Codegen<'ctx, '_> {
                 else {
                     unreachable!("lowering should check only an element place")
                 };
-                let (address, _, tag) = self.address(place.local, array, true);
-                let len = self.load_len(address, tag);
+                let (address, array_ty, tag) = self.address(place.local, array, true);
+                let len = self.load_len(array_ty, address, tag);
                 let (index, _) = self.operand(index);
                 self.check_bounds(len, index.into_int_value(), *span);
             }
@@ -1631,10 +1631,14 @@ impl<'ctx> Codegen<'ctx, '_> {
             }
             Projection::Index { index, span } => {
                 // `tag` is the tag of the array's own place, the step before this one.
-                let data = self.load_data(cursor.address, cursor.tag);
+                let data = self.load_data(cursor.ty, cursor.address, cursor.tag);
                 let index = self.operand(index).0.into_int_value();
                 if checked {
-                    self.check_bounds(self.load_len(cursor.address, cursor.tag), index, *span);
+                    self.check_bounds(
+                        self.load_len(cursor.ty, cursor.address, cursor.tag),
+                        index,
+                        *span,
+                    );
                 }
                 let element = element_of(cursor.ty);
                 (
@@ -1703,7 +1707,11 @@ impl<'ctx> Codegen<'ctx, '_> {
             match projection {
                 Projection::Index { index, span } if i >= skip => {
                     let index = self.operand(index).0.into_int_value();
-                    self.check_bounds(self.load_len(cursor.address, cursor.tag), index, *span);
+                    self.check_bounds(
+                        self.load_len(cursor.ty, cursor.address, cursor.tag),
+                        index,
+                        *span,
+                    );
                     self.unique(cursor.address, cursor.ty);
                 }
                 Projection::Box => self.box_unique(cursor.address, cursor.ty),
@@ -1722,23 +1730,27 @@ impl<'ctx> Codegen<'ctx, '_> {
         }
     }
 
-    /// The first element of the array at `address`, tagged `tag` when its place has one.
+    /// The first element of the array of type `ty` at `address`, tagged `tag` when its place has
+    /// one.
     fn load_data(
         &self,
+        ty: Type,
         address: PointerValue<'ctx>,
         tag: Option<MetadataValue<'ctx>>,
     ) -> PointerValue<'ctx> {
-        self.load_word(address, 1, "data", tag).into_pointer_value()
+        self.load_word(ty, address, 1, "data", tag)
+            .into_pointer_value()
     }
 
-    /// The length of the array at `address`, tagged `tag` when its place has one, and marked as
-    /// `mark_len` does.
+    /// The length of the array or string of type `ty` at `address`, tagged `tag` when its place
+    /// has one, and marked as `mark_len_range` does.
     fn load_len(
         &self,
+        ty: Type,
         address: PointerValue<'ctx>,
         tag: Option<MetadataValue<'ctx>>,
     ) -> IntValue<'ctx> {
-        self.load_word(address, 2, "len", tag).into_int_value()
+        self.load_word(ty, address, 2, "len", tag).into_int_value()
     }
 
     /// The pointer at `address`: an object, or the block of an array or a string.
@@ -1814,7 +1826,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         // so it is released after the call.
         let _ = self.emit_call(CallTarget::Direct(main_id), &sig, None, &passed, None);
         if let Some(slot) = mut_args_slot {
-            self.release(self.load_words(slot, None), args_type);
+            self.release(self.load_words(args_type, slot, None), args_type);
         }
         // `print` buffers; this delivers what is left, or panics if standard output fails.
         self.call(self.runtime("sisu_flush_stdout"), &[]);
