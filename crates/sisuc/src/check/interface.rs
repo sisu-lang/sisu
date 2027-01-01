@@ -4350,9 +4350,13 @@ impl<'src> Checker<'src> {
         need: Option<BlockNeed>,
         implied: Option<Span>,
     ) -> Result<(), Reported> {
-        self.check_applied_bound_with_ok(at, ty, bound, need, implied, None)
+        self.check_applied_bound_with_ok(at, ty, bound, need, implied, None, false)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "keeps optional result ok type and written-site flag together for bound checking"
+    )]
     pub(super) fn check_applied_bound_with_ok(
         &mut self,
         at: Span,
@@ -4361,10 +4365,12 @@ impl<'src> Checker<'src> {
         need: Option<BlockNeed>,
         implied: Option<Span>,
         result_ok: Option<Type>,
+        written: bool,
     ) -> Result<(), Reported> {
         let args = self.resolve_applied_args(bound);
         let prelude = bound.at.in_prelude();
-        if prelude
+        if written
+            && prelude
             && bound.interface == self.lang.error
             && let TypeKind::Any(iface, _) = ty.kind()
             && iface == self.lang.error
@@ -4757,6 +4763,10 @@ impl<'src> Checker<'src> {
     }
 
     /// Checks `bound` on `on` immediately when closed, or queues a deferred `BoundObligation`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "carries written-site flag alongside call context and implied span"
+    )]
     fn check_or_defer_bound(
         &mut self,
         at: Span,
@@ -4765,6 +4775,7 @@ impl<'src> Checker<'src> {
         with: &[Type],
         call: Option<Span>,
         implied: Option<Span>,
+        written: bool,
     ) -> Result<(), Reported> {
         let on = self.table.resolve(on);
         let applied = self.apply_bound(bound, with);
@@ -4786,7 +4797,7 @@ impl<'src> Checker<'src> {
         let result_ok = (bound.at.in_prelude() && bound.interface == self.lang.error)
             .then(|| (with.get(1) == Some(&on)).then(|| with[0]))
             .flatten();
-        self.check_applied_bound_with_ok(at, on, &applied, None, implied, result_ok)
+        self.check_applied_bound_with_ok(at, on, &applied, None, implied, result_ok, written)
     }
 
     /// Runs `check`. `Ok` when it holds, else the token of a report: a failed check of arguments
@@ -4815,8 +4826,15 @@ impl<'src> Checker<'src> {
                         call,
                     );
                     for b in &bounds.list {
-                        let _ =
-                            self.check_or_defer_bound(ats[k - 1], with[k], b, &with, call, None);
+                        let _ = self.check_or_defer_bound(
+                            ats[k - 1],
+                            with[k],
+                            b,
+                            &with,
+                            call,
+                            None,
+                            false,
+                        );
                     }
                 }
                 Ok(())
@@ -4826,7 +4844,7 @@ impl<'src> Checker<'src> {
                 bound,
                 at,
                 base,
-            } => self.check_or_defer_bound(*at, *ty, bound, &[], call, Some(*base)),
+            } => self.check_or_defer_bound(*at, *ty, bound, &[], call, Some(*base), false),
             Check::Any { bound } => match self.why_not_any(bound.interface) {
                 None => Ok(()),
                 Some(reason) => Err(self.cannot_be_any(bound, reason)),
@@ -4926,7 +4944,8 @@ impl<'src> Checker<'src> {
             ty,
             AppliedScope::NominalOnly,
             &mut |this, k, on, bound, bound_with| {
-                let held = this.check_or_defer_bound(ats[k], on, bound, bound_with, call, None);
+                let held =
+                    this.check_or_defer_bound(ats[k], on, bound, bound_with, call, None, true);
                 holds = holds.and(held);
                 true
             },

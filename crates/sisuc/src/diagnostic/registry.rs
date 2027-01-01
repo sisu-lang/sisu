@@ -2245,12 +2245,14 @@ pub(crate) enum Plain {
     /// value through the `}` of the `else` block. `safe` when it removes no other diagnostic.
     RemoveElse { span: Span, safe: bool },
     /// A short pattern on a result: binds the whole `ty`, whose operand is at `operand`. `name`
-    /// is the pattern as written. `optional` is true when the success type is `U?`.
+    /// is the pattern as written. `optional` is true when the success type is `U?`. `mutable` is
+    /// true for `let mut name = r else { ... }`.
     Result {
         ty: String,
         operand: Span,
         name: String,
         optional: bool,
+        mutable: bool,
     },
 }
 
@@ -8679,6 +8681,7 @@ impl From<DiagnosticKind> for Diagnostic {
                         operand,
                         name,
                         optional,
+                        mutable,
                     },
                 ) => {
                     let d = Diagnostic::coded(
@@ -8698,8 +8701,18 @@ impl From<DiagnosticKind> for Diagnostic {
                             Unwrap::LetElse => "to run the `else` on `None`",
                             Unwrap::Let => unreachable!(),
                         };
+                        if mutable {
+                            d.with_help(format!(
+                                "bind with `let Ok(Some({name})) = ... else {{ ... }}` without `mut` {why}, or `let Ok({name}) = ...` to keep `None`"
+                            ))
+                        } else {
+                            d.with_help(format!(
+                                "write `Ok(Some({name}))` {why}, or `Ok({name})` to keep `None`"
+                            ))
+                        }
+                    } else if mutable {
                         d.with_help(format!(
-                            "write `Ok(Some({name}))` {why}, or `Ok({name})` to keep `None`"
+                            "bind with `let Ok({name}) = ... else {{ ... }}` without `mut`, or use `match`"
                         ))
                     } else {
                         d.with_fix(safe_fix(

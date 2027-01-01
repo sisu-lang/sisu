@@ -918,6 +918,7 @@ impl Checker<'_> {
                                 self.table.resolve(ok).kind(),
                                 TypeKind::Optional(_)
                             ),
+                            mutable: mutable.is_some(),
                         }
                     } else if short {
                         // A name or `_` takes nothing apart, so a plain `let` does the same. A

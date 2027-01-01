@@ -2484,7 +2484,7 @@ impl Checker<'_> {
                 call.origin.set(owned + i, written.get(i).map(|ty| ty.span));
             }
             let bound: Vec<usize> = (owned..sig.declared.len()).collect();
-            self.check_early(&mut call, &bound, span);
+            self.check_early(&mut call, &bound, span, true);
         }
         // An argument at a `mut` parameter is a place. It binds the parameters that its
         // parameter names first, so that the other arguments convert to them.
@@ -6896,7 +6896,7 @@ impl Checker<'_> {
             if !ty.holds_infer() && !*open {
                 let result_ok = (with.get(1) == Some(&ty)).then(|| with[0]);
                 if let Err(reported) =
-                    this.check_applied_bound_with_ok(at, ty, &applied, None, None, result_ok)
+                    this.check_applied_bound_with_ok(at, ty, &applied, None, None, result_ok, false)
                 {
                     broken.get_or_insert(reported);
                 }
@@ -7779,7 +7779,7 @@ impl Checker<'_> {
     ///
     /// The work is linear in the parameters. The substitution list is built once for the call
     /// (see `Early::with`), and a binding takes only the bounds that wait for its parameters.
-    fn check_early(&mut self, call: &mut Inference<'_>, bound: &[usize], at: Span) {
+    fn check_early(&mut self, call: &mut Inference<'_>, bound: &[usize], at: Span, written: bool) {
         let Inference {
             bindings,
             origin,
@@ -7869,6 +7869,7 @@ impl Checker<'_> {
                 None,
                 None,
                 result_ok,
+                written,
             ) {
                 *failed = Some(reported);
                 rejected.push(i);
@@ -8005,7 +8006,7 @@ impl Checker<'_> {
         if call.early.is_some() {
             // `check_early` leaves `fresh` as it is.
             let fresh = std::mem::take(&mut call.bindings.fresh);
-            self.check_early(call, &fresh, at);
+            self.check_early(call, &fresh, at, false);
             call.bindings.fresh = fresh;
         }
     }
