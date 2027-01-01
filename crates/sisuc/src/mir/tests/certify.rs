@@ -9256,3 +9256,110 @@ fn certify_should_scale_linearly_on_repeated_reads_under_ancestor_writes() {
         },
     );
 }
+
+#[test]
+fn certify_should_scale_linearly_on_heavy_branching_ancestor_writes() {
+    // Base 16 is 8x the smallest chain depth (2) where `d = isqrt(n)` starts at 4.
+    assert_near_linear_for_at(
+        "n root.0 stores with d-branching leaves and n total leaf reads: ",
+        16,
+        |n| {
+            let d = n.isqrt();
+            let mut b = Builder::new("heavy_branching_ancestor_writes");
+            let root = counted_param(&mut b, "root", object());
+            let mut chain = Vec::with_capacity(d);
+            let mut stmts = Vec::with_capacity(3 * n + 4 * d + 1);
+            let mut parent = root;
+            for i in 0..d {
+                let node = counted_local(&mut b, &format!("b{i}"), object());
+                b.owner(node, root);
+                stmts.push(assign(node, Rvalue::Borrow(field_at(parent, 0))));
+                chain.push(node);
+                parent = node;
+            }
+            for j in 0..d {
+                let leaf = b.local(&format!("u{j}"), Type::STRING);
+                b.owner(leaf, root);
+                stmts.push(assign(leaf, Rvalue::Borrow(field_at(parent, j + 1))));
+                let reads = n / d + usize::from(j < n % d);
+                for _ in 0..reads {
+                    stmts.push(show(read(leaf)));
+                }
+                stmts.push(Statement::End(leaf));
+            }
+            for &node in chain.iter().rev() {
+                stmts.push(Statement::End(node));
+            }
+            for _ in 0..n {
+                stmts.push(store_int(field_at(root, 0)));
+            }
+            for depth in 2..=d {
+                stmts.push(store_int(place_with(
+                    root,
+                    vec![Projection::StructField { index: 0 }; depth],
+                )));
+            }
+            for j in 0..d {
+                let mut proj = vec![Projection::StructField { index: 0 }; d];
+                proj.push(Projection::StructField { index: j + 1 });
+                stmts.push(store_int(place_with(root, proj)));
+            }
+            stmts.push(Statement::Release(root));
+            b.block(stmts, ret());
+            let f = b.finish();
+            READS.set(0);
+            assert_eq!(certify(&f), Ok(()));
+            READS.get()
+        },
+    );
+}
+
+#[test]
+fn certify_should_scale_linearly_on_wild_head_dynamic_index_chains() {
+    // Base 16 is 8x the smallest chain depth (2) where `m = isqrt(n)` starts at 4.
+    assert_near_linear_for_at(
+        "n leaf borrows below m chained const-index borrows with m dynamic-index stores: ",
+        16,
+        |n| {
+            let m = n.isqrt();
+            let mut b = Builder::new("wild_head_dynamic_index_chains");
+            let root = counted_param(&mut b, "root", Type::array(object()));
+            let idx = b.param("i", Type::I64);
+            let mut chain = Vec::with_capacity(m);
+            let mut stmts = Vec::with_capacity(3 * n + 3 * m + 2);
+            let mut parent = root;
+            for depth in 0..m {
+                let node = counted_local(&mut b, &format!("b{depth}"), Type::array(object()));
+                b.owner(node, root);
+                stmts.push(assign(
+                    node,
+                    Rvalue::Borrow(place_with(parent, vec![const_index(0)])),
+                ));
+                chain.push(node);
+                parent = node;
+            }
+            for j in 0..n {
+                let leaf = b.local(&format!("u{j}"), Type::STRING);
+                b.owner(leaf, root);
+                stmts.push(assign(leaf, Rvalue::Borrow(field_at(parent, 1))));
+                stmts.push(show(read(leaf)));
+                stmts.push(Statement::End(leaf));
+            }
+            for &node in chain.iter().rev() {
+                stmts.push(Statement::End(node));
+            }
+            for depth in 0..m {
+                let mut proj = vec![const_index(0); depth];
+                proj.push(local_index(idx));
+                stmts.push(store_int(place_with(root, proj)));
+            }
+            stmts.push(store_int(place_with(root, vec![const_index(0); m])));
+            stmts.push(Statement::Release(root));
+            b.block(stmts, ret());
+            let f = b.finish();
+            READS.set(0);
+            assert_eq!(certify(&f), Ok(()));
+            READS.get()
+        },
+    );
+}
