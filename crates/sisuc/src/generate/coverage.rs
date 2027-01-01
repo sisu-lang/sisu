@@ -107,6 +107,18 @@ const EXCLUDED: &[(&str, &str)] = &[
         "a private worklist item of `types::write_steps`, which is no type",
     ),
     (
+        "types::Step::Bar",
+        "a private worklist item of `types::write_steps`, which is no type",
+    ),
+    (
+        "types::Step::Paren",
+        "a private worklist item of `types::write_steps`, which is no type",
+    ),
+    (
+        "ast::TypeKind::Result",
+        "the generator writes `Result<T, E>` by name, and a rule for `T | E` comes with the rules for results",
+    ),
+    (
         "tir::CompileMode::Check",
         "a build mode, not a program construct",
     ),
@@ -1378,6 +1390,9 @@ fn names_bounded_then_inside(f: &ast::Function) -> bool {
             ast::TypeKind::Applied(applied) => applied.args.iter().any(|arg| names(arg, name)),
             ast::TypeKind::Array(element) | ast::TypeKind::Any(element) => names(element, name),
             ast::TypeKind::Member { base, .. } => names(base, name),
+            ast::TypeKind::Result { ok, errs } => {
+                names(ok, name) || errs.iter().any(|(err, _)| names(err, name))
+            }
             ast::TypeKind::Function { params, ret } => {
                 params.iter().any(|param| names(&param.ty, name)) || names(ret, name)
             }
@@ -2072,6 +2087,13 @@ impl Walk {
                     self.type_expr(&param.ty);
                 }
                 self.type_expr(ret);
+            }
+            ast::TypeKind::Result { ok, errs } => {
+                self.mark("ast::TypeKind::Result");
+                self.type_expr(ok);
+                for (err, _) in errs {
+                    self.type_expr(err);
+                }
             }
         }
     }
@@ -5169,6 +5191,9 @@ fn names_self(ty: &ast::TypeExpr) -> bool {
         ast::TypeKind::Array(element) | ast::TypeKind::Any(element) => names_self(element),
         ast::TypeKind::Applied(applied) => applied.args.iter().any(names_self),
         ast::TypeKind::Member { base, .. } => names_self(base),
+        ast::TypeKind::Result { ok, errs } => {
+            names_self(ok) || errs.iter().any(|(err, _)| names_self(err))
+        }
         ast::TypeKind::Function { params, ret } => {
             params.iter().any(|param| names_self(&param.ty)) || names_self(ret)
         }
@@ -13826,6 +13851,12 @@ fn type_names_any_param(ty: &ast::TypeExpr, params: &[ast::TypeParam]) -> bool {
             type_names_any_param(inner, params)
         }
         ast::TypeKind::Member { base, .. } => type_names_any_param(base, params),
+        ast::TypeKind::Result { ok, errs } => {
+            type_names_any_param(ok, params)
+                || errs
+                    .iter()
+                    .any(|(err, _)| type_names_any_param(err, params))
+        }
         ast::TypeKind::Function {
             params: fn_params,
             ret,

@@ -4,7 +4,7 @@ error[E0050]: cannot infer `E` for `Ok`
 2 |     let r = Ok(1)
   |             ^^
   |
-  = help: annotate the result's type, as in `let r: Result<i64, string> = Ok(...)`
+  = help: annotate the result's type, as in `let r: i64 | string = Ok(...)`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0050

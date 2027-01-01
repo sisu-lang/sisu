@@ -17,9 +17,9 @@ use super::{
 use crate::ast;
 use crate::conformance::{CHOICE_DEPTH_LIMIT, Entered, Generated, ensure_stack, find, generated};
 use crate::diagnostic::{
-    AddBound, BlockNeed, BoundLabel, BoundSite, Definition as Kind, DiagnosticKind, Implied, Make,
-    NoCopyReason, NoOperatorForm, NotConformForm, NotInterface, ProjectionInBindingForm,
-    UnknownForm, WideKind,
+    AddBound, BlockNeed, BoundLabel, BoundSite, Definition as Kind, DiagnosticKind, ErrorSide,
+    Implied, Make, NoCopyReason, NoOperatorForm, NotConformForm, NotInterface,
+    ProjectionInBindingForm, UnknownForm, WideKind,
 };
 use crate::graph::{components, cycle_through};
 use crate::lang::Dispatch;
@@ -1008,6 +1008,7 @@ impl<'src> Checker<'src> {
             ast::TypeKind::Member { .. } => self.not_an_interface(ty, NotInterface::Assoc),
             ast::TypeKind::Array(_) => self.not_an_interface(ty, NotInterface::Array),
             ast::TypeKind::Any(_) => self.not_an_interface(ty, NotInterface::Any),
+            ast::TypeKind::Result { .. } => self.not_an_interface(ty, NotInterface::Enum),
             ast::TypeKind::Function { .. } => self.not_an_interface(ty, NotInterface::Function),
             ast::TypeKind::Name(_) | ast::TypeKind::SelfType => {
                 unreachable!("a name that is no member should not be reported as one")
@@ -1970,6 +1971,10 @@ impl<'src> Checker<'src> {
             ast::TypeKind::Array(element) | ast::TypeKind::Any(element) => {
                 Self::names_self_member(element)
             }
+            ast::TypeKind::Result { ok, errs } => {
+                Self::names_self_member(ok)
+                    || errs.iter().any(|(err, _)| Self::names_self_member(err))
+            }
             ast::TypeKind::Function { params, ret } => {
                 params
                     .iter()
@@ -1987,6 +1992,10 @@ impl<'src> Checker<'src> {
             ast::TypeKind::Applied(applied) => applied.args.iter().any(Self::names_self_member),
             ast::TypeKind::Array(element) | ast::TypeKind::Any(element) => {
                 Self::names_self_member(element)
+            }
+            ast::TypeKind::Result { ok, errs } => {
+                Self::names_self_member(ok)
+                    || errs.iter().any(|(err, _)| Self::names_self_member(err))
             }
             ast::TypeKind::Function { params, ret } => {
                 params
@@ -2532,6 +2541,7 @@ impl<'src> Checker<'src> {
         let shape = match &ty.kind {
             _ if ty.optional > 0 => Some(NotInterface::Optional),
             ast::TypeKind::Array(_) => Some(NotInterface::Array),
+            ast::TypeKind::Result { .. } => Some(NotInterface::Enum),
             ast::TypeKind::Function { .. } => Some(NotInterface::Function),
             _ => None,
         };
@@ -2590,6 +2600,10 @@ impl<'src> Checker<'src> {
     fn names_interface(&self, ty: &ast::TypeExpr) -> bool {
         let name = match &ty.kind {
             ast::TypeKind::Array(element) => return self.names_interface(element),
+            ast::TypeKind::Result { ok, errs } => {
+                return self.names_interface(ok)
+                    || errs.iter().any(|(err, _)| self.names_interface(err));
+            }
             ast::TypeKind::Function { params, ret } => {
                 return params.iter().any(|p| self.names_interface(&p.ty))
                     || self.names_interface(ret);
@@ -4312,6 +4326,12 @@ impl<'src> Checker<'src> {
                 .args
                 .iter()
                 .find_map(|arg| self.first_disallowed_projection(arg, site)),
+            ast::TypeKind::Result { ok, errs } => {
+                self.first_disallowed_projection(ok, site).or_else(|| {
+                    errs.iter()
+                        .find_map(|(err, _)| self.first_disallowed_projection(err, site))
+                })
+            }
             ast::TypeKind::Function { params, ret } => params
                 .iter()
                 .find_map(|p| self.first_disallowed_projection(&p.ty, site))
@@ -4329,6 +4349,18 @@ impl<'src> Checker<'src> {
         bound: &AppliedBound,
         need: Option<BlockNeed>,
         implied: Option<Span>,
+    ) -> Result<(), Reported> {
+        self.check_applied_bound_with_ok(at, ty, bound, need, implied, None)
+    }
+
+    pub(super) fn check_applied_bound_with_ok(
+        &mut self,
+        at: Span,
+        ty: Type,
+        bound: &AppliedBound,
+        need: Option<BlockNeed>,
+        implied: Option<Span>,
+        result_ok: Option<Type>,
     ) -> Result<(), Reported> {
         let args = self.resolve_applied_args(bound);
         if self.conforms(ty, bound.interface, args) {
@@ -4359,7 +4391,7 @@ impl<'src> Checker<'src> {
             return Ok(());
         }
         let prelude = bound.at.in_prelude();
-        let advice = self.bound_advice(ty, bound.interface, args, prelude, need);
+        let mut advice = self.bound_advice(ty, bound.interface, args, prelude, need);
         let leaf = advice.leaf;
         // A class or an enum may conform, when the types that stand for its parameters do. The
         // conformance that fails for a bound of the prelude is the one of the part that fails,
@@ -4367,6 +4399,13 @@ impl<'src> Checker<'src> {
         let owner = if prelude { leaf } else { ty };
         let needs = find(&self.conformances, bound.interface, owner, args)
             .and_then(|(k, stands)| self.failed_bound(bound.interface, k, stands));
+        let error_side = (prelude && bound.interface == self.lang.error)
+            .then_some(result_ok)
+            .flatten()
+            .map(|ok| self.error_side(ty, ok, &advice));
+        if error_side.is_some() {
+            advice.label = Some(BoundLabel::Written);
+        }
         let array_iterator_help =
             matches!(ty.kind(), TypeKind::Array(_)) && self.is_iterator(bound.interface);
         Err(self.error(DiagnosticKind::NotConform {
@@ -4384,8 +4423,39 @@ impl<'src> Checker<'src> {
                 add: advice.add,
                 needs,
                 array_iterator_help,
+                error_side,
             },
         }))
+    }
+
+    /// How the report of an error type `err` that fails its bound helps, in a result whose
+    /// success type is `ok`: `advice` is what `bound_advice` found for `err`.
+    fn error_side(&self, err: Type, ok: Type, advice: &BoundAdvice) -> ErrorSide {
+        let declared = |keyword, name: Symbol| ErrorSide::Declared {
+            keyword,
+            name: name.to_string(),
+        };
+        if let TypeKind::Optional(payload) = err.kind() {
+            // The optional of the whole result, which `type_name` writes with its parentheses.
+            let whole = self
+                .result_instance(ok, payload)
+                .map(|result| self.type_name(Type::optional(result)))
+                .expect("a bound on an error type should come from the prelude's `Result`");
+            return ErrorSide::Optional { whole };
+        }
+        if let Some(add) = &advice.add {
+            return ErrorSide::Param(add.clone());
+        }
+        match nominal(err) {
+            Some((Nominal::Struct(id), _)) if advice.make.is_some() => {
+                declared("struct", self.structs[id.0].name.name)
+            }
+            Some((Nominal::Enum(id), _)) if advice.make.is_some() => {
+                declared("enum", self.enums[id.0].name.name)
+            }
+            Some((Nominal::Struct(_) | Nominal::Enum(_), _)) => ErrorSide::Failing,
+            Some((Nominal::Any(_), _)) | None => ErrorSide::BuiltIn,
+        }
     }
 
     /// Checks that `ty` meets `bound`, whose arguments name the parameters that `with` gives
@@ -4696,7 +4766,10 @@ impl<'src> Checker<'src> {
             );
             return Ok(());
         }
-        self.check_applied_bound(at, on, &applied, None, implied)
+        let result_ok = (bound.at.in_prelude() && bound.interface == self.lang.error)
+            .then(|| (with.get(1) == Some(&on)).then(|| with[0]))
+            .flatten();
+        self.check_applied_bound_with_ok(at, on, &applied, None, implied, result_ok)
     }
 
     /// Runs `check`. `Ok` when it holds, else the token of a report: a failed check of arguments

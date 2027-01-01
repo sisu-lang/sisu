@@ -847,6 +847,7 @@ impl<'a> Checker<'_> {
                 any: false,
                 layers: 0,
                 alias: false,
+                error_type: false,
             });
             return None;
         }

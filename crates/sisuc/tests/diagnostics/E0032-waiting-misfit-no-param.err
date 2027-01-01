@@ -1,4 +1,4 @@
-error[E0032]: expected `Two<Result<_, string>, _>`, found `Two<Result<i64, BadErr>, [_]>`
+error[E0032]: expected `Two<_ | string, _>`, found `Two<i64 | BadErr, [_]>`
   --> E0032-waiting-misfit-no-param.sisu:19:15
    |
 19 |     let x = f(mk())

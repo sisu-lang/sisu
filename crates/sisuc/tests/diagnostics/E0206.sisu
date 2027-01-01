@@ -1,0 +1,18 @@
+// GIVEN a result type with two error types separated by `|`
+// WHEN `sisu check` runs
+// THEN it reports E0206 at the second `|` and the type after it
+enum ReadError: Error {
+    Missing
+}
+
+enum WriteError: Error {
+    Full
+}
+
+fn copy() -> string | ReadError | WriteError {
+    Err(ReadError.Missing)
+}
+
+fn main() {
+    print(copy() ?? "none")
+}

@@ -1,0 +1,10 @@
+error[E0207]: `any Error` cannot be an error type
+ --> E0207.sisu:8:20
+  |
+8 | fn load() -> i64 | any Error {
+  |                    ^^^^^^^^^ an interface value
+  |
+  = help: declare an enum that conforms to `Error`, or use a type parameter `E: Error`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0207

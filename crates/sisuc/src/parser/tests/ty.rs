@@ -982,3 +982,70 @@ fn scan_type_should_accept_function_types_and_keep_comparisons() {
         assert!(p.diagnostics.is_empty(), "{src}: {:?}", p.diagnostics);
     }
 }
+
+#[test]
+fn bar_chain_should_parse_flat() {
+    // GIVEN result types written with `|`, parentheses, `any`, and function types
+    let alias_ty = |written: &str| {
+        let src = format!("type T = {written}\nfn main() {{}}\n");
+        let p = parsed(&src);
+        assert!(p.diagnostics.is_empty(), "{written}: {:?}", p.diagnostics);
+        let Item::Alias(alias) = &p.program.items[0] else {
+            panic!("expected type alias for {written}");
+        };
+        alias.ty.clone()
+    };
+    let name = |s: &str| Symbol::intern(s);
+
+    // WHEN `i64 | A | B` is parsed
+    // THEN it produces one flat `TypeKind::Result` with two error entries
+    let flat = alias_ty("i64 | A | B");
+    assert_eq!(flat.optional, 0);
+    let crate::ast::TypeKind::Result { ok, errs } = &flat.kind else {
+        panic!("expected flat TypeKind::Result");
+    };
+    assert!(matches!(ok.kind, crate::ast::TypeKind::Name(s) if s == name("i64")));
+    assert_eq!(errs.len(), 2);
+    assert!(matches!(errs[0].0.kind, crate::ast::TypeKind::Name(s) if s == name("A")));
+    assert!(matches!(errs[1].0.kind, crate::ast::TypeKind::Name(s) if s == name("B")));
+
+    // WHEN `(i64 | A) | B` is parsed
+    // THEN the inner grouped result stays nested inside `ok`
+    let nested = alias_ty("(i64 | A) | B");
+    let crate::ast::TypeKind::Result { ok, errs } = &nested.kind else {
+        panic!("expected nested TypeKind::Result");
+    };
+    assert_eq!(errs.len(), 1);
+    assert!(matches!(errs[0].0.kind, crate::ast::TypeKind::Name(s) if s == name("B")));
+    let crate::ast::TypeKind::Result {
+        ok: inner_ok,
+        errs: inner_errs,
+    } = &ok.kind
+    else {
+        panic!("expected inner TypeKind::Result in ok");
+    };
+    assert!(matches!(inner_ok.kind, crate::ast::TypeKind::Name(s) if s == name("i64")));
+    assert_eq!(inner_errs.len(), 1);
+    assert!(matches!(inner_errs[0].0.kind, crate::ast::TypeKind::Name(s) if s == name("A")));
+
+    // WHEN `any Display | string` is parsed
+    // THEN `any Display` is the success type and `string` is the error type
+    let any_ok = alias_ty("any Display | string");
+    let crate::ast::TypeKind::Result { ok, errs } = &any_ok.kind else {
+        panic!("expected TypeKind::Result for any Display | string");
+    };
+    assert!(matches!(&ok.kind, crate::ast::TypeKind::Any(inner)
+        if matches!(inner.kind, crate::ast::TypeKind::Name(s) if s == name("Display"))));
+    assert_eq!(errs.len(), 1);
+    assert!(matches!(errs[0].0.kind, crate::ast::TypeKind::Name(s) if s == name("string")));
+
+    // WHEN `(() -> unit) | IoError` is parsed
+    // THEN the grouped function type is `ok` and `IoError` is `errs[0]`
+    let fn_ok = alias_ty("(() -> unit) | IoError");
+    let crate::ast::TypeKind::Result { ok, errs } = &fn_ok.kind else {
+        panic!("expected TypeKind::Result for (() -> unit) | IoError");
+    };
+    assert!(matches!(ok.kind, crate::ast::TypeKind::Function { .. }));
+    assert_eq!(errs.len(), 1);
+    assert!(matches!(errs[0].0.kind, crate::ast::TypeKind::Name(s) if s == name("IoError")));
+}

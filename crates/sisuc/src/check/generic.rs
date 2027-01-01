@@ -6832,7 +6832,10 @@ impl Checker<'_> {
             let applied = this.apply_bound(bound, with);
             // A bound on a closed type is checked at the call: a failed one poisons it.
             if !ty.holds_infer() && !*open {
-                if let Err(reported) = this.check_applied_bound(at, ty, &applied, None, None) {
+                let result_ok = (with.get(1) == Some(&ty)).then(|| with[0]);
+                if let Err(reported) =
+                    this.check_applied_bound_with_ok(at, ty, &applied, None, None, result_ok)
+                {
                     broken.get_or_insert(reported);
                 }
                 return;
@@ -7775,9 +7778,15 @@ impl Checker<'_> {
                 );
                 continue;
             }
-            if let Err(reported) =
-                self.check_applied_bound(origin.get(i).unwrap_or(at), ty, &applied, None, None)
-            {
+            let result_ok = (with.get(1) == Some(&ty)).then(|| with[0]);
+            if let Err(reported) = self.check_applied_bound_with_ok(
+                origin.get(i).unwrap_or(at),
+                ty,
+                &applied,
+                None,
+                None,
+                result_ok,
+            ) {
                 *failed = Some(reported);
                 rejected.push(i);
             }

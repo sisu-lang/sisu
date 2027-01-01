@@ -37,6 +37,42 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_type_inner(&mut self, allow_bindings: bool) -> Result<TypeExpr, Diagnostic> {
+        let base = self.depth;
+        let mut reach = base;
+        let first = self.child(base, &mut reach, |p| p.parse_postfix_type(allow_bindings))?;
+        if !self.at(&TokenKind::Pipe) {
+            self.depth = reach;
+            return Ok(first);
+        }
+        // `|` binds tighter than `->`: `ParenType::Function` returns early from
+        // `parse_postfix_type`, so `() -> unit | IoError` parses as a function returning
+        // `unit | IoError`. Each operand shares `base` depth so a long flat chain stays under
+        // `MAX_DEPTH`.
+        let start = first.span;
+        let mut errs = Vec::new();
+        while let Some(bar) = self.eat(&TokenKind::Pipe) {
+            let err = self.child(base, &mut reach, |p| p.parse_postfix_type(false))?;
+            errs.push((err, bar.span));
+        }
+        self.depth = reach;
+        let end = errs
+            .last()
+            .expect("the loop should push at least one error type")
+            .0
+            .span;
+        let span = start.to(end);
+        Ok(TypeExpr {
+            kind: TypeKind::Result {
+                ok: Box::new(first),
+                errs,
+            },
+            optional: 0,
+            span,
+            bare: span,
+        })
+    }
+
+    fn parse_postfix_type(&mut self, allow_bindings: bool) -> Result<TypeExpr, Diagnostic> {
         self.descend()?;
         let start = self.peek().span;
         let mut optional = 0;

@@ -400,7 +400,7 @@ fn ends_in_list(kind: Kind) -> bool {
 // that goes on is `QuestionDot` or `Dot`, which every line continues.
 fn goes_on_in_list(kind: Kind) -> bool {
     match kind {
-        Ident | Comma | Colon | RBracket | Question | QuestionQuestion | Amp | Gt | Shr => true
+        Ident | Comma | Colon | RBracket | Question | QuestionQuestion | Amp | Pipe | Gt | Shr => true
         _ => false
     }
 }
@@ -436,7 +436,7 @@ struct Statement {
     fn keep_list_open(mut self, kind: Kind) -> bool {
         let opened = self.params
         let stays = match kind {
-            Ident | Comma | Colon | Amp | Lt | LBracket | RBracket | LParen | RParen | Arrow |
+            Ident | Comma | Colon | Amp | Pipe | Lt | LBracket | RBracket | LParen | RParen | Arrow |
             Mut | Move | Dot | Question | QuestionQuestion | SelfType => true
             Gt => self.nested > 0
             Shr => self.nested > 1

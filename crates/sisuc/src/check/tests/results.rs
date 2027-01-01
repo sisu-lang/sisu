@@ -164,6 +164,10 @@ fn default_body_in_prelude_outside_lang_should_report_interface_body() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers every valid and rejected result-type row"
+)]
 fn result_type_should_report_its_row() {
     // GIVEN the standard prelude and the `IoError` stand-in
     with_prelude();
@@ -210,6 +214,13 @@ fn result_type_should_report_its_row() {
             "E?",
             true,
         ),
+        (
+            "enum A: Error { X }\nenum B: Error { Y }\n",
+            "i64 | A | B",
+            Code::OneErrorType,
+            "| B",
+            true,
+        ),
         ("enum P { X }\n", "i64 | P", Code::NotConform, "P", true),
         (
             "type R<T, E> = T | E\n",
@@ -218,12 +229,33 @@ fn result_type_should_report_its_row() {
             "R<i64, bool>",
             true,
         ),
+        (
+            "",
+            "i64 | any Error",
+            Code::CatchAllSpelling,
+            "any Error",
+            true,
+        ),
+        (
+            "",
+            "Result<i64, any Error>",
+            Code::CatchAllSpelling,
+            "any Error",
+            true,
+        ),
         ("", "i64 | Error", Code::InterfaceAsType, "Error", true),
         (
             "",
             "Result<i64, Error>",
             Code::InterfaceAsType,
             "Error",
+            true,
+        ),
+        (
+            "type AE = any Error\n",
+            "i64 | AE",
+            Code::CatchAllSpelling,
+            "AE",
             true,
         ),
     ];
@@ -272,4 +304,17 @@ fn main() {{\n\
     );
     let (_, ds) = checked(&src);
     assert!(ds.is_empty(), "{ds:?}");
+}
+
+#[test]
+fn bar_chain_of_300_should_report_one_error() {
+    // GIVEN a return type chaining 300 error types with `|`
+    with_prelude();
+    let chain = (0..300).map(|_| "string").collect::<Vec<_>>().join(" | ");
+    let src = format!("fn f() -> i64 | {chain} {{ panic(\"no\") }}\nfn main() {{}}\n");
+    // WHEN checked
+    // THEN it reports one `OneErrorType` and never hits the nesting limit (E0071)
+    let (_, ds) = checked(&src);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::OneErrorType);
 }

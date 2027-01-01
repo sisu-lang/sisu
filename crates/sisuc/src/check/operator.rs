@@ -18,6 +18,7 @@ use crate::diagnostic::{
 use crate::lang::{self, Dispatch};
 use crate::number::{FloatType, IntType, NumberType};
 use crate::source::Span;
+use crate::symbol::Symbol;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -2407,12 +2408,14 @@ impl Checker<'_> {
                 value.ty = self.table.resolve(value.ty);
             }
         }
-        // A non-optional left side closes non-local roots as it would alone. An optional left
-        // side stays open so `??` joins its payload with the default (`None ?? 0`).
+        // A non-optional left side closes non-local roots as it would alone. An optional or
+        // result left side stays open so `??` settles its payload or success (`None ?? 0`,
+        // `Err("x") ?? 0`).
         if let Some(ty) = type_of(&scrutinee)
             && let open = self.table.resolve(ty)
             && open.holds_infer()
             && !matches!(open.kind(), TypeKind::Optional(_))
+            && !matches!(open.kind(), TypeKind::Enum(id, _) if self.is_result(id))
             // A failed left side has reported: its close is silent.
             && let close = if scrutinee.is_err() { Expectation::Poisoned } else { Expectation::None }
             && let Err(failed) = self.close_join(ty, (lhs.span, lhs.span), close)
@@ -2420,6 +2423,14 @@ impl Checker<'_> {
             scrutinee = Err(failed);
         }
         let lhs_type = type_of(&scrutinee).map(|ty| self.table.resolve(ty));
+        if let Some(TypeKind::Enum(id, args)) = lhs_type.map(Type::kind)
+            && self.is_result(id)
+        {
+            let [ok, err] = *args.get() else {
+                unreachable!("the prelude's `Result` should have two type arguments");
+            };
+            return self.coalesce_result(span, (lhs, rhs), expected, scrutinee, ok, err);
+        }
         let Some(TypeKind::Optional(payload)) = lhs_type.map(Type::kind) else {
             // Report an open left operand before `fallback` checks `rhs`, so
             // `Expectation::Poisoned` cannot poison or bind a shared local first.
@@ -2597,6 +2608,177 @@ impl Checker<'_> {
                 Err(Poisoned::typed(ty, failed.reported()))
             }
         }
+    }
+
+    /// The fallback `other` of a `??` that is one `?` short of `want`: a `T` beside a `T?`
+    /// becomes `Some` of it. A value that has no value to lift is reported by `lift`.
+    fn lift_fallback(&mut self, other: Checked, want: Type) -> Checked {
+        other.and_then(|e| self.lift(e, want))
+    }
+
+    /// `lhs ?? rhs` where `lhs` is a result with success type `ok` and error type `err`: the
+    /// success, or `rhs` on a failure. `rhs` is a value of `ok` (with one-layer optional lift for
+    /// `T? | E`) or `never`, and runs only on failure. When `ok` is open (`Err("x") ?? 0`),
+    /// `rhs` settles `?T`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "open `?T` join, closed fallback checks, and `Match` lowering read in one place"
+    )]
+    fn coalesce_result(
+        &mut self,
+        span: Span,
+        (lhs, rhs): (&ast::Expr, &ast::Expr),
+        expected: Expectation,
+        mut scrutinee: Checked,
+        ok: Type,
+        err: Type,
+    ) -> Checked {
+        if err.holds_infer()
+            && let close = if scrutinee.is_err() {
+                Expectation::Poisoned
+            } else {
+                Expectation::None
+            }
+            && let Err(failed) = self.close_join(err, (lhs.span, lhs.span), close)
+        {
+            scrutinee = Err(failed);
+        }
+        let ok = self.table.resolve(ok);
+        let (other, ok) = if ok.holds_infer() {
+            let mut other = self.fallback(rhs, Expectation::Member);
+            let mut read = match &scrutinee {
+                Ok(_) => Ok(local(self.fresh(ok), ok, lhs.span)),
+                Err(failed) => Err(Poisoned::typed(ok, failed.reported())),
+            };
+            let head = operator_head(&self.source, [lhs.span, rhs.span], "??");
+            let heading = Heading {
+                head,
+                whole: span,
+                returns: None,
+            };
+            let mut members = [
+                JoinMember {
+                    value: &mut read,
+                    at: Place::Whole,
+                    label: lhs.span,
+                },
+                JoinMember {
+                    value: &mut other,
+                    at: Place::Whole,
+                    label: rhs.span,
+                },
+            ];
+            let given = match expected {
+                Expectation::Required(want, _)
+                    if self.lifted_whole(&members, want) || self.agreed_whole(&members, want) =>
+                {
+                    Expectation::None
+                }
+                Expectation::Required(..) | Expectation::Poisoned => expected,
+                _ => Expectation::Member,
+            };
+            let ty = self
+                .join_form(JoinForm::Coalesce, heading, &mut members, given, None)
+                .and_then(|ty| self.close_join(ty, (span, span), expected))?;
+            (other, ty)
+        } else {
+            let other = self.fallback(rhs, Expectation::Required(ok, Origin::None));
+            // A value converts to an `any` success type, unless it is a wider `any` type.
+            let other = match type_of(&other) {
+                Some(got) if got != ok && !self.converts_to_any(ok, got) => {
+                    match self.any_conversion(rhs.span, other, ok, got, Origin::None) {
+                        Ok((failed, true)) => return failed,
+                        Ok((converted, false)) | Err(converted) => converted,
+                    }
+                }
+                _ => other,
+            };
+            let other = match type_of(&other).or_else(|| self.misfit_type(&other)) {
+                Some(ty) if ty == ok || ty == Type::NEVER => other,
+                Some(ty) if super::optional_of(ty) == ok => self.lift_fallback(other, ok),
+                Some(ty) => {
+                    let d = self.mismatch(rhs.span, Some(rhs), ok, ty, Origin::None);
+                    let reported = self.diagnostics.error(d);
+                    self.settle_misfit(&other);
+                    return Err(Poisoned::untyped(reported));
+                }
+                None => {
+                    let reported =
+                        known_type(&other).expect_err("a value with no type should have failed");
+                    return Err(Poisoned::untyped(reported));
+                }
+            };
+            (other, ok)
+        };
+        let (scrutinee, other) = match (scrutinee, other) {
+            (Ok(scrutinee), Ok(other)) => (scrutinee, other),
+            (Err(failed), _) | (_, Err(failed)) => {
+                return Err(Poisoned::typed(ok, failed.reported()));
+            }
+        };
+        let (Some((_, success)), Some((_, failure))) = (
+            self.result_variant(Symbol::OK),
+            self.result_variant(Symbol::ERR),
+        ) else {
+            unreachable!("a value of type `Result` should come with the prelude's `Ok` and `Err`")
+        };
+        let bind = self.fresh(ok);
+        let arm = |kind, bindings, value| tir::Arm {
+            pattern: tir::Pattern {
+                kind,
+                span: lhs.span,
+            },
+            bindings,
+            guard: None,
+            body: tir::Block {
+                stmts: Vec::new(),
+                value: Some(Box::new(value)),
+                ty: ok,
+            },
+            reachable: true,
+            made: false,
+            cover_arm: None,
+            cover_guard_false: None,
+            cover_span: None,
+            cover_guard_if: None,
+        };
+        let wild = tir::Pattern {
+            kind: tir::PatternKind::Wild,
+            span: lhs.span,
+        };
+        let bound = tir::Pattern {
+            kind: tir::PatternKind::Bind(bind),
+            span: lhs.span,
+        };
+        let arms = vec![
+            arm(
+                tir::PatternKind::Variant {
+                    variant: success,
+                    fields: vec![bound],
+                },
+                vec![bind],
+                local(bind, ok, lhs.span),
+            ),
+            arm(
+                tir::PatternKind::Variant {
+                    variant: failure,
+                    fields: vec![wild],
+                },
+                Vec::new(),
+                other,
+            ),
+        ];
+        Ok(tir::Expr::new(
+            tir::ExprKind::Match {
+                temp: self.fresh(scrutinee.ty),
+                scrutinee: Box::new(scrutinee),
+                arms,
+                cover: None,
+                cover_header: None,
+            },
+            ok,
+            span,
+        ))
     }
 }
 

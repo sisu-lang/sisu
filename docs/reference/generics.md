@@ -252,7 +252,7 @@ fn main() {
 - When the arguments of one type parameter do not agree, the error is at the call, and it names each argument and its type. For `f<A, B>(a: A, p: Two<A, B>)`, `f("s", Two(a: 1, b: true))` reports `f`: the arguments for `A` of this call have different types, with `"s"` and `Two(a: 1, b: true)` as the two arguments.
 - When the argument has the wrong shape, the error is at the whole argument. For an array parameter `[T]` whose `T` the call has not fixed, `take(5)` reports `5`: expected an array, found `i64`. For a `Box<U>` parameter, it writes `_` for each open type parameter and reports expected `Box<_>`, found `i64`.
 - An optional parameter type keeps the type in the message. For `fn topt<T>(xs: [T]?)`, `topt(5)` reports expected `[_]?`, found `i64`.
-- A call that waits also keeps the type. `take(Ok(1))` reports `Ok(1)`: expected `[_]`, found `Result<i64, _>`.
+- A call that waits also keeps the type. `take(Ok(1))` reports `Ok(1)`: expected `[_]`, found `i64 | _`.
 - A call that waited is an argument of the join too. For `fn mks<E>() -> Result<string, E>`, `fn mkr<X>() -> Two<i64, Two<X, bool>>` and `gn<T>(c: Two<T, Two<T, bool>>, d: Result<T, string>)`, `gn(mkr(), mks())` reports `gn`: the arguments for `T` of this call have different types.
 - A result that cannot fit the expected type gives the error of a call that is not generic, also when a type parameter stays open. `let y: i64 = mk2()` reports expected `i64`, found `Two<_, bool>`. [E0032](../diagnostics/E0032.md)
 - `1 == mk2()` reports cannot compare `i64` with `Two<_, bool>`. [E0047](../diagnostics/E0047.md)

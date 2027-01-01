@@ -1425,8 +1425,8 @@ fn enum_variant_patterns_should_report_uses_disagree() {
             "Result payload patterns report uses disagree",
             "fn main() {\n    let x = Err(\"e\")\n    match x {\n        Ok(\"a\") => print(1)\n        Ok(1) => print(2)\n        Err(_) => print(3)\n    }\n}\n",
             "x",
-            (5, 9, "Ok(1)", "Result<i64, string>"),
-            &[(4, 9, "Ok(\"a\")", "Result<string, string>")],
+            (5, 9, "Ok(1)", "i64 | string"),
+            &[(4, 9, "Ok(\"a\")", "string | string")],
         ),
         (
             "generic user enum payload patterns report uses disagree",
@@ -1453,8 +1453,8 @@ fn enum_variant_patterns_should_report_uses_disagree() {
             "if let Result payload patterns report uses disagree",
             "fn main() {\n    let x = Err(\"e\")\n    if let Ok(\"a\") = x {}\n    if let Ok(1) = x {}\n}\n",
             "x",
-            (4, 12, "Ok(1)", "Result<i64, string>"),
-            &[(3, 12, "Ok(\"a\")", "Result<string, string>")],
+            (4, 12, "Ok(1)", "i64 | string"),
+            &[(3, 12, "Ok(\"a\")", "string | string")],
         ),
     ];
     for &(row, src, name, primary, others) in rows {

@@ -3932,9 +3932,11 @@ fn build_should_label_a_use_of_an_instance_that_is_too_large() {
 #[test]
 fn build_should_name_the_result_that_holds_an_instance_of_a_generic_enum() {
     let pairs = format!("{}i64{}", "P<".repeat(28), ">".repeat(28));
-    let holder = format!("Result<Result<{pairs}, string>, string>");
+    let written = format!("Result<Result<{pairs}, string>, string>");
+    // The name of an instance is its enum's name and its arguments, and the argument is a result.
+    let holder = format!("Result<{pairs} | string, string>");
     let source = format!(
-        "enum P<T> {{\n    End\n    A(T, T)\n}}\nfn main() {{\n    let r: {holder} = Result.Err(\"e\")\n    print(r)\n}}\n"
+        "enum P<T> {{\n    End\n    A(T, T)\n}}\nfn main() {{\n    let r: {written} = Result.Err(\"e\")\n    print(r)\n}}\n"
     );
     let out = run_on(
         "payload_result_instance",

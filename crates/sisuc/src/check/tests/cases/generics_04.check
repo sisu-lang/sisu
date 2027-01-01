@@ -4131,7 +4131,7 @@ fn main() {
     print(x)
 }
 === expect call-types mk ===
-["string", "Result<i64, string>"]
+["string", "i64 | string"]
 === case parameter_of_a_return_type_should_meet_a_part_that_holds_a_hole ===
 prelude: std
 === source ===

@@ -602,6 +602,8 @@ struct DeferredAsType {
     layers: usize,
     /// Whether the name is in an alias body.
     alias: bool,
+    /// Whether the name is `Error`, written as the error type of a result.
+    error_type: bool,
 }
 
 /// The program's text and the positions the lexer and parser found in it; never changes.
@@ -884,6 +886,9 @@ struct Checker<'src> {
     /// The interfaces written where a type belongs before every interface has its requirements:
     /// the report waits to say whether the interface can be `any`.
     deferred_as_type: Vec<DeferredAsType>,
+    /// Where the error type of the result being resolved is written: a bare `Error` there gets
+    /// the error-type help.
+    error_side: Option<Span>,
     /// Why each interface cannot be `any`, `None` when it can (`why_not_any`).
     any_roots: FxHashMap<tir::InterfaceId, Option<any::AnyReason>>,
     /// The same for each interface with its arguments in the walk of one root (`entry_reason`).
@@ -1950,6 +1955,7 @@ impl<'src> Checker<'src> {
             waiting: None,
             wide_reported: FxHashSet::default(),
             deferred_as_type: Vec::new(),
+            error_side: None,
             any_roots: FxHashMap::default(),
             any_entries: FxHashMap::default(),
             any_closures: FxHashMap::default(),
@@ -3471,6 +3477,7 @@ impl Checker<'_> {
             },
             ast::TypeKind::Member { base, name } => self.member_type(ty, base, name)?,
             ast::TypeKind::Any(interface) => self.resolve_any(interface)?,
+            ast::TypeKind::Result { ok, errs } => self.result_type(ok, errs)?,
             ast::TypeKind::Function { params, ret } => {
                 let mut param_tys = Vec::with_capacity(params.len());
                 let mut modes = Vec::with_capacity(params.len());
@@ -3482,13 +3489,119 @@ impl Checker<'_> {
                 Type::function(&param_tys, ret_ty, &modes)
             }
         };
-        // Only an applied name can be an instance that grows: a plain name has no arguments.
-        // Arguments on a parameter or a built-in type are E0137, and no instance has that type.
-        if let (Some(written), ast::TypeKind::Applied(applied)) = (&mut self.written, &ty.kind) {
-            // Without the `?`: the type that grows is the instance, not the optional of it.
-            written.push((named, Span::new(ty.span.start(), applied.angles.end())));
+        // Only an applied name or a result can be an instance that grows: a plain name has no
+        // arguments. Arguments on a parameter or a built-in type are E0137, and no instance has
+        // that type. Without `?`: the type that grows is the instance, not the optional of it.
+        if let Some(written) = &mut self.written {
+            match &ty.kind {
+                ast::TypeKind::Applied(applied) => {
+                    written.push((named, Span::new(ty.span.start(), applied.angles.end())));
+                }
+                ast::TypeKind::Result { .. } => written.push((named, ty.bare)),
+                _ => {}
+            }
         }
         Ok((0..ty.optional).fold(named, |ty, _| optional_of(ty)))
+    }
+
+    /// The prelude's `Result` enum id, when present and valid.
+    pub(super) fn result_id(&self) -> Option<tir::EnumId> {
+        match self.names.enum_id(Symbol::RESULT) {
+            Some(Declared::Known(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Whether `id` is the prelude's `Result` enum.
+    pub(super) fn is_result(&self, id: tir::EnumId) -> bool {
+        self.result_id() == Some(id)
+    }
+
+    /// Builds `Result<ok, err>` when the prelude's `Result` enum is available.
+    pub(super) fn result_instance(&self, ok: Type, err: Type) -> Option<Type> {
+        let id = self.result_id()?;
+        Some(Type::intern(TypeKind::Enum(
+            id,
+            TypeArgs::intern(&[ok, err]),
+        )))
+    }
+
+    /// Reports `CatchAllSpelling` when `ty`'s error type resolves to `any Error`.
+    fn catch_all_error(&mut self, ty: Type, err_span: Span, alias_use: bool) -> bool {
+        if let TypeKind::Enum(_, args) = ty.kind()
+            && let [_, err] = args.get()
+            && let TypeKind::Any(iface, _) = err.kind()
+            && iface == self.lang.error
+        {
+            self.error(DiagnosticKind::CatchAllSpelling {
+                at: err_span,
+                alias_use,
+            });
+            return true;
+        }
+        false
+    }
+
+    /// The prelude's `Result<ok, err>`, which `ok | err` writes. A chain with more than one error
+    /// type is reported at its second `|`, and its parts are resolved for their own errors only.
+    fn result_type(
+        &mut self,
+        ok: &ast::TypeExpr,
+        errs: &[(ast::TypeExpr, Span)],
+    ) -> Result<Type, Reported> {
+        let ok_type = self.resolve(ok);
+        let outer = self.error_side;
+        let err_types: Vec<Result<Type, Reported>> = errs
+            .iter()
+            .map(|(err, _)| {
+                self.error_side = Some(err.span);
+                self.resolve(err)
+            })
+            .collect();
+        self.error_side = outer;
+        if let [_, (second, bar), ..] = errs {
+            return Err(self.error(DiagnosticKind::OneErrorType {
+                second: bar.to(second.span),
+            }));
+        }
+        let (ok_type, err_type) = (ok_type?, err_types[0]?);
+        let Some(id) = self.result_id() else {
+            return Err(self.proof(ok.span)); // proof: missing prelude `Result`
+        };
+        self.reaches_prelude(id.0 >= self.prelude.enums, ok.span);
+        let ty = Type::intern(TypeKind::Enum(id, TypeArgs::intern(&[ok_type, err_type])));
+        let err_expr = &errs[0].0;
+        let alias_use = !matches!(err_expr.kind, ast::TypeKind::Any(_));
+        if self.catch_all_error(ty, err_expr.span, alias_use) {
+            return Err(self.proof(err_expr.span)); // proof: catch-all spelling
+        }
+        self.bounded(
+            self.enums[id.0].bounded,
+            ty,
+            &[ok.clone(), err_expr.clone()],
+        )?;
+        Ok(ty)
+    }
+
+    /// Resolves enum type arguments for `id`, marking `Result`'s error argument so a bare `Error`
+    /// there receives the error-type help.
+    fn enum_args(
+        &mut self,
+        id: tir::EnumId,
+        ident: &ast::Ident,
+        declared: &[Symbol],
+        args: &[ast::TypeExpr],
+        angles: Span,
+    ) -> Result<TypeArgs, Reported> {
+        if !self.is_result(id) || args.len() != 2 {
+            return self.type_args(ident, declared, args, angles);
+        }
+        let ok = self.resolve(&args[0]);
+        let outer = self.error_side;
+        self.error_side = Some(args[1].span);
+        let err = self.resolve(&args[1]);
+        self.error_side = outer;
+        Ok(TypeArgs::intern(&[ok?, err?]))
     }
 
     /// The type `name`, written in `ty` with the type arguments `args` in `angles`.
@@ -3567,9 +3680,17 @@ impl Checker<'_> {
                     TypeArgs::NONE
                 } else {
                     let declared = self.enums[id.0].type_params.clone();
-                    self.type_args(&ident(), &declared, args, angles)?
+                    self.enum_args(id, &ident(), &declared, args, angles)?
                 };
                 let ty = Type::intern(TypeKind::Enum(id, list));
+                if self.is_result(id)
+                    && let Some(err_expr) = args.get(1)
+                {
+                    let alias_use = !matches!(err_expr.kind, ast::TypeKind::Any(_));
+                    if self.catch_all_error(ty, err_expr.span, alias_use) {
+                        return Err(self.proof(err_expr.span)); // proof: catch-all spelling
+                    }
+                }
                 self.bounded(self.enums[id.0].bounded, ty, args)?;
                 Ok(ty)
             }

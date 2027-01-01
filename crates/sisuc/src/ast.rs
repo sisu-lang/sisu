@@ -354,6 +354,12 @@ impl TypeExpr {
                 }
             }
             TypeKind::Array(element) | TypeKind::Any(element) => element.member_roots(out),
+            TypeKind::Result { ok, errs } => {
+                ok.member_roots(out);
+                for (err, _) in errs {
+                    err.member_roots(out);
+                }
+            }
             TypeKind::Function { params, ret } => {
                 for param in params {
                     param.ty.member_roots(out);
@@ -371,6 +377,9 @@ impl TypeExpr {
             TypeKind::Member { .. } => true,
             TypeKind::Applied(applied) => applied.args.iter().any(TypeExpr::names_member),
             TypeKind::Array(element) | TypeKind::Any(element) => element.names_member(),
+            TypeKind::Result { ok, errs } => {
+                ok.names_member() || errs.iter().any(|(err, _)| err.names_member())
+            }
             TypeKind::Function { params, ret } => {
                 params.iter().any(|param| param.ty.names_member()) || ret.names_member()
             }
@@ -401,6 +410,10 @@ impl TypeExpr {
                         .any(|binding| binding.ty.names_local_member(local))
             }
             TypeKind::Array(element) | TypeKind::Any(element) => element.names_local_member(local),
+            TypeKind::Result { ok, errs } => {
+                ok.names_local_member(local)
+                    || errs.iter().any(|(err, _)| err.names_local_member(local))
+            }
             TypeKind::Function { params, ret } => {
                 params
                     .iter()
@@ -429,6 +442,12 @@ pub(crate) enum TypeKind {
     /// `any I` or `any I<A>`, a value of any type that conforms to the interface. The inner type
     /// is the interface, a `Name` or an `Applied`, with no `?`.
     Any(Box<TypeExpr>),
+    /// `ok | A`: a result. It holds the success `ok` and each error type with the span of the `|`
+    /// before it. A chain `i64 | A | B` is one flat node, and only parentheses nest.
+    Result {
+        ok: Box<TypeExpr>,
+        errs: Vec<(TypeExpr, Span)>,
+    },
     /// `(T1, T2) -> R`, with a `ParamMode` on each parameter type.
     Function {
         params: Vec<FnParamType>,
@@ -1034,6 +1053,20 @@ impl fmt::Display for TypeExpr {
             // Parentheses only where a `?` follows: `any I?` is not written.
             TypeKind::Any(interface) if self.optional > 0 => write!(f, "(any {interface})")?,
             TypeKind::Any(interface) => write!(f, "any {interface}")?,
+            TypeKind::Result { ok, errs } => {
+                // Parentheses around a result in a `?` or beside a `|` are part of the type.
+                if self.optional > 0 {
+                    f.write_str("(")?;
+                }
+                write_side(f, ok)?;
+                for (err, _) in errs {
+                    f.write_str(" | ")?;
+                    write_side(f, err)?;
+                }
+                if self.optional > 0 {
+                    f.write_str(")")?;
+                }
+            }
             TypeKind::Function { params, ret } => {
                 if self.optional > 0 {
                     f.write_str("(")?;
@@ -1060,6 +1093,19 @@ impl fmt::Display for TypeExpr {
             f.write_str("?")?;
         }
         Ok(())
+    }
+}
+
+/// Writes a side of a `|`, in parentheses when it is a result or a function type.
+fn write_side(f: &mut fmt::Formatter<'_>, side: &TypeExpr) -> fmt::Result {
+    if matches!(
+        side.kind,
+        TypeKind::Result { .. } | TypeKind::Function { .. }
+    ) && side.optional == 0
+    {
+        write!(f, "({side})")
+    } else {
+        write!(f, "{side}")
     }
 }
 

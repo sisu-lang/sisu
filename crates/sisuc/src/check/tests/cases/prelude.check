@@ -645,7 +645,7 @@ struct Point {
 }
 fn main() {}
 === expect call-types id ===
-["Result<i64, string>", "Result<i64, string>"]
+["i64 | string", "i64 | string"]
 === case result_should_wait_for_its_context_whatever_its_argument [1] ===
 prelude: std
 === source ===
@@ -698,7 +698,7 @@ struct Point {
 }
 fn main() {}
 === expect call-types id ===
-["Result<i64, string>", "Result<i64, string>"]
+["i64 | string", "i64 | string"]
 === case result_should_wait_for_its_context_whatever_its_argument [2] ===
 prelude: std
 === source ===

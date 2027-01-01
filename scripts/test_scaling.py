@@ -837,6 +837,7 @@ class ScalingTest(unittest.TestCase):
             ("from_le_bytes chain", 100),
             ("filter count chain", 4),
             ("side-by-side sum", 100),
+            ("result fallbacks", 100),
             ("asserts", 250),
         ]
         self.assertEqual([(name, n) for name, (n, _) in sc.SHAPES.items()], sizes)
@@ -955,6 +956,7 @@ class ScalingTest(unittest.TestCase):
             "from_le_bytes chain": (lambda t: t.count("u32.from_le_bytes("), 1),
             "filter count chain": (lambda t: t.count(".filter("), 1),
             "side-by-side sum": (lambda t: t.count("xs.sum()"), 1),
+            "result fallbacks": (lambda t: t.count("??"), 1),
             "asserts": (lambda t: t.count("assert(val(n) != 1"), 0),
         }
         self.assertEqual(list(parts), list(sc.SHAPES))

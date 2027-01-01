@@ -257,6 +257,8 @@ codes! {
     ClosureParamType = "E0203",
     ClosureParamCount = "E0204",
     ClosureParamMode = "E0205",
+    OneErrorType = "E0206",
+    CatchAllSpelling = "E0207",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -518,6 +520,9 @@ pub(crate) enum DiagnosticKind {
         /// Whether the name is in the body of a type alias, which takes no bound: the help then
         /// offers `any` only.
         alias: bool,
+        /// Whether the name is `Error` as the error type of a result, which an enum or a type
+        /// parameter must replace: `any` is no help there.
+        error_type: bool,
     },
     /// The type `written` at `at`, which is a `kind` and no interface, where a bound, a
     /// conformance or an inherited interface belongs.
@@ -730,6 +735,15 @@ pub(crate) enum DiagnosticKind {
         expected_ty: String,
         at: Span,
     },
+    /// A result with more than one error type, `T | A | B`: `second` is the second `|` and the
+    /// type after it.
+    OneErrorType { second: Span },
+    /// `any Error`, written or by an alias, as the error type of a result, at `at`.
+    #[expect(
+        dead_code,
+        reason = "Stage 5 reads alias_use to place the AnyError fix"
+    )]
+    CatchAllSpelling { at: Span, alias_use: bool },
     /// An attribute at `at` written in another way (`AttributeForm`).
     AttributeForm { at: Span, kind: AttributeFormKind },
     /// An attribute at `at` that marks no declaration (`AttributeMisplaced`). `trailing` is true
@@ -3681,6 +3695,9 @@ pub(crate) enum NotConformForm {
         /// A conformance the type has already, whose bound fails: the bound as written there,
         /// and where it is.
         needs: Option<(String, Span)>,
+        /// Set when the type is the error type of a result: the message says that it is no error
+        /// type, and the help is the one of this form.
+        error_side: Option<ErrorSide>,
     },
     /// A conformance meets the interface, but its associated type differs from the bound's
     /// required type.
@@ -3690,6 +3707,41 @@ pub(crate) enum NotConformForm {
         found: String,
         bound: Option<Span>,
     },
+}
+
+/// How the unmet bound of the error type of a result helps.
+#[derive(Clone)]
+pub(crate) enum ErrorSide {
+    /// The error type is a type parameter without the bound.
+    Param(AddBound),
+    /// The error type is a type of the program, with no conformance to `Error`: `keyword` and
+    /// `name` are how its declaration starts.
+    Declared { keyword: &'static str, name: String },
+    /// The error type is a built-in type.
+    BuiltIn,
+    /// The error type is an optional. `whole` is the result that the `?` should end: `(i64 | E)?`.
+    Optional { whole: String },
+    /// The error type conforms by a conformance whose own bound fails, so no help is exact.
+    Failing,
+}
+
+impl ErrorSide {
+    /// The help of the form.
+    fn help(&self) -> Option<String> {
+        match self {
+            ErrorSide::Param(add) => Some(add.help_with("add the bound")),
+            ErrorSide::Declared { keyword, name } => {
+                Some(format!("conform it: `{keyword} {name}: Error`"))
+            }
+            ErrorSide::BuiltIn => {
+                Some("use `string` for a message, or an enum that conforms to `Error`".to_string())
+            }
+            ErrorSide::Optional { whole } => {
+                Some(format!("for an optional result, write `{whole}`"))
+            }
+            ErrorSide::Failing => None,
+        }
+    }
 }
 
 /// An associated type, as written, and its base: the text of an implied bound.
@@ -3713,6 +3765,8 @@ pub(crate) enum BoundLabel {
     /// A bound that the program writes, with no call of a method: the type holds `part`, which
     /// does not conform to the interface.
     Holds { part: String },
+    /// The error type of a result, which does not conform to `Error`.
+    Written,
 }
 
 impl BoundLabel {
@@ -3736,6 +3790,7 @@ impl BoundLabel {
             BoundLabel::Holds { part } => {
                 format!("`{ty}` holds `{part}`, which does not conform to `{interface}`")
             }
+            BoundLabel::Written => format!("does not conform to `{interface}`"),
         }
     }
 }
@@ -3860,9 +3915,14 @@ pub(crate) struct AddBound {
 impl AddBound {
     /// The help that tells what to write.
     fn help(&self) -> String {
+        self.help_with("add a bound")
+    }
+
+    /// `help`, with `lead` in place of "add a bound" for a type parameter.
+    fn help_with(&self, lead: &str) -> String {
         let bounds = self.bounds.join(" & ");
         match &self.site {
-            BoundSite::Param(param) => format!("add a bound: `{param}: {bounds}`"),
+            BoundSite::Param(param) => format!("{lead}: `{param}: {bounds}`"),
             BoundSite::Assoc { interface, name } => {
                 format!("add a bound in `{interface}`: `type {name}: {bounds}`")
             }
@@ -4437,12 +4497,18 @@ impl From<DiagnosticKind> for Diagnostic {
                 any,
                 layers,
                 alias,
+                error_type,
             } => {
                 let d = Diagnostic::coded(
                     code,
                     at,
                     format!("`{name}` is an interface, not a type"),
                 );
+                if error_type {
+                    return d.with_help(
+                        "use a type parameter `E: Error`, or an enum that conforms to `Error`",
+                    );
+                }
                 // `Shape?` takes `(any Shape)?`, which has parentheses and keeps each `?`.
                 let value = if layers == 0 {
                     format!("any {}", written.as_deref().unwrap_or_default())
@@ -4577,11 +4643,14 @@ impl From<DiagnosticKind> for Diagnostic {
                 at,
                 form,
             } => {
-                let d = Diagnostic::coded(
-                    code,
-                    at,
-                    format!("`{ty}` does not conform to `{interface}`"),
-                );
+                let message = match &form {
+                    NotConformForm::Bound {
+                        error_side: Some(_),
+                        ..
+                    } => format!("`{ty}` is not an error type"),
+                    _ => format!("`{ty}` does not conform to `{interface}`"),
+                };
+                let d = Diagnostic::coded(code, at, message);
                 match form {
                     NotConformForm::Inherited {
                         via,
@@ -4627,6 +4696,7 @@ impl From<DiagnosticKind> for Diagnostic {
                         add,
                         needs,
                         array_iterator_help,
+                        error_side,
                     } => {
                         let d = match label {
                             Some(label) => d.with_label(label.text(&ty, &interface)),
@@ -4650,7 +4720,11 @@ impl From<DiagnosticKind> for Diagnostic {
                         if array_iterator_help {
                             d.with_help("bound it by `Iterable` instead")
                         } else {
-                            match conform_help(add.as_ref(), make.as_ref()) {
+                            let help = match &error_side {
+                                Some(side) => side.help(),
+                                None => conform_help(add.as_ref(), make.as_ref()),
+                            };
+                            match help {
                                 Some(help) => d.with_help(help),
                                 None => d,
                             }
@@ -7030,12 +7104,25 @@ impl From<DiagnosticKind> for Diagnostic {
                 Diagnostic::coded(code, at, format!("cannot infer `T` for `{callee}`"))
                     .with_help("annotate the optional's type, as in `let x: i64?? = Some(None)`")
             }
+            DiagnosticKind::OneErrorType { second } => {
+                Diagnostic::coded(code, second, "a result has one error type")
+                    .with_label("second error type")
+                    .with_help("declare one enum with a variant for each cause")
+            }
+            DiagnosticKind::CatchAllSpelling { at, alias_use: _ } => {
+                // Stage 5 uses `alias_use` when offering the `AnyError` fix at alias uses.
+                Diagnostic::coded(code, at, "`any Error` cannot be an error type")
+                    .with_label("an interface value")
+                    .with_help(
+                        "declare an enum that conforms to `Error`, or use a type parameter `E: Error`",
+                    )
+            }
             DiagnosticKind::CannotInferResult { param, variant, at } => Diagnostic::coded(
                 code,
                 at,
                 format!("cannot infer `{param}` for `{variant}`"),
             )
-            .with_help("annotate the result's type, as in `let r: Result<i64, string> = Ok(...)`"),
+            .with_help("annotate the result's type, as in `let r: i64 | string = Ok(...)`"),
             DiagnosticKind::UnwrapNeedsOptional {
                 keyword,
                 found,

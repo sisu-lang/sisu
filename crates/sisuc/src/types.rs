@@ -706,6 +706,10 @@ enum Step<'a> {
     Type(Type),
     Close(&'static str),
     Arrow,
+    /// The ` | ` of a result. A cut leaves it out.
+    Bar,
+    /// A type in parentheses: the `(`, then the type and the `)`.
+    Paren(Type),
     Rest(&'a [Type]),
     FnRest(&'a [Type], &'a [ParamMode]),
     Assoc(InterfaceId, u32),
@@ -818,7 +822,12 @@ fn write_steps<'n>(
                 continue;
             }
             Step::Rest([]) | Step::FnRest([], _) => continue,
-            Step::Type(_) | Step::Rest(_) | Step::FnRest(_, _) | Step::Arrow
+            Step::Type(_)
+            | Step::Rest(_)
+            | Step::FnRest(_, _)
+            | Step::Arrow
+            | Step::Bar
+            | Step::Paren(_)
                 if out.len() + owed >= NAME_LIMIT =>
             {
                 // The cut elides only what has not begun: a type or the rest of a list. A type
@@ -834,13 +843,28 @@ fn write_steps<'n>(
                             out.push('.');
                             out.push_str(head(Head::Assoc(*interface, *k)));
                         }
-                        Step::Type(_) | Step::Rest(_) | Step::FnRest(_, _) | Step::Arrow => {}
+                        Step::Type(_)
+                        | Step::Rest(_)
+                        | Step::FnRest(_, _)
+                        | Step::Arrow
+                        | Step::Bar
+                        | Step::Paren(_) => {}
                     }
                 }
                 return true;
             }
             Step::Arrow => {
                 out.push_str(" -> ");
+                continue;
+            }
+            Step::Bar => {
+                out.push_str(" | ");
+                continue;
+            }
+            Step::Paren(inner) => {
+                out.push('(');
+                owed += 1;
+                steps.extend([Step::Close(")"), Step::Type(inner)]);
                 continue;
             }
             Step::Assoc(interface, k) => {
@@ -877,6 +901,10 @@ fn write_steps<'n>(
                 continue;
             }
         }
+        if let Some((ok, err)) = result_parts(ty, &head) {
+            steps.extend(result_steps(ok, err, &head));
+            continue;
+        }
         let args = match ty.kind() {
             TypeKind::Struct(id, args) => {
                 if hidden_struct.is_some_and(|f| f(id)) && !args.get().is_empty() {
@@ -904,8 +932,10 @@ fn write_steps<'n>(
                 continue;
             }
             TypeKind::Optional(payload) => {
-                // `any I?` and `() -> unit?` do not mean optional interface or function values.
-                if matches!(payload.kind(), TypeKind::Any(..) | TypeKind::Function(..)) {
+                // `any I?`, `() -> unit?`, and `(T | E)?` do not mean optional inner values.
+                if matches!(payload.kind(), TypeKind::Any(..) | TypeKind::Function(..))
+                    || is_result(payload, &head)
+                {
                     out.push('(');
                     owed += 2;
                     steps.extend([Step::Close(")?"), Step::Type(payload)]);
@@ -976,6 +1006,36 @@ fn push_mode(out: &mut String, mode: ParamMode) {
         ParamMode::Mut => out.push_str("mut "),
         ParamMode::Move => out.push_str("move "),
     }
+}
+
+/// The success and the error type of `ty`, when it is the prelude's `Result`, which a program
+/// writes `T | E`. The name `Result` is reserved, so no other enum has it.
+fn result_parts<'n>(ty: Type, head: &impl Fn(Head) -> &'n str) -> Option<(Type, Type)> {
+    match ty.kind() {
+        TypeKind::Enum(id, args) if head(Head::Enum(id)) == "Result" => match args.get() {
+            [ok, err] => Some((*ok, *err)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The steps that write the result `ok | err`, the last first: a side that is a result or a
+/// function type has parentheses.
+fn result_steps<'a, 'n>(ok: Type, err: Type, head: &impl Fn(Head) -> &'n str) -> [Step<'a>; 3] {
+    let side = |side: Type| {
+        if is_result(side, head) || matches!(side.kind(), TypeKind::Function(..)) {
+            Step::Paren(side)
+        } else {
+            Step::Type(side)
+        }
+    };
+    [side(err), Step::Bar, side(ok)]
+}
+
+/// Whether `ty` is a result, which needs parentheses beside a `|` and before a `?`.
+fn is_result<'n>(ty: Type, head: &impl Fn(Head) -> &'n str) -> bool {
+    result_parts(ty, head).is_some()
 }
 
 /// Writes `<` for a nonempty `args` to `out`, and pushes `<a, b>` onto `steps` with `a` on top.

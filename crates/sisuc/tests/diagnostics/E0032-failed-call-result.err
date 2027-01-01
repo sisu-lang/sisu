@@ -914,7 +914,7 @@ error[E0053]: `Result.Ok` takes 1 argument, found 2
 315 |     let _s: string = Ok<i64, string>(1, 2)
     |                      ^^^^^^^^^^^^^^^^^^^^^
 
-error[E0032]: expected `string`, found `Result<i64, string>`
+error[E0032]: expected `string`, found `i64 | string`
    --> E0032-failed-call-result.sisu:315:22
     |
 315 |     let _s: string = Ok<i64, string>(1, 2)

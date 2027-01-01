@@ -1,0 +1,10 @@
+// GIVEN a result type with a built-in non-`Error` type
+// WHEN `sisu check` runs
+// THEN it reports E0154 with the built-in error-type help
+fn load() -> i64 | bool {
+    Ok(1)
+}
+
+fn main() {
+    print(load() ?? 0)
+}

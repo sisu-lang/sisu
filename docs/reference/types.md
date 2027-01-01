@@ -522,16 +522,15 @@ fn main() {
 
 **Rules**
 
-- `match`, `if let Ok(x) = r` and `let Ok(x) = r else { ... }` work on a `Result<T, E>`.
-- `r ?? d` does not apply to a `Result` today. [E0048](../diagnostics/E0048.md)
-- `r?` and `T | E` are not built yet and report a syntax error. [E0011](../diagnostics/E0011.md)
+- `match`, `if let Ok(x) = r`, `let Ok(x) = r else { ... }`, and `r ?? d` work on a `T | E` (or `Result<T, E>`).
+- `r?` is not built yet and reports a syntax error. [E0011](../diagnostics/E0011.md)
 - An unused `Result` builds with a warning today. [W0004](../diagnostics/W0004.md)
 - `main` cannot return a `Result` today. [E0029](../diagnostics/E0029.md)
 
 ```sisu
 fn main() {
-    let r: Result<i64, string> = Ok(1)
-    print(r ?? 0)                      // error[E0048]
+    let r: i64 | string = Ok(1)
+    print(r ?? 0)                      // 1
 }
 ```
 

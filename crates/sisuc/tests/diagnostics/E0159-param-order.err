@@ -10,17 +10,17 @@ error[E0159]: `Flip<T>` has no `==`, since `any Display` has none
 24 |     a == b
    |     ^ this has type `Flip<T>`
 
-error[E0159]: `Result<T, Node>` has no `==`, since `any Display` has none
+error[E0159]: `T | Node` has no `==`, since `any Display` has none
   --> E0159-param-order.sisu:28:5
    |
 28 |     a == a && b == b
-   |     ^ this has type `Result<T, Node>`
+   |     ^ this has type `T | Node`
 
-error[E0159]: `Result<Node, T>` has no `==`, since `any Display` has none
+error[E0159]: `Node | T` has no `==`, since `any Display` has none
   --> E0159-param-order.sisu:28:15
    |
 28 |     a == a && b == b
-   |               ^ this has type `Result<Node, T>`
+   |               ^ this has type `Node | T`
 
 sisu: 4 errors
 sisu: for more on a code, run `sisu explain <code>`: E0159

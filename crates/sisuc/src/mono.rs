@@ -1353,6 +1353,9 @@ impl Mono {
         // in an identifier.
         if name.bytes().rev().take(21).any(|b| b == b'#') {
             Some((self.head(head), true))
+        } else if matches!(head, Head::Enum(id) if self.head(Head::Enum(id)) == "Result") {
+            // An uncut `Result` uses `T | E` as an argument instead of its raw enum name.
+            None
         } else {
             Some((name, false))
         }

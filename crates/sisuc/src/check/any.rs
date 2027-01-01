@@ -125,6 +125,7 @@ impl Checker<'_> {
     ) -> Reported {
         let written = self.source.type_text(ty.bare).into_owned();
         let alias = self.body.types.alias.is_some();
+        let error_type = self.error_side == Some(ty.span) && interface == self.lang.error;
         self.report_as_type(DeferredAsType {
             interface,
             name,
@@ -132,6 +133,7 @@ impl Checker<'_> {
             at,
             layers: usize::from(ty.optional),
             alias,
+            error_type,
         })
     }
 
@@ -148,6 +150,7 @@ impl Checker<'_> {
                 any,
                 layers: held.layers,
                 alias: held.alias,
+                error_type: held.error_type,
             })
         } else {
             let at = held.at;

@@ -1,0 +1,10 @@
+error[E0147]: `Error` is an interface, not a type
+ --> E0147-error-type.sisu:4:20
+  |
+4 | fn load() -> i64 | Error {
+  |                    ^^^^^
+  |
+  = help: use a type parameter `E: Error`, or an enum that conforms to `Error`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0147
