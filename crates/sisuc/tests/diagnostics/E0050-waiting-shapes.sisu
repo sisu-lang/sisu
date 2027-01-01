@@ -11,11 +11,11 @@ interface I<Y> {}
 
 interface J<Y> {}
 
-fn mk<E>() -> Result<i64, E> { Ok(1) }
+fn mk<E: Error>() -> Result<i64, E> { Ok(1) }
 
-fn mks<E>() -> Result<string, E> { Ok("s") }
+fn mks<E: Error>() -> Result<string, E> { Ok("s") }
 
-fn mkb<E>() -> Result<bool, E> { Ok(true) }
+fn mkb<E: Error>() -> Result<bool, E> { Ok(true) }
 
 // The type of `mkq` names `X` at the place of `T` and at the place of an `i64`. The `i64` binds
 // `X`, so `mkq` does not wait for `T`. It waits for `U` only. `mks()` binds `U` and wakes `mkq`

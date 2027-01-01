@@ -3584,8 +3584,17 @@ impl Walk {
             }
         }
         for (interface, conformance) in program.conformances.iter() {
+            if conformance.target == Type::STRING {
+                self.mark("types::Head::String");
+            }
+            for &method in &conformance.methods {
+                match method {
+                    tir::Meets::Own(_) => self.mark("tir::Meets::Own"),
+                    tir::Meets::Default(_) => self.mark("tir::Meets::Default"),
+                }
+            }
             if conformance.type_params == 0 && concrete[&(interface, conformance.target)] > 1 {
-                let blocks = (conformance.methods.iter().map(|f| f.0))
+                let blocks = (conformance.methods.iter().map(|m| m.func().0))
                     .filter(|&f| program.functions[f].conformance.is_some());
                 self.picked.extend(blocks);
             }
@@ -8357,7 +8366,6 @@ fn gap_point_keys_should_mark_what_the_checker_did() {
         (
             "a bound waits for a later parameter",
             r"interface Source { type Item; fn next(self) -> Item }
-interface Convert<T> { fn convert(self) -> T }
 interface Holds<Y> { type Item; fn held(self) -> Item }
 struct Count: Source { type Item = i64; n: i64; fn next(self) -> Item { self.n } }
 struct Twice: Convert<i64> { k: i64; fn convert(self) -> i64 { self.k * 2 } }
@@ -8369,7 +8377,6 @@ fn main() { print(chain(Pair(k: 5), Count(n: 6), Twice(k: 7))) }",
         (
             "a bound names an earlier parameter",
             r"interface Source { type Item; fn next(self) -> Item }
-interface Convert<T> { fn convert(self) -> T }
 struct Count: Source { type Item = i64; n: i64; fn next(self) -> Item { self.n } }
 struct Twice: Convert<i64> { k: i64; fn convert(self) -> i64 { self.k * 2 } }
 fn after<S: Source, T: Convert<S.Item>>(s: S, t: T) -> [S.Item] { [s.next(), t.convert()] }
@@ -8379,7 +8386,6 @@ fn main() { print(after(Count(n: 1), Twice(k: 2))) }",
         (
             "a bound names the parameter itself",
             r"interface Source { type Item; fn next(self) -> Item }
-interface Convert<T> { fn convert(self) -> T }
 struct Both: Source, Convert<i64> { type Item = i64; n: i64; fn next(self) -> Item { self.n }; fn convert(self) -> i64 { self.n + 1 } }
 fn own<S: Source & Convert<S.Item>>(s: S) -> S.Item { s.convert() }
 fn main() { print(own(Both(n: 8))) }",
@@ -8453,8 +8459,7 @@ fn main() { print(one(P())) }",
         ),
         (
             "overlap test resolves a parameter",
-            r"interface Convert<T> { fn convert(self) -> T }
-struct Cell<T> { value: T }
+            r"struct Cell<T> { value: T }
 extend<T> Cell<T>: Convert<T> { fn convert(self) -> T { self.value } }
 extend<U> Cell<U>: Convert<[U]> { fn convert(self) -> [U] { [self.value] } }
 fn main() { let c = Cell(value: 1); let n: i64 = c.convert(); print(n) }",
@@ -8462,8 +8467,7 @@ fn main() { let c = Cell(value: 1); let n: i64 = c.convert(); print(n) }",
         ),
         (
             "overlap test with no such parameter",
-            r#"interface Convert<T> { fn convert(self) -> T }
-struct Cell<T> { value: T }
+            r#"struct Cell<T> { value: T }
 extend<T> Cell<T>: Convert<T> { fn convert(self) -> T { self.value } }
 extend Cell<i64>: Convert<string> { fn convert(self) -> string { "c" } }
 fn main() { let c = Cell(value: 1); let n: i64 = c.convert(); print(n) }"#,
@@ -8535,7 +8539,7 @@ fn main() { print(same(Rack(v: Num(n: 1)))) }",
         (
             "a parameter waits on an unbound callee type",
             r"struct Two<A, B> { _a: [A]; _b: B }
-fn res<E>() -> Result<i64, E> { Ok(7) }
+fn res<E: Error>() -> Result<i64, E> { Ok(7) }
 fn empty<X>() -> Two<X, bool> { Two(_a: [], _b: true) }
 fn wait<T>(_c: Two<T, bool>, _d: Result<T, string>) -> i64 { 1 }
 fn main() { print(wait(empty(), res())) }",
@@ -8544,7 +8548,7 @@ fn main() { print(wait(empty(), res())) }",
         (
             "the same with a callee that is not generic",
             r"struct Two<A, B> { _a: [A]; _b: B }
-fn res<E>() -> Result<i64, E> { Ok(7) }
+fn res<E: Error>() -> Result<i64, E> { Ok(7) }
 fn empty() -> Two<i64, bool> { Two(_a: [], _b: true) }
 fn wait<T>(_c: Two<T, bool>, _d: Result<T, string>) -> i64 { 1 }
 fn main() { print(wait(empty(), res())) }",
@@ -8863,7 +8867,6 @@ fn main() { let b: Bit? = put<Bit>(true); print(b == None) }",
         (
             "an associated type bound names a member that comes later",
             r"interface Holds<Y> { type Item; fn gets(self) -> Item }
-interface Convert<T> { fn convert(self) -> T }
 struct Boxed: Holds<i64> { type Item = i64; k: i64; fn gets(self) -> Item { self.k } }
 struct Wrap: Holds<Boxed> { type Item = Boxed; b: Boxed; fn gets(self) -> Item { self.b } }
 struct Out: Convert<Boxed> { k: i64; fn convert(self) -> Boxed { Boxed(k: self.k) } }
@@ -8888,7 +8891,6 @@ fn main() { print(members(Membered(), Out(k: 99))) }",
         (
             "an associated type bound names no member",
             r"interface Holds<Y> { type Item; fn gets(self) -> Item }
-interface Convert<T> { fn convert(self) -> T }
 struct Boxed: Holds<i64> { type Item = i64; k: i64; fn gets(self) -> Item { self.k } }
 struct Wrap: Holds<Boxed> { type Item = Boxed; b: Boxed; fn gets(self) -> Item { self.b } }
 struct Out: Convert<Boxed> { k: i64; fn convert(self) -> Boxed { Boxed(k: self.k) } }
@@ -8909,7 +8911,6 @@ fn main() { print(members(Membered(), Out(k: 99))) }",
         (
             "an associated type bound names a member that comes earlier",
             r"interface Holds<Y> { type Item; fn gets(self) -> Item }
-interface Convert<T> { fn convert(self) -> T }
 struct Boxed: Holds<i64> { type Item = i64; k: i64; fn gets(self) -> Item { self.k } }
 struct Wrap: Holds<Boxed> { type Item = Boxed; b: Boxed; fn gets(self) -> Item { self.b } }
 struct Out: Convert<Boxed> { k: i64; fn convert(self) -> Boxed { Boxed(k: self.k) } }
@@ -8934,7 +8935,6 @@ fn main() { print(members(Membered(), Out(k: 99))) }",
         (
             "a parameter bound names a member of Self",
             r"interface Holds<Y> { type Item; fn gets(self) -> Item }
-interface Convert<T> { fn convert(self) -> T }
 struct Boxed: Holds<i64> { type Item = i64; k: i64; fn gets(self) -> Item { self.k } }
 struct Wrap: Holds<Boxed> { type Item = Boxed; b: Boxed; fn gets(self) -> Item { self.b } }
 struct Out: Convert<Boxed> { k: i64; fn convert(self) -> Boxed { Boxed(k: self.k) } }
@@ -8961,7 +8961,6 @@ fn main() { print(scored(Scorer(), Out(k: 7))) }",
         (
             "a parameter bound names no member of Self",
             r"interface Holds<Y> { type Item; fn gets(self) -> Item }
-interface Convert<T> { fn convert(self) -> T }
 struct Boxed: Holds<i64> { type Item = i64; k: i64; fn gets(self) -> Item { self.k } }
 struct Wrap: Holds<Boxed> { type Item = Boxed; b: Boxed; fn gets(self) -> Item { self.b } }
 struct Out: Convert<Boxed> { k: i64; fn convert(self) -> Boxed { Boxed(k: self.k) } }

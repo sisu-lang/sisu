@@ -259,9 +259,15 @@ impl Gen<'_> {
         let declared = 0..self.scope.generics.len();
         for g in declared.chain([RESULT]) {
             for _ in 0..=self.pick(2) {
-                let args: Vec<Ty> = (0..self.scope.generic(g).params)
-                    .map(|_| self.type_arg())
-                    .collect();
+                let args: Vec<Ty> = if g == RESULT {
+                    let ok = self.type_arg();
+                    drop(self.type_arg());
+                    vec![ok, Ty::String]
+                } else {
+                    (0..self.scope.generic(g).params)
+                        .map(|_| self.type_arg())
+                        .collect()
+                };
                 let ty = self.instance(g, &args);
                 if !self.scope.generic_types.contains(&ty) {
                     self.scope.generic_types.push(ty);

@@ -81,9 +81,7 @@ use infer::{WriteBack, Written};
 use interface::{
     AppliedBound, Bounds, InterfaceInfo, PendingBound, Required, Scope, Slot, Waiting,
 };
-use names::{
-    ConstantId, ItemId, NameMaps, Position, Resolved, is_language_interface, is_language_struct,
-};
+use names::{ConstantId, ItemId, NameMaps, Position, Resolved};
 use prelude::PRELUDE;
 use reports::{Diagnostics, Reported};
 pub(crate) use unused_names::is_judged;
@@ -221,6 +219,7 @@ enum Holder {
     Enum(tir::EnumId),
     Interface(tir::InterfaceId),
     Array,
+    String,
     Number(crate::number::NumberType),
 }
 
@@ -851,6 +850,8 @@ struct Checker<'src> {
     enums: Vec<EnumInfo>,
     /// Indexed by `InterfaceId`, so a duplicate interface has requirements of its own.
     interfaces: Vec<InterfaceInfo>,
+    /// Default requirement bodies declared in `lang.sisu`: `(interface, req_idx, name, func)`.
+    default_requirements: Vec<(tir::InterfaceId, usize, Symbol, tir::FuncId)>,
     /// For each method that meets a requirement, its interfaces: a call of it uses them.
     meets: FxHashMap<tir::FuncId, Vec<tir::InterfaceId>>,
     /// The methods that a conformance names for a requirement, also those that do not meet it. A
@@ -1709,18 +1710,26 @@ pub(crate) fn check_with_mode<'src>(
     let items: Vec<&ast::Item> = (program.items.iter())
         .chain(prelude.program.items.iter().filter(|item| !option(item)))
         .collect();
-    let declared = checker.declare_items(&items, program.items.len(), &program.broken);
+    let (declared, defaults) = checker.declare_items(&items, program.items.len(), &program.broken);
     checker.fold_constants(&items);
     (checker.lowered_enums, checker.lowered_structs) = checker.lower_types();
     for d in payload_limit::diagnostics(&checker.lowered_enums, &checker.lowered_structs, &[]) {
         checker.diagnostics.error(d);
     }
     checker.check_main(&declared, &program.broken, mode, has_broken_test_attr);
-    checker.closures.reset(declared.len());
+    checker.closures.reset(declared.len() + defaults.len());
     // Every body is checked, so this collects into a `Vec` before it gives up on a `None`.
     let mut functions: Vec<_> = (declared.iter().enumerate())
         .map(|(i, &(f, owner))| checker.method_or_function(f, tir::FuncId(i), owner))
         .collect();
+    let self_param_ty = Type::intern(TypeKind::Param(Symbol::intern("Self"), 0));
+    functions.extend((defaults.iter().enumerate()).map(|(i, f)| {
+        checker.method_or_function(
+            f,
+            tir::FuncId(declared.len() + i),
+            SelfType::Known(self_param_ty),
+        )
+    }));
     let lifted = std::mem::take(&mut checker.closures.lifted);
     functions.extend(lifted);
     let unbuilt = std::mem::take(&mut checker.unbuilt);
@@ -1927,6 +1936,7 @@ impl<'src> Checker<'src> {
             structs: Vec::new(),
             enums: Vec::new(),
             interfaces: Vec::new(),
+            default_requirements: Vec::new(),
             meets: FxHashMap::default(),
             named_for_requirement: FxHashSet::default(),
             plain_self_requirement: FxHashSet::default(),
@@ -2345,7 +2355,7 @@ impl Checker<'_> {
         items: &[&'a ast::Item],
         user_items: usize,
         broken: &[ast::Broken],
-    ) -> Vec<(&'a ast::Function, SelfType)> {
+    ) -> (Vec<(&'a ast::Function, SelfType)>, Vec<ast::Function>) {
         self.collect_names(items, user_items, broken);
         self.lang = self.language_interfaces();
         self.conformances
@@ -2354,6 +2364,7 @@ impl Checker<'_> {
         self.resolve_aliases();
         self.interface_signatures(items);
         let declared = self.collect_signatures(items);
+        let defaults = self.collect_default_methods(items);
         // The first queries for a generated conformance come before the bodies, in
         // `conformances`, so the enums that a query must not expand are known first: those that
         // grow, and those no value can be built of. Each has its own error, which stands alone.
@@ -2368,7 +2379,79 @@ impl Checker<'_> {
             .set_move_only(move_only_structs, move_only_enums);
         self.conformances(items);
         self.collect_ambiguous_methods();
-        declared
+        (declared, defaults)
+    }
+
+    /// Registers `lang.sisu` default requirement bodies as standalone generic methods and stores
+    /// their `FuncId`s on `RequirementInfo::default`.
+    fn collect_default_methods(&mut self, items: &[&ast::Item]) -> Vec<ast::Function> {
+        let mut defaults = Vec::new();
+        for item in items {
+            let ast::Item::Interface(interface) = item else {
+                continue;
+            };
+            if !crate::front_end::in_lang(interface.name.span) {
+                continue;
+            }
+            let Some(iface_idx) =
+                (self.interfaces.iter()).position(|info| info.name.span == interface.name.span)
+            else {
+                continue;
+            };
+            let iface_id = tir::InterfaceId(iface_idx);
+            for (r, req) in interface.methods.iter().enumerate() {
+                let Some(body) = req.default_body.clone() else {
+                    continue;
+                };
+                let func = tir::FuncId(self.signatures.len());
+                let info = &self.interfaces[iface_id.0];
+                let req_info = &info.requirements[r];
+                let mut type_params = info.type_params.clone();
+                type_params.extend_from_slice(&req_info.own);
+                self.signatures.push(Signature {
+                    name: format!("{}.{}", info.name.name, req.name.name),
+                    type_params,
+                    own: req_info.own.len(),
+                    bounds: req_info.bounds.clone(),
+                    params: req_info.params.clone(),
+                    modes: req_info.modes.clone(),
+                    self_mode: if req_info.self_mut.is_some() {
+                        ast::ParamMode::Mut
+                    } else {
+                        ast::ParamMode::Plain
+                    },
+                    self_span: Some(req.self_param),
+                    param_names: req_info.param_names.clone(),
+                    ret: req_info.ret,
+                    anys: Vec::new(),
+                    param_shown: vec![None; req_info.params.len()],
+                    ret_shown: None,
+                    param_spans: req_info.params_at.clone(),
+                    ret_span: req_info.ret_at,
+                    span: req.name.span,
+                    header: req.span,
+                    conformance: None,
+                    extension: None,
+                    facts: Facts::default(),
+                });
+                self.interfaces[iface_id.0].requirements[r].default = Some(func);
+                self.default_requirements
+                    .push((iface_id, r, req.name.name, func));
+                defaults.push(ast::Function {
+                    attrs: req.attrs.clone(),
+                    name: req.name.clone(),
+                    type_params: req.type_params.clone(),
+                    angles: req.angles,
+                    self_param: Some(req.self_param),
+                    mut_self: req.mut_self.clone(),
+                    params: req.params.clone(),
+                    ret: req.ret.clone(),
+                    body,
+                    span: req.span,
+                });
+            }
+        }
+        defaults
     }
 
     /// Collects every method name that two or more interfaces or conformances can answer.
@@ -2472,6 +2555,8 @@ impl Checker<'_> {
             no_copy: find("NoCopy"),
             iterator: find("Iterator"),
             iterable: find("Iterable"),
+            error: find("Error"),
+            convert: find("Convert"),
             range: find_struct("Range"),
         }
     }
@@ -2643,6 +2728,20 @@ impl Checker<'_> {
         reason = "one arm per kind of item, so the names of all of them are collected in one place"
     )]
     fn collect_names(&mut self, items: &[&ast::Item], user_items: usize, broken: &[ast::Broken]) {
+        for item in &items[user_items..] {
+            match item {
+                ast::Item::Interface(interface)
+                    if crate::front_end::in_lang(interface.name.span) =>
+                {
+                    self.names
+                        .add_lang_name(interface.name.name, BuiltIn::Interface);
+                }
+                ast::Item::Struct(s) if crate::front_end::in_lang(s.name.span) => {
+                    self.names.add_lang_name(s.name.name, BuiltIn::Type);
+                }
+                _ => {}
+            }
+        }
         self.prelude_functions = prelude_function_names(items[user_items..].iter().copied());
         let mut first = FxHashMap::default();
         // The top-level items that a prelude function's name rejected, and the items that
@@ -2861,12 +2960,10 @@ impl Checker<'_> {
     /// it, so that its uses do not cascade. The prelude's own declarations take the language
     /// interfaces' names as well, in the interface names.
     fn built_in(&mut self, name: &ast::Ident) -> bool {
-        let kind = if built_in_type(name.name.as_str()).is_some()
-            || (!name.span.in_prelude() && is_language_struct(name.name.as_str()))
-        {
+        let kind = if built_in_type(name.name.as_str()).is_some() {
             Some(BuiltIn::Type)
-        } else if !name.span.in_prelude() && is_language_interface(name.name.as_str()) {
-            Some(BuiltIn::Interface)
+        } else if !name.span.in_prelude() {
+            self.names.lang_name(name.name)
         } else {
             None
         };
@@ -2929,8 +3026,7 @@ impl Checker<'_> {
             // code reads. A built-in type never gets here: `built_in` keeps a user item of its
             // name out of `first`, as `first_callable` does for a prelude function.
             if name.span.in_prelude() && !span.in_prelude() {
-                return is_language_interface(name.name.as_str())
-                    || is_language_struct(name.name.as_str());
+                return self.names.is_lang_name(name.name);
             }
             self.report_redeclared(first, kind, owner, name);
             return false;
@@ -3021,7 +3117,11 @@ impl Checker<'_> {
         let owner = self.holder_info(holder).type_params.clone();
         let receiver = Type::intern(match holder {
             Holder::Struct(id) => TypeKind::Struct(id, own_args(&owner)),
-            Holder::Enum(_) | Holder::Interface(_) | Holder::Array | Holder::Number(_) => {
+            Holder::Enum(_)
+            | Holder::Interface(_)
+            | Holder::Array
+            | Holder::String
+            | Holder::Number(_) => {
                 unreachable!("`collect_signatures` should pass only a struct")
             }
         });
@@ -3067,6 +3167,7 @@ impl Checker<'_> {
                             Holder::Enum(_)
                             | Holder::Interface(_)
                             | Holder::Array
+                            | Holder::String
                             | Holder::Number(_) => {
                                 unreachable!("`collect_signatures` should pass only a struct")
                             }
@@ -3118,7 +3219,11 @@ impl Checker<'_> {
     pub(super) fn holder_info(&mut self, holder: Holder) -> &mut ClassInfo {
         match holder {
             Holder::Struct(id) => &mut self.structs[id.0],
-            Holder::Enum(_) | Holder::Interface(_) | Holder::Array | Holder::Number(_) => {
+            Holder::Enum(_)
+            | Holder::Interface(_)
+            | Holder::Array
+            | Holder::String
+            | Holder::Number(_) => {
                 unreachable!("`collect_signatures` should pass only a struct")
             }
         }
@@ -4025,6 +4130,7 @@ impl Checker<'_> {
                 .name
                 .as_str(),
             Head::Array => "[]",
+            Head::String => "string",
         }
     }
 

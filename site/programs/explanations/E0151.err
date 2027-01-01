@@ -1,7 +1,7 @@
 error[E0151]: `[T]` cannot be an argument of an inherited interface
- --> E0151.sisu:5:28
+ --> E0151.sisu:1:28
   |
-5 | interface Feed<T>: Convert<[T]> {
+1 | interface Feed<T>: Convert<[T]> {
   |                            ^^^
   |
   = help: write a type parameter of `Feed` alone, or a type with no type parameter. With arguments built from type parameters, the inherited interfaces of a bound can double at each level of inheritance.

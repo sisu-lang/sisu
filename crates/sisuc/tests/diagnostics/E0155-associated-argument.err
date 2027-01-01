@@ -1,7 +1,7 @@
 error[E0155]: an `extend` block cannot name an associated type in `Convert<S.Item>`
-  --> E0155-associated-argument.sisu:14:28
+  --> E0155-associated-argument.sisu:10:28
    |
-14 | extend<S: Source> Peek<S>: Convert<S.Item> {
+10 | extend<S: Source> Peek<S>: Convert<S.Item> {
    |                            ^^^^^^^^^^^^^^^
 
 sisu: 1 error

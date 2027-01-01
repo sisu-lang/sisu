@@ -83,7 +83,7 @@ pub(super) fn build(
     let lang = &program.lang;
     for (interface, conformance) in program.conformances.iter() {
         if interface == lang.display {
-            for method in conformance.methods.iter().copied() {
+            for method in conformance.methods.iter().map(|m| m.func()) {
                 if let Some(id) =
                     maybe_borrow_adapter(program, functions, method, &display_adapters)
                 {
@@ -91,7 +91,7 @@ pub(super) fn build(
                 }
             }
         } else if interface == lang.eq {
-            for method in conformance.methods.iter().copied() {
+            for method in conformance.methods.iter().map(|m| m.func()) {
                 if let Some(id) = maybe_borrow_adapter(program, functions, method, &eq_adapters) {
                     eq_adapters.insert(method, id);
                 }

@@ -722,7 +722,7 @@ struct GapNum: GapLess {
 }
 fn gap_same<T: GapSame>(a: T) -> bool { a.same(a) }
 struct GapTwo<A, B> { _a: [A]; _b: B }
-fn gap_result<E>() -> Result<i64, E> { Ok(7) }
+fn gap_result<E: Error>() -> Result<i64, E> { Ok(7) }
 fn gap_empty<X>() -> GapTwo<X, bool> { GapTwo(_a: [], _b: true) }
 fn gap_wait<T>(_c: GapTwo<T, bool>, _d: Result<T, string>) -> i64 { 1 }
 fn gap_wide<T>(a: T, _b: T?) -> T { a }

@@ -4,7 +4,7 @@
 use std::fmt;
 
 use super::alias::{Through, Via};
-use super::expr::{fits, no_member, option_written, path, postfix};
+use super::expr::{fits, no_member, option_written, path, postfix, typed};
 use super::extend::method_holder;
 use super::generic::{Declarer, GenericSig, Site, mark, mismatched, written_args};
 use super::interface::LangPath;
@@ -1166,6 +1166,18 @@ impl Checker<'_> {
                     );
                 }
                 Some(Type::STRING) => {
+                    if let Some((func, types, interface)) =
+                        self.default_method_on(Type::STRING, method.name)
+                    {
+                        self.finish_defaulted(defaulted, true, span);
+                        return self.invoke_default(
+                            span,
+                            (func, types, interface),
+                            receiver,
+                            site,
+                            args,
+                        );
+                    }
                     self.refuse_builtin(receiver_expr, Type::STRING, method, args);
                     return self.string_method(span, dot, (receiver, receiver_expr), method, args);
                 }
@@ -1332,6 +1344,11 @@ impl Checker<'_> {
                 Ok(Found::GeneratedDisplay { listed }) => {
                     self.generated_display(span, receiver, site, args, listed)
                 }
+                Ok(Found::DefaultMethod {
+                    func,
+                    types,
+                    interface,
+                }) => self.invoke_default(span, (func, types, interface), receiver, site, args),
                 Ok(Found::GeneratedIter) => {
                     if !site.written.is_empty() {
                         self.not_generic(site.name.name, site.angles);
@@ -1659,6 +1676,73 @@ impl Checker<'_> {
             _ => format!("{text}.{}", method.name),
         };
         self.refuse_mut(args, Callee::Unnamed(&name));
+    }
+
+    /// Calls a `lang.sisu` default requirement method (such as `Error.source`) with its
+    /// conformance type arguments `[Self, interface args...]`.
+    fn invoke_default(
+        &mut self,
+        span: Span,
+        (func, types, interface): (tir::FuncId, TypeArgs, tir::InterfaceId),
+        receiver: Checked,
+        site: Site<'_>,
+        args: &[ast::Arg],
+    ) -> Checked {
+        if !site.written.is_empty() {
+            self.not_generic(site.name.name, site.angles);
+        }
+        self.record(Used::Interface(interface), span);
+        self.instantiates = true;
+        let sig = &self.signatures[func.0];
+        let (name, want_params, raw_ret) = (sig.name.clone(), sig.params.clone(), sig.ret);
+        let ret = raw_ret.and_then(|ty| self.subst(ty, types.get()));
+        if args.len() != want_params.len() {
+            let d = DiagnosticKind::ArgumentCount {
+                name,
+                want: want_params.len(),
+                want_max: None,
+                found: args.len(),
+                at: span,
+            };
+            return self.rejected(d.into(), args, ret);
+        }
+        self.labels(args);
+        let mut call_args = Vec::with_capacity(args.len() + 1);
+        let mut failed = receiver.as_ref().err().map(Poisoned::reported);
+        if let Ok(recv) = receiver {
+            call_args.push(recv);
+        }
+        for (i, (arg, want)) in args.iter().zip(want_params).enumerate() {
+            let want = want.and_then(|ty| self.subst(ty, types.get()));
+            let expected = want.map_or(Expectation::Poisoned, |ty| {
+                Expectation::Required(
+                    ty,
+                    Origin::Parameter {
+                        function: Origin::id(func.0),
+                        index: Origin::id(i),
+                    },
+                )
+            });
+            match self.expr(&arg.value, expected) {
+                Ok(checked) => call_args.push(checked),
+                Err(err) => {
+                    failed.get_or_insert_with(|| err.reported());
+                }
+            }
+        }
+        if let Some(reported) = failed {
+            return Err(Poisoned::new(ret, reported));
+        }
+        typed(
+            span,
+            ret.expect("a valid default method should have a return type"),
+            false,
+            Ok(tir::ExprKind::Call {
+                func,
+                types,
+                args: call_args,
+            }),
+        )
     }
 
     /// `receiver.to_string()` on a value whose `Display` the compiler writes: the text that

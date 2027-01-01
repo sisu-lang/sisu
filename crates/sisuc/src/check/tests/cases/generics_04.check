@@ -4080,7 +4080,7 @@ prelude: std
 === source ===
 fn f<T>(r: Result<T, string>) -> T { panic("e") }
 struct Maker {
-    fn make<U, E>(self, u: U) -> Result<U, E> { Ok(u) }
+    fn make<U, E: Error>(self, u: U) -> Result<U, E> { Ok(u) }
 }
 fn main() {
     let m = Maker()
@@ -4114,7 +4114,7 @@ fn main() {
 prelude: std
 === source ===
 fn f<T>(r: Result<T, string>) -> T { panic("e") }
-fn mk<E>() -> Result<i64, E> { panic("e") }
+fn mk<E: Error>() -> Result<i64, E> { panic("e") }
 fn main() {
     let x = f(mk())
     print(x)
@@ -4125,7 +4125,7 @@ fn main() {
 prelude: std
 === source ===
 fn f<T>(r: Result<T, string>) -> T { panic("e") }
-fn mk<E>() -> Result<i64, E> { panic("e") }
+fn mk<E: Error>() -> Result<i64, E> { panic("e") }
 fn main() {
     let x = f(mk())
     print(x)
@@ -4146,7 +4146,7 @@ fn main() {
 prelude: std
 === source ===
 fn f<T>(r: Result<T, string>) -> T { panic("e") }
-fn mk_all<U, E>() -> Result<[U], E> { panic("e") }
+fn mk_all<U, E: Error>() -> Result<[U], E> { panic("e") }
 fn main() {
     let x = f(mk_all())
     print(x)
@@ -4184,25 +4184,27 @@ struct Two<A, B> {
     a: A
     b: B
 }
+struct BadErr: Error { fn to_string(self) -> string { "bad" } }
 fn f<T, U>(p: Two<Result<T, string>, U>) -> T { panic("e") }
-fn mk<E>() -> Two<Result<i64, i64>, [E]> { panic("e") }
+fn mk<E>() -> Two<Result<i64, BadErr>, [E]> { panic("e") }
 fn main() {
     let x = f(mk())
     print(x)
 }
 === expect codes ===
-E0032 8:15
+E0032 9:15
 === case no_parameter_part_should_not_meet_a_value_that_holds_a_hole [1] ===
 prelude: std
 === source ===
+struct BadErr: Error { fn to_string(self) -> string { "bad" } }
 fn f<T>(r: Result<T, string>) -> T { panic("e") }
-fn mk<E>() -> Result<E, bool> { panic("e") }
+fn mk<E: Error>() -> Result<E, BadErr> { panic("e") }
 fn main() {
     let x = f(mk())
     print(x)
 }
 === expect codes ===
-E0032 4:15
+E0032 5:15
 === case optional_result_should_mismatch_a_context_that_is_not_optional ===
 prelude: std
 === source ===
@@ -4377,7 +4379,7 @@ fn main() {
 prelude: std
 === source ===
 fn g<T>(x: [T]?, r: Result<T, string>) -> T { panic("e") }
-fn mk<E>() -> Result<i64, E> { panic("e") }
+fn mk<E: Error>() -> Result<i64, E> { panic("e") }
 fn main() {
     let y = g(Some([]), mk())
     print(y)

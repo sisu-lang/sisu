@@ -93,8 +93,11 @@ impl Checker<'_> {
         }
         let any = Type::intern(TypeKind::Any(bound.interface, bound.args));
         // A program that names an `any` type needs the layout of its table, which only `mono`
-        // gives, whether or not a value converts to it.
-        self.instantiates = true;
+        // gives, whether or not a value converts to it. `lang.sisu`'s `Error.source` returns
+        // `(any Error)?`, so it marks `instantiates` only when called or boxed.
+        if !crate::front_end::in_lang(written.bare) {
+            self.instantiates = true;
+        }
         if let ast::TypeKind::Applied(applied) = &written.kind {
             // In an alias body, an argument that names a parameter waits for each use of the alias.
             if self.body.types.alias.is_some() && any.has_param() {

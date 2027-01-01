@@ -255,8 +255,8 @@ fn is_move_only_should_classify_types_and_scale_on_branching_dag() {
 fn interface_param_no_copy_should_not_suppress_other_errors() {
     let src = "\
 interface A { type Item }
-interface Convert<X> {}
-interface B<T: A & NoCopy, U: Convert<T.Item>> { fn m(self, x: T.Missing, y: U) }
+interface Into<X> {}
+interface B<T: A & NoCopy, U: Into<T.Item>> { fn m(self, x: T.Missing, y: U) }
 fn main() {}
 ";
     let (_, ds) = checked(src);

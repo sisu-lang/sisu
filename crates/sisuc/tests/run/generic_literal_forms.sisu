@@ -8,7 +8,7 @@
 fn id<T>(x: T) -> T { x }
 fn pick<T>(a: T, b: T) -> T { [a, b][0] }
 
-fn show(r: Result<u8, bool>) {
+fn show(r: Result<u8, string>) {
     match r {
         Ok(v) => print("ok {v}")
         Err(e) => print("err {e}")
@@ -25,7 +25,7 @@ fn main() {
         true => 5
         false => 6
     })) // ok 5
-    let a: Result<[u8], bool> = Ok(dbg([7]))
+    let a: Result<[u8], string> = Ok(dbg([7]))
     match a {
         Ok(v) => print("{v.len()}") // 1
         Err(e) => print("err {e}")

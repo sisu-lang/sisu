@@ -31,7 +31,10 @@ fn default_body_outside_lang_should_stay_an_error() {
     // WHEN the program is checked
     // THEN the parser reports E0146 at the body brace
     let src = "interface I { fn m(self) -> i64 { 1 } }\nfn main() {}\n";
-    codes(src, &[(Code::InterfaceBody, (1, 33))]);
+    let ds = crate::front_end::checked(src).1;
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::InterfaceBody);
+    assert_eq!(at(src, ds[0].span()), (1, 33));
 }
 
 #[test]
@@ -86,8 +89,16 @@ fn main() {
     let _ = f()
 }
 ";
-    let (_, ds) = checked(src);
+    let (program, ds) = checked(src);
     assert!(ds.is_empty(), "{ds:?}");
+    let program = program.expect("program should check clean");
+    let has_default = program.conformances.iter().any(|(iface, c)| {
+        iface == program.lang.error && matches!(c.methods.first(), Some(tir::Meets::Default(_)))
+    });
+    assert!(
+        has_default,
+        "expected Meets::Default on P's Error conformance"
+    );
 
     // GIVEN a turbofish call on the default `source` method
     // WHEN the program is checked

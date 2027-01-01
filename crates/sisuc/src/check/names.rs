@@ -11,22 +11,7 @@ use super::prelude::{self, PRELUDE};
 use super::reports::Reported;
 use super::use_kind::Use;
 use super::{Binding, Checker, Declared, Definition, TypeScope, built_in_type};
-
-/// Whether `name` is one of `lang.sisu`'s interfaces, which `Checker::language_interfaces` finds
-/// by name.
-pub(super) fn is_language_interface(name: &str) -> bool {
-    matches!(
-        name,
-        "Display" | "Eq" | "Ord" | "NoCopy" | "Iterator" | "Iterable"
-    )
-}
-
-/// Whether `name` is one of `lang.sisu`'s structs, which `Checker::language_interfaces` finds by
-/// name.
-pub(super) fn is_language_struct(name: &str) -> bool {
-    name == "Range"
-}
-use crate::diagnostic::DiagnosticKind;
+use crate::diagnostic::{BuiltIn, DiagnosticKind};
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, Type};
@@ -167,9 +152,31 @@ pub(super) struct NameMaps {
     /// every other position that the name is poisoned, and holds the token of the second
     /// declaration's error.
     language_poisoned: FxHashMap<Symbol, Reported>,
+    /// Names declared by `lang.sisu` and the kind of built-in name each reserves.
+    lang_names: FxHashMap<Symbol, BuiltIn>,
 }
 
 impl NameMaps {
+    /// Records `name` as declared by `lang.sisu` with its reserved built-in kind.
+    pub(super) fn add_lang_name(&mut self, name: Symbol, kind: BuiltIn) {
+        self.lang_names.insert(name, kind);
+    }
+
+    /// Returns the built-in kind of `name` if `lang.sisu` declares it.
+    pub(super) fn lang_name(&self, name: Symbol) -> Option<BuiltIn> {
+        self.lang_names.get(&name).copied()
+    }
+
+    /// Whether `lang.sisu` declares `name`.
+    pub(super) fn is_lang_name(&self, name: Symbol) -> bool {
+        self.lang_names.contains_key(&name)
+    }
+
+    /// Whether `lang.sisu` declares `name` as an interface.
+    pub(super) fn is_lang_interface(&self, name: Symbol) -> bool {
+        matches!(self.lang_names.get(&name), Some(BuiltIn::Interface))
+    }
+
     /// Records `id` as the function of `name`.
     pub(super) fn add_function(&mut self, name: Symbol, id: tir::FuncId) {
         self.functions.insert(name, Declared::Known(id));
@@ -206,7 +213,7 @@ impl NameMaps {
     pub(super) fn poison(&mut self, kind: Definition, name: Symbol, reported: Reported) {
         // The prelude's code reads a language interface by its name. No rejected or broken item
         // takes it, as no intact item of the user's does.
-        let language = is_language_interface(name.as_str()) || is_language_struct(name.as_str());
+        let language = self.is_lang_name(name);
         match kind {
             Definition::Function => {
                 self.functions.insert(name, Declared::Poisoned(reported));
@@ -259,7 +266,7 @@ impl NameMaps {
     /// program declares it twice, or declares it and another item of the name. `reported` proves
     /// the error of the second declaration.
     pub(super) fn poison_language(&mut self, name: Symbol, reported: Reported) {
-        if is_language_interface(name.as_str()) || is_language_struct(name.as_str()) {
+        if self.is_lang_name(name) {
             self.language_poisoned.insert(name, reported);
         }
     }
@@ -846,7 +853,7 @@ impl Checker<'_> {
     /// Whether `id` is a prelude or language interface, which only the prelude may extend.
     pub(super) fn is_prelude_interface(&self, id: tir::InterfaceId) -> bool {
         let info = &self.interfaces[id.0];
-        info.name.span.in_prelude() || is_language_interface(info.name.name.as_str())
+        info.name.span.in_prelude() || self.names.is_lang_interface(info.name.name)
     }
 
     /// The function hidden by a local binding named `name`, when a call names that local.

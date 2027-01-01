@@ -893,6 +893,9 @@ impl<'a> Checker<'_> {
             {
                 return Some(resolved);
             }
+            TypeKind::String if extend.interface.is_some() && ty.bare.in_prelude() => {
+                return Some(resolved);
+            }
             TypeKind::Param(..) => CannotExtendForm::TypeParam,
             TypeKind::Any(..) => CannotExtendForm::Any,
             _ => CannotExtendForm::BuiltIn,
@@ -918,6 +921,7 @@ impl<'a> Checker<'_> {
             Holder::Enum(e) => self.enums[e.0].name.name,
             Holder::Interface(i) => self.interfaces[i.0].name.name,
             Holder::Array => Symbol::intern("[]"),
+            Holder::String => Symbol::intern("string"),
             Holder::Number(num) => Symbol::intern(num.name()),
         }
     }
@@ -1582,7 +1586,7 @@ impl<'a> Checker<'_> {
     /// The method, field or variant `name` of `holder`'s own declaration, and where its name is.
     fn body_definition(&self, holder: Holder, name: Symbol) -> Option<(Span, Definition)> {
         match holder {
-            Holder::Array | Holder::Number(_) | Holder::Interface(_) => None,
+            Holder::Array | Holder::String | Holder::Number(_) | Holder::Interface(_) => None,
             Holder::Struct(s) => {
                 let info = &self.structs[s.0];
                 match info.methods.get(&name) {
@@ -1625,6 +1629,7 @@ pub(super) fn holder_of(ty: Type) -> Option<Holder> {
 pub(super) fn method_holder(ty: Type) -> Option<Holder> {
     match ty.kind() {
         TypeKind::Array(_) => Some(Holder::Array),
+        TypeKind::String => Some(Holder::String),
         TypeKind::Int(i) => Some(Holder::Number(NumberType::Int(i))),
         _ => holder_of(ty),
     }

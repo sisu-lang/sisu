@@ -1,25 +1,25 @@
 error[E0159]: `Mix<T>` has no `==`, since `any Display` has none
-  --> E0159-param-order.sisu:19:5
+  --> E0159-param-order.sisu:20:5
    |
-19 |     a == b
+20 |     a == b
    |     ^ this has type `Mix<T>`
 
 error[E0159]: `Flip<T>` has no `==`, since `any Display` has none
-  --> E0159-param-order.sisu:23:5
+  --> E0159-param-order.sisu:24:5
    |
-23 |     a == b
+24 |     a == b
    |     ^ this has type `Flip<T>`
 
 error[E0159]: `Result<T, Node>` has no `==`, since `any Display` has none
-  --> E0159-param-order.sisu:27:5
+  --> E0159-param-order.sisu:28:5
    |
-27 |     a == a && b == b
+28 |     a == a && b == b
    |     ^ this has type `Result<T, Node>`
 
 error[E0159]: `Result<Node, T>` has no `==`, since `any Display` has none
-  --> E0159-param-order.sisu:27:15
+  --> E0159-param-order.sisu:28:15
    |
-27 |     a == a && b == b
+28 |     a == a && b == b
    |               ^ this has type `Result<Node, T>`
 
 sisu: 4 errors

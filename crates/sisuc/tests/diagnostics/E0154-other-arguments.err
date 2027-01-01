@@ -1,12 +1,12 @@
 error[E0154]: `Rankine` does not conform to `Convert<Kelvin>`
-  --> E0154-other-arguments.sisu:28:21
+  --> E0154-other-arguments.sisu:24:21
    |
-28 |     print(to_kelvin(Rankine(degrees: 491.67)).degrees)
+24 |     print(to_kelvin(Rankine(degrees: 491.67)).degrees)
    |                     ^^^^^^^^^^^^^^^^^^^^^^^^
    |
-  ::: E0154-other-arguments.sisu:23:17
+  ::: E0154-other-arguments.sisu:19:17
    |
-23 | fn to_kelvin<T: Convert<Kelvin>>(x: T) -> Kelvin {
+19 | fn to_kelvin<T: Convert<Kelvin>>(x: T) -> Kelvin {
    |                 --------------- required by this bound
    |
    = help: make `Rankine` conform to `Convert<Kelvin>`

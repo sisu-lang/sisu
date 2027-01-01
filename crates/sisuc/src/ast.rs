@@ -286,7 +286,7 @@ pub(crate) struct MutSelf {
     pub(crate) annotation: Option<Span>,
 }
 
-/// A method of an interface: a signature with no body.
+/// A method of an interface: a signature, with an optional default body in `lang.sisu`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Requirement {
     pub(crate) attrs: Vec<Attribute>,
@@ -300,6 +300,9 @@ pub(crate) struct Requirement {
     pub(crate) mut_self: Option<MutSelf>,
     pub(crate) params: Vec<Param>,
     pub(crate) ret: Option<TypeExpr>,
+    /// A default body, accepted by the parser only in the prelude and by the checker only in
+    /// `lang.sisu`.
+    pub(crate) default_body: Option<Block>,
     /// `fn` through the return type.
     pub(crate) span: Span,
 }

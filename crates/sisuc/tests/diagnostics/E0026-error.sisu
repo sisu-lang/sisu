@@ -1,0 +1,14 @@
+// GIVEN declarations that reuse the built-in interface names `Error` and `Convert`
+// WHEN the compiler checks the file
+// THEN it reports E0026 for each declaration and E0034 for the duplicate `Error`
+interface Error {}
+
+interface Convert<T> {
+    fn convert(self) -> T
+}
+
+enum Error {
+    A
+}
+
+fn main() {}

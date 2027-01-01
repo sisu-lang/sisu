@@ -188,6 +188,13 @@ fn default_prelude() -> &'static PreludeProgram {
     CACHED.get_or_init(|| prelude_program(PRELUDE_SOURCE))
 }
 
+/// Whether `span` lies in `LANG_SOURCE` inside `prelude_program`.
+pub(crate) fn in_lang(span: Span) -> bool {
+    let start = PRELUDE_BASE as usize;
+    let end = start + LANG_SOURCE.len();
+    span.start() >= start && span.start() < end
+}
+
 /// Whether `span` lies in `HIDDEN_SOURCE` inside `prelude_program`.
 pub(crate) fn in_hidden_prelude(span: Span) -> bool {
     let start = PRELUDE_BASE as usize + LANG_SOURCE.len();
@@ -1009,7 +1016,8 @@ mod tests {
                 "[T].first",
                 "[T].last",
                 "[T].get",
-                "exchange"
+                "exchange",
+                "Error.source"
             ]
         );
         assert_eq!(names(front_end(src).0), ["main", "id<i64>"]);
@@ -4655,7 +4663,8 @@ fn main() {
                     "[T].iter",
                     "Range<i64>.next",
                     "Range<T>.to_string",
-                    "helper"
+                    "helper",
+                    "Error.source"
                 ]
             ]
         );
@@ -4676,9 +4685,15 @@ fn main() {
         let (program, _) = checked_with("fn helper() {}", src);
         let program = program.expect("the program should check");
         assert_eq!(program.prelude.funcs, 3);
-        assert_eq!(
-            program.functions.last().map(|f| f.name.as_str()),
-            Some("helper")
+        assert!(
+            program.functions[program.prelude.funcs..]
+                .iter()
+                .any(|f| f.name == "helper"),
+            "expected helper after prelude.funcs: {:?}",
+            program.functions[program.prelude.funcs..]
+                .iter()
+                .map(|f| &f.name)
+                .collect::<Vec<_>>()
         );
     }
 

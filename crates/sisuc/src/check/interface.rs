@@ -272,6 +272,8 @@ pub(super) struct RequirementInfo {
     pub(super) ret_at: Option<Span>,
     /// Its `@deprecated` attribute, if valid.
     pub(super) deprecated: Option<Deprecation>,
+    /// The default method body declared in `lang.sisu`, if any.
+    pub(super) default: Option<FuncId>,
 }
 
 /// A bound `T: I<A, ...>`, a conformance or an inheritance: the interface and its arguments,
@@ -1102,6 +1104,14 @@ impl<'src> Checker<'src> {
             if requirement.mut_self.is_some() {
                 self.mut_self_names.insert(requirement.name.name);
             }
+            if let Some(body) = &requirement.default_body
+                && !crate::front_end::in_lang(requirement.name.span)
+            {
+                self.error(DiagnosticKind::InterfaceBody {
+                    at: body.span,
+                    form: crate::diagnostic::InterfaceBodyForm::Body,
+                });
+            }
             if first_of_name {
                 let r = self.interfaces[id.0].requirements.len();
                 for (i, queued) in queued.into_iter().enumerate() {
@@ -1127,6 +1137,7 @@ impl<'src> Checker<'src> {
                     ret,
                     ret_at: requirement.ret.as_ref().map(|ret| ret.span),
                     deprecated: facts.deprecated,
+                    default: None,
                 });
             }
             for param in &requirement.type_params {
@@ -2953,7 +2964,7 @@ impl<'src> Checker<'src> {
         let name = match holder {
             Holder::Enum(id) => &self.enums[id.0].name,
             Holder::Struct(id) => &self.structs[id.0].name,
-            Holder::Array | Holder::Number(_) | Holder::Interface(_) => {
+            Holder::Array | Holder::String | Holder::Number(_) | Holder::Interface(_) => {
                 unreachable!("a conforms query keys a struct or an enum")
             }
         };
@@ -3052,6 +3063,10 @@ impl<'src> Checker<'src> {
             TypeKind::Enum(..) | TypeKind::Struct(..) => self.conforms_holder(ty, interface, args),
             TypeKind::Array(_) if self.is_iterable(interface) => {
                 self.conforms_holder(ty, interface, args)
+            }
+            TypeKind::String if interface == self.lang.error => {
+                find(&self.conformances, interface, ty, args)
+                    .is_some_and(|(k, stands)| self.record_holds(interface, k, stands))
             }
             _ => match generated(self.lang, ty, interface) {
                 Generated::Holds => true,
@@ -3158,7 +3173,7 @@ impl<'src> Checker<'src> {
         let own = match holder {
             Holder::Enum(id) => self.marked[id.0],
             Holder::Struct(id) => self.marked[self.enums.len() + id.0],
-            Holder::Array => false,
+            Holder::Array | Holder::String => false,
             Holder::Number(_) | Holder::Interface(_) => {
                 unreachable!("a conforms query keys a struct, enum, or array")
             }
@@ -3350,7 +3365,7 @@ impl<'src> Checker<'src> {
             LangPath::Written(k) => {
                 let (_, stands) = find(&self.conformances, interface, ty, TypeArgs::NONE)
                     .expect("a written path should have a conformance that covers the type");
-                let func = self.conformances.get(interface, k).methods[0];
+                let func = self.conformances.get(interface, k).methods[0].func();
                 Operation::Run(Dispatch::Method {
                     func,
                     types: stands,

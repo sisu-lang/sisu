@@ -1234,7 +1234,8 @@ impl Parser<'_> {
         Ok(line)
     }
 
-    /// A method signature of an interface, which must take `self` and has no body.
+    /// A method signature of an interface, which must take `self` and has no body outside the
+    /// prelude. The checker restricts default bodies to `lang.sisu`.
     fn requirement(&mut self) -> Result<Requirement, Diagnostic> {
         let attrs = mem::take(&mut self.attrs);
         let signature = self.signature(Receiver::Of(Owner::Interface))?;
@@ -1244,13 +1245,19 @@ impl Parser<'_> {
             }
             .into());
         };
-        if self.at(&TokenKind::LBrace) {
-            return Err(DiagnosticKind::InterfaceBody {
-                at: self.peek().span,
-                form: InterfaceBodyForm::Body,
+        let span = signature.fn_span.to(self.last_span());
+        let default_body = if self.at(&TokenKind::LBrace) {
+            if !self.prelude {
+                return Err(DiagnosticKind::InterfaceBody {
+                    at: self.peek().span,
+                    form: InterfaceBodyForm::Body,
+                }
+                .into());
             }
-            .into());
-        }
+            Some(self.block()?)
+        } else {
+            None
+        };
         Ok(Requirement {
             attrs,
             name: signature.name,
@@ -1260,7 +1267,8 @@ impl Parser<'_> {
             mut_self: signature.mut_self,
             params: signature.params,
             ret: signature.ret,
-            span: signature.fn_span.to(self.last_span()),
+            default_body,
+            span,
         })
     }
 

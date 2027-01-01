@@ -1,12 +1,12 @@
 error[E0153]: `Box<i64>` conforms to `Convert<i64>` twice
-  --> E0153-box.sisu:15:19
+  --> E0153-box.sisu:11:19
    |
-15 | extend<U> Box<U>: Convert<i64> {
+11 | extend<U> Box<U>: Convert<i64> {
    |                   ^^^^^^^^^^^^
    |
-  ::: E0153-box.sisu:9:19
+  ::: E0153-box.sisu:5:19
    |
- 9 | extend<T> Box<T>: Convert<T> {
+ 5 | extend<T> Box<T>: Convert<T> {
    |                   ---------- first conformance here
    |
    = help: a type conforms to an interface once for each list of the interface's type arguments

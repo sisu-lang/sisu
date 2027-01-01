@@ -712,7 +712,7 @@ fn main() {}
 prelude: std
 === source ===
 fn f() {
-    let v: Result<[f64], [char]> = Ok(dbg([]))
+    let v: Result<[f64], string> = Ok(dbg([]))
 }
 fn main() {}
 fn id<T>(x: T) -> T { x }
@@ -720,8 +720,12 @@ fn id<T>(x: T) -> T { x }
 === case dbg_should_wait_for_its_context_when_its_argument_does [1: let v: Result<i64, [f64]> = Err(dbg([]))] ===
 prelude: std
 === source ===
+enum Either<A, B> {
+    Left(A)
+    Right(B)
+}
 fn f() {
-    let v: Result<i64, [f64]> = Err(dbg([]))
+    let v: Either<i64, [f64]> = Either.Right(dbg([]))
 }
 fn main() {}
 fn id<T>(x: T) -> T { x }
@@ -730,7 +734,7 @@ fn id<T>(x: T) -> T { x }
 prelude: std
 === source ===
 fn f() {
-    let v: Result<[f64], i64> = Ok(dbg(dbg([])))
+    let v: Result<[f64], string> = Ok(dbg(dbg([])))
 }
 fn main() {}
 fn id<T>(x: T) -> T { x }

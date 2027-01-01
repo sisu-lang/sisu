@@ -15,6 +15,7 @@ use super::{
     type_of, wrap,
 };
 use crate::ast;
+use crate::conformance;
 use crate::diagnostic::{
     AmbiguousHelp, AmbiguousResult, Definition, Diagnostic, DiagnosticKind, Peel, UnwrapHelp,
 };
@@ -86,6 +87,12 @@ pub(super) enum Found {
     GeneratedDisplay { listed: bool },
     /// Copyable `Iterator` implies `Iterable.iter(self) -> Self`, returning a copy of `self`.
     GeneratedIter,
+    /// A default requirement body declared in `lang.sisu` (for example `Error.source`).
+    DefaultMethod {
+        func: tir::FuncId,
+        types: TypeArgs,
+        interface: InterfaceId,
+    },
 }
 
 /// Outcome of checking a member under `?.` so `member_of` knows whether to wrap the result.
@@ -410,9 +417,18 @@ impl Checker<'_> {
             if let Some(index) = info.field(name.name) {
                 return Ok((owner, index, self.field_type(ty, index)));
             }
+            let found_default = if self.own_method(ty, name.name).is_none() {
+                self.default_method_on(ty, name.name)
+            } else {
+                None
+            };
             if let Some(found) = self.own_method(ty, name.name) {
                 own_method(self, found)?
+            } else if let Some((func, _, _)) = found_default {
+                let no_arguments = self.signatures[func.0].params.is_empty();
+                method(self.type_name(shown_ty), no_arguments).into()
             } else {
+                let info = self.owner_info(owner);
                 let fields = info.fields.iter().map(|f| f.name.name.as_str());
                 no_member(Definition::Field, self.type_name(shown_ty), name, fields)
             }
@@ -421,6 +437,9 @@ impl Checker<'_> {
                 TypeKind::Enum(..) => {
                     if let Some(found) = self.own_method(ty, name.name) {
                         own_method(self, found)?
+                    } else if let Some((func, _, _)) = self.default_method_on(ty, name.name) {
+                        let no_arguments = self.signatures[func.0].params.is_empty();
+                        method(self.type_name(shown_ty), no_arguments).into()
                     } else {
                         DiagnosticKind::EnumField {
                             enum_name: self.type_name(shown_ty),
@@ -431,6 +450,13 @@ impl Checker<'_> {
                 }
                 TypeKind::Array(_) if name.name.as_str() == "len" => {
                     method(self.type_name(shown_ty), true).into()
+                }
+                TypeKind::String if self.default_method_on(ty, name.name).is_some() => {
+                    let (func, _, _) = self
+                        .default_method_on(ty, name.name)
+                        .expect("default method lookup should remain stable");
+                    let no_arguments = self.signatures[func.0].params.is_empty();
+                    method(self.type_name(shown_ty), no_arguments).into()
                 }
                 // A field of the payload gives no value here: `field` and the caller of a write ask
                 // for its class, index and type.
@@ -603,7 +629,7 @@ impl Checker<'_> {
         let body = match holder {
             Holder::Struct(s) => self.structs[s.0].methods.get(&name),
             Holder::Enum(e) => self.enums[e.0].methods.get(&name),
-            Holder::Array | Holder::Number(_) | Holder::Interface(_) => None,
+            Holder::Array | Holder::String | Holder::Number(_) | Holder::Interface(_) => None,
         };
         if let Some(&body) = body {
             return Some(body);
@@ -887,6 +913,16 @@ impl Checker<'_> {
                     }
                     return Ok(Found::GeneratedIter);
                 }
+                if deferred_move_only_extend.is_none()
+                    && self.broken_block(ty).is_none()
+                    && let Some((func, types, interface)) = self.default_method_on(ty, name.name)
+                {
+                    return Ok(Found::DefaultMethod {
+                        func,
+                        types,
+                        interface,
+                    });
+                }
                 // No conformance answers, and the bounds of the plain block fail for the receiver.
                 if let Some(func) = masked {
                     let at = (self.signatures[func.0].extension)
@@ -995,6 +1031,7 @@ impl Checker<'_> {
         (is_field, optional_fn): (bool, bool),
     ) -> (Reported, Option<Symbol>) {
         let name = site.name;
+        let extra = self.default_method_names(ty);
         // A class and a struct name a field that a call writes as a method alike.
         let in_fields = |info: &ClassInfo| {
             if is_field {
@@ -1017,7 +1054,11 @@ impl Checker<'_> {
                     None,
                 )
             } else {
-                let methods = info.methods.keys().map(|method| method.as_str());
+                let methods = info
+                    .methods
+                    .keys()
+                    .map(|m| m.as_str())
+                    .chain(extra.iter().map(|m| m.as_str()));
                 no_member_suggested(Definition::Method, self.type_name(ty), name, methods)
             }
         };
@@ -1040,7 +1081,11 @@ impl Checker<'_> {
                             None,
                         )
                     } else {
-                        let methods = info.methods.keys().map(|method| method.as_str());
+                        let methods = info
+                            .methods
+                            .keys()
+                            .map(|m| m.as_str())
+                            .chain(extra.iter().map(|m| m.as_str()));
                         no_member_suggested(Definition::Method, self.type_name(ty), name, methods)
                     }
                 }
@@ -1223,6 +1268,59 @@ impl Checker<'_> {
         } else {
             None
         }
+    }
+
+    /// Finds a `lang.sisu` default method that meets `name` on `ty`'s conformance.
+    pub(super) fn default_method_on(
+        &mut self,
+        ty: Type,
+        name: Symbol,
+    ) -> Option<(tir::FuncId, TypeArgs, InterfaceId)> {
+        let count = self.default_requirements.len();
+        for i in 0..count {
+            let (iface, req_idx, req_name, func) = self.default_requirements[i];
+            if req_name != name {
+                continue;
+            }
+            let Some((k, stands)) =
+                conformance::find(&self.conformances, iface, ty, TypeArgs::NONE)
+            else {
+                continue;
+            };
+            if !self.record_holds(iface, k, stands) {
+                continue;
+            }
+            let c = self.conformances.get(iface, k);
+            if c.methods.get(req_idx) == Some(&tir::Meets::Default(func)) {
+                let mut with = vec![ty];
+                with.extend_from_slice(c.args.subst(stands.get()).get());
+                return Some((func, TypeArgs::intern(&with), iface));
+            }
+        }
+        None
+    }
+
+    /// Names of `lang.sisu` default methods available on `ty` through its conformances.
+    fn default_method_names(&mut self, ty: Type) -> Vec<Symbol> {
+        let mut names = Vec::new();
+        let count = self.default_requirements.len();
+        for i in 0..count {
+            let (iface, req_idx, req_name, func) = self.default_requirements[i];
+            let Some((k, stands)) =
+                conformance::find(&self.conformances, iface, ty, TypeArgs::NONE)
+            else {
+                continue;
+            };
+            if !self.record_holds(iface, k, stands) {
+                continue;
+            }
+            if self.conformances.get(iface, k).methods.get(req_idx)
+                == Some(&tir::Meets::Default(func))
+            {
+                names.push(req_name);
+            }
+        }
+        names
     }
 
     /// The names of the methods that the `extend` blocks of the prelude give `ty`, an array or an

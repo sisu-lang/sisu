@@ -180,7 +180,7 @@ pub(crate) fn helper_methods(program: &tir::Program, functions: usize) -> Vec<bo
     for (interface, conformance) in program.conformances.iter() {
         if interface == lang.eq || interface == lang.display {
             for method in &conformance.methods {
-                pinned[method.0] = true;
+                pinned[method.func().0] = true;
             }
         }
     }
@@ -1469,13 +1469,13 @@ fn main() {
             .conformances
             .iter()
             .filter(|&(iface, _)| iface == program.lang.eq || iface == program.lang.display)
-            .flat_map(|(_, c)| c.methods.iter().copied())
+            .flat_map(|(_, c)| c.methods.iter().map(|m| m.func()))
             .collect::<Vec<_>>();
         let tag_methods = program
             .conformances
             .iter()
             .filter(|&(iface, _)| iface != program.lang.eq && iface != program.lang.display)
-            .flat_map(|(_, c)| c.methods.iter().copied())
+            .flat_map(|(_, c)| c.methods.iter().map(|m| m.func()))
             .collect::<Vec<_>>();
         assert_eq!(eq_methods.len(), 2);
         assert_eq!(tag_methods.len(), 1);

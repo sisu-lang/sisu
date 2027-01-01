@@ -454,6 +454,7 @@ pub(crate) enum Head {
     Interface(InterfaceId),
     Assoc(InterfaceId, u32),
     Array,
+    String,
 }
 
 /// The nominal head of a `Struct`, `Enum`, or `Any` type.
@@ -1420,7 +1421,7 @@ impl Type {
             found |= match head {
                 Head::Struct(id) => struct_move_only(id),
                 Head::Enum(id) => enum_move_only(id),
-                Head::Interface(_) | Head::Assoc(..) | Head::Array => {
+                Head::Interface(_) | Head::Assoc(..) | Head::Array | Head::String => {
                     unreachable!("for_each_value_holder should yield only struct or enum heads")
                 }
             };
@@ -1743,7 +1744,7 @@ mod tests {
             let cut = write_type(&mut out, ty, |head| match head {
                 Head::Struct(_) => &long,
                 Head::Assoc(_, k) => ["B", "C"][k as usize],
-                Head::Enum(_) | Head::Interface(_) | Head::Array => {
+                Head::Enum(_) | Head::Interface(_) | Head::Array | Head::String => {
                     unreachable!("the type holds no enum and no interface")
                 }
             });
@@ -2623,6 +2624,8 @@ mod tests {
             no_copy: InterfaceId(3),
             iterator: InterfaceId(4),
             iterable: InterfaceId(5),
+            error: InterfaceId(6),
+            convert: InterfaceId(7),
             range: StructId(0),
         };
         let fn_ty = Type::function(&[Type::I64], Type::BOOL, &[ParamMode::Plain]);
