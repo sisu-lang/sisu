@@ -4174,8 +4174,8 @@ fn hidden_location(ir: &str, header: &str) -> (String, String) {
     let (_, rest) = ir
         .split_once(header)
         .unwrap_or_else(|| panic!("no {header} in\n{ir}"));
-    let rest = rest.replace(" range(i64 0, -9223372036854775808)", "");
-    let (params, _) = rest.split_once(')').expect("the header should close");
+    let line = rest.lines().next().expect("the header should have a line");
+    let (params, _) = line.rsplit_once(')').expect("the header should close");
     let parts: Vec<&str> = params.split(", ").collect();
     let [.., at_param, len_param] = parts[..] else {
         panic!("the function should end with location parameters: {params}");
