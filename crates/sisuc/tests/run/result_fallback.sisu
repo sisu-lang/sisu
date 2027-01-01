@@ -40,11 +40,23 @@ fn main(args: [string]) {
     let r = fail_i64(keep)
     print(r ?? 0) // 0
     print(ok_i64(5) ?? 0) // 5
+    print(ok_i64(5) ?? panic("unused")) // 5
 
     // Open `?T` settles from the default operand.
     print(Err("x") ?? 0) // 0
     let e = Err("x" + keep)
     print(e ?? 0) // 0
+
+    // Open `ok` widens cleanly when joined with `any Display` or optionals.
+    let r1 = if true { Ok(1) } else { Err("x") }
+    let d: any Display = "hi"
+    print(r1 ?? d) // 1
+    let r2 = if true { Ok(1) } else { Err("x") }
+    print((r2 ?? None) ?? -1) // 1
+    let r3 = if false { Ok(1) } else { Err("x") }
+    print(r3 ?? d) // hi
+    let r4 = if true { Ok(1) } else { Err("x") }
+    print((r4 ?? Some(2)) ?? -1) // 1
 
     // `return` and `continue` as `never` fallbacks.
     print(pick_or_return(r)) // 7

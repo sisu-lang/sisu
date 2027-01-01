@@ -415,3 +415,82 @@ fn bar_in_a_comparison_should_keep_e0195() {
         assert!(ds[0].help().is_some(), "{src}: {ds:?}");
     }
 }
+
+#[test]
+fn bare_move_only_result_fallback_should_blame_the_local() {
+    // GIVEN a local result whose success type is move-only (`NoCopy`)
+    with_prelude();
+    let src = "\
+struct File: NoCopy { name: string }
+fn open(ok: bool) -> File | string {
+    if ok { Ok(File(name: \"a.txt\")) } else { Err(\"missing\") }
+}
+fn main() {
+    let r = open(true)
+    let _f = r ?? File(name: \"fb\")
+}
+";
+    // WHEN `??` reads the bare local without `move`
+    let (_, ds) = checked(src);
+    // THEN it reports E0183 on `r`, not on synthetic `_`
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::MoveRequired, "{ds:?}");
+    assert_eq!(&src[ds[0].span().range()], "r", "{ds:?}");
+}
+
+#[test]
+fn catch_all_error_should_be_rejected_on_every_result_path() {
+    // GIVEN the standard prelude
+    with_prelude();
+    let rejected = [
+        "type R<T, E> = T | E\nfn f() -> R<i64, any Error> { Ok(1) }\nfn main() {}\n",
+        "fn main() {\n    let _r = Ok<i64, any Error>(1)\n}\n",
+        "fn main() {\n    let e: any Error = \"boom\"\n    let _r = Err(e)\n}\n",
+    ];
+    // WHEN `Result<T, any Error>` is formed via a generic alias, `Ok`, or `Err`
+    // THEN each reports E0207
+    for src in rejected {
+        let (_, ds) = checked(src);
+        assert_eq!(ds.len(), 1, "{src}: {ds:?}");
+        assert_eq!(ds[0].code(), Code::CatchAllSpelling, "{src}: {ds:?}");
+    }
+
+    // WHEN a user type parameter has bound `E: Error`
+    // THEN `any Error` is still accepted
+    let user_ok = "\
+fn f<E: Error>(e: E) -> string { e.to_string() }
+fn main() {
+    let e: any Error = \"ok\"
+    print(f(e))
+}
+";
+    let (_, ds) = checked(user_ok);
+    assert!(ds.is_empty(), "{ds:?}");
+}
+
+#[test]
+fn prelude_error_type_failure_should_use_builtin_help() {
+    // GIVEN the standard prelude
+    with_prelude();
+    let cases = [
+        "fn f() -> i64 | (string | string) { panic(\"no\") }\nfn main() {}\n",
+        "fn f() -> i64 | Range<i64> { panic(\"no\") }\nfn main() {}\n",
+    ];
+    // WHEN a prelude nominal type fails `Result`'s `Error` bound
+    // THEN E0154 reports with a help (exact `ErrorSide::BuiltIn` wording is pinned in
+    // `tests/diagnostics/E0154-error-type-result.*` and `E0154-error-type-range.*`)
+    for src in cases {
+        let (_, ds) = checked(src);
+        assert_eq!(ds.len(), 1, "{src}: {ds:?}");
+        assert_eq!(ds[0].code(), Code::NotConform, "{src}: {ds:?}");
+        assert!(ds[0].help().is_some(), "{src}: {ds:?}");
+    }
+
+    // WHEN a user-declared type fails `Result`'s `Error` bound
+    // THEN E0154 still reports with a help
+    let user_src = "struct Bad {}\nfn f() -> i64 | Bad { panic(\"no\") }\nfn main() {}\n";
+    let (_, ds) = checked(user_src);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::NotConform, "{ds:?}");
+    assert!(ds[0].help().is_some(), "{ds:?}");
+}
