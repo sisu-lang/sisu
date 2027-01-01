@@ -6345,14 +6345,15 @@ impl From<DiagnosticKind> for Diagnostic {
                          interfaces of a bound can double at each level of inheritance."
                     ),
                     InheritedArgumentForm::Assoc => {
-                        "write a concrete type with no associated type. Inheritance and \
-                         conformance lookup do not expand associated types."
+                        "write a concrete type with no associated type. An argument of an \
+                         inherited interface cannot hold an associated type, also through a type \
+                         alias."
                             .to_owned()
                     }
                     InheritedArgumentForm::AssocGeneric => format!(
                         "write a type parameter of `{interface}` alone, or a concrete type with no \
-                         associated type. Inheritance and conformance lookup do not expand \
-                         associated types."
+                         associated type. An argument of an inherited interface cannot hold an \
+                         associated type, also through a type alias."
                     ),
                 };
                 Diagnostic::coded(

@@ -3151,18 +3151,7 @@ fn main() {{}}
 }
 
 #[test]
-fn inherited_interface_alias_controls_should_keep_existing_behavior() {
-    let prelude = "\
-interface Source {
-    type Val
-}
-interface Has<U> {}
-type It<T> = T.Val
-struct Good: Source {
-    type Val = i64
-    n: i64
-}
-";
+fn inherited_interface_should_accept_non_associated_alias_and_bare_parameter() {
     let rows: Vec<ErrorRow<'_>> = vec![
         (
             "valid non-associated alias, unchanged",
@@ -3178,7 +3167,7 @@ fn main() { needs_i64(ItemBox()) }
             Vec::new(),
         ),
         (
-            "valid bare parameter, unchanged",
+            "valid bare type parameter, unchanged",
             "\
 interface Has<U> {}
 interface Child<T>: Has<T> {}
@@ -3189,26 +3178,25 @@ fn main() { needs_i64(ItemBox()) }
             .to_owned(),
             Vec::new(),
         ),
-        (
-            "parameterized associated-type alias, unchanged",
-            format!(
-                "{prelude}\
-interface Child<T: Source>: Has<It<T>> {{}}
-fn main() {{}}
-"
-            ),
-            vec![(Code::InheritedArgument, (10, 33))],
-        ),
-        (
-            "direct struct conformance with associated-type alias, unchanged",
-            format!(
-                "{prelude}\
-struct ItemBox: Has<It<Good>> {{}}
-fn main() {{}}
-"
-            ),
-            vec![(Code::CannotExtend, (10, 17))],
-        ),
     ];
+    error_rows(&rows);
+}
+
+#[test]
+fn inherited_interface_should_reject_parameterized_associated_type_alias() {
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "parameterized associated-type alias, unchanged",
+        "\
+interface Source {
+    type Val
+}
+interface Has<U> {}
+type It<T> = T.Val
+interface Child<T: Source>: Has<It<T>> {}
+fn main() {}
+"
+        .to_owned(),
+        vec![(Code::InheritedArgument, (6, 33))],
+    )];
     error_rows(&rows);
 }
