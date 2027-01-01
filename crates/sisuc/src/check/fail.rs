@@ -1,7 +1,8 @@
 //! Type-checking for `fail`, `?`, and `?.` on results, plus failure conversion checks.
 
+use super::join::{Heading, JoinMember, Place};
 use super::unused_names::Owner;
-use super::{Checked, Checker, Expectation, Origin, Poisoned};
+use super::{Checked, Checker, Expectation, Poisoned};
 use crate::ast;
 use crate::diagnostic::{CannotFailTarget, DiagnosticKind, NoConversionHelp};
 use crate::source::Span;
@@ -13,19 +14,6 @@ pub(super) use crate::tir::FailConversion as Conversion;
 /// Returned by [`Checker::conversion`] when no conversion rule applies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct NoConversion;
-
-/// Whether `expr` is a syntactic form that benefits from passing `err_ty` as expected type
-/// without eagerly rejecting a convertible error value before `conversion` runs.
-fn expects_error_type(expr: &ast::Expr) -> bool {
-    matches!(
-        expr.kind,
-        ast::ExprKind::Name(_)
-            | ast::ExprKind::Applied { .. }
-            | ast::ExprKind::Field { .. }
-            | ast::ExprKind::Call { .. }
-            | ast::ExprKind::MethodCall { .. }
-    )
-}
 
 impl Checker<'_> {
     /// Checks whether a failure of type `from` converts to the enclosing error type `to`.
@@ -200,6 +188,10 @@ impl Checker<'_> {
     }
 
     /// Type-checks `fail operand`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles poisoned, closure, open join, unification, conversion, and error reporting in one place"
+    )]
     pub(super) fn check_fail(&mut self, span: Span, keyword: Span, operand: &ast::Expr) -> Checked {
         self.body.state.exits += 1;
         let never = |reported| Poisoned::typed(Type::NEVER, reported);
@@ -223,19 +215,69 @@ impl Checker<'_> {
             (Some(raw_ret), _) => {
                 let ret = self.table.resolve(raw_ret);
                 if let Some((_, target_err)) = self.result_args(ret) {
-                    let expected = if expects_error_type(operand) {
-                        Expectation::Required(target_err, Origin::None)
-                    } else {
-                        Expectation::None
-                    };
-                    let expr = self
-                        .expr(operand, expected)
+                    if self.in_closure() && target_err.holds_infer() {
+                        drop(self.expr(operand, Expectation::None));
+                        self.table.poison_any(target_err);
+                        let reported = self.error(DiagnosticKind::CannotFail {
+                            question: false,
+                            at: keyword,
+                            target: CannotFailTarget::UnannotatedClosure,
+                            err_ty: None,
+                            returns_optional: false,
+                        });
+                        return Err(never(reported));
+                    }
+                    let mut expr = self
+                        .expr(operand, Expectation::Member)
                         .map_err(|p| never(p.reported()))?;
-                    let from = self.table.resolve(expr.ty);
+                    let mut from = self.table.resolve(expr.ty);
                     if from == Type::NEVER {
                         return Ok(expr);
                     }
-                    if let Ok(conv) = self.fail_conversion(from, target_err) {
+                    if self.table.is_open_var(from)
+                        && let Some((form, head)) = self.own_join(operand)
+                    {
+                        let heading = Heading {
+                            head,
+                            whole: operand.span,
+                            returns: None,
+                        };
+                        let mut slot = Ok(expr);
+                        let joined = {
+                            let mut members = [JoinMember {
+                                value: &mut slot,
+                                at: Place::Whole,
+                                label: operand.span,
+                            }];
+                            self.join_form(form, heading, &mut members, Expectation::Member, None)
+                                .map_err(|p| never(p.reported()))?
+                        };
+                        self.unify(from, joined);
+                        expr = slot.map_err(|p| never(p.reported()))?;
+                        from = self.table.resolve(expr.ty);
+                        if from == Type::NEVER {
+                            return Ok(expr);
+                        }
+                    }
+                    let conv = if from.holds_infer() {
+                        if self.unify(from, target_err) {
+                            Ok(FailConversion::Same)
+                        } else {
+                            expr = self
+                                .close_open(Ok(expr), Expectation::None)
+                                .map_err(|p| never(p.reported()))?;
+                            let defaulted = self.table.default_open(self.table.resolve(expr.ty));
+                            if defaulted.holds_infer() {
+                                let reported = self.report_open_use(operand.span, defaulted);
+                                return Err(never(reported));
+                            }
+                            from = defaulted;
+                            self.fail_conversion(from, target_err)
+                        }
+                    } else {
+                        self.fail_conversion(from, target_err)
+                    };
+                    if let Ok(conv) = conv {
                         Ok(tir::Expr::new(
                             tir::ExprKind::Fail {
                                 value: Box::new(expr),
@@ -373,12 +415,35 @@ impl Checker<'_> {
             (Some(raw_ret), _) => {
                 let ret = self.table.resolve(raw_ret);
                 if let Some((_, target_err)) = self.result_args(ret) {
-                    let err_resolved = self.table.resolve(err);
-                    let conv = if self.table.is_open_var(err_resolved) {
+                    if self.in_closure() && target_err.holds_infer() {
+                        self.table.poison_any(target_err);
+                        let reported = self.error(DiagnosticKind::CannotFail {
+                            question: true,
+                            at: question,
+                            target: CannotFailTarget::UnannotatedClosure,
+                            err_ty: None,
+                            returns_optional: false,
+                        });
+                        return Err(Poisoned::typed(ok, reported));
+                    }
+                    let mut expr = expr;
+                    let mut err_resolved = self.table.resolve(err);
+                    let conv = if err_resolved.holds_infer() {
                         if self.unify(err_resolved, target_err) {
                             Ok(FailConversion::Same)
                         } else {
-                            Err(NoConversion)
+                            expr = self
+                                .close_open(Ok(expr), Expectation::None)
+                                .map_err(|p| Poisoned::typed(ok, p.reported()))?;
+                            let closed_err =
+                                self.result_args(expr.ty).map_or(err_resolved, |(_, e)| e);
+                            let defaulted = self.table.default_open(self.table.resolve(closed_err));
+                            if defaulted.holds_infer() {
+                                let reported = self.report_open_use(operand.span, defaulted);
+                                return Err(Poisoned::typed(ok, reported));
+                            }
+                            err_resolved = defaulted;
+                            self.fail_conversion(err_resolved, target_err)
                         }
                     } else {
                         self.fail_conversion(err_resolved, target_err)

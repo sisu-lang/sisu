@@ -425,7 +425,7 @@ enum W<T>: Error {{
             "row 14b: mismatched open generic error reports E0050",
             "fn f() -> i64 | string {\n    Err(W.Empty)?\n}\nfn main() {}\n",
             Code::CannotInfer,
-            "W.Empty",
+            "Err",
             None,
             true,
             false,

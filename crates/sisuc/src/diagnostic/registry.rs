@@ -651,6 +651,7 @@ pub(crate) enum DiagnosticKind {
         at: Span,
         mut_param: bool,
         safe_fix: bool,
+        paren: bool,
         for_loop: Option<ForMoveHelp>,
     },
     /// A use of a place that may be empty after a `move`.
@@ -5559,6 +5560,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 at,
                 mut_param,
                 safe_fix,
+                paren,
                 for_loop,
             } => {
                 let d = Diagnostic::coded(
@@ -5594,19 +5596,38 @@ impl From<DiagnosticKind> for Diagnostic {
                         "take the value and leave another: `exchange(mut {name}, new)`"
                     ))
                 } else {
+                    let move_text = if paren {
+                        format!("(move {name})")
+                    } else {
+                        format!("move {name}")
+                    };
                     let d = d
                         .with_label(format!("this would copy `{name}`, and `{name}` has no copy"))
                         .with_help(format!(
-                            "write `move {name}` to hand it over, and `{name}` is then empty"
+                            "write `{move_text}` to hand it over, and `{name}` is then empty"
                         ));
                     if safe_fix {
-                        d.with_fix(Fix {
-                            message: format!("write `move {name}`"),
-                            safe: true,
-                            edits: vec![Edit {
+                        let edits = if paren {
+                            vec![
+                                Edit {
+                                    span: Span::new(at.start(), at.start()),
+                                    replacement: "(move ".to_string(),
+                                },
+                                Edit {
+                                    span: Span::new(at.end(), at.end()),
+                                    replacement: ")".to_string(),
+                                },
+                            ]
+                        } else {
+                            vec![Edit {
                                 span: Span::new(at.start(), at.start()),
                                 replacement: "move ".to_string(),
-                            }],
+                            }]
+                        };
+                        d.with_fix(Fix {
+                            message: format!("write `{move_text}`"),
+                            safe: true,
+                            edits,
                         })
                     } else {
                         d

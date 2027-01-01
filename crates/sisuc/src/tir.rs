@@ -5349,7 +5349,7 @@ mod tests {
         reason = "exhaustive table covering every ExprKind variant"
     )]
     fn all_expr_kind_samples() -> Vec<(&'static str, ExprKind, usize)> {
-        const VARIANT_COUNT: usize = 56;
+        const VARIANT_COUNT: usize = 58;
         fn classify(kind: &ExprKind) -> usize {
             match kind {
                 ExprKind::Int(_) => 0,
@@ -5915,7 +5915,11 @@ mod tests {
         for (name, kind, children) in all_expr_kind_samples() {
             let is_jump = matches!(
                 kind,
-                ExprKind::Break { .. } | ExprKind::Continue { .. } | ExprKind::Return(_)
+                ExprKind::Break { .. }
+                    | ExprKind::Continue { .. }
+                    | ExprKind::Return(_)
+                    | ExprKind::Fail { .. }
+                    | ExprKind::Try { .. }
             );
             let base = expr(kind, Type::I64);
             assert_eq!(base.exits(), is_jump, "{name} baseline");

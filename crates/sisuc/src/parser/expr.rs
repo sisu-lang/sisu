@@ -1784,8 +1784,8 @@ impl<'a> Parser<'a> {
     fn starts_ternary(&self) -> bool {
         // `Question` is never `Eof`, so the token after it exists.
         let next = &self.tokens[self.pos + 1].kind;
-        // Leave `x? - 1` as subtraction on `Try`.
-        *next != TokenKind::Minus
+        // Leave `x? - 1` as subtraction and `x?[i]` as indexing on `Try`.
+        !matches!(next, TokenKind::Minus | TokenKind::LBracket)
             && (starts_operand(next) || (*next == TokenKind::LBrace && !self.header))
     }
 

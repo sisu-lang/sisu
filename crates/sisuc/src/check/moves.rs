@@ -1491,6 +1491,8 @@ enum Demand {
     Read,
     /// Must own its value (`let`, `=`, `move` param, constructor, `??` lhs, etc.).
     Own,
+    /// Operand of postfix `?` or `?.`: must own its value, and a `move` fix wraps it in `(...)`.
+    OwnPostfix,
     /// Function `return` or tail expression (bare local or `move` param needs no `move`).
     Return,
     /// Discarded statement expression.
@@ -3068,7 +3070,8 @@ impl MoveWalker<'_, '_> {
                 } else {
                     // Field of a temporary or array element.
                     self.walk_expr(base, Demand::Read);
-                    if matches!(demand, Demand::Own | Demand::Return) && self.is_move_only(expr.ty)
+                    if matches!(demand, Demand::Own | Demand::OwnPostfix | Demand::Return)
+                        && self.is_move_only(expr.ty)
                     {
                         let name = self.source_text(expr.span);
                         let cause = self.non_movable_cause(expr);
@@ -3086,7 +3089,9 @@ impl MoveWalker<'_, '_> {
                 self.push_call_held(base);
                 self.walk_expr(index, Demand::Read);
                 self.pop_call_frame();
-                if matches!(demand, Demand::Own | Demand::Return) && self.is_move_only(expr.ty) {
+                if matches!(demand, Demand::Own | Demand::OwnPostfix | Demand::Return)
+                    && self.is_move_only(expr.ty)
+                {
                     let name = self.source_text(expr.span);
                     let cause = self.non_movable_cause(expr);
                     self.checker.error(DiagnosticKind::CannotMove {
@@ -3346,7 +3351,7 @@ impl MoveWalker<'_, '_> {
                 self.diverged = true;
             }
             ExprKind::Try { value, .. } => {
-                self.walk_expr(value, Demand::Own);
+                self.walk_expr(value, Demand::OwnPostfix);
                 self.walk_branch(|this| this.check_mut_param_exits(expr.span), |_| {});
             }
             ExprKind::Block(block) => {
@@ -3396,11 +3401,13 @@ impl MoveWalker<'_, '_> {
             self.emit_use_after_move(root, fields, expr.span, origin, reason);
             return;
         }
-        if !matches!(demand, Demand::Own | Demand::Return) || !self.is_move_only(expr.ty) {
+        if !matches!(demand, Demand::Own | Demand::OwnPostfix | Demand::Return)
+            || !self.is_move_only(expr.ty)
+        {
             return;
         }
         // Compiler-synthesized hidden/spilled temps own their value and transfer once cleanly.
-        if demand == Demand::Own
+        if matches!(demand, Demand::Own | Demand::OwnPostfix)
             && fields.is_empty()
             && matches!(self.roles.get(root.0), Some(LocalRole::SyntheticTemp))
         {
@@ -3443,6 +3450,7 @@ impl MoveWalker<'_, '_> {
             at: expr.span,
             mut_param,
             safe_fix,
+            paren: demand == Demand::OwnPostfix,
             for_loop: None,
         });
     }
@@ -3473,6 +3481,7 @@ impl MoveWalker<'_, '_> {
             at: init.span,
             mut_param,
             safe_fix: false,
+            paren: false,
             for_loop: Some(ForMoveHelp {
                 item: item_name.to_string(),
                 is_mut_local,
@@ -5032,6 +5041,7 @@ impl UseIndexBuilder<'_> {
 fn value_branch_demand(demand: Demand, ty: Type) -> Demand {
     match demand {
         Demand::Return | Demand::Own => demand,
+        Demand::OwnPostfix => Demand::Own,
         Demand::Read if ty != Type::UNIT && ty != Type::NEVER => Demand::Own,
         Demand::Read | Demand::Discard => Demand::Discard,
     }
