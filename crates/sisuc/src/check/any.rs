@@ -28,6 +28,8 @@ thread_local! {
 pub(super) enum Conversion {
     /// `T` to `T?`.
     Wrap,
+    /// `T` to `T | E`.
+    Ok(Type),
     /// A value to this `any` type.
     ToAny(Type),
 }
@@ -64,19 +66,31 @@ enum ReasonKind {
     InheritsSelf(TypeArgs),
 }
 
-/// The `any` type that a value converts to under `want`, which is `any I` or `(any I)?`, and the
-/// layers of optional that the conversion wraps. `None` for any other `want`.
-pub(super) fn any_target(want: Type) -> Option<(Type, usize)> {
-    match want.kind() {
-        TypeKind::Any(..) => Some((want, 0)),
-        TypeKind::Optional(payload) if matches!(payload.kind(), TypeKind::Any(..)) => {
-            Some((payload, 1))
-        }
-        _ => None,
+/// The `any` type that a value converts to under `want` (`any I`, `(any I)?`, or `(any I) | E`),
+/// and the one wrapper step after `ToAny`, if any. `None` for any other `want`.
+pub(super) fn any_target(
+    want: Type,
+    result: Option<tir::EnumId>,
+) -> Option<(Type, Option<Conversion>)> {
+    if matches!(want.kind(), TypeKind::Any(..)) {
+        return Some((want, None));
     }
+    let payload = super::one_layer_with(want, result)?;
+    let step = if matches!(want.kind(), TypeKind::Optional(_)) {
+        Conversion::Wrap
+    } else {
+        Conversion::Ok(want)
+    };
+    matches!(payload.kind(), TypeKind::Any(..)).then_some((payload, Some(step)))
 }
 
 impl Checker<'_> {
+    /// The `any` type that a value converts to under `want` (`any I`, `(any I)?`, or
+    /// `(any I) | E`), and the one wrapper step after `ToAny`, if any. `None` for any other
+    /// `want`.
+    pub(super) fn any_target(&self, want: Type) -> Option<(Type, Option<Conversion>)> {
+        any_target(self.table.resolve(want), self.result_id())
+    }
     /// The type `any I` that `interface`, written as `written`, makes. The interface and its
     /// arguments resolve as a bound does. The check that the interface can be `any` waits for
     /// every interface, as a bound check does. The result is `Err`, reported, when `written`
@@ -374,7 +388,7 @@ impl Checker<'_> {
         origin: Origin,
     ) -> Result<(Checked, bool), Checked> {
         let want = self.table.resolve(want);
-        let Some((target, layers)) = any_target(want) else {
+        let Some((target, wrap)) = self.any_target(want) else {
             return Err(checked);
         };
         let (interface, args) = crate::types::expect_any(target);
@@ -389,10 +403,9 @@ impl Checker<'_> {
             let reported = self.error(self.not_conform(at, got, target, origin));
             return Ok((Err(Poisoned::untyped(reported)), true));
         }
-        let steps: &[Conversion] = if layers == 1 {
-            &[Conversion::ToAny(target), Conversion::Wrap]
-        } else {
-            &[Conversion::ToAny(target)]
+        let steps: &[Conversion] = match wrap {
+            Some(step) => &[Conversion::ToAny(target), step],
+            None => &[Conversion::ToAny(target)],
         };
         let converted = match checked {
             Ok(e) => self.apply(e, steps),
@@ -416,7 +429,7 @@ impl Checker<'_> {
         let Some(got) = block_type(block) else {
             return;
         };
-        let any = matches!(want.kind(), TypeKind::Any(..) | TypeKind::Optional(_));
+        let any = matches!(want.kind(), TypeKind::Any(..)) || self.one_layer(want).is_some();
         if got == want || !any || got == Type::NEVER || got == Type::UNIT {
             return;
         }
@@ -471,26 +484,27 @@ impl Checker<'_> {
         to: Type,
         at: Span,
     ) -> Option<Vec<Conversion>> {
-        if let TypeKind::Optional(payload) = self.table.resolve(to).kind() {
-            if self.unify_within_bounds_at(from, to, at) {
+        let resolved_to = self.table.resolve(to);
+        if let Some((payload, step)) = self.one_wrap(resolved_to) {
+            if self.unify_within_bounds_at(from, resolved_to, at) {
                 return Some(Vec::new());
             }
             if self.unify_within_bounds_at(from, payload, at) {
-                return Some(vec![Conversion::Wrap]);
+                return Some(vec![self.resolve_step(step)]);
             }
         }
         if self.unify_use(from, to, at).is_ok() {
             return Some(Vec::new());
         }
         let (from, to) = (self.table.resolve(from), self.table.resolve(to));
-        let (target, wrapped) = match to.kind() {
-            TypeKind::Optional(payload) => {
+        let (target, wrap) = match self.one_wrap(to) {
+            Some((payload, step)) => {
                 if self.unify_use(from, payload, at).is_ok() {
-                    return Some(vec![Conversion::Wrap]);
+                    return Some(vec![self.resolve_step(step)]);
                 }
-                (payload, true)
+                (payload, Some(step))
             }
-            _ => (to, false),
+            None => (to, None),
         };
         if target.holds_assoc_wild() {
             return None;
@@ -510,10 +524,9 @@ impl Checker<'_> {
         if open != from && self.unify_use(open, from, at).is_err() {
             return None;
         }
-        Some(if wrapped {
-            vec![Conversion::ToAny(target), Conversion::Wrap]
-        } else {
-            vec![Conversion::ToAny(target)]
+        Some(match wrap {
+            Some(step) => vec![Conversion::ToAny(target), self.resolve_step(step)],
+            None => vec![Conversion::ToAny(target)],
         })
     }
 
@@ -524,6 +537,10 @@ impl Checker<'_> {
             e = match step {
                 Conversion::Wrap => {
                     let want = Type::optional(e.ty);
+                    self.lift(e, want)?
+                }
+                Conversion::Ok(want) => {
+                    let want = self.table.resolve(want);
                     self.lift(e, want)?
                 }
                 Conversion::ToAny(target) => {
@@ -555,12 +572,9 @@ impl Checker<'_> {
     }
 
     /// Whether a value of type `got` converts to `want`, which `any_conversion` answers by doing
-    /// it: `want` is `any I` or `(any I)?`, and `got` conforms.
+    /// it: `want` is `any I`, `(any I)?`, or `(any I) | E`, and `got` conforms.
     pub(super) fn converts_to_any(&mut self, got: Type, want: Type) -> bool {
-        let target = match want.kind() {
-            TypeKind::Optional(payload) => payload,
-            _ => want,
-        };
+        let target = self.one_layer(want).unwrap_or(want);
         let TypeKind::Any(interface, args) = target.kind() else {
             return false;
         };
@@ -568,8 +582,8 @@ impl Checker<'_> {
     }
 
     /// The E0154 of the value at `at`, of type `got`, against `want`. `want` is an `any` type, or
-    /// an optional one, and `got` does not conform to its interface. `None` when the mistake is a
-    /// mismatch.
+    /// one wrapper around one, and `got` does not conform to its interface. `None` when the
+    /// mistake is a mismatch.
     pub(super) fn any_misfit(
         &mut self,
         at: Span,
@@ -577,10 +591,7 @@ impl Checker<'_> {
         got: Type,
         origin: Origin,
     ) -> Option<DiagnosticKind> {
-        let target = match want.kind() {
-            TypeKind::Optional(payload) => payload,
-            _ => want,
-        };
+        let target = self.one_layer(want).unwrap_or(want);
         match target.kind() {
             // Two `any` types that do not join are a mismatch, not a conformance.
             TypeKind::Any(interface, args)

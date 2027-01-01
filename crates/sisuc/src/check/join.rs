@@ -531,8 +531,13 @@ impl Checker<'_> {
                 (Place::Part { place, .. }, Some(hole)) => {
                     let resolved_place = self.table.resolve(place);
                     let resolved_ty = self.table.resolve(expr.ty);
-                    if let Some(part) = part_at(&self.table, resolved_place, hole, resolved_ty)
-                        && matches!(self.table.resolve(part).kind(), TypeKind::Optional(_))
+                    if let Some(part) = part_at(
+                        &self.table,
+                        self.result_id(),
+                        resolved_place,
+                        hole,
+                        resolved_ty,
+                    ) && matches!(self.table.resolve(part).kind(), TypeKind::Optional(_))
                     {
                         any_optional = true;
                     }
@@ -2561,7 +2566,15 @@ impl Checker<'_> {
             Place::Whole => member_type(member.value),
             Place::Part { place, .. } => {
                 let ty = self.table.resolve(member_type(member.value)?);
-                hole.and_then(|hole| part_at(&self.table, self.table.resolve(place), hole, ty))
+                hole.and_then(|hole| {
+                    part_at(
+                        &self.table,
+                        self.result_id(),
+                        self.table.resolve(place),
+                        hole,
+                        ty,
+                    )
+                })
             }
         }
     }
@@ -2598,7 +2611,9 @@ impl Checker<'_> {
         self.rollback_candidate(mark);
         let choice = if holds { best } else { broken };
         if let Some(wraps) = wraps
-            && choice.is_none_or(|(least, _)| wraps < least)
+            && choice.is_none_or(|(least, prev)| {
+                wraps < least || (wraps == least && prev.holds_infer() && !candidate.holds_infer())
+            })
         {
             *choice = Some((wraps, candidate));
         }
@@ -2645,7 +2660,7 @@ impl Checker<'_> {
                     Place::Part { place, .. } => hole.and_then(|hole| {
                         let (place, ty) =
                             (self.table.resolve(place), self.table.resolve(leaf.around));
-                        leaf_part(&self.table, place, hole, ty, leaf.depth)
+                        leaf_part(&self.table, self.result_id(), place, hole, ty, leaf.depth)
                     }),
                     Place::Whole | Place::Split { .. } => Some(leaf.around),
                 }) else {
@@ -2683,7 +2698,9 @@ impl Checker<'_> {
                     Lifted::Ready(ty) | Lifted::At(Place::Whole, ty) => Some(ty),
                     Lifted::At(Place::Part { place, .. }, ty) => {
                         let (place, ty) = (self.table.resolve(place), self.table.resolve(ty));
-                        hole.and_then(|hole| part_at(&self.table, place, hole, ty))
+                        hole.and_then(|hole| {
+                            part_at(&self.table, self.result_id(), place, hole, ty)
+                        })
                     }
                     Lifted::At(Place::Split { part, .. }, _) => Some(part),
                 };
@@ -3120,7 +3137,11 @@ impl Checker<'_> {
         self.open_target(e, target);
         ensure_stack(|| match self.enter(e, target) {
             Some((part, wrapped, descent)) => {
-                let own = if wrapped { Type::array(part) } else { target };
+                let own = if wrapped.is_some() {
+                    Type::array(part)
+                } else {
+                    target
+                };
                 let opened = if matches!(e.kind, ExprKind::Wrap(_))
                     && !self.closed_wrap_converts(e, part, own)
                 {
@@ -3129,7 +3150,7 @@ impl Checker<'_> {
                 } else {
                     false
                 };
-                let mut wraps = Some(usize::from(wrapped));
+                let mut wraps = Some(usize::from(wrapped.is_some()));
                 let mut first_child: Option<Type> = None;
                 let mut assoc_differ = false;
                 value_positions(e, &mut |child| {
@@ -3172,10 +3193,9 @@ impl Checker<'_> {
                 if !opened {
                     self.unify(e.ty, own_ty);
                 }
-                let result_ty = if wrapped {
-                    Type::optional(own_ty)
-                } else {
-                    own_ty
+                let result_ty = match wrapped {
+                    Some(step) => applied_type(own_ty, &[step]),
+                    None => own_ty,
                 };
                 Some((wraps, result_ty, assoc_differ))
             }
@@ -3519,7 +3539,11 @@ impl Checker<'_> {
         self.open_target_at(e, target, at);
         ensure_stack(|| {
             if let Some((part, wrapped, descent)) = self.enter(e, target) {
-                let own = if wrapped { Type::array(part) } else { target };
+                let own = if wrapped.is_some() {
+                    Type::array(part)
+                } else {
+                    target
+                };
                 let opened = matches!(e.kind, ExprKind::Wrap(_))
                     && !self.closed_wrap_converts(e, part, own)
                     && self
@@ -3585,8 +3609,8 @@ impl Checker<'_> {
                     let status = self.array_branches(e);
                     self.body.memos.array_branches.insert(e.span, status);
                 }
-                if wrapped {
-                    self.convert_in_place(e, &[Conversion::Wrap])?;
+                if let Some(step) = wrapped {
+                    self.convert_in_place(e, &[self.resolve_step(step)])?;
                 }
                 Ok(())
             } else {
@@ -3691,7 +3715,7 @@ impl Checker<'_> {
             _ => return,
         };
         if matches!(e.kind, ExprKind::ArrayLit(_) | ExprKind::ArrayFill { .. }) {
-            while let TypeKind::Optional(payload) = open.kind() {
+            while let Some(payload) = self.one_layer(open) {
                 open = self.table.shallow(payload);
             }
         }
@@ -3761,9 +3785,9 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// The part of `target` at the value positions of `e`, whether `e` wraps, and how
-    /// `SettleDemand` descends. Returns `None` when `e` converts at its top.
-    fn enter(&self, e: &tir::Expr, target: Type) -> Option<(Type, bool, Descent)> {
+    /// The part of `target` at the value positions of `e`, the wrapper step that `e` itself
+    /// applies, and how `SettleDemand` descends. Returns `None` when `e` converts at its top.
+    fn enter(&self, e: &tir::Expr, target: Type) -> Option<(Type, Option<Conversion>, Descent)> {
         // Only the head of `target` counts: the part is the rest, as it stands.
         let target = self.table.shallow(target);
         match &e.kind {
@@ -3777,20 +3801,25 @@ impl Checker<'_> {
             }
             | ExprKind::Block(_)
             | ExprKind::Loop { stashed: false, .. }
-            | ExprKind::Dbg { .. } => Some((target, false, Descent::Forward)),
+            | ExprKind::Dbg { .. } => Some((target, None, Descent::Forward)),
             ExprKind::Match { arms, .. } if !arms.iter().any(|arm| arm.made) => {
-                Some((target, false, Descent::Forward))
+                Some((target, None, Descent::Forward))
             }
-            ExprKind::ArrayLit(_) | ExprKind::ArrayFill { .. } => match target.kind() {
-                TypeKind::Array(element) => Some((element, false, Descent::ArrayElement)),
-                TypeKind::Optional(payload) => match self.table.shallow(payload).kind() {
-                    TypeKind::Array(element) => Some((element, true, Descent::ArrayElement)),
-                    _ => None,
-                },
-                _ => None,
-            },
+            ExprKind::ArrayLit(_) | ExprKind::ArrayFill { .. } => {
+                if let TypeKind::Array(element) = target.kind() {
+                    Some((element, None, Descent::ArrayElement))
+                } else {
+                    let (payload, step) = self.one_wrap(target)?;
+                    match self.table.shallow(payload).kind() {
+                        TypeKind::Array(element) => {
+                            Some((element, Some(step), Descent::ArrayElement))
+                        }
+                        _ => None,
+                    }
+                }
+            }
             ExprKind::Wrap(_) => match target.kind() {
-                TypeKind::Optional(payload) => Some((payload, false, Descent::WrapPayload)),
+                TypeKind::Optional(payload) => Some((payload, None, Descent::WrapPayload)),
                 _ => None,
             },
             // No value position: the value converts at its top. Each kind is named, so that a new
@@ -3905,7 +3934,8 @@ impl Checker<'_> {
                         // with no part at the hole that can fit the place, as `None` at
                         // `[Two<U, V>?]`, gives it no type. One that cannot, as `0` at `[T]`, does
                         // not fit.
-                        let part = leaf_part(&self.table, place, hole, ty, leaf.depth);
+                        let part =
+                            leaf_part(&self.table, self.result_id(), place, hole, ty, leaf.depth);
                         match part {
                             Some(part) => part,
                             None if !top
@@ -4320,6 +4350,7 @@ fn applied_type(mut ty: Type, steps: &[Conversion]) -> Type {
     for &step in steps {
         ty = match step {
             Conversion::Wrap => Type::optional(ty),
+            Conversion::Ok(want) => want,
             Conversion::ToAny(target) => target,
         };
     }
@@ -5274,6 +5305,7 @@ mod tests {
             assert_eq!(
                 leaf_part(
                     &c.table,
+                    None,
                     Type::array(param),
                     hole,
                     Type::array(Type::I64),
@@ -5282,10 +5314,10 @@ mod tests {
                 Some(Type::I64)
             );
             assert_eq!(
-                leaf_part(&c.table, param, hole, Type::I64, 1),
+                leaf_part(&c.table, None, param, hole, Type::I64, 1),
                 Some(Type::I64)
             );
-            assert_eq!(leaf_part(&c.table, other, hole, Type::I64, 1), None);
+            assert_eq!(leaf_part(&c.table, None, other, hole, Type::I64, 1), None);
         });
     }
 
@@ -5301,10 +5333,13 @@ mod tests {
                 // THEN the part at `T` of the type of one name is found, and not of another name
                 let place = kind(0, param);
                 assert_eq!(
-                    part_at(&c.table, place, hole, kind(0, Type::I64)),
+                    part_at(&c.table, None, place, hole, kind(0, Type::I64)),
                     Some(Type::I64)
                 );
-                assert_eq!(part_at(&c.table, place, hole, kind(1, Type::I64)), None);
+                assert_eq!(
+                    part_at(&c.table, None, place, hole, kind(1, Type::I64)),
+                    None
+                );
             }
         });
     }
@@ -5319,30 +5354,32 @@ mod tests {
             let open_any = c.table.fresh(Kind::Any, at(0));
             let open_int = c.table.fresh(Kind::Int, at(0));
             assert_eq!(
-                part_at(&c.table, opt2, hole, Type::optional(Type::I64)),
+                part_at(&c.table, None, opt2, hole, Type::optional(Type::I64)),
                 Some(Type::I64)
             );
             assert_eq!(
                 part_at(
                     &c.table,
+                    None,
                     opt3,
                     hole,
                     Type::optional(Type::optional(Type::I64))
                 ),
                 Some(Type::I64)
             );
-            assert_eq!(part_at(&c.table, opt2, hole, Type::I64), None);
+            assert_eq!(part_at(&c.table, None, opt2, hole, Type::I64), None);
             assert_eq!(
-                part_at(&c.table, opt3, hole, Type::optional(Type::I64)),
+                part_at(&c.table, None, opt3, hole, Type::optional(Type::I64)),
                 None
             );
             assert_eq!(
-                part_at(&c.table, opt2, hole, Type::optional(open_any)),
+                part_at(&c.table, None, opt2, hole, Type::optional(open_any)),
                 None
             );
             assert_eq!(
                 part_at(
                     &c.table,
+                    None,
                     opt3,
                     hole,
                     Type::optional(Type::optional(open_any))
@@ -5350,7 +5387,7 @@ mod tests {
                 None
             );
             assert_eq!(
-                part_at(&c.table, opt2, hole, Type::optional(open_int)),
+                part_at(&c.table, None, opt2, hole, Type::optional(open_int)),
                 Some(open_int)
             );
         });
@@ -5378,16 +5415,17 @@ mod tests {
         let elem_opt_arr_opt = Type::optional(Type::array(Type::optional(param)));
         with_params("", "", |c, _| {
             assert_eq!(
-                leaf_part(&c.table, arr_opt1, hole, Type::array(Type::I64), 1),
+                leaf_part(&c.table, None, arr_opt1, hole, Type::array(Type::I64), 1),
                 Some(Type::I64)
             );
             assert_eq!(
-                leaf_part(&c.table, arr_opt2, hole, Type::array(Type::I64), 1),
+                leaf_part(&c.table, None, arr_opt2, hole, Type::array(Type::I64), 1),
                 None
             );
             assert_eq!(
                 leaf_part(
                     &c.table,
+                    None,
                     arr_opt3,
                     hole,
                     Type::optional(Type::array(Type::I64)),
@@ -5396,7 +5434,14 @@ mod tests {
                 None
             );
             assert_eq!(
-                leaf_part(&c.table, elem_opt_arr_opt, hole, Type::array(Type::I64), 1),
+                leaf_part(
+                    &c.table,
+                    None,
+                    elem_opt_arr_opt,
+                    hole,
+                    Type::array(Type::I64),
+                    1
+                ),
                 Some(Type::I64)
             );
         });
@@ -5435,6 +5480,7 @@ mod tests {
             assert_eq!(
                 part_at(
                     &c.table,
+                    None,
                     opt2,
                     hole,
                     Type::optional(Type::optional(Type::optional(Type::I64)))
@@ -5444,6 +5490,7 @@ mod tests {
             assert_eq!(
                 part_at(
                     &c.table,
+                    None,
                     Type::optional(param),
                     hole,
                     Type::optional(Type::optional(Type::I64))
@@ -5453,6 +5500,7 @@ mod tests {
             assert_eq!(
                 part_at(
                     &c.table,
+                    None,
                     Type::optional(other),
                     hole,
                     Type::optional(Type::optional(Type::I64))
@@ -5462,11 +5510,17 @@ mod tests {
             let i64_opt2 = Type::optional(Type::optional(Type::I64));
             let i64_opt3 = Type::optional(i64_opt2);
             let i64_opt5 = Type::optional(Type::optional(i64_opt3));
-            assert_eq!(part_at(&c.table, opt2, hole, i64_opt5), Some(i64_opt3));
-            assert_eq!(part_at(&c.table, opt3, hole, i64_opt5), Some(i64_opt2));
-            assert_eq!(part_at(&c.table, box_opt1, hole, box_opt2), None);
             assert_eq!(
-                part_at(&c.table, arr_opt2, hole, nested_arr_opt2),
+                part_at(&c.table, None, opt2, hole, i64_opt5),
+                Some(i64_opt3)
+            );
+            assert_eq!(
+                part_at(&c.table, None, opt3, hole, i64_opt5),
+                Some(i64_opt2)
+            );
+            assert_eq!(part_at(&c.table, None, box_opt1, hole, box_opt2), None);
+            assert_eq!(
+                part_at(&c.table, None, arr_opt2, hole, nested_arr_opt2),
                 Some(Type::array(Type::I64))
             );
 

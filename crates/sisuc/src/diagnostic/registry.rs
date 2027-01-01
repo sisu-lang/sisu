@@ -2798,6 +2798,12 @@ pub(crate) enum MismatchFix {
     },
     /// A value that interpolation prints, on one line, as the literal `"{value}"`.
     WrapInString(Span),
+    /// A value two wrappers short of the expected type, in the outer one: `wrapper` is `Ok` or
+    /// `Some`, and the value converts through the inner one.
+    Wrap {
+        wrapper: &'static str,
+        value: Span,
+    },
     /// A named function that mismatches an expected function type when wrapping it in a closure
     /// would type-check.
     WrapInClosure(String),
@@ -6618,6 +6624,22 @@ impl From<DiagnosticKind> for Diagnostic {
                             Edit {
                                 span: Span::new(arg.end(), call.end()),
                                 replacement: "}\"".to_string(),
+                            },
+                        ],
+                    }),
+                    Some(MismatchFix::Wrap { wrapper, value }) => d.with_fix(Fix {
+                        message: format!(
+                            "a value gets only one wrapper: if the types are right, wrap it in `{wrapper}(...)`"
+                        ),
+                        safe: false,
+                        edits: vec![
+                            Edit {
+                                span: Span::new(value.start(), value.start()),
+                                replacement: format!("{wrapper}("),
+                            },
+                            Edit {
+                                span: Span::new(value.end(), value.end()),
+                                replacement: ")".to_string(),
                             },
                         ],
                     }),

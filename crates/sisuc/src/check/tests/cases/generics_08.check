@@ -1280,7 +1280,7 @@ fn main() {
 }
 === expect codes ===
 E0050 9:13
-E0032 9:20
+E0050 9:20
 === case each_waiting_call_of_a_generic_call_should_report_its_own_mistake [1: print(g(mk2(), Err("e")))] ===
 prelude: std
 === source ===
@@ -1312,7 +1312,6 @@ fn main() {
 }
 === expect codes ===
 E0032 9:13
-E0032 9:19
 === case a_bound_with_an_open_number_should_check_the_associated_type_part [0: h(P(), Two.P(5, 4))] ===
 === source ===
 interface Holds<Y> {

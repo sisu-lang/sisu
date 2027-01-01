@@ -1471,7 +1471,7 @@ impl Checker<'_> {
                 (first, more) = matching(Type::optional(want));
             }
             if first.is_none()
-                && let TypeKind::Optional(payload) = want.kind()
+                && let Some(payload) = self.one_layer(want)
             {
                 (first, more) = matching(payload);
             }

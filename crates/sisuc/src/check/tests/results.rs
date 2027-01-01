@@ -683,7 +683,7 @@ fn result_function_should_return_its_row() {
         (
             "a `unit?` body ending in `if` without `else` keeps its error",
             "fn f(c: bool) -> unit? { if c { print(\"a\") } }\nfn main() {}".to_string(),
-            vec![(Code::NoValue, (1, 33))],
+            vec![(Code::BodyHasNoValue, (1, 46))],
         ),
     ];
     // WHEN each program is checked
@@ -691,4 +691,131 @@ fn result_function_should_return_its_row() {
     for (row, src, wanted) in rows {
         codes_row(row, &src, &wanted);
     }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers each one-layer edge case table row in one test"
+)]
+fn result_one_layer_edge_cases_should_hold() {
+    // GIVEN the standard prelude and helper types/functions
+    with_prelude();
+    let ok_cases = [
+        (
+            "literal, unary, and binary arithmetic narrow inside result",
+            "\
+fn main() {
+    let _a: u8 | string = 1
+    let _b: f64 | string = -1
+    let _c: u8 | string = 1 + 2
+    let _d: [u8] | string = []
+    let _e: i64? | string = Some(1)
+    let _f: (any Display) | string = 1
+}
+",
+        ),
+        (
+            "open Err local narrows with None, empty array, and unit",
+            "\
+fn main() {
+    let mut r = Err(\"x\")
+    r = None
+    let _s: i64? | string = r
+    let mut xs = Err(\"x\")
+    xs = []
+    let _ys: [i64] | string = xs
+    let mut u = Err(\"x\")
+    u = print(\"a\")
+    let _v: unit | string = u
+    let mut w = Err(\"x\")
+    let _eq = w == print(\"b\")
+    w = print(\"c\")
+}
+",
+        ),
+        (
+            "coalesce peels one layer from nested result",
+            "\
+fn main() {
+    let r: (i64 | string) | string = Ok(Ok(1))
+    let _x = r ?? 1
+}
+",
+        ),
+        (
+            "equality accepts None on T? | E and unit on unit | E in either order",
+            "\
+fn f(a: i64? | string, b: unit | string) {
+    let _c = a == None
+    let _d = None == a
+    let _e = b == print(\"b\")
+    let _f = print(\"b\") == b
+}
+fn main() {}
+",
+        ),
+        (
+            "conformance disambiguation peels result layer",
+            "\
+interface A { fn f(self) -> i64 }
+interface B { fn f(self) -> string }
+struct S {}
+extend S: A { fn f(self) -> i64 { 1 } }
+extend S: B { fn f(self) -> string { \"s\" } }
+fn main() {
+    let s = S()
+    let _y: i64 | string = s.f()
+}
+",
+        ),
+        (
+            "generic calls preserve outer result layer and peel incompatible errors",
+            "\
+enum MyErr: Error { Boom }
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, _b: T, _c: T) -> T { a }
+fn mk_res<T>(x: T) -> T | string { Ok(x) }
+fn pair_res<T>(x: T, _y: T) -> T | string { Ok(x) }
+fn main() {
+    let a: i64 | string = 1
+    let _x: i64 | string = id(a)
+    let _y: i64 | string = pick(a, 2, 3)
+    let _z: (any Display | string) | MyErr = mk_res(1)
+    let _w: (any Display | string) | MyErr = pair_res(1, \"hi\")
+}
+",
+        ),
+        (
+            "safe generic call meets result and open Err local",
+            "\
+struct O {}
+extend O {
+    fn id<T>(self, x: T) -> T { x }
+}
+fn main() {
+    let o: O? = Some(O())
+    let _a: i64? | string = o?.id(1)
+    let mut r = Err(\"x\")
+    r = o?.id(1)
+    let _b: u8? | string = r
+}
+",
+        ),
+    ];
+    // WHEN each program is checked
+    // THEN each checks clean
+    for (name, src) in ok_cases {
+        let (_, ds) = checked(src);
+        assert!(ds.is_empty(), "{name}: {ds:?}");
+    }
+
+    // GIVEN a non-Eq `any Display` inside T? | E compared with None
+    let no_eq = "\
+fn f(s: (any Display)? | string) -> bool { s == None }
+fn main() {}
+";
+    // WHEN checked
+    // THEN `==` does not bypass `Eq` for a `Result` (no false `None` presence test)
+    codes(no_eq, &[(Code::NoOperator, (1, 44))]);
 }

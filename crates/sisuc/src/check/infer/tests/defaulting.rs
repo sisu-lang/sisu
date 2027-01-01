@@ -1266,6 +1266,7 @@ fn leaf_part_and_leaf_fits_should_handle_nested_arrays_params_and_nominals() {
     assert_eq!(
         leaf_part(
             &table,
+            None,
             Type::optional(param),
             hole,
             Type::array(Type::I64),
@@ -1276,6 +1277,7 @@ fn leaf_part_and_leaf_fits_should_handle_nested_arrays_params_and_nominals() {
     assert_eq!(
         leaf_part(
             &table,
+            None,
             Type::optional(other),
             hole,
             Type::array(Type::I64),
@@ -1284,7 +1286,7 @@ fn leaf_part_and_leaf_fits_should_handle_nested_arrays_params_and_nominals() {
         None
     );
     assert_eq!(
-        leaf_part(&table, Type::optional(param), hole, Type::I64, 1),
+        leaf_part(&table, None, Type::optional(param), hole, Type::I64, 1),
         None
     );
 
@@ -1322,7 +1324,14 @@ fn leaf_part_and_leaf_fits_should_handle_nested_arrays_params_and_nominals() {
     let opt_arr_opt_arr_param = Type::optional(Type::array(Type::optional(Type::array(param))));
     let opt_arr_arr_i64 = Type::optional(Type::array(Type::array(Type::I64)));
     assert_eq!(
-        leaf_part(&table, opt_arr_opt_arr_param, hole, opt_arr_arr_i64, 1),
+        leaf_part(
+            &table,
+            None,
+            opt_arr_opt_arr_param,
+            hole,
+            opt_arr_arr_i64,
+            1
+        ),
         None
     );
     assert!(!leaf_fits(opt_arr_opt_arr_param, opt_arr_arr_i64, 1));

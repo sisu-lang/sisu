@@ -490,25 +490,25 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `ty` is an inference variable with no type yet, or an optional of one.
+    /// Whether `ty` is an inference variable with no type yet, or wrapped layers around one.
     pub(super) fn bare_variable(&self, ty: Type) -> bool {
         let mut ty = self.table.resolve(ty);
-        while let TypeKind::Optional(inner) = ty.kind() {
+        while let Some(inner) = self.one_layer(ty) {
             ty = self.table.resolve(inner);
         }
         matches!(ty.kind(), TypeKind::Infer(_))
     }
 
-    /// Whether `ty` is an optional wrapping an open numeric variable (`Int`, `Integer`, or
-    /// `Float`). Only an open `Any` under an optional opts out of meeting and wrapping.
+    /// Whether `ty` is an optional or result wrapping an open numeric variable (`Int`, `Integer`,
+    /// or `Float`). Only an open `Any` under a wrapper opts out of meeting and wrapping.
     pub(super) fn optional_open_number(&self, ty: Type) -> bool {
         let mut ty = self.table.resolve(ty);
-        let mut optional = false;
-        while let TypeKind::Optional(inner) = ty.kind() {
-            optional = true;
+        let mut wrapped = false;
+        while let Some(inner) = self.one_layer(ty) {
+            wrapped = true;
             ty = self.table.resolve(inner);
         }
-        optional && self.table.is_open_var(ty) && !self.table.is_open_any(ty)
+        wrapped && self.table.is_open_var(ty) && !self.table.is_open_any(ty)
     }
 
     /// Whether `ty` is an array spine ending at a bare open local variable with no optional layer.

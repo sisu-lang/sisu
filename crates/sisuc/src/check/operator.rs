@@ -199,9 +199,12 @@ impl Checker<'_> {
         };
         let guide = expected
             .ty()
-            .map(payload)
+            .map(|ty| self.one_layer(ty).unwrap_or(ty))
             .filter(|ty| NEGATABLE.contains(ty))
-            .or_else(|| self.pick_guide(span).map(|(ty, _)| payload(ty)))
+            .or_else(|| {
+                self.pick_guide(span)
+                    .map(|(ty, _)| self.one_layer(ty).unwrap_or(ty))
+            })
             .map(|ty| (operand.span, ty, super::PickMode::Exact));
         let before = self.diagnostics.mark();
         let checked = self.with_pick_guide(guide, |c| c.value(operand, given));
@@ -219,7 +222,7 @@ impl Checker<'_> {
         {
             let open_assoc = self.is_open_local_assoc(ty);
             let number = (!open_assoc)
-                .then(|| expected.ty().map(payload))
+                .then(|| expected.ty().map(|ty| self.one_layer(ty).unwrap_or(ty)))
                 .flatten()
                 .filter(|t| t.is_number());
             // The operand of `-(-x)` already waits with the check of its own `-`.
@@ -392,7 +395,11 @@ impl Checker<'_> {
     ) -> Result<Type, Poisoned> {
         match expected {
             Expectation::Member => Ok(ty),
-            Expectation::Required(want, _) if self.unify_use(ty, payload(want), whole).is_ok() => {
+            Expectation::Required(want, _)
+                if self
+                    .unify_use(ty, self.one_layer(want).unwrap_or(want), whole)
+                    .is_ok() =>
+            {
                 Ok(self.table.resolve(ty))
             }
             Expectation::Required(..) => self.close_join(ty, (at, whole), Expectation::None),
@@ -904,9 +911,11 @@ impl Checker<'_> {
         // A compound assignment's conflict reports at its operator: its place does not convert.
         let number = match expected {
             Expectation::Required(ty, origin)
-                if arithmetic && !operator.compound() && payload(ty).is_number() =>
+                if arithmetic
+                    && !operator.compound()
+                    && self.one_layer(ty).unwrap_or(ty).is_number() =>
             {
-                Some((payload(ty), origin))
+                Some((self.one_layer(ty).unwrap_or(ty), origin))
             }
             _ => None,
         };
@@ -2147,7 +2156,12 @@ impl Checker<'_> {
             && let Some((side, value, beside)) = [(0, a, b), (1, b, a)]
                 .into_iter()
                 .find(|&(_, ty, beside)| {
-                    ty == Type::UNIT && !takes_unit(beside) && !open_any(beside)
+                    ty == Type::UNIT
+                        && !takes_unit(beside)
+                        && !open_any(beside)
+                        && self
+                            .one_layer(beside)
+                            .is_none_or(|ok| !takes_unit(ok) && !open_any(ok))
                 })
                 .map(|(i, _, beside)| (sides[i], &values[i], beside))
         {
@@ -2172,6 +2186,9 @@ impl Checker<'_> {
         if let Some(i) = none
             && let Some(ty) = types[1 - i].filter(|ty| !ty.holds_infer())
             && !matches!(ty.kind(), TypeKind::Optional(_))
+            && self
+                .one_layer(ty)
+                .is_none_or(|ok| !matches!(ok.kind(), TypeKind::Optional(_)))
             && !self.none_written(sides[1 - i])
         {
             let value = path(sides[1 - i]);
@@ -2276,7 +2293,8 @@ impl Checker<'_> {
         // no `Eq` has no `==`.
         let eq = self.lang.eq;
         let operation = self.operator_dispatch(ty, eq, span);
-        if none.is_none() && operation == Operation::Missing {
+        let none_tests_optional = none.is_some() && matches!(ty.kind(), TypeKind::Optional(_));
+        if !none_tests_optional && operation == Operation::Missing {
             let op = if negated { "!=" } else { "==" };
             // It is at the first side of that type or its payload, as at the `any` side of
             // `1 == d`.
@@ -2309,7 +2327,7 @@ impl Checker<'_> {
             Operation::Poison => return Err(Poisoned::untyped(self.proof(span))), // proof: declaration
             Operation::Missing => Dispatch::Generated,
         };
-        self.record_compared(lhs, rhs, [Some(l.ty), Some(r.ty)]);
+        self.record_compared(none_tests_optional, [Some(l.ty), Some(r.ty)]);
         self.nan_comparison(negated, (lhs, &l), (rhs, &r));
         if matches!(dispatch, Dispatch::Method { .. }) {
             let written = Lowered::Operator(eq, if negated { "!=" } else { "==" });
@@ -2326,11 +2344,10 @@ impl Checker<'_> {
         })
     }
 
-    /// Records that `==` reads the values of the two sides of types `types`, which are
-    /// `first` and `second` as written. A comparison with `None` tests presence and reads no
-    /// field.
-    fn record_compared(&mut self, first: &ast::Expr, second: &ast::Expr, types: [Option<Type>; 2]) {
-        if !self.none_written(first) && !self.none_written(second) {
+    /// Records that `==` reads the values of the two sides of types `types`. A comparison with
+    /// `None` that tests an optional tests presence and reads no field.
+    fn record_compared(&mut self, none_tests_optional: bool, types: [Option<Type>; 2]) {
+        if !none_tests_optional {
             for ty in types.into_iter().flatten() {
                 self.record_shown(ty, self.lang.eq);
             }
@@ -2697,12 +2714,17 @@ impl Checker<'_> {
             };
             let other = match type_of(&other).or_else(|| self.misfit_type(&other)) {
                 Some(ty) if ty == ok || ty == Type::NEVER => other,
-                Some(ty) if super::optional_of(ty) == ok => self.lift_fallback(other, ok),
+                Some(ty) if self.one_layer(ok) == Some(ty) => self.lift_fallback(other, ok),
                 Some(ty) => {
-                    let d = self.mismatch(rhs.span, Some(rhs), ok, ty, Origin::None);
-                    let reported = self.diagnostics.error(d);
-                    self.settle_misfit(&other);
-                    return Err(Poisoned::untyped(reported));
+                    let want = self.table.resolve(ok);
+                    if let Some(steps) = self.conversion_at(ty, want, rhs.span) {
+                        other.and_then(|e| self.apply(e, &steps))
+                    } else {
+                        let d = self.mismatch(rhs.span, Some(rhs), ok, ty, Origin::None);
+                        let reported = self.diagnostics.error(d);
+                        self.settle_misfit(&other);
+                        return Err(Poisoned::untyped(reported));
+                    }
                 }
                 None => {
                     let reported =
@@ -3346,7 +3368,14 @@ impl Checker<'_> {
         let default_r = self.table.default_open(rhs);
         if let Some(unit_span) = [(lhs_span, lhs, default_r), (rhs_span, rhs, default_l)]
             .into_iter()
-            .find(|&(_, ty, beside)| ty == Type::UNIT && !takes_unit(beside) && !open_any(beside))
+            .find(|&(_, ty, beside)| {
+                ty == Type::UNIT
+                    && !takes_unit(beside)
+                    && !open_any(beside)
+                    && self
+                        .one_layer(beside)
+                        .is_none_or(|ok| !takes_unit(ok) && !open_any(ok))
+            })
             .map(|(span, _, _)| span)
         {
             poison_pair(self);
@@ -3368,7 +3397,12 @@ impl Checker<'_> {
         }
         if let Some(i) = none {
             let other = if i == 0 { rhs } else { lhs };
-            if !other.holds_infer() && !matches!(other.kind(), TypeKind::Optional(_)) {
+            if !other.holds_infer()
+                && !matches!(other.kind(), TypeKind::Optional(_))
+                && self
+                    .one_layer(other)
+                    .is_none_or(|ok| !matches!(ok.kind(), TypeKind::Optional(_)))
+            {
                 poison_pair(self);
                 self.diagnostics.error(DiagnosticKind::NeverNone {
                     value: non_none_path,

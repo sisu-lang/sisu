@@ -1934,11 +1934,11 @@ const WAIT_CALL_ROWS: &[(&str, &[(Code, &str)])] = {
         ("print(g(mk2<i64>(), mk()))", &[]),
         ("print(ga(mk2(), mkw()))", &[]),
         ("let r: i64 = g(mk2(), Ok(1))\nprint(r)", &[]),
-        // Nothing binds `T`: both calls wait for it, and the sweep ends. They are checked in
-        // order, with no wait, as before.
+        // Nothing binds `T`: both calls wait for it, and the sweep ends. Both `mk2()` calls leave
+        // their own parameter open, and each reports `CannotInfer`.
         (
             "print(g(mk2(), mk2()))",
-            &[(CannotInfer, "mk2()"), (Mismatch, "mk2())")],
+            &[(CannotInfer, "mk2()"), (CannotInfer, "mk2())")],
         ),
         (
             "print(g(mk2(), Err(\"e\")))",
@@ -2007,11 +2007,9 @@ const WAIT_CALL_ROWS: &[(&str, &[(Code, &str)])] = {
         ("print(gn(mkr(), mks()))", &[(Mismatch, "gn(")]),
         // A call under another call takes the type argument that another member gives too.
         ("print(g(id(mk2()), mk()))", &[]),
-        // A call that is wrong for its parameter reports the mismatch, as it did.
-        (
-            "print(g(mk(), mk2()))",
-            &[(Mismatch, "mk()"), (Mismatch, "mk2())")],
-        ),
+        // A call that is wrong for its parameter reports the mismatch, matching the `T?` twin:
+        // `mk2()` wraps into `Result<T, string>` and binds `T` to its own return type.
+        ("print(g(mk(), mk2()))", &[(Mismatch, "mk()")]),
     ]
 };
 

@@ -3289,8 +3289,8 @@ impl Checker<'_> {
                 }
             }
             // A split member that took this join as one that is not split unified each part.
-            // Unify shallower optional parameter slots first so `T` precedes `T?` precedes `T??`.
-            open.sort_by_key(|&(filled, ..)| optional_depth(&self.table, filled));
+            // Unify shallower wrapper parameter slots first so `T` precedes `T?` / `T | E`.
+            open.sort_by_key(|&(filled, ..)| self.wrapper_depth(filled));
             for (filled, ty, at, i, split_here) in open {
                 let pending = std::mem::take(&mut pending[i]);
                 // The first time, a split member links each part, which can bind a later one.
@@ -3343,7 +3343,7 @@ impl Checker<'_> {
                 if !unified
                     && !split_here
                     && !is_nested
-                    && let TypeKind::Optional(inner) = self.table.resolve(filled).kind()
+                    && let Some(inner) = self.one_layer(self.table.resolve(filled))
                 {
                     let mark = self.table.snapshot();
                     if self.unify(inner, ty) {
@@ -4121,19 +4121,18 @@ impl Checker<'_> {
         // optional. So the result wraps once at the top (Q24), and its report names the payload,
         // as on `main`. A member that holds an optional, as `Result<u8?, bool>`, gets the whole
         // `want` in its report, as on `main`.
-        let wraps_top = matches!(want.kind(), TypeKind::Optional(_))
+        let one_inner = self.one_layer(want);
+        let wraps_top = one_inner.is_some()
             && !members.is_empty()
             && (members.iter()).all(|m| self.closed_plain(m, name));
         let exact = exact_part_at(shown, name, want);
-        let wrapped = match want.kind() {
-            TypeKind::Optional(inner) => exact_part_at(shown, name, inner),
-            _ => None,
-        };
-        let Some(part) = (if wraps_top {
-            wrapped.or(exact)
+        let wrapped = one_inner.and_then(|inner| exact_part_at(shown, name, inner));
+        let (primary, fallback) = if wraps_top {
+            (wrapped, exact)
         } else {
-            exact.or(wrapped)
-        }) else {
+            (exact, wrapped)
+        };
+        let Some(first_part) = primary.or(fallback) else {
             return Expectation::Member;
         };
         let closed = self.join_type(members, Some(name), None);
@@ -4162,29 +4161,16 @@ impl Checker<'_> {
             }
         }
         let mut with_part = with.to_vec();
-        with_part[t] = part;
-        // A part of the result that no join decides, as the `T` of a receiver, that does not
-        // fit `want` makes the shape wrong: the closed form reports the call as a whole. The
-        // other joins of the call are open here. An entry of an earlier join is its variable,
-        // which resolves to its type.
-        let snapshot = self.table.snapshot();
-        let fits = members.first().is_none_or(|m| {
-            let shape: Vec<Type> = (with_part.iter())
-                .map(|&ty| match self.table.resolve(ty) {
-                    ty if matches!(ty.kind(), TypeKind::Param(..)) => {
-                        self.table.fresh(Kind::Any, m.label)
-                    }
-                    ty => ty,
-                })
-                .collect();
-            let shaped = self.table.resolve(ret.subst(&shape));
-            self.unify(shaped, want)
-                || matches!(want.kind(), TypeKind::Optional(inner) if self.unify(shaped, inner))
-        });
-        self.table.rollback(snapshot);
-        if !fits {
+        let shape = (t, ret, want, one_inner);
+        let part = if self.part_fits(members, shape, &mut with_part, first_part) {
+            first_part
+        } else if let Some(alt) = primary.and(fallback).filter(|&alt| alt != first_part)
+            && self.part_fits(members, shape, &mut with_part, alt)
+        {
+            alt
+        } else {
             return Expectation::Member;
-        }
+        };
         let mark = self.candidate_snapshot();
         let holds_bounds = bounds.is_none_or(|bounds| {
             (bounds.list.iter()).all(|bound| {
@@ -4196,9 +4182,12 @@ impl Checker<'_> {
                 part.holds_infer() || open || self.conforms_applied(part, &applied)
             })
         });
+        let substituted = ret.subst(&with_part);
         let opens = holds_bounds
             && self.join_type(members, Some(name), Some(part)).is_some()
-            && self.unify(ret.subst(&with_part), want);
+            && (self.unify(substituted, want)
+                || (!matches!(ret.kind(), TypeKind::Param(..))
+                    && one_inner.is_some_and(|inner| self.unify(substituted, inner))));
         self.rollback_candidate(mark);
         // A part that breaks a bound of `t` is no type of `t`. When the closed members agree, the
         // closed form reports the call as a whole, as on `main`. When they do not, each member
@@ -4227,33 +4216,99 @@ impl Checker<'_> {
         }
     }
 
+    /// A part of the result that no join decides, as the `T` of a receiver, that does not fit
+    /// `want` makes the shape wrong: the closed form reports the call as a whole. The other joins
+    /// of the call are open here. An entry of an earlier join is its variable, which resolves to
+    /// its type. Leaves `with_part[t]` set to `part`.
+    fn part_fits(
+        &mut self,
+        members: &[JoinMember<'_>],
+        (t, ret, want, one_inner): (usize, Type, Type, Option<Type>),
+        with_part: &mut [Type],
+        part: Type,
+    ) -> bool {
+        with_part[t] = part;
+        let snapshot = self.table.snapshot();
+        let fits = members.first().is_none_or(|m| {
+            let shape: Vec<Type> = (with_part.iter())
+                .map(|&ty| match self.table.resolve(ty) {
+                    ty if matches!(ty.kind(), TypeKind::Param(..)) => {
+                        self.table.fresh(Kind::Any, m.label)
+                    }
+                    ty => ty,
+                })
+                .collect();
+            let shaped = self.table.resolve(ret.subst(&shape));
+            self.unify(shaped, want) || one_inner.is_some_and(|inner| self.unify(shaped, inner))
+        });
+        self.table.rollback(snapshot);
+        fits
+    }
+
     /// Whether the member `m` of the parameter `name` gives it a type with a known head and no
-    /// optional. A member at a part of the parameter gives that part: an array `[X]` at `[T]`
-    /// gives the `X` that its elements join to.
+    /// optional or result. A member at a part of the parameter gives that part: an array `[X]` at
+    /// `[T]` gives the `X` that its elements join to.
     fn closed_plain(&self, m: &JoinMember<'_>, name: Symbol) -> bool {
         type_of(m.value).is_some_and(|ty| {
             let ty = self.table.resolve(ty);
             let ty = match m.at {
-                Place::Part { place, .. } => {
-                    part_at(&self.table, self.table.resolve(place), name, ty).unwrap_or(ty)
-                }
+                Place::Part { place, .. } => part_at(
+                    &self.table,
+                    self.result_id(),
+                    self.table.resolve(place),
+                    name,
+                    ty,
+                )
+                .unwrap_or(ty),
                 Place::Whole | Place::Split { .. } => ty,
             };
-            !matches!(ty.kind(), TypeKind::Infer(_)) && !ty.holds_optional()
+            let holds_result = self.result_id().is_some_and(|id| ty.holds_enum(id));
+            !matches!(ty.kind(), TypeKind::Infer(_)) && !ty.holds_optional() && !holds_result
         })
+    }
+
+    /// Whether `r_err` from a declared `Result` return type can match `w_err`.
+    fn err_can_match(&mut self, r_err: Type, w_err: Type) -> bool {
+        if r_err.has_param() || r_err.has_assoc() || w_err.has_assoc() {
+            return true;
+        }
+        let snapshot = self.table.snapshot();
+        let matches = self.unify(r_err, w_err);
+        self.table.rollback(snapshot);
+        matches
     }
 
     /// The part of `want` at the place of each parameter in the declared result `ret`, as
     /// `required_join` finds it: a result that is not optional meets the payload of an optional
-    /// `want` too.
-    fn result_parts(&self, ret: Type, want: Type) -> FxHashMap<Symbol, Type> {
+    /// `want` too. Two `Result` types with incompatible errors peel the outer layer of `want`.
+    fn result_parts(&mut self, ret: Type, want: Type) -> FxHashMap<Symbol, Type> {
         let want = self.table.resolve(want);
         let mut parts = FxHashMap::default();
-        parts_at(ret, want, &mut parts);
-        if let TypeKind::Optional(inner) = want.kind()
-            && !matches!(ret.kind(), TypeKind::Optional(_))
+        let incompatible_result = if let TypeKind::Enum(r, r_args) = ret.kind()
+            && let TypeKind::Enum(w, w_args) = want.kind()
+            && r == w
+            && self.is_result(r)
+            && let (&[_, r_err], &[_, w_err]) = (r_args.get(), w_args.get())
         {
-            parts_at(ret, inner, &mut parts);
+            !self.err_can_match(r_err, w_err)
+        } else {
+            false
+        };
+        if !incompatible_result {
+            parts_at(ret, want, &mut parts);
+        }
+        if let Some(inner) = self.one_layer(want) {
+            let same = if let TypeKind::Enum(r, _) = ret.kind()
+                && let TypeKind::Enum(w, _) = want.kind()
+            {
+                r == w && !incompatible_result
+            } else {
+                matches!(ret.kind(), TypeKind::Optional(_))
+                    && matches!(want.kind(), TypeKind::Optional(_))
+            };
+            if !same {
+                parts_at(ret, inner, &mut parts);
+            }
         }
         parts
     }
@@ -4275,10 +4330,10 @@ impl Checker<'_> {
     }
 
     /// Whether `members` differ from `part` only by its wraps: each takes `part` without its
-    /// optionals at the place of the parameter `name`.
+    /// wrapper layers at the place of the parameter `name`.
     fn wraps_only(&mut self, members: &[JoinMember<'_>], name: Symbol, part: Type) -> bool {
         let mut bare = part;
-        while let TypeKind::Optional(inner) = bare.kind() {
+        while let Some(inner) = self.one_layer(bare) {
             bare = inner;
         }
         let snapshot = self.table.snapshot();
@@ -4588,11 +4643,19 @@ impl Checker<'_> {
     /// Whether a member of type `ty`, at a place that is `filled` with the variable `var` of its
     /// type parameter, decides nothing of it: it meets `filled`, and `var` stays an open `Any`.
     fn decides_nothing(&mut self, ty: Type, filled: Type, var: Type) -> bool {
-        let snapshot = self.table.snapshot();
-        let open = self.unify(filled, ty) && {
-            let ty = self.table.resolve(var);
-            matches!(ty.kind(), TypeKind::Infer(_)) && self.table.default_open(ty) == ty
+        let is_open = |table: &super::infer::Table| {
+            let ty = table.resolve(var);
+            matches!(ty.kind(), TypeKind::Infer(_)) && table.default_open(ty) == ty
         };
+        let snapshot = self.table.snapshot();
+        if self.unify(filled, ty) {
+            let open = is_open(&self.table);
+            self.table.rollback(snapshot);
+            return open;
+        }
+        self.table.rollback(snapshot);
+        let snapshot = self.table.snapshot();
+        let open = self.conversion(ty, filled).is_some() && is_open(&self.table);
         self.table.rollback(snapshot);
         open
     }
@@ -5384,9 +5447,7 @@ impl Checker<'_> {
             return Some(LateMatch::Whole);
         }
         self.table.rollback(snapshot);
-        let TypeKind::Optional(inner) = self.table.resolve(filled).kind() else {
-            return None;
-        };
+        let inner = self.one_layer(self.table.resolve(filled))?;
         let snapshot = self.table.snapshot();
         if self.meets_whole(inner, ty, (at, origin, true), deferred) {
             self.keep_snapshot(snapshot);
@@ -6581,9 +6642,7 @@ impl Checker<'_> {
             });
             self.table.rollback(snapshot);
             let part = part.or_else(|| {
-                let TypeKind::Optional(inner) = self.table.shallow(filled).kind() else {
-                    return None;
-                };
+                let inner = self.one_layer(self.table.shallow(filled))?;
                 let snapshot = self.table.snapshot();
                 let found = self.unify(inner, ty).then(|| {
                     let part = self.table.resolve(var);
@@ -6935,7 +6994,7 @@ impl Checker<'_> {
     ) -> Option<bool> {
         let want = match expected {
             Expectation::Required(want, _) if whole && !self.late_optional(call) => {
-                (payload(want), want)
+                (self.one_layer(want).unwrap_or(want), want)
             }
             Expectation::Required(want, _) => (want, want),
             Expectation::Member | Expectation::None | Expectation::Poisoned => return None,
@@ -6945,11 +7004,25 @@ impl Checker<'_> {
         if want.holds_hole() || decided.is_empty() {
             return None;
         }
-        let optional = matches!(want.kind(), TypeKind::Optional(_));
-        // The value of a safe call is optional: a context that is not cannot meet it.
-        if self.body.hints.flags.safe_call == Some(call.at) && !optional {
-            return Some(false);
-        }
+        // The value of a safe call is optional: peel one outer `Result` layer before meeting it,
+        // and reject a context that is not optional after that.
+        let (wrap_safe, first, want) = if self.body.hints.flags.safe_call == Some(call.at) {
+            if matches!(want.kind(), TypeKind::Optional(_)) {
+                (false, first, want)
+            } else if let Some(inner) = self.one_layer(want) {
+                if matches!(inner.kind(), TypeKind::Optional(_)) {
+                    (false, inner, inner)
+                } else if self.table.is_open_var(inner) {
+                    (true, inner, inner)
+                } else {
+                    return Some(false);
+                }
+            } else {
+                return Some(false);
+            }
+        } else {
+            (false, first, want)
+        };
         let with: Vec<Type> = (call.bindings.found.iter())
             .map(|&ty| self.table.resolve(listed(ty)))
             .collect();
@@ -6965,11 +7038,17 @@ impl Checker<'_> {
         let use_span = self
             .active_write_target(call.at)
             .map_or(call.at, |wt| wt.value_span);
+        if wrap_safe {
+            return Some(
+                self.unify_use(super::as_optional(ret), want, use_span)
+                    .is_ok(),
+            );
+        }
         let mut meets = |want: Type| {
-            let optional = matches!(want.kind(), TypeKind::Optional(_));
-            if whole || !optional {
+            let inner = self.one_layer(want);
+            if whole || inner.is_none() {
                 return self.unify_use(ret, want, use_span).is_ok()
-                    || optional && self.unify_use(ret, payload(want), use_span).is_ok();
+                    || inner.is_some_and(|inner| self.unify_use(ret, inner, use_span).is_ok());
             }
             let snapshot = self.table.snapshot();
             if self.unify_use(ret, want, use_span).is_ok()
@@ -6981,7 +7060,7 @@ impl Checker<'_> {
             }
             self.table.rollback(snapshot);
             // The wrap, else the unification that breaks a bound: the bound reports (E0154).
-            self.unify_use(ret, payload(want), use_span).is_ok()
+            inner.is_some_and(|inner| self.unify_use(ret, inner, use_span).is_ok())
                 || self.unify_use(ret, want, use_span).is_ok()
         };
         Some(meets(first) || first != want && meets(want))
@@ -7470,10 +7549,11 @@ impl Checker<'_> {
                         .any(|(t, &open)| open && names_outside_assoc(param, t))
                 })
         });
+        let inner = self.one_layer(want).unwrap_or(want);
         let (first, then) = if decided_elsewhere {
-            (payload(want), want)
+            (inner, want)
         } else {
-            (want, payload(want))
+            (want, inner)
         };
         let snapshot_first = self.table.snapshot();
         let mut meets = self.unify(ret, first);
@@ -7940,6 +8020,9 @@ impl Checker<'_> {
         !self.table.pick_type(want).holds_infer()
             || self.body.hints.flags.safe_call == Some(call.at)
                 && !matches!(want.kind(), TypeKind::Optional(_) | TypeKind::Infer(_))
+                && !self.one_layer(want).is_some_and(|inner| {
+                    matches!(inner.kind(), TypeKind::Optional(_)) || self.table.is_open_var(inner)
+                })
             || self.body.hints.flags.late_argument == Some(call.at)
                 && !matches!(want.kind(), TypeKind::Infer(_))
                 && self.table.default_open(want) == want
@@ -9645,16 +9728,6 @@ fn clashing_shape(want: Type, got: Type) -> Option<Expected> {
         matches!(want.kind(), TypeKind::Array(_)) && !matches!(got.kind(), TypeKind::Array(_));
     // An argument with an open part of its own shows its type, as on `main`.
     (array && want.holds_infer() && !got.holds_infer()).then_some(Expected::Array)
-}
-
-/// Counts leading `Optional` layers on `ty` after resolving inference variables.
-fn optional_depth(table: &super::infer::Table, mut ty: Type) -> usize {
-    let mut depth = 0;
-    while let TypeKind::Optional(inner) = table.resolve(ty).kind() {
-        depth += 1;
-        ty = inner;
-    }
-    depth
 }
 
 /// Returns `Some(ty)` when a binding slot holds an active (non-rejected) type.

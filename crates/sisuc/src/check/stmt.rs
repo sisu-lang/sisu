@@ -1208,6 +1208,14 @@ impl Checker<'_> {
         }
         let value = match value {
             None => match self.body.state.ret {
+                // A bare `return` in a `unit | E` function succeeds.
+                Some(ret)
+                    if matches!(ret.kind(), TypeKind::Enum(..))
+                        && self.one_layer(ret) == Some(Type::UNIT) =>
+                {
+                    let unit = tir::Expr::new(ExprKind::Unit, Type::UNIT, span);
+                    Some(Box::new(self.wrap_payload(unit, ret)))
+                }
                 Some(ret) if ret != Type::UNIT => {
                     let want = self.type_name(ret);
                     let reported = self.error(DiagnosticKind::ReturnNeedsValue { want, at: span });

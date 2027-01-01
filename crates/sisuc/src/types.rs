@@ -1371,6 +1371,23 @@ impl Type {
         self.names().has(FLAG_OPTIONAL)
     }
 
+    /// Whether the type is `target`, or holds it, other than under an associated type.
+    /// Each distinct type is visited once.
+    pub(crate) fn holds_enum(self, target: EnumId) -> bool {
+        match self.kind() {
+            TypeKind::Enum(id, _) if id == target => return true,
+            _ if self.depth() == 0 => return false,
+            _ => {}
+        }
+        let (mut found, mut seen, mut stack) = (false, FxHashSet::default(), Vec::new());
+        self.walk_parts((false, true), &mut seen, &mut stack, &mut |kind| {
+            if matches!(kind, TypeKind::Enum(id, _) if id == target) {
+                found = true;
+            }
+        });
+        found
+    }
+
     /// Whether the type holds an `any` type, anywhere inside it.
     pub(crate) fn holds_any(self) -> bool {
         self.names().has(FLAG_ANY)
@@ -1384,7 +1401,7 @@ impl Type {
             return Vec::new();
         }
         let (mut found, mut seen, mut stack) = (Vec::new(), FxHashSet::default(), Vec::new());
-        self.walk_parts(true, &mut seen, &mut stack, &mut |kind| {
+        self.walk_parts((true, true), &mut seen, &mut stack, &mut |kind| {
             if let TypeKind::Any(interface, _) = kind
                 && !found.contains(&interface)
             {
@@ -1403,7 +1420,7 @@ impl Type {
         stack: &mut Vec<Type>,
         f: &mut dyn FnMut(Head),
     ) {
-        self.walk_parts(false, seen, stack, &mut |kind| {
+        self.walk_parts((false, false), seen, stack, &mut |kind| {
             if let TypeKind::Struct(id, _) = kind {
                 f(Head::Struct(id));
             } else if let TypeKind::Enum(id, _) = kind {
@@ -1412,12 +1429,11 @@ impl Type {
         });
     }
 
-    /// Shared iterative descent over `self`: when `any_only` is true, skips subtrees without
-    /// `any` and enters associated types and function types; otherwise skips `any`, associated
-    /// types, and function types.
+    /// Shared iterative descent over `self`: `any_only` skips subtrees without `any` and enters
+    /// associated types; `all_non_assoc` enters `any` and function types too.
     fn walk_parts(
         self,
-        any_only: bool,
+        (any_only, all_non_assoc): (bool, bool),
         seen: &mut FxHashSet<Type>,
         stack: &mut Vec<Type>,
         visit: &mut dyn FnMut(TypeKind),
@@ -1445,11 +1461,11 @@ impl Type {
                     visit(kind);
                     stack.extend(args.get());
                 }
-                TypeKind::Any(_, args) if any_only => {
+                TypeKind::Any(_, args) if all_non_assoc => {
                     visit(kind);
                     stack.extend(args.get());
                 }
-                TypeKind::Function(params, ret, _) if any_only => {
+                TypeKind::Function(params, ret, _) if all_non_assoc => {
                     stack.push(ret);
                     stack.extend(params.get());
                 }

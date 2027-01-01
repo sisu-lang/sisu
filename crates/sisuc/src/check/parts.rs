@@ -229,15 +229,23 @@ pub(super) fn optional_meets_open_any(table: &Table, place: Type, ty: Type) -> b
 }
 
 /// The part of `ty`, an argument's type, at `hole` in its parameter's type `place`. The hole is
-/// the join's mark, the `Param` of that name at `MARK_INDEX`. An argument with one fewer `?` than
-/// `place` wraps once at its top. An open `Any` payload at a deeper optional place skips that peel.
-pub(super) fn part_at(table: &Table, place: Type, hole: Symbol, ty: Type) -> Option<Type> {
+/// the join's mark, the `Param` of that name at `MARK_INDEX`. An argument with one fewer `?` or
+/// `| E` than `place` wraps once at its top. An open `Any` payload at a deeper optional place
+/// skips that peel.
+pub(super) fn part_at(
+    table: &Table,
+    result: Option<tir::EnumId>,
+    place: Type,
+    hole: Symbol,
+    ty: Type,
+) -> Option<Type> {
     let mut misses = FxHashSet::default();
     if let Some(found) = part_in(place, hole, ty, &mut misses) {
         return Some(found);
     }
-    if let TypeKind::Optional(inner) = place.kind()
-        && !optional_meets_open_any(table, place, ty)
+    if let Some(inner) = super::one_layer_with(place, result)
+        && (!matches!(place.kind(), TypeKind::Optional(_))
+            || !optional_meets_open_any(table, place, ty))
     {
         return part_in(inner, hole, ty, &mut misses);
     }

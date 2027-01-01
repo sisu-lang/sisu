@@ -3513,6 +3513,81 @@ impl Checker<'_> {
         self.result_id() == Some(id)
     }
 
+    /// The type that one wrapper makes a `want`: the payload of `T?`, or the success of `T | E`.
+    /// Where `want` is expected, a value of this type gets that wrapper (see `wrap_payload`).
+    pub(super) fn one_layer(&self, want: Type) -> Option<Type> {
+        one_layer_with(want, self.result_id())
+    }
+
+    /// `one_layer(want)` paired with the `Conversion` step that wraps it (`Wrap` or `Ok(want)`).
+    pub(super) fn one_wrap(&self, want: Type) -> Option<(Type, any::Conversion)> {
+        let payload = self.one_layer(want)?;
+        let step = if matches!(want.kind(), TypeKind::Optional(_)) {
+            any::Conversion::Wrap
+        } else {
+            any::Conversion::Ok(want)
+        };
+        Some((payload, step))
+    }
+
+    /// Resolves the target type inside `Conversion::Ok`, leaving other steps unchanged.
+    pub(super) fn resolve_step(&self, step: any::Conversion) -> any::Conversion {
+        match step {
+            any::Conversion::Ok(want) => any::Conversion::Ok(self.table.resolve(want)),
+            other => other,
+        }
+    }
+
+    /// The number of leading optional or result wrapper layers on `ty`.
+    pub(super) fn wrapper_depth(&self, mut ty: Type) -> usize {
+        let mut depth = 0;
+        loop {
+            ty = self.table.resolve(ty);
+            let Some(inner) = self.one_layer(ty) else {
+                return depth;
+            };
+            depth += 1;
+            ty = inner;
+        }
+    }
+
+    /// `e`, a value of `one_layer(want)`, in the one wrapper that makes it a `want`: `Some` for an
+    /// optional, `Ok` for a result.
+    pub(super) fn wrap_payload(&self, e: tir::Expr, want: Type) -> tir::Expr {
+        let TypeKind::Enum(id, _) = want.kind() else {
+            return wrap(e, want);
+        };
+        if !self.is_result(id) {
+            return wrap(e, want);
+        }
+        let (_, variant) = self
+            .result_variant(Symbol::OK)
+            .expect("a result type should come with the prelude's `Ok`");
+        let span = e.span;
+        let kind = tir::ExprKind::Variant {
+            id,
+            variant,
+            args: vec![e],
+        };
+        tir::Expr::new(kind, want, span)
+    }
+
+    /// Makes a block of type `T` one of `ty`, the optional or the result of `T`, by wrapping its
+    /// value. A block with no value is a `unit`: it gets a `unit` at `span` as its value first.
+    pub(super) fn wrap_block(&self, block: &mut CheckedBlock, ty: Type, span: Span) {
+        match block {
+            Ok(block) => {
+                let value = (block.value.take()).map_or_else(
+                    || tir::Expr::new(tir::ExprKind::Unit, Type::UNIT, span),
+                    |value| *value,
+                );
+                block.value = Some(Box::new(self.wrap_payload(value, ty)));
+                block.ty = ty;
+            }
+            Err(poisoned) => poisoned.ty = Some(ty),
+        }
+    }
+
     /// Builds `Result<ok, err>` when the prelude's `Result` enum is available.
     pub(super) fn result_instance(&self, ok: Type, err: Type) -> Option<Type> {
         let id = self.result_id()?;
@@ -3871,19 +3946,24 @@ impl Checker<'_> {
                 c.any_block(&mut body, want, value_span(&f.body), c.returns());
             }
             if let Some(want) = ret
-                && let TypeKind::Optional(payload) = want.kind()
+                && let Some(payload) = c.one_layer(want)
                 && block_type(&body).map(|ty| c.resolved(ty)) == Some(payload)
             {
                 // A `unit` body is a value of a `unit?` function only when it ends in one: a
                 // valueless `if` is E0043, and an empty body or an `if` without an `else` gets
                 // E0031, as an `i64?` body does. An `if` without an `else` lower down in the
-                // value is E0043 (see `lift_block`).
+                // value is E0043 (see `lift_block`). A `unit | E` body that reaches its end
+                // succeeds.
                 let valueless = (body.as_ref().ok())
                     .and_then(|block| block.value.as_deref())
                     .and_then(|e| c.valueless(e));
+                let result = !matches!(want.kind(), TypeKind::Optional(_));
                 if let Some((at, if_let)) = valueless {
                     body = Err(Poisoned::untyped(c.no_value(at, expr::no_else(if_let))));
-                } else if payload != Type::UNIT || tail(&f.body).is_some_and(|e| !without_else(e)) {
+                } else if payload != Type::UNIT
+                    || result
+                    || tail(&f.body).is_some_and(|e| !without_else(e))
+                {
                     c.lift_block(&mut body, want, value_span(&f.body));
                 }
             }
@@ -4248,6 +4328,19 @@ impl Checker<'_> {
         let want_name = self.want_name(span, want);
         let got_name = self.type_name(got);
         let same_iterator_name = self.same_iterator_name(want, got, &want_name, &got_name);
+        // A value two wrappers short, one of them `Ok`, gets the outer one written. Two `?`
+        // layers keep the help of `layers` instead.
+        let wrap = (self.one_layer(want))
+            .filter(|&inner| self.one_layer(inner) == Some(got) && !beyond_one_layer(want, got))
+            .zip(source)
+            .map(|(_, e)| MismatchFix::Wrap {
+                wrapper: if matches!(want.kind(), TypeKind::Optional(_)) {
+                    "Some"
+                } else {
+                    "Ok"
+                },
+                value: e.span,
+            });
         DiagnosticKind::Mismatch {
             want: Expected::Types(vec![want_name]),
             got: got_name,
@@ -4265,6 +4358,7 @@ impl Checker<'_> {
                 .and_then(|(to, e)| {
                     format_conversion(self.source, to, e.span).map(MismatchFix::Convert)
                 })
+                .or(wrap)
                 .or_else(|| self.wrap_in_closure_help(source, want, got)),
             conversion,
             layers: beyond_one_layer(want, got),
@@ -4400,26 +4494,24 @@ fn beyond_one_layer(ty: Type, inner: Type) -> bool {
     false
 }
 
+/// The type that one wrapper makes a `want`: the payload of `T?`, or the success of `T | E` when
+/// `result` is the prelude's `Result` enum id.
+pub(super) fn one_layer_with(want: Type, result: Option<tir::EnumId>) -> Option<Type> {
+    if let TypeKind::Optional(payload) = want.kind() {
+        Some(payload)
+    } else if let TypeKind::Enum(id, args) = want.kind()
+        && result == Some(id)
+    {
+        args.get().first().copied()
+    } else {
+        None
+    }
+}
+
 /// `e`, of type `T`, where its optional `ty` is expected.
 fn wrap(e: tir::Expr, ty: Type) -> tir::Expr {
     let span = e.span;
     tir::Expr::new(tir::ExprKind::Wrap(Box::new(e)), ty, span)
-}
-
-/// Makes a block of type `T` one of the optional `ty` by wrapping its value. A block with no value
-/// is a `unit`: it gets a `unit` at `span` as its value first.
-fn wrap_block(block: &mut CheckedBlock, ty: Type, span: Span) {
-    match block {
-        Ok(block) => {
-            let value = (block.value.take()).map_or_else(
-                || tir::Expr::new(tir::ExprKind::Unit, Type::UNIT, span),
-                |value| *value,
-            );
-            block.value = Some(Box::new(wrap(value, ty)));
-            block.ty = ty;
-        }
-        Err(poisoned) => poisoned.ty = Some(ty),
-    }
 }
 
 /// The names of the free functions among the prelude's `items`.
