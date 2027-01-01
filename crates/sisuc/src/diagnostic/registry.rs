@@ -852,12 +852,13 @@ pub(crate) enum DiagnosticKind {
         limit: usize,
         kind: InstanceLimit,
     },
-    /// The argument `arg`, at `at`, of an inherited interface of `interface`, which is built from
-    /// a type parameter.
+    /// The argument `arg`, at `at`, of an inherited interface of `interface`, and why it is
+    /// rejected.
     InheritedArgument {
         arg: String,
         interface: String,
         at: Span,
+        form: InheritedArgumentForm,
     },
     /// The requirement `name` of `interface`, at `at`, which `owner`, an interface that
     /// `interface` inherits, has at `first` already.
@@ -4070,6 +4071,17 @@ pub(crate) enum AmbiguousHelp {
     },
 }
 
+/// Why an argument of an inherited interface is rejected (`E0151`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InheritedArgumentForm {
+    /// Built from a type parameter of the inheriting interface.
+    BuiltParam,
+    /// Names an associated type on a non-generic interface.
+    Assoc,
+    /// Names an associated type on a generic interface.
+    AssocGeneric,
+}
+
 /// What an interface holds that it should not.
 #[derive(Clone, Copy)]
 pub(crate) enum InterfaceBodyForm {
@@ -6539,16 +6551,33 @@ impl From<DiagnosticKind> for Diagnostic {
                 arg,
                 interface,
                 at,
-            } => Diagnostic::coded(
-                code,
-                at,
-                format!("`{arg}` cannot be an argument of an inherited interface"),
-            )
-            .with_help(format!(
-                "write a type parameter of `{interface}` alone, or a type with no type \
-                 parameter. With arguments built from type parameters, the inherited \
-                 interfaces of a bound can double at each level of inheritance."
-            )),
+                form,
+            } => {
+                let help = match form {
+                    InheritedArgumentForm::BuiltParam => format!(
+                        "write a type parameter of `{interface}` alone, or a type with no type \
+                         parameter. With arguments built from type parameters, the inherited \
+                         interfaces of a bound can double at each level of inheritance."
+                    ),
+                    InheritedArgumentForm::Assoc => {
+                        "write a concrete type with no associated type. An argument of an \
+                         inherited interface cannot hold an associated type, also through a type \
+                         alias."
+                            .to_owned()
+                    }
+                    InheritedArgumentForm::AssocGeneric => format!(
+                        "write a type parameter of `{interface}` alone, or a concrete type with no \
+                         associated type. An argument of an inherited interface cannot hold an \
+                         associated type, also through a type alias."
+                    ),
+                };
+                Diagnostic::coded(
+                    code,
+                    at,
+                    format!("`{arg}` cannot be an argument of an inherited interface"),
+                )
+                .with_help(help)
+            }
             DiagnosticKind::InheritedRequirement {
                 name,
                 interface,
