@@ -1,6 +1,6 @@
 # Fixed arrays and portable SIMD are inline value types
 
-Status: proposed, 2026-12-30. Builds on
+Status: proposed, 2026-12-30; amended 2026-12-31. Builds on
 [ADR 0003](0003-arithmetic-panics.md),
 [ADR 0006](0006-values-correctness-simplicity-readability-performance.md),
 [ADR 0007](0007-arrays-are-values.md),
@@ -213,13 +213,12 @@ let fixed = FixedArray([1, 2, 3])
    - **Bitwise and shifts on integer `Simd`:** `&`, `|`, `^`, and `~` follow
      [ADR 0059](0059-bitwise-operators-precedence-and-shifts.md) precedence and
      parenthesis rules.
-     Scalar shifts `v << n`, `v >> n`, and signed `v.shift_right_zero(n)` check
-     `0 <= n < bit_width` once (panicking out of range, preventing LLVM
-     poison).
-     Per-lane shifts `v.shl_lanes(counts: Simd<T, N>)`,
-     `v.shr_lanes(counts: Simd<T, N>)`, and signed
-     `v.shift_right_zero_lanes(counts: Simd<T, N>)` mask each lane count with
-     `bit_width - 1` so lane shifts stay branchless and poison-free.
+     Both scalar shifts (`v << n`, `v >> n`, and signed `v.shift_right_zero(n)`)
+     and per-lane shifts (`v.shl_lanes(counts)`, `v.shr_lanes(counts)`, and
+     signed `v.shift_right_zero_lanes(counts)`) mask shift counts with
+     `bit_width - 1`.
+     One uniform masking rule matches wrapping integer `Simd` arithmetic and
+     keeps every vector shift branchless and poison-free.
      `shr_lanes` matches `>>` (arithmetic on signed lanes, logical on unsigned
      lanes).
    - **Conformances:** `Simd<T, N>` gets generated `Display` (printing
@@ -379,8 +378,9 @@ Checked against primary sources via GitHits on 2026-12-30.
   any aggregate over 256 bytes or over 32 scalar elements, counted through
   nested arrays and structs.
 - [ADR 0059](0059-bitwise-operators-precedence-and-shifts.md) gains two bounded
-  exceptions when this ADR is accepted: per-lane `Simd` shifts mask counts
-  modulo bit width, and `SimdMask<N>` supports `&`, `|`, `^`, and `~`.
+  exceptions when this ADR is accepted: integer `Simd` scalar and per-lane
+  shifts mask counts modulo bit width, and `SimdMask<N>` supports `&`, `|`,
+  `^`, and `~`.
 - [ADR 0060](0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md) gains C
   inline array fields inside `extern struct` via `FixedArray<T, N>` (`N > 0`).
   It rejects `FixedArray<T, N>` directly as an `extern fn` parameter or return,

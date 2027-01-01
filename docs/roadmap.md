@@ -360,7 +360,7 @@ These came out of the milestone 2 design and are now part of its spec:
 - Milestone 9's iterator methods are lazy: `.filter(...).map(...).sum()`
   builds no intermediate array. A `filter_some`-style method on `[T?]`, which
   keeps the present elements, comes with them. Comprehensions were ruled out
-  here and are now open ("Open decisions").
+  here and closed under "Deliberately avoided".
 
 ### Decided in milestone 4
 
@@ -785,24 +785,25 @@ static reflection, and self-hosting all land before any stability freeze.
 | Horizon | Focus | Key deliverables |
 | --- | --- | --- |
 | Immediate standalone | Fast script iteration | Done: `sisu run` build caching (`SISU_CACHE_DIR`, `SISU_CACHE_MAX_SIZE` default 1 GiB, atomic writes, LRU eviction, skip on warnings, `--no-cache`, `-v`/`--verbose`) |
-| Horizon 1 | Core language and correctness | `M9` -> `M12` -> `NoCopy` implicit `drop` -> `M10` -> core language completeness -> `M11` incremental-ready modules and core primitives (`string` methods, `Map`, `Set`, `Deque`, `Heap`, `Bytes`) |
-| Horizon 2 | Systems and application bring-up | `is` patterns, `let`-chains, array patterns, `FixedArray<T, N>`, `Simd<T, N>`, full `std` (`io`, `fs`/`path`, `process`, `env`, `signal`, injectable `time` and `rand`, `net`, `json`), colorless high-scale I/O (reactor -> M:N + `Shared<T>`), C FFI ([ADR 0060](adr/0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md)), `sisu.toml` packages with capability guards, `sisu fmt`/`fix`/`lsp`/`bench`, DWARF/stack traces, Tree-sitter, musl/`--target`, `selfhost/parser.sisu` |
-| Horizon 3 | Verification, metaprogramming, and self-hosting | Advanced `sisu verify` (determinism, `@property`, `@fuzz`, `--mutate`, struct `where` invariants, `input {}` / `output {}` contracts, offline Z3 verifier, `--report-*`, `--emit api`), `const fn` on MIR interpreter + static reflection, `--lib` exports, `wasm32-wasip1` (+ browser playground), Windows, full self-hosted `sisuc` via LLVM C FFI |
+| Horizon 1 | Core language and correctness | `M9` -> ergonomics and agent tools (`.Variant`, `is`, `let`-chains, `for a in mut xs`, `sisu fix`, `sisu guide`) -> `M12` -> `NoCopy` implicit `drop` -> `M10` -> core language completeness -> `M11` incremental-ready modules, `--emit api`, and core primitives (`string` methods, `Map`, `Set`, `Deque`, `Heap`, `Bytes`) |
+| Horizon 2 | Systems and application bring-up | Array patterns, `FixedArray<T, N>`, `Simd<T, N>`, full `std` (`io`, `fs`/`path`, `process`, `env`, `signal`, injectable `time` and `rand`, `net`, `json`), colorless high-scale I/O (reactor -> M:N + `Shared<T>`), C FFI ([ADR 0060](adr/0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md)), `sisu.toml` packages with capability guards, `sisu fmt`/`lsp`/`bench`, DWARF/stack traces, Tree-sitter, musl/`--target`, `selfhost/parser.sisu` |
+| Horizon 3 | Verification, metaprogramming, and self-hosting | Advanced `sisu verify` (determinism, `@property`, `@fuzz`, `--mutate`, struct `where` invariants, `input {}` / `output {}` contracts, offline Z3 verifier, `--report-*`), `const fn` on MIR interpreter + static reflection, `--lib` exports, `wasm32-wasip1` (+ browser playground), Windows, full self-hosted `sisuc` via LLVM C FFI |
 | Horizon 4 | Stability and maturity | Formal specification (100% [ADR 0050](adr/0050-reference-rules-have-ids-that-tests-name.md) rule IDs + grammar), stability and editions policy, stable release promotion |
 
 ## Horizon 1: Core language and correctness
 
-Execution order: **Milestone 9 -> Milestone 12 -> Resource cleanup -> Milestone 10 -> Core language completeness -> Milestone 11**.
+Execution order: **Milestone 9 -> Ergonomics and agent tools -> Milestone 12 -> Resource cleanup -> Milestone 10 -> Core language completeness -> Milestone 11**.
 Bug fixes run continuously alongside feature work.
 
 | # | Milestone | Done when |
 | --- | --- | --- |
 | 9 | Function types (plain, `mut`, `move`), closures that capture by copy, interface extensions, associated type bindings, `Iterator`/`Iterable`/`for`, `Range<T>` values, and lazy/eager iterator methods (`map`, `filter`, `take`, `take_while`, `filter_some`, `count`, `any`, `all`, `find`, `fold`, `to_array`, `sum`) | `closures.sisu` passes (including move-only parameters and `for line in move lines`), `words.filter(w => w.len() > 3).count()` runs, and the lazy pipeline runs within 10% of the hand-written loop |
-| 12 | Error handling: `T \| E` (`Result<T, E>`), `?`, `fail`, `AnyError`, `@from`, and basic file functions ([ADR 0051](adr/0051-a-failure-is-written-t-or-e.md)) | File I/O code has no nested error checks |
+| Ergonomics and agent tools | Short contextual `.Variant`, `is` patterns and `let`-chains ([ADR 0067](adr/0067-pattern-expressions-let-chains-and-array-patterns.md)), in-place `for a in mut accounts` loops, `sisu fix`, and built-in `sisu guide` | `selfhost/lexer.sisu` drops boilerplate `match` predicates and `Kind.` prefixes, `for a in mut xs` updates elements in place, `sisu fix` applies safe fixes, and `sisu guide` prints a tested quick guide |
+| 12 | Error handling: `T \| E` (`Result<T, E>`), `?`, `fail`, `AnyError`, `@from`, `.context(string)`, and basic file functions ([ADR 0051](adr/0051-a-failure-is-written-t-or-e.md)) | File I/O code has no nested error checks |
 | Resource cleanup | Implicit `drop { ... }` blocks on move-only `NoCopy` structs ([ADR 0057](adr/0057-move-only-structs.md), [ADR 0062](adr/0062-nocopy-structs-use-implicit-drop-blocks.md)), with no `defer` keyword | A `NoCopy` wrapper closes its handle automatically on scope exit, overwrite, and early return |
-| 10 | Named arguments, default parameters, tuples, newtypes with opt-in forwarding, update syntax, `p as name`, and generated `Ord` (with `Hash` once `Hash` lands in milestone 11) | Named arguments, defaults, tuples, newtypes, and update syntax run cleanly |
-| Core completeness | `where` associated-type constraints, default interface methods, and done: raw/multiline strings (`r"..."`, `"""..."""`), byte literals (`b'a'`, `b"..."`, `br"..."`), checked/saturating/wrapping integer ops, float bit conversions, and endian byte conversions (`to_le_bytes`, `from_be_bytes`) | `Iterator.sum()` writes cleanly in Sisu with `where Item == i64`, and binary/text helpers compile |
-| 11 | Modules and `pub` ([ADR 0035](adr/0035-a-file-is-a-module-and-its-names-are-private-unless-pub.md)) shaped for incremental checking and LSP from day 1, plus early core primitives: everyday `string` methods (`split`, `trim`, `find`, `replace`, `starts_with`, `ends_with`, `from_utf8`), `Map`, `Set`, `Deque`, `Heap`, sorting, and `Bytes`/`ByteBuf` | Two modules with same-named structs build cleanly, and Advent of Code style word/graph tools read like Python |
+| 10 | Named arguments, default parameters, label shorthand (`name:`), named patterns (`Rect(h:, w:)`), tuples, newtypes with opt-in forwarding, update syntax, `p as name`, and generated `Ord` (with `Hash` once `Hash` lands in milestone 11) | Named arguments, defaults, label shorthand, tuples, newtypes, and update syntax run cleanly |
+| Core completeness | Default interface methods, and done: raw/multiline strings (`r"..."`, `"""..."""`), byte literals (`b'a'`, `b"..."`, `br"..."`), checked/saturating/wrapping integer ops, float bit conversions, and endian byte conversions (`to_le_bytes`, `from_be_bytes`) | Default interface methods and binary/text helpers compile cleanly |
+| 11 | Modules and `pub` ([ADR 0035](adr/0035-a-file-is-a-module-and-its-names-are-private-unless-pub.md)) shaped for incremental checking and LSP from day 1, `--emit api` ([ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)), plus early core primitives: everyday `string` methods (`split`, `trim`, `find`, `replace`, `starts_with`, `ends_with`, `from_utf8`), `Map` (insertion-ordered), `Set`, `Deque`, `Heap`, sorting, and `Bytes`/`ByteBuf` | Two modules with same-named structs build cleanly, `--emit api` prints compact public signatures, and Advent of Code style word/graph tools read like Python |
 
 Every milestone's "Done when" also includes generator rules for its features ([ADR 0033](adr/0033-every-language-feature-has-a-generator-rule.md)).
 
@@ -1070,7 +1071,7 @@ Each is small once its milestone's main feature exists:
 - Milestone 8: `Eq` and `Ord` interfaces in the prelude; milestone 11:
   `Hash`, with `Map` and `Set`. `Map` keys need `Hash`, and `sort` needs
   `Ord`. `Hash` has the shape
-  `interface Hash: Eq { fn hash(self, h: mut Hasher) }`, which is Swift's
+  `interface Hash: Eq { fn hash(self, mut h: Hasher) }`, which is Swift's
   `hash(into:)`: a type feeds its fields to the runtime's `Hasher`. Classes
   and `f64` get no `Hash` (see "Open decisions").
 - Milestone 8: a prelude written in Sisu, compiled with every program before
@@ -1155,12 +1156,12 @@ Each is small once its milestone's main feature exists:
   `Point(..p, y: 0)`, as Gleam writes it and as Kotlin's `copy(y = 0)` does.
   It also builds a labeled enum variant from a bound one, which is how a
   payload changes (see "Values with fields"):
-  `if let p: Page = doc { doc = Page(..p, title: "New title") }`. The pattern
-  that binds the whole payload is settled with "Argument labels". Label
-  shorthand, `area(width:, height:)`, passes the local variables of the
-  same names.
-- Milestone 10: default parameters, as in Kotlin. Only trailing parameters
-  take a default, and a named argument can skip one. The default expression
+  `if let Page(..) as p = doc { doc = Page(..p, title: "New title") }`. Label
+  shorthand (`area(width:, height:)`, `Token(kind:, line:)`) passes local
+  variables of the same names, and named patterns (`Rect(h:, w:)`) bind by
+  field name.
+- Milestone 10: default parameters, as in Kotlin. Parameters in any position
+  can take a default, and a named argument can skip one. The default expression
   runs at each call, never once as in Python. At first a default cannot
   refer to an earlier parameter.
 - Milestone 10: tuples, for returning more than one value. A tuple is a
@@ -1285,14 +1286,17 @@ The model takes isolation from Elixir and typed channels from Rust and Go:
   over a `Receiver<Msg>` of enum messages with `match`. Its state lives in that
   one task and needs no lock.
 - **Compile-time structured tasks ([ADR 0063](adr/0063-colorless-structured-concurrency-and-task-unwinding.md)).**
-  `Scope` is a `NoCopy` plain parameter to `scope` and `try_scope`, so it
-  cannot escape its call without a borrow checker or lifetimes. `scope_with`
-  and `try_scope_with` move outer `NoCopy` handles in, and `spawn_isolated`
-  isolates per-connection panics in long-running servers.
+  `Scope` is a `NoCopy` plain parameter to `scope`, so it cannot escape its
+  call without a borrow checker or lifetimes. When `scope` returns `T | E` and
+  the body returns `Err`, `scope` cancels siblings automatically. `scope_with`
+  moves outer `NoCopy` handles in. `s.spawn_with(move conn, handle,
+  isolated: true)` (or `s.spawn(isolated: true, ...)`) isolates per-connection
+  panics in long-running servers.
 - **One colorless concurrency model across every scale (decided 2026-12-29).**
-  Sisu uses structured tasks (`scope`, `try_scope`, `spawn`, `spawn_with`,
-  split channels, `select`, cancellation, and timeouts) with no `async`/`await`
-  function coloring.
+  Sisu uses structured tasks (`scope`, `spawn`, `spawn_with`, split channels,
+  `select`, cancellation, and timeouts) with no `async`/`await` function
+  coloring. The Stage 1 spec also tests whether a narrow one-shot move closure
+  removes `*_with` twins.
 - **Stage 1: 1:1 OS threads plus a non-blocking I/O reactor.** The runtime
   starts tasks on `std::thread` and drives sockets and pipes through
   `epoll`, `kqueue`, or `io_uring`. That gives clean timeouts and cooperative
@@ -1313,7 +1317,7 @@ The model takes isolation from Elixir and typed channels from Rust and Go:
 ```rust
 fn produce(move tx: Sender<string>) {
     for line in read_lines("big.txt") {
-        tx.send(line) ?? return
+        let Ok(_) = tx.send(line) else { return }
     }
 }
 
@@ -1326,7 +1330,7 @@ fn count_words(move rx: Receiver<string>) -> i64 {
 }
 
 fn main() -> unit | Panic {
-    let total = try_scope(s => {
+    let total = scope(s => {
         let (tx, rx) = channel<string>(capacity: 100)
         let producer = s.spawn_with(move tx, produce)
         let mut workers: [Task<i64>] = []
@@ -1367,7 +1371,8 @@ string literals share in O(1). A move-only value crosses by a move
 The Stage 1 and Stage 2 specs settle the remaining details:
 
 - Exact module placement (`std.task` or `std.sync`), `select` syntax, `Panic`
-  fields, and `spawn_isolated` / `spawn_isolated_with` signatures.
+  fields, `spawn(isolated: ...)` signatures, and the `*_with` versus one-shot
+  closure choice.
 - Exact reactor integration, stack-pool sizing, preemption poll placement,
   and global deadlock-report format. `Shared<T>` gets its own Stage 2 ADR.
 
@@ -1388,17 +1393,16 @@ concurrent TCP service with graceful shutdown and task-isolated panic recovery.
 
 ### Language additions
 
-- **Pattern expressions (`is`), `let`-chains, and array patterns.** Proposed in
+- **Array patterns (split from Horizon 1 `is` and `let`-chains).** Proposed in
   [ADR 0067](adr/0067-pattern-expressions-let-chains-and-array-patterns.md)
-  (2026-12-30). `expr is pattern` tests any pattern as a `bool` with no
-  bindings (`ch is 'a'..='z' | 'A'..='Z'`). `if` and `while` headers chain
-  boolean expressions and `let pattern = expr` clauses with `&&` and lower into
-  one shared `else` block. Array patterns (`[]`, `[a, b]`, `[first, ..rest]`,
-  `[..init, last]`) match `[T]` and `FixedArray<T, N>`. Copyable `[T]` binds
-  O(1) ADR 0042 slices, `NoCopy` `[T]` is test-only, and `FixedArray<T, N>`
-  binds inline `..rest`.
-- **Conditional compilation (`@cfg`, superseded).** Replaced by top-level and
-  body `const if` over `std.target.*` in
+  (amended 2026-12-31). `is` pattern expressions and `&&` `let`-chains land in
+  Horizon 1 right after Milestone 9. Array patterns (`[]`, `[a, b]`,
+  `[first, ..rest]`, `[..init, last]`) land in Horizon 2 alongside
+  `FixedArray<T, N>`. Copyable `[T]` binds O(1) ADR 0042 slices, copyable
+  `FixedArray<T, N>` binds inline `..rest`, and both `NoCopy` `[T]` and
+  `NoCopy` `FixedArray<T, N>` are test-only in V1.
+- **Conditional compilation (`@cfg`, superseded).** Replaced by top-level
+  `const if` over `std.target.*` in
   [ADR 0068](adr/0068-compile-time-evaluation-uses-const-and-mir.md), keeping
   [ADR 0055](adr/0055-attributes.md) attributes purely declarative.
 
@@ -1434,8 +1438,9 @@ Horizon 1 delivers `string` methods, `Map`, `Set`, `Deque`, `Heap`, sorting,
 and `Bytes`/`ByteBuf`. Horizon 2 completes the OS, I/O, and data battery:
 
 - **`io`:** `Reader` and `Writer` interfaces plus buffered readers and writers.
-- **`fs` and `path`:** directory walking, file handles with implicit `drop`,
-  metadata, path manipulation, and atomic temp files.
+- **`fs` and `path`:** directory walking, scoped writer helpers (`with_writer`)
+  as the default alongside `NoCopy`/`MustConsume` file handles with implicit
+  `drop`, metadata, path manipulation, and atomic temp files.
 - **`process`:** spawning subprocesses, pipes, stdout/stderr capture, working
   directory, environment overrides, exit status, and timeouts.
 - **`env` and `signal`:** environment variables, exit codes, and clean
@@ -1494,9 +1499,9 @@ path and Git dependencies first
 - **Incremental front end and `sisu lsp`:** M11 shapes module boundaries and
   body-level parser recovery upfront. Horizon 2 adds per-module object caching,
   incremental query checking, and `sisu lsp`.
-- **Formatter and autofixer:** zero-option `sisu fmt` (keeping comments in the
-  lexer for formatting) and `sisu fix` to apply safe [ADR 0013](adr/0013-diagnostics-have-stable-codes.md)
-  fixes automatically.
+- **Formatter:** zero-option `sisu fmt` (keeping comments in the lexer for
+  formatting). `sisu fix` and `sisu guide` land earlier in Horizon 1, and
+  `--emit api` lands in Milestone 11.
 - **Debugging and profiling:** DWARF debug info (`gdb`/`lldb` skipping RC
   helpers), panic stack traces, safe stack-overflow reporting in place of
   `SIGSEGV`, `sisu bench` (`@bench`), and build profiles (`debug`/`release`,
@@ -1536,9 +1541,8 @@ ADRs:
   binary (`@__sisu_mutant_id`) and filters tests by baseline `@__sisu_cov`.
 - **Machine and performance introspection ([ADR 0069](adr/0069-advanced-verify-gates-and-compiler-introspection.md)):**
   `--report-checks`, `--report-copies`, and `--report-allocs` report surviving
-  MIR checks, copies, and allocations. `--emit api` outputs a compact,
-  always-accurate typed public API summary (replacing prose doc generation),
-  and `--emit mir-json` outputs versioned concrete MIR.
+  MIR checks, copies, and allocations, and `--emit mir-json` outputs versioned
+  concrete MIR. `--emit api` lands earlier in Milestone 11 (Horizon 1).
 - **Struct `where` invariants (separate Horizon 3 ADR, decided 2026-12-28,
   amended 2026-12-31):** single-field newtypes and structs declare invariants
   such as `self.start <= self.end`. The plain constructor checks constant
@@ -1567,22 +1571,22 @@ Split into two bounded Horizon 3 layers that preserve
 [ADR 0023](adr/0023-generics-are-monomorphized-and-checked-at-the-definition.md)
 and [ADR 0006](adr/0006-values-correctness-simplicity-readability-performance.md):
 
-- **Compile-time evaluation (`const fn`, `const let`, `const if`, `const for`,
-  and `const N: T`).** Proposed in
+- **Compile-time evaluation (`const NAME = expr`, `const fn`, top-level
+  `const if`, and `const N: T`).** Proposed in
   [ADR 0068](adr/0068-compile-time-evaluation-uses-const-and-mir.md)
-  (2026-12-31). One `const` modifier prefixes functions, unified top-level and
-  local constants, target and compile-time branches (replacing `@cfg`), and
-  homogeneous unrolled loops. Pure `const fn` runs in a deterministic,
-  step-bounded `mir::eval` interpreter independent of host architecture,
-  emitting frozen aggregates as read-only globals with `STATIC_COUNT`. Results
-  feed lookup tables, generic `FixedArray<T, N>` and `Simd<T, N>` lengths
+  (amended 2026-12-31). Plain `const NAME = expr` stays for top-level and local
+  constants with no `const let` break. Top-level `const if` replaces `@cfg`.
+  Pure `const fn` runs in a deterministic, step-bounded `mir::eval` interpreter
+  independent of host architecture, emitting frozen aggregates as read-only
+  globals with `STATIC_COUNT`. Results feed lookup tables, generic
+  `FixedArray<T, N>` and `Simd<T, N>` lengths
   ([ADR 0066](adr/0066-fixed-arrays-and-portable-simd-are-inline-value-types.md)),
   and struct `where` invariants.
-- **Static compile-time reflection (separate Horizon 3 ADR).** Compiler-checked
-  introspection over struct fields and enum variants (`fields_of<T>()`,
-  `variants_of<T>()`) plugging into `const for`, respecting `pub` privacy and
-  leaving zero runtime metadata in the binary. Waits for static interface
-  methods and Milestones 10 and 11 before its dedicated ADR.
+- **Static compile-time reflection (separate Horizon 3 ADR).** Adds body
+  `const if`, `const for`, and compiler-checked introspection (`fields_of<T>()`,
+  `variants_of<T>()`) respecting `pub` privacy with zero runtime metadata.
+  Waits for static interface methods and Milestones 10 and 11 before its
+  dedicated ADR.
 
 ### Library builds, platforms, and self-hosting
 
@@ -1673,11 +1677,15 @@ on real systems software and self-hosting:
 - Gleam's `use`, which turns the rest of a block into a callback. Gleam
   needs it because it has no early return; Sisu has `return`, and `?` in
   milestone 12.
+- Comprehensions such as `[w: w.len() for w in words if w.len() > 3]` (decided
+  2026-12-31). Lazy iterator chains ([ADR 0065](adr/0065-interface-extensions-and-iterators.md))
+  and `to_map()` already cover this, and a second iteration syntax breaks
+  "one obvious way".
 - A `return` that names a function further up the call stack and leaves
   every function in between. Those functions would end early with nothing in
   their signatures to show it. `Result` and `?` (milestone 12) pass a failure
-  up one visible step at a time. A `return` inside a closure is a separate,
-  open question ("Open decisions").
+  up one visible step at a time. Inside a closure, `return` leaves the closure
+  only ([ADR 0061](adr/0061-closures-capture-by-copy.md)).
 - Separate float operators such as Gleam's `+.`. The checker knows each
   operand's type, so `+` can serve both, as long as milestone 6 keeps `i64`
   and `f64` from mixing without a conversion.
@@ -1694,8 +1702,9 @@ on real systems software and self-hosting:
 - **Before file handles.** Resolved 2026-12-29. Milestone 12 adds file
   functions first. Horizon 1 then adds implicit `drop` on `NoCopy` structs,
   and Horizon 2 adds task-isolated panic unwinding before full file handles.
-- **`Map` iteration order.** Open before milestone 11 part 2: decide whether
-  `Map` keeps insertion order or leaves iteration order unspecified.
+- **`Map` iteration order.** Resolved: `Map<K: Hash, V>` keeps insertion order
+  (dense entries array, like Python dicts and IndexMap), while `Set<T: Hash>`
+  leaves iteration order unspecified.
 - **`FixedArray<T, N>` literal syntax.** Proposed in
   [ADR 0066](adr/0066-fixed-arrays-and-portable-simd-are-inline-value-types.md)
   (2026-12-30): expected-type `[...]` and `[v; N]` build `FixedArray<T, N>`
@@ -1867,11 +1876,13 @@ on real systems software and self-hosting:
 - **Names and namespaces.** Resolved for enums in milestone 7
   ([ADR 0019](adr/0019-enums-are-values-named-through-their-enum.md)): a
   variant is built as `Shape.Circle`, a pattern uses the bare name, and the
-  type of the matched value decides which enum's variants are searched. Swift's
-  `.circle` short form stays open for expressions only. A later ruling
-  (2026-10-31, `docs/register.md`) takes a bare `Circle` instead, where the
-  expected type is the enum. Resolved for modules
-  in milestone 11
+  type of the matched value decides which enum's variants are searched. A
+  2026-12-31 ruling (`docs/register.md`, replacing bare `Circle`) adopts
+  leading-dot `.Circle` in expressions when the expected type is the enum.
+  Contextual lookup stays visible and never collides with locals. A line cannot
+  start with `.Circle` after a statement because ADR 0001 joins it to that
+  statement; write `Shape.Circle` there. Resolved for
+  modules in milestone 11
   ([ADR 0035](adr/0035-a-file-is-a-module-and-its-names-are-private-unless-pub.md)):
   each module has one scope of its items and its imports, an import binds
   only the names it shows, and every generated symbol carries its module
@@ -1898,13 +1909,9 @@ on real systems software and self-hosting:
   `Num(n) if xs.any(x => x > n) => ...`. An arm body may itself be a closure,
   and `=>` groups to the right: `F(n) => x => x + n`. Still to decide in
   milestone 9: the closure forms beyond these.
-- **`return` inside a closure.** Decide in milestone 9. In a closure passed
-  to a method such as `any` or `filter`, a `return` could leave the closure,
-  as in Swift and Rust, or the function that wrote the closure, as in Kotlin's
-  inline lambdas and Ruby's blocks. Leaving the function lets an iterator
-  method read like a loop, but only works for a closure that does not escape,
-  and the same word then means two things. Leaving the closure is the simpler
-  rule; lazy iterators and `break` in a `for` loop cover early exit.
+- **`return` inside a closure.** Resolved by
+  [ADR 0061](adr/0061-closures-capture-by-copy.md): `return` leaves the closure
+  only, and `break` and `continue` stay inside loops within the closure.
 - **Recovering from a panic.** Decided 2026-12-29 for Horizon 2 concurrency.
   A panic ends only its task, unwinds its frames to run `NoCopy` `drop`
   blocks, and returns a failure to `join`. The exact stackful unwinding
@@ -1930,7 +1937,7 @@ on real systems software and self-hosting:
     and `f64` conform to `Eq` and `Ord` with IEEE semantics, so NaN is not equal to
     itself and `-0.0 == 0.0`, and it gets no `Hash`.
   - `Hash`'s shape is decided for milestone 11:
-    `interface Hash: Eq { fn hash(self, h: mut Hasher) }`.
+    `interface Hash: Eq { fn hash(self, mut h: Hasher) }`.
   - Function values: whether they have `==` and `print`, and so what a
     struct that holds one gets.
 - **Integer widths and wrapping.** Closed by
@@ -1939,11 +1946,9 @@ on real systems software and self-hosting:
   integer widths, `f32` and `f64` are implemented, with explicit direct
   conversions, `T(wrapping: x)` wrapping conversions, bitwise operators, bit
   methods and `wrapping_add`, `wrapping_sub` and `wrapping_mul`.
-- **Comprehensions.** Open again (the user's decision, 2026-10-27);
-  milestone 3 had ruled them out. A form that fits the map literal is
-  `[w: w.len() for w in words if w.len() > 3]`, sugar for an iterator chain
-  and `to_map()`. Decide once milestone 9's iterator chains exist, so real
-  code can be compared.
+- **Comprehensions.** Closed 2026-12-31 (moved to "Deliberately avoided").
+  Lazy iterator chains ([ADR 0065](adr/0065-interface-extensions-and-iterators.md))
+  and `to_map()` cover this with one obvious syntax.
 - **`mut` inside a pattern.** `let Rect(mut w, h) = s else { ... }`, and the
   same in `if let` and `match`, which do not take it either. Decide for the
   three forms together. Milestone 10's `let mut (a, b) = ...`, which makes
@@ -1953,14 +1958,15 @@ on real systems software and self-hosting:
 - **Compile-time evaluation and reflection.** Compile-time evaluation is
   proposed in
   [ADR 0068](adr/0068-compile-time-evaluation-uses-const-and-mir.md)
-  (2026-12-31).
-  One `const` modifier covers `const fn`, `const let`, `const if` (replacing
-  `@cfg`), and homogeneous `const for` alongside `const N: T` generic
+  (amended 2026-12-31).
+  Plain `const NAME = expr` stays for top-level and local constants alongside
+  `const fn`, top-level `const if` (replacing `@cfg`), and `const N: T` generic
   parameters.
   A deterministic `mir::eval` interpreter runs pure `const fn` code and emits
   frozen read-only globals.
-  Static reflection (`fields_of<T>()`, `variants_of<T>()`) stays a separate
-  Horizon 3 ADR once static interface methods and Milestones 10 and 11 settle.
+  Body `const if`, `const for`, and static reflection (`fields_of<T>()`,
+  `variants_of<T>()`) stay in a separate Horizon 3 ADR once static interface
+  methods and Milestones 10 and 11 settle.
   Generic bodies stay definition-checked
   ([ADR 0023](adr/0023-generics-are-monomorphized-and-checked-at-the-definition.md)),
   with zero runtime metadata in the binary.

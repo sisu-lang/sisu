@@ -19,6 +19,6 @@ fn net_total(path: string, off: Discount) -> Cents | OrderError {
 fn main(args: [string]) -> unit | AnyError {
     let path = args.get(1) ?? fail "usage: order <file>"
     let promo = Discount(20)
-    let total = net_total(path, promo).context(() => "reading {path}")?
+    let total = net_total(path, promo).context("reading {path}")?
     print("total: {total}")
 }

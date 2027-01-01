@@ -24,12 +24,15 @@
 //! method's own flags (ADR 0029). It may run any written method, so it is a clobber
 //! (`may_call_written`). A conversion to `any` (`ToAny`) consumes its operand.
 //!
-//! A `mut` parameter (ADR 0043) has an out slot: the caller passes one more pointer for it, and
-//! the function stores the parameter's final value there with `SetOut`, before each `return`.
-//! A call with a `mut` argument moves the argument's value into a temporary, calls, reads each
-//! final value with `Out`, and stores it back. A `mut` parameter is owned, never borrowed.
-//! A `DynCall` flags its `mut` arguments (`muts`), as the callee is not known: its table entry has
-//! the out pointers after its value parameters and passes them on to the method.
+//! A `mut` parameter (ADR 0043, ADR 0063) crosses as one in-out pointer in its own position to
+//! the caller's slot. The function changes that slot in place. `Out` and `SetOut` stay in the
+//! mir as ownership markers: `SetOut` emits no store when the parameter sits in its own slot,
+//! and `Out` emits no load when the call mutated the destination slot directly. A plain
+//! non-aliased local `mut` argument passes directly without a temporary copy; other places move
+//! or copy through a temporary and store back. A `mut` parameter is owned, never borrowed.
+//! A `DynCall` flags its `mut` arguments (`modes`), as the callee is not known: its table entry
+//! takes each `mut` parameter after `self` as an in-out pointer in its own position and forwards
+//! it to the method.
 //!
 //! The reuse pass (`reuse.rs`) gives each boxed field of a struct or enum construction a token
 //! of the same type that every path holds.
@@ -152,9 +155,9 @@ pub(crate) struct Function {
     /// Per parameter, whether it is borrowed: the caller keeps its reference, and the function
     /// reads the value in place and never consumes it. An uncounted parameter is never borrowed.
     pub(crate) borrowed: Vec<bool>,
-    /// Per parameter, whether it is `mut`: the caller passes one more pointer for it, after the
-    /// value parameters, and the function stores the parameter's final value there (`SetOut`).
-    /// A `mut` parameter is never borrowed.
+    /// Per parameter, whether it is `mut`: the parameter crosses as one in-out pointer in its own
+    /// position. The function changes the caller's slot in place, and `SetOut` marks ownership at
+    /// each return. A `mut` parameter is never borrowed.
     pub(crate) muts: Vec<bool>,
     /// Per parameter, whether it is a `move` parameter (or `move self` at slot 0): the callee
     /// owns it and never borrows it.
@@ -479,7 +482,7 @@ pub(crate) enum Rvalue {
     /// receiver is read in place unless `modes[0]` is `Mut`. When it is `Mut`, the call consumes
     /// the receiver and `Out { index: 0 }` restores it. `modes` has one entry for each of `args`:
     /// `MoveOnlyRead` reads a plain move-only argument in place without releasing it in the
-    /// entry glue; `Owned` transfers ownership; `Mut` adds an out slot.
+    /// entry glue; `Owned` transfers ownership; `Mut` passes an in-out pointer in place.
     DynCall {
         interface: tir::InterfaceId,
         iargs: tir::TypeArgs,
@@ -498,14 +501,16 @@ pub(crate) enum Rvalue {
         calls: bool,
     },
     ReadLine,
-    /// The final value of argument `index` of the nearest call before it in the same block: the
-    /// callee stored it with `SetOut`. No call stands between them; a `release` or an `end` may
-    /// (the certifier checks this). The destination takes ownership of the value.
+    /// Ownership marker for the final value of argument `index` of the nearest call before it in
+    /// the same block. No call stands between them; a `release` or an `end` may (the certifier
+    /// checks this). When the call already mutated the destination slot in place, codegen emits
+    /// no instructions; otherwise it copies from the call's slot.
     Out {
         index: usize,
     },
-    /// The final value of this function's `mut` parameter `index`, which `value` consumes. It has
-    /// no destination: the value goes to the caller's out slot.
+    /// Ownership marker for the final value of this function's `mut` parameter `index`, which
+    /// `value` consumes. The parameter already mutates the caller's slot in place, so codegen
+    /// emits no store.
     SetOut {
         index: usize,
         value: Operand,

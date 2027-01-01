@@ -9,20 +9,20 @@
 //! - slots 1 and 2 show the value, as `print` and as `dbg` do: `(sink, data, quoted)`;
 //! - slot 3 copies a box (`@sisu_any.copy.<T>(old_box) -> new_box`), or is `null` for an object;
 //! - then one entry for each requirement of each interface of the layout of the `any` type
-//!   (`tir::AnyLayout`), in its order: `(data, arguments..., out pointers...)` returning the
-//!   result, with one out pointer for each `mut` parameter of the requirement after `self`;
+//!   (`tir::AnyLayout`), in its order: `(data, arguments...)` returning the result. Each `mut`
+//!   parameter after `self` crosses as one in-out pointer in its own position;
 //! - then a pointer to the table of each interface of the layout after the first, so that
 //!   converting an `any J` to an `any I` that `J` inherits, or to `any Display`, loads the table
 //!   of `I` without knowing the type inside.
 //!
 //! An entry is glue for one concrete method. For a plain-`self` method, the entry reads the value
 //! out of a box and retains it when the method owns `self`. For a `mut self` method, the caller
-//! makes the box unique first (`@sisu_any.unique`). The entry moves the value out with no retain,
-//! passes a local out slot, and stores the updated value back into the box. Copyable, `mut`, and
-//! `move` arguments transfer ownership from the caller. The entry passes on owned arguments and
-//! releases borrowed copyable arguments after the call (ADR 0029). The caller borrows plain
-//! `NoCopy` arguments (`DynArgMode::MoveOnlyRead`), and the entry retains them when the concrete
-//! method owns them.
+//! makes the box unique first (`@sisu_any.unique`). The entry passes the box payload pointer
+//! directly as the method's in-out `self` pointer, with no retain and no copy. Copyable, `mut`,
+//! and `move` arguments transfer ownership from the caller. The entry forwards each `mut`
+//! pointer, passes on owned arguments, and releases borrowed copyable arguments after the call
+//! (ADR 0029). The caller borrows plain `NoCopy` arguments (`DynArgMode::MoveOnlyRead`), and the
+//! entry retains them when the concrete method owns them.
 
 use inkwell::AddressSpace;
 use inkwell::IntPredicate;
@@ -30,7 +30,7 @@ use inkwell::module::Linkage;
 use inkwell::types::{BasicType, StructType};
 use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, GlobalValue, PointerValue};
 
-use super::abi::{CallSig, CallTarget, OutArgs, RC_FAULT_RELEASE};
+use super::abi::{CallArg, CallSig, CallTarget, RC_FAULT_RELEASE};
 use super::layout::HeapBlock;
 use super::{Codegen, POSITIONED};
 use crate::tir::{FuncId, InterfaceId, Type, TypeArgs, TypeKind};
@@ -342,8 +342,8 @@ impl<'ctx> Codegen<'ctx, '_> {
             )
             .collect();
         let others = &method_tys[1..];
-        // The out pointers follow the receiver and the value parameters; slot 0 is mutated inside
-        // the unique box by this glue rather than passed by the caller.
+        // Slot 0 is mutated inside the unique box by this glue; other `mut` parameters arrive as
+        // in-out pointers and forward straight to the concrete method.
         let entry_sig = CallSig {
             raw_receiver: true,
             params: others,
@@ -358,15 +358,13 @@ impl<'ctx> Codegen<'ctx, '_> {
         let data = entry
             .raw_receiver
             .expect("an entry glue should have its receiver");
-        let (receiver, boxed_ptr) = if function.muts[0] {
-            // The caller made the box unique, so move the value out with no retain.
-            // Pass the box field directly as the method's first out pointer.
+        let receiver_arg = if function.muts[0] {
+            // The caller made the box unique, so pass the box field directly as the in-out `self`.
             let boxed_ptr = self
                 .builder
                 .build_struct_gep(self.value_box(ty), data, 1, "boxed")
                 .expect("a box should hold its value after its count");
-            let receiver = self.load_place(ty, boxed_ptr, "value", None);
-            (receiver, Some(boxed_ptr))
+            CallArg::MutSlot(boxed_ptr)
         } else {
             // The receiver is the object, or the value in the box. A method that owns `self` gets
             // a reference of its own, as the caller of a borrowing method keeps its.
@@ -374,18 +372,19 @@ impl<'ctx> Codegen<'ctx, '_> {
             if !function.borrowed[0] {
                 self.retain(receiver, ty);
             }
-            (receiver, None)
+            CallArg::Value(receiver, ty)
         };
         let method_sig = CallSig::for_function(function, &method_tys);
-        let method_args: Vec<(BasicValueEnum<'ctx>, Type)> = std::iter::once((receiver, ty))
-            .chain(entry.values.iter().copied().zip(others.iter().copied()))
-            .collect();
-        let mut forwarded: Vec<PointerValue<'ctx>> = Vec::new();
-        if let Some(boxed_ptr) = boxed_ptr {
-            forwarded.push(boxed_ptr);
+        let mut method_args: Vec<CallArg<'ctx>> = Vec::with_capacity(method_tys.len());
+        method_args.push(receiver_arg);
+        for ((&val, &param_ty), &is_mut) in entry.values.iter().zip(others).zip(&function.muts[1..])
+        {
+            if is_mut {
+                method_args.push(CallArg::MutSlot(val.into_pointer_value()));
+            } else {
+                method_args.push(CallArg::Value(val, param_ty));
+            }
         }
-        // The out pointers of the entry go on to the method, in the order they came.
-        forwarded.extend(entry.out_ptrs.into_iter().flatten());
         let site = function.prelude.then(|| self.text("<prelude>"));
         // The caller borrows a plain move-only argument (`DynArgMode::MoveOnlyRead`), so the entry
         // retains it when the concrete method expects an owned parameter.
@@ -400,19 +399,19 @@ impl<'ctx> Codegen<'ctx, '_> {
                 && local.counted
                 && local.move_only
             {
-                self.retain(method_args[i].0, local.ty);
+                let CallArg::Value(val, _) = method_args[i] else {
+                    unreachable!("a non-`mut` argument should be a value");
+                };
+                self.retain(val, local.ty);
             }
         }
-        let result = self
-            .emit_call(
-                CallTarget::Direct(method),
-                &method_sig,
-                None,
-                &method_args,
-                OutArgs::Forward(&forwarded),
-                site,
-            )
-            .value;
+        let result = self.emit_call(
+            CallTarget::Direct(method),
+            &method_sig,
+            None,
+            &method_args,
+            site,
+        );
         // An argument that the method borrows is the entry's to release, after the call.
         // Move-only arguments are never released here: read params are not retained by the caller,
         // and `move` params are owned and released by the callee.
@@ -422,7 +421,10 @@ impl<'ctx> Codegen<'ctx, '_> {
             .skip(1)
         {
             if function.borrowed[i] && !local.move_only {
-                self.release(method_args[i].0, local.ty);
+                let CallArg::Value(val, _) = method_args[i] else {
+                    unreachable!("a borrowed argument should be a value");
+                };
+                self.release(val, local.ty);
             }
         }
         self.return_value(result);
@@ -521,23 +523,27 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.load_pointer(address)
     }
 
-    /// `DynCall`: calls `method` of `interface`, with `iargs` after `Self`, on `receiver` (type
-    /// `any`). `args` holds the arguments after `receiver`, each with its type. `modes` has one
-    /// entry for the receiver and then one for each of `args`. A `Mut` receiver makes its box
-    /// unique before the call and puts the updated `any` value in `last_outs[0]`. Each `Mut`
-    /// argument gets an out slot.
+    /// `DynCall`: calls `method` of `interface`, with `iargs` after `Self`, on `args[0]` (type
+    /// `any`). `args[1..]` hold the remaining arguments. `modes` has one entry for the receiver
+    /// and then one for each remaining argument. A `Mut` receiver makes its box unique before the
+    /// call and puts the updated `any` value in `last_outs[0]`. Each `Mut` argument passes an
+    /// in-out slot pointer.
     pub(super) fn dyn_call(
         &self,
-        any: Type,
         (interface, iargs, method): (InterfaceId, TypeArgs, u32),
-        receiver: BasicValueEnum<'ctx>,
-        (args, modes): (&[(BasicValueEnum<'ctx>, Type)], &[crate::tir::DynArgMode]),
+        (args, modes): (&[crate::mir::Operand], &[crate::tir::DynArgMode]),
         ret: Option<Type>,
     ) -> Option<BasicValueEnum<'ctx>> {
         let muts: Vec<bool> = modes
             .iter()
             .map(|&mode| mode == crate::tir::DynArgMode::Mut)
             .collect();
+        let (receiver, any) = self.operand(&args[0]);
+        let rest_muts = muts
+            .get(1..)
+            .expect("a call through a table should flag its receiver");
+        let (call_args, arg_slots, arg_tys) =
+            self.prepare_call_args(rest_muts, &args[1..], Some(&args[0]));
         let at = self
             .any_layout(any)
             .iter()
@@ -551,10 +557,6 @@ impl<'ctx> Codegen<'ctx, '_> {
         };
         let (data, table) = self.any_parts(receiver);
         let entry = self.table_slot(any, table, slot);
-        let rest_muts = muts
-            .get(1..)
-            .expect("a call through a table should flag its receiver");
-        let arg_tys: Vec<Type> = args.iter().map(|&(_, ty)| ty).collect();
         let sig = CallSig {
             raw_receiver: true,
             params: &arg_tys,
@@ -567,25 +569,20 @@ impl<'ctx> Codegen<'ctx, '_> {
             self.store(slot, receiver);
             slot
         });
-        let res = self.emit_call(
+        let value = self.emit_call(
             CallTarget::Indirect(entry),
             &sig,
             Some(data),
-            args,
-            OutArgs::AllocSlots,
+            &call_args,
             None,
         );
         if muts.contains(&true) {
             let mut slots = Vec::with_capacity(muts.len());
             slots.push(self_slot);
-            if res.out_slots.is_empty() {
-                slots.extend(std::iter::repeat_n(None, rest_muts.len()));
-            } else {
-                slots.extend(res.out_slots);
-            }
+            slots.extend(arg_slots);
             *self.last_outs.borrow_mut() = slots;
         }
-        res.value
+        value
     }
 
     /// Writes the text of the `any` value `value`, of type `any`, through the show helper of its

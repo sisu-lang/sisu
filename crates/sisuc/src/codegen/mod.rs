@@ -44,7 +44,7 @@ use inkwell::values::{
 };
 use inkwell::{AddressSpace, GlobalVisibility, IntPredicate, OptimizationLevel};
 
-use self::abi::{CallSig, CallTarget, OutArgs};
+use self::abi::{CallArg, CallSig, CallTarget};
 use self::array::element_of;
 use self::enums::{Component, EnumLayout, boxed_type};
 use self::layout::{Niche, tbaa_tag};
@@ -186,7 +186,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             structs: Vec::new(),
             functions: Vec::new(),
             slots: Vec::new(),
-            outs: Vec::new(),
+            mut_params: Vec::new(),
             last_outs: RefCell::new(Vec::new()),
             memory_values: RefCell::new(FxHashMap::default()),
             flagged: Vec::new(),
@@ -479,14 +479,13 @@ struct Codegen<'ctx, 'src> {
     structs: Vec<StructLayout<'ctx>>,
     /// Indexed by `FuncId`.
     functions: Vec<FunctionValue<'ctx>>,
-    /// The current function's locals, indexed by `LocalId`: each one's `alloca` and its LLVM
-    /// type, `None` for `unit`.
+    /// The current function's locals, indexed by `LocalId`: each one's storage pointer (`alloca`
+    /// or incoming in-out `mut` parameter) and its LLVM type, `None` for `unit`.
     slots: Vec<Option<(PointerValue<'ctx>, BasicTypeEnum<'ctx>)>>,
-    /// The out pointers of the current function, indexed by parameter: `Some` for a `mut`
-    /// parameter, whose final value `SetOut` stores there.
-    outs: Vec<Option<PointerValue<'ctx>>>,
-    /// The out slots of the last call that passed any, indexed by the callee's parameter: `Some`
-    /// for a `mut` parameter. `Out` loads from them. Each slot is an `alloca` in the entry block.
+    /// The current function's `mut` parameter flags, indexed by parameter.
+    mut_params: Vec<bool>,
+    /// The in-out slots of the last call that had `mut` arguments, indexed by the callee's
+    /// parameter. `Out` is a no-op when the destination slot matches the call's slot.
     last_outs: RefCell<Vec<Option<PointerValue<'ctx>>>>,
     /// The LLVM type of each value that stays in memory, by its pointer (`by_memory`).
     /// `define` resets it for each function. The code after the last function shares it.
@@ -524,7 +523,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             .expect(POSITIONED);
     }
 
-    /// The `alloca` of `local` and its LLVM type.
+    /// The storage pointer (`alloca` or in-out `mut` parameter) of `local` and its LLVM type.
     fn slot(&self, local: LocalId) -> (PointerValue<'ctx>, BasicTypeEnum<'ctx>) {
         self.slots[local.0].expect("mir should read and write only locals that have a value type")
     }
@@ -532,10 +531,77 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// The value of `local`, without retaining it.
     fn load_local(&self, local: LocalId) -> BasicValueEnum<'ctx> {
         let (ptr, ty) = self.slot(local);
-        // Name the load after the local (the alloca carries its name).
+        if self.mut_params.get(local.0).copied().unwrap_or(false)
+            && layout::three_words(self.types[local.0])
+        {
+            return self.load_words(ptr, None);
+        }
+        // Name the load after the local (the slot pointer carries its name).
         let name = ptr.get_name().to_string_lossy();
         // A statement uses its operands before it writes any local.
         self.value_at(ty, ptr, &name)
+    }
+
+    /// Lowers call `args` into `CallArg`s, passing each `mut` argument's whole local slot directly.
+    /// Returns `(call_args, out_slots, arg_types)`.
+    pub(super) fn prepare_call_args(
+        &self,
+        muts: &[bool],
+        args: &[Operand],
+        extra_read: Option<&Operand>,
+    ) -> (
+        Vec<CallArg<'ctx>>,
+        Vec<Option<PointerValue<'ctx>>>,
+        Vec<Type>,
+    ) {
+        debug_assert_eq!(
+            muts.len(),
+            args.len(),
+            "a call should have one `mut` flag per argument"
+        );
+        let mut call_args = Vec::with_capacity(args.len());
+        let mut out_slots = Vec::with_capacity(args.len());
+        let mut arg_tys = Vec::with_capacity(args.len());
+        for (i, (arg, &is_mut)) in args.iter().zip(muts).enumerate() {
+            if !is_mut {
+                let (val, ty) = self.operand(arg);
+                call_args.push(CallArg::Value(val, ty));
+                out_slots.push(None);
+                arg_tys.push(ty);
+                continue;
+            }
+            let local = match arg {
+                Operand::Move(local) => *local,
+                Operand::Read(place) if place.projections.is_empty() => place.local,
+                Operand::Const(Const::Unit) => {
+                    let unit_ty = self.context.struct_type(&[], false).into();
+                    let slot = self.entry_alloca(unit_ty, "mut.unit");
+                    call_args.push(CallArg::MutSlot(slot));
+                    out_slots.push(Some(slot));
+                    arg_tys.push(Type::UNIT);
+                    continue;
+                }
+                Operand::Const(_) | Operand::Read(_) | Operand::Use(_) | Operand::Guarded(_) => {
+                    unreachable!(
+                        "lowering should pass a whole local or `unit` to a `mut` parameter"
+                    )
+                }
+            };
+            debug_assert!(
+                !(extra_read.is_some_and(|op| operand_mentions_local(op, local))
+                    || args
+                        .iter()
+                        .enumerate()
+                        .any(|(j, other)| j != i && operand_mentions_local(other, local))),
+                "a `mut` argument local should not alias another argument of the same call"
+            );
+            self.check_not_moved(local);
+            let ptr = self.slot(local).0;
+            call_args.push(CallArg::MutSlot(ptr));
+            out_slots.push(Some(ptr));
+            arg_tys.push(self.types[local.0]);
+        }
+        (call_args, out_slots, arg_tys)
     }
 
     /// `Move`: the value of `local`, whose reference leaves its slot without a retain. A
@@ -656,15 +722,11 @@ impl<'ctx> Codegen<'ctx, '_> {
             .collect();
         let sig = CallSig::for_function(callee, &param_tys);
         let site = callee.prelude.then(|| self.text("<prelude>"));
-        self.emit_call(
-            CallTarget::Direct(func),
-            &sig,
-            None,
-            args,
-            OutArgs::None,
-            site,
-        )
-        .value
+        let call_args: Vec<_> = args
+            .iter()
+            .map(|&(val, ty)| CallArg::Value(val, ty))
+            .collect();
+        self.emit_call(CallTarget::Direct(func), &sig, None, &call_args, site)
     }
 
     /// `-x` or `!x` on an evaluated operand of type `ty`; negating an `i64` panics at `span` on
@@ -791,6 +853,10 @@ impl<'ctx> Codegen<'ctx, '_> {
         } else {
             mir::flagged(f)
         };
+        let tys: Vec<Type> = f.locals[..f.params].iter().map(|p| p.ty).collect();
+        let sig = CallSig::for_function(f, &tys);
+        let entry = self.unpack_entry(function, &sig);
+        self.mut_params.clone_from(&f.muts);
         let env_mask = f.env_mask();
         self.slots = f
             .locals
@@ -805,6 +871,14 @@ impl<'ctx> Codegen<'ctx, '_> {
                 {
                     return None;
                 }
+                if i < f.params && f.muts[i] {
+                    let ty = self.llvm_type(local.ty)?;
+                    let ptr = entry.values[i].into_pointer_value();
+                    if let Some(name) = local.name.as_deref() {
+                        ptr.set_name(name);
+                    }
+                    return Some((ptr, ty));
+                }
                 let ty = if local.token {
                     self.context.ptr_type(AddressSpace::default()).into()
                 } else {
@@ -814,14 +888,12 @@ impl<'ctx> Codegen<'ctx, '_> {
                 Some((self.entry_alloca(ty, name), ty))
             })
             .collect();
-        let tys: Vec<Type> = f.locals[..f.params].iter().map(|p| p.ty).collect();
-        let sig = CallSig::for_function(f, &tys);
-        let entry = self.unpack_entry(function, &sig);
-        for (local, param) in (0..f.params).map(LocalId).zip(entry.values) {
-            self.store(self.slot(local).0, param);
+        for (i, param) in entry.values.into_iter().enumerate() {
+            if !f.muts[i] {
+                self.store(self.slot(LocalId(i)).0, param);
+            }
         }
         self.bind_env_slots(&f.env, entry.raw_receiver);
-        self.outs = entry.out_ptrs;
         self.caller.set(entry.prelude_site);
         let ends = empty_goto_ends(f);
         for (&block, data) in self.blocks.iter().zip(&f.blocks) {
@@ -867,6 +939,18 @@ impl<'ctx> Codegen<'ctx, '_> {
     )]
     fn statement(&self, stmt: &Statement, locals: &[mir::Local]) {
         match stmt {
+            Statement::Assign {
+                dest: Some(dest),
+                value: Rvalue::Out { index },
+            } => {
+                let slot = self.last_outs.borrow()[*index]
+                    .expect("`out` should follow a call that has that `mut` parameter");
+                let (dest_ptr, ty) = self.slot(*dest);
+                if dest_ptr == slot {
+                    return;
+                }
+                self.store(dest_ptr, self.value_at(ty, slot, "out"));
+            }
             Statement::Assign { dest, value } => {
                 let value = self.rvalue(value, dest.map(|dest| self.types[dest.0]));
                 if let Some(dest) = dest {
@@ -1130,9 +1214,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 args,
                 modes,
             } => {
-                let (callee, _) = self.operand(callee);
-                let eval_args: Vec<_> = args.iter().map(|arg| self.operand(arg)).collect();
-                return self.call_value(callee, &eval_args, modes, dest_ty);
+                return self.call_value(callee, args, modes, dest_ty);
             }
             Rvalue::Borrow(place) => self.read(place, true).0,
             Rvalue::Unwrap(op) => {
@@ -1142,28 +1224,21 @@ impl<'ctx> Codegen<'ctx, '_> {
             Rvalue::Call {
                 func, args, span, ..
             } => {
-                let eval_args: Vec<_> = args.iter().map(|arg| self.operand(arg)).collect();
                 let callee = &self.mir.functions[func.0];
                 let param_tys: Vec<Type> = callee.locals[..callee.params]
                     .iter()
                     .map(|p| p.ty)
                     .collect();
                 let sig = CallSig::for_function(callee, &param_tys);
+                let (call_args, out_slots, _) = self.prepare_call_args(&callee.muts, args, None);
                 // The caller's own location when the caller is the prelude's too, and the
                 // call's when it is the user's.
                 let site = callee.prelude.then(|| self.report_site(*span));
-                let res = self.emit_call(
-                    CallTarget::Direct(*func),
-                    &sig,
-                    None,
-                    &eval_args,
-                    OutArgs::AllocSlots,
-                    site,
-                );
-                if !res.out_slots.is_empty() {
-                    *self.last_outs.borrow_mut() = res.out_slots;
+                let res = self.emit_call(CallTarget::Direct(*func), &sig, None, &call_args, site);
+                if callee.muts.contains(&true) {
+                    *self.last_outs.borrow_mut() = out_slots;
                 }
-                return res.value;
+                return res;
             }
             Rvalue::Struct { id, args, reuse } => self.struct_value(*id, &self.values(args), reuse),
             Rvalue::Variant {
@@ -1209,16 +1284,8 @@ impl<'ctx> Codegen<'ctx, '_> {
                 args,
                 modes,
             } => {
-                let (receiver, any) = self.operand(&args[0]);
-                let owned: Vec<_> = args[1..].iter().map(|arg| self.operand(arg)).collect();
                 let rest = TypeArgs::intern(&iargs.get()[1..]);
-                return self.dyn_call(
-                    any,
-                    (*interface, rest, *method),
-                    receiver,
-                    (&owned, modes),
-                    dest_ty,
-                );
+                return self.dyn_call((*interface, rest, *method), (args, modes), dest_ty);
             }
             Rvalue::Concat { lhs, rhs } => {
                 let lhs = self.operand(lhs).0;
@@ -1241,18 +1308,20 @@ impl<'ctx> Codegen<'ctx, '_> {
                 }
             }
             Rvalue::ReadLine => self.read_line(),
-            Rvalue::Out { index } => {
-                let slot = self.last_outs.borrow()[*index]
-                    .expect("`out` should follow a call that has that `mut` parameter");
-                let ty = self
-                    .llvm_type(ty())
-                    .expect("a `mut` parameter should have a value type");
-                self.load(ty, slot)
+            Rvalue::Out { .. } => {
+                unreachable!("`Statement::Assign` should handle `Rvalue::Out` directly")
             }
             Rvalue::SetOut { index, value } => {
-                let (value, _) = self.operand(value);
-                let slot = self.outs[*index].expect("`set_out` should name a `mut` parameter");
-                self.store(slot, value);
+                debug_assert!(
+                    matches!(value, Operand::Move(local) if local.0 == *index)
+                        || matches!(
+                            value,
+                            Operand::Read(place)
+                                if place.local.0 == *index && place.projections.is_empty()
+                        ),
+                    "`set_out` should hand back its own `mut` parameter local"
+                );
+                self.check_not_moved(LocalId(*index));
                 return None;
             }
             Rvalue::Chars(op) => self.chars(self.operand(op).0),
@@ -1702,26 +1771,28 @@ impl<'ctx> Codegen<'ctx, '_> {
         let entry = &self.mir.functions[main_id.0];
         let param_tys: Vec<Type> = entry.locals[..entry.params].iter().map(|p| p.ty).collect();
         let sig = CallSig::for_function(entry, &param_tys);
+        let mut mut_args_slot = None;
         let passed = if param_tys.is_empty() {
             Vec::new()
         } else {
             let args = self.args(count.into_int_value(), strings.into_pointer_value());
-            vec![(args, args_type)]
+            if entry.muts[0] {
+                let ty = self
+                    .llvm_type(args_type)
+                    .expect("the arguments of `main` should have a value type");
+                let slot = self.entry_alloca(ty, "args");
+                self.store(slot, args);
+                mut_args_slot = Some(slot);
+                vec![CallArg::MutSlot(slot)]
+            } else {
+                vec![CallArg::Value(args, args_type)]
+            }
         };
-        // A `mut` parameter of `main` has an out slot too. Nothing reads the final value, so it
-        // is released after the call.
-        let res = self.emit_call(
-            CallTarget::Direct(main_id),
-            &sig,
-            None,
-            &passed,
-            OutArgs::AllocSlots,
-            None,
-        );
-        for slot in res.out_slots.into_iter().flatten() {
-            let ty = (self.llvm_type(args_type))
-                .expect("the arguments of `main` should have a value type");
-            self.release(self.load(ty, slot), args_type);
+        // A `mut` parameter of `main` mutates its slot in place. Nothing reads the final value,
+        // so it is released after the call.
+        let _ = self.emit_call(CallTarget::Direct(main_id), &sig, None, &passed, None);
+        if let Some(slot) = mut_args_slot {
+            self.release(self.load_words(slot, None), args_type);
         }
         // `print` buffers; this delivers what is left, or panics if standard output fails.
         self.call(self.runtime("sisu_flush_stdout"), &[]);
@@ -2668,6 +2739,24 @@ fn mark_sanitize_address(module: &Module<'_>) {
     for function in module.get_functions() {
         if function.count_basic_blocks() > 0 {
             function.add_attribute(AttributeLoc::Function, attribute);
+        }
+    }
+}
+
+/// Whether `op` reads or moves `target`, including inside index projections.
+fn operand_mentions_local(op: &Operand, target: LocalId) -> bool {
+    match op {
+        Operand::Const(_) => false,
+        Operand::Move(local) | Operand::Use(local) | Operand::Guarded(local) => *local == target,
+        Operand::Read(place) => {
+            place.local == target
+                || place.projections.iter().any(|proj| match proj {
+                    Projection::Index { index, .. } => operand_mentions_local(index, target),
+                    Projection::StructField { .. }
+                    | Projection::Payload { .. }
+                    | Projection::Some
+                    | Projection::Box => false,
+                })
         }
     }
 }

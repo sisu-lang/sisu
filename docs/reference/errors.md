@@ -82,7 +82,7 @@ The `Error` interface requires `Display` and declares `fn source(self) -> (any E
 
 `AnyError` is the catch-all error type for a function that can fail with more than one error type. Writing `any Error` on the right of `|` is an error whose fix writes `AnyError`.
 
-`result.context(message)` wraps a failure in a `ContextError` that keeps the message and the original error as its `cause`. Before closures exist, `context` takes a `string`; once closures exist, it takes `() -> string` so the message builds only on failure.
+`result.context(message)` wraps a failure in a `ContextError` that keeps the message and the original error as its `cause`. `context` takes a `string`.
 
 ```sisu pending
 fn load_port(path: string) -> i64 | AnyError {
