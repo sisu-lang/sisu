@@ -318,3 +318,97 @@ fn bar_chain_of_300_should_report_one_error() {
     assert_eq!(ds.len(), 1, "{ds:?}");
     assert_eq!(ds[0].code(), Code::OneErrorType);
 }
+
+#[test]
+fn type_argument_list_should_hold_a_result() {
+    // GIVEN `fn id<T>(x: T) -> T { x }` and the standard prelude with the `IoError` stand-in
+    with_prelude();
+    let stand_ins = STAND_INS.join("\n");
+    let id = "fn id<T>(x: T) -> T { x }\n";
+    let clean_rows = [
+        "print(id<i64 | string>(Ok(1)) ?? 0)",
+        "let r = id<i64 | string>(Err(\"x\"))\n    print(r ?? 0)",
+        "let r = id<(i64 | string)?>(None)\n    print(r == None)",
+        "let r = id<(i64 | string) | IoError>(Ok(Ok(1)))\n    print((r ?? Ok(0)) ?? 0)",
+    ];
+    // WHEN a valid result type is written in a type-argument list
+    // THEN each row checks without diagnostics
+    for body in clean_rows {
+        let src = format!("{stand_ins}\n{id}fn main() {{\n    {body}\n}}\n");
+        let (_, ds) = checked(&src);
+        assert!(ds.is_empty(), "{body}: {ds:?}");
+    }
+
+    // WHEN `id<i64 | A | B>(Ok(1))` chains two error types in a type-argument list
+    // THEN it reports `OneErrorType` at the second `|`
+    let chain_src = format!(
+        "{stand_ins}\n{id}\
+enum A: Error {{ X }}\n\
+enum B: Error {{ Y }}\n\
+fn main() {{\n    let _r = id<i64 | A | B>(Ok(1))\n}}\n"
+    );
+    let (_, ds) = checked(&chain_src);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::OneErrorType);
+    assert_eq!(&chain_src[ds[0].span().range()], "| B");
+}
+
+#[test]
+fn bar_in_a_comparison_should_keep_e0195() {
+    // GIVEN integer bindings and a struct with an `i64` field
+    with_prelude();
+    let e0195_cases = [
+        (
+            "fn main() {\n    let x = 1\n    let lo = 0\n    let hi = 5\n    if x < lo | x > (hi - 1) {}\n}\n",
+            "|",
+            ("<", ">"),
+        ),
+        (
+            "struct S { x: i64 }\nfn main() {\n    let s = S(x: 1)\n    let lo = 0\n    let hi = 5\n    if s.x < lo | s.x > (hi - 1) {}\n}\n",
+            "|",
+            ("<", ">"),
+        ),
+    ];
+    // WHEN a single-`|` comparison looks like `x<lo | x>(hi - 1)` or `s.x<lo | s.x>(hi - 1)`
+    // THEN it reports ADR 0059's `E0195` at `|` with secondary spans on `<` and `>` and a help
+    for (src, primary, (left_cmp, right_cmp)) in e0195_cases {
+        let (_, ds) = checked(src);
+        assert_eq!(ds.len(), 1, "{src}: {ds:?}");
+        assert_eq!(ds[0].code(), Code::NeedsParentheses, "{src}: {ds:?}");
+        assert_eq!(&src[ds[0].span().range()], primary, "{src}");
+        assert!(ds[0].help().is_some(), "{src}: {ds:?}");
+        let [(left, _), (right, _)] = ds[0].secondary() else {
+            panic!("{src}: expected two secondary spans, got {:?}", ds[0].secondary());
+        };
+        assert_eq!(&src[left.range()], left_cmp, "{src}");
+        assert_eq!(&src[right.range()], right_cmp, "{src}");
+    }
+
+    // GIVEN non-generic declarations, type annotations, and dot accesses
+    let e0137_cases = [
+        "fn f(x: i64) -> i64 { x }\nfn main() {\n    let _ = f<i64 | string>(1)\n}\n",
+        "struct S {}\nfn main() {\n    let _v: S<i64 | string> = S()\n}\n",
+        "fn main() {\n    let x = 1\n    let lo = 0\n    let _ = x<lo | x>.len()\n}\n",
+    ];
+    // WHEN each writes `|` inside `<...>`
+    // THEN each stays on `E0137` (`TypeArguments`)
+    for src in e0137_cases {
+        let (_, ds) = checked(src);
+        assert_eq!(ds.len(), 1, "{src}: {ds:?}");
+        assert_eq!(ds[0].code(), Code::TypeArguments, "{src}: {ds:?}");
+    }
+
+    // GIVEN multi-argument calls parsed as `a<b | c, d>(e)` or `a<(b | c), d>(e)`
+    let multi_arg_cases = [
+        "fn f(x: bool) {}\nfn main() {\n    let a = 1; let b = 2; let c = 3; let d = 4; let e = 5\n    f(a < b | c, d > (e))\n}\n",
+        "fn f(x: bool) {}\nfn main() {\n    let a = 1; let b = 2; let c = 3; let d = 4; let e = 5\n    f(a < (b | c), d > (e))\n}\n",
+    ];
+    // WHEN checked
+    // THEN each stays on `E0137` with a comparison help enabled by `could_be_value` on `Result`
+    for src in multi_arg_cases {
+        let (_, ds) = checked(src);
+        assert_eq!(ds.len(), 1, "{src}: {ds:?}");
+        assert_eq!(ds[0].code(), Code::TypeArguments, "{src}: {ds:?}");
+        assert!(ds[0].help().is_some(), "{src}: {ds:?}");
+    }
+}
