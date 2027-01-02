@@ -11248,3 +11248,50 @@ fn main(args: [string]) {\n    print(twice([1, 2, 3], args.len()))\n}\n";
         "c < [i64].len() should eliminate smul.with.overflow on c * 2 at -O2:\n{twice}"
     );
 }
+
+#[test]
+fn cond_or_chain_should_fold_byte_dispatch_into_single_switch() {
+    // GIVEN a chained byte-dispatch `if`/`else if` using `||` shaped like `json_scan`
+    // WHEN compiled and optimized at `-O2`
+    // THEN LLVM `SimplifyCFG` folds the byte comparisons into a single `switch i8`
+    let src = "fn classify(b: u8, x: i64) -> i64 {\n\
+    if b == 32 || b == 9 || b == 10 || b == 13 {\n\
+        x.wrapping_add(11)\n\
+    } else if b == 123 {\n\
+        x.wrapping_mul(3)\n\
+    } else if b == 91 {\n\
+        x ^ 91\n\
+    } else if b == 125 || b == 93 || b == 58 || b == 44 {\n\
+        x.wrapping_sub(7)\n\
+    } else if b == 34 {\n\
+        x | 255\n\
+    } else if b == 116 {\n\
+        x.wrapping_add(x.wrapping_mul(5))\n\
+    } else if b == 102 {\n\
+        x & 65535\n\
+    } else if b == 110 {\n\
+        x.rotate_left(3)\n\
+    } else {\n\
+        x.reverse_bits()\n\
+    }\n\
+}\n\
+fn main(args: [string]) {\n\
+    print(classify(u8(args.len() & 255) ?? 0, args.len()))\n\
+}\n";
+    let context = Context::create();
+    let ir = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "classify");
+        module
+            .get_function("sisu.classify")
+            .expect("the module should define `sisu.classify`")
+            .set_linkage(Linkage::External);
+    })
+    .print_to_string()
+    .to_string();
+    let body = function_body(&ir, "@sisu.classify(");
+    assert_eq!(
+        body.matches("switch i8 ").count(),
+        1,
+        "byte-dispatch `if`/`else if` with `||` should fold into one switch i8 at -O2:\n{body}"
+    );
+}
