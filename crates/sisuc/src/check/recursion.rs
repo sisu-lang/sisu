@@ -86,6 +86,10 @@ impl Walk {
             | ExprKind::Closure { .. }
             | ExprKind::ReadLine
             | ExprKind::TypeName(_) => Flow::PASS,
+            ExprKind::MainFailed { lines, left_out } => {
+                let flow = self.walk(lines, open, calls);
+                flow.then(self.walk(left_out, open && !flow.recurses, calls))
+            }
             ExprKind::CallValue { callee, args, .. } => {
                 let flow = self.walk(callee, open, calls);
                 flow.then(self.all(args, open && !flow.recurses, calls))

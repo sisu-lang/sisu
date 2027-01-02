@@ -1651,6 +1651,208 @@ fn closure_expr_should_pass_check_without_stage_two_gate() {
     assert!(ds.is_empty(), "{ds:?}");
 }
 
+/// GIVEN `?.`, `? .`, and `?\n.` before a field or method call
+/// WHEN the parser reads each expression
+/// THEN all of them produce a safe field or method call node
+#[test]
+fn question_then_dot_should_read_as_one_operator() {
+    for src in [
+        "fn main() { read_file(p)?.len() }",
+        "fn main() { read_file(p)? .len() }",
+        "fn main() { read_file(p)?\n.len() }",
+    ] {
+        let f = first_fn(src);
+        let [stmt] = f.body.stmts.as_slice() else {
+            panic!("{src}: expected one statement");
+        };
+        let StmtKind::Expr(e) = &stmt.kind else {
+            panic!("{src}: expected an expression statement");
+        };
+        match &e.kind {
+            ExprKind::MethodCall { method, safe, .. } => {
+                assert_eq!(method.name.as_str(), "len", "{src}");
+                assert!(safe, "{src}: expected safe method call");
+            }
+            other => panic!("{src}: expected MethodCall, found {other:?}"),
+        }
+    }
+    for src in ["fn main() { opt? .x }", "fn main() { opt?\n.x }"] {
+        let f = first_fn(src);
+        let [stmt] = f.body.stmts.as_slice() else {
+            panic!("{src}: expected one statement");
+        };
+        let StmtKind::Expr(e) = &stmt.kind else {
+            panic!("{src}: expected an expression statement");
+        };
+        match &e.kind {
+            ExprKind::Field { name, safe, .. } => {
+                assert_eq!(name.name.as_str(), "x", "{src}");
+                assert!(safe, "{src}: expected safe field access");
+            }
+            other => panic!("{src}: expected Field, found {other:?}"),
+        }
+    }
+}
+
+/// GIVEN `x??` with nothing following on the line
+/// WHEN the parser reads it
+/// THEN it reports E0011 with help
+#[test]
+fn double_question_at_the_end_of_a_line_should_suggest_parentheses() {
+    for (src, line, col) in [
+        ("fn main() {\n    x??\n}\n", 3, 1),
+        ("fn main() {\n    x??\n    let y = 1\n}\n", 3, 5),
+        ("fn main() {\n    let a = (x??)\n}\n", 2, 17),
+        ("fn main() {\n    x??;\n}\n", 2, 8),
+    ] {
+        let diag = parse_diagnostic(src);
+        assert_eq!(diag.code(), Code::Expected, "{src}");
+        assert_eq!(line_col(src, diag.span().start()), (line, col), "{src}");
+        assert!(diag.help().is_some(), "{src}: expected help on E0011");
+    }
+}
+
+/// GIVEN `fail "a: " + t` and `x ?? fail a ?? b`
+/// WHEN the parser reads each expression
+/// THEN `fail` takes the whole remaining expression as its operand
+#[test]
+fn fail_should_take_the_rest_of_the_expression() {
+    use crate::ast::BinaryOp;
+
+    let f = first_fn(r#"fn main() { fail "a: " + t }"#);
+    let [StmtKind::Expr(e)] = f.body.stmts.iter().map(|s| &s.kind).collect::<Vec<_>>()[..] else {
+        panic!("expected one expression statement");
+    };
+    let ExprKind::Fail { operand, .. } = &e.kind else {
+        panic!("expected Fail, found {:?}", e.kind);
+    };
+    assert!(matches!(
+        &operand.kind,
+        ExprKind::Binary {
+            op: BinaryOp::Add,
+            lhs,
+            rhs,
+            ..
+        } if matches!(&lhs.kind, ExprKind::Str(s) if s == "a: ")
+            && matches!(&rhs.kind, ExprKind::Name(n) if n.as_str() == "t")
+    ));
+
+    let f = first_fn("fn main() { x ?? fail a ?? b }");
+    let [StmtKind::Expr(e)] = f.body.stmts.iter().map(|s| &s.kind).collect::<Vec<_>>()[..] else {
+        panic!("expected one expression statement");
+    };
+    let ExprKind::Coalesce { lhs, rhs, .. } = &e.kind else {
+        panic!("expected Coalesce, found {:?}", e.kind);
+    };
+    assert!(matches!(&lhs.kind, ExprKind::Name(n) if n.as_str() == "x"));
+    let ExprKind::Fail { operand, .. } = &rhs.kind else {
+        panic!("expected Fail on rhs of `??`, found {:?}", rhs.kind);
+    };
+    assert!(matches!(
+        &operand.kind,
+        ExprKind::Coalesce { lhs, rhs, .. }
+            if matches!(&lhs.kind, ExprKind::Name(n) if n.as_str() == "a")
+                && matches!(&rhs.kind, ExprKind::Name(n) if n.as_str() == "b")
+    ));
+}
+
+/// GIVEN `r?[0]` and `r?[0..1]`
+/// WHEN the parser reads each expression
+/// THEN postfix `?` binds inside the index or slice instead of starting a ternary
+#[test]
+fn postfix_index_and_slice_after_question_should_parse_as_try() {
+    let f = first_fn("fn f(r: [i64] | string) -> i64 | string { r?[0] }");
+    let [StmtKind::Expr(e)] = f.body.stmts.iter().map(|s| &s.kind).collect::<Vec<_>>()[..] else {
+        panic!("expected one expression statement");
+    };
+    let ExprKind::Index { base, index } = &e.kind else {
+        panic!("expected Index, found {:?}", e.kind);
+    };
+    assert!(
+        matches!(&base.kind, ExprKind::Try { operand, .. } if matches!(&operand.kind, ExprKind::Name(n) if n.as_str() == "r")),
+        "expected Try base, found {:?}",
+        base.kind
+    );
+    assert!(matches!(
+        &index.kind,
+        ExprKind::Int {
+            magnitude: Some(0),
+            negative: None,
+            ..
+        }
+    ));
+
+    let f = first_fn("fn f(r: [i64] | string) -> [i64] | string { r?[0..1] }");
+    let [StmtKind::Expr(e)] = f.body.stmts.iter().map(|s| &s.kind).collect::<Vec<_>>()[..] else {
+        panic!("expected one expression statement");
+    };
+    let ExprKind::Index { base, index } = &e.kind else {
+        panic!("expected Index, found {:?}", e.kind);
+    };
+    assert!(
+        matches!(&base.kind, ExprKind::Try { operand, .. } if matches!(&operand.kind, ExprKind::Name(n) if n.as_str() == "r")),
+        "expected Try base, found {:?}",
+        base.kind
+    );
+    let ExprKind::Range(range) = &index.kind else {
+        panic!("expected Range index, found {:?}", index.kind);
+    };
+    assert!(!range.inclusive);
+    assert!(matches!(
+        range.start.as_deref().map(|s| &s.kind),
+        Some(ExprKind::Int {
+            magnitude: Some(0),
+            negative: None,
+            ..
+        })
+    ));
+    assert!(matches!(
+        range.end.as_deref().map(|e| &e.kind),
+        Some(ExprKind::Int {
+            magnitude: Some(1),
+            negative: None,
+            ..
+        })
+    ));
+}
+
+/// GIVEN `start()?..end()?` and `start()?..=end()?`
+/// WHEN the parser reads each expression
+/// THEN `?` parses as postfix `Try` on the range bounds instead of `?.`
+#[test]
+fn postfix_question_before_range_should_parse_as_try_range() {
+    for (src, inclusive) in [
+        ("fn f() { start()?..end()? }", false),
+        ("fn f() { start()?..=end()? }", true),
+    ] {
+        let f = first_fn(src);
+        let [StmtKind::Expr(value)] = f.body.stmts.iter().map(|s| &s.kind).collect::<Vec<_>>()[..]
+        else {
+            panic!("expected one expression statement for {src}");
+        };
+        let ExprKind::Range(range) = &value.kind else {
+            panic!("expected Range for {src}, found {:?}", value.kind);
+        };
+        assert_eq!(range.inclusive, inclusive, "{src}");
+        assert!(
+            matches!(
+                range.start.as_deref().map(|e| &e.kind),
+                Some(ExprKind::Try { .. })
+            ),
+            "expected Try start for {src}, found {:?}",
+            range.start
+        );
+        assert!(
+            matches!(
+                range.end.as_deref().map(|e| &e.kind),
+                Some(ExprKind::Try { .. })
+            ),
+            "expected Try end for {src}, found {:?}",
+            range.end
+        );
+    }
+}
+
 // GIVEN `if` headers using `is` with a body brace, a nested braced pattern, and an open range
 // WHEN the parser parses each program
 // THEN the body brace stays the `if` body, the nested braced pattern reports E0123,

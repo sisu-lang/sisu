@@ -1,0 +1,12 @@
+// GIVEN a built-in error type `string`
+// WHEN `?` propagates `string` into `i64 | LoadError`
+// THEN E0216 suggests `match` and `fail` with a `LoadError`
+enum LoadError: Error {
+    Missing
+}
+
+fn f(s: i64 | string) -> i64 | LoadError {
+    s?
+}
+
+fn main() {}

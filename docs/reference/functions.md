@@ -384,7 +384,7 @@ fn main() {
 
 **The signature**
 
-- `main` takes no parameters, or one `[string]`, and returns `unit`. [E0029](../diagnostics/E0029.md)
+- `main` takes no parameters, or one `[string]`, and returns `unit` or `unit | E`. [E0029](../diagnostics/E0029.md)
 - A `main` with a `[string]` parameter gets the arguments of the program, without the name of the program ([Input and output](io.md#program-arguments)).
 - A program without `main` is an error. [E0028](../diagnostics/E0028.md)
 
@@ -411,10 +411,14 @@ fn start() {                     // error[E0028]
 
 `main` can return a `unit | E`. When it returns a failure, the program writes `error: ` and the text of the error to standard error. Then it ends with the exit code 1 ([A main that fails](errors.md#a-main-that-fails)).
 
-```sisu pending
+```sisu fails
 fn main() -> unit | string {
     fail "no input"
 }
+```
+
+```stderr
+error: no input
 ```
 
 ## panic

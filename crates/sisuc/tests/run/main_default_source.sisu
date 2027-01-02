@@ -1,0 +1,20 @@
+// GIVEN an error enum that writes only `to_string` and inherits default `source`
+// WHEN `main` fails with it
+// THEN stderr prints one `error: bad syntax` line and it exits 1
+// exit: 1
+enum ParseError: Error {
+    Bad(string)
+
+    fn to_string(self) -> string {
+        match self {
+            ParseError.Bad(s) => s
+        }
+    }
+}
+
+fn main() -> unit | ParseError {
+    let seed = read_line() ?? "bad syntax"
+    if seed != "ok" {
+        fail ParseError.Bad(seed)
+    }
+}

@@ -1,0 +1,12 @@
+error[E0131]: `let ... else` on a result needs `Ok(...)` or `Err(...)`
+ --> E0131-result-let-else-pass-up.sisu:9:9
+  |
+9 |     let t = r else { return Err(LoadError.Missing) }
+  |         ^   - this is `string? | LoadError`
+  |         |
+  |         this binds the whole `string? | LoadError`
+  |
+  = help: write `Ok(Some(t))` to run the `else` on `None`, or `Ok(t)` to keep `None`, or pass it up: `let t = r? else { ... }`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0131

@@ -1,0 +1,14 @@
+// GIVEN a user error type without `Convert<string>`
+// WHEN `fail m` runs inside a function returning `i64 | string`
+// THEN E0216 suggests `fail m.to_string()`
+struct MyError: Error {
+    fn to_string(self) -> string {
+        "my error"
+    }
+}
+
+fn f(m: MyError) -> i64 | string {
+    fail m
+}
+
+fn main() {}

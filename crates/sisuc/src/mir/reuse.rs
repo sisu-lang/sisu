@@ -65,6 +65,7 @@ pub(super) fn reuse(function: &mut Function, program: &tir::Program) {
                     | Rvalue::Concat { .. }
                     | Rvalue::Interpolate { .. }
                     | Rvalue::ReadLine
+                    | Rvalue::MainFailed { .. }
                     | Rvalue::Out { .. }
                     | Rvalue::SetOut { .. }
                     | Rvalue::Chars(_)
@@ -174,6 +175,7 @@ fn step(set: &mut Vec<LocalId>, stmt: &Statement, locals: &[Local], program: &ti
             | Rvalue::Concat { .. }
             | Rvalue::Interpolate { .. }
             | Rvalue::ReadLine
+            | Rvalue::MainFailed { .. }
             | Rvalue::Out { .. }
             | Rvalue::SetOut { .. }
             | Rvalue::Chars(_)

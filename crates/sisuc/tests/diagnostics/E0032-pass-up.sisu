@@ -1,0 +1,28 @@
+// GIVEN `g() -> i64 | A` where `A: Convert<B>` and `f() -> i64 | B`
+// WHEN `f` returns `g()` without `?`
+// THEN E0032 offers prose help `g()?` with no fix
+enum A: Error {
+    Bad
+}
+
+enum B: Error {
+    Wrap
+}
+
+extend A: Convert<B> {
+    fn convert(self) -> B {
+        B.Wrap
+    }
+}
+
+fn g() -> i64 | A {
+    Err(A.Bad)
+}
+
+fn f() -> i64 | B {
+    g()
+}
+
+fn main() {
+    let _ = f()
+}

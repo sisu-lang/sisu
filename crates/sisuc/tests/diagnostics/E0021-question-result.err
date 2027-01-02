@@ -1,0 +1,10 @@
+error[E0021]: cannot call `m` on a temporary value
+  --> E0021-question-result.sisu:16:5
+   |
+16 |     r?.m()
+   |     ^^ this value is not stored in a variable
+   |
+   = help: store it in a `let mut` variable first
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0021

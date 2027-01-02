@@ -185,8 +185,12 @@ A program ends with the exit code 0 when `main` returns and the text of `print` 
 
 When `main` returns a failure, the program writes `error: ` and the text of the error to standard error. Then it ends with the exit code 1 ([A main that fails](errors.md#a-main-that-fails)).
 
-```sisu pending
+```sisu fails
 fn main() -> unit | string {
     fail "missing file"
 }
+```
+
+```stderr
+error: missing file
 ```

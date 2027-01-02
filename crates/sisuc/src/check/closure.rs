@@ -1133,6 +1133,7 @@ impl Checker<'_> {
             | tir::ExprKind::Panic(_)
             | tir::ExprKind::Assert { .. }
             | tir::ExprKind::ReadLine
+            | tir::ExprKind::MainFailed { .. }
             | tir::ExprKind::TypeName(_)
             | tir::ExprKind::ArrayLit(_)
             | tir::ExprKind::ArrayFill { .. }
@@ -1294,7 +1295,13 @@ impl Checker<'_> {
         let got = self.resolved(expr.ty);
         if got != target_ret && got != Type::NEVER {
             if got == Type::UNIT {
-                let lift_unit = if let TypeKind::Optional(payload) = target_ret.kind()
+                let is_result_unit = self
+                    .result_args(target_ret)
+                    .is_some_and(|(ok, _)| ok == Type::UNIT);
+                let lift_unit = if is_result_unit {
+                    // Annotated `() -> unit | E` closures accept statement-only block tails too.
+                    true
+                } else if let TypeKind::Optional(payload) = target_ret.kind()
                     && payload == Type::UNIT
                 {
                     if let Some((at, if_let)) = self.valueless(&expr) {
@@ -1634,6 +1641,9 @@ impl Checker<'_> {
             && let Some(Ok(tail_expr)) = slots.last()
         {
             let opt_unit = matches!(target_ret.kind(), TypeKind::Optional(p) if p == Type::UNIT);
+            let result_unit = self
+                .result_args(target_ret)
+                .is_some_and(|(ok, _)| ok == Type::UNIT);
             if opt_unit && let Some((at, if_let)) = self.valueless(tail_expr) {
                 for slot in &slots {
                     if let Some(ty) = type_of(slot) {
@@ -1642,7 +1652,7 @@ impl Checker<'_> {
                 }
                 return Err(self.no_value(at, super::expr::no_else(if_let)));
             }
-            if !opt_unit || !Self::body_has_unit_value_tail(body, tail_expr) {
+            if !result_unit && (!opt_unit || !Self::body_has_unit_value_tail(body, tail_expr)) {
                 for slot in &slots {
                     if let Some(ty) = type_of(slot) {
                         self.table.poison_any(ty);

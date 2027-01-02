@@ -32,7 +32,7 @@ fn takes(_x: i64) {}
 fn takes2(x: i64) -> i64 { x }
 fn accept(_r: Result<i64, string>) {}
 
-fn fail() -> Result<i64, string> {
+fn boom() -> Result<i64, string> {
     Err(mk2())
 }
 

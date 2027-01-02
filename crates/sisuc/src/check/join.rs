@@ -3866,6 +3866,7 @@ impl Checker<'_> {
             | ExprKind::Print { .. }
             | ExprKind::Panic(_)
             | ExprKind::ReadLine
+            | ExprKind::MainFailed { .. }
             | ExprKind::TypeName(_)
             | ExprKind::Index { .. }
             | ExprKind::Slice { .. }
@@ -4316,6 +4317,7 @@ pub(super) fn value_positions(e: &mut tir::Expr, f: &mut dyn FnMut(&mut tir::Exp
         | ExprKind::Print { .. }
         | ExprKind::Panic(_)
         | ExprKind::ReadLine
+        | ExprKind::MainFailed { .. }
         | ExprKind::TypeName(_)
         | ExprKind::Index { .. }
         | ExprKind::Slice { .. }

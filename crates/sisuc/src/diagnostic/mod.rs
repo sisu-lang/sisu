@@ -11,8 +11,8 @@ mod suggest;
 pub(crate) use registry::{
     AddBound, AmbiguousHelp, AmbiguousResult, AnyFormKind, ArgumentsForm, AttributeArgumentKind,
     AttributeFormKind, BadRange, BlockBound, BlockNeed, BoundLabel, BoundSite, BuiltIn,
-    CannotExtendForm, CannotInferUseHelp, CannotMoveCause, ChainForm, ChainLabel, ClashForm,
-    ClashKind, ClosureMode, Code, ColonBound, ConformanceForm, ConversionLabelKind,
+    CannotExtendForm, CannotFailTarget, CannotInferUseHelp, CannotMoveCause, ChainForm, ChainLabel,
+    ClashForm, ClashKind, ClosureMode, Code, ColonBound, ConformanceForm, ConversionLabelKind,
     DefinedTwiceHelp, Definition, DiagnosticKind, DotVariantForm, Earlier, ElseOf, EmptyReason,
     ErrorSide, Expected, ForMoveHelp, ForeignPattern, ForeignRange, ForeignSyntaxForm, GetCall,
     GuardHelp, HiddenFunction, Hop, Immutable, Implied, IndexUsage, InheritedArgumentForm,
@@ -20,14 +20,14 @@ pub(crate) use registry::{
     JoinFormName, LetField, Literal, LiteralKind, LogicalWord, LowerName, MainForm, Make,
     MatchIdiomForm, MathFix, Member, MethodReceiver, MismatchFix, MismatchOrigin, MissingBound,
     MissingFix, MoveOnlyReason, MoveOriginKind, MultilineDelimiterForm, MutDiffers, NanFix,
-    NeedsParenthesesForm, NegatedHelp, NestingForm, NeverReassignedForm, NoCopyReason,
-    NoOperatorForm, NoReturn, NoValueCause, NotAny, NotConformForm, NotInterface, NotMutForm,
-    NotPlace, Operand, OverlapEarlier, Panic, ParamKind, Peel, Plain, PlainParamHelp, PowerFix,
-    PrecisionHelp, ProjectionInBindingForm, RETIRED, RangeForm, RangePlace, RangePush, RangeTarget,
-    RangeWrite, ReceiverArgument, ReceiverForm, SelfTake, ShownBy, SliceOf, SpecForm, SpecLimit,
-    Spelled, TestForm, TypeReceiver, TypedLiteral, Unbuilt, Ungenerated, UnknownAttributeHelp,
-    UnknownForm, Unwrap, UnwrapHelp, UsedBy, VariantFix, VariantLabels, WideKind, Written,
-    copy_help, invisible,
+    NeedsParenthesesForm, NegatedHelp, NestingForm, NeverReassignedForm, NoConversionHelp,
+    NoCopyReason, NoOperatorForm, NoReturn, NoValueCause, NotAny, NotConformForm, NotInterface,
+    NotMutForm, NotPlace, Operand, OverlapEarlier, Panic, ParamKind, Peel, Plain, PlainParamHelp,
+    PowerFix, PrecisionHelp, ProjectionInBindingForm, RETIRED, RangeForm, RangePlace, RangePush,
+    RangeTarget, RangeWrite, ReceiverArgument, ReceiverForm, SelfTake, ShownBy, SliceOf, SpecForm,
+    SpecLimit, Spelled, TestForm, TypeReceiver, TypedLiteral, Unbuilt, Ungenerated,
+    UnknownAttributeHelp, UnknownForm, Unwrap, UnwrapHelp, UsedBy, VariantFix, VariantLabels,
+    WideKind, Written, copy_help, invisible,
 };
 #[cfg(test)]
 pub(crate) use registry::{NAME_STEPS, string_index_names};

@@ -1,0 +1,47 @@
+// Failure conversion runs once on the failure path and never on the success path.
+// GIVEN `SourceError` conforming to `Convert<TargetError>` with a side-effect print in `convert`
+// WHEN `via_try` succeeds, `via_try` fails, and `via_fail` fails
+// THEN `convert` runs zero times on success and exactly once on each failure
+
+enum SourceError: Error {
+    Bad(code: i64)
+}
+
+enum TargetError: Error {
+    FromSource(SourceError)
+}
+
+extend SourceError: Convert<TargetError> {
+    fn convert(self) -> TargetError {
+        print("convert")
+        TargetError.FromSource(self)
+    }
+}
+
+fn source(ok: bool, err_code: i64) -> i64 | SourceError {
+    if ok { Ok(42) } else { Err(SourceError.Bad(code: err_code)) }
+}
+
+fn via_try(seed: string, ok: bool, err_code: i64) -> i64 | TargetError {
+    let keep = "{seed}-keep-{ok}"
+    let v = source(ok, err_code)?
+    print(keep)
+    v
+}
+
+fn via_fail(seed: string, code: i64) -> i64 | TargetError {
+    let keep = "{seed}-fail-{code}"
+    let _ = keep
+    fail SourceError.Bad(code: code)
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let is_ok = seed.len() > 0
+    let is_bad = seed.len() == 0
+    let live = seed + "-done"
+    print(via_try(seed, is_ok, seed.len() + 5)) // Ok(42)
+    print(via_try(seed, is_bad, seed.len() + 5)) // Err(FromSource(Bad(code: 7)))
+    print(via_fail(seed, seed.len() + 7)) // Err(FromSource(Bad(code: 9)))
+    print(live) // ok-done
+}

@@ -1,0 +1,16 @@
+// GIVEN a result `string? | LoadError` inside a function returning `unit | LoadError`
+// WHEN `let ... else` uses a short pattern `t`
+// THEN E0131 offers `Ok(Some(t))`, `Ok(t)`, and prose `let t = r? else { ... }` help with no fix
+enum LoadError: Error {
+    Missing
+}
+
+fn f(r: string? | LoadError) -> unit | LoadError {
+    let t = r else { return Err(LoadError.Missing) }
+    let _ = t
+    Ok(print("done"))
+}
+
+fn main() {
+    let _ = f(Err(LoadError.Missing))
+}

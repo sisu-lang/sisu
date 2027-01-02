@@ -18,6 +18,7 @@ mod exhaust;
 mod expectation;
 mod expr;
 mod extend;
+mod fail;
 mod generic;
 mod infer;
 #[cfg(test)]
@@ -1478,6 +1479,12 @@ pub(super) struct SpanMemos {
     /// around one does not walk into it when that type takes the target as it is (see
     /// `Checker::settled_join`).
     settled_joins: FxHashSet<Span>,
+    /// The spans of the `Match` nodes lowered from `?`, so move checking demands `OwnPostfix` on
+    /// their scrutinees and keeps their bindings owned.
+    try_matches: FxHashSet<Span>,
+    /// The spans of the `Return(Err(e))` nodes lowered from `fail`, so move checking accepts a
+    /// bare local move-only error operand like `return e`.
+    fail_returns: FxHashSet<Span>,
     /// The method names, by span, of the calls that `call_of_rejected_method` answered. Such a
     /// call has no report, but its member is unknown: a list of type arguments on it is not
     /// reported (`method_call_expr`).
@@ -1584,6 +1591,9 @@ pub(super) struct BodyState {
 pub(super) struct ExprFlags {
     /// The safe method call being checked: `receiver?.method(...)` at this span.
     safe_call: Option<Span>,
+    /// For `r?.member` where `r` is a result `S? | E`: `(receiver.span, q_span)`, so E0062 writes
+    /// the safe fix `(r?)?.member` instead of replacing `?.` with `?.`.
+    result_try_q: Option<(Span, Span)>,
     /// The `Some(...)` call span and direct payload span currently being checked.
     pub(super) some_payload: Option<(Span, Span)>,
     /// The argument that its call checks late at a place that is not a bare type parameter. A part
@@ -1723,7 +1733,7 @@ pub(crate) fn check_with_mode<'src>(
     for d in payload_limit::diagnostics(&checker.lowered_enums, &checker.lowered_structs, &[]) {
         checker.diagnostics.error(d);
     }
-    checker.check_main(&declared, &program.broken, mode, has_broken_test_attr);
+    let failing_main = checker.check_main(&declared, &program.broken, mode, has_broken_test_attr);
     checker.closures.reset(declared.len() + defaults.len());
     // Every body is checked, so this collects into a `Vec` before it gives up on a `None`.
     let mut functions: Vec<_> = (declared.iter().enumerate())
@@ -1795,6 +1805,13 @@ pub(crate) fn check_with_mode<'src>(
     diagnostics.extend(checker.unused_mut_selves());
     diagnostics.extend(checker.unused_mut_params());
     diagnostics.sort_by_key(order);
+    let failing_main_info = match (failing_main, failed) {
+        (Some(main_id), false) => functions[main_id.0]
+            .as_ref()
+            .and_then(|main_fn| checker.failing_main_info(main_fn.ret))
+            .map(|info| (main_id, info)),
+        _ => None,
+    };
     let interfaces = checker.lowered_interfaces();
     let (enums, structs) = (checker.lowered_enums, checker.lowered_structs);
     let (instantiates, prelude, lang) = (
@@ -1803,6 +1820,13 @@ pub(crate) fn check_with_mode<'src>(
         checker.lang,
     );
     let (conformances, choice_ats) = (checker.conformances, checker.choice_ats);
+    let entry = failing_main_info.and_then(|(main_id, (err_ty, result_id, ok_v, err_v))| {
+        let main_fn = functions[main_id.0].as_ref()?;
+        let entry_fn = fail::build_entry(main_id, main_fn, err_ty, (result_id, ok_v, err_v), lang);
+        let id = tir::FuncId(functions.len());
+        functions.push(Some(entry_fn));
+        Some(id)
+    });
     let program = functions
         .into_iter()
         .collect::<Option<_>>()
@@ -1812,6 +1836,7 @@ pub(crate) fn check_with_mode<'src>(
             enums,
             functions,
             instantiates,
+            entry,
             fast_path: false,
             prelude,
             interfaces,
@@ -2177,12 +2202,15 @@ impl<'src> Checker<'src> {
                             value,
                             at,
                             result: false,
+                            pass_up: false,
                         });
                     } else if self.result_args(resolved).is_some() {
+                        let pass_up = self.would_pass_up(resolved);
                         self.warn(DiagnosticKind::PrintsOptional {
                             value,
                             at,
                             result: true,
+                            pass_up,
                         });
                     }
                 }
@@ -3407,13 +3435,15 @@ impl Checker<'_> {
     /// Reports a missing `main`, or one that takes anything but nothing or one `[string]`, or
     /// that returns a value. A `main` rejected as defined twice is not missing, and a type in
     /// its signature that did not resolve is not wrong: each error is reported already.
+    ///
+    /// Returns the `FuncId` of `main` when it returns `unit | E`.
     fn check_main(
         &mut self,
         declared: &[(&ast::Function, SelfType)],
         broken: &[ast::Broken],
         mode: tir::CompileMode,
         has_broken_test_attr: bool,
-    ) {
+    ) -> Option<tir::FuncId> {
         let has_test = self.signatures[..self.prelude.funcs]
             .iter()
             .any(|sig| sig.facts.test.is_some())
@@ -3429,25 +3459,39 @@ impl Checker<'_> {
                 if needed {
                     self.error(DiagnosticKind::NoMain);
                 }
+                None
             }
-            Some(Declared::Poisoned(_)) => {}
+            Some(Declared::Poisoned(_)) => None,
             Some(Declared::Known(id)) => {
                 let main = declared[id.0].0;
                 if !main.type_params.is_empty() {
                     self.main_type_params(main);
-                    return;
+                    return None;
                 }
                 let Signature { params, ret, .. } = &self.signatures[id.0];
                 if params.iter().any(Option::is_none) || ret.is_none() {
-                    return;
+                    return None;
                 }
                 let args = Some(Type::array(Type::STRING));
                 let takes = params.is_empty() || *params == [args];
-                if !takes || *ret != Some(Type::UNIT) {
+                let valid_ret = ret.is_some_and(|ty| {
+                    ty == Type::UNIT || self.result_args(ty).is_some_and(|(ok, _)| ok == Type::UNIT)
+                });
+                if !takes || !valid_ret {
+                    let at = if takes {
+                        main.ret.as_ref().map_or(main.name.span, |ty| ty.span)
+                    } else {
+                        main.name.span
+                    };
                     self.error(DiagnosticKind::MainSignature {
-                        at: main.name.span,
-                        form: MainForm::Signature,
+                        at,
+                        form: MainForm::Signature { ret_wrong: takes },
                     });
+                    None
+                } else if *ret != Some(Type::UNIT) {
+                    Some(id)
+                } else {
+                    None
                 }
             }
         }
@@ -4103,6 +4147,7 @@ impl Checker<'_> {
         };
         if func.needs_move_check {
             let saved_bounds = std::mem::replace(&mut self.body.types.bounds, state.types.bounds);
+            let saved_memos = std::mem::replace(&mut self.body.memos, state.memos);
             self.check_moves(
                 id,
                 &func,
@@ -4111,6 +4156,7 @@ impl Checker<'_> {
                 self_mode,
                 &state.state.for_iter_sources,
             );
+            self.body.memos = saved_memos;
             self.body.types.bounds = saved_bounds;
         }
         Some(func)
@@ -4373,6 +4419,21 @@ impl Checker<'_> {
                 },
                 value: e.span,
             });
+        let pass_up = self
+            .result_args(got)
+            .filter(|&(ok, _)| ok == want || self.one_layer(want) == Some(ok))
+            .filter(|_| self.would_pass_up(got))
+            .map(|_| {
+                let text = source.and_then(|e| {
+                    let quoted = self.source.quote(e.span)?;
+                    Some(if expr::postfix(e) {
+                        format!("{quoted}?")
+                    } else {
+                        format!("({quoted})?")
+                    })
+                });
+                MismatchFix::PassUp(text)
+            });
         DiagnosticKind::Mismatch {
             want: Expected::Types(vec![want_name]),
             got: got_name,
@@ -4389,7 +4450,8 @@ impl Checker<'_> {
                     format_conversion(self.source, to, e.span).map(MismatchFix::Convert)
                 })
                 .or(wrap)
-                .or_else(|| self.wrap_in_closure_help(source, want, got)),
+                .or_else(|| self.wrap_in_closure_help(source, want, got))
+                .or(pass_up),
             conversion,
             layers: beyond_one_layer(want, got),
             same_iterator_name,

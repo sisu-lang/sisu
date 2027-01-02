@@ -5,9 +5,10 @@
 # here only for a genuinely new AST or type form, not for diagnostic-only edge shapes.
 #
 # `tests/form_matrix.rs` puts each value of `[values]` into the `$` of each line of `[contexts]`.
-# It writes the statement into the two `{stmt}` places of `[template]` (`main` and a generic
-# function), and checks each program in-process through `sisuc::check_form_matrix`. A separate test
-# runs `sisu check` and full safe-fix checking on the bare template.
+# It writes the statement into the three `{stmt}` places of `[template]` (a generic function, a
+# failing function, and `main`), and checks each program in-process through
+# `sisuc::check_form_matrix`. A separate test runs `sisu check` and full safe-fix checking on the
+# bare template.
 #
 # It also puts each value of `[failed values]` into each context. It writes that statement into
 # the one `{stmt}` of `[failed]`, a function whose bound failed. That function goes in a second
@@ -404,6 +405,29 @@ fn generic<U: Named, V, W: Km>(u: U, v: V, c: bool, d: bool, k: i64, n: any Name
     let _mv_taken = mv_take(MvFile(name: "d"))
     {stmt}
 }
+fn failing<U: Named, V, W: Km>(u: U, v: V, c: bool, d: bool, k: i64, n: any Named, p: any Pet, op: (any Pet)?, ob: Bx?, w: W?, st: St, r: P | string) -> unit | string {
+    let mut mq: (any Pet)? = op
+    let mut mu = g()
+    let mut su = Su(u: g())
+    let mut xu = [g()]
+    if c {
+        mq = op
+        mu = g()
+        su = Su(u: g())
+        xu = [g()]
+    }
+    let hw = AssocPairAlias(a: Some(HasWrap(v: 1)), b: None)
+    let ohw = if c { Some(AssocPairAlias(a: Some(HasWrap(v: 1)), b: None)) } else { None }
+    let _mv_const = mv_read(MV_X)
+    let _mv_f = MvFile(name: "a")
+    let _mv_h: MvHolder? = MvHolder(f: MvFile(name: "b"))
+    let _mv_xs: [MvFile] = [MvFile(name: "c")]
+    let _mv_s = _mv_f.size()
+    let _mv_hs = if let h = _mv_h { h.f.size() } else { 0 }
+    let _mv_xl = _mv_xs.len()
+    let _mv_taken = mv_take(MvFile(name: "d"))
+    {stmt}
+}
 fn main() {
     let c = true
     let d = false
@@ -424,6 +448,7 @@ fn main() {
     let _mv_xl = _mv_xs.len()
     let _mv_taken = mv_take(MvFile(name: "d"))
     generic(Cat(), Rock(), c, d, k, n, p, op, ob, Some(Ms(n: 1)), st)
+    let _ = failing(Cat(), Rock(), c, d, k, n, p, op, ob, Some(Ms(n: 1)), st, P(v: 1))
     let mut mq: (any Pet)? = op
     let mut mu = g()
     let mut su = Su(u: g())
@@ -683,6 +708,16 @@ move _mv_xs[0]
 move _mv_h?.f
 move _mv_f
 move MV_X
+# `fail`, `?`, `r?.v`, and `unit` statement/expression spellings.
+fail "x"
+r?
+op?
+5?
+r?.v
+print("a")
+if c { print("a") }
+{ let a = 1 }
+loop { break }
 .A
 .V(1, 2)
 .None

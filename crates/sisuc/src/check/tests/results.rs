@@ -931,8 +931,14 @@ fn f() {\n    while let Ok(t) = next() {\n        let _ = t\n    }\n}\n",
 fn f() {\n    while let Ok(Some(t)) = next() {\n        let _ = t\n    }\n}\n",
         ),
         (
-            "let Ok else return",
-            "fn f(r: string | IoError) {\n    let Ok(t) = r else { return }\n    let _ = t\n}\n",
+            "while let short with ?",
+            "fn next() -> string? | IoError { Ok(None) }\n\
+fn f() -> unit | IoError {\n    while let t = next()? {\n        let _ = t\n    }\n}\n",
+        ),
+        (
+            "let Ok else fail",
+            "enum E: Error { Missing }\n\
+fn f(r: string | IoError) -> unit | E {\n    let Ok(t) = r else { fail E.Missing }\n    let _ = t\n}\n",
         ),
     ];
     // WHEN a pattern handles `Ok(...)` (or `Ok(Some(...))`) on a result
@@ -1064,6 +1070,50 @@ fn f() {\n    let mut x = load_opt() else { return }\n    x = Ok(None)\n    let 
     assert!(ds[0].fixes().is_empty(), "{ds:?}");
     assert!(ds[0].help().is_some(), "{ds:?}");
 
+    // WHEN `if let t = r` runs inside a result-returning function with plain success
+    // THEN E0131 offers both the safe `Ok(t)` fix and a `?` prose help
+    let row10 = format!(
+        "{stand_ins}\nfn f(r: string | IoError) -> unit | IoError {{\n    if let t = r {{\n        let _ = t\n    }}\n    Ok(print(\"x\"))\n}}\nfn main() {{}}\n"
+    );
+    let (_, ds) = checked(&row10);
+    assert_eq!(ds.len(), 1, "row 10: {ds:?}");
+    assert_eq!(ds[0].code(), Code::AlwaysMatches, "row 10: {ds:?}");
+    assert!(ds[0].help().is_some(), "row 10: {ds:?}");
+    assert_eq!(ds[0].fixes().len(), 1, "row 10: {ds:?}");
+    assert!(ds[0].fixes()[0].safe(), "row 10: {ds:?}");
+
+    // WHEN an optional success binds with a short pattern inside a result-returning function
+    // THEN E0131 offers prose help and no fix
+    for (name, body) in [
+        (
+            "row 11: if let optional in result fn",
+            "fn f(r: string? | IoError) -> unit | IoError {\n    if let t = r {\n        let _ = t\n    }\n    Ok(print(\"x\"))\n}\n",
+        ),
+        (
+            "row 12: let else optional in result fn",
+            "fn f(r: string? | IoError) -> unit | IoError {\n    let t = r else { return }\n    let _ = t\n}\n",
+        ),
+    ] {
+        let src = format!("{stand_ins}\n{body}fn main() {{}}\n");
+        let (_, ds) = checked(&src);
+        assert_eq!(ds.len(), 1, "{name}: {ds:?}");
+        assert_eq!(ds[0].code(), Code::AlwaysMatches, "{name}: {ds:?}");
+        assert!(ds[0].help().is_some(), "{name}: {ds:?}");
+        assert!(ds[0].fixes().is_empty(), "{name}: {:?}", ds[0].fixes());
+    }
+
+    // WHEN `let Ok(t) = r else { 0 }` runs in a result-returning function
+    // THEN E0172 reports at `}` with help naming `fail` (text pinned in `E0172-result.err`)
+    let row14 = format!(
+        "{stand_ins}\nfn f(r: string | IoError) -> unit | IoError {{\n    let Ok(t) = r else {{ 0 }}\n    let _ = t\n}}\nfn main() {{}}\n"
+    );
+    let (_, ds) = checked(&row14);
+    assert!(
+        ds.iter()
+            .any(|d| d.code() == Code::LetElseCanFinish && d.help().is_some()),
+        "row 14: {ds:?}"
+    );
+
     // WHEN a `match` on `string? | IoError` leaves out `Ok(None)`
     // THEN it reports `NonExhaustive`
     let match_src = format!(
@@ -1098,6 +1148,16 @@ fn printing_a_result_should_warn() {
         (
             "call expression has no path",
             "fn f(p: string) {\n    print(\"{total(p)}\")\n}\n",
+            "total(p)",
+        ),
+        (
+            "row 1: path in result fn",
+            "fn f(r: i64 | string) -> unit | string {\n    print(\"{r}\")\n}\n",
+            "r",
+        ),
+        (
+            "row 3: non-path call in result fn",
+            "fn f(p: string) -> unit | string {\n    print(\"{total(p)}\")\n}\n",
             "total(p)",
         ),
     ];
@@ -1139,6 +1199,16 @@ extend O {
             "statement",
             "fn f() {\n    save()\n    print(1)\n}\n",
             &["save()"][..],
+        ),
+        (
+            "statement in result fn",
+            "fn f() -> unit | string {\n    save()\n    print(1)\n}\n",
+            &["save()"][..],
+        ),
+        (
+            "method call statement (Ruling 34)",
+            "fn f(o: O) {\n    o.save()\n}\n",
+            &["o.save()"][..],
         ),
         (
             "if branches",

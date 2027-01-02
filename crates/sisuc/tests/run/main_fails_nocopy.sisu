@@ -1,0 +1,18 @@
+// GIVEN a `NoCopy` `Error` struct with a written `to_string` returned from `main`
+// WHEN the program runs
+// THEN stderr holds `error: moved` and it exits 1
+// exit: 1
+struct MoveErr: NoCopy, Error {
+    msg: string
+
+    fn to_string(self) -> string {
+        self.msg
+    }
+}
+
+fn main() -> unit | MoveErr {
+    let seed = read_line() ?? "moved"
+    if seed != "ok" {
+        fail MoveErr(msg: seed)
+    }
+}

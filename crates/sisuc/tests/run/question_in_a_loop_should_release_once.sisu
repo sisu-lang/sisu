@@ -1,0 +1,31 @@
+// `?` inside a loop releases loop-local counted values once on both success and failure exits.
+// GIVEN a loop that allocates a string and an array on each turn and checks `step(i, fail_at)?`
+// WHEN called once without failing and once failing mid-loop
+// THEN both calls return the expected result with no leak under Valgrind
+// args: x
+// o2-calls: main run_loop 2
+
+fn step(i: i64, fail_at: i64) -> i64 | string {
+    if i == fail_at {
+        fail "at-{i}"
+    }
+    i
+}
+
+fn run_loop(limit: i64, fail_at: i64) -> i64 | string {
+    let mut sum = 0
+    for i in 0..limit {
+        let name = "item-{i}"
+        let pair = [i, name.len()]
+        sum += step(i, fail_at)? + pair[0] + pair[1]
+    }
+    sum
+}
+
+fn main(args: [string]) {
+    let live = "after-loop"
+    let base = args.len()
+    print(run_loop(base + 4, 99)) // Ok(50): 5 turns (0..5), sum(2*i + 6) = 50
+    print(run_loop(base + 4, 3)) // Err("at-3")
+    print(live) // after-loop
+}

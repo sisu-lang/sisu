@@ -3887,3 +3887,58 @@ fn discarded_deep_index_chain_should_lower_with_single_check() {
         );
     }
 }
+
+/// GIVEN a function holding a string, an array, a copyable struct, and a `NoCopy` struct live
+/// across `g()?`
+/// WHEN lowered to MIR, ownership-placed, and checked by the certifier
+/// THEN certification succeeds and the failure return path releases every live counted local
+#[test]
+fn question_failure_should_release_each_local_once() {
+    let src = "\
+struct Boxed {
+    tag: string
+}
+struct Handle: NoCopy {
+    label: string
+}
+fn g(ok: bool) -> i64 | string {
+    if ok { Ok(1) } else { Err(\"no\") }
+}
+fn f(n: i64, ok: bool) -> i64 | string {
+    let text = \"text-{n}\"
+    let items = [n, n + 1]
+    let info = Boxed(tag: \"tag-{n}\")
+    let handle = Handle(label: \"handle-{n}\")
+    let v = g(ok)?
+    print(\"{text} {items.len()} {info.tag} {handle.label}\")
+    v
+}";
+    let program = checked(src);
+    let built = build(&program);
+    let bf = built
+        .functions
+        .iter()
+        .find(|f| f.name == "f")
+        .expect("`f` should exist");
+    assert_eq!(crate::mir::certify::certify(bf), Ok(()));
+    let printed = function(&print(&built, &program), "f");
+    let err_ret_blocks = bf
+        .blocks
+        .iter()
+        .filter(|b| matches!(b.term, Terminator::Return(Some(_))))
+        .count();
+    assert!(
+        err_ret_blocks >= 2,
+        "expected both success and failure return blocks in:\n{printed}"
+    );
+    let total_releases: usize = bf
+        .blocks
+        .iter()
+        .flat_map(|b| &b.stmts)
+        .filter(|s| matches!(s, Statement::Release(_)))
+        .count();
+    assert!(
+        total_releases >= 8,
+        "expected each of the 4 live counted locals released on both paths in:\n{printed}"
+    );
+}

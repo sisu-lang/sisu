@@ -710,9 +710,10 @@ impl<'a> Finder<'a> {
                 eff.promote_reads();
                 eff
             }
-            ExprKind::Unary { operand, .. } | ExprKind::Move { operand, .. } => {
-                self.visit_expr(operand)
-            }
+            ExprKind::Unary { operand, .. }
+            | ExprKind::Move { operand, .. }
+            | ExprKind::Fail { operand, .. }
+            | ExprKind::Try { operand, .. } => self.visit_expr(operand),
             ExprKind::Binary { op, lhs, rhs, .. } => self.visit_binary(*op, lhs, rhs),
             ExprKind::Coalesce { lhs, rhs, .. } => self.visit_coalesce(e.span, lhs, rhs),
             ExprKind::Compare { operands, .. } => self.visit_exprs(operands),

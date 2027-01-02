@@ -1308,6 +1308,12 @@ impl<'ctx> Codegen<'ctx, '_> {
                 }
             }
             Rvalue::ReadLine => self.read_line(),
+            Rvalue::MainFailed { lines, left_out } => {
+                let (lines_val, _) = self.operand(lines);
+                let (left_out_val, _) = self.operand(left_out);
+                self.emit_main_failed(lines_val, left_out_val);
+                return None;
+            }
             Rvalue::Out { .. } => {
                 unreachable!("`Statement::Assign` should handle `Rvalue::Out` directly")
             }
@@ -1731,9 +1737,66 @@ impl<'ctx> Codegen<'ctx, '_> {
             .into_pointer_value()
     }
 
+    /// Calls `sisu_main_failed` with the `(ptr, len)` pairs copied from `lines` (at most 33).
+    fn emit_main_failed(&self, lines: BasicValueEnum<'ctx>, left_out: BasicValueEnum<'ctx>) {
+        let i64_type = self.context.i64_type();
+        let ptr_type = self.context.ptr_type(AddressSpace::default());
+        let str_type = self
+            .context
+            .struct_type(&[ptr_type.into(), i64_type.into()], false);
+        let buf_type = str_type.array_type(33);
+        let buf = self.entry_alloca(buf_type.into(), "fail.lines");
+        let data = self.value_data(lines);
+        let raw_len = self.value_len(lines);
+        let cap = i64_type.const_int(33, false);
+        let over = self
+            .builder
+            .build_int_compare(IntPredicate::UGT, raw_len, cap, "over")
+            .expect(POSITIONED);
+        let count = self
+            .builder
+            .build_select(over, cap, raw_len, "count")
+            .expect(POSITIONED)
+            .into_int_value();
+        let elem_ty = self
+            .llvm_type(Type::STRING)
+            .expect("`string` should have an LLVM type");
+        self.count_loop(count, |index| {
+            let elem = self.load(elem_ty, self.element_ptr(Type::STRING, data, index));
+            let ptr = self.value_data(elem);
+            let len = self.value_len(elem);
+            #[expect(
+                unsafe_code,
+                reason = "inkwell marks `build_in_bounds_gep` unsafe for LLVM pointer bounds"
+            )]
+            // SAFETY: `count <= 33` and `index < count`, so `buf[index]` is within `[33 x Str]`.
+            let slot = unsafe {
+                self.builder
+                    .build_in_bounds_gep(str_type, buf, &[index], "str")
+                    .expect(POSITIONED)
+            };
+            let ptr_field = self
+                .builder
+                .build_struct_gep(str_type, slot, 0, "ptr")
+                .expect("`Str` should have field 0");
+            self.store(ptr_field, ptr.into());
+            let len_field = self
+                .builder
+                .build_struct_gep(str_type, slot, 1, "len")
+                .expect("`Str` should have field 1");
+            self.store(len_field, len.into());
+        });
+        let left_out_val = left_out.into_int_value();
+        self.call(
+            self.runtime("sisu_main_failed"),
+            &[buf.into(), count.into(), left_out_val.into()],
+        );
+    }
+
     /// `define i32 @main(i32 %argc, ptr %argv)`, which the C startup code calls: runs
-    /// `sisu.main`, passing it `args` when it takes them, flushes standard output, returns 0.
-    /// `sisu.main` owns `args` and releases it, as any counted parameter.
+    /// `mir.main` (`sisu.main`, or `sisu.$entry` when `main` returns `unit | E`), passing it
+    /// `args` when it takes them, flushes standard output, and returns its exit code.
+    /// The entry function owns `args` and releases it, as any counted parameter.
     fn c_main(&self) {
         let i32_type = self.context.i32_type();
         let ptr_type = self.context.ptr_type(AddressSpace::default());
@@ -1744,16 +1807,15 @@ impl<'ctx> Codegen<'ctx, '_> {
         );
         self.builder
             .position_at_end(self.context.append_basic_block(main, "entry"));
+        let main_id = self
+            .mir
+            .main
+            .map(FuncId)
+            .expect("the checker should reject a program without a `main` function");
         debug_assert!(
-            self.mir
-                .main
-                .is_none_or(|main| self.refers_only_to_exported(FuncId(main))),
+            self.refers_only_to_exported(main_id),
             "`main` is not defined in unit 0 and is not exported, so the link would fail"
         );
-        let sisu_main = self
-            .module
-            .get_function("sisu.main")
-            .expect("the checker should reject a program without a `main` function");
         let [count, strings] = [(0, "argc"), (1, "argv")].map(|(n, name)| {
             let param = main
                 .get_nth_param(n)
@@ -1762,12 +1824,6 @@ impl<'ctx> Codegen<'ctx, '_> {
             param
         });
         let args_type = Type::intern(TypeKind::Array(Type::STRING));
-        let main_id = self
-            .functions
-            .iter()
-            .position(|&f| f == sisu_main)
-            .map(FuncId)
-            .expect("`sisu.main` should be one of the program's functions");
         let entry = &self.mir.functions[main_id.0];
         let param_tys: Vec<Type> = entry.locals[..entry.params].iter().map(|p| p.ty).collect();
         let sig = CallSig::for_function(entry, &param_tys);
@@ -1790,7 +1846,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         };
         // A `mut` parameter of `main` mutates its slot in place. Nothing reads the final value,
         // so it is released after the call.
-        let _ = self.emit_call(CallTarget::Direct(main_id), &sig, None, &passed, None);
+        let result = self.emit_call(CallTarget::Direct(main_id), &sig, None, &passed, None);
         if let Some(slot) = mut_args_slot {
             self.release(self.load_words(slot, None), args_type);
         }
@@ -1799,9 +1855,14 @@ impl<'ctx> Codegen<'ctx, '_> {
         if self.rc_fault.is_some() {
             self.call(self.runtime("sisu_rc_check_exit"), &[]);
         }
-        self.builder
-            .build_return(Some(&i32_type.const_zero()))
-            .expect(POSITIONED);
+        let code = if entry.ret == Type::UNIT {
+            i32_type.const_zero()
+        } else {
+            result
+                .expect("`$entry` should return an `i32` exit code")
+                .into_int_value()
+        };
+        self.builder.build_return(Some(&code)).expect(POSITIONED);
     }
 
     /// Emits `store i8 1` into `@__sisu_cov[id]`.

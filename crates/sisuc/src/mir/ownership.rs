@@ -161,6 +161,10 @@ impl Placer<'_> {
             | Rvalue::Unary { operand: op, .. }
             | Rvalue::Print { operand: op, .. }
             | Rvalue::Dbg { operand: op, .. } => self.operand(op),
+            Rvalue::MainFailed { lines, left_out } => {
+                self.operand(lines);
+                self.operand(left_out);
+            }
             Rvalue::Copy(place) | Rvalue::Borrow(place) => self.place(place),
             Rvalue::CopyStr(_)
             | Rvalue::ByteStr(_)

@@ -95,11 +95,14 @@ joined by `|`. `if let` and `while let` take a pattern too, and so does
 The parser reads the value first, so a value that ends in `}` before `else` is
 E0173 with a fix that puts the value in `( )`. The parser keeps a pattern with
 no `else`; the checker reports it, as E0174 or by the value's type. `return`,
-`break` and `continue` are expressions, not statements. Each one takes
+`fail`, `break` and `continue` are expressions, not statements. Each one takes
 everything to its right that an expression can take, so
-`a ?? return b ?? c` is `a ?? return (b ?? c)`. A jump at the end of the header
-of an `if`, `while`, `for` or `match` that would take the body's `{` as its
-value is an error at the jump. A `name:` before
+`a ?? return b ?? c` is `a ?? return (b ?? c)`. Postfix `?` parses as `ExprKind::Try`. A `?` followed by `.` (with optional
+newlines between them) parses as `?.`. A lookahead leaves foreign ternary `? :`
+to the foreign-infix diagnostic. It keeps `x? - 1` and `x?[i]` as postfix `?`.
+An immediate `E0011` after `??` at the end of a line suggests `(x?)?`. A jump
+at the end of an `if`, `while`, `for` or `match` header is an error if it would
+take `{` as its value. A `name:` before
 `loop`, `while`, `while let` or `for` is a loop label, which stays open to the end of
 that loop's body; after `break` or `continue`, a name is the loop label when a
 loop around the jump has it, and otherwise begins the value
@@ -312,7 +315,15 @@ a second error type (`E0207`), `any Error` (`E0208`), and a non-`Error` right
 side (`E0154`). A plain value of type `T` lifts to one-layer `Ok`. `??`
 unwraps a result to its success or fallback (`T` or `never`). Short patterns
 in `if let`, `while let`, and `let ... else` report `E0131`. An unused result
-reports `E0209`. Printing a result directly warns with `W0015`. `print`, `eprint`, an
+reports `E0209`. Printing a result directly warns with `W0015`. `check/fail.rs` checks `fail`, `?`, and `?.` on results against the enclosing function or closure return type.
+`fail` or `?` on a result needs a result return type (`E0213`).
+`?` on an optional needs an optional return type (`E0214`).
+`?` on a plain value reports `E0215`. A missing `Convert<F>` reports `E0216`.
+It lowers `fail` to `return Err(conv(e))`, typed `never`.
+It lowers `?` to a `match` that returns early on `Err` or `None`, before `tir::Expr::exits` is set.
+When `main` returns `unit | E`, `build_entry` synthesizes a `$entry` wrapper (`tir::Program::entry`).
+The wrapper calls `main`. On `Err`, it collects `to_string()` and up to 32 `source()` texts, calls `ExprKind::MainFailed`, and returns `1`.
+On `Ok`, it returns `0`. `print`, `eprint`, an
 interpolation and `to_string()` use `Display`, `==` and `!=` use `Eq`, and `<`,
 `<=`, `>` and `>=` use `Ord`. The compiler generates conformances for
 numbers, `bool`, `char`, `string`, arrays, optionals, structs and enums. A type
@@ -402,7 +413,8 @@ The test branches between the take path and the copy path. Rule 6 in
 integer literals and branch guards on the edge into the take block. Parameter inference (`params.rs`,
 [ADR 0029](adr/0029-parameters-are-borrowed-unless-consumed.md)) then finds
 counted parameters that their functions only read. It marks them borrowed and
-passes those arguments in place. A function that tests an owned parameter with
+passes those arguments in place. It receives `main: Option<FuncId>` from
+`program.entry` (falling back to `f.name == "main"`). A function that tests an owned parameter with
 `match` or `if let` is lowered again. After `params::rewrite`, `mir/adapt.rs` builds fixed-ABI wrappers.
 Function-value thunks (`<name>.value`, or `<name>.value.<k>` for prelude
 functions) take an opaque `env` pointer. Each thunk releases copyable plain
@@ -481,8 +493,11 @@ becomes an LLVM function named `sisu.<name>`, and each method of a struct or an
 enum one named `sisu.<Type>.<method>`; an instantiation keeps the name `mono`
 gave it, as in `sisu.first<i64>`, `sisu.Stack<string>.peek` and
 `sisu.Celsius.Convert<Fahrenheit>.convert`. Codegen also emits a C `main` function. The C startup code calls it to run
-`sisu.main`, passing `args` (a `[string]` built from `argc` and `argv`) when
-`sisu.main` takes that parameter. In `CompileMode::Test` and `CompileMode::Verify`, unit 0 emits a C
+`mir.main` (`sisu.main`, or `sisu.$entry` when `main` returns `unit | E`). It
+passes `args` (a `[string]` built from `argc` and `argv`) when the entry
+function takes them, and returns its exit code. On a failing `main`,
+`Rvalue::MainFailed` copies up to 33 `(ptr, len)` pairs and calls
+`sisu_main_failed`. In `CompileMode::Test` and `CompileMode::Verify`, unit 0 emits a C
 `main` that calls `sisu_test_init` and dispatches one `@test` function by index.
 In `CompileMode::Verify`, unit 0 defines `@__sisu_cov` with external linkage
 and hidden visibility, and every other unit declares it. Integer overflow
@@ -732,7 +747,7 @@ lines, to panic and to allocate and free boxes, arrays and strings:
 `sisu_print_int`, `sisu_print_u64`, `sisu_print_f32`, `sisu_print_f64`, `sisu_print_bool`,
 `sisu_eprint_int`, `sisu_eprint_u64`, `sisu_eprint_f32`, `sisu_eprint_f64`, `sisu_eprint_bool`,
 `sisu_flush_stdout`, `sisu_panic`, `sisu_panic_message`, `sisu_panic_bounds`, `sisu_panic_shift`,
-`sisu_panic_assert`, `sisu_panic_assert_cmp`,
+`sisu_panic_assert`, `sisu_panic_assert_cmp`, `sisu_main_failed` (`exit.rs`),
 `sisu_alloc`, `sisu_realloc` and `sisu_free`. Each allocator archive also
 exports `sisu_alloc_small`, `sisu_alloc_fast`, and `sisu_free_fast` for the
 default fast path: `sisu-runtime-mimalloc` forwards them to `mi_malloc_small`,
