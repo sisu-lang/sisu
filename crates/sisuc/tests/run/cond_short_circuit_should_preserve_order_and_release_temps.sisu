@@ -63,4 +63,19 @@ fn main() {
 
     print(early_or(true))
     print(early_or(false))
+
+    let d1 = seed + "_d1"
+    let d2 = seed + "_d2"
+    let n = seed.len()
+    if n == 1 || n == 2 || n == 3 {
+        print("dying_then")
+    } else {
+        print("{d1}:{d2}")
+    }
+
+    let d3 = seed + "_d3"
+    let d4 = seed + "_d4"
+    if n == 1 && n == 2 && n == 3 {
+        print("{d3}:{d4}")
+    }
 }

@@ -6,18 +6,12 @@ use crate::mir::nonneg::{NONNEG_STEPS, analyze};
 fn nonneg_of(src: &str, name: &str) -> (Vec<bool>, Function) {
     let program = checked(src);
     let mir = build(&program);
-    let f = mir
-        .functions
-        .iter()
-        .find(|f| f.name == name)
-        .unwrap_or_else(|| panic!("no function {name}"));
-    let flags = analyze(f, &mir.functions, &program);
     let idx = mir
         .functions
         .iter()
-        .position(|g| g.name == name)
-        .expect("function should exist");
-    let _ = f;
+        .position(|f| f.name == name)
+        .unwrap_or_else(|| panic!("no function {name}"));
+    let flags = analyze(&mir.functions[idx], &mir.functions, &program);
     (flags, mir.functions.into_iter().nth(idx).expect("function"))
 }
 
@@ -152,16 +146,29 @@ fn nonneg_should_propagate_or_constraints_for_bit_and() {
 
 #[test]
 fn nonneg_should_scale_near_linearly_on_copy_chain() {
-    // GIVEN a chain of `n` `i64` locals copying from a non-negative base and a negative tail
-    // WHEN `mir::nonneg::analyze` runs for doubling sizes
-    // THEN `NONNEG_STEPS` grows near-linearly
+    // GIVEN `Add` chains (`v1..vn`, `u1..un`) and `BitAnd` `OrConstraint` locals
+    // (`w_i = v_i & u_i`) initialized from `0`, then conditionally disqualified AFTER the chains
+    // WHEN `mir::nonneg::analyze` runs Pass 2 and Pass 3 propagation for doubling sizes
+    // THEN `v{n}` and `w{n}` are disqualified and `NONNEG_STEPS` grows near-linearly
     assert_near_linear_at(16, |n| {
-        let mut src = String::from("fn chain(p: i64) -> i64 {\n    let mut v0 = p\n");
+        let mut src = String::from(
+            "fn chain(p: i64, flag: bool) -> i64 {\n\
+                let mut v0 = 0\n\
+                let mut u0 = 0\n",
+        );
         for i in 1..=n {
             let prev = i - 1;
             let _ = writeln!(src, "    let v{i} = v{prev} + 1");
+            let _ = writeln!(src, "    let u{i} = u{prev} + 1");
+            let _ = writeln!(src, "    let w{i} = v{i} & u{i}");
         }
-        let _ = writeln!(src, "    v{n}\n}}");
+        src.push_str(
+            "    if flag {\n\
+                v0 = p\n\
+                u0 = p\n\
+            }\n",
+        );
+        let _ = writeln!(src, "    v{n} + w{n}\n}}");
         let program = checked(&src);
         let mir = build(&program);
         let f = mir
@@ -171,7 +178,17 @@ fn nonneg_should_scale_near_linearly_on_copy_chain() {
             .expect("chain should exist");
         NONNEG_STEPS.with(|c| c.set(0));
         let flags = analyze(f, &mir.functions, &program);
-        assert!(flags.iter().all(|&b| !b));
+        for tail in [format!("v{n}"), format!("w{n}")] {
+            let idx = f
+                .locals
+                .iter()
+                .position(|l| l.name.as_deref() == Some(tail.as_str()))
+                .unwrap_or_else(|| panic!("no local {tail}"));
+            assert!(
+                !flags[idx],
+                "{tail} should be disqualified by Pass 3 propagation"
+            );
+        }
         NONNEG_STEPS.with(std::cell::Cell::get)
     });
 }

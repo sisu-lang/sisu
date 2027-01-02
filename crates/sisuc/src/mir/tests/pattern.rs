@@ -1,3 +1,5 @@
+use std::fmt::Write;
+
 use super::*;
 use crate::mir::lower::PROBED;
 
@@ -1350,7 +1352,7 @@ fn t() {
 }
 ";
     let mir = verify_mir(src);
-    for (name, min_covers) in [("check_and", 4), ("check_or", 4), ("check_nested_is", 6)] {
+    for (name, expected_covers) in [("check_and", 5), ("check_or", 5), ("check_nested_is", 9)] {
         let f = func(&mir, name);
         let covers = f
             .blocks
@@ -1358,11 +1360,117 @@ fn t() {
             .flat_map(|b| &b.stmts)
             .filter(|s| matches!(s, Statement::Cover(_)))
             .count();
-        assert!(
-            covers >= min_covers,
-            "expected at least {min_covers} cover points in {name}, got {covers}:\n{f:?}"
+        assert_eq!(
+            covers, expected_covers,
+            "expected {expected_covers} cover points in {name}, got {covers}:\n{f:?}"
         );
     }
+}
+
+fn release_count(f: &Function) -> usize {
+    f.blocks
+        .iter()
+        .flat_map(|b| &b.stmts)
+        .filter(|s| matches!(s, Statement::Release(_)))
+        .count()
+}
+
+#[test]
+fn cond_or_with_dying_strings_should_hoist_shared_edge_releases() {
+    // GIVEN `k = 20` uncounted integer `||` tests and `m = 30` strings used only in `else`
+    // WHEN MIR lowering and drop placement run
+    // THEN shared releases entering `then` are hoisted instead of duplicated `k * m` times
+    let k = 20;
+    let m = 30;
+    let mut src = String::from("fn prod(a: i64, seed: string) -> i64 {\n");
+    for i in 0..m {
+        let _ = writeln!(src, "    let s{i} = seed + \"{i}\"");
+    }
+    let cond = (0..k)
+        .map(|i| format!("a == {i}"))
+        .collect::<Vec<_>>()
+        .join(" || ");
+    let used = (0..m)
+        .map(|i| format!("s{i}.len()"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let _ = writeln!(
+        src,
+        "    if {cond} {{\n        1\n    }} else {{\n        {used}\n    }}\n}}"
+    );
+    let _ = writeln!(src, "fn main() {{\n    print(prod(5, \"x\"))\n}}");
+
+    let f = built_function(&src, "prod");
+    let releases = release_count(&f);
+    assert!(
+        releases <= 2 * m + 10,
+        "expected O(m) releases (<= {}), got {releases} (naive k*m = {})",
+        2 * m + 10,
+        k * m,
+    );
+}
+
+#[test]
+fn cond_and_no_else_with_dying_strings_should_hoist_shared_edge_releases() {
+    // GIVEN `k = 20` uncounted integer `&&` tests with no `else` and `m = 30` strings used only
+    // in `then`
+    // WHEN MIR lowering and drop placement run
+    // THEN false edges share a dedicated `else` block instead of `join` so releases hoist once
+    let k = 20;
+    let m = 30;
+    let mut src = String::from("fn prod_and(a: i64, seed: string) -> i64 {\n");
+    for i in 0..m {
+        let _ = writeln!(src, "    let s{i} = seed + \"{i}\"");
+    }
+    let cond = (0..k)
+        .map(|i| format!("a == {i}"))
+        .collect::<Vec<_>>()
+        .join(" && ");
+    let used = (0..m)
+        .map(|i| format!("s{i}.len()"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let _ = writeln!(
+        src,
+        "    let mut out = 0\n    if {cond} {{\n        out = {used}\n    }}\n    out\n}}"
+    );
+    let _ = writeln!(src, "fn main() {{\n    print(prod_and(5, \"x\"))\n}}");
+
+    let f = built_function(&src, "prod_and");
+    let releases = release_count(&f);
+    assert!(
+        releases <= 2 * m + 10,
+        "expected O(m) releases (<= {}), got {releases} (naive k*m = {})",
+        2 * m + 10,
+        k * m,
+    );
+}
+
+#[test]
+fn cond_or_over_counted_strings_should_release_linearly() {
+    // GIVEN `n = 20` string equality operands joined by `||`
+    // WHEN MIR lowering and drop placement run
+    // THEN the condition falls back to linear short-circuit lowering with O(n) releases
+    let n = 20;
+    let mut src = String::from("fn ors(seed: string) -> i64 {\n");
+    for i in 0..n {
+        let _ = writeln!(src, "    let s{i} = seed + \"{i}\"");
+    }
+    let cond = (0..n)
+        .map(|i| format!("s{i} == \"a{i}\""))
+        .collect::<Vec<_>>()
+        .join(" || ");
+    let _ = writeln!(src, "    if {cond} {{ 1 }} else {{ 0 }}\n}}");
+    let _ = writeln!(src, "fn main() {{\n    print(ors(\"x\"))\n}}");
+
+    let f = built_function(&src, "ors");
+    let releases = release_count(&f);
+    assert!(
+        releases <= 4 * n,
+        "expected O(n) releases (<= {}), got {releases} (quadratic n*(n-1)/2 = {})",
+        4 * n,
+        n * (n - 1) / 2,
+    );
 }
 
 fn cond_expr_mut<'a>(program: &'a mut tir::Program, name: &str) -> &'a mut tir::Expr {

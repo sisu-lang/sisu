@@ -11399,10 +11399,10 @@ fn main(args: [string]) {\n\
 }
 
 #[test]
-fn bounds_check_should_keep_check_for_projected_place_and_negative_constant_index() {
+fn bounds_check_should_use_unsigned_compare_for_field_and_negative_index() {
     // GIVEN array indexing with a struct field `xs[s.idx]` and a negative constant `xs[-1]`
     // WHEN compiled to LLVM IR
-    // THEN both functions retain `@sisu_panic_bounds`
+    // THEN both functions use unsigned `icmp uge i64` and retain `@sisu_panic_bounds`
     let src = "struct S { idx: i64 }\n\
 fn proj(xs: [i64], s: S) -> i64 { xs[s.idx] }\n\
 fn neg(xs: [i64]) -> i64 { xs[-1] }\n\
@@ -11417,6 +11417,14 @@ fn main() {\n\
         assert!(
             body.contains("@sisu_panic_bounds("),
             "{name} should retain @sisu_panic_bounds:\n{body}"
+        );
+        assert!(
+            body.contains("icmp uge i64 "),
+            "{name} should use unsigned bounds check:\n{body}"
+        );
+        assert!(
+            !body.contains("icmp sge i64 "),
+            "{name} should not use signed bounds check:\n{body}"
         );
     }
 }
