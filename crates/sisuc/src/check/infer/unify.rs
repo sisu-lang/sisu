@@ -9,7 +9,10 @@ use super::{
     BIND_CIRCLE_STEPS, OBLIGATION_VISITS, OPEN_CHILD_STEPS, SPECULATIVE_MATCH_STEPS,
     SPECULATIVE_SUBST_STEPS, UNIFY_ASSOC_STEPS, UNIFY_WAKE_STEPS, UNIFY_WORK_STEPS,
 };
-use super::{Kind, LiteralCheck, LiteralEntry, Root, Table, Undo, UseConflict, Waiting, nominal};
+use super::{
+    Kind, LiteralCheck, LiteralEntry, LocalKind, MarkLocal, Root, Table, Undo, UseConflict,
+    Waiting, nominal,
+};
 use crate::conformance::{BudgetExhausted, spend_budget};
 use crate::source::Span;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
@@ -704,8 +707,8 @@ impl Table {
             (TypeKind::Infer(l), TypeKind::Infer(r)) => {
                 let (l_root, r_root) = (self.find(l.0), self.find(r.0));
                 let (l_known, r_known) = (self.sets.root(l_root), self.sets.root(r_root));
-                let pick_right = (!l_known.of_local && r_known.of_local)
-                    || (l_known.of_local == r_known.of_local
+                let pick_right = (!l_known.of_local() && r_known.of_local())
+                    || (l_known.of_local() == r_known.of_local()
                         && l_known.bound.is_none()
                         && r_known.bound.is_some());
                 if pick_right {
@@ -742,8 +745,8 @@ impl Table {
     ) -> Option<ConflictHint> {
         match (outer, local) {
             (Some(outer), Some(local))
-                if !self.sets.root(self.find(outer.var.0)).of_local
-                    && self.sets.root(self.find(local.var.0)).of_local =>
+                if !self.sets.root(self.find(outer.var.0)).of_local()
+                    && self.sets.root(self.find(local.var.0)).of_local() =>
             {
                 Some(local)
             }
@@ -779,7 +782,7 @@ impl Table {
                 size: was.size + other.size,
                 kind,
                 bound: None,
-                of_local: was.of_local || other.of_local,
+                local: was.local.max(other.local),
                 poisoned: was.poisoned || other.poisoned,
                 reported: was.reported || other.reported,
                 conflict: was.conflict.or(other.conflict),
@@ -916,14 +919,21 @@ impl Table {
             return true;
         }
         self.set_bound_use(root, at);
-        if known.of_local {
-            let owner = self.slots[root as usize].owner;
-            self.mark_local_in(ty, owner, owner.map(|_| at));
+        match known.local {
+            LocalKind::NonLocal => {}
+            LocalKind::DeferredJoin => {
+                let owner = self.slots[root as usize].owner;
+                self.mark_local_as(ty, MarkLocal::Deferred, owner, owner.map(|_| at));
+            }
+            LocalKind::UserLocal => {
+                let owner = self.slots[root as usize].owner;
+                self.mark_local_as(ty, MarkLocal::Promote, owner, owner.map(|_| at));
+            }
         }
         if ty.holds_infer()
             && let Some(origin) = self.slots[root as usize].literal_origin
         {
-            let local = known.of_local || !self.holds_non_local(ty);
+            let local = known.of_local() || !self.holds_non_local(ty);
             if local {
                 self.pending_local_origins.push((ty, origin));
             } else {
@@ -934,7 +944,7 @@ impl Table {
         if known.reported && ty.holds_infer() {
             self.mark_reported(ty);
         }
-        let use_at = (known.of_local && at != Span::new(0, 0)).then_some(at);
+        let use_at = (known.of_local() && at != Span::new(0, 0)).then_some(at);
         let introduced_open = ty.holds_infer();
         let mut at_node = root;
         loop {

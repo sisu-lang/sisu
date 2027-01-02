@@ -39,7 +39,7 @@ mod tests;
 pub(super) use defaulting::DefaultingCache;
 #[cfg(test)]
 use defaulting::{DefaultMatchState, GenericPatTrie, MAX_PAT_TRIE_NODES};
-use sets::{Root, Sets};
+use sets::{LocalKind, Root, Sets};
 use shape::push_outside_roots;
 pub(super) use shape::{
     AlphaMap, BindingHead, LiveAnyDag, PendingWatches, alpha_eq_args, binding_head, can_fill_clash,
@@ -320,13 +320,19 @@ struct Obligation {
     dirty_any: bool,
 }
 
-/// What `mark_local_in` has already propagated through a cached type.
+/// What `mark_local_as` has already propagated through a cached type.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum LocalMark {
-    /// Marked `of_local`, with no owning local yet.
-    Marked,
-    /// Marked `of_local`, with an owning local already propagated.
-    Owned,
+struct LocalMark {
+    promoted: bool,
+    owned: bool,
+}
+
+/// How `mark_local_as` updates each reachable open root's `LocalKind`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum MarkLocal {
+    Deferred,
+    Local,
+    Promote,
 }
 
 /// What a rollback undoes, most recent last.
@@ -400,9 +406,10 @@ enum Undo {
         was: Option<usize>,
         added: bool,
     },
-    /// `root` received the `of_local` mark.
+    /// `root` changed its `LocalKind`.
     Local {
         root: u32,
+        was: LocalKind,
         stamp: usize,
     },
     /// `ty` entered or updated its earliest owner position in `Table::local_marked`.
@@ -509,9 +516,9 @@ pub(super) struct Table {
     next_held_id: u32,
     /// Maps each live held argument's ID to its current index in `held`.
     held_index: FxHashMap<u32, usize>,
-    /// Interned types walked by `mark_local`, with whether an owner already walked them.
+    /// Interned types that `mark_local_as` walked, storing each type's `(promoted, owned)` state.
     local_marked: FxHashMap<Type, LocalMark>,
-    /// Deferred `(ty, owner)` propagations skipped when `local_marked` already held `Owned`.
+    /// Deferred `(ty, owner)` propagations queued when `LocalMark.owned` is already true.
     pending_owners: Vec<(Type, LocalOwner)>,
     /// Deferred `(ty, origin)` propagations whose targets hold only local open variables, flushed
     /// at function end.
@@ -652,7 +659,7 @@ impl Table {
             return;
         }
         let owner = (!decl.in_prelude()).then_some(LocalOwner { name, decl, ty });
-        self.mark_local_in(ty, owner, None);
+        self.mark_local_as(ty, MarkLocal::Local, owner, None);
     }
 
     fn set_owner(&mut self, root: u32, owner: LocalOwner) {
@@ -817,7 +824,7 @@ impl Table {
         for i in mark.0..len {
             let root = self.find(self.touched[i]);
             let known = self.sets.root(root);
-            if known.bound.is_none() && known.kind == Kind::Int && known.of_local {
+            if known.bound.is_none() && known.kind == Kind::Int && known.of_local() {
                 let stamp = self.sets.set_root(
                     root,
                     Root {
@@ -1111,9 +1118,13 @@ impl Table {
     }
 
     fn fresh_id(&mut self, kind: Kind, origin: Span) -> u32 {
+        self.fresh_id_with_local(kind, origin, LocalKind::NonLocal)
+    }
+
+    fn fresh_id_with_local(&mut self, kind: Kind, origin: Span, local: LocalKind) -> u32 {
         #[cfg(test)]
         MADE.set(MADE.get() + 1);
-        let id = self.sets.push(kind);
+        let id = self.sets.push(kind, local);
         self.slots.push(Slot {
             next: id,
             origin,
@@ -1131,6 +1142,12 @@ impl Table {
     /// A new variable of `kind`, made at `origin`. Its type is `Infer(id)`.
     pub(super) fn fresh(&mut self, kind: Kind, origin: Span) -> Type {
         Type::intern(TypeKind::Infer(InferId(self.fresh_id(kind, origin))))
+    }
+
+    /// A new `Any` variable for a deferred-join placeholder at `origin`.
+    pub(super) fn fresh_deferred_join(&mut self, origin: Span) -> Type {
+        let id = self.fresh_id_with_local(Kind::Any, origin, LocalKind::DeferredJoin);
+        Type::intern(TypeKind::Infer(InferId(id)))
     }
 
     /// A new `Any` variable from a source literal (`[]` or `None`) at `origin`.
@@ -1523,10 +1540,10 @@ impl Table {
                         None => self.open_spans.remove(&at),
                     };
                 }
-                Undo::Local { root, stamp } => {
+                Undo::Local { root, was, stamp } => {
                     let known = self.sets.root(root);
                     let root_was = Root {
-                        of_local: false,
+                        local: was,
                         ..known
                     };
                     self.sets.restore_root(root, root_was, stamp);
@@ -1687,7 +1704,17 @@ impl Table {
             return;
         }
         for root in self.open_roots(ty) {
-            if !self.sets.root(root).of_local {
+            if !self.sets.root(root).of_local() {
+                self.poison_root(root);
+            }
+        }
+    }
+
+    /// Each non-local or deferred-join variable in `ty` reports nothing more; user locals keep
+    /// reporting.
+    pub(super) fn poison_deferred_join(&mut self, ty: Type) {
+        for root in self.open_roots(ty) {
+            if self.sets.root(root).local != LocalKind::UserLocal {
                 self.poison_root(root);
             }
         }
@@ -1701,7 +1728,7 @@ impl Table {
         let mut roots = self.open_roots(ty);
         roots.retain(|&root| {
             let known = self.sets.root(root);
-            known.kind == Kind::Any && !known.poisoned && !known.reported && !known.of_local
+            known.kind == Kind::Any && !known.poisoned && !known.reported && !known.of_local()
         });
         roots
     }
@@ -1736,7 +1763,7 @@ impl Table {
             let known = self.sets.root(root);
             if known.bound.is_none()
                 && known.kind == Kind::Any
-                && known.of_local
+                && known.of_local()
                 && !known.poisoned
                 && !known.reported
             {
@@ -1752,7 +1779,7 @@ impl Table {
         let mut found = Vec::new();
         for root in self.open_roots(ty) {
             let known = self.sets.root(root);
-            let skip = skip_local && known.of_local;
+            let skip = skip_local && known.of_local();
             if known.kind == Kind::Any && !known.poisoned && !known.reported && !skip {
                 found.push(self.unsettled_entry(root, !skip_local));
                 self.poison_root(root);
@@ -1784,7 +1811,7 @@ impl Table {
             return Vec::new();
         }
         let mut roots = self.open_roots(ty);
-        roots.retain(|&root| !self.sets.root(root).of_local);
+        roots.retain(|&root| !self.sets.root(root).of_local());
         roots
     }
 
@@ -2168,7 +2195,7 @@ impl Table {
         };
         let root = id.0;
         let known = self.sets.root(root);
-        if known.kind != Kind::Integer || !known.of_local || self.root_first_use(root).is_some() {
+        if known.kind != Kind::Integer || !known.of_local() || self.root_first_use(root).is_some() {
             return None;
         }
         known.earliest_literal

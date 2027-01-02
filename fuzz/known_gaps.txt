@@ -74,6 +74,7 @@ check/infer.rs	<sisuc::check::infer::KahnRootKey as core::cmp::PartialEq>::eq
 check/infer.rs	<sisuc::check::infer::KahnRootKey as core::hash::Hash>::hash
 check/infer.rs	<sisuc::check::infer::Table>::default_numeric_ty
 check/infer.rs	<sisuc::check::infer::Table>::find_root
+check/infer.rs	<sisuc::check::infer::Table>::fresh_deferred_join
 check/infer.rs	<sisuc::check::infer::Table>::obligation_info
 check/infer.rs	<sisuc::check::infer::Table>::pair_reported_open
 check/infer.rs	<sisuc::check::infer::Table>::slice_reported_open
@@ -105,7 +106,6 @@ check/infer/defaulting.rs	<sisuc::check::infer::Table>::walk_assoc_roots
 check/infer/defaulting.rs	<sisuc::check::infer::defaulting::GenericPatTrie>::insert
 check/infer/defaulting.rs	<sisuc::check::infer::defaulting::GenericPatTrie>::query
 check/infer/resolve.rs	<sisuc::check::infer::Table>::holds_open_any
-check/infer/resolve.rs	<sisuc::check::infer::Table>::mark_local
 check/infer/shape.rs	<sisuc::check::infer::shape::PendingWatches>::advance_after_settled
 check/infer/shape.rs	sisuc::check::infer::shape::outside_roots
 check/infer/shape.rs	sisuc::check::infer::shape::push_outside_roots

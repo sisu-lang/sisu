@@ -12,6 +12,14 @@ use std::cell::Cell;
 use super::{Kind, LiteralCheck};
 use crate::tir::Type;
 
+/// Which kind of local ownership an inference root carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum LocalKind {
+    NonLocal,
+    DeferredJoin,
+    UserLocal,
+}
+
 /// What is known of the set of variables that one root stands for.
 #[derive(Clone, Copy)]
 pub(super) struct Root {
@@ -19,8 +27,8 @@ pub(super) struct Root {
     pub(super) size: u32,
     pub(super) kind: Kind,
     pub(super) bound: Option<Type>,
-    /// A local without a written type holds this set.
-    pub(super) of_local: bool,
+    /// Local ownership kind of this set.
+    pub(super) local: LocalKind,
     /// A failed use reached the set: it reports nothing more.
     pub(super) poisoned: bool,
     /// `write_back` has dealt with the set.
@@ -29,6 +37,13 @@ pub(super) struct Root {
     pub(super) conflict: Option<u32>,
     /// Earliest integer literal attached to this set in source order, if any.
     pub(super) earliest_literal: Option<LiteralCheck>,
+}
+
+impl Root {
+    /// Whether this root belongs to a local or deferred-join placeholder.
+    pub(super) fn of_local(self) -> bool {
+        self.local != LocalKind::NonLocal
+    }
 }
 
 #[derive(Default)]
@@ -45,8 +60,8 @@ pub(super) struct Sets {
 }
 
 impl Sets {
-    /// A new variable of `kind`, in a set of its own: its id.
-    pub(super) fn push(&mut self, kind: Kind) -> u32 {
+    /// A new variable of `kind` and `local` ownership, in a set of its own: its id.
+    pub(super) fn push(&mut self, kind: Kind, local: LocalKind) -> u32 {
         let id = u32::try_from(self.parents.len())
             .expect("a function should make fewer than 2^32 variables");
         self.parents.push(Cell::new(id));
@@ -54,7 +69,7 @@ impl Sets {
             size: 1,
             kind,
             bound: None,
-            of_local: false,
+            local,
             poisoned: false,
             reported: false,
             conflict: None,

@@ -1243,9 +1243,9 @@ fn table_queries_should_handle_concrete_poisoned_and_snapshot_states() {
         ty: shared,
         decl: at(10),
     };
-    table.mark_local_in(shared, Some(late), None);
+    table.mark_local_as(shared, MarkLocal::Local, Some(late), None);
     let snap = table.snapshot();
-    table.mark_local_in(shared, Some(early), None);
+    table.mark_local_as(shared, MarkLocal::Local, Some(early), None);
     assert_eq!(
         table.first_open_any_owner(shared).map(|(_, owner)| owner),
         Some(early)
@@ -1346,8 +1346,9 @@ fn table_filters_occurs_and_write_back_edges_should_handle_all_states() {
     let local_v = table.fresh(Kind::Any, at(5));
     table.poison(poisoned_v);
     table.mark_reported(reported_v);
-    table.mark_local_in(
+    table.mark_local_as(
         local_v,
+        MarkLocal::Local,
         Some(LocalOwner {
             name: Symbol::intern("loc"),
             ty: local_v,
@@ -1371,8 +1372,9 @@ fn table_filters_occurs_and_write_back_edges_should_handle_all_states() {
     // `local_settled_uses` deduplicates distinct variables sharing one unified root.
     let dup_a = table.fresh(Kind::Any, at(6));
     let dup_b = table.fresh(Kind::Any, at(7));
-    table.mark_local_in(
+    table.mark_local_as(
         dup_a,
+        MarkLocal::Local,
         Some(LocalOwner {
             name: Symbol::intern("dup"),
             ty: dup_a,
@@ -1488,8 +1490,8 @@ fn table_clash_rollback_pending_owners_and_literal_edges_should_handle_all_state
         decl: at(15),
     };
     let pend_snap = table.snapshot();
-    table.mark_local_in(pend_v, Some(late_owner), None);
-    table.mark_local_in(pend_v, Some(early_owner), None);
+    table.mark_local_as(pend_v, MarkLocal::Local, Some(late_owner), None);
+    table.mark_local_as(pend_v, MarkLocal::Local, Some(early_owner), None);
     assert_eq!(
         table.first_open_any_owner(pend_v).map(|(_, owner)| owner),
         Some(early_owner)
@@ -1509,8 +1511,9 @@ fn table_mismatch_conflict_preference_and_literal_order_should_handle_edge_cases
     let mut table = Table::default();
     // `find_mismatch_var` returns `None` when a bound local root has no recorded `first_use`.
     let unbound_use_v = table.fresh(Kind::Any, at(14));
-    table.mark_local_in(
+    table.mark_local_as(
         unbound_use_v,
+        MarkLocal::Local,
         Some(LocalOwner {
             name: Symbol::intern("nou"),
             ty: unbound_use_v,
@@ -1536,8 +1539,9 @@ fn table_mismatch_conflict_preference_and_literal_order_should_handle_edge_cases
     // `pick_conflict` prefers a local conflict over a non-local one when unifying a pair.
     let nl_v = table.fresh(Kind::Any, at(16));
     let loc_v = table.fresh(Kind::Any, at(17));
-    table.mark_local_in(
+    table.mark_local_as(
         loc_v,
+        MarkLocal::Local,
         Some(LocalOwner {
             name: Symbol::intern("pref"),
             ty: loc_v,
