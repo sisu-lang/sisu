@@ -531,10 +531,10 @@ fn main() {
 - A short pattern on a result in `if let`, `while let`, or `let ... else` is an error. Write `Ok(...)` or `Err(...)`. [E0131](../diagnostics/E0131.md)
 - An unused result is an error. Write `let _ = e` to ignore it on purpose. [E0209](../diagnostics/E0209.md)
 - Printing a result directly builds with a warning. [W0015](../diagnostics/W0015.md)
-- `fail e` returns `Err(e)` from the enclosing function, and `r?` passes a failure up on a result or `None` on an optional. `fail` or `?` on a result outside a result-returning function is an error. [E0210](../diagnostics/E0210.md)
-- `?` on an optional outside an optional-returning function is an error. [E0211](../diagnostics/E0211.md)
-- `?` on a value that is neither a result nor an optional is an error. [E0212](../diagnostics/E0212.md)
-- `fail` or `?` with no `Convert<F>` to the enclosing error type is an error. [E0213](../diagnostics/E0213.md)
+- `fail e` returns `Err(e)` from the enclosing function, and `r?` passes a failure up on a result or `None` on an optional. `fail` or `?` on a result outside a result-returning function is an error. [E0213](../diagnostics/E0213.md)
+- `?` on an optional outside an optional-returning function is an error. [E0214](../diagnostics/E0214.md)
+- `?` on a value that is neither a result nor an optional is an error. [E0215](../diagnostics/E0215.md)
+- `fail` or `?` with no `Convert<F>` to the enclosing error type is an error. [E0216](../diagnostics/E0216.md)
 - `main` can return `unit | E`. On failure, it writes its error chain to standard error and exits with code 1. Any other result type or return type is an error. [E0029](../diagnostics/E0029.md)
 
 ```sisu

@@ -1,22 +1,10 @@
-// GIVEN two user error types with no `Convert` conformance
-// WHEN `?` converts `ParseError` to `LoadError`
-// THEN E0213 suggests writing an `extend` block for `Convert`
-enum ParseError: Error {
-    Bad
-}
-
-enum LoadError: Error {
-    Missing
-}
-
-fn parse() -> i64 | ParseError {
-    Err(ParseError.Bad)
-}
-
-fn load() -> i64 | LoadError {
-    parse()?
+// GIVEN a plain function returning `i64`
+// WHEN it runs `fail "x"`
+// THEN E0213 reports the error with a prose help and no fix
+fn f() -> i64 {
+    fail "x"
 }
 
 fn main() {
-    print(load() ?? 0)
+    print(f())
 }

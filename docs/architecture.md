@@ -316,9 +316,9 @@ side (`E0154`). A plain value of type `T` lifts to one-layer `Ok`. `??`
 unwraps a result to its success or fallback (`T` or `never`). Short patterns
 in `if let`, `while let`, and `let ... else` report `E0131`. An unused result
 reports `E0209`. Printing a result directly warns with `W0015`. `check/fail.rs` checks `fail`, `?`, and `?.` on results against the enclosing function or closure return type.
-`fail` or `?` on a result needs a result return type (`E0210`).
-`?` on an optional needs an optional return type (`E0211`).
-`?` on a plain value reports `E0212`. A missing `Convert<F>` reports `E0213`.
+`fail` or `?` on a result needs a result return type (`E0213`).
+`?` on an optional needs an optional return type (`E0214`).
+`?` on a plain value reports `E0215`. A missing `Convert<F>` reports `E0216`.
 It lowers `fail` to `return Err(conv(e))`, typed `never`.
 It lowers `?` to a `match` that returns early on `Err` or `None`, before `tir::Expr::exits` is set.
 When `main` returns `unit | E`, `build_entry` synthesizes a `$entry` wrapper (`tir::Program::entry`).

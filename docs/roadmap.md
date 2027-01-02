@@ -88,7 +88,7 @@ before milestone 9.
   results. A plain value lifts to one-layer `Ok`, and `if let`, `while let` and
   `let ... else` require `Ok(...)` or `Err(...)` (`E0131`). A result has one
   error type (`E0207`) and rejects `any Error` (`E0208`). Unused results are
-  errors (`E0209`), invalid `fail` or `?` are errors (`E0210` to `E0213`), and
+  errors (`E0209`), invalid `fail` or `?` are errors (`E0213` to `E0216`), and
   printing a result warns (`W0015`). `main` can return `unit | E`. On failure,
   it writes `error: ` and up to 32 `caused by:` lines from `source()` to
   standard error and exits with code 1. `AnyError`, `.context()`, `@from`,

@@ -1,12 +1,12 @@
-error[E0213]: `?` cannot turn `ParseError` into `LoadError`
-  --> E0213.sisu:14:12
-   |
-13 | fn load() -> i64 | LoadError {
-   |              --------------- `load` returns `i64 | LoadError`
-14 |     parse()?
-   |            ^ fails with `ParseError`
-   |
-   = help: `extend ParseError: Convert<LoadError> { fn convert(self) -> LoadError { ... } }`
+error[E0213]: `fail` needs a function that returns a result; `parse` returns `i64`
+ --> E0213.sisu:2:5
+  |
+1 | fn parse() -> i64 {
+  |               --- `parse` returns `i64`
+2 |     fail "bad input"
+  |     ^^^^ `parse` cannot fail
+  |
+  = help: change the return type to `i64 | string`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0213

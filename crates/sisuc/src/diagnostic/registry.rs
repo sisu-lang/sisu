@@ -261,10 +261,10 @@ codes! {
     OneErrorType = "E0207",
     CatchAllSpelling = "E0208",
     UnusedResult = "E0209",
-    CannotFail = "E0210",
-    QuestionOnOptional = "E0211",
-    QuestionOnPlain = "E0212",
-    NoConversion = "E0213",
+    CannotFail = "E0213",
+    QuestionOnOptional = "E0214",
+    QuestionOnPlain = "E0215",
+    NoConversion = "E0216",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -2878,7 +2878,7 @@ pub(crate) enum CannotFailTarget {
     UnannotatedClosure,
 }
 
-/// Help variant for `NoConversion` (`E0213`).
+/// Help variant for `NoConversion` (`E0216`).
 #[derive(Clone)]
 pub(crate) enum NoConversionHelp {
     Bound {

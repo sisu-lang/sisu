@@ -605,7 +605,7 @@ fn load_str() -> i64 | string {{
     }
 
     // WHEN a plain closure sits inside a failing outer function
-    // THEN `fail` targets the closure and reports E0210 without a fix
+    // THEN `fail` targets the closure and reports E0213 without a fix
     let plain_in_failing = format!(
         "{header}
 fn outer() -> i64 | string {{
@@ -625,7 +625,7 @@ fn main() {{}}
     assert!(d.fixes().is_empty(), "{d:?}");
 
     // WHEN unannotated or open-return-type closures use `fail` or `?`
-    // THEN each reports E0210 or E0211 with annotation help and no fix
+    // THEN each reports E0213 or E0214 with annotation help and no fix
     let err_rows = [
         (
             "unannotated fail",
@@ -855,7 +855,7 @@ enum W<T>: Error {
     }
 
     // WHEN `fail` runs in a plain function on a `never` operand
-    // THEN it reports E0210 without a type-name help suggestion
+    // THEN it reports E0213 without a type-name help suggestion
     let never_plain =
         format!("{header}fn f() -> i64 {{\n    fail (return 0)\n}}\nfn main() {{}}\n");
     let d = single_code(
@@ -867,7 +867,7 @@ enum W<T>: Error {
     assert!(d.help().is_none(), "{d:?}");
 
     // WHEN `fail` runs in a plain function on an open-inference operand
-    // THEN it reports E0210 without a type-name help suggestion
+    // THEN it reports E0213 without a type-name help suggestion
     let open_plain = format!("{header}fn f() -> i64 {{\n    fail W.Empty\n}}\nfn main() {{}}\n");
     let (_, ds) = checked(&open_plain);
     let cannot_fail: Vec<_> = ds.iter().filter(|d| d.code() == Code::CannotFail).collect();
@@ -938,7 +938,7 @@ fn make_int_w<T>(x: T) -> i64 | WrapErr<T> {
     single_code("open generic try", &open_src, Code::CannotInfer, "make_w");
 
     // WHEN `make_int_w(1)?` defaults `?int` to `i64` before failing conversion to `string`
-    // THEN it reports E0213
+    // THEN it reports E0216
     let defaulted_src =
         format!("{header}fn f() -> i64 | string {{\n    make_int_w(1)?\n}}\nfn main() {{}}\n");
     single_code(

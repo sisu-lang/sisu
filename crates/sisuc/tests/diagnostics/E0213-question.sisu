@@ -1,0 +1,18 @@
+// GIVEN a plain function returning `i64`
+// WHEN it applies `?` to a result
+// THEN E0213 reports that the function cannot fail with prose help and no fix
+enum ParseError: Error {
+    Bad
+}
+
+fn parse() -> i64 | ParseError {
+    Err(ParseError.Bad)
+}
+
+fn f() -> i64 {
+    parse()?
+}
+
+fn main() {
+    print(f())
+}
