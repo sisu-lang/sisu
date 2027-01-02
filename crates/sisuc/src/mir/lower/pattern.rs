@@ -1657,6 +1657,7 @@ impl Lowering<'_> {
     pub(super) fn lower_if_clause(
         &mut self,
         clause: &crate::tir::CondClause,
+        multi_clause: bool,
         frames: &mut Vec<ClauseCleanup>,
         guarded_to_clear: &mut Vec<LocalId>,
         seeds: &mut Vec<(LocalId, Vec<(Inline, usize)>)>,
@@ -1670,26 +1671,27 @@ impl Lowering<'_> {
                 } else {
                     None
                 };
-                let direct_else = else_id.is_none() && frames.is_empty();
+                let direct_else = else_id.is_none()
+                    && frames.is_empty()
+                    && !(multi_clause && is_compound_branch_expr(expr));
                 let mut then_bb = None;
                 let mut fail_bb = if direct_else { *else_entry } else { None };
-                let (then_reached, else_reached) = if is_compound_branch_expr(expr)
-                    && expr_touches_counted(expr, &self.locals, self.program)
-                {
-                    let Some(cond) = self.operand(expr) else {
-                        return false;
+                let (then_reached, else_reached) =
+                    if is_compound_branch_expr(expr) && self.mentions.touches_counted(expr) {
+                        let Some(cond) = self.operand(expr) else {
+                            return false;
+                        };
+                        let t = *then_bb.get_or_insert_with(|| self.new_block());
+                        let e = *fail_bb.get_or_insert_with(|| self.new_block());
+                        self.terminate(Terminator::Branch {
+                            cond,
+                            then: t,
+                            else_: e,
+                        });
+                        (true, true)
+                    } else {
+                        self.lower_cond_branch(expr, &mut then_bb, &mut fail_bb)
                     };
-                    let t = *then_bb.get_or_insert_with(|| self.new_block());
-                    let e = *fail_bb.get_or_insert_with(|| self.new_block());
-                    self.terminate(Terminator::Branch {
-                        cond,
-                        then: t,
-                        else_: e,
-                    });
-                    (true, true)
-                } else {
-                    self.lower_cond_branch(expr, &mut then_bb, &mut fail_bb)
-                };
                 if else_reached && let Some(fb) = fail_bb {
                     if direct_else {
                         *else_entry = Some(fb);
@@ -1941,27 +1943,6 @@ fn is_compound_branch_expr(expr: &Expr) -> bool {
             ..
         }
     )
-}
-
-/// Returns whether any expression node inside `expr` has a counted type or names a counted local.
-fn expr_touches_counted(
-    expr: &Expr,
-    locals: &[crate::mir::Local],
-    program: &crate::tir::Program,
-) -> bool {
-    let mut found = false;
-    expr.visit_nodes(&mut |node| {
-        if found {
-            return;
-        }
-        if let crate::tir::Node::Expr(e) = node
-            && (e.ty.is_counted(&program.enums, &program.structs)
-                || matches!(e.kind, ExprKind::Local(id) if locals.get(id.0).is_some_and(|l| l.counted)))
-        {
-            found = true;
-        }
-    });
-    found
 }
 
 /// Committed scope entries for one `let`-chain clause and its lazy cleanup block.
