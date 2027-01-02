@@ -8444,3 +8444,422 @@ fn main() {{
         .collect();
     assert!(errs.len() >= 6, "bad deferred joins: {ds:?}");
 }
+
+type WantedSpan = (Code, (usize, usize, &'static str));
+type SpanRow = (&'static str, &'static str, &'static [WantedSpan]);
+
+fn assert_deferred_join_rows(rows: &[SpanRow]) {
+    for &(row, src, expected) in rows {
+        let wanted: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, (line, col, _))| (code, (line, col)))
+            .collect();
+        codes_row(row, src, &wanted);
+        let ds = diags(src);
+        let spans: Vec<_> = ds
+            .iter()
+            .map(|d| {
+                let (line, col) = at(src, d.span());
+                (d.code(), (line, col, &src[d.span().range()]))
+            })
+            .collect();
+        assert_eq!(spans, expected, "row `{row}` span text mismatch");
+    }
+}
+
+const UNSETTLED_DEFERRED_JOIN_ROWS: &[SpanRow] = &[
+    (
+        "chained_coalesce_same_open_local",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let v = get_item(a)
+    let v2 = get_item(a)
+    let _z = v ?? v2 ?? \"x\"
+}
+",
+        &[(Code::CannotInfer, (4, 13, "None"))],
+    ),
+    (
+        "chained_coalesce_open_array_local",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T) -> T.Item? { None }
+fn main() {
+    let a = []
+    let v = get_item(a[0])
+    let v2 = get_item(a[0])
+    let _z = v ?? v2 ?? \"x\"
+}
+",
+        &[(Code::CannotInfer, (4, 13, "[]"))],
+    ),
+    (
+        "three_level_chained_coalesce",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let v = get_item(a)
+    let v2 = get_item(a)
+    let v3 = get_item(a)
+    let _z = v ?? v2 ?? v3 ?? \"x\"
+}
+",
+        &[(Code::CannotInfer, (4, 13, "None"))],
+    ),
+    (
+        "split_coalesce_deferred_placeholder",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let v = get_item(a)
+    let v2 = get_item(a)
+    let u = v2 ?? \"x\"
+    let _z = v ?? u
+}
+",
+        &[(Code::CannotInfer, (4, 13, "None"))],
+    ),
+    (
+        "deferred_if_else_joined_with_assoc",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let v = get_item(a)
+    let v2 = get_item(a)
+    let u = if true { v2 } else { Some(\"x\") }
+    let _z = [v, u]
+}
+",
+        &[(Code::CannotInfer, (4, 13, "None"))],
+    ),
+    (
+        "deferred_array_joined_with_assoc",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let v = get_item(a)
+    let v2 = get_item(a)
+    let u = [v2, Some(\"x\")]
+    let _z = [v, u[0]]
+}
+",
+        &[(Code::CannotInfer, (4, 13, "None"))],
+    ),
+    (
+        "deferred_match_joined_with_assoc",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let v = get_item(a)
+    let u = match true {
+        true => v
+        false => Some(\"x\")
+    }
+    let _z = [v, u]
+}
+",
+        &[(Code::CannotInfer, (4, 13, "None"))],
+    ),
+    (
+        "deferred_loop_joined_with_assoc",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let v = get_item(a)
+    let u = loop {
+        if true { break v }
+        break Some(\"x\")
+    }
+    let _z = [v, u]
+}
+",
+        &[(Code::CannotInfer, (4, 13, "None"))],
+    ),
+    (
+        "deferred_placeholder_united_with_same_local",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let v = get_item(a)
+    let u = v ?? \"x\"
+    let _z = [a, Some(u)]
+}
+",
+        &[(Code::CannotInfer, (4, 13, "None"))],
+    ),
+    (
+        "user_local_bound_to_nested_optional_placeholder",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let v = get_item(a)
+    let u = v ?? \"x\"
+    let _z = [a, Some(Some(u))]
+}
+",
+        &[(Code::CannotInfer, (4, 13, "None"))],
+    ),
+    (
+        "user_local_bound_to_array_of_placeholder",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let v = get_item(a)
+    let u = v ?? \"x\"
+    let _z = [a, Some([u])]
+}
+",
+        &[(Code::CannotInfer, (4, 13, "None"))],
+    ),
+    (
+        "user_local_bound_to_wrap_of_placeholder",
+        "\
+interface Has { type Item }
+struct Wrap<X> { x: X }
+extend<X> Wrap<X>: Has { type Item = X }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let v = get_item(a)
+    let u = v ?? \"x\"
+    let _z = [a, Some(Wrap(x: u))]
+}
+",
+        &[(Code::CannotInfer, (9, 23, "Wrap"))],
+    ),
+    (
+        "chained_coalesce_two_distinct_open_locals",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let b = None
+    let v = get_item(a)
+    let v2 = get_item(b)
+    let _z = v ?? v2 ?? \"x\"
+}
+",
+        &[
+            (Code::CannotInfer, (4, 13, "None")),
+            (Code::CannotInfer, (5, 13, "None")),
+        ],
+    ),
+    (
+        "deferred_placeholder_united_with_second_local",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let b = None
+    let v = get_item(a)
+    let u = v ?? \"x\"
+    let _z = [b, Some(u)]
+}
+",
+        &[
+            (Code::CannotInfer, (4, 13, "None")),
+            (Code::CannotInfer, (5, 13, "None")),
+        ],
+    ),
+    (
+        "second_local_bound_to_nested_optional_placeholder",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let b = None
+    let v = get_item(a)
+    let u = v ?? \"x\"
+    let _z = [b, Some(Some(u))]
+}
+",
+        &[
+            (Code::CannotInfer, (4, 13, "None")),
+            (Code::CannotInfer, (5, 13, "None")),
+        ],
+    ),
+];
+
+const UNSETTLED_DEFERRED_JOIN_CONTROL_ROWS: &[SpanRow] = &[
+    (
+        "single_deferred_coalesce, unchanged",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let v = get_item(a)
+    let _z = v ?? \"x\"
+}
+",
+        &[(Code::CannotInfer, (4, 13, "None"))],
+    ),
+    (
+        "two_deferred_joins_united, unchanged",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let v = get_item(a)
+    let u1 = v ?? \"x\"
+    let u2 = v ?? \"y\"
+    let _z = [u1, u2]
+}
+",
+        &[(Code::CannotInfer, (4, 13, "None"))],
+    ),
+    (
+        "deferred_placeholder_through_generic_id, unchanged",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let a = None
+    let v = get_item(a)
+    let u = v ?? \"x\"
+    let _w = id(u)
+}
+",
+        &[(Code::CannotInfer, (5, 13, "None"))],
+    ),
+    (
+        "deferred_placeholder_joined_with_none, unchanged",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let v = get_item(a)
+    let u = v ?? \"x\"
+    let _z = [u, None]
+}
+",
+        &[(Code::CannotInfer, (4, 13, "None"))],
+    ),
+    (
+        "chained_deferred_watching_deferred, unchanged",
+        "\
+interface Has { type Item }
+interface Has2 { type Item }
+fn step1<T: Has>(_a: T?) -> T.Item? { None }
+fn step2<T: Has2>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let v1 = step1(a)
+    let u1 = v1 ?? None
+    let v2 = step2(u1)
+    let _u2 = v2 ?? \"x\"
+}
+",
+        &[(Code::CannotInfer, (6, 13, "None"))],
+    ),
+    (
+        "deferred_placeholder_in_pair_with_open_none, unchanged",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+struct Pair<A, B> { x: A; y: B }
+fn main() {
+    let a = None
+    let v = get_item(a)
+    let u = v ?? \"x\"
+    let _p = Pair(x: u, y: None)
+}
+",
+        &[
+            (Code::CannotInfer, (5, 13, "None")),
+            (Code::CannotInfer, (8, 14, "Pair")),
+        ],
+    ),
+    (
+        "watched_local_type_mismatch_suppresses_cascade, unchanged",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let b = None
+    let v = get_item(a)
+    let u = v ?? \"x\"
+    let _z = [b, Some(u)]
+    let _bad: i64 = a
+}
+",
+        &[(Code::Mismatch, (9, 21, "a"))],
+    ),
+    (
+        "settled_deferred_join_mismatch_suppresses_cascade, unchanged",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+struct Boxed {}
+extend Boxed: Has { type Item = i64 }
+fn takes(_b: Boxed?) {}
+fn main() {
+    let a = None
+    let b = None
+    let v = get_item(a)
+    let u = v ?? \"x\"
+    let _z = [b, Some(u)]
+    takes(a)
+    let _box = Boxed()
+}
+",
+        &[(Code::Mismatch, (10, 15, "??"))],
+    ),
+];
+
+#[test]
+fn unsettled_deferred_join_teardown_should_not_poison_user_locals() {
+    assert_deferred_join_rows(UNSETTLED_DEFERRED_JOIN_ROWS);
+}
+
+#[test]
+fn unsettled_deferred_join_controls_should_stay_unchanged() {
+    assert_deferred_join_rows(UNSETTLED_DEFERRED_JOIN_CONTROL_ROWS);
+    clean_row(
+        "settled_chained_coalesce_valid, unchanged",
+        "\
+interface Has { type Item }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+struct Boxed {}
+extend Boxed: Has { type Item = string }
+fn takes(_b: Boxed?) {}
+fn main() {
+    let a = None
+    let v = get_item(a)
+    let v2 = get_item(a)
+    let z = v ?? v2 ?? \"x\"
+    takes(a)
+    let _b = Boxed()
+    print(z)
+}
+",
+    );
+}
