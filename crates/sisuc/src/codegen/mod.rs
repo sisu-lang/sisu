@@ -95,8 +95,9 @@ thread_local! {
     static TAIL_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
-/// The largest alignment that `sisu_alloc_small`, `sisu_alloc_fast`, and `sisu_free_fast`
-/// support: every supported allocator guarantees at least 8-byte alignment for non-zero blocks.
+/// The largest alignment that `sisu_alloc_small`, `sisu_alloc_fast`, `sisu_alloc_zeroed`, and
+/// `sisu_free_fast` support: every supported allocator guarantees at least 8-byte alignment for
+/// non-zero blocks.
 const FAST_ALLOC_MAX_ALIGN: u64 = 8;
 
 /// Word multiple of `TargetData` pointer width that `sisu_alloc_small` accepts (`128 * ptr_size`,
@@ -534,7 +535,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         if self.mut_params.get(local.0).copied().unwrap_or(false)
             && layout::three_words(self.types[local.0])
         {
-            return self.load_words(ptr, None);
+            return self.load_words(self.types[local.0], ptr, None);
         }
         // Name the load after the local (the slot pointer carries its name).
         let name = ptr.get_name().to_string_lossy();
@@ -652,6 +653,27 @@ impl<'ctx> Codegen<'ctx, '_> {
             .into_pointer_value()
     }
 
+    /// Allocates a zero-initialized block of `size` bytes (alignment at most 8) through
+    /// `sisu_alloc_zeroed`. Callers must ensure `--rc-checks` is off and `size > 0`.
+    pub(super) fn emit_alloc_zeroed(&self, size: IntValue<'ctx>, name: &str) -> PointerValue<'ctx> {
+        debug_assert!(
+            self.rc_fault.is_none(),
+            "`emit_alloc_zeroed` must not be called under `--rc-checks`"
+        );
+        debug_assert!(
+            size.get_zero_extended_constant() != Some(0),
+            "`emit_alloc_zeroed` requires `size > 0`"
+        );
+        let callee = self.runtime("sisu_alloc_zeroed");
+        self.builder
+            .build_call(callee, &[size.into()], name)
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("an allocation function should return a pointer")
+            .into_pointer_value()
+    }
+
     /// Frees a block of `size` bytes with alignment `align` at `ptr`.
     pub(super) fn emit_free(
         &self,
@@ -668,8 +690,9 @@ impl<'ctx> Codegen<'ctx, '_> {
         }
     }
 
-    /// Whether `align` qualifies for `sisu_alloc_small`, `sisu_alloc_fast`, and `sisu_free_fast`.
-    fn uses_fast_alloc(&self, align: IntValue<'ctx>) -> bool {
+    /// Whether `align` qualifies for `sisu_alloc_small`, `sisu_alloc_fast`, `sisu_alloc_zeroed`,
+    /// and `sisu_free_fast`.
+    pub(super) fn uses_fast_alloc(&self, align: IntValue<'ctx>) -> bool {
         self.rc_fault.is_none()
             && align
                 .get_zero_extended_constant()
@@ -1044,8 +1067,8 @@ impl<'ctx> Codegen<'ctx, '_> {
                 else {
                     unreachable!("lowering should check only an element place")
                 };
-                let (address, _, tag) = self.address(place.local, array, true);
-                let len = self.load_len(address, tag);
+                let (address, array_ty, tag) = self.address(place.local, array, true);
+                let len = self.load_len(array_ty, address, tag);
                 let (index, _) = self.operand(index);
                 self.check_bounds(len, index.into_int_value(), *span);
             }
@@ -1621,10 +1644,14 @@ impl<'ctx> Codegen<'ctx, '_> {
             }
             Projection::Index { index, span } => {
                 // `tag` is the tag of the array's own place, the step before this one.
-                let data = self.load_data(cursor.address, cursor.tag);
+                let data = self.load_data(cursor.ty, cursor.address, cursor.tag);
                 let index = self.operand(index).0.into_int_value();
                 if checked {
-                    self.check_bounds(self.load_len(cursor.address, cursor.tag), index, *span);
+                    self.check_bounds(
+                        self.load_len(cursor.ty, cursor.address, cursor.tag),
+                        index,
+                        *span,
+                    );
                 }
                 let element = element_of(cursor.ty);
                 (
@@ -1693,7 +1720,11 @@ impl<'ctx> Codegen<'ctx, '_> {
             match projection {
                 Projection::Index { index, span } if i >= skip => {
                     let index = self.operand(index).0.into_int_value();
-                    self.check_bounds(self.load_len(cursor.address, cursor.tag), index, *span);
+                    self.check_bounds(
+                        self.load_len(cursor.ty, cursor.address, cursor.tag),
+                        index,
+                        *span,
+                    );
                     self.unique(cursor.address, cursor.ty);
                 }
                 Projection::Box => self.box_unique(cursor.address, cursor.ty),
@@ -1712,23 +1743,27 @@ impl<'ctx> Codegen<'ctx, '_> {
         }
     }
 
-    /// The first element of the array at `address`, tagged `tag` when its place has one.
+    /// The first element of the array of type `ty` at `address`, tagged `tag` when its place has
+    /// one.
     fn load_data(
         &self,
+        ty: Type,
         address: PointerValue<'ctx>,
         tag: Option<MetadataValue<'ctx>>,
     ) -> PointerValue<'ctx> {
-        self.load_word(address, 1, "data", tag).into_pointer_value()
+        self.load_word(ty, address, 1, "data", tag)
+            .into_pointer_value()
     }
 
-    /// The length of the array at `address`, tagged `tag` when its place has one, and marked as
-    /// `mark_len` does.
+    /// The length of the array or string of type `ty` at `address`, tagged `tag` when its place
+    /// has one, and marked as `mark_len_range` does.
     fn load_len(
         &self,
+        ty: Type,
         address: PointerValue<'ctx>,
         tag: Option<MetadataValue<'ctx>>,
     ) -> IntValue<'ctx> {
-        self.load_word(address, 2, "len", tag).into_int_value()
+        self.load_word(ty, address, 2, "len", tag).into_int_value()
     }
 
     /// The pointer at `address`: an object, or the block of an array or a string.
@@ -1854,7 +1889,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         // so it is released after the call.
         let result = self.emit_call(CallTarget::Direct(main_id), &sig, None, &passed, None);
         if let Some(slot) = mut_args_slot {
-            self.release(self.load_words(slot, None), args_type);
+            self.release(self.load_words(args_type, slot, None), args_type);
         }
         // `print` buffers; this delivers what is left, or panics if standard output fails.
         self.call(self.runtime("sisu_flush_stdout"), &[]);

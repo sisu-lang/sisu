@@ -8,7 +8,10 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-stacker = "0.1.25"
+# `libc` is always `#![no_std]` even with its default `std` feature, which `sisuc` and `stacker`
+# already turn on; keeping defaults avoids a feature mismatch in `architecture`'s feature check.
+libc = "0.2.192"
+psm = "0.1.32"
 
 [lints]
 workspace = true

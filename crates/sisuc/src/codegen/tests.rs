@@ -4881,39 +4881,52 @@ fn main(args: [string]) {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// An array is three scalar parameters, and its length has the range of a length. Once the slots
-/// are values, the body of `len` is the length parameter itself: it loads nothing.
+/// An array is three scalar parameters, and its length has the per-element range of a length. Once
+/// the slots are values, the body of `len` is the length parameter itself: it loads nothing.
 ///
 /// ```text
-/// GIVEN a function that takes an array and returns its length
+/// GIVEN a function that takes an `[i64]` array or a zero-sized `[Empty]` array
 /// WHEN it is compiled and its slots become values
-/// THEN it takes ptr, ptr and an i64 that is noundef and in [0, 2^63), and its body has no load
+/// THEN `[i64]` gets `range(i64 0, 1152921504606846973)`, `[Empty]` keeps 2^63, and `f` has no load
 /// ```
 #[test]
 fn array_parameter_should_be_three_scalars_with_a_ranged_length() {
     let context = Context::create();
     let module = optimized_at(
         &context,
-        "fn f(xs: [i64]) -> i64 {\n    xs.len()\n}\n\nfn main() {\n    print(f([1]))\n}",
+        "struct Empty {}\n\
+fn f(xs: [i64]) -> i64 {\n    xs.len()\n}\n\
+fn g(xs: [Empty]) -> i64 {\n    xs.len()\n}\n\
+fn main() {\n    print(f([1]))\n    print(g([Empty()]))\n}",
         OptLevel::O0,
     );
-    // `mem2reg` only, so that `f` stays a function and its slots become values.
+    // `mem2reg` only, so that `f` and `g` stay functions and their slots become values.
     let ir = module.print_to_string().to_string();
-    let header = ir
+    let header_f = ir
         .lines()
         .find(|line| line.contains("@sisu.f("))
         .unwrap_or_else(|| panic!("no `f` in\n{ir}"));
-    // LLVM prints the exclusive bound 2^63 as an `i64`, which is -9223372036854775808.
+    // `i64` elements have size 8, align 8, header offset 24: `largest() + 1 = 1152921504606846973`.
     assert!(
-        header.contains("(ptr ") && header.contains(", ptr "),
-        "{header}"
+        header_f.contains("(ptr ") && header_f.contains(", ptr "),
+        "{header_f}"
     );
     assert!(
-        header.contains("i64 noundef range(i64 0, -9223372036854775808)"),
-        "{header}"
+        header_f.contains("i64 noundef range(i64 0, 1152921504606846973)"),
+        "{header_f}"
     );
-    let body = function_body(&ir, "@sisu.f(");
-    assert!(!body.contains("load "), "{body}");
+    let body_f = function_body(&ir, "@sisu.f(");
+    assert!(!body_f.contains("load "), "{body_f}");
+
+    let header_g = ir
+        .lines()
+        .find(|line| line.contains("@sisu.g("))
+        .unwrap_or_else(|| panic!("no `g` in\n{ir}"));
+    // Zero-sized elements keep `[0, 2^63)`, printed by LLVM as `-9223372036854775808`.
+    assert!(
+        header_g.contains("i64 noundef range(i64 0, -9223372036854775808)"),
+        "{header_g}"
+    );
 }
 
 /// An optional array keeps its `None` in a null block: it is the same three words, and `None` is
@@ -4973,8 +4986,8 @@ fn a_barred_partition_should_make_its_array_unique_once() {
     assert!(bounds <= 2, "{bounds} bounds checks in\n{partition}");
 }
 
-/// `[true; n]` and `[b; n]` fill with one `memset` at `-O2`, as `[0; n]` does: the fill stores
-/// a byte, which LLVM's loop-idiom pass turns into a `memset`, and an `i1` store it does not.
+/// `[true; n]` and `[b; n]` fill with one `memset` at `-O2`: the non-zero fill path stores a byte,
+/// which LLVM's loop-idiom pass turns into a `memset`, and an `i1` store it does not.
 #[test]
 fn a_bool_fill_should_be_a_memset_at_o2() {
     let context = Context::create();
@@ -8817,8 +8830,154 @@ fn fast_alloc_should_pick_small_for_bounded_constants_and_fast_for_large_or_dyna
     assert!(
         !checked.contains("@sisu_alloc_small(")
             && !checked.contains("@sisu_alloc_fast(")
+            && !checked.contains("@sisu_alloc_zeroed(")
             && !checked.contains("@sisu_free_fast("),
         "{checked}"
+    );
+}
+
+/// GIVEN functions filling scalar arrays (`[i64]`, `[f64]`, `[f32]`, `[bool]`, `[char]`)
+///   and a non-scalar array (`[string]`)
+/// WHEN compiled without `--rc-checks`
+/// THEN each scalar fill helper branches on all-zero bits and calls `@sisu_alloc_zeroed` with no
+///   fill loop, while `[string]` does not call `@sisu_alloc_zeroed`.
+/// Float fills bitcast before comparing, so `-0.0` stays on the loop path.
+/// The declaration carries `allockind("alloc,zeroed")` and `"alloc-family"="sisu-fast"`.
+/// AND under `--rc-checks`, no call to `@sisu_alloc_zeroed` is emitted
+#[test]
+fn zeroed_array_fill_should_use_alloc_zeroed_for_zero_scalar_fillers() {
+    let context = Context::create();
+    let src = "\
+fn ints(n: i64) -> [i64] { [0; n] }
+fn f64s(n: i64) -> [f64] { [0.0; n] }
+fn f32s(n: i64) -> [f32] { [0.0; n] }
+fn bools(n: i64) -> [bool] { [false; n] }
+fn chars(n: i64) -> [char] { ['\\0'; n] }
+fn strings(n: i64) -> [string] { [\"\"; n] }
+fn main() {}
+";
+    let ir = compiled(&context, src).print_to_string().to_string();
+    let zeroed_decl = ir
+        .lines()
+        .find(|line| line.starts_with("declare ") && line.contains("@sisu_alloc_zeroed("))
+        .unwrap_or_else(|| panic!("missing @sisu_alloc_zeroed declaration in\n{ir}"));
+    let group = zeroed_decl
+        .split_whitespace()
+        .last()
+        .filter(|tok| tok.starts_with('#'))
+        .unwrap_or_else(|| panic!("missing attribute group on {zeroed_decl}"));
+    let attrs = ir
+        .lines()
+        .find(|line| line.starts_with(&format!("attributes {group} =")))
+        .unwrap_or_else(|| panic!("missing {group} body in\n{ir}"));
+    assert!(attrs.contains("allockind(\"alloc,zeroed\")"), "{attrs}");
+    assert!(attrs.contains("\"alloc-family\"=\"sisu-fast\""), "{attrs}");
+
+    for (symbol, bitcast) in [
+        ("sisu_rc.fill.[i64]", None),
+        ("sisu_rc.fill.[f64]", Some("bitcast double")),
+        ("sisu_rc.fill.[f32]", Some("bitcast float")),
+        ("sisu_rc.fill.[bool]", None),
+        ("sisu_rc.fill.[char]", None),
+    ] {
+        let header = ir
+            .lines()
+            .find(|line| line.starts_with("define ") && line.contains(&format!("@\"{symbol}\"(")))
+            .unwrap_or_else(|| panic!("missing @\"{symbol}\" in\n{ir}"));
+        let body = function_body(&ir, header);
+        if let Some(cast) = bitcast {
+            assert!(body.contains(cast), "{symbol}: missing {cast:?} in\n{body}");
+        }
+        assert!(
+            body.contains("icmp uge i64") && body.contains(", 131072"),
+            "{symbol}: missing 128 KiB size threshold guard in\n{body}"
+        );
+        let (_, after_zero) = body
+            .split_once("fill.zero:")
+            .unwrap_or_else(|| panic!("{symbol}: missing fill.zero block in\n{body}"));
+        let (zero_block, _) = after_zero
+            .split_once("fill.nonzero:")
+            .unwrap_or_else(|| panic!("{symbol}: missing fill.nonzero block in\n{body}"));
+        assert!(
+            zero_block.contains("call ptr @sisu_alloc_zeroed("),
+            "{symbol}: fill.zero did not call @sisu_alloc_zeroed:\n{zero_block}"
+        );
+        assert!(
+            !zero_block.contains("array.head:"),
+            "{symbol}: fill.zero should not contain a fill loop:\n{zero_block}"
+        );
+    }
+
+    let strings_header = ir
+        .lines()
+        .find(|line| line.starts_with("define ") && line.contains("@\"sisu_rc.fill.[string]\"("))
+        .unwrap_or_else(|| panic!("missing @\"sisu_rc.fill.[string]\" in\n{ir}"));
+    let strings_body = function_body(&ir, strings_header);
+    assert!(
+        !strings_body.contains("@sisu_alloc_zeroed("),
+        "non-scalar [string] fill must not call @sisu_alloc_zeroed:\n{strings_body}"
+    );
+    assert!(
+        strings_body.contains("call ptr @sisu_alloc_fast("),
+        "non-scalar [string] fill should call @sisu_alloc_fast:\n{strings_body}"
+    );
+
+    let checked = compiled_with(&context, src, true)
+        .print_to_string()
+        .to_string();
+    assert!(
+        !checked.contains("@sisu_alloc_zeroed("),
+        "--rc-checks must not call @sisu_alloc_zeroed:\n{checked}"
+    );
+    assert!(
+        function_body(
+            &checked,
+            "define internal { ptr, ptr, i64 } @\"sisu_rc.fill.[i64]\"("
+        )
+        .contains("call ptr @sisu_alloc("),
+        "{checked}"
+    );
+}
+
+/// GIVEN constant small zero fill `[0; 10]`, large zero fill `[0; 20_000]`, and large
+///   negative-zero fill `[-0.0; 20_000]`
+/// WHEN optimized at `-O2`
+/// THEN the small fill calls `@sisu_alloc_fast` and not `@sisu_alloc_zeroed`.
+/// The large zero fill calls `@sisu_alloc_zeroed` without `memset`.
+/// The large `-0.0` fill does not call `@sisu_alloc_zeroed`.
+#[test]
+fn zeroed_array_fill_should_gate_alloc_zeroed_by_size_at_o2() {
+    let context = Context::create();
+    let optimize_src = |src: &str| {
+        optimized_at(&context, src, OptLevel::O2)
+            .print_to_string()
+            .to_string()
+    };
+
+    let small = optimize_src("fn main() { print([0; 10]) }");
+    assert!(
+        !small.contains("@sisu_alloc_zeroed("),
+        "small zero fill should not call @sisu_alloc_zeroed at -O2:\n{small}"
+    );
+    assert!(
+        small.contains("@sisu_alloc_fast("),
+        "small zero fill should call @sisu_alloc_fast at -O2:\n{small}"
+    );
+
+    let large = optimize_src("fn main() { print([0; 20_000]) }");
+    assert!(
+        large.contains("@sisu_alloc_zeroed("),
+        "large zero fill should call @sisu_alloc_zeroed at -O2:\n{large}"
+    );
+    assert!(
+        !large.contains("llvm.memset"),
+        "large zero fill should not emit memset at -O2:\n{large}"
+    );
+
+    let neg = optimize_src("fn main() { print([-0.0; 20_000]) }");
+    assert!(
+        !neg.contains("@sisu_alloc_zeroed("),
+        "large -0.0 fill should not call @sisu_alloc_zeroed at -O2:\n{neg}"
     );
 }
 
@@ -10686,8 +10845,8 @@ fn main() {
     assert_no_indirect_calls(body);
 }
 
-/// Summing an array through a generic `Iterable` bound must lower without struct `phi` nodes,
-/// bounds-check panics, or un-unrolled loop bodies at `-O2`.
+/// Summing an array through a generic `Iterable` bound removes struct `phi` nodes and
+/// bounds-check panics at `-O2`, and unrolls on x86-64.
 #[test]
 fn iterable_sum_should_eliminate_bounds_checks_and_struct_phis_at_o2() {
     let src = "\
@@ -10713,10 +10872,20 @@ fn main() {
     let body = function_body(&ir, "@main(");
     assert_eq!(struct_phi_count(main), 0, "{body}");
     assert!(!body.contains("call void @sisu_panic_bounds("), "{body}");
-    assert!(
-        body.matches("@llvm.sadd.with.overflow.i64(").count() >= 2,
-        "sum loop should unroll at least 2x:\n{body}"
-    );
+    let sadd_count = body.matches("@llvm.sadd.with.overflow.i64(").count();
+    if cfg!(target_arch = "x86_64") {
+        // LLVM enables partial unrolling for `generic` on x86-64, but leaves `UP.Partial` false
+        // for `generic` on AArch64.
+        assert!(
+            sadd_count >= 2,
+            "sum loop should unroll at least 2x on x86-64:\n{body}"
+        );
+    } else {
+        assert!(
+            sadd_count >= 1,
+            "sum loop should keep checked addition:\n{body}"
+        );
+    }
 }
 
 /// GIVEN a tail-recursive function that swaps two small structs across a self-loop
@@ -10994,5 +11163,88 @@ fn main() {
         body.matches("@sisu_panic_bounds(").count(),
         2,
         "2D Statement::Check should emit one bounds check per index:\n{body}"
+    );
+}
+
+#[test]
+fn array_fill_should_reuse_count_without_smax_and_assume_largest() {
+    // GIVEN functions that fill `[i64]` with `[0; n]` and compare `[0; n].len() == n`, and a
+    // function that computes `c * 2` for an index bounded by an `[i64]` array's length
+    // WHEN compiled at `-O0` (for raw fill IR) and `-O2` (for length folding and overflow removal)
+    // THEN fill emits no `llvm.smax`, reuses `count` without extracting word 2 of `%filled`,
+    // assumes `count ule largest()`, `[0; n].len() == n` folds to `ret i1 true`, and `-O2` drops
+    // the overflow panic
+    let fill_src = "fn build(n: i64) -> [i64] {\n    [0; n]\n}\n\
+fn same(n: i64) -> bool {\n    [0; n].len() == n\n}\n\
+fn main(args: [string]) {\n    print(build(args.len()).len())\n    print(same(args.len()))\n}\n";
+    let context = Context::create();
+    let raw = compiled_at(&context, fill_src, OptLevel::O0)
+        .print_to_string()
+        .to_string();
+    let build = function_body(&raw, "@sisu.build(");
+    assert!(
+        !build.contains("@llvm.smax."),
+        "array_fill should not emit llvm.smax:\n{build}"
+    );
+    assert!(
+        !build.contains("extractvalue { ptr, ptr, i64 } %filled, 2"),
+        "array_fill should reuse count instead of extracting word 2 of %filled:\n{build}"
+    );
+    assert!(
+        build.contains("@llvm.assume("),
+        "array_fill should emit llvm.assume for count range:\n{build}"
+    );
+    // `i64` elements: `largest() = (i64::MAX - 7 - 24) / 8 = 1152921504606846972`.
+    let fill_call = build
+        .lines()
+        .find(|line| line.contains("@\"sisu_rc.fill.[i64]\"("))
+        .unwrap_or_else(|| panic!("missing fill call in\n{build}"));
+    let fill_args = fill_call
+        .split_once("@\"sisu_rc.fill.[i64]\"(")
+        .map_or_else(
+            || panic!("missing fill arg list in {fill_call}"),
+            |(_, args)| args,
+        );
+    let count_arg = fill_args
+        .split("i64 ")
+        .nth(2)
+        .and_then(|rest| rest.split(',').next())
+        .map_or_else(|| panic!("missing count arg in {fill_call}"), str::trim);
+    let expected_cmp = format!("icmp ule i64 {count_arg}, 1152921504606846972");
+    assert!(
+        build.contains(&expected_cmp),
+        "array_fill should pass {count_arg} directly into {expected_cmp}:\n{build}"
+    );
+
+    let same_opt = optimized_after(&context, fill_src, OptLevel::O2, |module| {
+        keep_functions(module, "same");
+        module
+            .get_function("sisu.same")
+            .expect("the module should define `sisu.same`")
+            .set_linkage(Linkage::External);
+    })
+    .print_to_string()
+    .to_string();
+    let same = function_body(&same_opt, "@sisu.same(");
+    assert!(
+        same.contains("ret i1 true"),
+        "[0; n].len() == n should fold to ret i1 true at -O2:\n{same}"
+    );
+
+    let overflow_src = "fn twice(xs: [i64], c: i64) -> i64 {\n    if c >= 0 && c < xs.len() {\n        c * 2\n    } else {\n        0\n    }\n}\n\
+fn main(args: [string]) {\n    print(twice([1, 2, 3], args.len()))\n}\n";
+    let opt = optimized_after(&context, overflow_src, OptLevel::O2, |module| {
+        keep_functions(module, "twice");
+    })
+    .print_to_string()
+    .to_string();
+    let twice = function_body(&opt, "@sisu.twice(");
+    assert!(
+        !twice.contains("@sisu_panic("),
+        "c < [i64].len() should eliminate overflow panic on c * 2 at -O2:\n{twice}"
+    );
+    assert!(
+        !twice.contains("smul.with.overflow"),
+        "c < [i64].len() should eliminate smul.with.overflow on c * 2 at -O2:\n{twice}"
     );
 }

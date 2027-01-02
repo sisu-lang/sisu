@@ -771,9 +771,9 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             let place = self.payload_place(value_addr, id, variant, field);
             if three_words(ty) {
                 return if is_nonnull_counted(ty) {
-                    self.load_live_words(place, None)
+                    self.load_live_words(ty, place, None)
                 } else {
-                    self.load_words(place, None)
+                    self.load_words(ty, place, None)
                 };
             }
             if let Inline::Enum(id) = id

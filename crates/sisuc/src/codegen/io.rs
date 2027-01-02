@@ -78,7 +78,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             .basic()
             .expect("`sisu_args_len` should return an `i64`, as the runtime declares it")
             .into_int_value();
-        let array = self.alloc_array(Type::STRING, len, None);
+        let array = self.alloc_array(Type::STRING, len);
         let data = self.array_data(Type::STRING, array);
         let len_slot = self.entry_alloca(i64_type.into(), "len");
         self.count_loop(len, |index| {

@@ -23,7 +23,6 @@ crates/runtime/src/lib.rs::print_char_writes_utf8
 crates/runtime/src/lib.rs::print_panics_when_standard_output_cannot_be_duplicated
 crates/runtime/src/lib.rs::print_str_writes_bytes_in_order
 crates/runtime/src/lib.rs::raw_text_reads_len_bytes
-crates/runtime/src/lib.rs::rc_child
 crates/runtime/src/lib.rs::rc_fault_exits_102
 crates/runtime/src/lib.rs::rc_fault_flushes_buffered_output
 crates/runtime/src/lib.rs::rc_fault_reports_when_the_stdout_flush_fails
@@ -38,7 +37,6 @@ crates/runtime/src/stdin.rs::lines_end_is_sticky
 crates/runtime/src/stdin.rs::lines_join_split_reads
 crates/runtime/src/stdin.rs::lines_keep_a_final_lone_cr
 crates/runtime/src/stdin.rs::lines_keep_zero_bytes
-crates/runtime/src/stdin.rs::lines_pass_on_a_failed_read
 crates/runtime/src/stdin.rs::lines_repair_an_invalid_byte
 crates/runtime/src/stdin.rs::lines_repair_whole_line
 crates/runtime/src/stdin.rs::lines_strip_endings

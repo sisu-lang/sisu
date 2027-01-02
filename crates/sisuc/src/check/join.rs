@@ -563,10 +563,7 @@ impl Checker<'_> {
             return None;
         }
         site.heading.returns = returns(self);
-        let inner = self
-            .table
-            .fresh(super::infer::Kind::Any, site.heading.whole);
-        self.table.mark_local(inner);
+        let inner = self.table.fresh_deferred_join(site.heading.whole);
         let result_ty = if any_optional {
             Type::optional(inner)
         } else {

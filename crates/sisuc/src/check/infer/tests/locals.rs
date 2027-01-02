@@ -1780,3 +1780,214 @@ fn written_walk_types_should_keep_open_flag_after_later_concrete_type() {
     assert!(written.open);
     assert_eq!(written.unsettled.len(), 0);
 }
+
+#[test]
+fn poison_deferred_join_should_poison_only_non_local_and_deferred_join_roots() {
+    let assoc_of = |base: Type| {
+        Type::intern(TypeKind::Assoc(
+            base,
+            tir::InterfaceId(0),
+            TypeArgs::intern(&[]),
+            0,
+        ))
+    };
+    let root_local = |table: &Table, ty: Type| {
+        let TypeKind::Infer(id) = table.shallow(ty).kind() else {
+            panic!("type should resolve to an open inference variable");
+        };
+        table.sets.root(id.0).local
+    };
+
+    let mut table = Table::default();
+
+    // Unbound `DeferredJoin` -> poisoned.
+    let unbound_def = table.fresh_deferred_join(at(0));
+    assert_eq!(root_local(&table, unbound_def), LocalKind::DeferredJoin);
+    table.poison_deferred_join(unbound_def);
+    assert!(table.reported_open(unbound_def));
+
+    // `DeferredJoin` united with `DeferredJoin` -> poisoned.
+    let def_a = table.fresh_deferred_join(at(1));
+    let def_b = table.fresh_deferred_join(at(2));
+    assert!(table.unify(def_a, def_b).is_some());
+    assert_eq!(root_local(&table, def_a), LocalKind::DeferredJoin);
+    table.poison_deferred_join(def_a);
+    assert!(table.reported_open(def_a));
+    assert!(table.reported_open(def_b));
+
+    // `DeferredJoin` united with `NonLocal` -> poisoned.
+    let def_c = table.fresh_deferred_join(at(3));
+    let non_local_a = table.fresh(Kind::Any, at(4));
+    assert!(table.unify(def_c, non_local_a).is_some());
+    assert_eq!(root_local(&table, non_local_a), LocalKind::DeferredJoin);
+    table.poison_deferred_join(def_c);
+    assert!(table.reported_open(non_local_a));
+
+    // `DeferredJoin` bound to `Optional(NonLocal)` sets `DeferredJoin` and gets poisoned.
+    let def_d = table.fresh_deferred_join(at(5));
+    let non_local_b = table.fresh(Kind::Any, at(6));
+    assert!(
+        table
+            .unify_use(def_d, Type::optional(non_local_b), at(7))
+            .is_ok()
+    );
+    assert_eq!(root_local(&table, non_local_b), LocalKind::DeferredJoin);
+    table.poison_deferred_join(def_d);
+    assert!(table.reported_open(non_local_b));
+
+    // `DeferredJoin` bound to `Assoc(UserLocal)` -> `UserLocal` stays unpoisoned.
+    let def_e = table.fresh_deferred_join(at(8));
+    let user_a = table.fresh(Kind::Any, at(9));
+    table.register_local(user_a, Symbol::intern("a"), at(9));
+    assert!(table.unify_use(def_e, assoc_of(user_a), at(10)).is_ok());
+    assert_eq!(root_local(&table, user_a), LocalKind::UserLocal);
+    table.poison_deferred_join(def_e);
+    assert!(!table.reported_open(user_a));
+
+    // `DeferredJoin` united with `UserLocal` -> merged root is `UserLocal` -> not poisoned.
+    let def_f = table.fresh_deferred_join(at(11));
+    let user_b = table.fresh(Kind::Any, at(12));
+    table.register_local(user_b, Symbol::intern("b"), at(12));
+    assert!(table.unify(def_f, user_b).is_some());
+    assert_eq!(root_local(&table, def_f), LocalKind::UserLocal);
+    table.poison_deferred_join(def_f);
+    assert!(!table.reported_open(user_b));
+
+    // `UserLocal` bound to `Optional(DeferredJoin)` -> promoted to `UserLocal` -> not poisoned.
+    let def_g = table.fresh_deferred_join(at(13));
+    let user_c = table.fresh(Kind::Any, at(14));
+    table.register_local(user_c, Symbol::intern("c"), at(14));
+    assert!(
+        table
+            .unify_use(user_c, Type::optional(def_g), at(15))
+            .is_ok()
+    );
+    assert_eq!(root_local(&table, def_g), LocalKind::UserLocal);
+    table.poison_deferred_join(def_g);
+    assert!(!table.reported_open(def_g));
+
+    // `register_local` leaves `DeferredJoin` alone and marks `NonLocal` as `UserLocal`.
+    let def_h = table.fresh_deferred_join(at(16));
+    let non_local_c = table.fresh(Kind::Any, at(17));
+    table.register_local(def_h, Symbol::intern("u"), at(16));
+    table.register_local(non_local_c, Symbol::intern("x"), at(17));
+    assert_eq!(root_local(&table, def_h), LocalKind::DeferredJoin);
+    assert_eq!(root_local(&table, non_local_c), LocalKind::UserLocal);
+    table.poison_deferred_join(def_h);
+    table.poison_deferred_join(non_local_c);
+    assert!(table.reported_open(def_h));
+    assert!(!table.reported_open(non_local_c));
+}
+
+#[test]
+fn rollback_should_restore_deferred_join_after_promotion_and_local_memo() {
+    let root_local = |table: &Table, ty: Type| {
+        let TypeKind::Infer(id) = table.shallow(ty).kind() else {
+            panic!("type should resolve to an open inference variable");
+        };
+        table.sets.root(id.0).local
+    };
+
+    let mut table = Table::default();
+    let user = table.fresh(Kind::Any, at(0));
+    table.register_local(user, Symbol::intern("a"), at(0));
+    let def = table.fresh_deferred_join(at(1));
+    let wrapped = Type::optional(def);
+    // Mark `wrapped` as owned while `def` stays `DeferredJoin` (`promoted == false`).
+    table.register_local(wrapped, Symbol::intern("u"), at(1));
+    assert_eq!(root_local(&table, def), LocalKind::DeferredJoin);
+
+    let touched_before = table.touched.len();
+    let snap = table.snapshot();
+    assert!(table.unify_use(user, wrapped, at(2)).is_ok());
+    assert_eq!(root_local(&table, def), LocalKind::UserLocal);
+    assert_eq!(
+        table.touched.len(),
+        touched_before,
+        "promoting an already-local deferred join should not push to `touched`"
+    );
+    table.rollback(snap);
+
+    // Rollback restores `DeferredJoin` (not `NonLocal`) and restores `local_marked`.
+    assert_eq!(root_local(&table, def), LocalKind::DeferredJoin);
+    assert!(table.holds_local(def));
+    let snap_poison = table.snapshot();
+    table.poison_deferred_join(def);
+    assert!(table.reported_open(def));
+    table.rollback(snap_poison);
+    assert!(!table.reported_open(def));
+
+    // A later bind promotes `def` even though `wrapped` is cached as `Owned` (`promoted: false`).
+    assert!(table.unify_use(user, wrapped, at(3)).is_ok());
+    assert_eq!(root_local(&table, def), LocalKind::UserLocal);
+    table.poison_deferred_join(def);
+    assert!(!table.reported_open(def));
+}
+
+#[test]
+fn mark_local_as_should_preserve_promoted_flag_when_owner_arrives_later() {
+    // GIVEN a deferred-join type already promoted without an owner (`promoted: true, owned: false`)
+    let mut table = Table::default();
+    let def = table.fresh_deferred_join(at(0));
+    let wrapped = Type::optional(def);
+    table.mark_local_as(wrapped, MarkLocal::Promote, None, None);
+
+    // WHEN `register_local` later walks the same type with an owner and `MarkLocal::Local`
+    table.register_local(wrapped, Symbol::intern("u"), at(1));
+
+    // THEN `local_marked` keeps `promoted: true`, so a later `Promote` does not re-walk it
+    MARK_LOCAL_STEPS.set(0);
+    table.mark_local_as(wrapped, MarkLocal::Promote, None, None);
+    assert_eq!(MARK_LOCAL_STEPS.get(), 0);
+}
+
+#[test]
+fn promote_deferred_join_should_walk_shared_dag_linearly() {
+    let pair = |a: Type, b: Type| {
+        Type::intern(TypeKind::Struct(
+            tir::StructId(0),
+            TypeArgs::intern(&[a, b]),
+        ))
+    };
+    let measure = |n: usize, reverse: bool| {
+        let mut table = Table::default();
+        let mut receivers = Vec::with_capacity(n);
+        for i in 0..n {
+            let r = table.fresh(Kind::Any, at(i));
+            let sym = Symbol::intern(&format!("r{i}"));
+            table.register_local(Type::optional(r), sym, at(i));
+            receivers.push(r);
+        }
+        let leaf = table.fresh_deferred_join(at(n));
+        let mut dag = leaf;
+        for _ in 0..n {
+            dag = pair(dag, dag);
+        }
+        // Pre-populate `local_marked` as `Owned` (`promoted: false`) before promotion binds.
+        table.register_local(dag, Symbol::intern("u"), at(n));
+        MARK_LOCAL_ENTRIES.set(0);
+        MARK_LOCAL_STEPS.set(0);
+        if reverse {
+            for (i, &r) in receivers.iter().enumerate().rev() {
+                assert!(table.unify_use(r, dag, at(2 * n + i)).is_ok());
+            }
+        } else {
+            for (i, &r) in receivers.iter().enumerate() {
+                assert!(table.unify_use(r, dag, at(2 * n + i)).is_ok());
+            }
+        }
+        let steps = MARK_LOCAL_ENTRIES.get() + MARK_LOCAL_STEPS.get();
+        table.poison_deferred_join(leaf);
+        assert!(
+            !table.reported_open(leaf),
+            "shared DAG leaf should be promoted to `UserLocal`"
+        );
+        steps
+    };
+    crate::mir::tests::assert_near_linear_for_at("promote deferred DAG asc: ", 16, |n| {
+        measure(n, false)
+    });
+    crate::mir::tests::assert_near_linear_for_at("promote deferred DAG desc: ", 16, |n| {
+        measure(n, true)
+    });
+}

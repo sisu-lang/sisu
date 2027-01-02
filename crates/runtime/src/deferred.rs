@@ -4,20 +4,36 @@
 //! block in this queue and returns. The drop that brings the depth back to 0 empties the queue.
 //! A deferred block has count 0 and keeps its fields, so its drop function frees them when it
 //! runs. The generated code calls [`sisu_drop_drain`] only at drop depth 0. A Sisu program runs
-//! on one thread, and the queue is only used at the limit, so a thread-local is cheap enough.
+//! on one thread, and the queue is only used at the limit, so a spin lock is cheap enough.
 
-use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use alloc::collections::VecDeque;
+
+use crate::sync::SpinLock;
 
 /// A block and the drop function that frees it.
 type Entry = (*mut u8, unsafe extern "C" fn(*mut u8));
 
-thread_local! {
+struct Deferred {
     /// The deferred drops, oldest first. The capacity stays after the queue is empty.
-    static QUEUE: RefCell<VecDeque<Entry>> = const { RefCell::new(VecDeque::new()) };
+    queue: VecDeque<Entry>,
     /// Whether a call of [`sisu_drop_drain`] is running its loop.
-    static DRAINING: Cell<bool> = const { Cell::new(false) };
+    draining: bool,
 }
+
+#[expect(
+    unsafe_code,
+    reason = "stores raw block pointers inside the `SpinLock`-protected deferred queue"
+)]
+// SAFETY: Sisu programs run on one thread, and `DEFERRED` is only accessed while holding the
+// spin lock; `Entry` carries a raw pointer that moves between defer and drain on that thread.
+unsafe impl Send for Deferred {}
+
+// shortcut: process-global deferred queue assumes one thread; move to per-thread storage
+// before ADR 0063 Stage 1.
+static DEFERRED: SpinLock<Deferred> = SpinLock::new(Deferred {
+    queue: VecDeque::new(),
+    draining: false,
+});
 
 /// Puts `(block, drop)` at the back of the queue. `drop(block)` runs when [`sisu_drop_drain`]
 /// reaches it. A failed allocation aborts the process, as `VecDeque` does.
@@ -32,7 +48,7 @@ thread_local! {
 )]
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_drop_defer(block: *mut u8, drop: unsafe extern "C" fn(*mut u8)) {
-    QUEUE.with_borrow_mut(|queue| queue.push_back((block, drop)));
+    DEFERRED.lock().queue.push_back((block, drop));
 }
 
 /// Takes the front entry of the queue and calls its drop function, until the queue is empty.
@@ -44,15 +60,30 @@ pub unsafe extern "C" fn sisu_drop_defer(block: *mut u8, drop: unsafe extern "C"
 )]
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn sisu_drop_drain() {
-    if DRAINING.replace(true) {
-        return;
+    {
+        let mut state = DEFERRED.lock();
+        if state.draining {
+            return;
+        }
+        state.draining = true;
     }
-    // The entry leaves the queue before the call, so the call can defer again.
-    while let Some((block, drop)) = QUEUE.with_borrow_mut(VecDeque::pop_front) {
+    // The entry leaves the queue and the lock drops before the call, so the call can defer
+    // again or re-enter `sisu_drop_drain` without deadlocking.
+    loop {
+        let next = {
+            let mut state = DEFERRED.lock();
+            let entry = state.queue.pop_front();
+            if entry.is_none() {
+                state.draining = false;
+            }
+            entry
+        };
+        let Some((block, drop)) = next else {
+            return;
+        };
         // SAFETY: `sisu_drop_defer`'s caller promised that this call is sound.
         unsafe { drop(block) };
     }
-    DRAINING.set(false);
 }
 
 #[cfg(test)]

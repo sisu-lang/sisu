@@ -1,13 +1,14 @@
 //! The program's arguments, for Sisu's `fn main(args: [string])`.
 
-use std::borrow::Cow;
-use std::ffi::{CStr, c_char};
-use std::sync::{Mutex, PoisonError};
+use alloc::borrow::Cow;
+use alloc::vec::Vec;
+use core::ffi::{CStr, c_char};
 
+use crate::sync::SpinLock;
 use crate::text::repair;
 
 /// The last argument `sisu_arg` had to repair.
-static REPAIRED: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+static REPAIRED: SpinLock<Vec<u8>> = SpinLock::new(Vec::new());
 
 /// The number of arguments after the program name: `argc` less one, and 0 when `argc` is 0 or
 /// below, as for a process started with no `argv[0]`.
@@ -55,9 +56,7 @@ pub unsafe extern "C" fn sisu_arg(
     let (bytes, n) = match repair(arg) {
         Cow::Borrowed(arg) => (arg.as_ptr(), arg.len()),
         Cow::Owned(repaired) => {
-            // Nothing panics while the lock is held (`panic = "abort"`), so it is never
-            // poisoned.
-            let mut buffer = REPAIRED.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut buffer = REPAIRED.lock();
             *buffer = repaired;
             // SAFETY of the caller's later read: the bytes live in `REPAIRED`, a `static`,
             // after the guard is dropped. A Sisu program runs on one thread, so nothing

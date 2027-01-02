@@ -528,7 +528,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     pub(super) fn chars(&self, string: BasicValueEnum<'ctx>) -> BasicValueEnum<'ctx> {
         let (bytes, len) = (self.value_data(string), self.value_len(string));
         let count = self.utf8_size("sisu_utf8_count", bytes, len);
-        let array = self.alloc_array(Type::CHAR, count, None);
+        let array = self.alloc_array(Type::CHAR, count);
         let first = self.array_data(Type::CHAR, array);
         self.utf8_fill("sisu_utf8_decode", bytes, len, first);
         self.make_value(array, first, count)
@@ -537,7 +537,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// The `[u8]` of `string`.
     pub(super) fn bytes(&self, string: BasicValueEnum<'ctx>) -> BasicValueEnum<'ctx> {
         let len = self.value_len(string);
-        let array = self.alloc_array(Type::U8, len, None);
+        let array = self.alloc_array(Type::U8, len);
         let first = self.array_data(Type::U8, array);
         self.copy_bytes(first, self.value_data(string), len);
         self.make_value(array, first, len)
@@ -658,7 +658,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             "sisu_words_scan",
             &[bytes.into(), len.into(), spans.into(), cap.into()],
         );
-        let array = self.alloc_array(Type::STRING, count, None);
+        let array = self.alloc_array(Type::STRING, count);
         let data = self.array_data(Type::STRING, array);
         // Each word shares `block`, so retain `block` once by `count` when there is at least one
         // word; static string blocks are skipped.

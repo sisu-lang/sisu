@@ -79,6 +79,9 @@ pub(super) enum Allocator {
     /// Fast allocator entry (`sisu_alloc_small`, `sisu_alloc_fast`): fresh, non-null, 8-byte
     /// aligned, uninitialized memory of `param 0` bytes.
     AllocFast,
+    /// Fast zeroed allocator entry (`sisu_alloc_zeroed`): fresh, non-null, 8-byte aligned,
+    /// zero-initialized memory of `param 0` bytes.
+    AllocFastZeroed,
     /// Frees its first parameter in the given `alloc-family` and keeps no copy of it.
     Free(&'static str),
     /// Grows or shrinks an existing block (`sisu_realloc`), returning fresh, non-null memory of
@@ -191,7 +194,14 @@ const ALLOC_FAST: Attrs = Attrs {
     memory: Some(INACCESSIBLE_AND_ERRNO),
     ..NOUNWIND
 };
-/// `sisu_free_fast`: frees a pointer from `ALLOC_FAST` without aborting.
+/// `sisu_alloc_zeroed`: fresh, non-null, 8-byte aligned, zero-initialized memory, touching
+/// only allocator state and `errno` (no `willreturn`, because OOM aborts).
+const ALLOC_FAST_ZEROED: Attrs = Attrs {
+    allocator: Allocator::AllocFastZeroed,
+    memory: Some(INACCESSIBLE_AND_ERRNO),
+    ..NOUNWIND
+};
+/// `sisu_free_fast`: frees a pointer from `ALLOC_FAST` or `ALLOC_FAST_ZEROED` without aborting.
 const FREE_FAST: Attrs = Attrs {
     allocator: Allocator::Free("sisu-fast"),
     willreturn: true,
@@ -213,6 +223,12 @@ pub(super) const ALLOCATOR_RUNTIME: &[RuntimeFn] = &[
         params: &[Abi::I64],
         ret: Some(Abi::Ptr),
         attrs: ALLOC_FAST,
+    },
+    RuntimeFn {
+        name: "sisu_alloc_zeroed",
+        params: &[Abi::I64],
+        ret: Some(Abi::Ptr),
+        attrs: ALLOC_FAST_ZEROED,
     },
     RuntimeFn {
         name: "sisu_free_fast",
@@ -933,20 +949,28 @@ impl<'ctx> Codegen<'ctx, '_> {
         Some((self.entry_alloca(ty, "result"), ty))
     }
 
-    /// States to LLVM that the length of `value`, a value returned by a call, is not negative:
-    /// a callee's `range` attribute holds for a parameter and not for a returned struct, so the
-    /// caller asserts it. Does nothing unless `ty` is an array, a string, or the optional of one.
+    /// States to LLVM that the length of `value`, a value returned by a call or filled by
+    /// `@sisu_rc.fill.[T]`, is in `[0, len_max_inclusive(ty)]`: a callee's `range` attribute holds
+    /// for a parameter and not for a returned struct, so the caller asserts it with one unsigned
+    /// compare. Does nothing unless `ty` is an array, a string, or the optional of one.
     pub(super) fn assume_len(&self, ty: Type, value: BasicValueEnum<'ctx>) {
         if !three_words(ty) {
             return;
         }
-        let len = self.value_len(value);
-        let not_negative =
-            self.int_compare(IntPredicate::SGE, len, self.context.i64_type().const_zero());
+        self.assume_len_value(ty, self.value_len(value));
+    }
+
+    /// Assumes that `len` is within `0..=self.len_max_inclusive(ty)` for a three-word type `ty`.
+    pub(super) fn assume_len_value(&self, ty: Type, len: IntValue<'ctx>) {
+        let max = self
+            .context
+            .i64_type()
+            .const_int(self.len_max_inclusive(ty), false);
+        let in_range = self.int_compare(IntPredicate::ULE, len, max);
         let assume = Intrinsic::find("llvm.assume")
             .and_then(|assume| assume.get_declaration(&self.module, &[]))
             .expect("LLVM should provide `llvm.assume`, which takes no type parameters");
-        self.call(assume, &[not_negative.into()]);
+        self.call(assume, &[in_range.into()]);
     }
 
     /// Emits a direct or indirect call to `target` with `sig`. Splits non-`mut` arguments,
@@ -1154,8 +1178,9 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     /// Gives the length parameter of each array or string value in `tys` the facts that a length
-    /// has: `noundef`, and `range(i64 0, 2^63)`, as `mark_len` gives a length that is loaded. The
-    /// parameters of `tys` start at parameter `first` of `function`, as `joined_params` reads them.
+    /// has: `noundef`, and `range(i64 0, max_inclusive + 1)`, as `mark_len_range` gives a length
+    /// that is loaded. The parameters of `tys` start at parameter `first` of `function`, as
+    /// `joined_params` reads them.
     pub(super) fn mark_len_params(&self, function: FunctionValue<'ctx>, first: u32, tys: &[Type]) {
         self.mark_sig_len_params(function, first, tys, &[]);
     }
@@ -1212,27 +1237,34 @@ impl<'ctx> Codegen<'ctx, '_> {
                     self.context
                         .create_enum_attribute(Attribute::get_named_enum_kind_id("noundef"), 0),
                 );
-                function.add_attribute(len, non_negative(&self.context));
+                function.add_attribute(
+                    len,
+                    len_range_attr(&self.context, self.len_max_inclusive(ty)),
+                );
             }
             at += count;
         }
     }
 }
 
-/// The attribute `range(i64 0, 2^63)`: a value that is not negative. Inkwell 0.11.0 has
-/// no constructor for a constant-range attribute, so this calls the `llvm-sys` that inkwell
-/// re-exports. Do not format the attribute with `{:?}`: inkwell's `Debug` of an `Attribute`
+/// The attribute `range(i64 0, max_inclusive + 1)`: a length in `[0, max_inclusive]`. Inkwell
+/// 0.11.0 has no constructor for a constant-range attribute, so this calls the `llvm-sys` that
+/// inkwell re-exports. Do not format the attribute with `{:?}`: inkwell's `Debug` of an `Attribute`
 /// panics for one that is not a string, enum or type attribute (`attributes.rs`).
 #[expect(
     unsafe_code,
     reason = "inkwell has no constructor for a constant-range attribute, so this calls its llvm-sys"
 )]
-fn non_negative<'ctx>(context: &impl AsContextRef<'ctx>) -> Attribute {
+fn len_range_attr<'ctx>(context: &impl AsContextRef<'ctx>, max_inclusive: u64) -> Attribute {
     const BITS: u32 = 64;
+    debug_assert!(
+        max_inclusive <= i64::MAX.cast_unsigned(),
+        "length range upper bound must fit in i64: {max_inclusive}"
+    );
     let lower = [0_u64];
-    // The upper bound is exclusive, and `1 << 63` is 2^63; LLVM prints it as
-    // `i64 -9223372036854775808`.
-    let upper = [1_u64 << 63];
+    // The upper bound is exclusive and wraps: for `i64::MAX`, `1 << 63` is 2^63, which LLVM prints
+    // as `i64 -9223372036854775808`.
+    let upper = [max_inclusive.wrapping_add(1)];
     // SAFETY: `context` is a live context, and `lower` and `upper` each hold the one word that
     // `BITS` bits need, as `LLVMCreateConstantRangeAttribute` reads.
     let raw = unsafe {
@@ -1246,6 +1278,11 @@ fn non_negative<'ctx>(context: &impl AsContextRef<'ctx>) -> Attribute {
     };
     // SAFETY: `raw` is the valid, non-null attribute that LLVM just made in `context`.
     unsafe { Attribute::new(raw) }
+}
+
+/// The attribute `range(i64 0, 2^63)`: a value that is not negative.
+fn non_negative<'ctx>(context: &impl AsContextRef<'ctx>) -> Attribute {
+    len_range_attr(context, i64::MAX.cast_unsigned())
 }
 
 /// The row of `RUNTIME` or `ALLOCATOR_RUNTIME` named `name`.
@@ -1325,12 +1362,18 @@ pub(super) fn declare<'ctx>(module: &Module<'ctx>, row: &RuntimeFn) -> FunctionV
             function.add_attribute(AttributeLoc::Function, attribute("allockind", 0b1001));
             function.add_attribute(AttributeLoc::Function, family("sisu"));
         }
-        Allocator::AllocFast => {
+        Allocator::AllocFast | Allocator::AllocFastZeroed => {
             function.add_attribute(AttributeLoc::Return, attribute("noalias", 0));
             function.add_attribute(AttributeLoc::Return, attribute("nonnull", 0));
             function.add_attribute(AttributeLoc::Return, attribute("align", 8));
-            // `AllocFnKind` `Alloc` 1 | `Uninitialized` 8.
-            function.add_attribute(AttributeLoc::Function, attribute("allockind", 0b1001));
+            let kind = if row.attrs.allocator == Allocator::AllocFastZeroed {
+                // `AllocFnKind` `Alloc` (1 << 0) | `Zeroed` (1 << 4).
+                0b1_0001
+            } else {
+                // `AllocFnKind` `Alloc` (1 << 0) | `Uninitialized` (1 << 3).
+                0b0_1001
+            };
+            function.add_attribute(AttributeLoc::Function, attribute("allockind", kind));
             function.add_attribute(AttributeLoc::Function, attribute("allocsize", allocsize(0)));
             function.add_attribute(AttributeLoc::Function, family("sisu-fast"));
         }
@@ -1537,6 +1580,27 @@ mod tests {
                 "{name}: allocator can abort on OOM, so it must not carry willreturn\n{alloc}"
             );
         }
+        let zeroed = declare(&module, row("sisu_alloc_zeroed"))
+            .print_to_string()
+            .to_string();
+        for wanted in [
+            "noalias",
+            "nonnull",
+            "align 8",
+            "nounwind",
+            "allockind(\"alloc,zeroed\")",
+            "allocsize(0)",
+            "memory(inaccessiblemem: readwrite, errnomem: readwrite)",
+        ] {
+            assert!(
+                zeroed.contains(wanted),
+                "sisu_alloc_zeroed: missing {wanted:?} in\n{zeroed}"
+            );
+        }
+        assert!(
+            !zeroed.contains("willreturn"),
+            "sisu_alloc_zeroed: allocator can abort on OOM, so it must not carry willreturn\n{zeroed}"
+        );
         let free = declare(&module, row("sisu_free_fast"))
             .print_to_string()
             .to_string();
@@ -1551,7 +1615,12 @@ mod tests {
             assert!(free.contains(wanted), "missing {wanted:?} in\n{free}");
         }
         let full = module.print_to_string().to_string();
-        for name in ["sisu_alloc_small", "sisu_alloc_fast", "sisu_free_fast"] {
+        for name in [
+            "sisu_alloc_small",
+            "sisu_alloc_fast",
+            "sisu_alloc_zeroed",
+            "sisu_free_fast",
+        ] {
             let (_, attrs) = decl_and_attrs(&full, name);
             assert!(
                 attrs.contains("\"alloc-family\"=\"sisu-fast\""),
@@ -1755,7 +1824,12 @@ mod tests {
             let source =
                 std::fs::read_to_string(path).expect("allocator archive source should read");
             let file = syn::parse_file(&source).expect("allocator archive source should parse");
-            let exports = runtime_exports(&file.items);
+            let exports: Vec<_> = runtime_exports(&file.items)
+                .into_iter()
+                // Compiler hook for sysroot `alloc`/`compiler_builtins` unwind metadata, not a
+                // Sisu runtime ABI function.
+                .filter(|sig| sig.ident != "rust_eh_personality")
+                .collect();
             let names: BTreeSet<String> = exports.iter().map(|sig| sig.ident.to_string()).collect();
             assert_eq!(names, rows, "{path}");
             for sig in exports {

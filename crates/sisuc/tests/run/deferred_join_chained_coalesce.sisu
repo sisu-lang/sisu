@@ -1,0 +1,28 @@
+// GIVEN an open local whose associated type flows through a chained deferred `??` join
+// WHEN a later call settles the open local to a conforming type
+// THEN the compiled program exits 0 and prints the fallback string
+interface Has {
+    type Item
+}
+
+struct Boxed {}
+
+extend Boxed: Has {
+    type Item = string
+}
+
+fn get_item<T: Has>(_a: T?) -> T.Item? {
+    None
+}
+
+fn takes(_b: Boxed?) {}
+
+fn main() {
+    let a = None
+    let v = get_item(a)
+    let v2 = get_item(a)
+    let z = v ?? v2 ?? "x"
+    takes(a)
+    let _b = Boxed()
+    print(z) // x
+}

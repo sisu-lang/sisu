@@ -167,7 +167,7 @@ impl Table {
                     let root = self.find(id.0);
                     if seen_roots.insert(root) {
                         let known = self.sets.root(root);
-                        if known.of_local
+                        if known.of_local()
                             && let Some(owner) = self.slots[root as usize].owner
                             && let Some(first_use) = self.root_first_use(root)
                         {
@@ -319,7 +319,7 @@ impl Table {
             if let Some(inner) = self.find_mismatch_var_in(bound, other, seen) {
                 return Some(inner);
             }
-            if known.of_local
+            if known.of_local()
                 && self.slots[root as usize].owner.is_some()
                 && self.root_first_use(root).is_some()
                 && self.default_open(bound) != other_shown
@@ -328,7 +328,7 @@ impl Table {
             }
             return None;
         }
-        if known.of_local
+        if known.of_local()
             && self.slots[root as usize].owner.is_some()
             && self.root_first_use(root).is_some()
             && matches!(known.kind, Kind::Int | Kind::Integer | Kind::Float)

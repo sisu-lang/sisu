@@ -1,10 +1,12 @@
 //! Runtime support for the single-binary `sisu test` and `sisu verify` harness.
 
-use std::ffi::{CStr, c_char};
-use std::io::Write;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Mutex, PoisonError};
+use alloc::ffi::CString;
+use alloc::vec::Vec;
+use core::ffi::{CStr, c_char};
+use core::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering::Relaxed};
+
+use crate::os;
+use crate::sync::SpinLock;
 
 /// Magic prefix at the start of every child test report file.
 const REPORT_MAGIC: &[u8; 4] = b"SSRT";
@@ -14,26 +16,14 @@ const REPORT_HEADER_LEN: usize = 28;
 
 /// Raw pointer to the shared `@__sisu_cov` byte array.
 /// It stays a raw pointer until exit so writes during the test do not alias a live `&[u8]`.
-static COV_PTR: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());
+static COV_PTR: AtomicPtr<u8> = AtomicPtr::new(core::ptr::null_mut());
 static COV_LEN: AtomicUsize = AtomicUsize::new(0);
 
 /// Number of runtime `assert` checks reached during the current test process.
 static ASSERT_COUNT: AtomicU64 = AtomicU64::new(0);
 
-/// Exclusive report file path configured by `--sisu-report-file`, if any.
-static REPORT_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
-
-fn path_from_bytes(bytes: &[u8]) -> PathBuf {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
-    }
-    #[cfg(not(unix))]
-    {
-        PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
-    }
-}
+/// Exclusive NUL-terminated report file path configured by `--sisu-report-file`, if any.
+static REPORT_PATH: SpinLock<Option<CString>> = SpinLock::new(None);
 
 /// Reads argument `index` from C `argv` after checking bounds and null pointers.
 ///
@@ -71,13 +61,13 @@ unsafe fn read_c_arg<'a>(
 unsafe fn parse_c_argv(
     arg_count: i32,
     argv: *const *const c_char,
-) -> Result<(i64, Option<PathBuf>), &'static str> {
+) -> Result<(i64, Option<CString>), &'static str> {
     if arg_count <= 0 || argv.is_null() {
         return Err("missing argv");
     }
     let count = usize::try_from(arg_count).expect("positive i32 arg count should fit in usize");
     let mut index: Option<i64> = None;
-    let mut report_path: Option<PathBuf> = None;
+    let mut report_path: Option<CString> = None;
     let mut i = 1;
     while i < count {
         // SAFETY: `arg_count` and `argv` meet `read_c_arg`'s contract.
@@ -90,7 +80,7 @@ unsafe fn parse_c_argv(
                 i += 1;
                 // SAFETY: `arg_count` and `argv` meet `read_c_arg`'s contract.
                 let val_bytes = unsafe { read_c_arg(argv, i, count) }?;
-                let val = std::str::from_utf8(val_bytes)
+                let val = core::str::from_utf8(val_bytes)
                     .map_err(|_| "invalid UTF-8 for --sisu-test-index")?;
                 let parsed = val
                     .parse::<i64>()
@@ -110,7 +100,8 @@ unsafe fn parse_c_argv(
                 if val.is_empty() {
                     return Err("empty value for --sisu-report-file");
                 }
-                report_path = Some(path_from_bytes(val));
+                let path = CString::new(val).map_err(|_| "NUL byte in --sisu-report-file")?;
+                report_path = Some(path);
             }
             _ => return Err("unknown test harness argument"),
         }
@@ -136,11 +127,8 @@ fn encode_report(assert_count: u64, panic_bytes: &[u8], cov_bytes: &[u8]) -> Vec
 
 /// Writes the binary test report with `panic_bytes` to the configured report path, if any.
 pub(crate) fn finish_report(panic_bytes: &[u8]) {
-    let path = REPORT_PATH
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take();
-    let cov_ptr = COV_PTR.swap(std::ptr::null_mut(), Relaxed);
+    let path = REPORT_PATH.lock().take();
+    let cov_ptr = COV_PTR.swap(core::ptr::null_mut(), Relaxed);
     let cov_len = COV_LEN.swap(0, Relaxed);
     let Some(path) = path else {
         return;
@@ -153,14 +141,11 @@ pub(crate) fn finish_report(panic_bytes: &[u8]) {
         // program and is no longer mutated when the test finishes or panics.
         #[expect(unsafe_code, reason = "forms the coverage slice only at report exit")]
         unsafe {
-            std::slice::from_raw_parts(cov_ptr.cast_const(), cov_len)
+            core::slice::from_raw_parts(cov_ptr.cast_const(), cov_len)
         }
     };
     // Write errors are ignored so a panic exit still reaches code 101.
-    drop(std::fs::write(
-        path,
-        encode_report(assert_count, panic_bytes, cov_bytes),
-    ));
+    let _ = os::write_file_bytes(&path, &encode_report(assert_count, panic_bytes, cov_bytes));
 }
 
 /// Initializes the single-binary test harness and returns the selected test index.
@@ -188,14 +173,14 @@ pub unsafe extern "C" fn sisu_test_init(
     let (index, report_path) = match unsafe { parse_c_argv(arg_count, argv) } {
         Ok(parsed) => parsed,
         Err(message) => {
-            drop(writeln!(std::io::stderr(), "sisu: test harness: {message}"));
-            std::process::exit(2);
+            crate::eprint_fmt(format_args!("sisu: test harness: {message}\n"));
+            os::exit(2);
         }
     };
     COV_PTR.store(cov_ptr.cast_mut(), Relaxed);
     COV_LEN.store(cov_len, Relaxed);
     ASSERT_COUNT.store(0, Relaxed);
-    *REPORT_PATH.lock().unwrap_or_else(PoisonError::into_inner) = report_path;
+    *REPORT_PATH.lock() = report_path;
     index
 }
 
@@ -229,7 +214,7 @@ pub unsafe extern "C" fn sisu_test_finish_report(panic_ptr: *const u8, panic_len
         &[]
     } else {
         // SAFETY: the caller upholds the `# Safety` contract above for `panic_ptr`/`panic_len`.
-        unsafe { std::slice::from_raw_parts(panic_ptr, panic_len) }
+        unsafe { core::slice::from_raw_parts(panic_ptr, panic_len) }
     };
     finish_report(panic_bytes);
 }
@@ -334,10 +319,7 @@ mod tests {
         let (index, report_path) =
             unsafe { parse_c_argv(arg_count, argv.as_ptr()) }.expect("valid flags should parse");
         assert_eq!(index, 7);
-        assert_eq!(
-            report_path.as_deref(),
-            Some(std::path::Path::new("/tmp/sisu-report.bin"))
-        );
+        assert_eq!(report_path.as_deref(), Some(c"/tmp/sisu-report.bin"));
 
         let bad_cases: [(&str, &[&str]); 10] = [
             ("missing index", &["test_bin"]),
