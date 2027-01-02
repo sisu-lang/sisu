@@ -162,6 +162,7 @@ impl Checker<'_> {
             | ExprKind::Print { .. }
             | ExprKind::Panic(_)
             | ExprKind::ReadLine
+            | ExprKind::MainFailed { .. }
             | ExprKind::TypeName(_)
             | ExprKind::Index { .. }
             | ExprKind::Slice { .. }

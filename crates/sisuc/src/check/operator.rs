@@ -4056,6 +4056,7 @@ impl Checker<'_> {
             | tir::ExprKind::Dbg { .. }
             | tir::ExprKind::Panic(_)
             | tir::ExprKind::ReadLine
+            | tir::ExprKind::MainFailed { .. }
             | tir::ExprKind::TypeName(_)
             | tir::ExprKind::ArrayLit(_)
             | tir::ExprKind::ArrayFill { .. }

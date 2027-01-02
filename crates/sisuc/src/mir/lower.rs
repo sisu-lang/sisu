@@ -2587,6 +2587,7 @@ impl<'a> Lowering<'a> {
             | ExprKind::Panic(_)
             | ExprKind::Assert { .. }
             | ExprKind::ReadLine
+            | ExprKind::MainFailed { .. }
             | ExprKind::ArrayLit(_)
             | ExprKind::ArrayFill { .. }
             | ExprKind::Slice { .. }
@@ -2825,6 +2826,16 @@ impl<'a> Lowering<'a> {
                 return self.assert_expr(*at, text, kind, message.as_deref());
             }
             ExprKind::ReadLine => Rvalue::ReadLine,
+            ExprKind::MainFailed { lines, left_out } => {
+                let (ops, temps) = self.borrowed(&[lines, left_out])?;
+                let [lines, left_out] = <[Operand; 2]>::try_from(ops)
+                    .expect("`borrowed` should give one operand for each expression");
+                self.assign(Type::UNIT, None, Rvalue::MainFailed { lines, left_out });
+                for temp in temps {
+                    self.release(Some(temp));
+                }
+                return Some(None);
+            }
             ExprKind::TypeName(_) => unreachable!("mono should fold TypeName"),
             ExprKind::ArrayLit(elements) => {
                 Rvalue::ArrayLit(self.placed_operands(&elements.iter().collect::<Vec<_>>())?)
@@ -4685,6 +4696,7 @@ fn reset_expr_let_scopes(locals: &mut [Local], expr: &Expr, scope: BlockId) {
         | ExprKind::Panic(_)
         | ExprKind::Assert { .. }
         | ExprKind::ReadLine
+        | ExprKind::MainFailed { .. }
         | ExprKind::TypeName(_)
         | ExprKind::ArrayLit(_)
         | ExprKind::ArrayFill { .. }
@@ -4749,6 +4761,7 @@ fn leaves_locals(expr: &Expr) -> bool {
         | ExprKind::Panic(_)
         | ExprKind::Assert { .. }
         | ExprKind::ReadLine
+        | ExprKind::MainFailed { .. }
         | ExprKind::TypeName(_)
         | ExprKind::ArrayLit(_)
         | ExprKind::ArrayFill { .. }
@@ -4959,6 +4972,10 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
             }
         }
         ExprKind::Local(local) => found.found.push(local.0),
+        ExprKind::MainFailed { lines, left_out } => {
+            mentions(lines, found);
+            mentions(left_out, found);
+        }
         ExprKind::CallValue { callee, args, .. } => {
             mentions(callee, found);
             for arg in args {

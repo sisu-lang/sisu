@@ -905,6 +905,7 @@ impl Checker<'_> {
             | tir::ExprKind::Panic(_)
             | tir::ExprKind::Assert { .. }
             | tir::ExprKind::ReadLine
+            | tir::ExprKind::MainFailed { .. }
             | tir::ExprKind::TypeName(_)
             | tir::ExprKind::ArrayLit(_)
             | tir::ExprKind::ArrayFill { .. }

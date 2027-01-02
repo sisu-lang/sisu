@@ -2136,8 +2136,9 @@ pub(crate) enum NestingForm {
 
 /// Why `main`'s signature is wrong.
 pub(crate) enum MainForm {
-    /// It takes something but nothing or one `[string]`, or returns a value.
-    Signature,
+    /// It takes something but nothing or one `[string]`, or returns a value other than `unit` or
+    /// `unit | E`.
+    Signature { ret_wrong: bool },
     /// It takes type parameters. The fix deletes `remove`, the list, when nothing else in
     /// `main` names them.
     TypeParams { remove: Option<Span> },
@@ -6678,12 +6679,19 @@ impl From<DiagnosticKind> for Diagnostic {
             }
             DiagnosticKind::MainSignature {
                 at,
-                form: MainForm::Signature,
-            } => Diagnostic::coded(
-                code,
-                at,
-                "`main` takes no parameters, or one `[string]`, and returns `unit`",
-            ),
+                form: MainForm::Signature { ret_wrong },
+            } => {
+                let d = Diagnostic::coded(
+                    code,
+                    at,
+                    "`main` takes no parameters, or one `[string]`, and returns `unit` (which may be left out) or `unit | E`",
+                );
+                if ret_wrong {
+                    d.with_help("`fn main() -> unit | E`")
+                } else {
+                    d
+                }
+            }
             DiagnosticKind::MainSignature {
                 at,
                 form: MainForm::TypeParams { remove },

@@ -105,7 +105,14 @@ pub(crate) use print::print;
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub(crate) fn lowered(program: &tir::Program) -> Program {
-    lower(program, &params::assumed(program))
+    let main = program.entry.or_else(|| {
+        program
+            .functions
+            .iter()
+            .position(|f| f.name == "main")
+            .map(FuncId)
+    });
+    lower(program, &params::assumed(program, main))
 }
 
 /// A program's functions, in `tir`'s order, followed by generated thunks and borrowing adapters.
@@ -501,6 +508,11 @@ pub(crate) enum Rvalue {
         calls: bool,
     },
     ReadLine,
+    /// Calls `sisu_main_failed` with the formatted error lines and whether causes were truncated.
+    MainFailed {
+        lines: Operand,
+        left_out: Operand,
+    },
     /// Ownership marker for the final value of argument `index` of the nearest call before it in
     /// the same block. No call stands between them; a `release` or an `end` may (the certifier
     /// checks this). When the call already mutated the destination slot in place, codegen emits
@@ -621,6 +633,7 @@ impl Rvalue {
             | Rvalue::Wrap(_)
             | Rvalue::Concat { .. }
             | Rvalue::ReadLine
+            | Rvalue::MainFailed { .. }
             | Rvalue::Out { .. }
             | Rvalue::SetOut { .. }
             | Rvalue::Chars(_)
@@ -886,7 +899,11 @@ pub(crate) fn build_for_mode_with(
     #[cfg(debug_assertions)]
     tir::assert_exit_flags(program);
     let verify = mode == tir::CompileMode::Verify;
-    let assumed = params::assumed(program);
+    let main = program
+        .entry
+        .map(|id| id.0)
+        .or_else(|| program.functions.iter().position(|f| f.name == "main"));
+    let assumed = params::assumed(program, main.map(FuncId));
     let mut written = Written::default();
     let (mut functions, (consulted, reuses)): (Vec<_>, (Vec<_>, Vec<_>)) = assumed
         .iter()
@@ -897,7 +914,6 @@ pub(crate) fn build_for_mode_with(
             (function, (consulted, reuses))
         })
         .unzip();
-    let main = program.functions.iter().position(|f| f.name == "main");
     assert!(
         mode != tir::CompileMode::Program || main.is_some(),
         "the checker should reject a program without a `main` function"

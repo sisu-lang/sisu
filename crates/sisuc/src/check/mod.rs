@@ -961,6 +961,8 @@ struct Checker<'src> {
     leaves: LeafAnswers,
     /// The classes and enums whose queries went past `CONFORMS_DEPTH_LIMIT` and were reported.
     too_deep: FxHashSet<Holder>,
+    /// The `FuncId` of `main` when it returns `unit | E`, so `check_with_mode` builds `$entry`.
+    failing_main: Option<tir::FuncId>,
     /// The language interfaces, found by name once the prelude's names are collected.
     lang: tir::LangInterfaces,
     /// The state of the root query of `conforms` that is open, if one is.
@@ -1800,6 +1802,13 @@ pub(crate) fn check_with_mode<'src>(
     diagnostics.extend(checker.unused_mut_selves());
     diagnostics.extend(checker.unused_mut_params());
     diagnostics.sort_by_key(order);
+    let failing_main_info = match (checker.failing_main, failed) {
+        (Some(main_id), false) => functions[main_id.0]
+            .as_ref()
+            .and_then(|main_fn| checker.failing_main_info(main_fn.ret))
+            .map(|info| (main_id, info)),
+        _ => None,
+    };
     let interfaces = checker.lowered_interfaces();
     let (enums, structs) = (checker.lowered_enums, checker.lowered_structs);
     let (instantiates, prelude, lang) = (
@@ -1808,6 +1817,13 @@ pub(crate) fn check_with_mode<'src>(
         checker.lang,
     );
     let (conformances, choice_ats) = (checker.conformances, checker.choice_ats);
+    let entry = failing_main_info.and_then(|(main_id, (err_ty, result_id, ok_v, err_v))| {
+        let main_fn = functions[main_id.0].as_ref()?;
+        let entry_fn = fail::build_entry(main_id, main_fn, err_ty, (result_id, ok_v, err_v), lang);
+        let id = tir::FuncId(functions.len());
+        functions.push(Some(entry_fn));
+        Some(id)
+    });
     let program = functions
         .into_iter()
         .collect::<Option<_>>()
@@ -1817,6 +1833,7 @@ pub(crate) fn check_with_mode<'src>(
             enums,
             functions,
             instantiates,
+            entry,
             fast_path: false,
             prelude,
             interfaces,
@@ -1987,6 +2004,7 @@ impl<'src> Checker<'src> {
             conformed: FxHashMap::default(),
             leaves: FxHashMap::default(),
             too_deep: FxHashSet::default(),
+            failing_main: None,
             lang: tir::LangInterfaces::default(),
             open: conformance::Open::default(),
             unbuilt: Vec::new(),
@@ -3447,11 +3465,21 @@ impl Checker<'_> {
                 }
                 let args = Some(Type::array(Type::STRING));
                 let takes = params.is_empty() || *params == [args];
-                if !takes || *ret != Some(Type::UNIT) {
+                let valid_ret = ret.is_some_and(|ty| {
+                    ty == Type::UNIT || self.result_args(ty).is_some_and(|(ok, _)| ok == Type::UNIT)
+                });
+                if !takes || !valid_ret {
+                    let at = if takes {
+                        main.ret.as_ref().map_or(main.name.span, |ty| ty.span)
+                    } else {
+                        main.name.span
+                    };
                     self.error(DiagnosticKind::MainSignature {
-                        at: main.name.span,
-                        form: MainForm::Signature,
+                        at,
+                        form: MainForm::Signature { ret_wrong: takes },
                     });
+                } else if *ret != Some(Type::UNIT) {
+                    self.failing_main = Some(id);
                 }
             }
         }

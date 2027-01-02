@@ -2232,6 +2232,7 @@ impl MoveWalker<'_, '_> {
             | ExprKind::FuncRef { .. }
             | ExprKind::Closure { .. }
             | ExprKind::ReadLine
+            | ExprKind::MainFailed { .. }
             | ExprKind::TypeName(_) => {}
             ExprKind::Move { operand } => {
                 self.prepass_expr(operand, state);
@@ -3045,6 +3046,7 @@ impl MoveWalker<'_, '_> {
             | ExprKind::Unit
             | ExprKind::FuncRef { .. }
             | ExprKind::ReadLine
+            | ExprKind::MainFailed { .. }
             | ExprKind::TypeName(_) => {}
             ExprKind::Closure { captures, .. } => {
                 for cap in captures {
@@ -5045,6 +5047,10 @@ impl UseIndexBuilder<'_> {
                 | ExprKind::Break { value: None, .. }
                 | ExprKind::Continue { .. }
                 | ExprKind::Return(None) => {}
+                ExprKind::MainFailed { lines, left_out } => {
+                    self.visit_expr(lines);
+                    self.visit_expr(left_out);
+                }
             }
             if is_first {
                 self.index.span_exit_order.insert(expr.span, self.order);

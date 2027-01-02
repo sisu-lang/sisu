@@ -49,6 +49,10 @@ const SEED_LEN: usize = 4_096;
 /// What no generated program holds, and why.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "tir::ExprKind::MainFailed",
+        "synthesized inside `$entry` when `main` returns `unit | E`",
+    ),
+    (
         "tir::ChildMut::Expr",
         "a private traversal mode of `tir::Expr::each_child_with_mut`",
     ),
@@ -4587,6 +4591,11 @@ impl Walk {
                 self.tir_expr(message, Parent::Other);
             }
             tir::ExprKind::ReadLine => self.mark("tir::ExprKind::ReadLine"),
+            tir::ExprKind::MainFailed { lines, left_out } => {
+                self.mark("tir::ExprKind::MainFailed");
+                self.tir_expr(lines, Parent::Other);
+                self.tir_expr(left_out, Parent::Other);
+            }
             tir::ExprKind::TypeName(_) => self.mark("tir::ExprKind::TypeName"),
             tir::ExprKind::ArrayLit(elements) => {
                 self.mark("tir::ExprKind::ArrayLit");
@@ -11375,6 +11384,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::None
             | tir::ExprKind::Unit
             | tir::ExprKind::ReadLine
+            | tir::ExprKind::MainFailed { .. }
             | tir::ExprKind::TypeName(_)
             | tir::ExprKind::Break { value: None, .. }
             | tir::ExprKind::Continue { .. }
@@ -11577,6 +11587,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Panic(_)
             | tir::ExprKind::Assert { .. }
             | tir::ExprKind::ReadLine
+            | tir::ExprKind::MainFailed { .. }
             | tir::ExprKind::TypeName(_)
             | tir::ExprKind::Index { .. }
             | tir::ExprKind::Slice { .. }

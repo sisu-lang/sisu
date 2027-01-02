@@ -44,11 +44,13 @@ use crate::graph::components;
 use crate::tir::{self, FuncId};
 
 /// The flags lowering starts from: every counted parameter is borrowed, except those of `main`.
-pub(super) fn assumed(program: &tir::Program) -> Vec<Vec<bool>> {
+pub(super) fn assumed(program: &tir::Program, main: Option<FuncId>) -> Vec<Vec<bool>> {
     program
         .functions
         .iter()
-        .map(|f| {
+        .enumerate()
+        .map(|(id, f)| {
+            let is_main = main == Some(FuncId(id));
             f.params
                 .iter()
                 .enumerate()
@@ -62,7 +64,7 @@ pub(super) fn assumed(program: &tir::Program) -> Vec<Vec<bool>> {
                         );
                         !local.mutable && !f.is_move_param(i) && counted && move_only
                     } else {
-                        f.name != "main" && !local.mutable && !f.is_move_param(i) && counted
+                        !is_main && !local.mutable && !f.is_move_param(i) && counted
                     }
                 })
                 .collect()

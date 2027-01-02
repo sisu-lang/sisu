@@ -223,6 +223,7 @@ impl Checker<'_> {
             | ExprKind::Panic(_)
             | ExprKind::Assert { .. }
             | ExprKind::ReadLine
+            | ExprKind::MainFailed { .. }
             | ExprKind::TypeName(_)
             | ExprKind::ArrayLit(_)
             | ExprKind::ArrayFill { .. }
@@ -674,6 +675,7 @@ impl Checker<'_> {
             | ExprKind::Panic(_)
             | ExprKind::Assert { .. }
             | ExprKind::ReadLine
+            | ExprKind::MainFailed { .. }
             | ExprKind::TypeName(_)
             | ExprKind::Index { .. }
             | ExprKind::Slice { .. }

@@ -69,7 +69,14 @@ fn checked(src: &str) -> tir::Program {
 
 /// The mir of `program` as lowering leaves it under the assumed flags, before any pass.
 pub(super) fn lowered_of(program: &tir::Program) -> Program {
-    lower(program, &super::params::assumed(program))
+    let main = program.entry.or_else(|| {
+        program
+            .functions
+            .iter()
+            .position(|f| f.name == "main")
+            .map(FuncId)
+    });
+    lower(program, &super::params::assumed(program, main))
 }
 
 /// The mir of `src` as lowering leaves it under the assumed flags, before any pass.

@@ -1892,6 +1892,7 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         | tir::ExprKind::Panic(_)
         | tir::ExprKind::Assert { .. }
         | tir::ExprKind::ReadLine
+        | tir::ExprKind::MainFailed { .. }
         | tir::ExprKind::TypeName(_)
         | tir::ExprKind::ArrayLit(_)
         | tir::ExprKind::ArrayFill { .. }
@@ -2066,6 +2067,7 @@ impl Checker<'_> {
                 | tir::ExprKind::Print { .. }
                 | tir::ExprKind::Panic(_)
                 | tir::ExprKind::ReadLine
+                | tir::ExprKind::MainFailed { .. }
                 | tir::ExprKind::TypeName(_)
                 | tir::ExprKind::Index { .. }
                 | tir::ExprKind::Slice { .. }

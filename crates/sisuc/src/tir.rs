@@ -298,6 +298,8 @@ pub(crate) struct Program {
     /// construction, a variant path or a type name. A program with none, and with no generic item
     /// of the user's, has nothing for `mono` to instantiate. Only the checker sets it.
     pub(crate) instantiates: bool,
+    /// Compiler-synthesized `$entry` wrapper when `main` returns `unit | E`.
+    pub(crate) entry: Option<FuncId>,
     /// Whether `mono` took its fast path, which instantiates nothing: the program then holds the
     /// user's items alone. `--emit tir` prints it. Only `mono` sets it.
     pub(crate) fast_path: bool,
@@ -1230,6 +1232,11 @@ pub(crate) enum ExprKind {
     },
     /// `read_line()`, of type `string?`.
     ReadLine,
+    /// Calls `sisu_main_failed` with the formatted error lines and whether causes were truncated.
+    MainFailed {
+        lines: Box<Expr>,
+        left_out: Box<Expr>,
+    },
     /// Prelude-only `$type_name<T>()`, folded to a string literal in `mono`.
     TypeName(Type),
     /// `[a, b]`.
@@ -1863,6 +1870,10 @@ impl ExprKind {
                 cond_exits || message.as_ref().is_some_and(|m| m.exits())
             }
             ExprKind::Binary { lhs, rhs, .. }
+            | ExprKind::MainFailed {
+                lines: lhs,
+                left_out: rhs,
+            }
             | ExprKind::Concat { lhs, rhs }
             | ExprKind::Equal { lhs, rhs, .. }
             | ExprKind::ArrayFill {
@@ -1991,6 +2002,10 @@ impl ExprKind {
             }
             ExprKind::Pop { place, .. } => place_has_move(place),
             ExprKind::Binary { lhs, rhs, .. }
+            | ExprKind::MainFailed {
+                lines: lhs,
+                left_out: rhs,
+            }
             | ExprKind::Concat { lhs, rhs }
             | ExprKind::Equal { lhs, rhs, .. }
             | ExprKind::ArrayFill {
@@ -2176,6 +2191,10 @@ impl Expr {
                 }
             }
             ExprKind::Binary { lhs, rhs, .. }
+            | ExprKind::MainFailed {
+                lines: lhs,
+                left_out: rhs,
+            }
             | ExprKind::Concat { lhs, rhs }
             | ExprKind::Equal { lhs, rhs, .. }
             | ExprKind::ArrayFill {
@@ -2468,6 +2487,7 @@ impl Expr {
             | ExprKind::Dbg { .. }
             | ExprKind::Panic(_)
             | ExprKind::ReadLine
+            | ExprKind::MainFailed { .. }
             | ExprKind::TypeName(_)
             | ExprKind::ArrayLit(_)
             | ExprKind::ArrayFill { .. }
@@ -2635,6 +2655,10 @@ impl Expr {
             | K::Break { value: None, .. }
             | K::Continue { .. }
             | K::Return(None) => {}
+            K::MainFailed { lines, left_out } => {
+                lines.visit_nodes(f);
+                left_out.visit_nodes(f);
+            }
             K::CallValue { callee, args, .. } => {
                 callee.visit_nodes(f);
                 for arg in args {
@@ -3161,6 +3185,13 @@ impl Printer<'_> {
                 f.write_str(")")
             }
             ExprKind::ReadLine => f.write_str("(read_line)"),
+            ExprKind::MainFailed { lines, left_out } => {
+                f.write_str("(main_failed ")?;
+                self.expr(f, lines)?;
+                f.write_str(" ")?;
+                self.expr(f, left_out)?;
+                f.write_str(")")
+            }
             ExprKind::TypeName(ty) => write!(f, "(type_name {ty})"),
             ExprKind::ArrayLit(elements) => self.list(f, format_args!("array"), elements),
             ExprKind::ArrayFill { value, len } => self.binary(f, "array-fill", value, len),
@@ -5312,7 +5343,7 @@ mod tests {
         reason = "exhaustive table covering every ExprKind variant"
     )]
     fn all_expr_kind_samples() -> Vec<(&'static str, ExprKind, usize)> {
-        const VARIANT_COUNT: usize = 56;
+        const VARIANT_COUNT: usize = 57;
         fn classify(kind: &ExprKind) -> usize {
             match kind {
                 ExprKind::Int(_) => 0,
@@ -5371,6 +5402,7 @@ mod tests {
                 ExprKind::MutCall { .. } => 53,
                 ExprKind::ByteStr(_) => 54,
                 ExprKind::Closure { .. } => 55,
+                ExprKind::MainFailed { .. } => 56,
             }
         }
 
@@ -5597,6 +5629,14 @@ mod tests {
                 3,
             ),
             ("ReadLine", ExprKind::ReadLine, 0),
+            (
+                "MainFailed",
+                ExprKind::MainFailed {
+                    lines: n(1),
+                    left_out: n(2),
+                },
+                2,
+            ),
             ("TypeName", ExprKind::TypeName(Type::I64), 0),
             ("ArrayLit", ExprKind::ArrayLit(ints([1, 2])), 2),
             (

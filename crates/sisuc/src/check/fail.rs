@@ -723,4 +723,381 @@ impl Checker<'_> {
             }
         }
     }
+
+    /// Returns `(err_ty, result_id, ok_variant, err_variant)` when `ret` is `unit | E`.
+    pub(super) fn failing_main_info(&self, ret: Type) -> Option<(Type, tir::EnumId, usize, usize)> {
+        let (ok, err_ty) = self.result_args(ret)?;
+        if ok != Type::UNIT {
+            return None;
+        }
+        let (result_id, ok_variant) = self.result_variant(Symbol::OK)?;
+        let (_, err_variant) = self.result_variant(Symbol::ERR)?;
+        Some((err_ty, result_id, ok_variant, err_variant))
+    }
+}
+
+/// Maximum number of `caused by:` lines printed for a failing `main`.
+const MAX_CAUSES: i128 = 32;
+
+/// Builds the compiler-synthesized `$entry` wrapper for a `main` that returns `unit | E`.
+///
+/// Mirrors `main`'s optional `args: [string]` or `mut args: [string]` parameter and calls `main`.
+/// On `Err(e)`, formats `e.to_string()` and up to 32 `source()` texts, then calls `MainFailed`.
+/// Returns `0` on `Ok` or `1` on `Err`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "builds the complete `$entry` TIR wrapper in one place"
+)]
+pub(super) fn build_entry(
+    main_id: tir::FuncId,
+    main_fn: &tir::Function,
+    err_ty: Type,
+    (_result_id, ok_variant, err_variant): (tir::EnumId, usize, usize),
+    lang: tir::LangInterfaces,
+) -> tir::Function {
+    let span = main_fn.span;
+    let mut locals: Vec<tir::Local> = Vec::new();
+    let mut fresh = |ty: Type, mutable: bool| -> tir::LocalId {
+        let id = tir::LocalId(locals.len());
+        locals.push(tir::Local {
+            name: None,
+            ty,
+            mutable,
+        });
+        id
+    };
+    let expr = |kind: tir::ExprKind, ty: Type| tir::Expr::new(kind, ty, span);
+    let any_err = Type::intern(TypeKind::Any(lang.error, TypeArgs::NONE));
+    let opt_err = Type::optional(any_err);
+    let lines_ty = Type::array(Type::STRING);
+    let args_ty = Type::array(Type::STRING);
+    let mut params = Vec::new();
+    let call_main = if let Some(&param) = main_fn.params.first() {
+        let mutable = main_fn.locals[param.0].mutable;
+        let args_local = fresh(args_ty, mutable);
+        params.push(args_local);
+        if mutable {
+            let tmp = fresh(args_ty, false);
+            expr(
+                tir::ExprKind::MutCall {
+                    call: Box::new(expr(
+                        tir::ExprKind::Call {
+                            func: main_id,
+                            types: TypeArgs::NONE,
+                            args: vec![expr(tir::ExprKind::Local(tmp), args_ty)],
+                        },
+                        main_fn.ret,
+                    )),
+                    muts: vec![tir::MutArg {
+                        setup: Vec::new(),
+                        temp: tmp,
+                        read: expr(tir::ExprKind::Local(args_local), args_ty),
+                        mode: tir::MutArgMode::CopyIn,
+                        span,
+                    }],
+                    back: Box::new(tir::Block {
+                        stmts: vec![tir::Stmt::Assign {
+                            place: tir::Place::Local(args_local),
+                            value: expr(tir::ExprKind::Local(tmp), args_ty),
+                            span,
+                            cover: Vec::new(),
+                        }],
+                        value: None,
+                        ty: Type::UNIT,
+                    }),
+                    apart: Vec::new(),
+                    safe: None,
+                },
+                main_fn.ret,
+            )
+        } else {
+            expr(
+                tir::ExprKind::Call {
+                    func: main_id,
+                    types: TypeArgs::NONE,
+                    args: vec![expr(tir::ExprKind::Local(args_local), args_ty)],
+                },
+                main_fn.ret,
+            )
+        }
+    } else {
+        expr(
+            tir::ExprKind::Call {
+                func: main_id,
+                types: TypeArgs::NONE,
+                args: Vec::new(),
+            },
+            main_fn.ret,
+        )
+    };
+
+    let err_bind = fresh(err_ty, false);
+    let lines_local = fresh(lines_ty, true);
+    let cur_local = fresh(opt_err, true);
+    let count_local = fresh(Type::I64, true);
+    let left_out_local = fresh(Type::BOOL, true);
+    let src_bind = fresh(any_err, false);
+    let match_main_temp = fresh(main_fn.ret, false);
+    let match_cur_temp = fresh(opt_err, false);
+
+    let to_string_call = |recv: tir::LocalId, recv_ty: Type| {
+        expr(
+            tir::ExprKind::InterfaceCall {
+                interface: lang.display,
+                iargs: TypeArgs::intern(&[recv_ty]),
+                method: 0,
+                types: TypeArgs::NONE,
+                args: vec![expr(tir::ExprKind::Local(recv), recv_ty)],
+            },
+            Type::STRING,
+        )
+    };
+    let source_call = |recv: tir::LocalId, recv_ty: Type| {
+        expr(
+            tir::ExprKind::InterfaceCall {
+                interface: lang.error,
+                iargs: TypeArgs::intern(&[recv_ty]),
+                method: 0,
+                types: TypeArgs::NONE,
+                args: vec![expr(tir::ExprKind::Local(recv), recv_ty)],
+            },
+            opt_err,
+        )
+    };
+
+    let cap_check = expr(
+        tir::ExprKind::If {
+            cond: Box::new(expr(
+                tir::ExprKind::Equal {
+                    negated: false,
+                    lhs: Box::new(expr(tir::ExprKind::Local(count_local), Type::I64)),
+                    rhs: Box::new(expr(tir::ExprKind::Int(MAX_CAUSES), Type::I64)),
+                },
+                Type::BOOL,
+            )),
+            then_block: tir::Block {
+                stmts: vec![
+                    tir::Stmt::Assign {
+                        place: tir::Place::Local(left_out_local),
+                        value: expr(tir::ExprKind::Bool(true), Type::BOOL),
+                        span,
+                        cover: Vec::new(),
+                    },
+                    tir::Stmt::Expr(expr(
+                        tir::ExprKind::Break {
+                            depth: 0,
+                            value: None,
+                        },
+                        Type::NEVER,
+                    )),
+                ],
+                value: None,
+                ty: Type::UNIT,
+            },
+            else_block: None,
+            cover: None,
+        },
+        Type::UNIT,
+    );
+
+    let some_body = tir::Block {
+        stmts: vec![
+            tir::Stmt::Expr(cap_check),
+            tir::Stmt::Push {
+                place: tir::Place::Local(lines_local),
+                value: to_string_call(src_bind, any_err),
+                span,
+                cover: Vec::new(),
+            },
+            tir::Stmt::Assign {
+                place: tir::Place::Local(cur_local),
+                value: source_call(src_bind, any_err),
+                span,
+                cover: Vec::new(),
+            },
+            tir::Stmt::Assign {
+                place: tir::Place::Local(count_local),
+                value: expr(
+                    tir::ExprKind::Binary {
+                        op: tir::BinaryOp::AddUnchecked,
+                        lhs: Box::new(expr(tir::ExprKind::Local(count_local), Type::I64)),
+                        rhs: Box::new(expr(tir::ExprKind::Int(1), Type::I64)),
+                        cover: None,
+                    },
+                    Type::I64,
+                ),
+                span,
+                cover: Vec::new(),
+            },
+        ],
+        value: None,
+        ty: Type::UNIT,
+    };
+
+    let none_arm = try_arm(
+        tir::PatternKind::None,
+        Vec::new(),
+        expr(
+            tir::ExprKind::Break {
+                depth: 0,
+                value: None,
+            },
+            Type::NEVER,
+        ),
+        Type::NEVER,
+        span,
+    );
+    let some_arm = tir::Arm {
+        pattern: tir::Pattern {
+            kind: tir::PatternKind::Some(Box::new(tir::Pattern {
+                kind: tir::PatternKind::Bind(src_bind),
+                span,
+            })),
+            span,
+        },
+        bindings: vec![src_bind],
+        guard: None,
+        body: some_body,
+        reachable: true,
+        made: false,
+        cover_arm: None,
+        cover_guard_false: None,
+        cover_span: None,
+        cover_guard_if: None,
+    };
+
+    let cause_loop = expr(
+        tir::ExprKind::Loop {
+            body: tir::Block {
+                stmts: Vec::new(),
+                value: Some(Box::new(expr(
+                    tir::ExprKind::Match {
+                        scrutinee: Box::new(expr(tir::ExprKind::Local(cur_local), opt_err)),
+                        temp: match_cur_temp,
+                        arms: vec![some_arm, none_arm],
+                        cover: None,
+                        cover_header: None,
+                    },
+                    Type::UNIT,
+                ))),
+                ty: Type::UNIT,
+            },
+            crossed: false,
+            stashed: false,
+            cover: None,
+        },
+        Type::UNIT,
+    );
+
+    let err_body = tir::Block {
+        stmts: vec![
+            tir::Stmt::Let {
+                local: lines_local,
+                init: expr(tir::ExprKind::ArrayLit(Vec::new()), lines_ty),
+            },
+            tir::Stmt::Push {
+                place: tir::Place::Local(lines_local),
+                value: to_string_call(err_bind, err_ty),
+                span,
+                cover: Vec::new(),
+            },
+            tir::Stmt::Let {
+                local: cur_local,
+                init: source_call(err_bind, err_ty),
+            },
+            tir::Stmt::Let {
+                local: count_local,
+                init: expr(tir::ExprKind::Int(0), Type::I64),
+            },
+            tir::Stmt::Let {
+                local: left_out_local,
+                init: expr(tir::ExprKind::Bool(false), Type::BOOL),
+            },
+            tir::Stmt::Expr(cause_loop),
+            tir::Stmt::Expr(expr(
+                tir::ExprKind::MainFailed {
+                    lines: Box::new(expr(tir::ExprKind::Local(lines_local), lines_ty)),
+                    left_out: Box::new(expr(tir::ExprKind::Local(left_out_local), Type::BOOL)),
+                },
+                Type::UNIT,
+            )),
+        ],
+        value: Some(Box::new(expr(tir::ExprKind::Int(1), Type::I32))),
+        ty: Type::I32,
+    };
+
+    let ok_arm = try_arm(
+        tir::PatternKind::Variant {
+            variant: ok_variant,
+            fields: vec![tir::Pattern {
+                kind: tir::PatternKind::Wild,
+                span,
+            }],
+        },
+        Vec::new(),
+        expr(tir::ExprKind::Int(0), Type::I32),
+        Type::I32,
+        span,
+    );
+    let err_arm = tir::Arm {
+        pattern: tir::Pattern {
+            kind: tir::PatternKind::Variant {
+                variant: err_variant,
+                fields: vec![tir::Pattern {
+                    kind: tir::PatternKind::Bind(err_bind),
+                    span,
+                }],
+            },
+            span,
+        },
+        bindings: vec![err_bind],
+        guard: None,
+        body: err_body,
+        reachable: true,
+        made: false,
+        cover_arm: None,
+        cover_guard_false: None,
+        cover_span: None,
+        cover_guard_if: None,
+    };
+
+    let body = tir::Block {
+        stmts: Vec::new(),
+        value: Some(Box::new(expr(
+            tir::ExprKind::Match {
+                scrutinee: Box::new(call_main),
+                temp: match_main_temp,
+                arms: vec![ok_arm, err_arm],
+                cover: None,
+                cover_header: None,
+            },
+            Type::I32,
+        ))),
+        ty: Type::I32,
+    };
+
+    let move_params = vec![false; params.len()];
+    tir::Function {
+        name: "$entry".to_owned(),
+        span,
+        owner: None,
+        conformance: None,
+        method: None,
+        type_params: Vec::new(),
+        owner_params: 0,
+        prelude: false,
+        inlining: tir::Inlining::Default,
+        test: None,
+        cover_entry: None,
+        cover_header: None,
+        cover_body: None,
+        params,
+        ret: Type::I32,
+        locals,
+        body,
+        needs_move_check: false,
+        move_params,
+        env: Vec::new(),
+        is_closure: false,
+    }
 }

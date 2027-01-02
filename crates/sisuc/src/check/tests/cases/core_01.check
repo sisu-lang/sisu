@@ -57,10 +57,12 @@ E0030 1:14
 fn main() -> unit {}
 === expect codes ===
 === case main_signatures [11] ===
+mode: checked_with_prelude
 === source ===
 fn main() -> unit | string {}
 === expect codes ===
 === case main_signatures [12] ===
+mode: checked_with_prelude
 === source ===
 fn main() -> i64 | string { 0 }
 === expect codes ===
