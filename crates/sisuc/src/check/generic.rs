@@ -5427,6 +5427,8 @@ impl Checker<'_> {
             | tir::ExprKind::ToBytes { .. }
             | tir::ExprKind::FromBytes { .. }
             | tir::ExprKind::Words(_)
+            | tir::ExprKind::Lines(_)
+            | tir::ExprKind::File { .. }
             | tir::ExprKind::FromChars(_)
             | tir::ExprKind::Math { .. }
             | tir::ExprKind::Unary { .. }
@@ -6680,6 +6682,8 @@ impl Checker<'_> {
             | tir::ExprKind::ToBytes { .. }
             | tir::ExprKind::FromBytes { .. }
             | tir::ExprKind::Words(_)
+            | tir::ExprKind::Lines(_)
+            | tir::ExprKind::File { .. }
             | tir::ExprKind::FromChars(_)
             | tir::ExprKind::Math { .. }
             | tir::ExprKind::Unary { .. }

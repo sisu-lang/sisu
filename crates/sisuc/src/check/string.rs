@@ -30,6 +30,7 @@ pub(super) const METHODS: &[(&str, usize)] = &[
     ("chars", 0),
     ("bytes", 0),
     ("words", 0),
+    ("lines", 0),
     ("get", 1),
 ];
 
@@ -505,6 +506,7 @@ impl Checker<'_> {
             "chars" => (Type::array(Type::CHAR), tir::ExprKind::Chars),
             "bytes" => (Type::array(Type::U8), tir::ExprKind::Bytes),
             "words" => (Type::array(Type::STRING), tir::ExprKind::Words),
+            "lines" => (Type::array(Type::STRING), tir::ExprKind::Lines),
             _ => {
                 if let Some(&reported) = self.rejected_methods.get(&method.name) {
                     return self.call_of_rejected_method(method, args, reported);
@@ -538,7 +540,7 @@ impl Checker<'_> {
 
     fn conversion_sources(
         to: Type,
-        out: &mut [Type; crate::number::NumberType::COUNT + 1],
+        out: &mut [Type; crate::number::NumberType::COUNT + 2],
     ) -> &[Type] {
         let mut len = 0;
         for rule in crate::number::CONVERSIONS {
@@ -546,6 +548,10 @@ impl Checker<'_> {
                 out[len] = rule.from;
                 len += 1;
             }
+        }
+        if to.is_int() {
+            out[len] = Type::STRING;
+            len += 1;
         }
         &out[..len]
     }
@@ -602,7 +608,7 @@ impl Checker<'_> {
             self.refuse_mut(args, Callee::Unnamed(&self.source.text(name)));
         }
         let chars = [Type::array(Type::CHAR)];
-        let mut derived_buf = [Type::UNIT; crate::number::NumberType::COUNT + 1];
+        let mut derived_buf = [Type::UNIT; crate::number::NumberType::COUNT + 2];
         let derived = Self::conversion_sources(to, &mut derived_buf);
         let from: &[Type] = if to == Type::STRING { &chars } else { derived };
         let typed_literal =
@@ -652,6 +658,7 @@ impl Checker<'_> {
             false
         } else {
             match arg_ty {
+                Some(Type::STRING) if to.is_int() => true,
                 Some(from_ty) => crate::number::CONVERSIONS
                     .iter()
                     .any(|r| r.to == to && r.from == from_ty && r.fallible),
@@ -694,6 +701,7 @@ impl Checker<'_> {
                     to: self.type_name(to),
                     got: self.type_name(ty),
                     takes_char: to == Type::I64,
+                    takes_string: to.is_int(),
                     at: arg.value.span,
                     char_through_i64: (ty == Type::CHAR
                         && to != Type::I64

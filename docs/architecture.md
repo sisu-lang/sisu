@@ -306,10 +306,14 @@ type names start with `$`, which user source cannot lex. It declares
 `$ArrayIter<T>`, `extend<T> [T]: Iterable`, and the `Range` conformances. It
 also declares the lazy adapters (`$MapIter`, `$FilterIter`, `$TakeIter`,
 `$TakeWhileIter`, `$FilterSomeIter`) and lazy `Iterable` methods (`map`,
-`filter`, `take`, `take_while`, `filter_some`). `prelude.sisu` declares
-`Option<T>`, `Result<T: NoCopy, E: NoCopy & Error>`, `extend string: Error {}`,
-and the eager `Iterable` methods (`count`, `any`, `all`, `find`, `fold`,
+`filter`, `take`, `take_while`, `filter_some`). `prelude.sisu` declares `Option<T>`, `Result<T: NoCopy, E: NoCopy & Error>`,
+`extend string: Error {}`, `IoError`, `read_file`, and `write_file`. It also
+declares the eager `Iterable` methods (`count`, `any`, `all`, `find`, `fold`,
 `to_array`, and `sum` for all ten number types).
+`check/prelude.rs` lowers prelude-only calls `file_read`, `file_write`,
+`file_text` and `file_reason` to `tir::ExprKind::File`.
+String `s.lines()` lowers to `tir::ExprKind::Lines`, and `s.lines().len()`
+lowers in mir to `Rvalue::LenLines`.
 For a result `T | E` (the same type as `Result<T, E>`), the checker rejects
 a second error type (`E0207`), `any Error` (`E0208`), and a non-`Error` right
 side (`E0154`). A plain value of type `T` lifts to one-layer `Ok`. `??`
@@ -780,7 +784,12 @@ end of its text. The next part starts there. `chars()` and `string(cs)` call
 `words()` calls `sisu_words_scan`, falls back to `sisu_word_next` past its stack
 buffer, and slices the source block without trimming each word. Storing a word
 at a trim point still trims it. `s.words().len()`, written as one expression,
-calls only `sisu_words_count`. `stdin.rs` holds
+calls only `sisu_words_count`. `lines()` calls `sisu_lines_count` and
+`sisu_line_next`, and `s.lines().len()` calls only `sisu_lines_count`.
+Integer string conversions (`T(s) -> T?` for `i8`..`u64`) call
+`sisu_parse_i64` or `sisu_parse_u64` and range-check narrower types in codegen.
+`file.rs` holds `sisu_file_read`, `sisu_file_write`, `sisu_file_text` and
+`sisu_file_reason`, which `read_file` and `write_file` call. `stdin.rs` holds
 `sisu_read_line`, which `read_line()` calls. `args.rs` holds `sisu_args_len`
 and `sisu_arg`, which the generated `main` calls to build `args` when
 `sisu.main` takes it.

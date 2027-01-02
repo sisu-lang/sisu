@@ -7,6 +7,7 @@ extern crate alloc;
 pub mod args;
 pub mod deferred;
 pub mod exit;
+pub mod file;
 pub mod float;
 mod heap;
 mod os;

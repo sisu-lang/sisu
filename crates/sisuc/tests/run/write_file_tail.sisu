@@ -1,0 +1,14 @@
+// GIVEN a function returning `unit | IoError` whose tail expression is `write_file(p, t)`
+// WHEN it runs and the written file is read back
+// THEN it succeeds and prints the written text
+fn save(p: string, t: string) -> unit | IoError {
+    write_file(p, t)
+}
+
+fn main() -> unit | IoError {
+    let tag = read_line() ?? "ok"
+    let live = "live:" + tag
+    save("tail.txt", "saved")?
+    print(read_file("tail.txt")?) // saved
+    print(live) // live:ok
+}

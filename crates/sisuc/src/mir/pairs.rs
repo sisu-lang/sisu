@@ -310,6 +310,10 @@ fn kind<'a>(function: &Function, stmt: &'a Statement) -> Kind<'a> {
 
 /// A pair's copy or chain step, as a borrow of the place it read. A slice step stays a slice that
 /// reads its base in place.
+#[expect(
+    clippy::too_many_lines,
+    reason = "single match rewrites every copy or slice step into a borrow"
+)]
 fn borrowed(stmt: Statement) -> Statement {
     match stmt {
         // A slice stays a slice: it reads the member in place, so it holds no count.
@@ -378,9 +382,12 @@ fn borrowed(stmt: Statement) -> Statement {
                 | Rvalue::ToBytes { .. }
                 | Rvalue::FromBytes { .. }
                 | Rvalue::Words(_)
+                | Rvalue::Lines(_)
+                | Rvalue::File { .. }
                 | Rvalue::FromChars(_)
                 | Rvalue::Len(_)
                 | Rvalue::LenWords(_)
+                | Rvalue::LenLines(_)
                 | Rvalue::Convert { .. }
                 | Rvalue::Math { .. }
                 | Rvalue::Unary { .. }

@@ -1719,8 +1719,10 @@ impl Checker<'_> {
             }));
         }
         let answer = self.meaning(name.name, names::Site::new(Position::Pattern, false));
+        // A lowercase binding in the prelude never resolves to a user constant.
+        let check_item = !name.span.in_prelude() || text.starts_with(char::is_uppercase);
         // A name the prelude takes is a binding, which `declare` reports.
-        if !matches!(answer, Resolved::PreludeVariant) {
+        if check_item && !matches!(answer, Resolved::PreludeVariant) {
             // A poisoned name gives no error.
             if let Resolved::Poisoned(_, reported) = answer {
                 self.hide_local(name);

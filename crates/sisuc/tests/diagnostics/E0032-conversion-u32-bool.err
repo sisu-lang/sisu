@@ -1,4 +1,4 @@
-error[E0032]: a conversion to `u32` takes a number, found `bool`
+error[E0032]: a conversion to `u32` takes a number or a `string`, found `bool`
  --> E0032-conversion-u32-bool.sisu:6:17
   |
 6 |     let x = u32(true)

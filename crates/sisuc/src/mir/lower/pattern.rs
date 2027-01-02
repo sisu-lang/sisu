@@ -1593,6 +1593,8 @@ impl Lowering<'_> {
             | ExprKind::ToBytes { .. }
             | ExprKind::FromBytes { .. }
             | ExprKind::Words(_)
+            | ExprKind::Lines(_)
+            | ExprKind::File { .. }
             | ExprKind::FromChars(_)
             | ExprKind::Math { .. }
             | ExprKind::Unary {

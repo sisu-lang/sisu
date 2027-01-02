@@ -2356,6 +2356,7 @@ impl Mono {
             | K::ToBytes { value: operand, .. }
             | K::FromBytes { bytes: operand, .. }
             | K::Words(operand)
+            | K::Lines(operand)
             | K::FromChars(operand)
             | K::Unary { operand, .. }
             | K::Move { operand }
@@ -2364,6 +2365,13 @@ impl Mono {
                 ..
             }
             | K::Return(Some(operand)) => self.expr(operand, args),
+            K::File {
+                args: file_args, ..
+            } => {
+                for arg in file_args.iter_mut() {
+                    self.expr(arg, args);
+                }
+            }
             K::Assert { kind, message, .. } => {
                 match kind {
                     AssertKind::Bool(cond) => self.expr(cond, args),
@@ -3361,7 +3369,7 @@ mod tests {
         );
         assert_eq!(struct_names(&program), ["Box<i64>"]);
         let enums: Vec<&str> = program.enums.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(enums, ["Shape"]);
+        assert_eq!(enums, ["Shape", "IoError"]);
         let mut exprs = Vec::new();
         program.functions[1].body.exprs(&mut exprs);
         let variant = exprs
@@ -3381,7 +3389,8 @@ mod tests {
         let unused = instantiated("struct C<T> {\n    v: T\n}\nfn main() {\n    print(1)\n}");
         assert!(unused.structs.is_empty(), "{:?}", struct_names(&unused));
         let unused = instantiated("enum Wrap<T> {\n    W(T)\n}\nfn main() {\n    print(1)\n}");
-        assert!(unused.enums.is_empty(), "{:?}", unused.enums);
+        let enums: Vec<&str> = unused.enums.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(enums, ["IoError"]);
     }
 
     /// The box closes a cycle on the declaring enum's own field, never on a field inside the

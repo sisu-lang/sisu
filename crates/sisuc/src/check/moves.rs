@@ -2283,6 +2283,7 @@ impl MoveWalker<'_, '_> {
             | ExprKind::DynCall { args, .. }
             | ExprKind::Variant { args, .. }
             | ExprKind::Struct { args, .. }
+            | ExprKind::File { args, .. }
             | ExprKind::ArrayLit(args) => {
                 for arg in args {
                     self.prepass_expr(arg, state);
@@ -2310,6 +2311,7 @@ impl MoveWalker<'_, '_> {
             | ExprKind::ToBytes { value: base, .. }
             | ExprKind::FromBytes { bytes: base, .. }
             | ExprKind::Words(base)
+            | ExprKind::Lines(base)
             | ExprKind::FromChars(base)
             | ExprKind::Unary { operand: base, .. } => {
                 self.prepass_expr(base, state);
@@ -3162,9 +3164,15 @@ impl MoveWalker<'_, '_> {
             | ExprKind::ToBytes { value: base, .. }
             | ExprKind::FromBytes { bytes: base, .. }
             | ExprKind::Words(base)
+            | ExprKind::Lines(base)
             | ExprKind::FromChars(base)
             | ExprKind::Unary { operand: base, .. } => {
                 self.walk_expr(base, Demand::Read);
+            }
+            ExprKind::File { args, .. } => {
+                for arg in args {
+                    self.walk_expr(arg, Demand::Read);
+                }
             }
             ExprKind::Wrap(inner) => {
                 let inner_demand = if demand == Demand::Return {
@@ -5215,6 +5223,7 @@ impl UseIndexBuilder<'_> {
                 | ExprKind::ToBytes { value: operand, .. }
                 | ExprKind::FromBytes { bytes: operand, .. }
                 | ExprKind::Words(operand)
+                | ExprKind::Lines(operand)
                 | ExprKind::FromChars(operand) => {
                     self.visit_expr(operand);
                 }
@@ -5255,6 +5264,7 @@ impl UseIndexBuilder<'_> {
                 | ExprKind::DynCall { args, .. }
                 | ExprKind::Variant { args, .. }
                 | ExprKind::Struct { args, .. }
+                | ExprKind::File { args, .. }
                 | ExprKind::ArrayLit(args) => {
                     for arg in args {
                         self.visit_expr(arg);

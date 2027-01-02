@@ -4,7 +4,7 @@
 use inkwell::values::{BasicValueEnum, FunctionValue, IntValue, PointerValue};
 
 use super::{Codegen, POSITIONED};
-use crate::tir::Type;
+use crate::tir::{FileOp, Type};
 
 impl<'ctx> Codegen<'ctx, '_> {
     /// `sisu_read_line(len) -> ptr` from the runtime, declared on first use. It never unwinds,
@@ -96,5 +96,65 @@ impl<'ctx> Codegen<'ctx, '_> {
             self.store(self.element_ptr(Type::STRING, data, index), string);
         });
         self.make_value(array, data, len)
+    }
+
+    /// `File { op, args }`: calls the runtime's `sisu_file_*` function. `Text` and `Reason`
+    /// copy the process-global buffer immediately with `string_from_bytes`.
+    pub(super) fn file_op(
+        &self,
+        op: FileOp,
+        args: &[BasicValueEnum<'ctx>],
+    ) -> BasicValueEnum<'ctx> {
+        match op {
+            FileOp::Read => {
+                let path = args[0];
+                self.builder
+                    .build_call(
+                        self.runtime("sisu_file_read"),
+                        &[self.value_data(path).into(), self.value_len(path).into()],
+                        "file.status",
+                    )
+                    .expect(POSITIONED)
+                    .try_as_basic_value()
+                    .basic()
+                    .expect("`sisu_file_read` should return an `i64`")
+            }
+            FileOp::Write => {
+                let (path, text) = (args[0], args[1]);
+                self.builder
+                    .build_call(
+                        self.runtime("sisu_file_write"),
+                        &[
+                            self.value_data(path).into(),
+                            self.value_len(path).into(),
+                            self.value_data(text).into(),
+                            self.value_len(text).into(),
+                        ],
+                        "file.status",
+                    )
+                    .expect(POSITIONED)
+                    .try_as_basic_value()
+                    .basic()
+                    .expect("`sisu_file_write` should return an `i64`")
+            }
+            FileOp::Text => self.file_bytes("sisu_file_text"),
+            FileOp::Reason => self.file_bytes("sisu_file_reason"),
+        }
+    }
+
+    fn file_bytes(&self, name: &str) -> BasicValueEnum<'ctx> {
+        let i64_type = self.context.i64_type();
+        let len_slot = self.entry_alloca(i64_type.into(), "len");
+        let bytes = self
+            .builder
+            .build_call(self.runtime(name), &[len_slot.into()], "file.bytes")
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("`sisu_file_text` and `sisu_file_reason` should return a pointer")
+            .into_pointer_value();
+        let len = self.load(i64_type.into(), len_slot).into_int_value();
+        self.mark_len(len);
+        self.string_from_bytes(bytes, len)
     }
 }

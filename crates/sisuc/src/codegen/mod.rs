@@ -1388,9 +1388,15 @@ impl<'ctx> Codegen<'ctx, '_> {
                 endian,
             } => self.decode_bytes(self.operand(bytes).0, *target, *endian),
             Rvalue::Words(op) => self.words(self.operand(op).0),
+            Rvalue::Lines(op) => self.lines(self.operand(op).0),
+            Rvalue::File { op, args } => {
+                let values: Vec<_> = args.iter().map(|arg| self.operand(arg).0).collect();
+                self.file_op(*op, &values)
+            }
             Rvalue::FromChars(op) => self.string_from_chars(self.operand(op).0),
             Rvalue::Len(op) => self.value_len(self.operand(op).0).into(),
             Rvalue::LenWords(op) => self.len_words(self.operand(op).0).into(),
+            Rvalue::LenLines(op) => self.len_lines(self.operand(op).0).into(),
             Rvalue::Convert { operand, wrapping } => {
                 let (value, from) = self.operand(operand);
                 if *wrapping {

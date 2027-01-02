@@ -1,0 +1,7 @@
+// GIVEN a `bool` argument to `u8(...)`
+// WHEN `sisu check` runs on it
+// THEN it reports E0032 stating that a conversion to `u8` takes a number or a `string`
+fn main() {
+    let x = u8(true)
+    print(x)
+}

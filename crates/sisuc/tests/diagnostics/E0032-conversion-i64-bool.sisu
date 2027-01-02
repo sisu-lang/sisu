@@ -1,6 +1,6 @@
 // GIVEN a `bool` argument to `i64(...)`
 // WHEN `sisu check` runs on it
-// THEN it reports E0032 stating that a conversion to `i64` takes a number or a `char`
+// THEN it reports E0032 stating that a conversion to `i64` takes a number, a `char` or a `string`
 fn main() {
     let c = 'a'
     let x = i64(true)

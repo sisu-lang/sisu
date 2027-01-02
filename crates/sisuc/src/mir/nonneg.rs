@@ -267,9 +267,12 @@ fn mark_rvalue_mut_args<'a>(
         | Rvalue::ToBytes { .. }
         | Rvalue::FromBytes { .. }
         | Rvalue::Words(_)
+        | Rvalue::Lines(_)
+        | Rvalue::File { .. }
         | Rvalue::FromChars(_)
         | Rvalue::Len(_)
         | Rvalue::LenWords(_)
+        | Rvalue::LenLines(_)
         | Rvalue::Convert { .. }
         | Rvalue::Math { .. }
         | Rvalue::Unary { .. }
@@ -330,7 +333,7 @@ fn constrain_assign(
     queue: &mut Vec<LocalId>,
 ) {
     match value {
-        Rvalue::Len(_) | Rvalue::LenWords(_) => {}
+        Rvalue::Len(_) | Rvalue::LenWords(_) | Rvalue::LenLines(_) => {}
         Rvalue::Use(op) => require_non_neg(dest, op, candidate, and_deps, queue),
         Rvalue::Binary { op, lhs, rhs, .. } => constrain_binary(
             dest,
@@ -388,6 +391,8 @@ fn constrain_assign(
         | Rvalue::ToBytes { .. }
         | Rvalue::FromBytes { .. }
         | Rvalue::Words(_)
+        | Rvalue::Lines(_)
+        | Rvalue::File { .. }
         | Rvalue::FromChars(_)
         | Rvalue::Unary { .. }
         | Rvalue::Compare { .. }

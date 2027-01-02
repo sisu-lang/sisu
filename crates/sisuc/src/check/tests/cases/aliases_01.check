@@ -1386,7 +1386,7 @@ fn main() {
     print(EU.A(1))
     print(S("a", "b"))
     print(S())
-    print(N("a"))
+    print(N(true))
 }
 
 === expect codes ===

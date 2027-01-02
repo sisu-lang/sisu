@@ -192,10 +192,10 @@ $ make bless   # SISU_BLESS=1 cargo nextest run -E 'binary(cases)'
 ```
 
 `SISU_BLESS=1` rewrites the expected files of cases that pass every other
-check, and only those. It never creates a file. Any other file in these
-directories fails the run: a `.out`, `.err`, `.in` or `.json` without its
-`.sisu`, an expected file that the directory's mode does not read, or a hidden
-file.
+check, and only those. It never creates a file. Any other file fails the run.
+That covers a `.out`, `.err`, `.in`, `.json`, `.files/` or `.expect/` entry
+without its `.sisu`. It also covers a hidden file or an entry that the mode
+does not read.
 
 The same binary checks every program that the website shows, under
 `site/programs/`. A program in `site/programs/mir/` must print its
@@ -206,10 +206,19 @@ A `run/` or `run-fail/` case that reads standard input has a `<name>.in` beside
 it, which every run of the case gets on its standard input: plain, `-O2`, the
 ASan builds, the Valgrind run, `-O2` on mimalloc and, on macOS, `--rc-checks`.
 Without the file, standard input is empty. Write the file with `printf` or a script, byte
-for byte: the formatting hooks leave the `.in`, `.out` and `.err` files of
-these directories alone, so a `\r\n`, a lone `\r` or a last line without a
-newline stays as written. Input that is large or generated, such as a line
-longer than the runtime's input buffer, goes in a `programs.rs` test instead.
+for byte. The formatting hooks leave `.in`, `.out`, `.err`, `.files/` and
+`.expect/` files in these directories alone. So a `\r\n`, a lone `\r`, or a
+last line without a newline stays as written. Input that is large or generated,
+such as a line longer than the runtime's input buffer, goes in a `programs.rs`
+test instead.
+
+Each `run/` and `memory` run executes in a fresh isolated scratch directory as
+its working directory. When `<name>.files/` exists beside the case, the harness
+copies its contents recursively into the scratch directory before each run.
+After each run, every file in `<name>.expect/` (when present) must match its
+copy in the scratch directory byte for byte. A case can also add
+`// absent: <path>` marker lines (relative paths inside the scratch directory)
+to assert that those paths do not exist after the run.
 
 A `run/` or `run-fail/` case that takes arguments gives them in a marker line,
 `// args: <arg> <arg> ...`, at the start of a line. Every run of the case gets
@@ -265,7 +274,7 @@ overrun of a global. It finds an overrun of a stack array unless `-O2` removes t
 finds a use of a stack variable after its function returns. ASan costs far less CPU than
 Valgrind. Only Valgrind finds a read of uninitialized memory. So the `-O2`
 build runs once under Valgrind. That run misses an uninitialized read that
-only `-O0` code shows, and one in a `--rc-checks` build. The harness runs the 15 programs of
+only `-O0` code shows, and one in a `--rc-checks` build. The harness runs the 23 programs of
 `site/programs/run` in the same way.
 
 The three ASan builds and the Valgrind build use the System allocator.

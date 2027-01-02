@@ -497,7 +497,7 @@ fn main() {
 
 ### Results today
 
-`T | E`, `Result<T, E>`, `fail`, `?`, `?.` on results, and `main() -> unit | E` work today. `Error` (with default `source` returning `None`), `Convert<T>`, and `extend string: Error {}` are in `lang.sisu` and the prelude. `read_file`, `write_file`, `IoError`, `AnyError`, `.context()`, error return traces, and `@from` are still planned ([Errors and Result](errors.md)).
+`T | E`, `Result<T, E>`, `fail`, `?`, `?.` on results, `read_file`, `write_file`, `IoError`, and `main() -> unit | E` work today. `Error` (with default `source` returning `None`), `Convert<T>`, and `extend string: Error {}` are in `lang.sisu` and the prelude. `AnyError`, `.context()`, error return traces, and `@from` are still planned ([Errors and Result](errors.md)).
 
 ```sisu
 fn divide(a: i64, b: i64) -> i64 | string {
@@ -716,6 +716,7 @@ fn main() {
 | `char` | `i64` | `i64` | Never. The result is the code point |
 | `i64` | `char` | `char?` | The value is not a Unicode scalar value |
 | `[char]` | `string` | `string` | Never |
+| `string` | an integer type | `To?` | Not an optional `-` (signed only) followed by ASCII digits fitting in `To` |
 
 Every pair of number types converts directly. Only `char` converts through `i64`, such as `u32(i64(c))`.
 
@@ -761,17 +762,19 @@ fn main() {
 
 ### Parsing a string
 
-This conversion is in development. `sisu` does not parse strings with `i64(s)` yet.
+Every integer type (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`) parses a `string` with `T(s)` and gives a `T?`. It follows the rule for a conversion that can fail: the result is `None`, not a panic.
 
-`i64(s)` on a `string` will give an `i64?`. It follows the rule for a conversion that can fail: the result is `None`, not a panic.
-
-```sisu pending
+```sisu
 fn main() {
     print(i64("42") ?? -1)             // 42
     print(i64("-7") ?? -1)             // -7
     print(i64("4 2") ?? -1)            // -1
     print(i64("+5") ?? -1)             // -1
+    print(i8("-128") ?? 0)             // -128
+    print(u8("255") ?? 0)              // 255
+    print(u8("-0") ?? 9)               // 9
+    print(u64("18446744073709551615") ?? 0) // 18446744073709551615
 }
 ```
 
-The result is `None` unless `s` is an optional `-` followed by one or more ASCII digits, and the value fits in an `i64`. A `+`, a space, an underscore or `0x` gives `None`.
+A signed integer type accepts an optional `-` and one or more ASCII digits that fit in `T`. An unsigned integer type accepts one or more ASCII digits that fit in `T`. So `"-0"` gives `Some(0)` for a signed type and `None` for an unsigned type. Any other text, such as a `+`, a space, an underscore or `0x`, gives `None`.

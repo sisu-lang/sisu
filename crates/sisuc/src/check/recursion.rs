@@ -121,10 +121,14 @@ impl Walk {
             | ExprKind::ToBytes { value: operand, .. }
             | ExprKind::FromBytes { bytes: operand, .. }
             | ExprKind::Words(operand)
+            | ExprKind::Lines(operand)
             | ExprKind::FromChars(operand)
             | ExprKind::Unary { operand, .. }
             | ExprKind::Move { operand } => self.walk(operand, open, calls),
             ExprKind::Pop { place, .. } => self.place(place, open, calls),
+            ExprKind::File { args, .. } => args.iter().fold(Flow::PASS, |flow, arg| {
+                flow.then(self.walk(arg, open, calls))
+            }),
             ExprKind::Assert { kind, message, .. } => {
                 let cond = match kind {
                     tir::AssertKind::Bool(cond) => self.walk(cond, open, calls),

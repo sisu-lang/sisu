@@ -212,7 +212,10 @@ fn def_of(value: &Rvalue) -> Option<Def> {
         | Rvalue::ToBytes { .. }
         | Rvalue::FromBytes { .. }
         | Rvalue::Words(_)
+        | Rvalue::Lines(_)
+        | Rvalue::File { .. }
         | Rvalue::FromChars(_)
+        | Rvalue::LenLines(_)
         | Rvalue::Len(_)
         | Rvalue::LenWords(_)
         | Rvalue::Convert { .. }

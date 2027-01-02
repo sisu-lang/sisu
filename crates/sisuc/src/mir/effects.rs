@@ -167,9 +167,12 @@ pub(super) fn borrowed_place(value: &Rvalue) -> Option<&Place> {
         | Rvalue::ToBytes { .. }
         | Rvalue::FromBytes { .. }
         | Rvalue::Words(_)
+        | Rvalue::Lines(_)
+        | Rvalue::File { .. }
         | Rvalue::FromChars(_)
         | Rvalue::Len(_)
         | Rvalue::LenWords(_)
+        | Rvalue::LenLines(_)
         | Rvalue::Convert { .. }
         | Rvalue::Math { .. }
         | Rvalue::Unary { .. }
@@ -206,9 +209,11 @@ fn rvalue<'a>(
         | Rvalue::ToBytes { value: op, .. }
         | Rvalue::FromBytes { bytes: op, .. }
         | Rvalue::Words(op)
+        | Rvalue::Lines(op)
         | Rvalue::FromChars(op)
         | Rvalue::Len(op)
         | Rvalue::LenWords(op)
+        | Rvalue::LenLines(op)
         | Rvalue::Convert { operand: op, .. }
         | Rvalue::Unary { operand: op, .. }
         | Rvalue::Print { operand: op, .. }
@@ -216,6 +221,11 @@ fn rvalue<'a>(
         Rvalue::MainFailed { lines, left_out } => {
             operand(lines, state, f);
             operand(left_out, state, f);
+        }
+        Rvalue::File { args, .. } => {
+            for op in args {
+                operand(op, state, f);
+            }
         }
         Rvalue::Copy(place) => self::place(place, Effect::Read, state, f),
         Rvalue::Borrow(place) => self::place(place, Effect::ReadInPlace, state, f),

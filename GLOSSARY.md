@@ -118,7 +118,8 @@ The type of an expression that does not finish, such as `return`, `fail`, or a
 **Conversion**:
 A call written with a type's name, `T(x)`, that turns a value into another
 type, such as `u8(n)`, `i64(c)` or `f64(n)`. A conversion that can fail
-returns `T?`. Parsing a string, `i64(s)`, is a conversion. The `Convert`
+returns `T?`. Parsing a string into any integer type, such as `i64(s)` or
+`u8(s)`, is a conversion returning `T?`. The `Convert`
 interface that `?` and `fail` use is separate from `T(x)`.
 _Avoid_: cast, fallible conversion, `as`
 
@@ -167,7 +168,8 @@ _Avoid_: trap, crash, abort
 The names visible in every file without an import. Most are declared in Sisu,
 in the prelude file, `crates/sisuc/src/prelude.sisu`, which the compiler checks
 and builds into every program.
-The file declares `Option` and `Result`. It also extends built-in types.
+The file declares `Option`, `Result` and `IoError`, and the functions
+`read_file` and `write_file`. It also extends built-in types.
 All eight integer types have `min`, `max` and `clamp`. Signed integers also
 have `abs`. Iterables of any number type have `sum`, and `[T]` has
 `contains` when `T: Eq`. A user's file may not extend a built-in type or a

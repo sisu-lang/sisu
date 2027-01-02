@@ -1,6 +1,5 @@
 //! Tests for type-checking `fail`, `?`, `?.` on results, closures (ADR 0061), and move-only rules.
 
-use super::results::STAND_INS;
 use super::*;
 use crate::diagnostic::Code;
 
@@ -43,65 +42,62 @@ fn apply_fix(src: &str, fix: &Fix) -> String {
 #[test]
 fn fail_should_report_its_row() {
     type FailErrRow<'a> = (&'a str, &'a str, Code, &'a str, Option<&'a str>, bool);
-    // GIVEN the standard prelude, `IoError` stand-ins, and user error types
+    // GIVEN the standard prelude and user error types
     with_prelude();
-    let stand_ins = STAND_INS.join("\n");
-    let header = format!(
-        "{stand_ins}
-struct ConfigError: Error {{
-    fn to_string(self) -> string {{ \"cfg\" }}
-}}
-extend IoError: Convert<ConfigError> {{
-    fn convert(self) -> ConfigError {{ ConfigError() }}
-}}
-struct MyError: Error {{
-    fn to_string(self) -> string {{ \"my\" }}
-}}
-enum CfgLabeled: Error {{
+    let header = "
+struct ConfigError: Error {
+    fn to_string(self) -> string { \"cfg\" }
+}
+extend IoError: Convert<ConfigError> {
+    fn convert(self) -> ConfigError { ConfigError() }
+}
+struct MyError: Error {
+    fn to_string(self) -> string { \"my\" }
+}
+enum CfgLabeled: Error {
     Io(cause: IoError)
-}}
-enum CfgUnlabeled: Error {{
+}
+enum CfgUnlabeled: Error {
     Io(IoError)
-}}
-struct MoveErr: NoCopy, Error {{
-    fn to_string(self) -> string {{ \"move\" }}
-}}
-enum W<T>: Error {{
+}
+struct MoveErr: NoCopy, Error {
+    fn to_string(self) -> string { \"move\" }
+}
+enum W<T>: Error {
     Inner(T)
     Empty
-}}
-enum MyErr: Error {{
+}
+enum MyErr: Error {
     Bad
     Msg(string)
-    fn to_string(self) -> string {{ \"e\" }}
-}}
-enum DotW<T>: Error {{
+    fn to_string(self) -> string { \"e\" }
+}
+enum DotW<T>: Error {
     Empty
     V(T)
-    fn to_string(self) -> string {{ \"w\" }}
-}}
-struct S<T>: Error {{
+    fn to_string(self) -> string { \"w\" }
+}
+struct S<T>: Error {
     x: T
-    fn to_string(self) -> string {{ \"s\" }}
-}}
+    fn to_string(self) -> string { \"s\" }
+}
 type WAlias<T> = W<T>
 type SAlias<T> = S<T>
-interface Shape {{
+interface Shape {
     fn n(self) -> i64
-}}
-struct Sq: Shape {{
+}
+struct Sq: Shape {
     a: i64
-    fn n(self) -> i64 {{ self.a }}
-}}
-struct BoxErr {{
+    fn n(self) -> i64 { self.a }
+}
+struct BoxErr {
     a: IoError
-}}
-extend BoxErr {{
-    fn get<T>(self, x: T) -> T {{ x }}
-}}
-fn id_err<T>(x: T) -> T {{ x }}
-"
-    );
+}
+extend BoxErr {
+    fn get<T>(self, x: T) -> T { x }
+}
+fn id_err<T>(x: T) -> T { x }
+";
 
     // WHEN `fail` appears in valid positions, conversions, generic errors, and move-only errors
     // THEN each checks without diagnostics
@@ -353,32 +349,29 @@ fn id_err<T>(x: T) -> T {{ x }}
 #[test]
 fn question_should_report_its_row() {
     type TryErrRow<'a> = (&'a str, &'a str, Code, &'a str, Option<&'a str>, bool, bool);
-    // GIVEN the standard prelude, `IoError` stand-ins, and user error/move-only types
+    // GIVEN the standard prelude and user error/move-only types
     with_prelude();
-    let stand_ins = STAND_INS.join("\n");
-    let header = format!(
-        "{stand_ins}
-struct ConfigError: Error {{
-    fn to_string(self) -> string {{ \"cfg\" }}
-}}
-enum CfgWithIo: Error {{
+    let header = "
+struct ConfigError: Error {
+    fn to_string(self) -> string { \"cfg\" }
+}
+enum CfgWithIo: Error {
     Io(IoError)
-}}
-struct File: NoCopy {{
+}
+struct File: NoCopy {
     name: string
-}}
-fn open() -> File | IoError {{
+}
+fn open() -> File | IoError {
     Ok(File(name: \"a\"))
-}}
-fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {{
+}
+fn conv<F: Error, E: Error & Convert<F>>(r: string | E) -> string | F {
     r?
-}}
-enum W<T>: Error {{
+}
+enum W<T>: Error {
     Inner(T)
     Empty
-}}
-"
-    );
+}
+";
 
     // WHEN `?` is used in valid result, optional, move-only, and open `?E` positions
     // THEN each checks without diagnostics
@@ -604,25 +597,22 @@ enum W<T>: Error {{
 )]
 #[test]
 fn closure_fail_and_question_should_target_closure_return_type() {
-    // GIVEN the standard prelude, `IoError` stand-ins, and `ParseError`/`parse`
+    // GIVEN the standard prelude and `ParseError`/`parse`
     with_prelude();
-    let stand_ins = STAND_INS.join("\n");
-    let header = format!(
-        "{stand_ins}
-struct ParseError: Error {{
-    fn to_string(self) -> string {{ \"parse\" }}
-}}
-fn parse(s: string) -> i64 | ParseError {{
+    let header = "
+struct ParseError: Error {
+    fn to_string(self) -> string { \"parse\" }
+}
+fn parse(s: string) -> i64 | ParseError {
     Ok(s.len())
-}}
-fn apply_res<E: Error>(f: () -> i64 | E) -> i64 | E {{
+}
+fn apply_res<E: Error>(f: () -> i64 | E) -> i64 | E {
     f()
-}}
-fn load_str() -> i64 | string {{
+}
+fn load_str() -> i64 | string {
     Ok(1)
-}}
-"
-    );
+}
+";
 
     // WHEN an annotated closure returns a result, bare `return`, or statement tail
     // THEN each checks without diagnostics
@@ -776,23 +766,18 @@ fn move_required_fix_on_try_and_qdot_should_wrap_in_parens() {
 
 #[test]
 fn question_dot_on_a_result_should_pass_the_failure_up() {
-    // GIVEN the standard prelude and `IoError` stand-ins
+    // GIVEN the standard prelude
     with_prelude();
-    let stand_ins = STAND_INS.join("\n");
     // WHEN `read_file(p)?.len()` is compared with `(read_file(p)?).len()`
-    let a = format!(
-        "{stand_ins}\nfn f(p: string) -> i64 | IoError {{\n    read_file(p)?.len()\n}}\nfn main() {{}}\n"
-    );
-    let b = format!(
-        "{stand_ins}\nfn f(p: string) -> i64 | IoError {{\n    (read_file(p)?).len()\n}}\nfn main() {{}}\n"
-    );
+    let a = "fn f(p: string) -> i64 | IoError {\n    read_file(p)?.len()\n}\nfn main() {}\n";
+    let b = "fn f(p: string) -> i64 | IoError {\n    (read_file(p)?).len()\n}\nfn main() {}\n";
     // THEN both check cleanly and produce the same lowered TIR
-    let (pa, da) = checked(&a);
-    let (pb, db) = checked(&b);
+    let (pa, da) = checked(a);
+    let (pb, db) = checked(b);
     assert!(da.is_empty(), "{da:?}");
     assert!(db.is_empty(), "{db:?}");
     assert!(pa.is_some() && pb.is_some());
-    assert_eq!(lowered(&a), lowered(&b));
+    assert_eq!(lowered(a), lowered(b));
 }
 
 #[test]
@@ -995,29 +980,26 @@ fn make_int_w<T>(x: T) -> i64 | WrapErr<T> {
 fn fail_no_conversion_help_and_targets_should_match_each_error_shape() {
     // GIVEN user error structs, a move-only error, and generic/labeled target enums
     with_prelude();
-    let stand_ins = STAND_INS.join("\n");
-    let header = format!(
-        "{stand_ins}
-struct ConfigError: Error {{
-    fn to_string(self) -> string {{ \"cfg\" }}
-}}
-struct MyError: Error {{
-    fn to_string(self) -> string {{ \"my\" }}
-}}
-struct MoveErr: NoCopy, Error {{
-    fn to_string(self) -> string {{ \"move\" }}
-}}
-enum CfgLabeled: Error {{
+    let header = "
+struct ConfigError: Error {
+    fn to_string(self) -> string { \"cfg\" }
+}
+struct MyError: Error {
+    fn to_string(self) -> string { \"my\" }
+}
+struct MoveErr: NoCopy, Error {
+    fn to_string(self) -> string { \"move\" }
+}
+enum CfgLabeled: Error {
     Io(cause: IoError)
-}}
-enum W<T>: Error {{
+}
+enum W<T>: Error {
     Empty
-}}
-fn make_io() -> IoError {{
+}
+fn make_io() -> IoError {
     IoError.NotFound(path: \"a\")
-}}
-"
-    );
+}
+";
     let rows = [
         (
             "call operand to string",
@@ -1071,20 +1053,17 @@ fn make_io() -> IoError {{
 
 #[test]
 fn annotated_closure_fail_and_question_should_report_expected_codes() {
-    // GIVEN the standard prelude and `IoError` stand-ins
+    // GIVEN the standard prelude
     with_prelude();
-    let stand_ins = STAND_INS.join("\n");
-    let header = format!(
-        "{stand_ins}
-struct ConfigError: Error {{
-    fn to_string(self) -> string {{ \"cfg\" }}
-}}
-fn load_str() -> i64 | string {{
+    let header = "
+struct ConfigError: Error {
+    fn to_string(self) -> string { \"cfg\" }
+}
+fn load_str() -> i64 | string {
     Ok(1)
-}}
-fn id_fn<T>(f: (T) -> T) -> (T) -> T {{ f }}
-"
-    );
+}
+fn id_fn<T>(f: (T) -> T) -> (T) -> T { f }
+";
     // WHEN a closure whose target settles to `unit | string` has a valueless statement tail
     // THEN it checks clean
     let settled_tail = format!(

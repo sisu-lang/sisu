@@ -991,6 +991,27 @@ pub(crate) enum Stream {
     Stderr,
 }
 
+/// A prelude-only runtime file operation, lowered to `sisu_file_*`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FileOp {
+    Read,
+    Write,
+    Text,
+    Reason,
+}
+
+impl FileOp {
+    /// The operation's name in printed TIR and MIR.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            FileOp::Read => "read",
+            FileOp::Write => "write",
+            FileOp::Text => "text",
+            FileOp::Reason => "reason",
+        }
+    }
+}
+
 impl Stream {
     /// The runtime's symbol prefix for the stream's print functions.
     pub(crate) fn symbol_prefix(self) -> &'static str {
@@ -1283,6 +1304,14 @@ pub(crate) enum ExprKind {
     /// `base.words()`: the runs of non-white-space characters of the string `base`, as a new
     /// `[string]`.
     Words(Box<Expr>),
+    /// `base.lines()`: the lines of the string `base`, as a new `[string]`.
+    Lines(Box<Expr>),
+    /// Prelude-only file operation intrinsic (`file_read`, `file_write`, `file_text`,
+    /// `file_reason`).
+    File {
+        op: FileOp,
+        args: Vec<Expr>,
+    },
     /// `string(base)`: a new string that encodes the `[char]` `base`.
     FromChars(Box<Expr>),
     /// `operands[0].op(operands[1..])`: a method of `f64` or `i64`, with the receiver first.
@@ -1935,7 +1964,8 @@ impl ExprKind {
             | ExprKind::InterfaceCall { args, .. }
             | ExprKind::DynCall { args, .. }
             | ExprKind::Struct { args, .. }
-            | ExprKind::Variant { args, .. } => args.iter().any(Expr::exits),
+            | ExprKind::Variant { args, .. }
+            | ExprKind::File { args, .. } => args.iter().any(Expr::exits),
             ExprKind::Compare { operands, .. }
             | ExprKind::Math { operands, .. }
             | ExprKind::ArrayLit(operands)
@@ -1949,6 +1979,7 @@ impl ExprKind {
             | ExprKind::ToBytes { value: operand, .. }
             | ExprKind::FromBytes { bytes: operand, .. }
             | ExprKind::Words(operand)
+            | ExprKind::Lines(operand)
             | ExprKind::FromChars(operand)
             | ExprKind::Wrap(operand)
             | ExprKind::ToAny(operand)
@@ -2070,7 +2101,8 @@ impl ExprKind {
             | ExprKind::InterfaceCall { args, .. }
             | ExprKind::DynCall { args, .. }
             | ExprKind::Struct { args, .. }
-            | ExprKind::Variant { args, .. } => args.iter().any(Expr::has_move),
+            | ExprKind::Variant { args, .. }
+            | ExprKind::File { args, .. } => args.iter().any(Expr::has_move),
             ExprKind::Compare { operands, .. }
             | ExprKind::Math { operands, .. }
             | ExprKind::ArrayLit(operands)
@@ -2084,6 +2116,7 @@ impl ExprKind {
             | ExprKind::ToBytes { value: operand, .. }
             | ExprKind::FromBytes { bytes: operand, .. }
             | ExprKind::Words(operand)
+            | ExprKind::Lines(operand)
             | ExprKind::FromChars(operand)
             | ExprKind::Wrap(operand)
             | ExprKind::ToAny(operand)
@@ -2248,6 +2281,7 @@ impl Expr {
             | ExprKind::DynCall { args, .. }
             | ExprKind::Struct { args, .. }
             | ExprKind::Variant { args, .. }
+            | ExprKind::File { args, .. }
             | ExprKind::Compare { operands: args, .. }
             | ExprKind::Math { operands: args, .. }
             | ExprKind::ArrayLit(args)
@@ -2263,6 +2297,7 @@ impl Expr {
             | ExprKind::ToBytes { value: operand, .. }
             | ExprKind::FromBytes { bytes: operand, .. }
             | ExprKind::Words(operand)
+            | ExprKind::Lines(operand)
             | ExprKind::FromChars(operand)
             | ExprKind::Wrap(operand)
             | ExprKind::ToAny(operand)
@@ -2609,6 +2644,8 @@ impl Expr {
             | ExprKind::ToBytes { .. }
             | ExprKind::FromBytes { .. }
             | ExprKind::Words(_)
+            | ExprKind::Lines(_)
+            | ExprKind::File { .. }
             | ExprKind::FromChars(_)
             | ExprKind::Math { .. }
             | ExprKind::Unary { .. }
@@ -2780,6 +2817,7 @@ impl Expr {
             | K::DynCall { args, .. }
             | K::Struct { args, .. }
             | K::Variant { args, .. }
+            | K::File { args, .. }
             | K::ArrayLit(args)
             | K::Math { operands: args, .. }
             | K::Interpolate { parts: args, .. }
@@ -2797,6 +2835,7 @@ impl Expr {
             | K::ToBytes { value: e, .. }
             | K::FromBytes { bytes: e, .. }
             | K::Words(e)
+            | K::Lines(e)
             | K::FromChars(e)
             | K::Unary { operand: e, .. }
             | K::Move { operand: e }
@@ -3352,6 +3391,8 @@ impl Printer<'_> {
                 bytes,
             ),
             ExprKind::Words(base) => self.unary(f, "words", base),
+            ExprKind::Lines(base) => self.unary(f, "lines", base),
+            ExprKind::File { op, args } => self.list(f, format_args!("file {}", op.name()), args),
             ExprKind::FromChars(base) => self.unary(f, "string", base),
             ExprKind::Math { op, operands } => {
                 self.list(f, format_args!("math {}", op.name()), operands)
@@ -5545,7 +5586,7 @@ mod tests {
         reason = "exhaustive table covering every ExprKind variant"
     )]
     fn all_expr_kind_samples() -> Vec<(&'static str, ExprKind, usize)> {
-        const VARIANT_COUNT: usize = 58;
+        const VARIANT_COUNT: usize = 60;
         fn classify(kind: &ExprKind) -> usize {
             match kind {
                 ExprKind::Int(_) => 0,
@@ -5583,6 +5624,8 @@ mod tests {
                 ExprKind::ToBytes { .. } => 32,
                 ExprKind::FromBytes { .. } => 33,
                 ExprKind::Words(_) => 34,
+                ExprKind::Lines(_) => 58,
+                ExprKind::File { .. } => 59,
                 ExprKind::FromChars(_) => 35,
                 ExprKind::Math { .. } => 36,
                 ExprKind::Unary { .. } => 37,
@@ -5902,6 +5945,15 @@ mod tests {
                 1,
             ),
             ("Words", ExprKind::Words(n(1)), 1),
+            ("Lines", ExprKind::Lines(n(1)), 1),
+            (
+                "File",
+                ExprKind::File {
+                    op: FileOp::Write,
+                    args: ints([1, 2]),
+                },
+                2,
+            ),
             ("FromChars", ExprKind::FromChars(n(1)), 1),
             (
                 "Math",

@@ -120,6 +120,7 @@ A string has these methods. `get` takes a range. The others take no argument.
 | `s.chars()` | `[char]` | The characters of `s`, in order |
 | `s.bytes()` | `[u8]` | The UTF-8 bytes of `s`, in order |
 | `s.words()` | `[string]` | The words of `s`, in order |
+| `s.lines()` | `[string]` | The lines of `s`, in order |
 | `s.get(r)` | `string?` | The substring of `s` in the range `r`, or `None` where `s[r]` would stop the program |
 
 `string(cs)` is the reverse of `chars()`. It builds a string from a `[char]` ([Types](types.md#conversions)).
@@ -140,6 +141,7 @@ fn main() {
 - {#strings.methods.new-array} `chars()`, `bytes()` and `words()` make a new array each time. A change to the array does not change the string.
 - {#strings.methods.word} A *word* is a run of characters that are not white space. White space is any character with the Unicode property `White_Space`, such as a space, a tab, a line break and a no-break space.
 - {#strings.methods.no-words} A string that is empty, or only white space, has no words. A word is never empty.
+- {#strings.methods.line} `lines()` splits `s` at `\n` or `\r\n` and removes the line ending. A lone `\r` stays inside its line. A final line break does not add an empty last line, and an empty string has no lines.
 
 **Limits**
 

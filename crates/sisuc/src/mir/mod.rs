@@ -72,7 +72,7 @@ use crate::conformance::Written;
 use crate::source::Span;
 use crate::tir::TypeKind;
 use crate::tir::{
-    self, BinaryOp, CompareOp, Endian, EnumId, Format, FuncId, MathOp, Stream, StructId,
+    self, BinaryOp, CompareOp, Endian, EnumId, FileOp, Format, FuncId, MathOp, Stream, StructId,
 };
 pub(crate) use crate::tir::{LocalId, Type, UnaryOp};
 
@@ -541,10 +541,17 @@ pub(crate) enum Rvalue {
         endian: Endian,
     },
     Words(Operand),
+    Lines(Operand),
+    File {
+        op: FileOp,
+        args: Vec<Operand>,
+    },
     FromChars(Operand),
     Len(Operand),
     /// `s.words().len()`, which counts the words without building them.
     LenWords(Operand),
+    /// `s.lines().len()`, which counts the lines without building them.
+    LenLines(Operand),
     /// The operand converted to the destination's type. `wrapping` keeps the low bits between
     /// integer types and never fails.
     Convert {
@@ -643,9 +650,12 @@ impl Rvalue {
             | Rvalue::ToBytes { .. }
             | Rvalue::FromBytes { .. }
             | Rvalue::Words(_)
+            | Rvalue::Lines(_)
+            | Rvalue::File { .. }
             | Rvalue::FromChars(_)
             | Rvalue::Len(_)
             | Rvalue::LenWords(_)
+            | Rvalue::LenLines(_)
             | Rvalue::Convert { .. }
             | Rvalue::Math { .. }
             | Rvalue::Unary { .. }

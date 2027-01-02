@@ -2144,6 +2144,88 @@ fn read_line_should_return_none_when_stdin_is_closed() {
     }
 }
 
+/// GIVEN a 1 MiB UTF-8 file in a scratch directory
+/// WHEN `read_file` reads it, with and without `-O2`
+/// THEN it exits 0 and prints the full length and boundary bytes
+#[test]
+fn read_file_should_read_one_mebibyte() {
+    let dir = empty_dir("read_file_one_mib_dir");
+    let mut data = generated_lines(1 << 20);
+    data.resize(1 << 20, b'a');
+    assert_eq!(data.len(), 1 << 20);
+    let path = dir.join("big.txt");
+    fs::write(&path, &data).expect("writes the 1 MiB fixture");
+    let source = "\
+fn main() -> unit | IoError {
+    let text = read_file(\"big.txt\")?
+    print(text.len())
+    print(text.get(0..5) ?? \"none\")
+    print(text.get(text.len() - 6..text.len()) ?? \"none\")
+}
+";
+    let expected_end = std::str::from_utf8(&data[data.len() - 6..]).expect("utf8 tail");
+    for o2 in [false, true] {
+        let exe = compile_tmp("read_file_one_mib", source, o2);
+        let out = Command::new(&exe)
+            .current_dir(&dir)
+            .output()
+            .expect("the program starts");
+        assert_eq!(out.status.code(), Some(0), "{:?}", out.status);
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            format!("{}\nline \n{expected_end}\n", data.len())
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    }
+}
+
+/// GIVEN a file without read permission, when not running as root
+/// WHEN `read_file` reads it, with and without `-O2`
+/// THEN it reports `PermissionDenied` with its path
+#[test]
+fn read_file_should_report_permission_denied() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let id_out = Command::new("id").arg("-u").output().expect("runs id -u");
+    if String::from_utf8_lossy(&id_out.stdout).trim() == "0" {
+        return;
+    }
+    let dir = empty_dir("read_file_permission_denied_dir");
+    let path = dir.join("secret.txt");
+    fs::write(&path, "hidden").expect("writes the fixture file");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).expect("removes read permission");
+    let source = "\
+fn main() {
+    match read_file(\"secret.txt\") {
+        Ok(_) => print(\"unexpected\")
+        Err(err) => print(err.to_string())
+    }
+}
+";
+    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+        for o2 in [false, true] {
+            let exe = compile_tmp("read_file_permission_denied", source, o2);
+            let out = Command::new(&exe)
+                .current_dir(&dir)
+                .output()
+                .expect("the program starts");
+            assert_eq!(out.status.code(), Some(0), "{:?}", out.status);
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout),
+                "cannot open \"secret.txt\": permission denied\n"
+            );
+            assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+        }
+    }));
+    drop(fs::set_permissions(
+        &path,
+        fs::Permissions::from_mode(0o600),
+    ));
+    if let Err(payload) = result {
+        panic::resume_unwind(payload);
+    }
+}
+
 /// GIVEN a program that prints 3000 lines and then dies by a stack overflow
 /// AND standard output is a pipe
 /// WHEN it runs
@@ -6025,4 +6107,324 @@ int main(void) {
         vg_out.status.code(),
         String::from_utf8_lossy(&vg_out.stderr)
     );
+}
+
+/// GIVEN a run case with `a.files/` and `a.expect/`
+/// WHEN `support::run` checks matching files, a one-byte UTF-8 difference, a one-byte binary
+/// difference, and a missing expected file
+/// THEN matching files pass, and each mismatch or missing file panics and names its path
+#[test]
+fn expected_file_should_fail_on_one_byte_of_difference() {
+    let dir = fixture(
+        "expected_file_matches",
+        &[
+            ("a.sisu", "fn main() {\n    print(1)\n}\n"),
+            ("a.out", "1\n"),
+            ("a.files/out.txt", "hello\n"),
+            ("a.files/d/keep.txt", "nested\n"),
+            ("a.expect/out.txt", "hello\n"),
+            ("a.expect/d/keep.txt", "nested\n"),
+        ],
+    );
+    support::run(&dir.join("a.sisu"), false);
+
+    let diff_dir = fixture(
+        "expected_file_one_byte_diff",
+        &[
+            ("a.sisu", "fn main() {\n    print(1)\n}\n"),
+            ("a.out", "1\n"),
+            ("a.files/out.txt", "hello\n"),
+            ("a.expect/out.txt", "hellp\n"),
+        ],
+    );
+    let message = panic_message(|| support::run(&diff_dir.join("a.sisu"), false));
+    assert!(message.contains("out.txt"), "{message}");
+    assert!(message.contains("offset 4"), "{message}");
+
+    let bin_dir = fixture(
+        "expected_file_binary_diff",
+        &[
+            ("a.sisu", "fn main() {\n    print(1)\n}\n"),
+            ("a.out", "1\n"),
+        ],
+    );
+    fs::create_dir_all(bin_dir.join("a.files/d")).expect("creates files subdir");
+    fs::create_dir_all(bin_dir.join("a.expect/d")).expect("creates expect subdir");
+    fs::write(bin_dir.join("a.files/d/raw.bin"), [0xff, 0x00, 0xfe]).expect("writes actual");
+    fs::write(bin_dir.join("a.expect/d/raw.bin"), [0xff, 0x01, 0xfe]).expect("writes expected");
+    let message = panic_message(|| support::run(&bin_dir.join("a.sisu"), false));
+    assert!(message.contains("d/raw.bin"), "{message}");
+    assert!(message.contains("offset 1"), "{message}");
+
+    let missing_dir = fixture(
+        "expected_file_missing",
+        &[
+            ("a.sisu", "fn main() {\n    print(1)\n}\n"),
+            ("a.out", "1\n"),
+            ("a.expect/missing.txt", "data\n"),
+        ],
+    );
+    let message = panic_message(|| support::run(&missing_dir.join("a.sisu"), false));
+    assert!(message.contains("missing.txt"), "{message}");
+}
+
+/// GIVEN a run case with `// absent:` markers
+/// WHEN `support::run` checks a missing file, a present file, and multiple markers
+/// THEN missing files pass, and an existing file panics and names its path
+#[test]
+fn absent_marker_should_fail_when_the_file_exists() {
+    let absent_dir = fixture(
+        "absent_marker_missing",
+        &[
+            (
+                "a.sisu",
+                "// absent: missing.txt\nfn main() {\n    print(1)\n}\n",
+            ),
+            ("a.out", "1\n"),
+        ],
+    );
+    support::run(&absent_dir.join("a.sisu"), false);
+
+    let present_dir = fixture(
+        "absent_marker_present",
+        &[
+            (
+                "a.sisu",
+                "// absent: missing.txt\n// absent: present.txt\nfn main() {\n    print(1)\n}\n",
+            ),
+            ("a.out", "1\n"),
+            ("a.files/present.txt", "exists\n"),
+        ],
+    );
+    let message = panic_message(|| support::run(&present_dir.join("a.sisu"), false));
+    assert!(message.contains("present.txt"), "{message}");
+}
+
+/// GIVEN a run case with `a.files/data.txt`, `a.files/d/keep.txt`, matching `a.expect/`, and
+/// `// absent: extra.txt`
+/// WHEN `support::run` and `support::memory_with` run the case more than once
+/// THEN each build runs in its own fresh scratch directory copied from `a.files/`, and the
+/// source directory stays unchanged
+#[test]
+fn each_run_should_start_from_a_fresh_copy() {
+    let dir = fixture(
+        "fresh_copy_per_run",
+        &[
+            (
+                "a.sisu",
+                "// absent: extra.txt\nfn main() {\n    print(1)\n}\n",
+            ),
+            ("a.out", "1\n"),
+            ("a.files/data.txt", "clean\n"),
+            ("a.files/d/keep.txt", "nested\n"),
+            ("a.expect/data.txt", "clean\n"),
+            ("a.expect/d/keep.txt", "nested\n"),
+        ],
+    );
+    let source = dir.join("a.sisu");
+    support::run(&source, false);
+
+    let case_scratch = support::run_scratch_path(&source);
+    let o0_scratch = case_scratch.join("O0");
+    let o2_scratch = case_scratch.join("O2-mimalloc");
+    assert_eq!(
+        fs::read_to_string(o0_scratch.join("data.txt")).expect("reads O0 copy"),
+        "clean\n"
+    );
+    assert_eq!(
+        fs::read_to_string(o2_scratch.join("d/keep.txt")).expect("reads O2 nested copy"),
+        "nested\n"
+    );
+    fs::write(o0_scratch.join("data.txt"), "dirty\n").expect("dirties O0 copy");
+    fs::write(o0_scratch.join("extra.txt"), "leftover\n").expect("adds O0 leftover");
+    fs::write(o2_scratch.join("data.txt"), "dirty\n").expect("dirties O2 copy");
+    fs::write(o2_scratch.join("extra.txt"), "leftover\n").expect("adds O2 leftover");
+
+    support::run(&source, false);
+    assert_eq!(
+        fs::read_to_string(dir.join("a.files/data.txt")).expect("reads source file"),
+        "clean\n"
+    );
+
+    if cfg!(target_os = "linux") {
+        let log = dir.join("pwd.log");
+        let stub = valgrind_stub(
+            &dir,
+            &format!(
+                "pwd >> '{}'\n\
+                 test -f data.txt || exit 2\n\
+                 test \"$(cat data.txt)\" = clean || exit 3\n\
+                 test \"$(cat d/keep.txt)\" = nested || exit 4\n\
+                 test ! -e extra.txt || exit 5\n\
+                 echo dirty >> data.txt\n\
+                 echo leftover > extra.txt\n\
+                 shift 3\n\
+                 exec \"$@\"",
+                log.display()
+            ),
+        );
+        // Second invocation must fail under `// absent: extra.txt` because the stub writes
+        // `extra.txt` and dirties `data.txt`, proving `memory_with` checks the scratch dir.
+        let message = panic_message(|| support::memory_with(&source, &stub));
+        assert!(
+            message.contains("data.txt") || message.contains("extra.txt"),
+            "{message}"
+        );
+        let logged = fs::read_to_string(&log).expect("reads pwd log");
+        let mem_root = support::memory_scratch_path(&source);
+        assert!(
+            logged.trim().starts_with(&*mem_root.to_string_lossy()),
+            "stub ran in `{}` instead of under `{}`",
+            logged.trim(),
+            mem_root.display()
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("a.files/data.txt")).expect("reads source file"),
+            "clean\n"
+        );
+    }
+}
+
+struct TotalsCase {
+    args: &'static [&'static str],
+    exit: i32,
+    stderr: &'static str,
+    report: Option<(&'static str, &'static str)>,
+    absent: &'static str,
+}
+
+fn check_totals_output(label: &str, out: &Output, scratch: &Path, case: &TotalsCase, stderr: bool) {
+    let vg_stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(case.exit), "{label}: {vg_stderr}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "", "{label}");
+    if stderr {
+        assert_eq!(vg_stderr, case.stderr, "{label}");
+    }
+    if let Some((out_rel, out_content)) = case.report {
+        assert_eq!(
+            fs::read_to_string(scratch.join(out_rel)).expect("reads report file"),
+            out_content,
+            "{label}"
+        );
+    } else {
+        assert!(
+            !scratch.join(case.absent).exists(),
+            "{label}: `{}` should not exist",
+            case.absent
+        );
+    }
+}
+
+fn copy_totals_inputs(src: &Path, dst: &Path) {
+    for entry in fs::read_dir(src).expect("reads totals.files") {
+        let entry = entry.expect("reads totals.files entry");
+        fs::copy(entry.path(), dst.join(entry.file_name()))
+            .expect("copies input file into scratch directory");
+    }
+}
+
+/// GIVEN `tests/run/totals.sisu` and its input files in a fresh scratch directory
+/// WHEN the program runs with each argument list, with and without `-O2`, with `--rc-checks`,
+/// and under Valgrind
+/// THEN it exits with the expected code, writes the expected stderr, and creates or omits the
+/// report file as expected
+#[test]
+fn totals_should_report_each_case() {
+    const CASES: &[TotalsCase] = &[
+        TotalsCase {
+            args: &["r.txt", "a.txt", "b-good.txt"],
+            exit: 0,
+            stderr: "",
+            report: Some(("r.txt", "a.txt: 60\nb-good.txt: 15\n")),
+            absent: "r.txt",
+        },
+        TotalsCase {
+            args: &["r.txt", "a.txt", "empty.txt"],
+            exit: 0,
+            stderr: "",
+            report: Some(("r.txt", "a.txt: 60\nempty.txt: 0\n")),
+            absent: "r.txt",
+        },
+        TotalsCase {
+            args: &["r.txt", "missing.txt"],
+            exit: 1,
+            stderr: "error: cannot open \"missing.txt\": no such file or directory\n",
+            report: None,
+            absent: "r.txt",
+        },
+        TotalsCase {
+            args: &["r.txt", "a.txt", "b.txt"],
+            exit: 1,
+            stderr: "error: b.txt:3: \"12x\" is not a number\n",
+            report: None,
+            absent: "r.txt",
+        },
+        TotalsCase {
+            args: &["out/r.txt", "a.txt"],
+            exit: 1,
+            stderr: "error: cannot open \"out/r.txt\": no such file or directory\n",
+            report: None,
+            absent: "out",
+        },
+        TotalsCase {
+            args: &["r.txt"],
+            exit: 1,
+            stderr: "error: usage: totals <out> <in>...\n",
+            report: None,
+            absent: "r.txt",
+        },
+    ];
+
+    let run_dir = Path::new(RUN);
+    let files_dir = run_dir.join("totals.files");
+    let valgrind_o0 = compile_to_tmp(run_dir, "totals", false, support::VALGRIND_FLAGS);
+    let valgrind_o2 = compile_to_tmp(run_dir, "totals", true, support::VALGRIND_FLAGS);
+    let rc_checks = compile_to_tmp(run_dir, "totals", false, &["--rc-checks"]);
+    let builds: &[(&str, &Path, bool)] = &[
+        ("o0", &valgrind_o0, true),
+        ("o2", &valgrind_o2, true),
+        ("rc", &rc_checks, false),
+    ];
+
+    for (idx, case) in CASES.iter().enumerate() {
+        for &(label, exe, check_valgrind) in builds {
+            let scratch = empty_dir(&format!("totals_{idx}_{label}_native"));
+            copy_totals_inputs(&files_dir, &scratch);
+            let out = Command::new(exe)
+                .current_dir(&scratch)
+                .args(case.args)
+                .output()
+                .expect("runs totals");
+            check_totals_output(
+                &format!("case {idx} ({label} native)"),
+                &out,
+                &scratch,
+                case,
+                true,
+            );
+
+            if check_valgrind && cfg!(target_os = "linux") {
+                let vg_scratch = empty_dir(&format!("totals_{idx}_{label}_valgrind"));
+                copy_totals_inputs(&files_dir, &vg_scratch);
+                let vg = Command::new("valgrind")
+                    .current_dir(&vg_scratch)
+                    .args([
+                        "--leak-check=full",
+                        "--errors-for-leak-kinds=definite,indirect,possible",
+                        "--error-exitcode=99",
+                    ])
+                    .arg(exe)
+                    .args(case.args)
+                    .output()
+                    .expect("runs totals under valgrind");
+                check_totals_output(
+                    &format!("case {idx} ({label} valgrind)"),
+                    &vg,
+                    &vg_scratch,
+                    case,
+                    false,
+                );
+            }
+        }
+    }
 }

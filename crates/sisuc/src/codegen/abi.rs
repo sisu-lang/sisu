@@ -266,6 +266,31 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         ret: None,
         attrs: NONE,
     },
+    // file.rs
+    RuntimeFn {
+        name: "sisu_file_read",
+        params: &[Abi::Ptr, Abi::I64],
+        ret: Some(Abi::I64),
+        attrs: NOUNWIND,
+    },
+    RuntimeFn {
+        name: "sisu_file_reason",
+        params: &[Abi::Ptr],
+        ret: Some(Abi::Ptr),
+        attrs: NOUNWIND,
+    },
+    RuntimeFn {
+        name: "sisu_file_text",
+        params: &[Abi::Ptr],
+        ret: Some(Abi::Ptr),
+        attrs: NOUNWIND,
+    },
+    RuntimeFn {
+        name: "sisu_file_write",
+        params: &[Abi::Ptr, Abi::I64, Abi::Ptr, Abi::I64],
+        ret: Some(Abi::I64),
+        attrs: NOUNWIND,
+    },
     // stack.rs
     RuntimeFn {
         name: "sisu_stack_grow",
@@ -612,9 +637,33 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         attrs: nounwind_memory(INACCESSIBLE_AND_ERRNO | READS_ARGS),
     },
     RuntimeFn {
+        name: "sisu_line_next",
+        params: &[Abi::Ptr, Abi::I64, Abi::Ptr, Abi::Ptr],
+        ret: Some(Abi::Ptr),
+        attrs: willreturn(nounwind_memory(ARGS)),
+    },
+    RuntimeFn {
+        name: "sisu_lines_count",
+        params: &[Abi::Ptr, Abi::I64],
+        ret: Some(Abi::I64),
+        attrs: returns_len(nounwind_memory(READS_ARGS)),
+    },
+    RuntimeFn {
         name: "sisu_pad",
         params: &[Abi::Ptr, Abi::I64, Abi::I64, Abi::U8],
         ret: Some(Abi::Ptr),
+        attrs: willreturn(nounwind_memory(ARGS)),
+    },
+    RuntimeFn {
+        name: "sisu_parse_i64",
+        params: &[Abi::Ptr, Abi::I64, Abi::Ptr],
+        ret: Some(Abi::Bool),
+        attrs: willreturn(nounwind_memory(ARGS)),
+    },
+    RuntimeFn {
+        name: "sisu_parse_u64",
+        params: &[Abi::Ptr, Abi::I64, Abi::Ptr],
+        ret: Some(Abi::Bool),
         attrs: willreturn(nounwind_memory(ARGS)),
     },
     RuntimeFn {

@@ -83,7 +83,7 @@ before milestone 9.
   value, and else does not run its right side
   ([ADR 0037](adr/0037-assignment-through-optional-chaining.md))
 - the prelude enum `Result<T: NoCopy, E: NoCopy & Error>`, with the bare names
-  `Ok` and `Err`, and the shorthand `T | E` (milestone 12, stages 2 and 3).
+  `Ok` and `Err`, and the shorthand `T | E` (milestone 12, stages 2 to 4).
   `string` conforms to `Error`. `fail`, `?`, `?.` on results, and `??` work on
   results. A plain value lifts to one-layer `Ok`, and `if let`, `while let` and
   `let ... else` require `Ok(...)` or `Err(...)` (`E0131`). A result has one
@@ -91,8 +91,10 @@ before milestone 9.
   errors (`E0209`), invalid `fail` or `?` are errors (`E0213` to `E0216`), and
   printing a result warns (`W0015`). `main` can return `unit | E`. On failure,
   it writes `error: ` and up to 32 `caused by:` lines from `source()` to
-  standard error and exits with code 1. `AnyError`, `.context()`, `@from`,
-  `read_file`, `write_file`, `IoError`, and `SISU_BACKTRACE` are still planned
+  standard error and exits with code 1. `IoError`, `read_file`, and
+  `write_file` return results instead of panicking, and `T(s)` parses a
+  `string` into a `T?` for all eight integer types (`i8` to `u64`). `AnyError`,
+  `.context()`, `@from`, and `SISU_BACKTRACE` are still planned
 - `unit` is a value type (milestone 12, stage 1). A call of a function with
   no return type gives a `unit` value. So do a block with no tail and a
   `loop` that ends at a bare `break`. `let u = print("a")` binds one, and
@@ -300,8 +302,8 @@ before milestone 9.
   `string(cs)` builds a `string` from a `[char]`; each call builds a new value
 - `eprint(x)`, which prints like `print` but to standard error; `read_line()`,
   a `string?` that is the next line of standard input without its line break,
-  or `None` at the end of the input; and `s.words()`, a `[string]` of the runs
-  between white space
+  or `None` at the end of the input; `s.words()`, a `[string]` of the runs
+  between white space; and `s.lines()`, a `[string]` split at `\n` or `\r\n`
 - `panic("why")`, which stops the program with a message, and the keyword
   `todo`, which does the same and warns at compile time; either may stand on
   the right of `??`, as in `name ?? panic("no name")`
@@ -432,7 +434,7 @@ These came out of the milestone 2 design and are now part of its spec:
   ([ADR 0016](adr/0016-word-functions-trust-the-utf-8-invariant.md); added
   after milestone 5, for the `wc` benchmark).
 
-- `site/programs/pending/total.sisu` compiles from milestone 12, stage 4.
+- `site/programs/run/total.sisu` compiles and runs (milestone 12, stage 4).
 
 ### Decided in milestone 6
 
@@ -591,7 +593,7 @@ how to avoid it. Each milestone keeps the table current.
 | `xs.sum()` on an integer array | the sum overflows | gap |
 | `panic(msg)`, `todo` | always | they are the deliberate panics |
 | `assert(cond)`, `assert(cond, msg)` | `cond` is `false` | check the condition first |
-| `print`, `eprint`, `read_line` | the write or read fails | none for these; file functions return results (milestone 12) |
+| `print`, `eprint`, `read_line` | the write or read fails | none for these; `read_file` and `write_file` return `IoError` |
 | Conversions | never | they return an optional |
 | `f32` and `f64` arithmetic, methods, comparisons | never | IEEE 754 ([ADR 0017](adr/0017-floats-follow-ieee-754.md)) |
 | `x.clamp`, `x.min`, `x.max` | never | |

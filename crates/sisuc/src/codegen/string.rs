@@ -552,6 +552,81 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.call_word_function("sisu_words_count", &[bytes.into(), len.into()])
     }
 
+    /// The number of lines in `string`.
+    pub(super) fn len_lines(&self, string: BasicValueEnum<'ctx>) -> IntValue<'ctx> {
+        let (bytes, len) = (self.value_data(string), self.value_len(string));
+        self.builder
+            .build_call(
+                self.runtime("sisu_lines_count"),
+                &[bytes.into(), len.into()],
+                "lines.len",
+            )
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("`sisu_lines_count` should return an `i64`")
+            .into_int_value()
+    }
+
+    /// The `[string]` of the lines of `string`, each a slice sharing `string`'s block.
+    pub(super) fn lines(&self, string: BasicValueEnum<'ctx>) -> BasicValueEnum<'ctx> {
+        let args = self.split(Type::STRING, string);
+        self.builder
+            .build_call(self.helper(Helper::Lines, Type::STRING), &args, "lines")
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("`@sisu_lines` should return an array value")
+    }
+
+    /// `@sisu_lines(value)`: counts lines with `sisu_lines_count`, allocates `[string]`, retains
+    /// `value`'s block once by `count`, and fills slices via `sisu_line_next`.
+    fn define_string_lines(&self, function: FunctionValue<'ctx>) {
+        self.builder
+            .position_at_end(self.context.append_basic_block(function, "entry"));
+        let i64_type = self.context.i64_type();
+        let string = self.joined_params(function, 0, &[Type::STRING])[0];
+        let (block, bytes, len) = (
+            self.value_block(string),
+            self.value_data(string),
+            self.value_len(string),
+        );
+        let count = self.len_lines(string);
+        let array = self.alloc_array(Type::STRING, count);
+        let data = self.array_data(Type::STRING, array);
+        let zero = self.int_compare(IntPredicate::EQ, count, i64_type.const_zero());
+        let retain = self.context.append_basic_block(function, "lines.retain");
+        let retained = self.context.append_basic_block(function, "lines.retained");
+        self.branch_on(zero, retained, retain);
+        self.builder.position_at_end(retain);
+        self.share_string_filler(block, count, retained);
+        self.builder.position_at_end(retained);
+        let at = self.entry_alloca(i64_type.into(), "at");
+        let out_len = self.entry_alloca(i64_type.into(), "line.len");
+        self.store(at, i64_type.const_zero().into());
+        let line_next = self.runtime("sisu_line_next");
+        self.count_loop(count, |index| {
+            let line_ptr = self
+                .builder
+                .build_call(
+                    line_next,
+                    &[bytes.into(), len.into(), at.into(), out_len.into()],
+                    "line.ptr",
+                )
+                .expect(POSITIONED)
+                .try_as_basic_value()
+                .basic()
+                .expect("`sisu_line_next` should return a pointer")
+                .into_pointer_value();
+            let line_len = self.load(i64_type.into(), out_len).into_int_value();
+            let line = self.make_value(block, line_ptr, line_len);
+            let slot = self.element_ptr(Type::STRING, data, index);
+            self.store(slot, line);
+        });
+        let result = self.make_value(array, data, count);
+        self.builder.build_return(Some(&result)).expect(POSITIONED);
+    }
+
     /// The `[string]` of the words of `string`, each a slice sharing `string`'s block.
     pub(super) fn words(&self, string: BasicValueEnum<'ctx>) -> BasicValueEnum<'ctx> {
         let args = self.split(Type::STRING, string);
@@ -869,6 +944,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             Helper::Trim => self.define_string_trim(function),
             Helper::Concat => self.define_string_concat(function),
             Helper::Words => self.define_string_words(function),
+            Helper::Lines => self.define_string_lines(function),
             Helper::Show => {
                 unreachable!("`define_helpers` should define every `show` helper itself")
             }

@@ -1,4 +1,4 @@
-error[E0032]: a conversion to `i64` takes a number or a `char`, found `bool`
+error[E0032]: a conversion to `i64` takes a number, a `char` or a `string`, found `bool`
  --> E0032-alternatives.sisu:3:15
   |
 3 |     print(i64(ok))

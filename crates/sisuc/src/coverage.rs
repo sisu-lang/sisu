@@ -731,6 +731,8 @@ fn walk_loop_header(map: &mut CoverageMap, cover: &mut tir::LoopCover, body: &mu
         | tir::ExprKind::ToBytes { .. }
         | tir::ExprKind::FromBytes { .. }
         | tir::ExprKind::Words(_)
+        | tir::ExprKind::Lines(_)
+        | tir::ExprKind::File { .. }
         | tir::ExprKind::FromChars(_)
         | tir::ExprKind::Math { .. }
         | tir::ExprKind::Unary { .. }
@@ -867,6 +869,7 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
             endian: _,
         }
         | tir::ExprKind::Words(operand)
+        | tir::ExprKind::Lines(operand)
         | tir::ExprKind::FromChars(operand)
         | tir::ExprKind::Wrap(operand)
         | tir::ExprKind::ToAny(operand)
@@ -888,6 +891,11 @@ fn walk_expr(map: &mut CoverageMap, expr: &mut tir::Expr) {
             value: Some(operand),
         }
         | tir::ExprKind::Return(Some(operand)) => walk_expr(map, operand),
+        tir::ExprKind::File { op: _, args } => {
+            for arg in args.iter_mut() {
+                walk_expr(map, arg);
+            }
+        }
         tir::ExprKind::Pop { place, span: _ } => walk_place(map, place),
         tir::ExprKind::Binary {
             op: _,

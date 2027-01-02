@@ -1,0 +1,8 @@
+error[E0034]: `read_file` is a built-in function
+ --> E0034-read-file.sisu:4:4
+  |
+4 | fn read_file() {}
+  |    ^^^^^^^^^
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0034

@@ -3876,6 +3876,8 @@ impl Checker<'_> {
             | ExprKind::ToBytes { .. }
             | ExprKind::FromBytes { .. }
             | ExprKind::Words(_)
+            | ExprKind::Lines(_)
+            | ExprKind::File { .. }
             | ExprKind::FromChars(_)
             | ExprKind::Math { .. }
             | ExprKind::Unary { .. }
@@ -4327,6 +4329,8 @@ pub(super) fn value_positions(e: &mut tir::Expr, f: &mut dyn FnMut(&mut tir::Exp
         | ExprKind::ToBytes { .. }
         | ExprKind::FromBytes { .. }
         | ExprKind::Words(_)
+        | ExprKind::Lines(_)
+        | ExprKind::File { .. }
         | ExprKind::FromChars(_)
         | ExprKind::Math { .. }
         | ExprKind::Unary { .. }

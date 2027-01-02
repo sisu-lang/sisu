@@ -65,6 +65,8 @@ pub(super) enum Helper {
     Concat,
     /// `@sisu_words(value) -> [string]`: splits `value` into slices that share its block.
     Words,
+    /// `@sisu_lines(value) -> [string]`: splits `value` into line slices that share its block.
+    Lines,
     /// `@sisu_rc.pop.[T](slot, dest)`: pops the last element of the array at `slot` into `dest`.
     Pop,
     /// `@sisu_rc.fill.[T](filler, count, at, at_len) -> value`: allocates and fills an array of
@@ -160,7 +162,9 @@ impl<'ctx> Codegen<'ctx, '_> {
                     false,
                 ),
             ),
-            Helper::Words => ("", self.value_type().fn_type(&self.param_types(ty), false)),
+            Helper::Words | Helper::Lines => {
+                ("", self.value_type().fn_type(&self.param_types(ty), false))
+            }
             Helper::Pop => (
                 "pop",
                 self.context
@@ -230,6 +234,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         };
         let symbol = match kind {
             Helper::Words => "sisu_words".to_owned(),
+            Helper::Lines => "sisu_lines".to_owned(),
             Helper::Show => format!("sisu_show.{name}"),
             Helper::ShowComponent => format!("sisu_show_component.{name}"),
             Helper::AssertFormat => format!("sisu_assert.format.{name}"),
@@ -241,7 +246,9 @@ impl<'ctx> Codegen<'ctx, '_> {
         match kind {
             Helper::Eq => self.mark_eq(function, ty),
             Helper::Show => self.mark_len_params(function, 1, &[ty]),
-            Helper::Trim | Helper::Concat | Helper::Words => self.mark_out_of_line(function, ty),
+            Helper::Trim | Helper::Concat | Helper::Words | Helper::Lines => {
+                self.mark_out_of_line(function, ty);
+            }
             Helper::Fill => self.mark_out_of_line(function, super::array::element_of(ty)),
             Helper::AssertFormat => {
                 self.mark_out_of_line(function, ty);
@@ -403,6 +410,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                     | Helper::Trim
                     | Helper::Concat
                     | Helper::Words
+                    | Helper::Lines
                     | Helper::Fill
                     | Helper::Pop,
                     _,

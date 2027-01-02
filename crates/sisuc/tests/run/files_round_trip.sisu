@@ -1,0 +1,14 @@
+// GIVEN a scratch directory
+// WHEN a program writes and reads a multi-line file and an empty file
+// THEN it prints both contents and keeps a counted value live past failure paths
+fn main() -> unit | IoError {
+    let tag = read_line() ?? "ok"
+    let live = "live:" + tag
+    write_file("out.txt", "a\nb")?
+    let text = read_file("out.txt")?
+    print(text) // a\nb
+    write_file("empty.txt", "")?
+    let empty = read_file("empty.txt")?
+    print(empty) //
+    print(live) // live:ok
+}

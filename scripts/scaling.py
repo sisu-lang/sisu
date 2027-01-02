@@ -81,6 +81,7 @@ O2_SHAPES = (
     "string fills",
     "int fills",
     "string words",
+    "string lines",
     "struct writes",
     "struct ==",
     "asserts",
@@ -318,6 +319,11 @@ def string_words(k: int) -> str:
         '    print("{total}")\n'
         "}\n"
     )
+
+
+def string_lines(k: int) -> str:
+    """Return a program whose `main` calls `lines()` `k` times side by side."""
+    return string_words(k).replace("words()", "lines()")
 
 
 def block_depth(k: int) -> str:
@@ -1601,6 +1607,7 @@ SHAPES = {
     "field move": (100, field_move),
     "boxed optional reuse": (50, boxed_optional_reuse),
     "string words": (50, string_words),
+    "string lines": (50, string_lines),
     # n = 300: each level adds 9 allocas and 7 blocks. The inlined `main` passes `MEM2REG_LIMIT`
     # from depth 282. Every non-zero size marks `sisu.main` `optnone` on the second size check.
     "inline chain": (300, inline_chain),

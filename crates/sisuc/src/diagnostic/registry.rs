@@ -1301,6 +1301,7 @@ pub(crate) enum DiagnosticKind {
         to: String,
         got: String,
         takes_char: bool,
+        takes_string: bool,
         at: Span,
         /// Plain help showing `<to>(i64(<expr>))` for a `char` argument, with no autofix.
         char_through_i64: Option<String>,
@@ -8113,13 +8114,15 @@ impl From<DiagnosticKind> for Diagnostic {
                 to,
                 got,
                 takes_char,
+                takes_string,
                 at,
                 char_through_i64,
             } => {
-                let accepted = if takes_char {
-                    "a number or a `char`"
-                } else {
-                    "a number"
+                let accepted = match (takes_char, takes_string) {
+                    (true, true) => "a number, a `char` or a `string`",
+                    (false, true) => "a number or a `string`",
+                    (true, false) => "a number or a `char`",
+                    (false, false) => "a number",
                 };
                 let d = Diagnostic::coded(
                     code,
