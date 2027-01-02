@@ -809,6 +809,7 @@ impl Checker<'_> {
     /// `i64`, as `write_back` gives it. An obligation whose parameter is still open is checked
     /// at its call (see `broken_member`), and an open `Any` reports E0050.
     pub(in crate::check) fn report_left_waiting(&mut self) {
+        let mut deferred_joins: Vec<(Type, Vec<Type>)> = Vec::new();
         for id in self.table.left_waiting() {
             let entry = &self.table_state.obligations[id.0];
             let obligation = match entry {
@@ -853,12 +854,7 @@ impl Checker<'_> {
                     continue;
                 }
                 crate::check::generic::DeferredCheck::Join(entry) => {
-                    let result_ty = entry.result_ty;
-                    let tys: Vec<Type> = entry.tys.clone();
-                    self.table.poison(result_ty);
-                    for ty in tys {
-                        self.table.poison_non_local(ty);
-                    }
+                    deferred_joins.push((entry.result_ty, entry.tys.clone()));
                     continue;
                 }
             };
@@ -879,6 +875,29 @@ impl Checker<'_> {
             };
             let need = need_method.map(|method| self.block_need(method.as_str(), ty));
             let _ = self.check_applied_bound(at, ty, &resolved_bound, need, implied);
+        }
+        // Pass 1 suppresses cascades for joins whose watched types already failed before any
+        // teardown poisoning runs, so un-errored chained joins cannot poison user locals.
+        let mut remaining = Vec::new();
+        for (result_ty, tys) in deferred_joins {
+            let watched_reported = tys
+                .iter()
+                .any(|&ty| ty != result_ty && self.table.reported_open(ty));
+            if watched_reported {
+                self.table.poison(result_ty);
+                for ty in tys {
+                    self.table.poison_non_local(ty);
+                }
+            } else {
+                remaining.push((result_ty, tys));
+            }
+        }
+        // Pass 2 tears down un-errored joins without poisoning user locals.
+        for (result_ty, tys) in remaining {
+            self.table.poison_deferred_join(result_ty);
+            for ty in tys {
+                self.table.poison_non_local(ty);
+            }
         }
     }
 

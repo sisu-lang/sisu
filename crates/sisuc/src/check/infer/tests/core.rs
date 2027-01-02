@@ -484,14 +484,14 @@ fn rebuilt_types_should_match_a_rebuild_with_an_empty_memo() {
                 let direct_holds = table
                     .open_roots(ty)
                     .iter()
-                    .any(|&root| table.sets.root(root).of_local);
+                    .any(|&root| table.sets.root(root).of_local());
                 assert_eq!(holds, fresh_holds, "holds memo seed {seed}, step {step}");
                 assert_eq!(holds, direct_holds, "holds direct seed {seed}, step {step}");
                 let non_local = table.holds_non_local(ty);
                 let direct_non_local = table
                     .open_roots(ty)
                     .iter()
-                    .any(|&root| !table.sets.root(root).of_local);
+                    .any(|&root| !table.sets.root(root).of_local());
                 assert_eq!(
                     non_local, direct_non_local,
                     "non_local direct seed {seed}, step {step}"

@@ -3,9 +3,9 @@
 use rustc_hash::FxHashSet;
 
 use super::{
-    Entry, Kind, LocalEntry, LocalMark, LocalMemo, LocalOwner, Memo, OPEN_LOCAL, OPEN_LOCAL_ANY,
-    OPEN_NON_LOCAL, OPEN_NON_LOCAL_ANY, Open, Reads, Root, Table, Undo, UnifyStop, intern_nominal,
-    nominal_of,
+    Entry, Kind, LocalEntry, LocalKind, LocalMark, LocalMemo, LocalOwner, MarkLocal, Memo,
+    OPEN_LOCAL, OPEN_LOCAL_ANY, OPEN_NON_LOCAL, OPEN_NON_LOCAL_ANY, Open, Reads, Root, Table, Undo,
+    UnifyStop, intern_nominal, nominal_of,
 };
 #[cfg(test)]
 use super::{
@@ -20,6 +20,8 @@ use crate::types::InferId;
 
 impl Table {
     /// Marks every open root reachable from `ty` as held by a local without a written type.
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub(in crate::check) fn mark_local(&mut self, ty: Type) {
         self.mark_local_in(ty, None, None);
     }
@@ -30,16 +32,22 @@ impl Table {
         owner: Option<LocalOwner>,
         int_use: Option<Span>,
     ) {
+        self.mark_local_as(ty, MarkLocal::Local, owner, int_use);
+    }
+
+    pub(super) fn mark_local_as(
+        &mut self,
+        ty: Type,
+        mode: MarkLocal,
+        owner: Option<LocalOwner>,
+        int_use: Option<Span>,
+    ) {
         if !ty.holds_infer() {
             return;
         }
         #[cfg(test)]
         MARK_LOCAL_ENTRIES.set(MARK_LOCAL_ENTRIES.get() + 1);
-        let next_mark = if owner.is_some() {
-            LocalMark::Owned
-        } else {
-            LocalMark::Marked
-        };
+        let needs_promote = matches!(mode, MarkLocal::Promote);
         let mut stack = vec![ty];
         while let Some(ty) = stack.pop() {
             if !ty.holds_infer() {
@@ -47,12 +55,10 @@ impl Table {
             }
             let prev = self.local_marked.get(&ty).copied();
             if let Some(prev_mark) = prev {
-                let covered = match (prev_mark, owner) {
-                    (_, None) | (LocalMark::Owned, _) => true,
-                    (LocalMark::Marked, Some(_)) => false,
-                };
+                let covered =
+                    (!needs_promote || prev_mark.promoted) && (owner.is_none() || prev_mark.owned);
                 if covered {
-                    if prev_mark == LocalMark::Owned
+                    if prev_mark.owned
                         && let Some(owner) = owner
                     {
                         self.pending_owners.push((ty, owner));
@@ -61,6 +67,10 @@ impl Table {
                     continue;
                 }
             }
+            let next_mark = LocalMark {
+                promoted: prev.is_some_and(|p| p.promoted) || needs_promote,
+                owned: prev.is_some_and(|p| p.owned) || owner.is_some(),
+            };
             self.local_marked.insert(ty, next_mark);
             self.record(Undo::LocalMemo { ty, was: prev });
             #[cfg(test)]
@@ -72,16 +82,24 @@ impl Table {
                     if let Some(bound) = known.bound {
                         stack.push(bound);
                     } else {
-                        if !known.of_local {
-                            let stamp = self.sets.set_root(
-                                root,
-                                Root {
-                                    of_local: true,
-                                    ..known
-                                },
-                            );
-                            self.record(Undo::Local { root, stamp });
-                            self.touch(root);
+                        let next_local = match (known.local, mode) {
+                            (LocalKind::NonLocal, MarkLocal::Deferred) => {
+                                Some(LocalKind::DeferredJoin)
+                            }
+                            (LocalKind::NonLocal, MarkLocal::Local | MarkLocal::Promote)
+                            | (LocalKind::DeferredJoin, MarkLocal::Promote) => {
+                                Some(LocalKind::UserLocal)
+                            }
+                            (LocalKind::DeferredJoin, MarkLocal::Deferred | MarkLocal::Local)
+                            | (LocalKind::UserLocal, _) => None,
+                        };
+                        if let Some(local) = next_local {
+                            let was = known.local;
+                            let stamp = self.sets.set_root(root, Root { local, ..known });
+                            self.record(Undo::Local { root, was, stamp });
+                            if was == LocalKind::NonLocal {
+                                self.touch(root);
+                            }
                         }
                         if let Some(owner) = owner {
                             self.set_owner(root, owner);
@@ -163,7 +181,7 @@ impl Table {
                 let (flags, reads) = if let Some(bound) = known.bound {
                     self.open_flags_in(bound, memo)
                 } else {
-                    let flags = if known.of_local {
+                    let flags = if known.of_local() {
                         if known.kind == Kind::Any && !known.poisoned && !known.reported {
                             OPEN_LOCAL | OPEN_LOCAL_ANY
                         } else {
@@ -468,11 +486,11 @@ impl Table {
                             }
                             (Open::DefaultAs(alt), Kind::Int) => (alt.ty(), None),
                             (Open::DefaultNonLocal, Kind::Int | Kind::Integer)
-                                if !known.of_local =>
+                                if !known.of_local() =>
                             {
                                 (Type::I64, None)
                             }
-                            (Open::DefaultNonLocal, Kind::Float) if !known.of_local => {
+                            (Open::DefaultNonLocal, Kind::Float) if !known.of_local() => {
                                 (Type::F64, None)
                             }
                             (Open::Key, Kind::Int) => {

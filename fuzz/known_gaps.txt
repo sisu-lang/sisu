@@ -72,6 +72,7 @@ check/generic.rs	<sisuc::check::generic::DeferredCheck>::pending_watches_mut
 check/generic.rs	<sisuc::check::generic::origins::Origins>::raw
 check/infer.rs	<sisuc::check::infer::KahnRootKey as core::cmp::PartialEq>::eq
 check/infer.rs	<sisuc::check::infer::Table>::find_root
+check/infer.rs	<sisuc::check::infer::Table>::fresh_deferred_join
 check/infer.rs	<sisuc::check::infer::Table>::obligation_info
 check/infer.rs	<sisuc::check::infer::Table>::pair_reported_open
 check/infer.rs	<sisuc::check::infer::Table>::slice_reported_open
@@ -102,7 +103,6 @@ check/infer/defaulting.rs	<sisuc::check::infer::Table>::open_open_assocs_in
 check/infer/defaulting.rs	<sisuc::check::infer::Table>::walk_assoc_roots
 check/infer/defaulting.rs	<sisuc::check::infer::defaulting::GenericPatTrie>::insert
 check/infer/defaulting.rs	<sisuc::check::infer::defaulting::GenericPatTrie>::query
-check/infer/resolve.rs	<sisuc::check::infer::Table>::mark_local
 check/infer/shape.rs	<sisuc::check::infer::shape::PendingWatches>::advance_after_settled
 check/join.rs	<sisuc::check::Checker>::collect_deferred_join_types
 check/join.rs	<sisuc::check::Checker>::drain_final_events

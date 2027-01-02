@@ -8702,6 +8702,50 @@ fn main() {
             (Code::CannotInfer, (5, 13, "None")),
         ],
     ),
+    (
+        "chained_deferred_watching_deferred_united_with_same_local",
+        "\
+interface Has { type Item }
+interface Has2 { type Item }
+struct Box2 {}
+extend Box2: Has2 { type Item = string }
+fn step1<T: Has>(_a: T?) -> T.Item? { None }
+fn step2<T: Has2>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let v1 = step1(a)
+    let u1 = v1 ?? Some(Box2())
+    let v2 = step2(u1)
+    let u2 = v2 ?? \"x\"
+    let _z = [a, Some(u2)]
+}
+",
+        &[(Code::CannotInfer, (8, 13, "None"))],
+    ),
+    (
+        "chained_deferred_watching_deferred_united_with_second_local",
+        "\
+interface Has { type Item }
+interface Has2 { type Item }
+struct Box2 {}
+extend Box2: Has2 { type Item = string }
+fn step1<T: Has>(_a: T?) -> T.Item? { None }
+fn step2<T: Has2>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let b = None
+    let v1 = step1(a)
+    let u1 = v1 ?? Some(Box2())
+    let v2 = step2(u1)
+    let u2 = v2 ?? \"x\"
+    let _z = [b, Some(u2)]
+}
+",
+        &[
+            (Code::CannotInfer, (8, 13, "None")),
+            (Code::CannotInfer, (9, 13, "None")),
+        ],
+    ),
 ];
 
 const UNSETTLED_DEFERRED_JOIN_CONTROL_ROWS: &[SpanRow] = &[
@@ -8832,6 +8876,28 @@ fn main() {
 }
 ",
         &[(Code::Mismatch, (10, 15, "??"))],
+    ),
+    (
+        "errored_chained_deferred_watching_deferred_suppresses_cascade, unchanged",
+        "\
+interface Has { type Item }
+interface Has2 { type Item }
+struct Box2 {}
+extend Box2: Has2 { type Item = string }
+fn step1<T: Has>(_a: T?) -> T.Item? { None }
+fn step2<T: Has2>(_a: T?) -> T.Item? { None }
+fn main() {
+    let a = None
+    let b = None
+    let v1 = step1(a)
+    let u1 = v1 ?? Some(Box2())
+    let v2 = step2(u1)
+    let u2 = v2 ?? \"x\"
+    let _z = [b, Some(u2)]
+    let _bad: i64 = a
+}
+",
+        &[(Code::Mismatch, (15, 21, "a"))],
     ),
 ];
 
