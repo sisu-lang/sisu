@@ -226,6 +226,38 @@ const EXCLUDED: &[(&str, &str)] = &[
         "tir::Node::Pattern",
         "a visitor event of `tir::Block::visit_nodes`, not an IR node variant",
     ),
+    (
+        "prelude method IoError.convert",
+        "generated programs do not perform host file I/O",
+    ),
+    (
+        "prelude read_file",
+        "generated programs do not perform host file I/O",
+    ),
+    (
+        "prelude write_file",
+        "generated programs do not perform host file I/O",
+    ),
+    (
+        "tir::ExprKind::File",
+        "a prelude-only intrinsic for host file I/O",
+    ),
+    (
+        "tir::FileOp::Read",
+        "a prelude-only intrinsic for host file I/O",
+    ),
+    (
+        "tir::FileOp::Write",
+        "a prelude-only intrinsic for host file I/O",
+    ),
+    (
+        "tir::FileOp::Text",
+        "a prelude-only intrinsic for host file I/O",
+    ),
+    (
+        "tir::FileOp::Reason",
+        "a prelude-only intrinsic for host file I/O",
+    ),
 ];
 
 /// The receivers of the built-in methods `check/number.rs` does not list, by their typed
@@ -241,6 +273,7 @@ const RECEIVERS: &[(&str, &[&str])] = &[
         ],
     ),
     ("tir::ExprKind::Words", &["String"]),
+    ("tir::ExprKind::Lines", &["String"]),
     ("tir::ExprKind::FromChars", &["Array"]),
     // A range index, and a string's `get`, which is a `Slice` that cannot fail.
     ("tir::ExprKind::Slice", &["String", "Array"]),
@@ -1121,6 +1154,14 @@ fn universe() -> FxHashSet<String> {
             kind_name(rule.from),
             kind_name(rule.to)
         ));
+    }
+    for to in NumberType::ACTIVE {
+        if let NumberType::Int(to_int) = to {
+            universe.insert(format!(
+                "tir::ExprKind::Convert from String to {}",
+                kind_name(to_int.ty())
+            ));
+        }
     }
     for from in NumberType::ACTIVE {
         let NumberType::Int(from) = from else {
@@ -4718,6 +4759,12 @@ impl Walk {
                 self.tir_expr(bytes, Parent::Other);
             }
             tir::ExprKind::Words(base) => self.receiver_call("tir::ExprKind::Words", base),
+            tir::ExprKind::Lines(base) => self.receiver_call("tir::ExprKind::Lines", base),
+            tir::ExprKind::File { args, .. } => {
+                for arg in args {
+                    self.tir_expr(arg, Parent::Other);
+                }
+            }
             tir::ExprKind::FromChars(base) => {
                 self.receiver_call("tir::ExprKind::FromChars", base);
             }
@@ -7940,13 +7987,14 @@ fn a_fill_counts_each_copy() {
 
 #[test]
 fn a_split_should_count_what_its_parts_can_take() {
-    // Of `n` chars, `chars` gives `n` chars, `bytes` up to `4 * n` bytes, `words` up to `n`
-    // chars in `n + 1` words at most.
+    // Of `n` chars, `chars` gives `n` and `bytes` up to `4 * n`. `words` gives up to `n + 1`
+    // words, and `lines` up to `n` lines.
     type Size = fn(u64) -> u64;
-    let splits: [(Ty, &str, Size); 3] = [
+    let splits: [(Ty, &str, Size); 4] = [
         (Ty::Char, "chars", |n| n),
         (Ty::Int(IntType::U8), "bytes", |n| 4 * n),
         (Ty::String, "words", |n| n + 1),
+        (Ty::String, "lines", |n| n),
     ];
     for (element, method, size_of) in splits {
         let mut seen = 0;
@@ -9604,13 +9652,13 @@ fn main() {
     fd: i64
     tag: string
 }
-fn read_file(f: BorrowFile) -> i64 { f.fd + f.tag.len() }
-fn read_file_alt(f: BorrowFile) -> i64 { f.fd + f.tag.len() + 1 }
+fn read_borrow_file(f: BorrowFile) -> i64 { f.fd + f.tag.len() }
+fn read_borrow_file_alt(f: BorrowFile) -> i64 { f.fd + f.tag.len() + 1 }
 @noinline
 fn call_read(cb: (BorrowFile) -> i64, f: BorrowFile) -> i64 { cb(f) }
 fn main() {
     let on = [1].len() == 1
-    let cb: (BorrowFile) -> i64 = if on { read_file } else { read_file_alt }
+    let cb: (BorrowFile) -> i64 = if on { read_borrow_file } else { read_borrow_file_alt }
     let f = BorrowFile(fd: 5, tag: "abc")
     print(call_read(cb, f))
 }"#
@@ -11568,9 +11616,11 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::ToBytes { value: x, .. }
             | tir::ExprKind::FromBytes { bytes: x, .. }
             | tir::ExprKind::Words(x)
+            | tir::ExprKind::Lines(x)
             | tir::ExprKind::FromChars(x)
             | tir::ExprKind::Unary { operand: x, .. }
             | tir::ExprKind::Move { operand: x } => self.expr(x),
+            tir::ExprKind::File { args, .. } => args.iter().for_each(|arg| self.expr(arg)),
             tir::ExprKind::Pop { place, .. } => self.place(place),
             tir::ExprKind::Assert { kind, message, .. } => {
                 match kind {
@@ -11734,6 +11784,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Panic(_)
             | tir::ExprKind::Assert { .. }
             | tir::ExprKind::ReadLine
+            | tir::ExprKind::File { .. }
             | tir::ExprKind::MainFailed { .. }
             | tir::ExprKind::TypeName(_)
             | tir::ExprKind::Index { .. }
@@ -11789,6 +11840,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::ToBytes { value: x, .. }
             | tir::ExprKind::FromBytes { bytes: x, .. }
             | tir::ExprKind::Words(x)
+            | tir::ExprKind::Lines(x)
             | tir::ExprKind::FromChars(x) => self.pure(x, reads),
             tir::ExprKind::Concat { lhs: a, rhs: b }
             | tir::ExprKind::Equal { lhs: a, rhs: b, .. } => {

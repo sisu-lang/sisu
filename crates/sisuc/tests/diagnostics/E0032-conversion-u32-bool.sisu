@@ -1,6 +1,6 @@
 // GIVEN a `bool` argument to `u32(...)`
 // WHEN `sisu check` runs on it
-// THEN it reports E0032 stating that a conversion to `u32` takes a number
+// THEN it reports E0032 stating that a conversion to `u32` takes a number or a `string`
 fn main() {
     let c = 'a'
     let x = u32(true)

@@ -1,13 +1,16 @@
 //! Minimal POSIX OS helpers for the `#![no_std]` runtime.
 
+use alloc::vec::Vec;
+use core::ffi::CStr;
 use core::fmt;
 
 /// Raw POSIX errno wrapper whose `Display` output matches `std::io::Error`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OsError(pub(crate) i32);
 
-impl fmt::Display for OsError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl OsError {
+    /// Writes the OS error message without the ` (os error N)` suffix.
+    pub(crate) fn write_message(self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         #[cfg(miri)]
         {
             let msg = match self.0 {
@@ -18,11 +21,11 @@ impl fmt::Display for OsError {
                 libc::EIO => "Input/output error",
                 libc::EINTR => "Interrupted system call",
                 libc::ENOENT => "No such file or directory",
-                libc::EACCES => "Permission denied",
+                libc::EACCES | libc::EPERM => "Permission denied",
                 libc::EPIPE => "Broken pipe",
-                _ => "Unknown error",
+                _ => return write!(f, "Unknown error {}", self.0),
             };
-            write!(f, "{msg} (os error {})", self.0)
+            f.write_str(msg)
         }
         #[cfg(not(miri))]
         {
@@ -35,10 +38,17 @@ impl fmt::Display for OsError {
                 && let Some(end) = buf.iter().position(|&b| b == 0)
                 && let Ok(msg) = core::str::from_utf8(&buf[..end])
             {
-                return write!(f, "{msg} (os error {})", self.0);
+                return f.write_str(msg);
             }
-            write!(f, "Unknown error {} (os error {})", self.0, self.0)
+            write!(f, "Unknown error {}", self.0)
         }
+    }
+}
+
+impl fmt::Display for OsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.write_message(f)?;
+        write!(f, " (os error {})", self.0)
     }
 }
 
@@ -157,21 +167,64 @@ pub(crate) fn isatty(fd: i32) -> bool {
     res != 0
 }
 
-/// Opens `path` for writing, creating or truncating it.
-pub(crate) fn open_trunc(path: &core::ffi::CStr) -> Result<OwnedFd, OsError> {
+/// Opens `path` for reading, retrying `EINTR`.
+pub(crate) fn open_read(path: &CStr) -> Result<OwnedFd, OsError> {
+    let flags = libc::O_RDONLY | libc::O_CLOEXEC;
+    loop {
+        // SAFETY: `path` is a valid NUL-terminated C string.
+        #[expect(unsafe_code, reason = "calls libc `open`")]
+        let fd = unsafe { libc::open(path.as_ptr(), flags) };
+        if fd < 0 {
+            let err = last_os_error();
+            if err.0 == libc::EINTR {
+                continue;
+            }
+            return Err(err);
+        }
+        return Ok(OwnedFd(fd));
+    }
+}
+
+/// Reads all bytes from `fd` into `out`, retrying `EINTR`.
+pub(crate) fn read_all_fd(fd: i32, out: &mut Vec<u8>) -> Result<(), OsError> {
+    let mut buf = [0_u8; 8192];
+    loop {
+        let n = read_fd(fd, &mut buf)?;
+        if n == 0 {
+            return Ok(());
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
+}
+
+/// Reads all bytes from `path`.
+pub(crate) fn read_file_bytes(path: &CStr) -> Result<Vec<u8>, OsError> {
+    let fd = open_read(path)?;
+    let mut out = Vec::new();
+    read_all_fd(fd.as_raw_fd(), &mut out)?;
+    Ok(out)
+}
+
+/// Opens `path` for writing, creating or truncating it, retrying `EINTR`.
+pub(crate) fn open_trunc(path: &CStr) -> Result<OwnedFd, OsError> {
     let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC | libc::O_CLOEXEC;
-    // SAFETY: `path` is a valid NUL-terminated C string and `O_CREAT` mode is passed as `c_uint`.
-    #[expect(unsafe_code, reason = "calls libc `open`")]
-    let fd = unsafe { libc::open(path.as_ptr(), flags, 0o666_u32) };
-    if fd < 0 {
-        Err(last_os_error())
-    } else {
-        Ok(OwnedFd(fd))
+    loop {
+        // SAFETY: `path` is a valid NUL-terminated C string and `O_CREAT` mode is `c_uint`.
+        #[expect(unsafe_code, reason = "calls libc `open`")]
+        let fd = unsafe { libc::open(path.as_ptr(), flags, 0o666_u32) };
+        if fd < 0 {
+            let err = last_os_error();
+            if err.0 == libc::EINTR {
+                continue;
+            }
+            return Err(err);
+        }
+        return Ok(OwnedFd(fd));
     }
 }
 
 /// Writes `bytes` to `path`, creating or truncating it.
-pub(crate) fn write_file_bytes(path: &core::ffi::CStr, bytes: &[u8]) -> Result<(), OsError> {
+pub(crate) fn write_file_bytes(path: &CStr, bytes: &[u8]) -> Result<(), OsError> {
     let fd = open_trunc(path)?;
     write_all_fd(fd.as_raw_fd(), bytes)
 }
@@ -236,10 +289,12 @@ mod tests {
     #[cfg(not(miri))]
     #[test]
     fn os_helpers_should_report_errors_for_invalid_fd_and_empty_path() {
-        use super::{dup, open_trunc, read_fd, write_file_bytes};
+        use super::{dup, open_read, open_trunc, read_fd, read_file_bytes, write_file_bytes};
         assert_eq!(dup(-1).unwrap_err(), OsError(libc::EBADF));
         let mut buf = [0_u8; 8];
         assert_eq!(read_fd(-1, &mut buf).unwrap_err(), OsError(libc::EBADF));
+        assert_eq!(open_read(c"").unwrap_err(), OsError(libc::ENOENT));
+        assert_eq!(read_file_bytes(c"").unwrap_err(), OsError(libc::ENOENT));
         assert_eq!(open_trunc(c"").unwrap_err(), OsError(libc::ENOENT));
         assert_eq!(
             write_file_bytes(c"", b"x").unwrap_err(),

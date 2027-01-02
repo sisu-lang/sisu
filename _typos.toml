@@ -11,5 +11,6 @@ extend-ignore-re = ["(?Rm)^.*(#|//)\\s*spellchecker:disable-line$", "Yann Collet
 extend-exclude = [
     "crates/sisuc/src/check/tests/cases/",
     "crates/sisuc/tests/diagnostics/",
+    "crates/sisuc/tests/run/files_not_utf8.files/",
     "site/programs/",
 ]

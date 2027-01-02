@@ -1,0 +1,23 @@
+// GIVEN a directory `d`
+// WHEN `read_file("d")` runs
+// THEN it fails with `Other` whose message starts with `"d": ` and keeps a non-empty OS reason
+fn main() {
+    let tag = read_line() ?? "ok"
+    let live = "live:" + tag
+    match read_file("d") {
+        Ok(text) => print(text)
+        Err(err) => {
+            let msg = err.to_string()
+            print(msg.get(0..5) ?? "missing") // "\"d\": "
+            print(msg.len() > 5) // true
+            match err {
+                IoError.Other(path, reason) => {
+                    print(path) // d
+                    print(reason.len() > 0) // true
+                }
+                _ => print("wrong")
+            }
+        }
+    }
+    print(live) // live:ok
+}

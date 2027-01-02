@@ -1,0 +1,78 @@
+// GIVEN strings for valid values, bounds, overflow, underflow, and refused forms
+// WHEN each integer conversion parses them into `T?`
+// THEN each prints the expected optional value and keeps a counted value live
+fn main() {
+    let tag = read_line() ?? "ok"
+    let live = "live:" + tag
+
+    print(i64("42")) // 42
+    print(i64("-7")) // -7
+    print(i64("-0")) // 0
+    print(i64("007")) // 7
+    print(i64("-9223372036854775808")) // -9223372036854775808
+    print(i64("9223372036854775807")) // 9223372036854775807
+    print(i64("9223372036854775808")) // None
+    print(i64("-9223372036854775809")) // None
+    print(i64("")) // None
+    print(i64("-")) // None
+    print(i64("+1")) // None
+    print(i64(" 1")) // None
+    print(i64("1_0")) // None
+    print(i64("0x1")) // None
+
+    print(i8("-128")) // -128
+    print(i8("127")) // 127
+    print(i8("-129")) // None
+    print(i8("128")) // None
+    print(i8("-0")) // 0
+
+    print(i16("-32768")) // -32768
+    print(i16("32767")) // 32767
+    print(i16("-32769")) // None
+    print(i16("32768")) // None
+    print(i16("-0")) // 0
+
+    print(i32("-2147483648")) // -2147483648
+    print(i32("2147483647")) // 2147483647
+    print(i32("-2147483649")) // None
+    print(i32("2147483648")) // None
+    print(i32("-0")) // 0
+
+    print(u8("0")) // 0
+    print(u8("255")) // 255
+    print(u8("256")) // None
+    print(u8("-0")) // None
+    print(u8("-1")) // None
+
+    print(u16("0")) // 0
+    print(u16("65535")) // 65535
+    print(u16("65536")) // None
+    print(u16("-0")) // None
+    print(u16("-1")) // None
+
+    print(u32("0")) // 0
+    print(u32("4294967295")) // 4294967295
+    print(u32("4294967296")) // None
+    print(u32("-0")) // None
+    print(u32("-1")) // None
+
+    print(u64("0")) // 0
+    print(u64("007")) // 7
+    print(u64("18446744073709551615")) // 18446744073709551615
+    print(u64("18446744073709551616")) // None
+    print(u64("-0")) // None
+    print(u64("-1")) // None
+    print(u64("")) // None
+    print(u64("+1")) // None
+    print(u64(" 1")) // None
+    print(u64("1_0")) // None
+    print(u64("0x1")) // None
+
+    // Heap-allocated string parsing must not leak the string block.
+    let heap_val = tag.len() + 40
+    let heap_str = "{heap_val}"
+    print(i64(heap_str)) // 42
+    print(u8("{heap_val}")) // 42
+
+    print(live) // live:ok
+}

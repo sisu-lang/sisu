@@ -1,6 +1,6 @@
 # Input and output
 
-A program writes text with `print` and `eprint`, and reads text with `read_line` and the arguments of `main`.
+A program writes text with `print` and `eprint`, reads standard input with `read_line`, and reads the arguments of `main`. For whole-file input and output, see `read_file` and `write_file` in [Files](errors.md#files).
 
 ```sisu
 fn main() {

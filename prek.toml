@@ -8,14 +8,14 @@ default_stages = ["pre-commit"]
 [[repos]]
 repo = "builtin"
 hooks = [
-  # The `.in`, `.out` and `.err` files of `run/` and `run-fail/` cases hold raw bytes as a
-  # program reads or writes them: tabs, `\r`, `\0`, and a last line with no newline.
-  { id = "trailing-whitespace", exclude = '^(crates/sisuc/tests/(run/raw_and_multiline_strings\.sisu|diagnostics/E0089-multiline-backslash-space\.sisu)|(crates/sisuc/tests|site/programs)/run(-fail)?/.*\.(in|out|err))$' },
+  # The `.in`, `.out`, `.err`, `.files/` and `.expect/` files of `run/` and `run-fail/` cases
+  # hold raw bytes as a program reads or writes them: tabs, `\r`, `\0`, and no final newline.
+  { id = "trailing-whitespace", exclude = '^(crates/sisuc/tests/(run/raw_and_multiline_strings\.sisu|diagnostics/E0089-multiline-backslash-space\.sisu)|(crates/sisuc/tests|site/programs)/run(-fail)?/.*(\.(in|out|err)|\.(files|expect)/.*))$' },
   # `no_trailing_newline.sisu`, `eof-quote.sisu`, `E0093-end-of-file.sisu` and `W0007-places.sisu`
   # must not end in a newline, and the stderr snapshots end in one blank line.
   # `.config/notices/LLVM-LICENSE.txt` keeps the text as LLVM wrote it, with its blank last line.
-  { id = "end-of-file-fixer", exclude = '^(crates/sisuc/tests/(diagnostics/(.*\.err|no_trailing_newline\.sisu|eof-quote\.sisu|E0093-end-of-file\.sisu|W0007-places\.sisu)|run(-fail)?/.*\.(in|out|err))|site/programs/((diagnostics|explanations)/.*\.err|run(-fail)?/.*\.(in|out|err))|\.config/notices/LLVM-LICENSE\.txt)$' },
-  { id = "mixed-line-ending", exclude = '^(crates/sisuc/tests|site/programs)/run(-fail)?/.*\.(in|out|err)$' },
+  { id = "end-of-file-fixer", exclude = '^(crates/sisuc/tests/(diagnostics/(.*\.err|no_trailing_newline\.sisu|eof-quote\.sisu|E0093-end-of-file\.sisu|W0007-places\.sisu)|run(-fail)?/.*(\.(in|out|err)|\.(files|expect)/.*))|site/programs/((diagnostics|explanations)/.*\.err|run(-fail)?/.*(\.(in|out|err)|\.(files|expect)/.*))|\.config/notices/LLVM-LICENSE\.txt)$' },
+  { id = "mixed-line-ending", exclude = '^(crates/sisuc/tests|site/programs)/run(-fail)?/.*(\.(in|out|err)|\.(files|expect)/.*)$' },
   # Without the flag the hook checks nothing outside a merge, so a rebase or CI misses markers.
   { id = "check-merge-conflict", args = ["--assume-in-merge"] },
   { id = "check-added-large-files" },

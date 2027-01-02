@@ -154,9 +154,11 @@ impl Placer<'_> {
             | Rvalue::ToBytes { value: op, .. }
             | Rvalue::FromBytes { bytes: op, .. }
             | Rvalue::Words(op)
+            | Rvalue::Lines(op)
             | Rvalue::FromChars(op)
             | Rvalue::Len(op)
             | Rvalue::LenWords(op)
+            | Rvalue::LenLines(op)
             | Rvalue::Convert { operand: op, .. }
             | Rvalue::Unary { operand: op, .. }
             | Rvalue::Print { operand: op, .. }
@@ -182,6 +184,7 @@ impl Placer<'_> {
             | Rvalue::DynCall { args, .. }
             | Rvalue::Struct { args, .. }
             | Rvalue::Variant { args, .. }
+            | Rvalue::File { args, .. }
             | Rvalue::ArrayLit(args)
             | Rvalue::Interpolate { parts: args, .. }
             | Rvalue::Math { operands: args, .. } => {

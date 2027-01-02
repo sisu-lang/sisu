@@ -378,10 +378,9 @@ fn main() {
 **Names**
 
 - Functions, structs, enums, interfaces, type aliases and constants share one set of names. [E0034](../diagnostics/E0034.md)
-- A constant cannot take the name of a built-in type, or `Option`, `Result`, `Some`, `Ok` or `Err`. [E0026](../diagnostics/E0026.md)
-- A constant cannot take the name of a built-in function, such as `print` or `dbg`. [E0034](../diagnostics/E0034.md)
+- A constant cannot take the name of a built-in type, or `Option`, `Result`, `Some`, `Ok`, `Err` or `IoError`. [E0026](../diagnostics/E0026.md)
+- A constant cannot take the name of a built-in function, such as `print`, `dbg`, `read_file` or `write_file`. [E0034](../diagnostics/E0034.md)
 - A constant cannot be named `_`. [E0080](../diagnostics/E0080.md)
-- The section [Files](errors.md#files) is in development. It changes the rule for the names of built-in functions.
 
 ```sisu
 const TOTAL = PART + 1           // error[E0087]

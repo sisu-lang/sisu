@@ -1,0 +1,7 @@
+// GIVEN a `bool` argument to `f64(...)`
+// WHEN `sisu check` runs on it
+// THEN it reports E0032 stating that a conversion to `f64` takes a number
+fn main() {
+    let x = f64(true)
+    print(x)
+}

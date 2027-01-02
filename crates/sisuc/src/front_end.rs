@@ -1018,6 +1018,10 @@ mod tests {
                 "[T].last",
                 "[T].get",
                 "exchange",
+                "IoError.to_string",
+                "IoError.convert",
+                "read_file",
+                "write_file",
                 "Error.source"
             ]
         );
@@ -4734,7 +4738,7 @@ fn main() {
     fn mono_should_drop_an_uncalled_generic_function_of_the_user() {
         let (program, _) = front_end("fn id<T>(x: T) -> T { x }\nfn main() {}");
         let program = program.expect("the program should check");
-        assert_eq!(names(&program), [vec![], vec![], vec!["main"]]);
+        assert_eq!(names(&program), [vec![], vec!["IoError"], vec!["main"]]);
     }
 
     /// `mono` roots the user's functions only. A function of the prelude joins the program when
@@ -4778,7 +4782,7 @@ fn main() {
         let program = program.expect("the program should check");
         assert_eq!(
             names(&program),
-            [vec![], vec!["Result<i64, string>"], vec!["main"]]
+            [vec![], vec!["IoError", "Result<i64, string>"], vec!["main"]]
         );
     }
 
@@ -4791,7 +4795,7 @@ fn main() {
         let program = program.expect("the program should check");
         assert_eq!(
             names(&program),
-            [vec![], vec!["Result<i64, string>"], vec!["main"]]
+            [vec![], vec!["IoError", "Result<i64, string>"], vec!["main"]]
         );
     }
 

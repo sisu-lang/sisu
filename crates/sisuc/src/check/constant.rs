@@ -184,6 +184,7 @@ impl ConstantSite {
         }
         let n = match evaluate(&arg, &mut FxHashMap::default()).ok()? {
             Constant::Float(x, _) => whole(x)?,
+            Constant::Str(_) => return None,
             value => value.int(),
         };
         let literal = match Constant::of(n, to)? {

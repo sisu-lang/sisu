@@ -1,0 +1,42 @@
+// GIVEN input files and report output paths
+// WHEN `totals` runs with no arguments
+// THEN it exits 1 and writes the usage line to standard error
+// exit: 1
+
+enum TotalsError: Error {
+    Io(IoError)
+    NotANumber(path: string, line: i64, text: string)
+    Usage
+
+    fn to_string(self) -> string {
+        match self {
+            TotalsError.Io(err) => err.to_string()
+            TotalsError.NotANumber(path, line, text) => "{path}:{line}: \"{text}\" is not a number"
+            TotalsError.Usage => "usage: totals <out> <in>..."
+        }
+    }
+}
+
+extend IoError: Convert<TotalsError> {
+    fn convert(self) -> TotalsError { TotalsError.Io(self) }
+}
+
+fn total(path: string) -> i64 | TotalsError {
+    let text = read_file(path)?
+    let mut sum = 0
+    let mut line_no = 0
+    for line in text.lines() {
+        line_no += 1
+        sum += i64(line) ?? fail TotalsError.NotANumber(path: path, line: line_no, text: line)
+    }
+    sum
+}
+
+fn main(args: [string]) -> unit | TotalsError {
+    if args.len() < 2 { fail TotalsError.Usage }
+    let mut report = ""
+    for i in 1..args.len() {
+        report += "{args[i]}: {total(args[i])?}\n"
+    }
+    write_file(args[0], report)?
+}

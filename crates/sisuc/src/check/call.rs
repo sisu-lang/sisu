@@ -86,8 +86,13 @@ impl Checker<'_> {
         let callee = site.name;
         let at = names::Site::new(Position::Callee, false);
         let answer = self.meaning(callee.name, at);
-        if callee.span.in_prelude() && callee.name.as_str() == "$type_name" {
-            return self.prelude_type_name(span, site.written, args);
+        if callee.span.in_prelude() {
+            if callee.name.as_str() == "$type_name" {
+                return self.prelude_type_name(span, site.written, args);
+            }
+            if let Some(checked) = self.prelude_file_intrinsic(span, callee, args) {
+                return checked;
+            }
         }
         match answer {
             // A broken or rejected name, a constant's included, poisons every use, a built-in's

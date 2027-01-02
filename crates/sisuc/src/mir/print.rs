@@ -296,9 +296,12 @@ impl Printer<'_> {
                 self.operand(bytes)
             ),
             Rvalue::Words(operand) => format!("words {}", self.operand(operand)),
+            Rvalue::Lines(operand) => format!("lines {}", self.operand(operand)),
+            Rvalue::File { op, args } => format!("file {}({})", op.name(), self.list(args)),
             Rvalue::FromChars(operand) => format!("string {}", self.operand(operand)),
             Rvalue::Len(operand) => format!("len {}", self.operand(operand)),
             Rvalue::LenWords(operand) => format!("len_words {}", self.operand(operand)),
+            Rvalue::LenLines(operand) => format!("len_lines {}", self.operand(operand)),
             Rvalue::Convert { operand, wrapping } => {
                 if *wrapping {
                     format!("convert wrapping {}", self.operand(operand))

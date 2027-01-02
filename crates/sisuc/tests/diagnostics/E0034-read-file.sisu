@@ -1,0 +1,6 @@
+// GIVEN a top-level function named `read_file`
+// WHEN the compiler checks the file
+// THEN it reports E0034 because `read_file` is defined by the prelude
+fn read_file() {}
+
+fn main() {}

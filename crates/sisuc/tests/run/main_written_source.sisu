@@ -1,9 +1,9 @@
-// GIVEN an error enum whose written `source` returns `Some(cause)`
-// WHEN `main` fails with it
-// THEN stderr prints `error: cannot load` and `caused by: missing.txt`, and it exits 1
+// GIVEN an error enum whose written `source` returns `Some(cause)` wrapping `IoError`
+// WHEN `main` fails with it from `read_file("app.conf")`
+// THEN stderr prints `error: cannot load` and the `IoError` cause, and it exits 1
 // exit: 1
 enum LoadError: Error {
-    Io(string)
+    Io(IoError)
 
     fn to_string(self) -> string {
         "cannot load"
@@ -17,8 +17,8 @@ enum LoadError: Error {
 }
 
 fn main() -> unit | LoadError {
-    let seed = read_line() ?? "missing.txt"
-    if seed != "ok" {
-        fail LoadError.Io(seed)
+    match read_file("app.conf") {
+        Ok(_) => {}
+        Err(cause) => fail LoadError.Io(cause)
     }
 }

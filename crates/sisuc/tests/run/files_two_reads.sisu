@@ -1,0 +1,12 @@
+// GIVEN two files `a.txt` and `b.txt`
+// WHEN `read_file` reads both before either is printed
+// THEN both strings keep their own bytes and the counted value stays live
+fn main() -> unit | IoError {
+    let tag = read_line() ?? "ok"
+    let live = "live:" + tag
+    let a = read_file("a.txt")?
+    let b = read_file("b.txt")?
+    print(a) // alpha
+    print(b) // beta-longer
+    print(live) // live:ok
+}

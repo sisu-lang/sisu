@@ -1,0 +1,8 @@
+error[E0032]: a conversion to `f64` takes a number, found `bool`
+ --> E0032-conversion-f64-bool.sisu:5:17
+  |
+5 |     let x = f64(true)
+  |                 ^^^^
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

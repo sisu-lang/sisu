@@ -498,6 +498,12 @@ impl<'ctx> Codegen<'ctx, '_> {
                 }
                 unreachable!("the checker should give no conversion from `{from}` to `{to}`");
             }
+            (TypeKind::String, TypeKind::Optional(inner)) => {
+                if let Some(to_int) = inner.int_type() {
+                    return self.parse_int(value, to_int, to);
+                }
+                unreachable!("the checker should give no conversion from `{from}` to `{to}`");
+            }
             (TypeKind::Int(from_int), TypeKind::Float(to_float)) => {
                 let int_value = value.into_int_value();
                 let float_type = match to_float {
@@ -611,6 +617,69 @@ impl<'ctx> Codegen<'ctx, '_> {
             .build_int_truncate(value.into_int_value(), payload, "narrowed")
             .expect(POSITIONED);
         self.optional(to, fits, narrowed.into())
+    }
+
+    /// Parses `string` into `optional_ty` (`to_int?`) via `sisu_parse_i64` or `sisu_parse_u64`.
+    /// Narrower targets range-check the parsed 64-bit value before truncating.
+    fn parse_int(
+        &self,
+        string: BasicValueEnum<'ctx>,
+        to_int: IntType,
+        optional_ty: Type,
+    ) -> BasicValueEnum<'ctx> {
+        let i64_type = self.context.i64_type();
+        let slot = self.entry_alloca(i64_type.into(), "parsed");
+        self.store(slot, i64_type.const_zero().into());
+        let (fn_name, wide) = if to_int.is_signed() {
+            ("sisu_parse_i64", IntType::I64)
+        } else {
+            ("sisu_parse_u64", IntType::U64)
+        };
+        let ok = self
+            .builder
+            .build_call(
+                self.runtime(fn_name),
+                &[
+                    self.value_data(string).into(),
+                    self.value_len(string).into(),
+                    slot.into(),
+                ],
+                "parsed.ok",
+            )
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("`sisu_parse_*` should return a `bool`")
+            .into_int_value();
+        let value = self.load(i64_type.into(), slot).into_int_value();
+        if to_int == wide {
+            return self.optional(optional_ty, ok, value.into());
+        }
+        let max = u64::try_from(to_int.max()).expect("integer max should fit in u64");
+        let max_val = i64_type.const_int(max, false);
+        let in_range = if to_int.is_signed() {
+            let min = i64::try_from(to_int.min()).expect("signed min should fit in i64");
+            let fits_min = self.int_compare(
+                IntPredicate::SGE,
+                value,
+                i64_type.const_int(min.cast_unsigned(), true),
+            );
+            let fits_max = self.int_compare(IntPredicate::SLE, value, max_val);
+            self.builder
+                .build_and(fits_min, fits_max, "in_range")
+                .expect(POSITIONED)
+        } else {
+            self.int_compare(IntPredicate::ULE, value, max_val)
+        };
+        let fits = self
+            .builder
+            .build_and(ok, in_range, "fits")
+            .expect(POSITIONED);
+        let narrowed = self
+            .builder
+            .build_int_truncate(value, self.int_llvm_type(to_int), "narrowed")
+            .expect(POSITIONED);
+        self.optional(optional_ty, fits, narrowed.into())
     }
 
     fn int_to_int_fallible(

@@ -178,10 +178,15 @@ impl Invocation {
     /// run, so `exe` runs natively and the Linux jobs alone check for leaks. On Linux it refuses
     /// a build that links mimalloc, before Valgrind starts (see `refuse_mimalloc`).
     pub(crate) fn run(&self, exe: &Path, valgrind: bool) -> Output {
+        self.run_in(exe, valgrind, None)
+    }
+
+    /// `run`, with `cwd` as the working directory when present.
+    fn run_in(&self, exe: &Path, valgrind: bool, cwd: Option<&Path>) -> Output {
         if valgrind && cfg!(target_os = "linux") {
-            return self.run_under(exe, Path::new("valgrind"));
+            return self.run_under_in(exe, Path::new("valgrind"), cwd);
         }
-        let mut command = Command::new(exe);
+        let mut command = command_in(exe, cwd);
         command.args(&self.args);
         output_with_stdin(&mut command, &self.stdin)
     }
@@ -190,7 +195,12 @@ impl Invocation {
     /// environment, and without `LSAN_OPTIONS`. The environment of the developer then cannot
     /// turn off a report.
     pub(crate) fn run_asan(&self, exe: &Path) -> Output {
-        let mut command = Command::new(exe);
+        self.run_asan_in(exe, None)
+    }
+
+    /// `run_asan`, with `cwd` as the working directory when present.
+    fn run_asan_in(&self, exe: &Path, cwd: Option<&Path>) -> Output {
+        let mut command = command_in(exe, cwd);
         command
             .env("ASAN_OPTIONS", ASAN_OPTIONS)
             .env_remove("LSAN_OPTIONS")
@@ -201,8 +211,13 @@ impl Invocation {
     /// Runs `exe` under the Valgrind program `valgrind`, with the three flags of `run`. It refuses
     /// a build that links mimalloc, before `valgrind` starts (see `refuse_mimalloc`).
     pub(crate) fn run_under(&self, exe: &Path, valgrind: &Path) -> Output {
+        self.run_under_in(exe, valgrind, None)
+    }
+
+    /// `run_under`, with `cwd` as the working directory when present.
+    fn run_under_in(&self, exe: &Path, valgrind: &Path, cwd: Option<&Path>) -> Output {
         refuse_mimalloc(exe);
-        let mut command = Command::new(valgrind);
+        let mut command = command_in(valgrind, cwd);
         command
             .args([
                 "--leak-check=full",
@@ -213,6 +228,15 @@ impl Invocation {
             .args(&self.args);
         output_with_stdin(&mut command, &self.stdin)
     }
+}
+
+/// Builds a `Command` for `program` with `cwd` as its working directory when given.
+fn command_in(program: &Path, cwd: Option<&Path>) -> Command {
+    let mut command = Command::new(program);
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
+    command
 }
 
 /// `sisu`'s flags for a build that runs under Valgrind: on Linux, the runtime on the System
@@ -329,8 +353,11 @@ fn output_with_stdin(command: &mut Command, stdin: &[u8]) -> Output {
 /// 6. Stdout is `<name>.out`, and stderr is `<name>.err` when that file exists. With `bless`,
 ///    rewrites those files instead. This step is last, so a failed check writes nothing.
 ///
-/// Every run reads `<name>.in` on its standard input, or empty input without one, and gets the
-/// arguments of the case's `// args:` line. `memory` runs the memory checkers on the same case.
+/// Every run reads `<name>.in` on its standard input, or empty input without one. It gets the
+/// arguments of the case's `// args:` line. Each run uses a fresh scratch directory holding a
+/// copy of `<name>.files/` when present. After each run, files in `<name>.expect/` must match
+/// byte for byte and each `// absent:` path must not exist. `memory` runs the memory checkers on
+/// the same case.
 pub(crate) fn run(path: &Path, bless: bool) {
     let [o0, o2] = build(path, [O0, MIMALLOC_O2]);
     if cfg!(target_os = "linux") {
@@ -347,10 +374,16 @@ pub(crate) fn run(path: &Path, bless: bool) {
     o2_indirect_calls(path);
     let invocation = Invocation::of(path);
     let expected = expected_exit(path);
+    let absent = absent_files(path);
     let err_path = path.with_extension("err");
     let expects_stderr = err_path.exists();
+    let scratch_root = run_scratch_path(path);
     let [out0, out2] = [&o0, &o2].map(|exe| {
-        let out = invocation.run(exe, false);
+        let name = exe
+            .file_name()
+            .expect("a built executable should have a file name");
+        let scratch = prepare_scratch(path, scratch_root.join(name));
+        let out = invocation.run_in(exe, false, Some(&scratch));
         assert_exits_with(exe, &out, expected);
         if !expects_stderr {
             assert_eq!(
@@ -360,6 +393,7 @@ pub(crate) fn run(path: &Path, bless: bool) {
                 exe.display()
             );
         }
+        check_scratch(path, &scratch, &absent);
         out
     });
     let stdout = agreed(path, "stdout", &out0.stdout, &out2.stdout);
@@ -387,10 +421,12 @@ pub(crate) fn run(path: &Path, bless: bool) {
 /// On macOS, `ASan` and Valgrind do not run. A `--rc-checks` build runs, which finds no count
 /// fault or live object at exit.
 ///
-/// Every run reads `<name>.in` and gets the arguments of the `// args:` line, as in `run`. It
-/// builds into `memory_dir`, so it can run at the same time as `run` on the same case. It has no
-/// bless mode and writes no file. A bless rewrites `<name>.out` while a memory test of the same
-/// case can read it, so run the memory tests again after a bless.
+/// Every run reads `<name>.in` and gets the arguments of the `// args:` line. Each run uses a
+/// fresh scratch directory holding a copy of `<name>.files/` when present. `<name>.expect/` and
+/// `// absent:` are checked after each run, as in `run`. It builds into `memory_dir`, so it can
+/// run at the same time as `run` on the same case. It has no bless mode and writes no file. A
+/// bless rewrites `<name>.out` while a memory test of the same case can read it, so run the
+/// memory tests again after a bless.
 pub(crate) fn memory(path: &Path) {
     memory_with(path, Path::new("valgrind"));
 }
@@ -407,24 +443,43 @@ pub(crate) fn memory_with(path: &Path, valgrind: &Path) {
     let stderr = read_if_exists(&path.with_extension("err")).unwrap_or_default();
     let invocation = Invocation::of(path);
     let expected = expected_exit(path);
-    let check = |exe: &Path, out: &Output| {
+    let absent = absent_files(path);
+    let check = |exe: &Path, out: &Output, scratch: &Path| {
         assert_exits_with(exe, out, expected);
         assert_same_streams(exe, out, &stdout, &stderr);
+        check_scratch(path, scratch, &absent);
     };
     let out_dir = memory_dir(path);
+    let scratch_root = memory_scratch_path(path);
     if !cfg!(target_os = "linux") {
         let [rc] = build_into(path, &out_dir, [RC_CHECKS]);
-        check(&rc, &invocation.run(&rc, false));
+        let scratch = prepare_scratch(path, scratch_root.join("rc"));
+        check(
+            &rc,
+            &invocation.run_in(&rc, false, Some(&scratch)),
+            &scratch,
+        );
         return;
     }
     let [asan_o0, asan_o2, asan_rc, o2] =
         build_into(path, &out_dir, [ASAN_O0, ASAN_O2, ASAN_RC, VALGRIND_O2]);
     // `asan-O0` first, see above.
-    for exe in [&asan_o0, &asan_o2, &asan_rc] {
-        check(exe, &invocation.run_asan(exe));
+    for (exe, name) in [
+        (&asan_o0, "asan-O0"),
+        (&asan_o2, "asan-O2"),
+        (&asan_rc, "asan-rc"),
+    ] {
+        let scratch = prepare_scratch(path, scratch_root.join(name));
+        check(exe, &invocation.run_asan_in(exe, Some(&scratch)), &scratch);
     }
-    check(&o2, &invocation.run(&o2, false));
-    let checked = invocation.run_under(&o2, valgrind);
+    let scratch = prepare_scratch(path, scratch_root.join("O2"));
+    check(
+        &o2,
+        &invocation.run_in(&o2, false, Some(&scratch)),
+        &scratch,
+    );
+    let vg_scratch = prepare_scratch(path, scratch_root.join("valgrind"));
+    let checked = invocation.run_under_in(&o2, valgrind, Some(&vg_scratch));
     let valgrind_stderr = String::from_utf8_lossy(&checked.stderr);
     assert_eq!(
         checked.status.code(),
@@ -441,6 +496,140 @@ pub(crate) fn memory_with(path: &Path, valgrind: &Path) {
             stdout,
             "{}: {valgrind_stderr}",
             o2.display()
+        );
+    }
+    check_scratch(path, &vg_scratch, &absent);
+}
+
+/// The marker line that names a file that must not exist after a run: `// absent: <path>`.
+const ABSENT: &str = "// absent:";
+
+/// The relative paths from `ABSENT` lines in `path`.
+fn absent_files(path: &Path) -> Vec<PathBuf> {
+    let source = fs::read_to_string(path).expect("reads the case");
+    source
+        .lines()
+        .filter_map(|line| line.strip_prefix(ABSENT))
+        .map(|marker| {
+            let rel = marker.trim();
+            assert!(
+                !rel.is_empty(),
+                "{}: `{ABSENT}` requires a path",
+                path.display()
+            );
+            let rel_path = Path::new(rel);
+            assert!(
+                !rel_path.is_absolute()
+                    && !rel_path
+                        .components()
+                        .any(|c| matches!(c, Component::ParentDir)),
+                "{}: `{ABSENT} {rel}` must be a relative path inside the scratch directory",
+                path.display()
+            );
+            rel_path.to_path_buf()
+        })
+        .collect()
+}
+
+/// Creates a fresh `scratch` directory and copies `<case_path>.files/` into it when present.
+fn prepare_scratch(case_path: &Path, scratch: PathBuf) -> PathBuf {
+    let dir = fresh_dir(scratch);
+    let files = case_path.with_extension("files");
+    if files.is_dir() {
+        copy_dir_all(&files, &dir);
+    }
+    dir
+}
+
+/// Recursively copies every entry of `src` into the existing directory `dst`.
+fn copy_dir_all(src: &Path, dst: &Path) {
+    for entry in fs::read_dir(src).unwrap_or_else(|e| panic!("{}: {e}", src.display())) {
+        let entry = entry.unwrap_or_else(|e| panic!("{}: {e}", src.display()));
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        let file_type = entry
+            .file_type()
+            .unwrap_or_else(|e| panic!("{}: {e}", from.display()));
+        if file_type.is_dir() {
+            fs::create_dir_all(&to).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
+            copy_dir_all(&from, &to);
+        } else {
+            fs::copy(&from, &to)
+                .unwrap_or_else(|e| panic!("{} -> {}: {e}", from.display(), to.display()));
+        }
+    }
+}
+
+/// Verifies `<case_path>.expect/` byte for byte and asserts every `absent` path does not exist.
+fn check_scratch(case_path: &Path, scratch: &Path, absent: &[PathBuf]) {
+    let expect_dir = case_path.with_extension("expect");
+    if expect_dir.is_dir() {
+        check_expected_dir(case_path, &expect_dir, Path::new(""), scratch);
+    }
+    for rel in absent {
+        let target = scratch.join(rel);
+        match fs::symlink_metadata(&target) {
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Ok(_) => panic!(
+                "{}: `{}` should not exist after the run",
+                case_path.display(),
+                rel.display()
+            ),
+            Err(error) => panic!(
+                "{}: could not check `{}`: {error}",
+                case_path.display(),
+                rel.display()
+            ),
+        }
+    }
+}
+
+/// Recursively compares every file in `expect_dir` byte for byte against its copy in `scratch`.
+fn check_expected_dir(case_path: &Path, expect_dir: &Path, prefix: &Path, scratch: &Path) {
+    for entry in sorted_entries(expect_dir) {
+        let name = entry
+            .file_name()
+            .expect("a directory entry should have a file name");
+        let rel = prefix.join(name);
+        if entry.is_dir() {
+            check_expected_dir(case_path, &entry, &rel, scratch);
+        } else {
+            check_expected_file(case_path, &rel, &entry, scratch);
+        }
+    }
+}
+
+/// Compares `expected_path` byte for byte with `scratch.join(rel)`.
+fn check_expected_file(case_path: &Path, rel: &Path, expected_path: &Path, scratch: &Path) {
+    let actual_path = scratch.join(rel);
+    let expected = fs::read(expected_path)
+        .unwrap_or_else(|error| panic!("{}: {error}", expected_path.display()));
+    let actual = fs::read(&actual_path).unwrap_or_else(|error| {
+        panic!(
+            "{}: expected file `{}` is missing or unreadable in scratch directory: {error}",
+            case_path.display(),
+            rel.display()
+        )
+    });
+    if actual != expected {
+        let offset = actual
+            .iter()
+            .zip(&expected)
+            .position(|(a, b)| a != b)
+            .unwrap_or_else(|| actual.len().min(expected.len()));
+        let detail = match (expected.get(offset), actual.get(offset)) {
+            (Some(exp), Some(act)) => format!("expected 0x{exp:02x}, got 0x{act:02x}"),
+            (Some(exp), None) => format!("expected 0x{exp:02x}, got EOF"),
+            (None, Some(act)) => format!("expected EOF, got 0x{act:02x}"),
+            (None, None) => String::from("lengths differ"),
+        };
+        panic!(
+            "{}: expected file `{}` differs at byte offset {offset} ({detail}; \
+             expected {} bytes, got {} bytes)",
+            case_path.display(),
+            rel.display(),
+            expected.len(),
+            actual.len()
         );
     }
 }
@@ -686,12 +875,12 @@ pub(crate) fn is_code(text: &str) -> bool {
 /// The extensions of the expectation files that a run-mode case directory may hold.
 pub(crate) const RUN_EXPECTATIONS: [&str; 3] = ["out", "err", "in"];
 
-/// Lists `dir` once and returns one message for each entry that no case reads: a hidden entry
-/// (a stray `.ghost.out`), and any file that is neither a `.sisu` case nor a file whose
-/// extension is one of `expectations` (the files the directory's mode reads) beside a `.sisu`
-/// of the same name. A case directory is flat, so a subdirectory is one more bad entry. The
-/// messages come in name order. Panics when `dir` holds no `.sisu`, as a wrong `dir` would
-/// otherwise pass with no entry checked.
+/// Lists `dir` once and returns one message for each entry that no case reads. That includes
+/// hidden entries (a stray `.ghost.out`) and files outside `.sisu` and `expectations`. Each
+/// `expectations` file must sit beside a `.sisu` of the same name. Run directories
+/// (`expectations == RUN_EXPECTATIONS`) also allow `<case>.files/` and `<case>.expect/`
+/// directories paired with `<case>.sisu`. The messages come in name order. Panics when `dir`
+/// holds no `.sisu`, as a wrong `dir` would otherwise pass with no entry checked.
 pub(crate) fn orphans(dir: &Path, expectations: &[&str]) -> Vec<String> {
     let paths = sorted_entries(dir);
     assert!(
@@ -701,16 +890,17 @@ pub(crate) fn orphans(dir: &Path, expectations: &[&str]) -> Vec<String> {
         "{} holds no `.sisu` case",
         dir.display()
     );
+    let allow_case_dirs = expectations == RUN_EXPECTATIONS;
     paths
         .iter()
         .filter_map(|path| {
-            stray_message(path).or_else(|| {
+            stray_message(path, allow_case_dirs).or_else(|| {
                 let belongs = match path.extension().and_then(OsStr::to_str) {
                     Some("sisu") => true,
                     Some(ext) if expectations.contains(&ext) => {
                         path.with_extension("sisu").exists()
                     }
-                    _ => false,
+                    _ => allow_case_dirs && is_paired_case_dir(path),
                 };
                 (!belongs).then(|| {
                     format!(
@@ -733,9 +923,21 @@ pub(crate) fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
     paths
 }
 
+/// Whether `path` is a `<case>.files/` or `<case>.expect/` directory paired with `<case>.sisu`.
+fn is_paired_case_dir(path: &Path) -> bool {
+    path.is_dir()
+        && matches!(
+            path.extension().and_then(OsStr::to_str),
+            Some("files" | "expect")
+        )
+        && path.with_extension("sisu").is_file()
+}
+
 /// The message for a hidden or directory `path`, or `None` for any other. The harness never
-/// lists a hidden file, so a stray `.ghost.out` would otherwise go unseen.
-pub(crate) fn stray_message(path: &Path) -> Option<String> {
+/// lists a hidden file, so a stray `.ghost.out` would otherwise go unseen. When
+/// `allow_case_dirs` is true, a `<case>.files/` or `<case>.expect/` directory paired with
+/// `<case>.sisu` is allowed.
+pub(crate) fn stray_message(path: &Path, allow_case_dirs: bool) -> Option<String> {
     let display = path.display();
     if path
         .file_name()
@@ -745,9 +947,19 @@ pub(crate) fn stray_message(path: &Path) -> Option<String> {
             "{display} is hidden, so no case reads it; remove it"
         ))
     } else if path.is_dir() {
-        Some(format!(
-            "{display} is a directory; this directory holds only files"
-        ))
+        if allow_case_dirs && is_paired_case_dir(path) {
+            return None;
+        }
+        let message = if allow_case_dirs
+            && matches!(
+                path.extension().and_then(OsStr::to_str),
+                Some("files" | "expect")
+            ) {
+            format!("{display} has no `.sisu` case")
+        } else {
+            format!("{display} is a directory; this directory holds only files")
+        };
+        Some(message)
     } else {
         None
     }
@@ -850,6 +1062,18 @@ pub(crate) fn case_path(source: &Path) -> PathBuf {
 /// `source`. `run` and `memory` of one case run at the same time, so their builds stay apart.
 pub(crate) fn memory_path(source: &Path) -> PathBuf {
     build_path("memory-cases", source)
+}
+
+/// `<CARGO_TARGET_TMPDIR>/cases-scratch/<source path>/`, where `run` puts its per-build scratch
+/// directories, separate from the executables in `case_path`.
+pub(crate) fn run_scratch_path(source: &Path) -> PathBuf {
+    build_path("cases-scratch", source)
+}
+
+/// `<CARGO_TARGET_TMPDIR>/memory-scratch/<source path>/`, where `memory_with` puts its per-run
+/// scratch directories, separate from the executables in `memory_path`.
+pub(crate) fn memory_scratch_path(source: &Path) -> PathBuf {
+    build_path("memory-scratch", source)
 }
 
 /// `<CARGO_TARGET_TMPDIR>/<root>/<source path>/`.

@@ -1165,6 +1165,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             Helper::Retain
             | Helper::Concat
             | Helper::Words
+            | Helper::Lines
             | Helper::Walk
             | Helper::Drain
             | Helper::EqComponent

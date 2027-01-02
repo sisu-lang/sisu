@@ -1,10 +1,10 @@
 # Errors and Result
 
-Parts of this page are built today: `Error`, `Convert`, `T | E`, `fail`, `?`, `?.` on results, and `??` on results. Plain values as one-layer `Ok` and `main() -> unit | E` work too. So do result patterns ([E0131](../diagnostics/E0131.md)), one-error-type checks ([E0207](../diagnostics/E0207.md), [E0208](../diagnostics/E0208.md)), unused results ([E0209](../diagnostics/E0209.md)), failure checks ([E0213](../diagnostics/E0213.md) to [E0216](../diagnostics/E0216.md)), and print warnings ([W0015](../diagnostics/W0015.md)). The `sisu pending` examples below still need `i64(string)`, `read_file`, `write_file`, `IoError`, `AnyError`, `.context()`, error return traces, or `@from`. See [Results today](types.md#results-today) for more examples that run today.
+Parts of this page are built today: `Error`, `Convert`, `T | E`, `fail`, `?`, `?.` on results, and `??` on results. Plain values as one-layer `Ok`, `main() -> unit | E`, `IoError`, `read_file`, `write_file`, and string-to-integer parsing work too. So do result patterns ([E0131](../diagnostics/E0131.md)), one-error-type checks ([E0207](../diagnostics/E0207.md), [E0208](../diagnostics/E0208.md)), unused results ([E0209](../diagnostics/E0209.md)), failure checks ([E0213](../diagnostics/E0213.md) to [E0216](../diagnostics/E0216.md)), and print warnings ([W0015](../diagnostics/W0015.md)). The `sisu pending` examples below still need `AnyError`, `.context()`, or `@from`. Error return traces are not built yet either. See [Results today](types.md#results-today) for more examples that run today.
 
 A function that can fail says so in its return type. The type `T | E` holds a *success* of the type `T`, or a *failure* of the *error type* `E`. A value of that type is a *result*.
 
-```sisu pending
+```sisu
 fn parse(text: string) -> i64 | string {
     i64(text) ?? fail "not a number: {text}"
 }
@@ -26,7 +26,7 @@ A failure passes up one visible step at a time: `fail` makes it, `?` passes it o
 
 `T | E` is short for the type `Result<T, E>` ([Option and Result](types.md#option-and-result)). Both spellings are the same type. A message from `sisu` writes the type with `|`.
 
-```sisu pending
+```sisu
 enum PortError: Error {
     Empty
     NotANumber(text: string)
@@ -53,6 +53,9 @@ fn save(path: string, text: string) -> unit | IoError {
 fn main() {
     let ports: [i64 | PortError] = [port("80"), port("")]
     print(ports.len())                 // 2
+    if ports.len() == 0 {
+        let _ = save("port.txt", "80")
+    }
 }
 ```
 
@@ -183,7 +186,7 @@ fn main() {
 
 `x?` passes a failure up. When `x` is a `T | E` that holds a success, `x?` is the value of type `T`. When `x` holds a failure, the enclosing function returns that failure.
 
-```sisu pending
+```sisu no-run
 fn length(path: string) -> i64 | IoError {
     let text = read_file(path)?
     text.len()
@@ -226,7 +229,7 @@ fn main() -> unit | IoError {
 
 In a closure, `fail` and `?` act on the return type of the closure, as `return` does. A failure ends the closure, and the function around it goes on.
 
-```sisu pending
+```sisu
 fn parse(text: string) -> i64 | string {
     i64(text) ?? fail "not a number: {text}"
 }
@@ -285,14 +288,14 @@ fn main() {
 
 A result that the program does not use is an error ([E0209](../diagnostics/E0209.md)). It replaces the warning for an unused value ([W0004](../diagnostics/W0004.md)). To ignore a result on purpose, write `let _ = e`.
 
-```sisu pending
+```sisu
 fn save(path: string, text: string) -> unit | IoError {
     write_file(path, text)
 }
 
 fn main() {
     // The result of `save` may be a failure and is not used.
-    save("out.txt", "text")
+    save("out.txt", "text")            // error[E0209]
     // This ignores it on purpose.
     let _ = save("out.txt", "text")
 }
@@ -332,7 +335,7 @@ Error return traces are not built yet. When they land, setting `SISU_BACKTRACE` 
 
 `read_file` and `write_file` read and write a whole file. A failure names the path.
 
-```sisu pending
+```sisu no-run
 fn main() -> unit | IoError {
     let text = read_file("notes.txt")?
     write_file("copy.txt", text)
@@ -346,6 +349,6 @@ fn main() -> unit | IoError {
 
 `IoError` is an enum that conforms to `Error`. It has the variants `NotFound(path)`, `PermissionDenied(path)`, `NotUtf8(path)` and `Other(path, reason)`. A path with a NUL character fails with `Other` and the reason `the path contains a NUL character`, before any system call.
 
-`write_file` is not atomic. A failure part way can leave a partial file. A program cannot declare its own top-level `read_file`, `write_file`, `Error`, `Convert`, `AnyError`, `ContextError` or `IoError` ([E0026](../diagnostics/E0026.md)).
+`write_file` is not atomic. A failure part way can leave a partial file. A program cannot declare its own top-level `read_file` or `write_file` ([E0034](../diagnostics/E0034.md)), or `Error`, `Convert`, `AnyError`, `ContextError` or `IoError` ([E0026](../diagnostics/E0026.md)).
 
 These functions give a program no file handle. A program cannot append to a file, read it line by line or move inside it. The functions `print`, `eprint` and `read_line` keep their rules ([Input and output](io.md)).
