@@ -1473,6 +1473,92 @@ fn cond_or_over_counted_strings_should_release_linearly() {
     );
 }
 
+#[test]
+fn cond_or_over_pop_places_should_release_linearly() {
+    // GIVEN `n = 20` `[i64]` locals mutated via `pop()`, `push(1)`, or index write inside `||`
+    // WHEN MIR lowering and drop placement run
+    // THEN each condition detects counted places and releases linearly (`<= 4 * n`)
+    let n = 20;
+    let cases: [(&str, String); 3] = [
+        (
+            "pop",
+            (0..n)
+                .map(|i| format!("a{i}.pop() == None"))
+                .collect::<Vec<_>>()
+                .join(" || "),
+        ),
+        (
+            "push",
+            (0..n)
+                .map(|i| format!("{{ a{i}.push(1)\n false }}"))
+                .collect::<Vec<_>>()
+                .join(" || "),
+        ),
+        (
+            "assign",
+            (0..n)
+                .map(|i| format!("{{ a{i}[0] = 1\n false }}"))
+                .collect::<Vec<_>>()
+                .join(" || "),
+        ),
+    ];
+    for (name, cond) in cases {
+        let mut src = format!("fn ors_{name}(seed: i64) -> i64 {{\n");
+        for i in 0..n {
+            let _ = writeln!(src, "    let mut a{i} = [seed + {i}]");
+        }
+        let _ = writeln!(src, "    if {cond} {{ 1 }} else {{ 0 }}\n}}");
+        let _ = writeln!(src, "fn main() {{\n    print(ors_{name}(1))\n}}");
+
+        let f = built_function(&src, &format!("ors_{name}"));
+        let releases = release_count(&f);
+        assert!(
+            releases <= 4 * n,
+            "case `{name}`: expected O(n) releases (<= {}), got {releases} (quadratic n*(n+1)/2 = {})",
+            4 * n,
+            n * (n + 1) / 2,
+        );
+    }
+}
+
+#[test]
+fn cond_leading_compound_in_let_chain_should_hoist_shared_edge_releases() {
+    // GIVEN `k = 20` `||` tests inside `!(...)` as the leading clause of a `let`-chain and
+    // `m = 30` dying strings consumed in the `let` clause
+    // WHEN MIR lowering and drop placement run
+    // THEN the leading compound clause merges its false edges into a dedicated fail block so
+    // shared releases hoist once
+    let k = 20;
+    let m = 30;
+    let mut src = String::from("fn take_arr(xs: [string]) -> i64? {\n    Some(xs.len())\n}\n");
+    let _ = writeln!(src, "fn chain(a: i64, seed: string) -> i64 {{");
+    for i in 0..m {
+        let _ = writeln!(src, "    let s{i} = seed + \"{i}\"");
+    }
+    let inner = (0..k)
+        .map(|i| format!("a == {i}"))
+        .collect::<Vec<_>>()
+        .join(" || ");
+    let args = (0..m)
+        .map(|i| format!("s{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let _ = writeln!(
+        src,
+        "    if !({inner}) && let Some(x) = take_arr([{args}]) {{\n        x\n    }} else {{\n        0\n    }}\n}}"
+    );
+    let _ = writeln!(src, "fn main() {{\n    print(chain(5, \"x\"))\n}}");
+
+    let f = built_function(&src, "chain");
+    let releases = release_count(&f);
+    assert!(
+        releases <= 2 * m + 10,
+        "expected O(m) releases (<= {}), got {releases} (naive k*m = {})",
+        2 * m + 10,
+        k * m,
+    );
+}
+
 fn cond_expr_mut<'a>(program: &'a mut tir::Program, name: &str) -> &'a mut tir::Expr {
     let f = program
         .functions
