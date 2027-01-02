@@ -2291,14 +2291,7 @@ impl Mono {
                     };
                     return self.expr(e, args);
                 };
-                let (found, target_ty, iargs) = {
-                    let conformance = self.conformances.get(*interface, index);
-                    (
-                        conformance.methods[*method as usize],
-                        conformance.target,
-                        conformance.args,
-                    )
-                };
+                let found = self.conformances.get(*interface, index).methods[*method as usize];
                 let own_args = self.subst_args(*types, args);
                 if self.failed() {
                     return;
@@ -2312,17 +2305,9 @@ impl Mono {
                     }
                     crate::tir::Meets::Default(f) => {
                         // The default body's parameters are `Self`, the interface's arguments,
-                        // then the requirement's own.
-                        let target = self.subst(target_ty, bindings);
-                        if self.failed() {
-                            return;
-                        }
-                        let iargs = self.subst_args(iargs, bindings);
-                        if self.failed() {
-                            return;
-                        }
-                        let mut with = vec![target];
-                        with.extend_from_slice(iargs.get());
+                        // then the requirement's own. `checked` already holds `receiver` and
+                        // `rest` after substitution and normalization.
+                        let mut with = checked.get().to_vec();
                         with.extend_from_slice(own_args.get());
                         (f, with)
                     }
