@@ -175,7 +175,7 @@ unsafe fn grow_and_run(
         )
     };
     if base == libc::MAP_FAILED {
-        crate::os::abort()
+        crate::alloc_oom(total, ps)
     }
     let stack_base = base.cast::<u8>().wrapping_add(ps);
     // SAFETY: `stack_base` is page-aligned and `[stack_base, stack_base + seg_size)` lies strictly
@@ -192,7 +192,7 @@ unsafe fn grow_and_run(
         unsafe {
             libc::munmap(base, total);
         }
-        crate::os::abort()
+        crate::alloc_oom(total, ps)
     }
     let _guard = SegmentGuard {
         base,
@@ -209,6 +209,17 @@ unsafe fn grow_and_run(
     unsafe {
         psm::on_stack(stack_base, seg_size, run);
     }
+}
+
+#[cfg(not(miri))]
+#[cold]
+#[inline(never)]
+fn init_stack_limit() -> usize {
+    let Some(os_limit) = os_stack_limit() else {
+        return 0;
+    };
+    store_stack_limit(os_limit);
+    os_limit
 }
 
 /// Runs `body(env)` on this stack, or on a new stack segment when less than `RED_ZONE` is left.
@@ -233,11 +244,8 @@ pub unsafe extern "C" fn sisu_stack_grow(
     #[cfg(not(miri))]
     {
         let mut limit = load_stack_limit();
-        if limit == 0
-            && let Some(os_limit) = os_stack_limit()
-        {
-            store_stack_limit(os_limit);
-            limit = os_limit;
+        if limit == 0 {
+            limit = init_stack_limit();
         }
         let sp = psm::stack_pointer().addr();
         if limit != 0 && sp >= limit.saturating_add(RED_ZONE) {

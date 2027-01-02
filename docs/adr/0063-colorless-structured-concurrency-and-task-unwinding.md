@@ -231,7 +231,7 @@ fn main() -> unit | Panic {
      unwind across the C ABI.
      Runtime panic and panicking I/O helpers (`sisu_panic*`, `sisu_print_*`,
      `sisu_show_stdout`, `sisu_read_line` in `codegen/abi.rs`) never unwind.
-     They release any held lock (such as `LINES`), record the formatted panic
+     They release any held lock (such as `STDIN`), record the formatted panic
      payload, and return status to generated code.
      Generated LLVM IR then calls `_Unwind_RaiseException` with a Sisu
      personality function.
@@ -239,10 +239,10 @@ fn main() -> unit | Panic {
      runs in generated LLVM IR using non-unwinding runtime push/pop helpers.
      Counting drop landing pads restore the drop depth on unwind.
      If a queued `drop` panics, the drain loop's landing pad finishes draining
-     the queue, clears `DRAINING`, and resumes unwinding.
+     the queue, clears `DEFERRED`'s draining flag, and resumes unwinding.
    - `sisu_stack_grow` ([ADR 0047](0047-deep-show-and-equality-grow-the-stack.md))
      runs a generated catch thunk on the new stack segment.
-     That thunk returns any caught Sisu panic across `stacker`, and generated
+     That thunk returns any caught Sisu panic across `psm`, and generated
      code re-raises it on the caller's segment.
    - A panic reaching a synchronous C callback boundary
      ([ADR 0060](0060-c-ffi-uses-import-unsafe-and-per-call-unsafe.md)) prints
@@ -323,8 +323,9 @@ fn main() -> unit | Panic {
      wait on `epoll`, `kqueue`, or `io_uring`.
      Blocking waits check cancellation tokens and deadlines from the start.
      Stage 1 makes all shared runtime and generated state thread-safe before
-     spawning OS threads: `LIVE` (`crates/runtime/src/lib.rs`), `LINES`
+     spawning OS threads: `LIVE` (`crates/runtime/src/lib.rs`), `STDIN`
      (`crates/runtime/src/stdin.rs`, returning an owned copy under lock),
+     `DEFERRED` (`crates/runtime/src/deferred.rs`),
      `STACK_LIMIT` (`crates/runtime/src/stack.rs`),
      `@sisu_rc.depth` and `@sisu_rc.deferred` (`crates/sisuc/src/codegen/deep.rs`),
      and the [ADR 0051](0051-a-failure-is-written-t-or-e.md) error return trace.
@@ -343,11 +344,11 @@ fn main() -> unit | Panic {
        Stage 2 also supports a single-thread seeded scheduler mode for Horizon
        3 `sisu verify` determinism
        ([ADR 0058](0058-tests-run-in-isolated-processes-with-compiler-coverage.md)).
-     - Per-thread state (`QUEUE`, `DRAINING`, `@sisu_rc.depth`,
+     - Per-thread state (`DEFERRED`, `@sisu_rc.depth`,
        `@sisu_rc.deferred`, and error return trace) moves to per-task context
        before task migration is enabled.
      - `sisu_stack_grow` runs either on the OS worker stack or against
-       per-task stack bounds rather than `stacker`'s cached OS thread limit.
+       per-task stack bounds rather than `psm`'s cached OS thread limit.
      - Compiler-inserted preemption polls at loop back-edges and function
        entries prevent tight CPU loops from starving sibling tasks or ignoring
        cancellation.
@@ -477,7 +478,7 @@ fn main() -> unit | Panic {
   cleanup chains (preserving the `docs/register.md` per-local liveness debt
   row), and LLVM `invoke`/`landingpad`.
   Generated-IR raising and draining ensure no Sisu panic crosses a Rust frame.
-- Stage 1 makes `LIVE`, `LINES`, `STACK_LIMIT`, `@sisu_rc.depth`,
+- Stage 1 makes `LIVE`, `STDIN`, `DEFERRED`, `STACK_LIMIT`, `@sisu_rc.depth`,
   `@sisu_rc.deferred`, and error return traces thread-safe; Stage 2 moves
   per-thread runtime state to per-task context.
 - Horizon 2 concurrency implementation splits into two specs with Gherkin

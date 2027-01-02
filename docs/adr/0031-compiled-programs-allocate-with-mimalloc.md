@@ -193,10 +193,11 @@ If the allocator returns null, both archives call `sisu_runtime::alloc_oom` as `
 does. Codegen declares `sisu_alloc_zeroed` with `allockind("alloc,zeroed")` and
 `"alloc-family"="sisu-fast"`.
 
-In `@sisu_rc.fill.[T]`, codegen checks the filler bits for non-zero-sized scalars with alignment at
-most 8. Those scalars are `i8` through `i64`, `u8` through `u64`, `bool`, `char`, `f32`, and `f64`.
-For `f32` and `f64`, it compares the bitcast integer against zero. Thus `+0.0` takes the zeroed
-path, while `-0.0` keeps its sign bit on the fill-loop path. When the bits are all zero, codegen
-calls `sisu_alloc_zeroed`, writes the three-word header, and returns without a fill loop. Under
-`--rc-checks`, codegen keeps calling `sisu_alloc` and running the fill loop so live-block tracking
-stays active.
+In `@sisu_rc.fill.[T]`, codegen checks the filler bits and byte size for non-zero-sized scalars
+with alignment at most 8. Those scalars are `i8` through `i64`, `u8` through `u64`, `bool`, `char`,
+`f32`, and `f64`. For `f32` and `f64`, it compares the bitcast integer against zero. Thus `+0.0`
+takes the zeroed path when the allocation is large, while `-0.0` keeps its sign bit. When the bits
+are all zero and the allocation is at least 128 KiB, codegen calls `sisu_alloc_zeroed`. It then
+writes the three-word header and returns without a fill loop. Smaller fills keep `sisu_alloc_fast`
+and the fill loop because reused blocks clear faster through `memset`. Under `--rc-checks`, codegen
+keeps calling `sisu_alloc` and running the fill loop so live-block tracking stays active.

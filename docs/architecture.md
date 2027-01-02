@@ -502,10 +502,10 @@ intrinsic, except `hypot`, which calls `hypot` from `libm`.
 `codegen/abi.rs` declares every runtime function from two tables: `RUNTIME`
 for `crates/runtime`, and `ALLOCATOR_RUNTIME` for the fast allocator symbols in
 both allocator archives. Unit tests read all three crates and fail when an
-export has no row or a row's types differ from its signature. Without
-`--rc-checks`, blocks aligned to at most 8 bytes call `sisu_alloc_small` (for
-constant sizes up to 128 pointer words), `sisu_alloc_fast`, `sisu_alloc_zeroed`,
-and `sisu_free_fast`. With `--rc-checks` or higher alignment, codegen calls
+export has no row or a row's types differ from its signature. Without `--rc-checks`, blocks aligned to at most 8 bytes call `sisu_alloc_small` (for
+constant sizes up to 128 pointer words), `sisu_alloc_fast`, and `sisu_free_fast`.
+Large zero scalar fills (at least 128 KiB) call `sisu_alloc_zeroed`. With `--rc-checks`
+or higher alignment, codegen calls
 `sisu_alloc` and `sisu_free`. Both families carry LLVM's allocator attributes
 as matched pairs. At `-O2`, LLVM may delete an allocation and its free when it
 can compute every read without the heap block. For example, it can fold an

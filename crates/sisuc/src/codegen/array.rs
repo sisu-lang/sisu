@@ -960,11 +960,14 @@ impl<'ctx> Codegen<'ctx, '_> {
 
     /// `@sisu_rc.fill.[T](filler, count, at, at_len)`: allocates and fills an array of `count`
     /// copies of `filler`. Zero-sized elements skip the loop, and `bool` stores a byte so `-O2`
-    /// turns the loop into `memset`. Without `--rc-checks`, an all-zero scalar filler (not `-0.0`)
-    /// with alignment at most 8 allocates through `sisu_alloc_zeroed` and skips the fill loop. A
-    /// counted pointer `filler` gains `count - 1` references in one step, or releases its one when
-    /// `count` is 0. Any other counted `filler` is retained once per slot, then released.
+    /// turns the loop into `memset`. Without `--rc-checks`, a zero scalar filler (not `-0.0`)
+    /// aligned to at most 8 bytes uses `sisu_alloc_zeroed` at 128 KiB or more. It then skips the
+    /// fill loop. A counted pointer `filler` gains `count - 1`
+    /// references in one step, or releases its one when `count` is 0. Any other counted `filler`
+    /// is retained once per slot, then released.
     fn define_array_fill(&self, element: Type, function: FunctionValue<'ctx>) {
+        // Matches glibc `M_MMAP_THRESHOLD` and the measured reused-block crossover vs `memset`.
+        const ZEROED_FILL_THRESHOLD: u64 = 128 * 1024;
         let entry = self.context.append_basic_block(function, "entry");
         self.builder.position_at_end(entry);
         let filler = self.joined_params(function, 0, &[element])[0];
@@ -998,10 +1001,19 @@ impl<'ctx> Codegen<'ctx, '_> {
         if self.uses_fast_alloc(align)
             && let Some(is_zero) = self.scalar_zero_flag(element, filler)
         {
+            let threshold = self
+                .context
+                .i64_type()
+                .const_int(ZEROED_FILL_THRESHOLD, false);
+            let is_large = self.int_compare(IntPredicate::UGE, size, threshold);
+            let use_zeroed = self
+                .builder
+                .build_and(is_zero, is_large, "fill.use_zeroed")
+                .expect(POSITIONED);
             let zero_block = self.context.append_basic_block(function, "fill.zero");
             let nonzero_block = self.context.append_basic_block(function, "fill.nonzero");
             self.builder
-                .build_conditional_branch(is_zero, zero_block, nonzero_block)
+                .build_conditional_branch(use_zeroed, zero_block, nonzero_block)
                 .expect(POSITIONED);
 
             self.builder.position_at_end(zero_block);

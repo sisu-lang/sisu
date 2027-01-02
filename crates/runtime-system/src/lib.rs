@@ -58,21 +58,16 @@ extern "C" fn rust_eh_personality() -> ! {
 // honoring `GlobalAlloc`'s alignment, zeroing, and size-preservation contracts.
 unsafe impl GlobalAlloc for SystemAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if layout.align() <= FAST_ALIGN {
-            // SAFETY: `GlobalAlloc::alloc` promises `layout.size() > 0`.
+        if layout.align() <= FAST_ALIGN && layout.align() <= layout.size() {
+            // SAFETY: `GlobalAlloc::alloc` promises `layout.size() > 0`, and
+            // `layout.align() <= layout.size()` satisfies C17 DR 445 alignment for `malloc`.
             return unsafe { malloc(layout.size()) }.cast::<u8>();
         }
-        const {
-            assert!(
-                FAST_ALIGN >= size_of::<*mut c_void>(),
-                "FAST_ALIGN must be at least pointer size for posix_memalign"
-            );
-        }
+        let align = layout.align().max(size_of::<*mut c_void>());
         let mut out = core::ptr::null_mut();
-        // SAFETY: `layout.align()` is a power of two strictly greater than `FAST_ALIGN`
-        // (checked `>= size_of::<*mut c_void>()` above), so it is a multiple of
-        // `size_of::<*mut c_void>()` as `posix_memalign` requires.
-        let rc = unsafe { posix_memalign(&raw mut out, layout.align(), layout.size()) };
+        // SAFETY: `align` is a power of two at least `size_of::<*mut c_void>()`, so it is a
+        // multiple of `size_of::<*mut c_void>()` as `posix_memalign` requires.
+        let rc = unsafe { posix_memalign(&raw mut out, align, layout.size()) };
         if rc == 0 {
             out.cast::<u8>()
         } else {
@@ -81,8 +76,9 @@ unsafe impl GlobalAlloc for SystemAlloc {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        if layout.align() <= FAST_ALIGN {
-            // SAFETY: `GlobalAlloc::alloc_zeroed` promises `layout.size() > 0`.
+        if layout.align() <= FAST_ALIGN && layout.align() <= layout.size() {
+            // SAFETY: `GlobalAlloc::alloc_zeroed` promises `layout.size() > 0`, and
+            // `layout.align() <= layout.size()` satisfies C17 DR 445 alignment for `calloc`.
             return unsafe { calloc(1, layout.size()) }.cast::<u8>();
         }
         // SAFETY: caller upholds `GlobalAlloc::alloc_zeroed`'s contract, which matches `alloc`.
@@ -100,8 +96,9 @@ unsafe impl GlobalAlloc for SystemAlloc {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if layout.align() <= FAST_ALIGN {
-            // SAFETY: `ptr` came from `malloc`/`calloc`/`realloc` and `new_size > 0`.
+        if layout.align() <= FAST_ALIGN && layout.align() <= new_size {
+            // SAFETY: `ptr` came from `malloc`/`calloc`/`realloc`, `new_size > 0`, and
+            // `layout.align() <= new_size` satisfies C17 DR 445 alignment for `realloc`.
             return unsafe { realloc(ptr.cast::<c_void>(), new_size) }.cast::<u8>();
         }
         // SAFETY: `GlobalAlloc::realloc` promises `new_size` is valid with `layout.align()`.

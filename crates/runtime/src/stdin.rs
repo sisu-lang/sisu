@@ -35,6 +35,17 @@ impl FdBufReader {
     }
 }
 
+fn find_byte(avail: &[u8], byte: u8) -> Option<usize> {
+    // SAFETY: `avail.as_ptr()` is valid for `avail.len()` readable bytes.
+    #[expect(unsafe_code, reason = "calls libc `memchr` to scan buffered stdin")]
+    let hit = unsafe { libc::memchr(avail.as_ptr().cast(), i32::from(byte), avail.len()) };
+    if hit.is_null() {
+        None
+    } else {
+        Some(hit.addr() - avail.as_ptr().addr())
+    }
+}
+
 impl BufReadBytes for FdBufReader {
     fn read_until(&mut self, delim: u8, out: &mut Vec<u8>) -> Result<usize, OsError> {
         if self.buf.is_empty() {
@@ -58,7 +69,7 @@ impl BufReadBytes for FdBufReader {
                 }
             }
             let avail = &self.buf[self.pos..self.cap];
-            if let Some(found) = avail.iter().position(|&b| b == delim) {
+            if let Some(found) = find_byte(avail, delim) {
                 let take = found + 1;
                 out.extend_from_slice(&avail[..take]);
                 self.pos += take;
@@ -367,5 +378,15 @@ mod tests {
         let mut out = Vec::new();
         assert_eq!(fd_reader.read_until(b'\n', &mut out), Ok(0));
         assert_eq!(out, []);
+    }
+
+    #[test]
+    fn find_byte_should_find_first_match_or_return_none() {
+        assert_eq!(super::find_byte(b"", b'\n'), None);
+        assert_eq!(super::find_byte(b"\nabc", b'\n'), Some(0));
+        assert_eq!(super::find_byte(b"a\nb\nc", b'\n'), Some(1));
+        assert_eq!(super::find_byte(b"abc\n", b'\n'), Some(3));
+        assert_eq!(super::find_byte(b"abc", b'\n'), None);
+        assert_eq!(super::find_byte(b"a\xFFb", 0xFF), Some(1));
     }
 }

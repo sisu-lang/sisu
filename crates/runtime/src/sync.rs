@@ -1,7 +1,6 @@
 //! Minimal spin lock for `#![no_std]` runtime statics.
 
 use core::cell::UnsafeCell;
-use core::fmt;
 use core::hint::spin_loop;
 use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
@@ -50,26 +49,6 @@ impl<T> SpinLock<T> {
     }
 }
 
-impl<T: fmt::Debug> fmt::Debug for SpinLock<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self
-            .locked
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_ok()
-        {
-            let guard = SpinLockGuard {
-                lock: self,
-                _marker: PhantomData,
-            };
-            f.debug_struct("SpinLock").field("value", &*guard).finish()
-        } else {
-            f.debug_struct("SpinLock")
-                .field("value", &"<locked>")
-                .finish()
-        }
-    }
-}
-
 /// Guard returned by [`SpinLock::lock`].
 pub(crate) struct SpinLockGuard<'a, T> {
     lock: &'a SpinLock<T>,
@@ -108,11 +87,5 @@ impl<T> DerefMut for SpinLockGuard<'_, T> {
 impl<T> Drop for SpinLockGuard<'_, T> {
     fn drop(&mut self) {
         self.lock.locked.store(false, Ordering::Release);
-    }
-}
-
-impl<T: fmt::Debug> fmt::Debug for SpinLockGuard<'_, T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(&**self, f)
     }
 }

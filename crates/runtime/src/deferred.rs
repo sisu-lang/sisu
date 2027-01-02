@@ -28,6 +28,8 @@ struct Deferred {
 // spin lock; `Entry` carries a raw pointer that moves between defer and drain on that thread.
 unsafe impl Send for Deferred {}
 
+// shortcut: process-global deferred queue assumes one thread; move to per-thread storage
+// before ADR 0063 Stage 1.
 static DEFERRED: SpinLock<Deferred> = SpinLock::new(Deferred {
     queue: VecDeque::new(),
     draining: false,

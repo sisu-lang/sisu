@@ -217,7 +217,7 @@ pub(crate) fn abort() -> ! {
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
-    use super::{OsError, dup, open_trunc, read_fd, write_file_bytes};
+    use super::OsError;
 
     #[test]
     fn os_error_should_format_known_and_unknown_errno() {
@@ -236,6 +236,7 @@ mod tests {
     #[cfg(not(miri))]
     #[test]
     fn os_helpers_should_report_errors_for_invalid_fd_and_empty_path() {
+        use super::{dup, open_trunc, read_fd, write_file_bytes};
         assert_eq!(dup(-1).unwrap_err(), OsError(libc::EBADF));
         let mut buf = [0_u8; 8];
         assert_eq!(read_fd(-1, &mut buf).unwrap_err(), OsError(libc::EBADF));
