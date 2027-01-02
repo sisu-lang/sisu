@@ -1588,19 +1588,8 @@ fn main() {
 }
 
 #[test]
-fn interface_extension_bounds_should_reject_unsound_and_assoc_targets() {
+fn interface_extension_bounds_should_reject_associated_type_targets() {
     let cases: &[(&str, &str, &[Wanted])] = &[
-        (
-            "unsound_shifted_second_param",
-            "\
-interface Source { type Val; fn get(self) -> Self.Val }
-interface Has<A, B: Source> { fn a(self) -> A; fn b(self) -> B }
-extend<T: Source, U> Has<T, U> {
-    fn extra(self) -> i64 { 1 }
-}
-fn main() {}",
-            &[(Code::NotConform, (3, 29))],
-        ),
         (
             "concrete_assoc_alias_target",
             "\
@@ -1665,21 +1654,54 @@ extend<T: Source> Has<Box<T.Val>> {
 fn main() {}",
             &[(Code::CannotExtend, (4, 19))],
         ),
-        (
-            "assoc_binding_projection",
-            "\
+    ];
+    for &(row, src, expected) in cases {
+        codes_row(row, src, expected);
+    }
+}
+
+#[test]
+fn interface_extension_bounds_should_reject_unsatisfied_second_param_bound() {
+    codes_row(
+        "unsound_shifted_second_param",
+        "\
+interface Source { type Val; fn get(self) -> Self.Val }
+interface Has<A, B: Source> { fn a(self) -> A; fn b(self) -> B }
+extend<T: Source, U> Has<T, U> {
+    fn extra(self) -> i64 { 1 }
+}
+fn main() {}",
+        &[(Code::NotConform, (3, 29))],
+    );
+}
+
+#[test]
+fn interface_extension_bounds_should_reject_no_copy_for_copyable_interface_param() {
+    codes_row(
+        "no_copy_param_for_copyable_interface_param",
+        "\
+interface Has<U> { fn item(self) -> i64 }
+extend<T: NoCopy> Has<T> {
+    fn extra(self) -> i64 { self.item() }
+}
+fn main() {}",
+        &[(Code::MoveOnlyNeedsCopy, (2, 23))],
+    );
+}
+
+#[test]
+fn interface_extension_bounds_should_not_cascade_unused_param_after_binding_error() {
+    codes_row(
+        "assoc_binding_projection",
+        "\
 interface Source { type Val }
 interface Has { type Item }
 extend<T: Source> Has<Item = T.Val> {
     fn extra(self) -> i64 { 1 }
 }
 fn main() {}",
-            &[(Code::ProjectionInBinding, (3, 30))],
-        ),
-    ];
-    for &(row, src, expected) in cases {
-        codes_row(row, src, expected);
-    }
+        &[(Code::ProjectionInBinding, (3, 30))],
+    );
 }
 
 #[test]
@@ -1703,11 +1725,14 @@ fn main() {
             "unused_param_without_binding_error, unchanged",
             "\
 interface Has<U> {}
+struct Box64: Has<i64> {}
 extend<T> Has<i64> {
     fn extra(self) -> i64 { 1 }
 }
-fn main() {}",
-            &[(Code::CannotExtend, (2, 8))],
+fn main() {
+    print(Box64().extra())
+}",
+            &[(Code::CannotExtend, (3, 8))],
         ),
         (
             "concrete_assoc_binding_e0197, unchanged",

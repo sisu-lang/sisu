@@ -459,7 +459,7 @@ impl<'a> Checker<'_> {
                 ..Bounds::default()
             };
             if !failed {
-                failed |= self.unused_interface_params(extend, b, params.len());
+                failed = self.unused_interface_params(extend, b, params.len());
             }
         }
         let usable_bound = bound.filter(|_| !failed);
