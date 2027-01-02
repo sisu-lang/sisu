@@ -54,7 +54,7 @@ error[E0053]: `string` takes 1 argument, found 0
 18 |     print(S())
    |           ^^^
 
-error[E0032]: a conversion to `i64` takes a number or a `char`, found `bool`
+error[E0032]: a conversion to `i64` takes a number, a `char` or a `string`, found `bool`
   --> E0063-alias-member.sisu:19:13
    |
 19 |     print(N(true))

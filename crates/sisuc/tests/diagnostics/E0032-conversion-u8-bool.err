@@ -1,0 +1,8 @@
+error[E0032]: a conversion to `u8` takes a number or a `string`, found `bool`
+ --> E0032-conversion-u8-bool.sisu:5:16
+  |
+5 |     let x = u8(true)
+  |                ^^^^
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

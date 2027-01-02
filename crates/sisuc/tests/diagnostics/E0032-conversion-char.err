@@ -1,4 +1,4 @@
-error[E0032]: a conversion to `u32` takes a number, found `char`
+error[E0032]: a conversion to `u32` takes a number or a `string`, found `char`
  --> E0032-conversion-char.sisu:6:17
   |
 6 |     let x = u32(c)

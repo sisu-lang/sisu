@@ -699,6 +699,7 @@ impl Checker<'_> {
                     to: self.type_name(to),
                     got: self.type_name(ty),
                     takes_char: to == Type::I64,
+                    takes_string: to.is_int(),
                     at: arg.value.span,
                     char_through_i64: (ty == Type::CHAR
                         && to != Type::I64
