@@ -49,10 +49,6 @@ const SEED_LEN: usize = 4_096;
 /// What no generated program holds, and why.
 const EXCLUDED: &[(&str, &str)] = &[
     (
-        "tir::ExprKind::MainFailed",
-        "synthesized inside `$entry` when `main` returns `unit | E`",
-    ),
-    (
         "tir::ChildMut::Expr",
         "a private traversal mode of `tir::Expr::each_child_with_mut`",
     ),
@@ -102,14 +98,6 @@ const EXCLUDED: &[(&str, &str)] = &[
     ),
     ("ast::AttrValue::Word", "only a mistake has one"),
     ("ast::AttrValue::Bool", "no attribute takes one yet"),
-    (
-        "ast::ExprKind::Fail",
-        "rejected by the checker until Milestone 12 Task 10",
-    ),
-    (
-        "ast::ExprKind::Try",
-        "rejected by the checker until Milestone 12 Task 10",
-    ),
     (
         "types::Step::FnRest",
         "a private worklist item of `types::write_steps`, which is no type",
@@ -488,6 +476,12 @@ const REACH: &[&str] = &[
     "reach: `Ok` builds a `Result`",
     "reach: `Err` builds a `Result`",
     "reach: a `match` on a `Result`",
+    "reach: `?` on a `Result`",
+    "reach: `?` on an optional",
+    "reach: `??` on a `Result`",
+    "reach: `?? fail`",
+    "let-else on Result",
+    "reach: `main` returns a failure",
     "reach: a `char?` is stored",
     "reach: a `bool?` is stored",
     "reach: an optional of an enum is stored",
@@ -1303,6 +1297,10 @@ struct Walk {
     writing: bool,
     /// Where an arithmetic `+ - * / %` expression outside a constant starts.
     arithmetic: FxHashSet<usize>,
+    /// Where a `?` expression starts.
+    tries: FxHashSet<usize>,
+    /// Where a `??` expression starts.
+    coalesces: FxHashSet<usize>,
     /// Where a compound assignment starts.
     compounds: FxHashSet<usize>,
     /// Whether the walk is in a constant's value.
@@ -1479,6 +1477,8 @@ impl Walk {
         self.pretty_parts.clear();
         self.assigns.clear();
         self.arithmetic.clear();
+        self.tries.clear();
+        self.coalesces.clear();
         self.compounds.clear();
         self.counted.clear();
         self.bounded.clear();
@@ -1740,6 +1740,13 @@ impl Walk {
             match item {
                 ast::Item::Function(f) => {
                     self.mark("ast::Item::Function");
+                    if f.name.name.as_str() == "main"
+                        && f.ret
+                            .as_ref()
+                            .is_some_and(|ret| matches!(ret.kind, ast::TypeKind::Result { .. }))
+                    {
+                        self.mark("reach: `main` returns a failure");
+                    }
                     self.ast_function(f);
                     self.note_bounds(f);
                 }
@@ -3223,6 +3230,7 @@ impl Walk {
             }
             ast::ExprKind::Try { operand, .. } => {
                 self.mark("ast::ExprKind::Try");
+                self.tries.insert(e.span.start());
                 self.ast_expr(operand);
             }
             ast::ExprKind::Binary { op, lhs, rhs, .. } => {
@@ -3273,6 +3281,10 @@ impl Walk {
             }
             ast::ExprKind::Coalesce { lhs, rhs, .. } => {
                 self.mark("ast::ExprKind::Coalesce");
+                self.coalesces.insert(e.span.start());
+                if matches!(rhs.kind, ast::ExprKind::Fail { .. }) {
+                    self.mark("reach: `?? fail`");
+                }
                 if self.is_open_let_name(lhs) {
                     self.mark(OPEN_JOIN_COALESCE);
                 }
@@ -4134,7 +4146,12 @@ impl Walk {
                     self.mark("tir::Stmt::LetElse");
                     match scrutinee.ty.kind() {
                         TypeKind::Optional(_) => self.mark("let-else on Optional"),
-                        TypeKind::Enum(..) => self.mark("let-else on Enum"),
+                        TypeKind::Enum(id, _) => {
+                            self.mark("let-else on Enum");
+                            if Some(id.0) == self.result {
+                                self.mark("let-else on Result");
+                            }
+                        }
                         // `check::pattern::let_value` owns the rule that the value is an
                         // optional or an enum.
                         _ => {}
@@ -4845,6 +4862,17 @@ impl Walk {
                 if matches!(scrutinee.ty.kind(), TypeKind::Enum(id, _) if Some(id.0) == self.result)
                 {
                     self.mark("reach: a `match` on a `Result`");
+                    if self.tries.contains(&e.span.start()) {
+                        self.mark("reach: `?` on a `Result`");
+                    }
+                    if self.coalesces.contains(&e.span.start()) {
+                        self.mark("reach: `??` on a `Result`");
+                    }
+                }
+                if matches!(scrutinee.ty.kind(), TypeKind::Optional(_))
+                    && self.tries.contains(&e.span.start())
+                {
+                    self.mark("reach: `?` on an optional");
                 }
                 self.some_value(scrutinee);
                 self.tir_expr(scrutinee, Parent::Other);

@@ -13,6 +13,7 @@ use std::process::Command;
 struct Forms {
     template_head: String,
     template_mid: String,
+    template_mid2: String,
     template_tail: String,
     failed_head: String,
     failed_tail: String,
@@ -28,10 +29,14 @@ impl Forms {
 
     fn bare_template(&self) -> String {
         let mut out = String::with_capacity(
-            self.template_head.len() + self.template_mid.len() + self.template_tail.len(),
+            self.template_head.len()
+                + self.template_mid.len()
+                + self.template_mid2.len()
+                + self.template_tail.len(),
         );
         out.push_str(&self.template_head);
         out.push_str(&self.template_mid);
+        out.push_str(&self.template_mid2);
         out.push_str(&self.template_tail);
         out
     }
@@ -47,12 +52,15 @@ impl Forms {
             let mut program = String::with_capacity(
                 self.template_head.len()
                     + self.template_mid.len()
+                    + self.template_mid2.len()
                     + self.template_tail.len()
-                    + stmt.len() * 2,
+                    + stmt.len() * 3,
             );
             program.push_str(&self.template_head);
             program.push_str(&stmt);
             program.push_str(&self.template_mid);
+            program.push_str(&stmt);
+            program.push_str(&self.template_mid2);
             program.push_str(&stmt);
             program.push_str(&self.template_tail);
             ("template", program, stmt, self.template_head.len())
@@ -106,8 +114,8 @@ fn forms() -> Forms {
     }
     assert_eq!(
         template.matches("{stmt}").count(),
-        2,
-        "the template should have a `{{stmt}}` in a generic function and in `main`"
+        3,
+        "the template should have a `{{stmt}}` in a generic function, in a failing function, and in `main`"
     );
     assert_eq!(
         failed.matches("{stmt}").count(),
@@ -125,22 +133,31 @@ fn forms() -> Forms {
     let (template_head, rest) = template
         .split_once("{stmt}")
         .expect("template should have a first `{stmt}`");
-    let (template_mid, template_tail) = rest
+    let (template_mid, rest) = rest
         .split_once("{stmt}")
         .expect("template should have a second `{stmt}`");
+    let (template_mid2, template_tail) = rest
+        .split_once("{stmt}")
+        .expect("template should have a third `{stmt}`");
     let (failed_prefix, failed_tail) = failed
         .split_once("{stmt}")
         .expect("failed section should have `{stmt}`");
     let mut failed_head = String::with_capacity(
-        template_head.len() + template_mid.len() + template_tail.len() + failed_prefix.len(),
+        template_head.len()
+            + template_mid.len()
+            + template_mid2.len()
+            + template_tail.len()
+            + failed_prefix.len(),
     );
     failed_head.push_str(template_head);
     failed_head.push_str(template_mid);
+    failed_head.push_str(template_mid2);
     failed_head.push_str(template_tail);
     failed_head.push_str(failed_prefix);
     Forms {
         template_head: template_head.to_string(),
         template_mid: template_mid.to_string(),
+        template_mid2: template_mid2.to_string(),
         template_tail: template_tail.to_string(),
         failed_head,
         failed_tail: failed_tail.to_string(),
@@ -233,8 +250,8 @@ fn check_part(n: usize) {
 macro_rules! parts {
     ($($name:ident => $n:expr),+ $(,)?) => {
         $(
-            /// GIVEN each value of `[values]` in each of its contexts, in `main` and in a generic
-            /// function
+            /// GIVEN each value of `[values]` in each of its contexts, in `main`, in a generic
+            /// function, and in a failing function
             /// AND each value of `[failed values]` in each context, in a function whose bound
             /// failed, in a program of its own
             /// WHEN the front end checks and renders each program of the part
@@ -318,8 +335,8 @@ fn template_should_check_with_no_error() {
 
 /// GIVEN the forms of `form_matrix.txt` and the split of `part`
 /// WHEN the indexes of each part and the generated cells of `program_at` are checked
-/// THEN each index is in exactly one part, and `program_at` inserts every value in every context
-/// in both template slots and in the failed function.
+/// THEN each index is in exactly one part. `program_at` inserts every value in every context
+/// in all three template slots and in the failed function.
 #[test]
 fn parts_should_hold_each_program_once() {
     let forms = forms();
@@ -332,8 +349,10 @@ fn parts_should_hold_each_program_once() {
         "each index should be in one part"
     );
     let mut index = 0usize;
-    let base_template_len =
-        forms.template_head.len() + forms.template_mid.len() + forms.template_tail.len();
+    let base_template_len = forms.template_head.len()
+        + forms.template_mid.len()
+        + forms.template_mid2.len()
+        + forms.template_tail.len();
     for context in &forms.contexts {
         for value in &forms.values {
             let expected_stmt = context.replace('$', value);
@@ -350,8 +369,8 @@ fn parts_should_hold_each_program_once() {
             );
             assert_eq!(
                 program.len(),
-                base_template_len + expected_stmt.len() * 2,
-                "cell {index} should insert the statement twice"
+                base_template_len + expected_stmt.len() * 3,
+                "cell {index} should insert the statement three times"
             );
             assert_eq!(
                 &program[stmt_start..stmt_start + expected_stmt.len()],
@@ -361,6 +380,12 @@ fn parts_should_hold_each_program_once() {
             let second_start = stmt_start + expected_stmt.len() + forms.template_mid.len();
             assert_eq!(
                 &program[second_start..second_start + expected_stmt.len()],
+                expected_stmt.as_str(),
+                "cell {index} should hold the statement in the failing function"
+            );
+            let third_start = second_start + expected_stmt.len() + forms.template_mid2.len();
+            assert_eq!(
+                &program[third_start..third_start + expected_stmt.len()],
                 expected_stmt.as_str(),
                 "cell {index} should hold the statement in `main`"
             );
