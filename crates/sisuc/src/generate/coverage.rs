@@ -3712,6 +3712,11 @@ impl Walk {
             }
             self.tir_block(&function.body);
         }
+        // `$entry` is appended after the prelude; walk it so `MainFailed` is recorded.
+        if let Some(entry_id) = program.entry {
+            self.tir_bounds.clear();
+            self.tir_block(&program.functions[entry_id.0].body);
+        }
     }
 
     /// Marks `OPEN_INT_LET` when `local` came from an untyped `Int` `let` and settled to `u8`.
@@ -9782,7 +9787,11 @@ fn main_should_take_args_only_in_the_gated_programs() {
             holds,
             "seed {n}"
         );
-        assert!(generated.plain.contains("fn main() "), "seed {n}");
+        assert!(
+            generated.plain.contains("fn main() ")
+                || generated.plain.contains("fn main() -> unit | string "),
+            "seed {n}"
+        );
         assert!(!generated.plain.contains("gap_args"), "seed {n}");
         gated |= holds;
     }

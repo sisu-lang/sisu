@@ -1,6 +1,6 @@
 # Errors and Result
 
-Parts of this page are built today: `Error`, `Convert`, `T | E`, `??` on results, plain values as one-layer `Ok`, result patterns ([E0131](../diagnostics/E0131.md)), one-error-type checks ([E0207](../diagnostics/E0207.md), [E0208](../diagnostics/E0208.md)), unused results ([E0209](../diagnostics/E0209.md)), and print warnings ([W0015](../diagnostics/W0015.md)). The `sisu pending` examples below still need `fail`, `?`, `read_file`, `write_file`, `IoError`, `AnyError`, `.context()`, error return traces, `@from`, or `main() -> unit | E`. See [Results today](types.md#results-today) for examples that run today.
+Parts of this page are built today: `Error`, `Convert`, `T | E`, `fail`, `?`, and `??` on results. Plain values as one-layer `Ok` and `main() -> unit | E` work too, with result patterns ([E0131](../diagnostics/E0131.md)), one-error-type checks ([E0207](../diagnostics/E0207.md), [E0208](../diagnostics/E0208.md)), unused results ([E0209](../diagnostics/E0209.md)), and print warnings ([W0015](../diagnostics/W0015.md)). The `sisu pending` examples below still need `i64(string)`, `read_file`, `write_file`, `IoError`, `AnyError`, `.context()`, or `@from`. See [Results today](types.md#results-today) for more examples that run today.
 
 A function that can fail says so in its return type. The type `T | E` holds a *success* of the type `T`, or a *failure* of the *error type* `E`. A value of that type is a *result*.
 
@@ -130,7 +130,7 @@ fn main() -> unit | LoadError {
 
 Where a `T | E` is expected, a value of type `T` becomes the success. A function body that ends with a value returns it as a success. A `unit | E` body that reaches its end succeeds.
 
-```sisu pending
+```sisu
 fn size(name: string) -> i64 | string {
     if name == "" {
         fail "no name"
@@ -158,7 +158,7 @@ fn main() {
 
 `fail e` returns `Err(e)` from the enclosing function.
 
-```sisu pending
+```sisu
 enum ConfigError: Error {
     BadLine(line: i64)
 }
@@ -247,7 +247,7 @@ fn main() {
 
 `r ?? d` gives the success of the result `r`. On any failure it gives `d`. The program calculates `d` only on a failure. Its type is `T`, or `never`, as a call of `panic` has.
 
-```sisu pending
+```sisu
 enum LoadError: Error {
     Missing
 }
