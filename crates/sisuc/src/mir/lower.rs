@@ -145,6 +145,8 @@ struct Lowering<'a> {
     /// The borrowed counted locals and move-only non-token counted locals in scope, oldest first.
     /// An edge that leaves the scope ends a borrowed one and scope-releases a move-only one.
     scope: Vec<(LocalId, bool)>,
+    /// The height of `scope` after lowering pushes the parameters.
+    param_scope: usize,
     /// The loops around the code being lowered, innermost last.
     frames: Vec<Frame>,
     /// Where the function's body mentions each local, which the pin rule asks.
@@ -318,6 +320,7 @@ impl<'a> Lowering<'a> {
             loops: Vec::new(),
             current: None,
             scope: Vec::new(),
+            param_scope: 0,
             frames: Vec::new(),
             mentions: Mentions::of(&f.body, f.locals.len()),
             owners: FxHashMap::default(),
@@ -337,6 +340,7 @@ impl<'a> Lowering<'a> {
                 lowering.scope.push((*param, false));
             }
         }
+        lowering.param_scope = lowering.scope.len();
         let body_dest = if valued(f.ret) {
             Dest::Temp
         } else {
@@ -351,10 +355,7 @@ impl<'a> Lowering<'a> {
             } else {
                 None
             };
-            lowering.set_outs();
-            lowering.release_scope(0);
-            let value = value.map(|value| lowering.owned(value));
-            lowering.terminate(Terminator::Return(value));
+            lowering.finish_return(value);
         }
         let function = Function {
             name: f.name.clone(),
@@ -600,6 +601,17 @@ impl<'a> Lowering<'a> {
         for i in mark..self.guard.len() {
             self.push(Statement::End(self.guard[i]));
         }
+    }
+
+    /// Closes active guards and body borrows, hands back `mut` parameters, releases parameter
+    /// locals, and emits `Terminator::Return`.
+    fn finish_return(&mut self, value: Option<LocalId>) {
+        self.end_guards(0);
+        self.release_scope(self.param_scope);
+        self.set_outs();
+        self.release_scope_range(0, self.param_scope);
+        let value = value.map(|value| self.owned(value));
+        self.terminate(Terminator::Return(value));
     }
 
     /// Hands on the final value of each `mut` parameter, just before a return.
@@ -1968,10 +1980,10 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// Scope-releases the locals above `mark`, or ends the borrowed ones, newest first, without
+    /// Scope-releases the locals in `from..to`, or ends the borrowed ones, newest first, without
     /// popping them.
-    fn release_scope(&mut self, mark: usize) {
-        for i in (mark..self.scope.len()).rev() {
+    fn release_scope_range(&mut self, from: usize, to: usize) {
+        for i in (from..to).rev() {
             let (local, borrowed) = self.scope[i];
             self.push(if borrowed {
                 Statement::End(local)
@@ -1979,6 +1991,12 @@ impl<'a> Lowering<'a> {
                 Statement::ScopeRelease(local)
             });
         }
+    }
+
+    /// Scope-releases the locals above `mark`, or ends the borrowed ones, newest first, without
+    /// popping them.
+    fn release_scope(&mut self, mark: usize) {
+        self.release_scope_range(mark, self.scope.len());
     }
 
     /// The statements of `block`, then its value into `dest`, then the scope releases of the
@@ -3030,13 +3048,10 @@ impl<'a> Lowering<'a> {
             }
             ExprKind::Return(value) => {
                 let value = match value {
-                    Some(value) => self.into(value, Dest::Temp)?.map(|value| self.owned(value)),
+                    Some(value) => self.into(value, Dest::Temp)?,
                     None => None,
                 };
-                self.end_guards(0);
-                self.set_outs();
-                self.release_scope(0);
-                self.terminate(Terminator::Return(value));
+                self.finish_return(value);
                 return None;
             }
             ExprKind::MutCall {

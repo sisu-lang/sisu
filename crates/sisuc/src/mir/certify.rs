@@ -90,6 +90,9 @@ pub(crate) enum Rule {
     /// An `out` whose nearest call before it in the block, past only `release`s, `end`s and other
     /// `out`s, does not take its destination as the argument that the `out` names.
     Out,
+    /// A `set_out` that has a destination, targets a non-`mut` index, or does not hand back its
+    /// own `mut` parameter local by `Move` or unprojected `Read`.
+    SetOut,
 }
 
 impl fmt::Display for Rule {
@@ -123,6 +126,7 @@ impl fmt::Display for Rule {
                 "an `out` that does not follow the call that took its destination as a `mut` \
                  argument"
             }
+            Rule::SetOut => "a `set_out` that does not hand back its own `mut` parameter local",
         })
     }
 }
@@ -168,7 +172,8 @@ pub(crate) fn certify_in(function: &Function, functions: &[Function]) -> Result<
 /// Only `release`s, `end`s and other `out`s may come between them. Codegen tracks the in-out
 /// slots of that call, so no other call may come between. The call must also flag that index, a
 /// `DynCall` or `CallValue` in its `modes` and a direct call in its callee's `muts`: codegen
-/// records an in-out slot for a flagged argument only.
+/// records an in-out slot for a flagged argument only. Each `set_out` must also hand back its own
+/// `mut` parameter local with no destination, and it clears the tracked call.
 fn outs(function: &Function, functions: &[Function]) -> Result<(), Violation> {
     for (b, block) in function.blocks.iter().enumerate() {
         // The arguments of the nearest call, and its `mut` flags when they are known.
@@ -216,6 +221,32 @@ fn outs(function: &Function, functions: &[Function]) -> Result<(), Violation> {
                             block: BlockId(b),
                             local: *dest,
                             rule: Rule::Out,
+                        });
+                    }
+                }
+                Statement::Assign {
+                    dest,
+                    value: Rvalue::SetOut { index, value },
+                } => {
+                    call = None;
+                    let valid_operand = matches!(value, Operand::Move(local) if local.0 == *index)
+                        || matches!(
+                            value,
+                            Operand::Read(place)
+                                if place.local.0 == *index && place.projections.is_empty()
+                        );
+                    if dest.is_some() || function.muts.get(*index) != Some(&true) || !valid_operand
+                    {
+                        let fallback = if *index < function.locals.len() {
+                            LocalId(*index)
+                        } else {
+                            LocalId(0)
+                        };
+                        let local = operand_place(value).map_or(fallback, |(local, _)| local);
+                        return Err(Violation {
+                            block: BlockId(b),
+                            local,
+                            rule: Rule::SetOut,
                         });
                     }
                 }

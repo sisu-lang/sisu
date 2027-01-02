@@ -1,0 +1,223 @@
+// GIVEN functions that return early while borrowing a `NoCopy` `mut` parameter across binding forms
+// WHEN `main` calls each function with runtime-seeded values
+// THEN each call prints its expected value and preserves the caller's `mut` arguments
+
+struct Handle: NoCopy { s: string }
+enum Opt { Full(Handle, string); Empty }
+struct Pair { opt: Opt; n: i64 }
+struct BoxOpt { opt: Handle?; n: i64 }
+struct TwoOpt { a: Handle?; b: Handle?; n: i64 }
+struct MixOpt { a: Opt; b: Handle?; n: i64 }
+struct Bag { items: [Handle]; n: i64 }
+struct DualOpt { opt: Opt; other: Opt; n: i64 }
+
+fn id(s: string) -> string { s }
+
+fn run_let_else_enum(mut p: Pair, early: bool) -> string {
+    let Opt.Full(h, t) = p.opt else {
+        p.n = 2
+        return "empty"
+    }
+    print(h.s)                                                          // ok-a
+    if early { return t }
+    t
+}
+
+fn run_match_arm(mut p: Pair, early: bool) -> string {
+    match p.opt {
+        Opt.Full(h, t) => {
+            print(h.s)                                                  // ok-m
+            if early { return t }
+            t
+        }
+        Opt.Empty => {
+            p.n = 2
+            "empty"
+        }
+    }
+}
+
+fn run_if_let(mut p: BoxOpt, early: bool) -> string {
+    if let h = p.opt {
+        if early { return h.s }
+        h.s
+    } else {
+        p.n = 2
+        "empty"
+    }
+}
+
+fn run_if_let_chain_some(mut p: TwoOpt, early: bool) -> string {
+    if let x = p.a && let y = p.b {
+        if early { return "{x.s}:{y.s}" }
+        "{x.s}:{y.s}"
+    } else {
+        p.n = 2
+        "empty"
+    }
+}
+
+fn run_if_let_chain_pattern(mut p: MixOpt, early: bool) -> string {
+    if let Opt.Full(h, t) = p.a && let y = p.b {
+        if early { return "{h.s}:{t}:{y.s}" }
+        "{h.s}:{t}:{y.s}"
+    } else {
+        p.n = 2
+        "empty"
+    }
+}
+
+fn run_for_loop(mut p: Bag) -> string {
+    for h in p.items {
+        return h.s
+    }
+    p.n = 2
+    "empty"
+}
+
+fn run_let_else_some_n(mut p: BoxOpt) -> string {
+    let h = p.opt else {
+        p.n = 2
+        return "empty"
+    }
+    h.s
+}
+
+fn run_let_else_some_write_opt(mut p: BoxOpt, tag: string) -> string {
+    let h = p.opt else {
+        p.opt = Some(Handle(s: "{tag}-x"))
+        return "empty"
+    }
+    h.s
+}
+
+fn run_let_else_some_break(mut p: BoxOpt, tag: string) -> string {
+    let mut out = "filled"
+    for _ in 0..1 {
+        let h = p.opt else {
+            p.opt = Some(Handle(s: "{tag}-b"))
+            break
+        }
+        out = h.s
+    }
+    out
+}
+
+fn run_with_nocopy_param(mut p: Pair, extra: Handle, early: bool) -> string {
+    let Opt.Full(h, t) = p.opt else {
+        p.n = 2
+        return extra.s
+    }
+    if early { return "{h.s}:{extra.s}" }
+    "{t}:{extra.s}"
+}
+
+fn run_two_mut_params(mut a: Pair, mut b: Pair, early: bool) -> string {
+    let Opt.Full(ha, ta) = a.opt else {
+        a.n = 10
+        return "a-empty"
+    }
+    let Opt.Full(hb, tb) = b.opt else {
+        b.n = 20
+        return "{ha.s}:b-empty"
+    }
+    if early { return "{ha.s}:{hb.s}" }
+    "{ta}:{tb}"
+}
+
+fn run_call_arg_if_let(mut p: BoxOpt, early: bool) -> string {
+    if let h = p.opt {
+        id(if early { return h.s } else { h.s })
+    } else {
+        p.n = 2
+        "empty"
+    }
+}
+
+fn run_guard_in_let_else(mut p: DualOpt, early: bool) -> string {
+    let Opt.Full(h, t) = p.opt else {
+        p.n = 2
+        return "empty"
+    }
+    match p.other {
+        Opt.Full(g, u) if { if early { return "{h.s}:{g.s}" }; u.len() > 0 } => "{t}:{u}"
+        _ => t
+    }
+}
+
+fn run_return_moved_nocopy(mut p: Pair, early: bool, tag: string) -> Handle {
+    let fresh = Handle(s: "{tag}-ret")
+    let Opt.Full(h, t) = p.opt else {
+        p.n = 2
+        return move fresh
+    }
+    print("{h.s}:{t}")                                                  // ok-r:ok-rt
+    if early { return move fresh }
+    move fresh
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let yes = seed.len() > 0
+    let no = seed.len() == 0
+
+    let mut empty = Pair(opt: Opt.Empty, n: 0)
+    print(run_let_else_enum(mut empty, no))                             // empty
+    print(empty.n)                                                      // 2
+    let mut p1 = Pair(opt: Opt.Full(Handle(s: "{seed}-a"), "{seed}-t"), n: 1)
+    print(run_let_else_enum(mut p1, yes))                               // ok-t
+
+    let mut p2 = Pair(opt: Opt.Full(Handle(s: "{seed}-m"), "{seed}-mt"), n: 1)
+    print(run_match_arm(mut p2, yes))                                   // ok-mt
+
+    let mut b1 = BoxOpt(opt: Some(Handle(s: "{seed}-il")), n: 1)
+    print(run_if_let(mut b1, yes))                                      // ok-il
+
+    let mut t1 = TwoOpt(a: Some(Handle(s: "{seed}-x")), b: Some(Handle(s: "{seed}-y")), n: 1)
+    print(run_if_let_chain_some(mut t1, yes))                           // ok-x:ok-y
+    print(t1.n)                                                         // 1
+
+    let mut m1 = MixOpt(a: Opt.Full(Handle(s: "{seed}-h"), "{seed}-t"), b: Some(Handle(s: "{seed}-y")), n: 1)
+    print(run_if_let_chain_pattern(mut m1, yes))                        // ok-h:ok-t:ok-y
+    print(m1.n)                                                         // 1
+
+    let mut bag = Bag(items: [Handle(s: "{seed}-for")], n: 1)
+    print(run_for_loop(mut bag))                                        // ok-for
+    print(bag.n)                                                        // 1
+
+    let mut b2 = BoxOpt(opt: None, n: 0)
+    print(run_let_else_some_n(mut b2))                                  // empty
+    print(b2.n)                                                         // 2
+
+    let mut b3 = BoxOpt(opt: None, n: 0)
+    print(run_let_else_some_write_opt(mut b3, seed))                    // empty
+    if let h = b3.opt { print(h.s) }                                    // ok-x
+
+    let mut b4 = BoxOpt(opt: None, n: 0)
+    print(run_let_else_some_break(mut b4, seed))                        // filled
+    if let h = b4.opt { print(h.s) }                                    // ok-b
+
+    let mut p3 = Pair(opt: Opt.Full(Handle(s: "{seed}-p"), "{seed}-pt"), n: 1)
+    print(run_with_nocopy_param(mut p3, Handle(s: "{seed}-ex"), yes))   // ok-p:ok-ex
+
+    let mut pa = Pair(opt: Opt.Full(Handle(s: "{seed}-A"), "{seed}-ta"), n: 10)
+    let mut pb = Pair(opt: Opt.Full(Handle(s: "{seed}-B"), "{seed}-tb"), n: 20)
+    print(run_two_mut_params(mut pa, mut pb, yes))                      // ok-A:ok-B
+    print("{pa.n}:{pb.n}")                                              // 10:20
+
+    let mut b5 = BoxOpt(opt: Some(Handle(s: "{seed}-arg")), n: 1)
+    print(run_call_arg_if_let(mut b5, yes))                             // ok-arg
+
+    let mut d1 = DualOpt(
+        opt: Opt.Full(Handle(s: "{seed}-o"), "{seed}-outer"),
+        other: Opt.Full(Handle(s: "{seed}-g"), "{seed}-guard"),
+        n: 1
+    )
+    print(run_guard_in_let_else(mut d1, yes))                           // ok-o:ok-g
+    print(d1.n)                                                         // 1
+
+    let mut p4 = Pair(opt: Opt.Full(Handle(s: "{seed}-r"), "{seed}-rt"), n: 1)
+    let got = run_return_moved_nocopy(mut p4, yes, seed)
+    print(got.s)                                                        // ok-ret
+    print(p4.n)                                                         // 1
+}
