@@ -18,20 +18,20 @@
   },
   "metrics": {
     "hello": {
-      "stripped_bytes": 30880,
-      "peak_rss_kib": 1376,
-      "startup_instructions": 214664
+      "stripped_bytes": 26736,
+      "peak_rss_kib": 1168,
+      "startup_instructions": 186599
     },
     "hello_mimalloc": {
-      "stripped_bytes": 252704
+      "stripped_bytes": 26736
     },
     "binary_trees": {
-      "stripped_bytes": 47424,
-      "peak_rss_kib": 33944
+      "stripped_bytes": 30832,
+      "peak_rss_kib": 33392
     },
     "selfhost_lexer": {
-      "stripped_bytes": 96664,
-      "peak_rss_kib": 3636
+      "stripped_bytes": 76136,
+      "peak_rss_kib": 3724
     }
   }
 }
