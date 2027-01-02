@@ -4,7 +4,7 @@ How to help with Sisu, a one-person learning project at an early stage.
   <section class="ph"><div class="w">
     <h1>Contribute to Sisu</h1>
     <p class="lede">One person builds Sisu, in the open. It is a learning project at an early stage, so there is no team to hand work to yet. This page says what help fits, how to build the compiler, and which checks a change must pass.</p>
-    <p class="meta">Checked against the repository at commit 6d7902c9.</p>
+    <p class="meta">Checked against the repository at commit c279b55b.</p>
   </div></section>
   <!-- source: CONTRIBUTING.md ("Sisu is a solo learning project"), README.md (early, experimental one-person project) -->
 
@@ -52,6 +52,7 @@ How to help with Sisu, a one-person learning project at an early stage.
         <li>GNU Make, which runs every command.</li>
         <li>A C compiler on <code>PATH</code> as <code>cc</code>. <code>sisu</code> uses it to link programs.</li>
         <li>On Ubuntu: <code>libzstd-dev</code>, <code>libxml2-dev</code> and <code>zlib1g-dev</code>, which LLVM links against, and on ARM64 also <code>libffi-dev</code>. On macOS: Homebrew's <code>zstd</code>.</li>
+        <li>Optional on Linux: <code>mold</code>. When the C compiler that links <code>sisu</code> finds it and <code>RUSTFLAGS</code> sets no linker, <code>crates/sisuc/build.rs</code> links <code>sisu</code> and its tests with <code>mold</code>.</li>
         <li><code>prek</code> for the Git hooks, with <code>typos</code>, <code>cargo-shear</code> and <code>shellcheck</code>, which the hooks run.</li>
         <li><code>cargo-nextest</code> and <code>cargo-deny</code>. On Linux, the end-to-end tests also need Valgrind, and a <code>cc</code> that links <code>-fsanitize=address</code>: the ASan runtime of its C compiler, <code>libasan</code> for GCC or compiler-rt for Clang.</li>
         <li><code>uv</code>, to build the site.</li>
