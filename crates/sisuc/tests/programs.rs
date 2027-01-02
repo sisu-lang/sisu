@@ -5823,7 +5823,7 @@ fn boxed_optional_and_struct_rewrites_should_allocate_zero_boxes_when_unique() {
 
 /// GIVEN a program that builds a 100,000-node chain and prints it, built with
 ///   `--allocator system`
-/// WHEN it runs under a 20,000 KiB virtual address-space limit
+/// WHEN it runs under a 256 KiB main stack and a 20,000 KiB virtual address-space limit
 /// THEN it aborts with signal 6 and reports the failed stack-segment allocation on stderr
 #[cfg(target_os = "linux")]
 #[test]
@@ -5847,10 +5847,12 @@ fn main(args: [string]) {
     let exe = dir.join(name);
     support::compile(dir, name, &exe, &["-O2", "--allocator", "system"]);
 
+    // Cap the main stack at 256 KiB so `sisu_stack_grow`'s `mmap` hits `RLIMIT_AS` before
+    // kernel main-stack auto-growth can fail with SIGSEGV.
     let out = Command::new("sh")
         .args([
             "-c",
-            r#"ulimit -c 0 && ulimit -v 20000 && exec "$0" a a a a a a"#,
+            r#"ulimit -c 0 && ulimit -s 256 && ulimit -v 20000 && exec "$0" a a a a a a"#,
         ])
         .arg(&exe)
         .output()
