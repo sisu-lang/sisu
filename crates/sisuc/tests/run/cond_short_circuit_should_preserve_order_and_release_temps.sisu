@@ -1,0 +1,81 @@
+// GIVEN conditions using `&&`, `||`, `!`, and `is` over runtime-seeded heap strings and enums
+// WHEN evaluated inside `if`, `else if`, and `while` conditions
+// THEN each operand runs in short-circuit order, prints its trace, and leaks no heap temporary
+
+enum Tag {
+    A(string)
+    B(string)
+}
+
+fn check_eq(label: string, got: string, want: string) -> bool {
+    print("{label}")
+    got == want
+}
+
+fn make_tag(kind: i64, seed: string) -> Tag {
+    print("tag{kind}")
+    if kind == 1 {
+        Tag.A(seed + "!")
+    } else {
+        Tag.B(seed + "?")
+    }
+}
+
+fn early_or(flag: bool) -> i64 {
+    if flag || (true && check_eq("early_rhs", "a", "b")) {
+        return 1
+    }
+    0
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let a = seed + "_a"
+    let b = seed + "_b"
+
+    if check_eq("or1", a + b, "ok_aok_b") || check_eq("or2_skip", a + b, "no") {
+        print("or_then")
+    } else {
+        print("or_else_bad")
+    }
+
+    if check_eq("and1", a + b, "no") && check_eq("and2_skip", a + b, "ok_aok_b") {
+        print("and_then_bad")
+    } else {
+        print("and_else")
+    }
+
+    if !(check_eq("not_a", a, "ok_a") && check_eq("not_b", b, "no")) {
+        print("not_then")
+    } else {
+        print("not_else_bad")
+    }
+
+    if !(make_tag(1, seed) is Tag.A(_)) || make_tag(2, seed) is Tag.B(_) {
+        print("is_then")
+    } else {
+        print("is_else_bad")
+    }
+
+    if make_tag(1, seed) is Tag.A(_) || make_tag(2, seed) is Tag.B(_) {
+        print("is_sc_then")
+    }
+
+    print(early_or(true))
+    print(early_or(false))
+
+    let d1 = seed + "_d1"
+    let d2 = seed + "_d2"
+    let n = seed.len()
+    if n == 1 || n == 2 || n == 3 {
+        print("dying_then")
+    } else {
+        print("{d1}:{d2}")
+    }
+
+    let d3 = seed + "_d3"
+    let d4 = seed + "_d4"
+    if n == 1 && n == 2 && n == 3 {
+        print("{d3}:{d4}")
+    }
+}

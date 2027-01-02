@@ -475,9 +475,13 @@ and `release` pairs that `drops.rs` brings together. A slice of such a copy that
 call of a prelude function that writes and frees nothing its caller can reach is
 a quiet call (`params::quiet`), and a copy can become a borrow across it. A user
 function is never quiet.
+Shift elision (`shifts.rs`) upgrades shifts whose amount is a single-definition
+masked or constant local in range to unchecked shifts.
 Debug builds of the compiler end with the certifier (`certify.rs`), which
 checks on every path that each owned reference is moved or released once and
 that nothing writes or changes what a borrow reads.
+Codegen also runs `nonneg.rs` on each function to find `i64` locals that never
+hold a negative value.
 Shared statement and terminator effect classification lives in `effects.rs`,
 which `params.rs`, `liveness.rs`, `drops.rs`, `pairs.rs`, and `certify.rs` all share.
 A call through the table of an `any` value (`dyn_call`) has a fixed convention, not an inferred
@@ -611,10 +615,12 @@ accounting in `codegen/deep.rs`. Optional function types store
 non-null `env`. `codegen/show.rs` prints a function value as `<(T1, T2) -> R>`,
 and `show_written` and `call_written_eq` call the MIR borrowing adapters.
 
-`mir/lower/pattern.rs` lowers a `match`. It evaluates the scrutinee once into
-a temporary that the `match` owns, then tests the arms' patterns against it in
-order, reading a boxed field through its box. An arm with alternatives tries
-them in order, and an arm with a guard that fails falls through to the next
+`mir/lower/pattern.rs` lowers `match`, `let ... else`, and `if` or `while`
+condition clauses. It lowers short-circuit `&&`, `||`, `!`, and `is` clauses
+directly to branch targets with no temporary `bool` values. For `match`, it
+evaluates the scrutinee once into an owned temporary. It then tests the arms'
+patterns against it in order, reading a boxed field through its box. An arm with
+alternatives tries them in order. A failed guard falls through to the next
 alternative, and then the next arm. The first arm that matches adds
 1 to each value it binds, releases the temporary and runs its body. Each arm
 assigns its value to the same local. `codegen/matching.rs` emits the switches
@@ -643,10 +649,11 @@ that the returned length is in that range. A
 before a write when another holder shares it. A loop makes the arrays it
 writes unique once, before it starts, when nothing in the loop shares them,
 so the writes inside it skip the count check (ADR 0021). An index out of
-bounds calls `sisu_panic_bounds`. Codegen tags the loads and stores of an
-array's count, length and capacity, and every count update and check, with
-one TBAA tag, and those of an array element with another, so LLVM knows that
-writing an element changes none of them. A length load also carries `!range`
+bounds calls `sisu_panic_bounds`. Bounds checks use a signed compare for indices
+that `mir/nonneg.rs` proves non-negative, and an unsigned compare otherwise.
+Codegen tags array header fields, count updates, and count checks with one TBAA
+tag. It tags array elements with another, so LLVM knows an element write leaves
+header fields unchanged. A length load also carries `!range`
 and `!noundef`, so LLVM knows that an array length is in `[0, largest()]`
 (and a string length is in `[0, 2^63)`); `xs.len()` reads the length word of
 the value, with no load. `init_array_header` (called by `alloc_array` and
@@ -755,8 +762,12 @@ lines, to panic and to allocate and free boxes, arrays and strings:
 `sisu_print_int`, `sisu_print_u64`, `sisu_print_f32`, `sisu_print_f64`, `sisu_print_bool`,
 `sisu_eprint_int`, `sisu_eprint_u64`, `sisu_eprint_f32`, `sisu_eprint_f64`, `sisu_eprint_bool`,
 `sisu_flush_stdout`, `sisu_panic`, `sisu_panic_message`, `sisu_panic_bounds`, `sisu_panic_shift`,
-`sisu_panic_assert`, `sisu_panic_assert_cmp`, `sisu_main_failed` (`exit.rs`),
-`sisu_alloc`, `sisu_realloc` and `sisu_free`. Each allocator archive also
+`sisu_panic_assert`, `sisu_panic_assert_cmp`, and `sisu_main_failed` (`exit.rs`).
+`heap.rs` holds `sisu_alloc`, `sisu_realloc`, `sisu_free`, `sisu_rc_check_exit`,
+and `sisu_rc_fault`. Standard output, standard error, and panic paths do no heap
+allocation, and `sisu-runtime` splits them into separate codegen units from
+`heap.rs` and `repair.rs`. Allocation-free programs therefore drop mimalloc at
+link time. Each allocator archive also
 exports `sisu_alloc_small`, `sisu_alloc_fast`, `sisu_alloc_zeroed`, and
 `sisu_free_fast` for the default fast path: `sisu-runtime-mimalloc` forwards
 them to `mi_malloc_small`, `mi_malloc`, `mi_zalloc`, and `mi_free`, and

@@ -322,7 +322,7 @@ impl<'a> Lowering<'a> {
             scope: Vec::new(),
             param_scope: 0,
             frames: Vec::new(),
-            mentions: Mentions::of(&f.body, f.locals.len()),
+            mentions: Mentions::of(&f.body, &f.locals, program),
             owners: FxHashMap::default(),
             guard: Vec::new(),
             guarded: vec![false; f.locals.len()],
@@ -3498,6 +3498,10 @@ impl<'a> Lowering<'a> {
         (!failed).then_some(out)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "lowers chained if/else-if clauses with direct-join optimization"
+    )]
     fn branches(
         &mut self,
         clauses: &[tir::CondClause],
@@ -3521,17 +3525,20 @@ impl<'a> Lowering<'a> {
             let mut else_entry: Option<BlockId> = None;
             let mut all_passed = true;
 
-            // Single-clause `if` with no `else` and no cover probe reuses `join` as `else_entry`.
+            // Reuse `join` as `else_entry` only for a simple single-clause `if` without `else`.
             let direct_join_else = cur_else.is_none()
                 && !(self.verify && cur_cover.and_then(|c| c.else_id).is_some())
                 && cur_clauses.len() == 1
-                && cur_clauses[0].cover().is_none();
+                && cur_clauses[0].cover().is_none()
+                && !pattern::is_compound_branch_cond(&cur_clauses[0]);
 
+            let multi_clause = cur_clauses.len() > 1;
             for clause in cur_clauses {
                 let passed = if direct_join_else {
                     let mut direct_else = join;
                     let ok = self.lower_if_clause(
                         clause,
+                        multi_clause,
                         &mut frames,
                         &mut guarded_to_clear,
                         &mut seeds,
@@ -3545,6 +3552,7 @@ impl<'a> Lowering<'a> {
                 } else {
                     self.lower_if_clause(
                         clause,
+                        multi_clause,
                         &mut frames,
                         &mut guarded_to_clear,
                         &mut seeds,
@@ -4909,23 +4917,61 @@ pub(super) struct Mentions {
     found: Vec<usize>,
     /// Each expression's mentions: `found[start..end]`.
     spans: FxHashMap<*const Expr, (usize, usize)>,
+    /// Expressions whose type, subtree, or referenced local is counted.
+    counted_exprs: FxHashSet<*const Expr>,
     /// Each local's positions in `found`, ascending.
     at: Vec<Vec<usize>>,
 }
 
+struct MentionsBuilder<'a> {
+    mentions: Mentions,
+    locals: &'a [tir::Local],
+    program: &'a tir::Program,
+    counted_cur: bool,
+}
+
+impl MentionsBuilder<'_> {
+    fn ty_counted(&self, ty: Type) -> bool {
+        ty.is_counted(&self.program.enums, &self.program.structs)
+    }
+
+    fn push_local(&mut self, local: usize) {
+        self.mentions.found.push(local);
+        if self
+            .locals
+            .get(local)
+            .is_some_and(|l| self.ty_counted(l.ty))
+        {
+            self.counted_cur = true;
+        }
+    }
+}
+
 impl Mentions {
-    /// The mentions of `body`, whose function has `locals` locals.
-    pub(super) fn of(body: &Block, locals: usize) -> Mentions {
-        let mut mentions = Mentions {
-            found: Vec::new(),
-            spans: FxHashMap::default(),
-            at: vec![Vec::new(); locals],
+    /// The mentions of `body`, whose function has `locals` in `program`.
+    pub(super) fn of(body: &Block, locals: &[tir::Local], program: &tir::Program) -> Mentions {
+        let mut builder = MentionsBuilder {
+            mentions: Mentions {
+                found: Vec::new(),
+                spans: FxHashMap::default(),
+                counted_exprs: FxHashSet::default(),
+                at: vec![Vec::new(); locals.len()],
+            },
+            locals,
+            program,
+            counted_cur: false,
         };
-        block_mentions(body, &mut mentions);
+        block_mentions(body, &mut builder);
+        let mut mentions = builder.mentions;
         for (position, &local) in mentions.found.iter().enumerate() {
             mentions.at[local].push(position);
         }
         mentions
+    }
+
+    /// Whether `e`, its subtree, or any local or place it names is counted.
+    pub(super) fn touches_counted(&self, e: &Expr) -> bool {
+        self.counted_exprs.contains(&ptr::from_ref(e))
     }
 
     /// Whether any of `siblings`, adjacent expressions in walk order, mentions `local`.
@@ -4985,16 +5031,24 @@ impl Mentions {
     }
 }
 
-/// Adds to `found` each local that `e` reads or assigns, and those its blocks define, and
-/// records the stretch of `found` that `e` covers.
-fn mentions(e: &Expr, found: &mut Mentions) {
+/// Adds to `found` each local that `e` reads or assigns, and those its blocks define.
+/// Records the stretch of `found` that `e` covers and whether it touches a counted value.
+fn mentions(e: &Expr, found: &mut MentionsBuilder<'_>) {
     #[cfg(test)]
     WALKED.set(WALKED.get() + 1);
-    let start = found.found.len();
+    let start = found.mentions.found.len();
+    let parent_counted = found.counted_cur;
+    found.counted_cur = found.ty_counted(e.ty);
     expr_mentions(e, found);
+    let e_counted = found.counted_cur;
+    if e_counted {
+        found.mentions.counted_exprs.insert(ptr::from_ref(e));
+    }
+    found.counted_cur = parent_counted || e_counted;
     found
+        .mentions
         .spans
-        .insert(ptr::from_ref(e), (start, found.found.len()));
+        .insert(ptr::from_ref(e), (start, found.mentions.found.len()));
 }
 
 #[cfg(test)]
@@ -5064,7 +5118,7 @@ fn copy_place_prefix(place: &MirPlace, len: usize) -> MirPlace {
     clippy::too_many_lines,
     reason = "one arm per node kind, with no `_` arm, so a new node fails the build here"
 )]
-fn expr_mentions(e: &Expr, found: &mut Mentions) {
+fn expr_mentions(e: &Expr, found: &mut MentionsBuilder<'_>) {
     match &e.kind {
         ExprKind::Int(_)
         | ExprKind::Float(_)
@@ -5082,10 +5136,10 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
         | ExprKind::FuncRef { .. } => {}
         ExprKind::Closure { captures, .. } => {
             for cap in captures {
-                found.found.push(cap.local.0);
+                found.push_local(cap.local.0);
             }
         }
-        ExprKind::Local(local) => found.found.push(local.0),
+        ExprKind::Local(local) => found.push_local(local.0),
         ExprKind::MainFailed { lines, left_out } => {
             mentions(lines, found);
             mentions(left_out, found);
@@ -5217,14 +5271,14 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
                 place_mentions(&safe.place, found);
                 block_mentions(&safe.lets, found);
                 if let Some(plain) = safe.plain {
-                    found.found.push(plain.0);
+                    found.push_local(plain.0);
                 }
             }
             for m in muts {
                 for stmt in &m.setup {
                     stmt_mentions(stmt, found);
                 }
-                found.found.push(m.temp.0);
+                found.push_local(m.temp.0);
                 mentions(&m.read, found);
             }
             for test in apart {
@@ -5276,10 +5330,10 @@ fn collect_place_steps(mut e: &Expr) -> (LocalId, Vec<PlaceStep<'_>>) {
 }
 
 /// Adds to `found` each local that `stmt` reads or assigns.
-fn stmt_mentions(stmt: &Stmt, found: &mut Mentions) {
+fn stmt_mentions(stmt: &Stmt, found: &mut MentionsBuilder<'_>) {
     match stmt {
         Stmt::Let { local, init } => {
-            found.found.push(local.0);
+            found.push_local(local.0);
             mentions(init, found);
         }
         Stmt::Assign { place, value, .. }
@@ -5306,7 +5360,7 @@ fn stmt_mentions(stmt: &Stmt, found: &mut Mentions) {
 }
 
 /// Adds to `found` each local that `block` reads or assigns.
-fn block_mentions(block: &Block, found: &mut Mentions) {
+fn block_mentions(block: &Block, found: &mut MentionsBuilder<'_>) {
     for stmt in &block.stmts {
         stmt_mentions(stmt, found);
     }
@@ -5316,9 +5370,9 @@ fn block_mentions(block: &Block, found: &mut Mentions) {
 }
 
 /// Adds to `found` each local that `place` names or reads.
-fn place_mentions(place: &Place, found: &mut Mentions) {
+fn place_mentions(place: &Place, found: &mut MentionsBuilder<'_>) {
     match place {
-        Place::Local(local) => found.found.push(local.0),
+        Place::Local(local) => found.push_local(local.0),
         Place::Index { base, index } => {
             place_mentions(base, found);
             mentions(index, found);

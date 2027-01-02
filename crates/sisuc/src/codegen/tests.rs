@@ -3775,8 +3775,8 @@ fn write_should_check_bounds_before_unique() {
             .unwrap_or_else(|| panic!("no {what} in\n{body}"))
             .0
     };
-    // `check_bounds` panics when `index uge len`: `0 <= index < len` negated.
-    let bounds = find(&|t| t.starts_with("icmp uge i64 0, "), "bounds check");
+    // `check_bounds` panics when `index sge len` for non-negative constant `0`.
+    let bounds = find(&|t| t.starts_with("icmp sge i64 0, "), "bounds check");
     let unique = lines
         .iter()
         .position(|l| l.starts_with("call void @\"sisu_rc.unique.[i64]\"(ptr "))
@@ -11247,4 +11247,187 @@ fn main(args: [string]) {\n    print(twice([1, 2, 3], args.len()))\n}\n";
         !twice.contains("smul.with.overflow"),
         "c < [i64].len() should eliminate smul.with.overflow on c * 2 at -O2:\n{twice}"
     );
+}
+
+#[test]
+fn cond_or_chain_should_fold_byte_dispatch_into_single_switch() {
+    // GIVEN a chained byte-dispatch `if`/`else if` using `||` shaped like `json_scan`
+    // WHEN compiled and optimized at `-O2`
+    // THEN LLVM `SimplifyCFG` folds the byte comparisons into a single `switch i8`
+    let src = "fn classify(b: u8, x: i64) -> i64 {\n\
+    if b == 32 || b == 9 || b == 10 || b == 13 {\n\
+        x.wrapping_add(11)\n\
+    } else if b == 123 {\n\
+        x.wrapping_mul(3)\n\
+    } else if b == 91 {\n\
+        x ^ 91\n\
+    } else if b == 125 || b == 93 || b == 58 || b == 44 {\n\
+        x.wrapping_sub(7)\n\
+    } else if b == 34 {\n\
+        x | 255\n\
+    } else if b == 116 {\n\
+        x.wrapping_add(x.wrapping_mul(5))\n\
+    } else if b == 102 {\n\
+        x & 65535\n\
+    } else if b == 110 {\n\
+        x.rotate_left(3)\n\
+    } else {\n\
+        x.reverse_bits()\n\
+    }\n\
+}\n\
+fn main(args: [string]) {\n\
+    print(classify(u8(args.len() & 255) ?? 0, args.len()))\n\
+}\n";
+    let context = Context::create();
+    let ir = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "classify");
+        module
+            .get_function("sisu.classify")
+            .expect("the module should define `sisu.classify`")
+            .set_linkage(Linkage::External);
+    })
+    .print_to_string()
+    .to_string();
+    let body = function_body(&ir, "@sisu.classify(");
+    assert_eq!(
+        body.matches("switch i8 ").count(),
+        1,
+        "byte-dispatch `if`/`else if` with `||` should fold into one switch i8 at -O2:\n{body}"
+    );
+}
+
+#[test]
+fn nonneg_loop_counter_should_eliminate_bounds_check_at_o2() {
+    // GIVEN a multi-step `while i < data.len()` loop advancing `i` by `1` or `2` and a negative
+    // control that can decrement `i` or index with a parameter
+    // WHEN compiled and optimized at `-O2`
+    // THEN the non-negative loop emits no `@sisu_panic_bounds`, while the negative control keeps
+    // `@sisu_panic_bounds`
+    let src = "fn scan_nonneg(data: [u8]) -> i64 {\n\
+    let n = data.len()\n\
+    let mut i = 0\n\
+    let mut sum = 0\n\
+    while i < n {\n\
+        let b = data[i]\n\
+        sum += i64(b)\n\
+        if b == 92 {\n\
+            i += 2\n\
+        } else {\n\
+            i += 1\n\
+        }\n\
+    }\n\
+    sum\n\
+}\n\
+fn scan_param(data: [u8], idx: i64) -> i64 {\n\
+    if idx < data.len() {\n\
+        i64(data[idx])\n\
+    } else {\n\
+        0\n\
+    }\n\
+}\n\
+fn main(args: [string]) {\n\
+    let data = [u8(1), u8(2), u8(92), u8(4)]\n\
+    print(scan_nonneg(data))\n\
+    print(scan_param(data, args.len()))\n\
+}\n";
+    let context = Context::create();
+    let ir = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "scan_nonneg");
+        keep_functions(module, "scan_param");
+        for name in ["sisu.scan_nonneg", "sisu.scan_param"] {
+            module
+                .get_function(name)
+                .expect("the module should define the test function")
+                .set_linkage(Linkage::External);
+        }
+    })
+    .print_to_string()
+    .to_string();
+    let nonneg_body = function_body(&ir, "@sisu.scan_nonneg(");
+    assert!(
+        !nonneg_body.contains("@sisu_panic_bounds("),
+        "multi-step non-negative loop should eliminate @sisu_panic_bounds at -O2:\n{nonneg_body}"
+    );
+    let param_body = function_body(&ir, "@sisu.scan_param(");
+    assert!(
+        param_body.contains("@sisu_panic_bounds("),
+        "signed parameter index should keep @sisu_panic_bounds at -O2:\n{param_body}"
+    );
+}
+
+#[test]
+fn single_def_masked_shift_should_elide_helper_at_o2() {
+    // GIVEN `let bit = cur & 63; w >> bit` and a negative control with `let bit = cur & 64`
+    // WHEN compiled and optimized at `-O2`
+    // THEN the `cur & 63` shift emits no `@sisu.shift.*` call, while `cur & 64` keeps it
+    let src = "fn masked_ok(w: u64, cur: i64) -> u64 {\n\
+    let bit = cur & 63\n\
+    w >> bit\n\
+}\n\
+fn masked_wide(w: u64, cur: i64) -> u64 {\n\
+    let bit = cur & 64\n\
+    w >> bit\n\
+}\n\
+fn main(args: [string]) {\n\
+    print(masked_ok(u64(1), args.len()))\n\
+    print(masked_wide(u64(1), args.len()))\n\
+}\n";
+    let context = Context::create();
+    let ir = optimized_after(&context, src, OptLevel::O2, |module| {
+        for name in ["masked_ok", "masked_wide"] {
+            keep_functions(module, name);
+        }
+        for name in ["sisu.masked_ok", "sisu.masked_wide"] {
+            module
+                .get_function(name)
+                .expect("the module should define the test function")
+                .set_linkage(Linkage::External);
+        }
+    })
+    .print_to_string()
+    .to_string();
+    let ok_body = function_body(&ir, "@sisu.masked_ok(");
+    assert!(
+        !ok_body.contains("@sisu.shift."),
+        "single-def `cur & 63` shift should emit no @sisu.shift.* call at -O2:\n{ok_body}"
+    );
+    let wide_body = function_body(&ir, "@sisu.masked_wide(");
+    assert!(
+        wide_body.contains("@sisu.shift."),
+        "single-def `cur & 64` shift should keep @sisu.shift.* call at -O2:\n{wide_body}"
+    );
+}
+
+#[test]
+fn bounds_check_should_use_unsigned_compare_for_field_and_negative_index() {
+    // GIVEN array indexing with a struct field `xs[s.idx]` and a negative local `let idx = -1`
+    // WHEN compiled to LLVM IR
+    // THEN both functions use unsigned `icmp uge i64` and retain `@sisu_panic_bounds`
+    let src = "struct S { idx: i64 }\n\
+fn proj(xs: [i64], s: S) -> i64 { xs[s.idx] }\n\
+fn neg(xs: [i64]) -> i64 {\n\
+    let idx = -1\n\
+    xs[idx]\n\
+}\n\
+fn main() {\n\
+    print(proj([1, 2], S(idx: 0)))\n\
+    print(neg([1, 2]))\n\
+}\n";
+    let context = Context::create();
+    let ir = compiled(&context, src).print_to_string().to_string();
+    for name in ["proj", "neg"] {
+        let body = function_body(&ir, &format!("@sisu.{name}("));
+        assert!(
+            body.contains("@sisu_panic_bounds("),
+            "{name} should retain @sisu_panic_bounds:\n{body}"
+        );
+        assert!(
+            body.contains("icmp uge i64 "),
+            "{name} should use unsigned bounds check:\n{body}"
+        );
+        assert!(
+            !body.contains("icmp sge i64 "),
+            "{name} should not use signed bounds check:\n{body}"
+        );
+    }
 }

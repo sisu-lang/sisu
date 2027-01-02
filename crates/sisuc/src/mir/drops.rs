@@ -872,6 +872,74 @@ impl BorrowWalk {
     }
 }
 
+type EdgeDrop = (BlockId, usize, Vec<LocalId>);
+
+fn plan_edge_drops(
+    blocks: &mut [Block],
+    in_edges: &[usize],
+    edge_drops: Vec<((BlockId, usize), Vec<LocalId>)>,
+    prepended: &mut FxHashMap<BlockId, Vec<LocalId>>,
+    splits: &mut Vec<((BlockId, usize), BlockId, Vec<LocalId>)>,
+) {
+    let mut target_index: FxHashMap<BlockId, usize> = FxHashMap::default();
+    let mut by_target: Vec<(BlockId, Vec<EdgeDrop>)> = Vec::new();
+
+    for ((from, edge_index), locals) in edge_drops {
+        step();
+        let target = *edge_target_mut(&mut blocks[from.0].term, edge_index);
+        let idx = *target_index.entry(target).or_insert_with(|| {
+            let next = by_target.len();
+            by_target.push((target, Vec::new()));
+            next
+        });
+        by_target[idx].1.push((from, edge_index, locals));
+    }
+
+    for (target, mut edges) in by_target {
+        step();
+        let need = in_edges[target.0];
+        if target != BlockId(0) && edges.len() == need {
+            if edges.len() == 1 {
+                let (_, _, locals) = edges.pop().expect("single incoming edge should exist");
+                prepended.entry(target).or_default().extend(locals);
+                continue;
+            }
+            let mut counts: FxHashMap<LocalId, usize> = FxHashMap::default();
+            for (_, _, locals) in &edges {
+                for &local in locals {
+                    step();
+                    *counts.entry(local).or_insert(0) += 1;
+                }
+            }
+            let shared: Vec<LocalId> = edges[0]
+                .2
+                .iter()
+                .copied()
+                .filter(|local| {
+                    step();
+                    counts.get(local).copied() == Some(need)
+                })
+                .collect();
+            if !shared.is_empty() {
+                prepended.entry(target).or_default().extend(shared);
+                for (from, edge_index, mut locals) in edges {
+                    locals.retain(|local| {
+                        step();
+                        counts.get(local).copied() != Some(need)
+                    });
+                    if !locals.is_empty() {
+                        splits.push(((from, edge_index), target, locals));
+                    }
+                }
+                continue;
+            }
+        }
+        for (from, edge_index, locals) in edges {
+            splits.push(((from, edge_index), target, locals));
+        }
+    }
+}
+
 fn apply_drops(
     function: &mut Function,
     in_edges: &[usize],
@@ -881,16 +949,13 @@ fn apply_drops(
 ) {
     let mut prepended: FxHashMap<BlockId, Vec<LocalId>> = FxHashMap::default();
     let mut splits: Vec<((BlockId, usize), BlockId, Vec<LocalId>)> = Vec::new();
-
-    for ((from, edge_index), locals) in edge_drops {
-        step();
-        let target = *edge_target_mut(&mut function.blocks[from.0].term, edge_index);
-        if target != BlockId(0) && in_edges[target.0] == 1 {
-            prepended.entry(target).or_default().extend(locals);
-        } else {
-            splits.push(((from, edge_index), target, locals));
-        }
-    }
+    plan_edge_drops(
+        &mut function.blocks,
+        in_edges,
+        edge_drops,
+        &mut prepended,
+        &mut splits,
+    );
 
     for (b, block) in function.blocks.iter_mut().enumerate() {
         let block_id = BlockId(b);

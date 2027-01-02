@@ -1,3 +1,5 @@
+use std::fmt::Write;
+
 use super::*;
 use crate::mir::lower::PROBED;
 
@@ -1276,6 +1278,23 @@ fn is_alternatives_in_if_should_lower_without_tried_loop_or_bool_temp() {
     );
 }
 
+fn verify_checked(src: &str) -> tir::Program {
+    let prelude = crate::front_end::prelude_program(crate::front_end::PRELUDE_SOURCE);
+    let parsed = crate::parser::parse_ok(src);
+    let (checked, diags) =
+        crate::check::check_with_mode(&parsed, &prelude, src, &[], tir::CompileMode::Verify, false);
+    assert!(diags.is_empty(), "{diags:?}");
+    let mut checked = checked.expect("source should check");
+    let _map = crate::coverage::number_program(&mut checked);
+    crate::mono::instantiate_with_mode(checked, tir::CompileMode::Verify)
+        .expect("source should monomorphize")
+}
+
+fn verify_mir(src: &str) -> Program {
+    let mono = verify_checked(src);
+    build_for_mode(&mono, tir::CompileMode::Verify)
+}
+
 #[test]
 fn lower_let_chain_in_verify_mode_should_emit_clause_cover_points() {
     let src = "\
@@ -1293,16 +1312,7 @@ fn t() {
     assert(check(E.B, None, false) == 0)
 }
 ";
-    let prelude = crate::front_end::prelude_program(crate::front_end::PRELUDE_SOURCE);
-    let parsed = crate::parser::parse_ok(src);
-    let (checked, diags) =
-        crate::check::check_with_mode(&parsed, &prelude, src, &[], tir::CompileMode::Verify, false);
-    assert!(diags.is_empty(), "{diags:?}");
-    let mut checked = checked.expect("source should check");
-    let _map = crate::coverage::number_program(&mut checked);
-    let mono = crate::mono::instantiate_with_mode(checked, tir::CompileMode::Verify)
-        .expect("source should monomorphize");
-    let mir = build_for_mode(&mono, tir::CompileMode::Verify);
+    let mir = verify_mir(src);
     let f = func(&mir, "check");
     let covers = f
         .blocks
@@ -1311,6 +1321,385 @@ fn t() {
         .filter(|s| matches!(s, Statement::Cover(_)))
         .count();
     assert_eq!(covers, 7, "expected exact clause cover statements in {f:?}");
+}
+
+#[test]
+fn cond_and_or_in_verify_mode_should_emit_short_circuit_and_fallthrough_cover_points() {
+    // GIVEN `&&`, `||`, and nested `is` conditions compiled in `CompileMode::Verify`
+    // WHEN MIR lowering runs `lower_cond_branch`
+    // THEN each function emits `Statement::Cover` points for short-circuit and fall-through edges
+    let src = "\
+fn check_and(a: bool, b: bool) -> i64 {
+    if a && b { 1 } else { 0 }
+}
+fn check_or(a: bool, b: bool) -> i64 {
+    if a || b { 1 } else { 0 }
+}
+fn check_nested_is(x: i64, y: i64) -> i64 {
+    if x is 1 && y is 2 {
+        1
+    } else if x is 3 || y is 4 {
+        2
+    } else {
+        0
+    }
+}
+@test
+fn t() {
+    assert(check_and(true, true) == 1)
+    assert(check_or(false, true) == 1)
+    assert(check_nested_is(1, 2) == 1)
+}
+";
+    let mir = verify_mir(src);
+    for (name, expected_covers) in [("check_and", 5), ("check_or", 5), ("check_nested_is", 9)] {
+        let f = func(&mir, name);
+        let covers = f
+            .blocks
+            .iter()
+            .flat_map(|b| &b.stmts)
+            .filter(|s| matches!(s, Statement::Cover(_)))
+            .count();
+        assert_eq!(
+            covers, expected_covers,
+            "expected {expected_covers} cover points in {name}, got {covers}:\n{f:?}"
+        );
+    }
+}
+
+fn release_count(f: &Function) -> usize {
+    f.blocks
+        .iter()
+        .flat_map(|b| &b.stmts)
+        .filter(|s| matches!(s, Statement::Release(_)))
+        .count()
+}
+
+#[test]
+fn cond_or_with_dying_strings_should_hoist_shared_edge_releases() {
+    // GIVEN `k = 20` uncounted integer `||` tests and `m = 30` strings used only in `else`
+    // WHEN MIR lowering and drop placement run
+    // THEN shared releases entering `then` are hoisted instead of duplicated `k * m` times
+    let k = 20;
+    let m = 30;
+    let mut src = String::from("fn prod(a: i64, seed: string) -> i64 {\n");
+    for i in 0..m {
+        let _ = writeln!(src, "    let s{i} = seed + \"{i}\"");
+    }
+    let cond = (0..k)
+        .map(|i| format!("a == {i}"))
+        .collect::<Vec<_>>()
+        .join(" || ");
+    let used = (0..m)
+        .map(|i| format!("s{i}.len()"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let _ = writeln!(
+        src,
+        "    if {cond} {{\n        1\n    }} else {{\n        {used}\n    }}\n}}"
+    );
+    let _ = writeln!(src, "fn main() {{\n    print(prod(5, \"x\"))\n}}");
+
+    let f = built_function(&src, "prod");
+    let releases = release_count(&f);
+    assert!(
+        releases <= 2 * m + 10,
+        "expected O(m) releases (<= {}), got {releases} (naive k*m = {})",
+        2 * m + 10,
+        k * m,
+    );
+}
+
+#[test]
+fn cond_and_no_else_with_dying_strings_should_hoist_shared_edge_releases() {
+    // GIVEN `k = 20` uncounted integer `&&` tests with no `else` and `m = 30` strings used only
+    // in `then`
+    // WHEN MIR lowering and drop placement run
+    // THEN false edges share a dedicated `else` block instead of `join` so releases hoist once
+    let k = 20;
+    let m = 30;
+    let mut src = String::from("fn prod_and(a: i64, seed: string) -> i64 {\n");
+    for i in 0..m {
+        let _ = writeln!(src, "    let s{i} = seed + \"{i}\"");
+    }
+    let cond = (0..k)
+        .map(|i| format!("a == {i}"))
+        .collect::<Vec<_>>()
+        .join(" && ");
+    let used = (0..m)
+        .map(|i| format!("s{i}.len()"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let _ = writeln!(
+        src,
+        "    let mut out = 0\n    if {cond} {{\n        out = {used}\n    }}\n    out\n}}"
+    );
+    let _ = writeln!(src, "fn main() {{\n    print(prod_and(5, \"x\"))\n}}");
+
+    let f = built_function(&src, "prod_and");
+    let releases = release_count(&f);
+    assert!(
+        releases <= 2 * m + 10,
+        "expected O(m) releases (<= {}), got {releases} (naive k*m = {})",
+        2 * m + 10,
+        k * m,
+    );
+}
+
+#[test]
+fn cond_or_over_counted_strings_should_release_linearly() {
+    // GIVEN `n = 20` string equality operands joined by `||`
+    // WHEN MIR lowering and drop placement run
+    // THEN the condition falls back to linear short-circuit lowering with O(n) releases
+    let n = 20;
+    let mut src = String::from("fn ors(seed: string) -> i64 {\n");
+    for i in 0..n {
+        let _ = writeln!(src, "    let s{i} = seed + \"{i}\"");
+    }
+    let cond = (0..n)
+        .map(|i| format!("s{i} == \"a{i}\""))
+        .collect::<Vec<_>>()
+        .join(" || ");
+    let _ = writeln!(src, "    if {cond} {{ 1 }} else {{ 0 }}\n}}");
+    let _ = writeln!(src, "fn main() {{\n    print(ors(\"x\"))\n}}");
+
+    let f = built_function(&src, "ors");
+    let releases = release_count(&f);
+    assert!(
+        releases <= 4 * n,
+        "expected O(n) releases (<= {}), got {releases} (quadratic n*(n-1)/2 = {})",
+        4 * n,
+        n * (n - 1) / 2,
+    );
+}
+
+#[test]
+fn cond_or_over_pop_places_should_release_linearly() {
+    // GIVEN `n = 20` `[i64]` locals mutated via `pop()`, `push(1)`, or index write inside `||`
+    // WHEN MIR lowering and drop placement run
+    // THEN each condition detects counted places and releases linearly (`<= 4 * n`)
+    let n = 20;
+    let cases: [(&str, String); 3] = [
+        (
+            "pop",
+            (0..n)
+                .map(|i| format!("a{i}.pop() == None"))
+                .collect::<Vec<_>>()
+                .join(" || "),
+        ),
+        (
+            "push",
+            (0..n)
+                .map(|i| format!("{{ a{i}.push(1)\n false }}"))
+                .collect::<Vec<_>>()
+                .join(" || "),
+        ),
+        (
+            "assign",
+            (0..n)
+                .map(|i| format!("{{ a{i}[0] = 1\n false }}"))
+                .collect::<Vec<_>>()
+                .join(" || "),
+        ),
+    ];
+    for (name, cond) in cases {
+        let mut src = format!("fn ors_{name}(seed: i64) -> i64 {{\n");
+        for i in 0..n {
+            let _ = writeln!(src, "    let mut a{i} = [seed + {i}]");
+        }
+        let _ = writeln!(src, "    if {cond} {{ 1 }} else {{ 0 }}\n}}");
+        let _ = writeln!(src, "fn main() {{\n    print(ors_{name}(1))\n}}");
+
+        let f = built_function(&src, &format!("ors_{name}"));
+        let releases = release_count(&f);
+        assert!(
+            releases <= 4 * n,
+            "case `{name}`: expected O(n) releases (<= {}), got {releases} (quadratic n*(n+1)/2 = {})",
+            4 * n,
+            n * (n + 1) / 2,
+        );
+    }
+}
+
+#[test]
+fn cond_leading_compound_in_let_chain_should_hoist_shared_edge_releases() {
+    // GIVEN `k = 20` `||` tests inside `!(...)` as the leading clause of a `let`-chain and
+    // `m = 30` dying strings consumed in the `let` clause
+    // WHEN MIR lowering and drop placement run
+    // THEN the leading compound clause merges its false edges into a dedicated fail block so
+    // shared releases hoist once
+    let k = 20;
+    let m = 30;
+    let mut src = String::from("fn take_arr(xs: [string]) -> i64? {\n    Some(xs.len())\n}\n");
+    let _ = writeln!(src, "fn chain(a: i64, seed: string) -> i64 {{");
+    for i in 0..m {
+        let _ = writeln!(src, "    let s{i} = seed + \"{i}\"");
+    }
+    let inner = (0..k)
+        .map(|i| format!("a == {i}"))
+        .collect::<Vec<_>>()
+        .join(" || ");
+    let args = (0..m)
+        .map(|i| format!("s{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let _ = writeln!(
+        src,
+        "    if !({inner}) && let Some(x) = take_arr([{args}]) {{\n        x\n    }} else {{\n        0\n    }}\n}}"
+    );
+    let _ = writeln!(src, "fn main() {{\n    print(chain(5, \"x\"))\n}}");
+
+    let f = built_function(&src, "chain");
+    let releases = release_count(&f);
+    assert!(
+        releases <= 2 * m + 10,
+        "expected O(m) releases (<= {}), got {releases} (naive k*m = {})",
+        2 * m + 10,
+        k * m,
+    );
+}
+
+fn cond_expr_mut<'a>(program: &'a mut tir::Program, name: &str) -> &'a mut tir::Expr {
+    let f = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == name)
+        .unwrap_or_else(|| panic!("no function {name}"));
+    let body = f.body.value.as_mut().expect("function should have a body");
+    match &mut body.kind {
+        tir::ExprKind::If { clauses, .. } => match &mut clauses[0] {
+            tir::CondClause::Cond { expr, .. } => expr,
+            other => panic!("expected Cond clause in {name}, got {other:?}"),
+        },
+        other => panic!("expected If body in {name}, got {other:?}"),
+    }
+}
+
+#[test]
+fn cond_diverging_should_lower_without_branch_or_unreachable_edges() {
+    // GIVEN synthetic TIR conditions with a diverging `is` scrutinee and a diverging `&&` lhs
+    // (which the front-end checker rejects with `NoValue`)
+    // WHEN MIR lowering runs `lower_cond_branch` in `CompileMode::Verify`
+    // THEN lowering emits the diverging terminator without unreachable branch blocks
+    let src = "\
+fn div_is(x: i64) -> i64 {
+    if x is 1 { 1 } else { 0 }
+}
+fn div_and(a: bool, b: bool) -> i64 {
+    if a && b { 1 } else { 0 }
+}
+@test
+fn t() {
+    assert(div_is(1) == 1)
+    assert(div_and(true, true) == 1)
+}
+";
+    let mut mono = verify_checked(src);
+    if let tir::ExprKind::Is { scrutinee, .. } = &mut cond_expr_mut(&mut mono, "div_is").kind {
+        let span = scrutinee.span;
+        **scrutinee = tir::Expr::new(
+            tir::ExprKind::Panic(Box::new(tir::Expr::new(
+                tir::ExprKind::Str("x".into()),
+                Type::STRING,
+                span,
+            ))),
+            Type::UNIT,
+            span,
+        );
+    } else {
+        panic!("expected `is` condition in div_is");
+    }
+    let div_and_cond = cond_expr_mut(&mut mono, "div_and");
+    if let tir::ExprKind::Binary { lhs, .. } = &mut div_and_cond.kind {
+        let span = lhs.span;
+        **lhs = tir::Expr::new(
+            tir::ExprKind::Return(Some(Box::new(tir::Expr::new(
+                tir::ExprKind::Int(0),
+                Type::I64,
+                span,
+            )))),
+            Type::UNIT,
+            span,
+        );
+        let kind = std::mem::replace(&mut div_and_cond.kind, tir::ExprKind::Unit);
+        *div_and_cond = tir::Expr::new(kind, div_and_cond.ty, div_and_cond.span);
+    } else {
+        panic!("expected `&&` condition in div_and");
+    }
+    if let Some(body) = mono
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "div_and")
+        .and_then(|f| f.body.value.as_mut())
+    {
+        let kind = std::mem::replace(&mut body.kind, tir::ExprKind::Unit);
+        **body = tir::Expr::new(kind, body.ty, body.span);
+    }
+    let mir = build_for_mode(&mono, tir::CompileMode::Verify);
+    assert!(
+        func(&mir, "div_is")
+            .blocks
+            .iter()
+            .any(|b| matches!(b.term, Terminator::Panic { .. })),
+        "div_is should terminate with Panic"
+    );
+    assert!(
+        func(&mir, "div_and")
+            .blocks
+            .iter()
+            .all(|b| !matches!(b.term, Terminator::Branch { .. })),
+        "div_and should not emit a branch after diverging lhs"
+    );
+}
+
+#[test]
+fn cond_irrefutable_is_should_lower_without_failure_block() {
+    // GIVEN synthetic TIR conditions with irrefutable `is _` patterns (which the front-end
+    // checker rejects with `AlwaysMatches`)
+    // WHEN MIR lowering runs `lower_cond_branch` in `CompileMode::Verify`
+    // THEN lowering emits no value switch for the wildcard `is`
+    let src = "\
+fn always_is(x: i64) -> i64 {
+    if x is 1 { 1 } else { 0 }
+}
+fn always_is_and(x: i64, b: bool) -> i64 {
+    if x is 1 && b { 1 } else { 0 }
+}
+fn always_is_or(x: i64, b: bool) -> i64 {
+    if x is 1 || b { 1 } else { 0 }
+}
+@test
+fn t() {
+    assert(always_is(1) == 1)
+    assert(always_is_and(1, true) == 1)
+    assert(always_is_or(1, false) == 1)
+}
+";
+    let mut mono = verify_checked(src);
+    if let tir::ExprKind::Is { pattern, .. } = &mut cond_expr_mut(&mut mono, "always_is").kind {
+        pattern.kind = tir::PatternKind::Wild;
+    } else {
+        panic!("expected `is` condition in always_is");
+    }
+    for name in ["always_is_and", "always_is_or"] {
+        if let tir::ExprKind::Binary { lhs, .. } = &mut cond_expr_mut(&mut mono, name).kind
+            && let tir::ExprKind::Is { pattern, .. } = &mut lhs.kind
+        {
+            pattern.kind = tir::PatternKind::Wild;
+        } else {
+            panic!("expected `is` on lhs of binary condition in {name}");
+        }
+    }
+    let mir = build_for_mode(&mono, tir::CompileMode::Verify);
+    for name in ["always_is", "always_is_and", "always_is_or"] {
+        let f = func(&mir, name);
+        assert!(
+            f.blocks
+                .iter()
+                .all(|b| !matches!(b.term, Terminator::SwitchValue { .. })),
+            "{name} should not emit a switch for wildcard `is`"
+        );
+    }
 }
 
 #[test]

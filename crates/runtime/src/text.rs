@@ -1,8 +1,6 @@
 //! Printing, writing and comparing text: `char`s, and strings as bytes with a length. Each
 //! type has one formatter, which both `print` and interpolation use.
 
-use alloc::borrow::Cow;
-use alloc::string::String;
 use core::fmt::Write;
 
 /// Writes formatted text into a fixed byte slice without heap allocation.
@@ -51,15 +49,6 @@ pub(crate) fn u64_text(value: u64, buffer: &mut [u8; INT_BYTES]) -> &[u8] {
     write!(writer, "{value}").expect("20 bytes should hold every `u64`");
     let len = writer.len();
     &buffer[..len]
-}
-
-/// `bytes` as valid UTF-8: borrowed when it is already, else with each maximal subpart of an
-/// ill-formed sequence replaced by one `U+FFFD`, as `String::from_utf8_lossy` does.
-pub(crate) fn repair(bytes: &[u8]) -> Cow<'_, [u8]> {
-    match String::from_utf8_lossy(bytes) {
-        Cow::Borrowed(_) => Cow::Borrowed(bytes),
-        Cow::Owned(text) => Cow::Owned(text.into_bytes()),
-    }
 }
 
 /// `true` or `false`.
@@ -777,13 +766,12 @@ pub unsafe extern "C" fn sisu_str_compare(
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
-    use std::borrow::Cow;
 
     use super::{
-        INT_BYTES, repair, sisu_line_next, sisu_lines_count, sisu_pad, sisu_parse_i64,
-        sisu_parse_u64, sisu_str_compare, sisu_utf8_count, sisu_utf8_decode, sisu_utf8_encode,
-        sisu_utf8_len, sisu_word_next, sisu_words_count, sisu_words_scan, sisu_write_bool,
-        sisu_write_char, sisu_write_int, sisu_write_str, sisu_write_u64, u64_text,
+        INT_BYTES, sisu_line_next, sisu_lines_count, sisu_pad, sisu_parse_i64, sisu_parse_u64,
+        sisu_str_compare, sisu_utf8_count, sisu_utf8_decode, sisu_utf8_encode, sisu_utf8_len,
+        sisu_word_next, sisu_words_count, sisu_words_scan, sisu_write_bool, sisu_write_char,
+        sisu_write_int, sisu_write_str, sisu_write_u64, u64_text,
     };
 
     /// The number of bytes of `buffer` before `end`, which a writer returned for `buffer`.
@@ -898,22 +886,6 @@ mod tests {
             let len = written(&out, end);
             assert_eq!(&out[..len], c.to_string().as_bytes());
         }
-    }
-
-    /// Each maximal subpart of an ill-formed sequence becomes one `U+FFFD`, and valid UTF-8 is
-    /// borrowed as it is.
-    #[test]
-    fn repair_maximal_subparts() {
-        let rows: [(&[u8], &str); 4] = [
-            (b"a\xFF\xFFb", "a\u{FFFD}\u{FFFD}b"),
-            (b"\xE2\x82", "\u{FFFD}"),
-            (b"\xE2\x82A", "\u{FFFD}A"),
-            ("häst".as_bytes(), "häst"),
-        ];
-        for (bytes, want) in rows {
-            assert_eq!(*repair(bytes), *want.as_bytes(), "{bytes:?}");
-        }
-        assert!(matches!(repair("häst".as_bytes()), Cow::Borrowed(_)));
     }
 
     /// `"aä€😀"`: one code point of each UTF-8 width.

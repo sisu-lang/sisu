@@ -1453,6 +1453,203 @@ impl Lowering<'_> {
         Some(result)
     }
 
+    /// Branches straight to `then_bb` or `else_bb` on `expr`, allocating each target only when
+    /// a path reaches it. Returns `(then_reached, else_reached)`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches And, Or, Not, Is, and leaf conditions into branch targets"
+    )]
+    fn lower_cond_branch(
+        &mut self,
+        expr: &Expr,
+        then_bb: &mut Option<BlockId>,
+        else_bb: &mut Option<BlockId>,
+    ) -> (bool, bool) {
+        match &expr.kind {
+            ExprKind::Binary {
+                op: op @ (BinaryOp::And | BinaryOp::Or),
+                lhs,
+                rhs,
+                cover,
+            } => {
+                let and = *op == BinaryOp::And;
+                let sc_id = if self.verify {
+                    cover.as_deref().and_then(|c| c.else_id)
+                } else {
+                    None
+                };
+                let mut rhs_bb = None;
+                let mut sc_bb = None;
+                let (lhs_rhs, lhs_sc) = if and {
+                    if sc_id.is_some() {
+                        self.lower_cond_branch(lhs, &mut rhs_bb, &mut sc_bb)
+                    } else {
+                        self.lower_cond_branch(lhs, &mut rhs_bb, else_bb)
+                    }
+                } else {
+                    let (to_sc, to_rhs) = if sc_id.is_some() {
+                        self.lower_cond_branch(lhs, &mut sc_bb, &mut rhs_bb)
+                    } else {
+                        self.lower_cond_branch(lhs, then_bb, &mut rhs_bb)
+                    };
+                    (to_rhs, to_sc)
+                };
+                let mut then_reached = false;
+                let mut else_reached = false;
+                if lhs_sc {
+                    if let Some(id) = sc_id
+                        && let Some(bb) = sc_bb
+                    {
+                        self.current = Some(bb);
+                        self.push(Statement::Cover(id));
+                        let target = if and { &mut *else_bb } else { &mut *then_bb };
+                        let target = *target.get_or_insert_with(|| self.new_block());
+                        self.goto(target);
+                    }
+                    if and {
+                        else_reached = true;
+                    } else {
+                        then_reached = true;
+                    }
+                }
+                if lhs_rhs && let Some(bb) = rhs_bb {
+                    self.current = Some(bb);
+                    self.cover(cover.as_deref().and_then(|c| c.then_id));
+                    let (rhs_then, rhs_else) = self.lower_cond_branch(rhs, then_bb, else_bb);
+                    then_reached |= rhs_then;
+                    else_reached |= rhs_else;
+                }
+                (then_reached, else_reached)
+            }
+            ExprKind::Unary {
+                op: crate::tir::UnaryOp::Not,
+                operand,
+            } => {
+                let (else_reached, then_reached) =
+                    self.lower_cond_branch(operand, else_bb, then_bb);
+                (then_reached, else_reached)
+            }
+            ExprKind::Is { scrutinee, pattern } => {
+                let Some((place, owned)) = self.prepare_is(scrutinee) else {
+                    return (false, false);
+                };
+                let fail = self.target(Kind::Fail);
+                let _ = self.test(pattern, &place, scrutinee.ty, fail, None);
+                let pass_bb = self.current;
+                let mut else_reached = false;
+                if let Some(fail_bb) = self.targets[fail.0].block {
+                    self.current = Some(fail_bb);
+                    self.release(owned);
+                    let target = *else_bb.get_or_insert_with(|| self.new_block());
+                    self.goto(target);
+                    else_reached = true;
+                }
+                self.finish_is_scope(owned);
+                let mut then_reached = false;
+                if let Some(pass_bb) = pass_bb {
+                    self.current = Some(pass_bb);
+                    self.release(owned);
+                    let target = *then_bb.get_or_insert_with(|| self.new_block());
+                    self.goto(target);
+                    then_reached = true;
+                }
+                (then_reached, else_reached)
+            }
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
+            | ExprKind::ByteStr(_)
+            | ExprKind::None
+            | ExprKind::Unit
+            | ExprKind::Local(_)
+            | ExprKind::FuncRef { .. }
+            | ExprKind::Closure { .. }
+            | ExprKind::Call { .. }
+            | ExprKind::CallValue { .. }
+            | ExprKind::InterfaceCall { .. }
+            | ExprKind::DynCall { .. }
+            | ExprKind::Struct { .. }
+            | ExprKind::StructField { .. }
+            | ExprKind::Variant { .. }
+            | ExprKind::Wrap(_)
+            | ExprKind::ToAny(_)
+            | ExprKind::Convert { .. }
+            | ExprKind::Print { .. }
+            | ExprKind::Dbg { .. }
+            | ExprKind::Panic(_)
+            | ExprKind::Assert { .. }
+            | ExprKind::ReadLine
+            | ExprKind::MainFailed { .. }
+            | ExprKind::TypeName(_)
+            | ExprKind::ArrayLit(_)
+            | ExprKind::ArrayFill { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::Slice { .. }
+            | ExprKind::Len(_)
+            | ExprKind::Chars(_)
+            | ExprKind::Bytes(_)
+            | ExprKind::ToBytes { .. }
+            | ExprKind::FromBytes { .. }
+            | ExprKind::Words(_)
+            | ExprKind::Lines(_)
+            | ExprKind::File { .. }
+            | ExprKind::FromChars(_)
+            | ExprKind::Math { .. }
+            | ExprKind::Unary {
+                op: crate::tir::UnaryOp::Neg | crate::tir::UnaryOp::BitNot,
+                ..
+            }
+            | ExprKind::Binary {
+                op:
+                    BinaryOp::Add
+                    | BinaryOp::AddUnchecked
+                    | BinaryOp::Sub
+                    | BinaryOp::Mul
+                    | BinaryOp::Div
+                    | BinaryOp::Rem
+                    | BinaryOp::BitAnd
+                    | BinaryOp::BitOr
+                    | BinaryOp::BitXor
+                    | BinaryOp::Shl
+                    | BinaryOp::ShlUnchecked
+                    | BinaryOp::Shr
+                    | BinaryOp::ShrUnchecked
+                    | BinaryOp::ShrZero
+                    | BinaryOp::ShrZeroUnchecked,
+                ..
+            }
+            | ExprKind::Move { .. }
+            | ExprKind::Pop { .. }
+            | ExprKind::Interpolate { .. }
+            | ExprKind::Concat { .. }
+            | ExprKind::Compare { .. }
+            | ExprKind::Equal { .. }
+            | ExprKind::If { .. }
+            | ExprKind::IfSome { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::Block(_)
+            | ExprKind::Loop { .. }
+            | ExprKind::Break { .. }
+            | ExprKind::Continue { .. }
+            | ExprKind::Return(_)
+            | ExprKind::MutCall { .. } => {
+                let Some(cond) = self.operand(expr) else {
+                    return (false, false);
+                };
+                let t = *then_bb.get_or_insert_with(|| self.new_block());
+                let e = *else_bb.get_or_insert_with(|| self.new_block());
+                self.terminate(Terminator::Branch {
+                    cond,
+                    then: t,
+                    else_: e,
+                });
+                (true, true)
+            }
+        }
+    }
+
     /// Lowers one `CondClause` of an `If` chain. Returns `false` if evaluation or matching
     /// cannot continue to the next clause (diverged or always-failing).
     #[expect(
@@ -1462,6 +1659,7 @@ impl Lowering<'_> {
     pub(super) fn lower_if_clause(
         &mut self,
         clause: &crate::tir::CondClause,
+        multi_clause: bool,
         frames: &mut Vec<ClauseCleanup>,
         guarded_to_clear: &mut Vec<LocalId>,
         seeds: &mut Vec<(LocalId, Vec<(Inline, usize)>)>,
@@ -1470,61 +1668,46 @@ impl Lowering<'_> {
         let clause_cover = clause.cover();
         match clause {
             crate::tir::CondClause::Cond { expr, .. } => {
-                // Branch straight from the pattern test so condition `is` creates no bool temp.
-                if let ExprKind::Is { scrutinee, pattern } = &expr.kind {
-                    let Some((place, owned)) = self.prepare_is(scrutinee) else {
-                        return false;
-                    };
-                    let fail = self.target(Kind::Fail);
-                    let _ = self.test(pattern, &place, scrutinee.ty, fail, None);
-                    let pass_bb = self.current;
-                    if let Some(fail_bb) = self.targets[fail.0].block {
-                        self.current = Some(fail_bb);
-                        self.release(owned);
-                        let else_id = if self.verify {
-                            clause_cover.and_then(|c| c.else_id)
-                        } else {
-                            None
-                        };
-                        self.cover(else_id);
-                        let target = self.resolve_fail(frames, else_entry);
-                        self.goto(target);
-                    }
-                    self.finish_is_scope(owned);
-                    let Some(pass_bb) = pass_bb else {
-                        return false;
-                    };
-                    self.current = Some(pass_bb);
-                    self.release(owned);
-                    self.cover(clause_cover.and_then(|c| c.then_id));
-                    return true;
-                }
-                let Some(cond) = self.operand(expr) else {
-                    return false;
-                };
-                let then_bb = self.new_block();
                 let else_id = if self.verify {
                     clause_cover.and_then(|c| c.else_id)
                 } else {
                     None
                 };
-                let fail_bb = if else_id.is_some() {
-                    self.new_block()
-                } else {
-                    self.resolve_fail(frames, else_entry)
-                };
-                self.terminate(Terminator::Branch {
-                    cond,
-                    then: then_bb,
-                    else_: fail_bb,
-                });
-                if let Some(id) = else_id {
-                    self.current = Some(fail_bb);
-                    self.push(Statement::Cover(id));
-                    let target = self.resolve_fail(frames, else_entry);
-                    self.goto(target);
+                let direct_else = else_id.is_none()
+                    && frames.is_empty()
+                    && !(multi_clause && is_compound_branch_expr(expr));
+                let mut then_bb = None;
+                let mut fail_bb = if direct_else { *else_entry } else { None };
+                let (then_reached, else_reached) =
+                    if is_compound_branch_expr(expr) && self.mentions.touches_counted(expr) {
+                        let Some(cond) = self.operand(expr) else {
+                            return false;
+                        };
+                        let t = *then_bb.get_or_insert_with(|| self.new_block());
+                        let e = *fail_bb.get_or_insert_with(|| self.new_block());
+                        self.terminate(Terminator::Branch {
+                            cond,
+                            then: t,
+                            else_: e,
+                        });
+                        (true, true)
+                    } else {
+                        self.lower_cond_branch(expr, &mut then_bb, &mut fail_bb)
+                    };
+                if else_reached && let Some(fb) = fail_bb {
+                    if direct_else {
+                        *else_entry = Some(fb);
+                    } else {
+                        self.current = Some(fb);
+                        self.cover(else_id);
+                        let target = self.resolve_fail(frames, else_entry);
+                        self.goto(target);
+                    }
                 }
-                self.current = Some(then_bb);
+                let Some(tb) = then_reached.then_some(then_bb).flatten() else {
+                    return false;
+                };
+                self.current = Some(tb);
                 self.cover(clause_cover.and_then(|c| c.then_id));
                 true
             }
@@ -1743,6 +1926,25 @@ impl Lowering<'_> {
         self.current = saved;
         next
     }
+}
+
+/// Whether `clause` is a compound boolean condition that `lower_cond_branch` may fan out to
+/// multiple false edges.
+pub(super) fn is_compound_branch_cond(clause: &crate::tir::CondClause) -> bool {
+    matches!(clause, crate::tir::CondClause::Cond { expr, .. } if is_compound_branch_expr(expr))
+}
+
+fn is_compound_branch_expr(expr: &Expr) -> bool {
+    matches!(
+        expr.kind,
+        ExprKind::Binary {
+            op: BinaryOp::And | BinaryOp::Or,
+            ..
+        } | ExprKind::Unary {
+            op: crate::tir::UnaryOp::Not,
+            ..
+        }
+    )
 }
 
 /// Committed scope entries for one `let`-chain clause and its lazy cleanup block.

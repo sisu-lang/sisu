@@ -160,10 +160,21 @@ impl<'ctx> Codegen<'ctx, '_> {
         )
     }
 
-    /// Panics at `span` with `sisu_panic_bounds` when `index uge len`, which is
-    /// `0 <= index < len` negated: one unsigned compare also catches a negative index.
-    pub(super) fn check_bounds(&self, len: IntValue<'ctx>, index: IntValue<'ctx>, span: Span) {
-        let outside = self.int_compare(IntPredicate::UGE, index, len);
+    /// Panics at `span` with `sisu_panic_bounds` when `index` falls outside `0..len`.
+    /// Uses a signed compare when `non_neg` guarantees `index >= 0`, else an unsigned compare.
+    pub(super) fn check_bounds(
+        &self,
+        len: IntValue<'ctx>,
+        index: IntValue<'ctx>,
+        non_neg: bool,
+        span: Span,
+    ) {
+        let pred = if non_neg {
+            IntPredicate::SGE
+        } else {
+            IntPredicate::UGE
+        };
+        let outside = self.int_compare(pred, index, len);
         self.panic_with(outside, |codegen| {
             let (at, at_len) = codegen.report_site(span);
             (

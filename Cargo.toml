@@ -85,3 +85,13 @@ opt-level = 2
 panic = "abort"
 lto = "thin"
 codegen-units = 1
+
+# Keep allocation-free runtime entry points in separate archive members from allocating modules
+# (`heap`, `repair`, `args`, `deferred`, `exit`, `show`, `stdin`, `test_support`) and from
+# `sisu-runtime-mimalloc`'s allocator module so programs that never allocate do not pull mimalloc's
+# `static.o` into the final binary.
+[profile.release.package.sisu-runtime]
+codegen-units = 256
+
+[profile.release.package.sisu-runtime-mimalloc]
+codegen-units = 16

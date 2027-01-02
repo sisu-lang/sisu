@@ -192,6 +192,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             memory_values: RefCell::new(FxHashMap::default()),
             flagged: Vec::new(),
             types: Vec::new(),
+            non_neg: Vec::new(),
             caller: Cell::new(None),
             blocks: Vec::new(),
             level,
@@ -496,6 +497,8 @@ struct Codegen<'ctx, 'src> {
     flagged: Vec<bool>,
     /// The current function's local types, indexed by `LocalId`.
     types: Vec<Type>,
+    /// Per local, whether every runtime value read from it is guaranteed non-negative.
+    non_neg: Vec<bool>,
     /// The location of the caller that the current function got, when the prelude writes it:
     /// its hidden last parameters, a pointer and a length. A panic in the function reports
     /// them, so it names the caller's line and not a line of the prelude.
@@ -869,6 +872,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             .collect();
         self.builder.position_at_end(self.blocks[0]);
         self.types = f.locals.iter().map(|local| local.ty).collect();
+        self.non_neg = mir::nonneg::analyze(f, &self.mir.functions, self.program);
         self.last_outs.get_mut().clear();
         *self.memory_values.get_mut() = FxHashMap::default();
         self.flagged = if self.rc_fault.is_some() {
@@ -1069,8 +1073,13 @@ impl<'ctx> Codegen<'ctx, '_> {
                 };
                 let (address, array_ty, tag) = self.address(place.local, array, true);
                 let len = self.load_len(array_ty, address, tag);
-                let (index, _) = self.operand(index);
-                self.check_bounds(len, index.into_int_value(), *span);
+                let (index_val, _) = self.operand(index);
+                self.check_bounds(
+                    len,
+                    index_val.into_int_value(),
+                    self.operand_non_negative(index),
+                    *span,
+                );
             }
             Statement::TakeApart {
                 scrutinee,
@@ -1087,6 +1096,20 @@ impl<'ctx> Codegen<'ctx, '_> {
             }
             Statement::Cover(id) => self.emit_cover(*id),
             Statement::End(_) => {}
+        }
+    }
+
+    /// Whether `op` is proven non-negative (`0..=i64::MAX`) by constant value or `mir::nonneg`.
+    fn operand_non_negative(&self, op: &Operand) -> bool {
+        match op {
+            Operand::Const(Const::Int(c, _)) => *c >= 0,
+            Operand::Read(p) if p.projections.is_empty() => {
+                self.non_neg.get(p.local.0).copied().unwrap_or(false)
+            }
+            Operand::Move(l) | Operand::Use(l) | Operand::Guarded(l) => {
+                self.non_neg.get(l.0).copied().unwrap_or(false)
+            }
+            Operand::Const(_) | Operand::Read(_) => false,
         }
     }
 
@@ -1645,11 +1668,13 @@ impl<'ctx> Codegen<'ctx, '_> {
             Projection::Index { index, span } => {
                 // `tag` is the tag of the array's own place, the step before this one.
                 let data = self.load_data(cursor.ty, cursor.address, cursor.tag);
+                let non_neg = self.operand_non_negative(index);
                 let index = self.operand(index).0.into_int_value();
                 if checked {
                     self.check_bounds(
                         self.load_len(cursor.ty, cursor.address, cursor.tag),
                         index,
+                        non_neg,
                         *span,
                     );
                 }
@@ -1719,10 +1744,12 @@ impl<'ctx> Codegen<'ctx, '_> {
         for (i, projection) in place.projections.iter().enumerate() {
             match projection {
                 Projection::Index { index, span } if i >= skip => {
+                    let non_neg = self.operand_non_negative(index);
                     let index = self.operand(index).0.into_int_value();
                     self.check_bounds(
                         self.load_len(cursor.ty, cursor.address, cursor.tag),
                         index,
+                        non_neg,
                         *span,
                     );
                     self.unique(cursor.address, cursor.ty);

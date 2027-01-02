@@ -652,7 +652,7 @@ fn mentions_should_find_a_local_in_every_kind_of_node() {
         .iter()
         .find(|f| f.name == "f")
         .expect("the source should define `f`");
-    let mentions = Mentions::of(&f.body, f.locals.len());
+    let mentions = Mentions::of(&f.body, &f.locals, &program);
     for (id, local) in f.locals.iter().enumerate() {
         if let Some(name) = &local.name {
             assert!(mentions.mentions(id), "`{name}` not found");

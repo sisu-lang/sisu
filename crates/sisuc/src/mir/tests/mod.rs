@@ -6,11 +6,13 @@ mod elaborate;
 pub(crate) mod hoist;
 mod lower;
 mod mut_call;
+mod nonneg;
 mod ownership;
 mod pairs;
 mod params;
 mod pattern;
 mod reuse;
+mod shifts;
 mod structs;
 
 /// A program whose `f` holds every kind of expression and statement lowering handles.

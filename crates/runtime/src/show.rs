@@ -1533,30 +1533,27 @@ mod tests {
     #[test]
     fn stdout_pieces_should_join_one_line() {
         let mut out = Stdout {
-            buffer: Vec::with_capacity(crate::RESERVED),
-            sink: Some(FileSink {
-                file: None,
-                line_buffered: false,
-            }),
+            buffer: [0; crate::RESERVED],
+            len: 0,
+            opened: true,
+            sink: FileSink::empty(),
         };
         out.append_piece(b"[1").expect("a closed sink drops output");
         out.append_piece(b", 2]")
             .expect("a closed sink drops output");
-        assert_eq!(out.buffer, b"[1, 2]");
+        assert_eq!(&out.buffer[..out.len], b"[1, 2]");
         out.finish_line().expect("a closed sink drops output");
-        assert_eq!(out.buffer, b"[1, 2]\n");
+        assert_eq!(&out.buffer[..out.len], b"[1, 2]\n");
         // A piece longer than the room goes out after the line start, which the flush empties.
         out.append_piece(&[b'x'; crate::RESERVED])
             .expect("a closed sink drops output");
-        assert_eq!(out.buffer, b"");
-        assert_eq!(out.buffer.capacity(), crate::RESERVED);
+        assert_eq!(out.len, 0);
         // The start of a line stays in the buffer past `BUFFER_CAPACITY`, and the newline fits.
         out.append_piece(&[b'y'; crate::BUFFER_CAPACITY + 1])
             .expect("a closed sink drops output");
-        assert_eq!(out.buffer.len(), crate::BUFFER_CAPACITY + 1);
+        assert_eq!(out.len, crate::BUFFER_CAPACITY + 1);
         out.finish_line().expect("a closed sink drops output");
-        assert_eq!(out.buffer, b"");
-        assert_eq!(out.buffer.capacity(), crate::RESERVED);
+        assert_eq!(out.len, 0);
     }
 
     /// A line that has no piece still opens standard output: a newline with no sink to flush
@@ -1564,11 +1561,13 @@ mod tests {
     #[test]
     fn finish_line_should_open_standard_output_when_the_line_has_no_piece() {
         let mut out = Stdout {
-            buffer: Vec::new(),
-            sink: None,
+            buffer: [0; crate::RESERVED],
+            len: 0,
+            opened: false,
+            sink: FileSink::empty(),
         };
         out.finish_line().expect("an empty line should be written");
-        assert!(out.sink.is_some(), "the line end should open the sink");
+        assert!(out.opened, "the line end should open the sink");
     }
 
     /// A buffer sink ends a line with a newline.

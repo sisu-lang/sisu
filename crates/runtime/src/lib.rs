@@ -9,7 +9,9 @@ pub mod deferred;
 pub mod exit;
 pub mod file;
 pub mod float;
+mod heap;
 mod os;
+mod repair;
 pub mod show;
 pub mod stack;
 pub mod stdin;
@@ -17,24 +19,11 @@ mod sync;
 pub mod test_support;
 pub mod text;
 
-use alloc::alloc::{Layout, alloc, dealloc, realloc};
-use alloc::borrow::Cow;
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
 use core::fmt::Write as _;
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
+pub use heap::{sisu_alloc, sisu_free, sisu_rc_check_exit, sisu_rc_fault, sisu_realloc};
 use os::{OsError, OwnedFd};
 use sync::SpinLock;
-
-/// Number of objects `sisu_alloc` returned that `sisu_free` has not yet freed.
-///
-/// A Sisu program runs on one thread, so a separate load and store keep the count exact.
-/// `fetch_add` and `fetch_sub` would be locked instructions, each a full memory barrier on
-/// x86-64, on every allocation and free: a quarter of the `binary_trees` benchmark's time.
-/// Tasks on several threads (ADR 0010) will need a count per thread.
-static LIVE: AtomicU64 = AtomicU64::new(0);
 
 /// Prints `value` and a newline to standard output. Sisu's `print` calls this for an `i64`
 /// argument.
@@ -195,6 +184,14 @@ struct Sink {
 }
 
 impl Sink {
+    /// Returns a closed, block-buffered sink with all-zero bytes so `STDOUT` stays in `.bss`.
+    const fn empty() -> Sink {
+        Sink {
+            file: None,
+            line_buffered: false,
+        }
+    }
+
     /// Duplicates file descriptor 1. A closed standard output (`EBADF`) is not an error: its
     /// output is dropped. Any other failure, such as `EMFILE`, is one the caller reports.
     fn open() -> Result<Sink, OsError> {
@@ -213,8 +210,10 @@ impl Sink {
 /// What `print` has collected and not yet written. Like C stdio, it writes at once to a
 /// terminal and in blocks otherwise.
 struct Stdout {
-    buffer: Vec<u8>,
-    sink: Option<Sink>,
+    buffer: [u8; RESERVED],
+    len: usize,
+    opened: bool,
+    sink: Sink,
 }
 
 impl Stdout {
@@ -230,11 +229,13 @@ impl Stdout {
     /// Bytes that would outgrow it go straight out, after what it holds.
     fn append_piece(&mut self, bytes: &[u8]) -> Result<(), OsError> {
         self.open()?;
-        if bytes.len() < RESERVED - self.buffer.len() {
-            self.buffer.extend_from_slice(bytes);
+        if bytes.len() < RESERVED - self.len {
+            let end = self.len + bytes.len();
+            self.buffer[self.len..end].copy_from_slice(bytes);
+            self.len = end;
         } else {
             self.flush()?;
-            write_to(self.sink.as_ref(), bytes)?;
+            write_to(self.sink.file.as_ref(), bytes)?;
         }
         Ok(())
     }
@@ -243,25 +244,23 @@ impl Stdout {
     /// sink yet, and a newline buffered with no sink would be lost at the final flush.
     fn finish_line(&mut self) -> Result<(), OsError> {
         self.open()?;
-        self.buffer.push(b'\n');
+        self.buffer[self.len] = b'\n';
+        self.len += 1;
         self.end_line()
     }
 
     /// Opens the sink at the first `print`.
     fn open(&mut self) -> Result<(), OsError> {
-        if self.sink.is_none() {
-            // One allocation, once: the buffer never outgrows this. A flush follows any
-            // line that takes it to `BUFFER_CAPACITY`.
-            self.buffer.reserve_exact(RESERVED);
-            self.sink = Some(Sink::open()?);
+        if !self.opened {
+            self.sink = Sink::open()?;
+            self.opened = true;
         }
         Ok(())
     }
 
     /// Writes out the buffer when the terminal wants each line, or when it is full enough.
     fn end_line(&mut self) -> Result<(), OsError> {
-        let line_buffered = self.sink.as_ref().is_some_and(|sink| sink.line_buffered);
-        if line_buffered || self.buffer.len() >= BUFFER_CAPACITY {
+        if self.sink.line_buffered || self.len >= BUFFER_CAPACITY {
             self.flush()
         } else {
             Ok(())
@@ -271,23 +270,25 @@ impl Stdout {
     /// Writes out the buffer. The buffer is emptied even when the write fails, so nothing
     /// tries the same bytes again, and the panic that a failure causes is the only error.
     fn flush(&mut self) -> Result<(), OsError> {
-        let result = write_to(self.sink.as_ref(), &self.buffer);
-        self.buffer.clear();
+        let result = write_to(self.sink.file.as_ref(), &self.buffer[..self.len]);
+        self.len = 0;
         result
     }
 }
 
-/// Writes `bytes` to the sink's file; with no file, standard output is closed and they are dropped.
-fn write_to(sink: Option<&Sink>, bytes: &[u8]) -> Result<(), OsError> {
-    match sink.and_then(|sink| sink.file.as_ref()) {
+/// Writes `bytes` to `file`; with no file, standard output is closed and they are dropped.
+fn write_to(file: Option<&OwnedFd>, bytes: &[u8]) -> Result<(), OsError> {
+    match file {
         Some(fd) => os::write_all_fd(fd.as_raw_fd(), bytes),
         None => Ok(()),
     }
 }
 
 static STDOUT: SpinLock<Stdout> = SpinLock::new(Stdout {
-    buffer: Vec::new(),
-    sink: None,
+    buffer: [0; RESERVED],
+    len: 0,
+    opened: false,
+    sink: Sink::empty(),
 });
 
 /// Runs `f` on the output buffer.
@@ -306,11 +307,81 @@ fn print_bytes(bytes: &[u8]) {
     }
 }
 
+/// Buffer size for `StderrBuf`: holds a typical panic line in one write.
+const STDERR_BUF_CAPACITY: usize = 512;
+
+/// Buffer size for `eprint_bytes`: matches Linux `PIPE_BUF` for single-write atomicity.
+const EPRINT_LINE_CAP: usize = 4096;
+
+/// Stack-buffered writer for standard error that ignores write errors.
+struct StderrBuf {
+    fd: i32,
+    buf: [u8; STDERR_BUF_CAPACITY],
+    len: usize,
+}
+
+impl StderrBuf {
+    const fn new(fd: i32) -> Self {
+        Self {
+            fd,
+            buf: [0; STDERR_BUF_CAPACITY],
+            len: 0,
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.len > 0 {
+            let _ = os::write_all_fd(self.fd, &self.buf[..self.len]);
+            self.len = 0;
+        }
+    }
+}
+
+impl core::fmt::Write for StderrBuf {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let mut bytes = s.as_bytes();
+        while !bytes.is_empty() {
+            let space = STDERR_BUF_CAPACITY - self.len;
+            if space == 0 {
+                self.flush();
+                continue;
+            }
+            if self.len == 0 && bytes.len() >= STDERR_BUF_CAPACITY {
+                let _ = os::write_all_fd(self.fd, bytes);
+                break;
+            }
+            let take = bytes.len().min(space);
+            self.buf[self.len..self.len + take].copy_from_slice(&bytes[..take]);
+            self.len += take;
+            bytes = &bytes[take..];
+        }
+        Ok(())
+    }
+}
+
+/// Writes formatted text to `fd` with a stack buffer, ignoring write errors.
+fn eprint_fmt_to(fd: i32, args: core::fmt::Arguments<'_>) {
+    let mut err = StderrBuf::new(fd);
+    let _ = err.write_fmt(args);
+    err.flush();
+}
+
 /// Writes formatted text to standard error, ignoring write errors.
 pub(crate) fn eprint_fmt(args: core::fmt::Arguments<'_>) {
-    let mut text = String::new();
-    if text.write_fmt(args).is_ok() {
-        let _ = os::write_all_fd(2, text.as_bytes());
+    eprint_fmt_to(2, args);
+}
+
+/// Writes `bytes` and a newline to `fd` without heap allocation. Lines below `EPRINT_LINE_CAP`
+/// use one `write_all_fd` call; longer lines write the bytes and then the newline.
+fn eprint_bytes_to(fd: i32, bytes: &[u8]) {
+    if bytes.len() < EPRINT_LINE_CAP {
+        let mut line = [0_u8; EPRINT_LINE_CAP];
+        line[..bytes.len()].copy_from_slice(bytes);
+        line[bytes.len()] = b'\n';
+        let _ = os::write_all_fd(fd, &line[..=bytes.len()]);
+    } else {
+        let _ = os::write_all_fd(fd, bytes);
+        let _ = os::write_all_fd(fd, b"\n");
     }
 }
 
@@ -319,10 +390,7 @@ pub(crate) fn eprint_fmt(args: core::fmt::Arguments<'_>) {
 /// result is ignored: a closed or failing standard error drops the line, as it does a panic's.
 /// A pipe with no reader still kills the program with SIGPIPE.
 fn eprint_bytes(bytes: &[u8]) {
-    let mut line = Vec::with_capacity(bytes.len() + 1);
-    line.extend_from_slice(bytes);
-    line.push(b'\n');
-    let _ = os::write_all_fd(2, &line);
+    eprint_bytes_to(2, bytes);
 }
 
 fn stdout_panic(error: OsError) -> ! {
@@ -371,29 +439,54 @@ pub extern "C" fn sisu_flush_stdout() {
 )]
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_panic(msg: *const u8, len: usize) -> ! {
-    // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_text`'s.
-    let msg = unsafe { raw_text(msg, len) };
-    if let Some((at, payload)) = msg.rsplit_once(": ") {
+    // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_bytes`'s.
+    let bytes = unsafe { raw_bytes(msg, len) };
+    if let Some((at, payload)) = rsplit_once_colon_space(bytes) {
         exit_with_panic(
-            format_args!("sisu: panic at {at}: "),
-            format_args!("{payload}"),
+            format_args!("sisu: panic at {}: ", LossyUtf8(at)),
+            format_args!("{}", LossyUtf8(payload)),
         )
     }
-    exit_with_panic(format_args!("sisu: panic at "), format_args!("{msg}"))
+    exit_with_panic(
+        format_args!("sisu: panic at "),
+        format_args!("{}", LossyUtf8(bytes)),
+    )
 }
 
-/// The `len` bytes at `msg` as text, each ill-formed sequence replaced by `U+FFFD`, for a
-/// panic line. The panic functions exit, so their tests run in a child process, out of Miri's
-/// reach; this function is what Miri checks of their reads.
+/// The `len` bytes at `msg`. The panic functions exit, so their tests run in a child process,
+/// out of Miri's reach; this function is what Miri checks of their reads.
 ///
 /// # Safety
 ///
 /// `msg` and `len` meet the contract of [`sisu_panic`].
 #[expect(unsafe_code, reason = "reads the raw pointer generated code passed")]
-unsafe fn raw_text<'a>(msg: *const u8, len: usize) -> Cow<'a, str> {
+unsafe fn raw_bytes<'a>(msg: *const u8, len: usize) -> &'a [u8] {
     // SAFETY: the caller upholds the contract above, which is exactly what `from_raw_parts`
     // requires for a `u8` slice.
-    String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(msg, len) })
+    unsafe { core::slice::from_raw_parts(msg, len) }
+}
+
+/// Displays bytes as UTF-8, replacing each ill-formed sequence with `U+FFFD`, without heap
+/// allocation.
+struct LossyUtf8<'a>(&'a [u8]);
+
+impl core::fmt::Display for LossyUtf8<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        for chunk in self.0.utf8_chunks() {
+            f.write_str(chunk.valid())?;
+            if !chunk.invalid().is_empty() {
+                f.write_str("\u{FFFD}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Splits `bytes` at the last occurrence of `b": "`. Both bytes are ASCII, so neither can
+/// appear inside a multi-byte UTF-8 sequence.
+fn rsplit_once_colon_space(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let pos = bytes.windows(2).rposition(|pair| pair == b": ")?;
+    Some((&bytes[..pos], &bytes[pos + 2..]))
 }
 
 /// Prints `sisu: panic at <at>: <msg>` to standard error and exits with code 101. Generated
@@ -414,20 +507,35 @@ pub unsafe extern "C" fn sisu_panic_message(
     msg: *const u8,
     msg_len: usize,
 ) -> ! {
-    // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_text`'s for
+    // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_bytes`'s for
     // the pair `at` and `at_len`.
-    let at = unsafe { raw_text(at, at_len) };
+    let at = LossyUtf8(unsafe { raw_bytes(at, at_len) });
     // SAFETY: the same contract gives it for the pair `msg` and `msg_len`.
-    let msg = unsafe { raw_text(msg, msg_len) };
+    let msg = LossyUtf8(unsafe { raw_bytes(msg, msg_len) });
     exit_with_panic(format_args!("sisu: panic at {at}: "), format_args!("{msg}"))
 }
 
-/// Indents continuation lines after `\n` by 9 spaces so they align under `  left:  ` / `  right: `.
-fn indent_after_newlines(text: &str) -> Cow<'_, str> {
-    if !text.contains('\n') {
-        return Cow::Borrowed(text);
+/// Displays bytes as lossy UTF-8, indenting continuation lines after `\n` by 9 spaces so they
+/// align under `  left:  ` and `  right: `, without heap allocation.
+struct IndentedLossyUtf8<'a>(&'a [u8]);
+
+impl core::fmt::Display for IndentedLossyUtf8<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        for chunk in self.0.utf8_chunks() {
+            let mut lines = chunk.valid().split('\n');
+            if let Some(first) = lines.next() {
+                f.write_str(first)?;
+                for rest in lines {
+                    f.write_str("\n         ")?;
+                    f.write_str(rest)?;
+                }
+            }
+            if !chunk.invalid().is_empty() {
+                f.write_str("\u{FFFD}")?;
+            }
+        }
+        Ok(())
     }
-    Cow::Owned(text.replace('\n', "\n         "))
 }
 
 /// Prints a plain assertion failure panic to standard error and exits with code 101.
@@ -451,9 +559,9 @@ pub unsafe extern "C" fn sisu_panic_assert(
     msg_len: usize,
 ) -> ! {
     // SAFETY: the caller upholds the `# Safety` contract above for `at` and `expr`.
-    let at = unsafe { raw_text(at, at_len) };
+    let at = LossyUtf8(unsafe { raw_bytes(at, at_len) });
     // SAFETY: the caller upholds the `# Safety` contract above for `expr`.
-    let expr = unsafe { raw_text(expr, expr_len) };
+    let expr = LossyUtf8(unsafe { raw_bytes(expr, expr_len) });
     if msg.is_null() {
         exit_with_panic(
             format_args!("sisu: panic at {at}: "),
@@ -461,7 +569,7 @@ pub unsafe extern "C" fn sisu_panic_assert(
         )
     }
     // SAFETY: `msg` is non-null, so the caller upholds the `# Safety` contract for `msg`.
-    let msg = unsafe { raw_text(msg, msg_len) };
+    let msg = LossyUtf8(unsafe { raw_bytes(msg, msg_len) });
     exit_with_panic(
         format_args!("sisu: panic at {at}: "),
         format_args!("assertion failed: {msg}"),
@@ -494,15 +602,13 @@ pub unsafe extern "C" fn sisu_panic_assert_cmp(
     right_len: usize,
 ) -> ! {
     // SAFETY: the caller upholds the `# Safety` contract above for `at`, `expr`, `left`, `right`.
-    let at = unsafe { raw_text(at, at_len) };
+    let at = LossyUtf8(unsafe { raw_bytes(at, at_len) });
     // SAFETY: the caller upholds the `# Safety` contract above for `expr`.
-    let expr = unsafe { raw_text(expr, expr_len) };
+    let expr = LossyUtf8(unsafe { raw_bytes(expr, expr_len) });
     // SAFETY: the caller upholds the `# Safety` contract above for `left`.
-    let left = unsafe { raw_text(left, left_len) };
+    let left = IndentedLossyUtf8(unsafe { raw_bytes(left, left_len) });
     // SAFETY: the caller upholds the `# Safety` contract above for `right`.
-    let right = unsafe { raw_text(right, right_len) };
-    let left = indent_after_newlines(&left);
-    let right = indent_after_newlines(&right);
+    let right = IndentedLossyUtf8(unsafe { raw_bytes(right, right_len) });
     if msg.is_null() {
         exit_with_panic(
             format_args!("sisu: panic at {at}: "),
@@ -510,7 +616,7 @@ pub unsafe extern "C" fn sisu_panic_assert_cmp(
         )
     }
     // SAFETY: `msg` is non-null, so the caller upholds the `# Safety` contract for `msg`.
-    let msg = unsafe { raw_text(msg, msg_len) };
+    let msg = LossyUtf8(unsafe { raw_bytes(msg, msg_len) });
     exit_with_panic(
         format_args!("sisu: panic at {at}: "),
         format_args!("assertion failed: {msg} ({expr})\n  left:  {left}\n  right: {right}"),
@@ -535,8 +641,8 @@ pub unsafe extern "C" fn sisu_panic_bounds(
     index: i64,
     length: i64,
 ) -> ! {
-    // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_text`'s.
-    let msg = unsafe { raw_text(msg, len) };
+    // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_bytes`'s.
+    let msg = LossyUtf8(unsafe { raw_bytes(msg, len) });
     exit_with_panic(
         format_args!("sisu: panic at {msg}: "),
         format_args!("index {index} out of bounds for length {length}"),
@@ -544,7 +650,7 @@ pub unsafe extern "C" fn sisu_panic_bounds(
 }
 
 /// Formats the panic message payload for an out-of-range shift amount into `buf`.
-fn format_shift_panic<'a>(buf: &'a mut [u8; 96], amount: i64, ty: &str) -> &'a str {
+fn format_shift_panic(buf: &mut [u8; 96], amount: i64, ty: impl core::fmt::Display) -> &str {
     let mut writer = text::BufWriter::new(buf);
     if write!(writer, "shift amount {amount} is out of range for {ty}").is_err() {
         return "shift amount out of range";
@@ -571,12 +677,12 @@ pub unsafe extern "C" fn sisu_panic_shift(
     ty: *const u8,
     ty_len: usize,
 ) -> ! {
-    // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_text`'s.
-    let msg = unsafe { raw_text(msg, len) };
-    // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_text`'s.
-    let ty = unsafe { raw_text(ty, ty_len) };
+    // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_bytes`'s.
+    let msg = LossyUtf8(unsafe { raw_bytes(msg, len) });
+    // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_bytes`'s.
+    let ty = LossyUtf8(unsafe { raw_bytes(ty, ty_len) });
     let mut buf = [0_u8; 96];
-    let payload = format_shift_panic(&mut buf, amount, &ty);
+    let payload = format_shift_panic(&mut buf, amount, ty);
     exit_with_panic(
         format_args!("sisu: panic at {msg}: "),
         format_args!("{payload}"),
@@ -602,38 +708,59 @@ const RANGE_HAS_END: i64 = 8;
 /// The value is a string, not an array.
 const RANGE_STRING: i64 = 16;
 
-/// The text of a range panic after `sisu: panic at <at>: `. `start` and `end` are the bounds as
-/// the program wrote them, with a missing start as 0; for the check `RANGE_INSIDE_CHARACTER`,
-/// `start` is the byte position. `len` is the length of the value.
-fn range_text(kind: i64, start: i64, end: i64, len: i64) -> String {
-    let inclusive = kind & RANGE_INCLUSIVE != 0;
-    match kind & RANGE_CHECK {
-        RANGE_NEGATIVE_START => format!("range start {start} is negative"),
-        RANGE_END_PAST_LENGTH if !inclusive => format!("range end {end} is past length {len}"),
-        RANGE_END_PAST_LENGTH if len > 0 => {
-            format!("range end {end} is past the last index {}", len - 1)
+/// The text of a range panic after `sisu: panic at <at>: `, formatted without heap allocation.
+/// `start` and `end` are the bounds as the program wrote them, with a missing start as 0; for the
+/// check `RANGE_INSIDE_CHARACTER`, `start` is the byte position. `len` is the length of the value.
+struct RangeText {
+    kind: i64,
+    start: i64,
+    end: i64,
+    len: i64,
+}
+
+impl core::fmt::Display for RangeText {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let inclusive = self.kind & RANGE_INCLUSIVE != 0;
+        match self.kind & RANGE_CHECK {
+            RANGE_NEGATIVE_START => write!(f, "range start {} is negative", self.start),
+            RANGE_END_PAST_LENGTH if !inclusive => {
+                write!(f, "range end {} is past length {}", self.end, self.len)
+            }
+            RANGE_END_PAST_LENGTH if self.len > 0 => {
+                write!(
+                    f,
+                    "range end {} is past the last index {}",
+                    self.end,
+                    self.len - 1
+                )
+            }
+            RANGE_END_PAST_LENGTH => {
+                let value = if self.kind & RANGE_STRING != 0 {
+                    "string"
+                } else {
+                    "array"
+                };
+                write!(
+                    f,
+                    "range end {} is past the end of an empty {value}",
+                    self.end
+                )
+            }
+            RANGE_START_PAST_END if self.kind & RANGE_HAS_END != 0 => {
+                write!(f, "range starts at {} but ends at {}", self.start, self.end)
+            }
+            RANGE_START_PAST_END => {
+                write!(f, "range start {} is past length {}", self.start, self.len)
+            }
+            RANGE_INSIDE_CHARACTER => write!(f, "byte {} is inside a character", self.start),
+            _ => unreachable!("the check of a range panic should be 0 to 3"),
         }
-        RANGE_END_PAST_LENGTH => {
-            let value = if kind & RANGE_STRING != 0 {
-                "string"
-            } else {
-                "array"
-            };
-            format!("range end {end} is past the end of an empty {value}")
-        }
-        RANGE_START_PAST_END if kind & RANGE_HAS_END != 0 => {
-            format!("range starts at {start} but ends at {end}")
-        }
-        RANGE_START_PAST_END => format!("range start {start} is past length {len}"),
-        RANGE_INSIDE_CHARACTER => format!("byte {start} is inside a character"),
-        _ => unreachable!("the check of a range panic should be 0 to 3"),
     }
 }
 
 /// Prints `sisu: panic at <at>: <text>` to standard error and exits with code 101. Generated
-/// code calls this for a range index that fails a check; `at` is the source location of the
-/// range, `kind` says which check failed and what the range looks like, and `start`, `end` and
-/// `len` give the numbers for the text ([`range_text`]).
+/// code calls this for a range index that fails a check. `at` is the source location, `kind`
+/// identifies the failed check, and `start`, `end`, and `len` format the text ([`RangeText`]).
 ///
 /// # Safety
 ///
@@ -651,11 +778,19 @@ pub unsafe extern "C" fn sisu_panic_range(
     end: i64,
     len: i64,
 ) -> ! {
-    // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_text`'s.
-    let at = unsafe { raw_text(at, at_len) };
+    // SAFETY: the caller upholds the `# Safety` contract above, which is `raw_bytes`'s.
+    let at = LossyUtf8(unsafe { raw_bytes(at, at_len) });
     exit_with_panic(
         format_args!("sisu: panic at {at}: "),
-        format_args!("{}", range_text(kind, start, end, len)),
+        format_args!(
+            "{}",
+            RangeText {
+                kind,
+                start,
+                end,
+                len
+            }
+        ),
     )
 }
 
@@ -663,19 +798,48 @@ pub unsafe extern "C" fn sisu_panic_range(
 /// keeps the default SIGPIPE action for standard output, but a report must reach its own
 /// exit code even when nothing reads a pipe. So SIGPIPE is ignored first, and a failed
 /// flush is not reported: it emptied the buffer, so the exit does not try again.
-fn flush_and_ignore_sigpipe() {
+pub(crate) fn flush_and_ignore_sigpipe() {
     os::ignore_sigpipe();
     let _ = with_stdout(Stdout::flush);
+}
+
+/// Hook installed by `sisu_test_init` so normal binaries do not link `test_support`.
+static REPORT_HOOK: SpinLock<Option<for<'a> fn(core::fmt::Arguments<'a>)>> = SpinLock::new(None);
+
+/// Installs or clears the panic report callback used by `sisu_test_init`.
+pub(crate) fn set_report_hook(hook: Option<for<'a> fn(core::fmt::Arguments<'a>)>) {
+    *REPORT_HOOK.lock() = hook;
+}
+
+/// Runs and clears the panic report callback installed by `sisu_test_init`.
+pub(crate) fn run_report_hook(payload: core::fmt::Arguments<'_>) {
+    let hook = REPORT_HOOK.lock().take();
+    if let Some(hook) = hook {
+        hook(payload);
+    }
 }
 
 fn exit_with_panic(prefix: core::fmt::Arguments<'_>, payload: core::fmt::Arguments<'_>) -> ! {
     // Earlier lines come out before the panic line.
     flush_and_ignore_sigpipe();
-    let mut payload_text = String::new();
-    let _ = payload_text.write_fmt(payload);
-    eprint_fmt(format_args!("{prefix}{payload_text}\n"));
-    test_support::finish_report(payload_text.as_bytes());
+    eprint_fmt(format_args!("{prefix}{payload}\n"));
+    run_report_hook(payload);
     os::exit(101)
+}
+
+/// Aborts after a fast-path allocation returns null. Writes the failure message to standard error
+/// without heap allocation, and aborts silently when `(size, align)` is not a valid `Layout`.
+#[cold]
+pub fn alloc_oom(size: usize, align: usize) -> ! {
+    if core::alloc::Layout::from_size_align(size, align).is_err() {
+        os::abort()
+    }
+    let mut line = [0_u8; 64];
+    let mut writer = text::BufWriter::new(&mut line);
+    let _ = writeln!(writer, "memory allocation of {size} bytes failed");
+    let len = writer.len();
+    let _ = os::write_all_fd(2, &line[..len]);
+    os::abort()
 }
 
 /// Aborts the process immediately. Exposed for the runtime archive crates' `rust_eh_personality`.
@@ -709,180 +873,17 @@ pub fn panic_abort_with_info(info: &core::panic::PanicInfo<'_>) -> ! {
     os::abort()
 }
 
-/// Validates a non-zero allocation layout, aborting on zero size or invalid alignment.
-fn checked_layout(size: usize, align: usize) -> Layout {
-    let Ok(layout) = Layout::from_size_align(size, align) else {
-        os::abort()
-    };
-    if size == 0 {
-        os::abort()
-    }
-    layout
-}
-
-/// Allocates `size` bytes aligned to `align` for a Sisu object. Generated code calls this
-/// to construct a class instance.
-///
-/// Aborts when `size` is 0 or `align` is not a power of two, or when the layout overflows
-/// `isize`; codegen never asks for any of these. Reports out-of-memory and aborts when the
-/// allocator returns null, so the result is never null.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name"
-)]
-#[cfg_attr(not(test), unsafe(no_mangle))]
-pub extern "C" fn sisu_alloc(size: usize, align: usize) -> *mut u8 {
-    let layout = checked_layout(size, align);
-    // SAFETY: `layout` has a non-zero size, which `alloc` requires.
-    let ptr = unsafe { alloc(layout) };
-    if ptr.is_null() {
-        alloc_oom(layout.size(), layout.align())
-    }
-    LIVE.store(LIVE.load(Relaxed).wrapping_add(1), Relaxed);
-    ptr
-}
-
-/// Aborts after a fast-path allocation returns null. Writes the failure message to standard error
-/// without heap allocation, and aborts silently when `(size, align)` is not a valid `Layout`.
-#[cold]
-pub fn alloc_oom(size: usize, align: usize) -> ! {
-    if Layout::from_size_align(size, align).is_err() {
-        os::abort()
-    }
-    let mut line = [0_u8; 64];
-    let mut writer = text::BufWriter::new(&mut line);
-    let _ = writeln!(writer, "memory allocation of {size} bytes failed");
-    let len = writer.len();
-    let _ = os::write_all_fd(2, &line[..len]);
-    os::abort()
-}
-
-/// Frees an object that `sisu_alloc`, `sisu_alloc_small`, `sisu_alloc_fast`, or
-/// `sisu_alloc_zeroed` returned.
-/// Generated code calls this when `--rc-checks` is on or alignment exceeds 8 bytes.
-///
-/// # Safety
-///
-/// - `ptr` came from an allocator in the linked runtime with these `size` and `align`.
-/// - `ptr` is not used after this call.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
-)]
-#[cfg_attr(not(test), unsafe(no_mangle))]
-pub unsafe extern "C" fn sisu_free(ptr: *mut u8, size: usize, align: usize) {
-    // SAFETY: `sisu_alloc` accepted `size` and `align` as a valid layout, and the caller
-    // passes the same two values.
-    let layout = unsafe { Layout::from_size_align_unchecked(size, align) };
-    // SAFETY: the caller upholds the `# Safety` contract above: `ptr` was allocated with
-    // `layout` and is not used again.
-    unsafe { dealloc(ptr, layout) };
-    LIVE.store(LIVE.load(Relaxed).wrapping_sub(1), Relaxed);
-}
-
-/// Grows or shrinks an object that `sisu_alloc`, `sisu_alloc_small`, `sisu_alloc_fast`,
-/// `sisu_alloc_zeroed`, or `sisu_realloc` returned to `new_size` bytes, keeping its first
-/// `min(old_size, new_size)` bytes. Generated code calls this to grow a string's block, and an
-/// array's block when `push` finds it full. The object stays one object, so the live count does
-/// not change.
-///
-/// Aborts when `new_size` is 0 or the new layout overflows `isize`, as `sisu_alloc` does.
-/// Calls `alloc_oom` to report out-of-memory and abort when the allocator returns null, so the
-/// result is never null.
-///
-/// # Safety
-///
-/// - `ptr` came from an allocator of the linked runtime (`sisu_alloc`, `sisu_alloc_small`,
-///   `sisu_alloc_fast`, `sisu_alloc_zeroed`, or `sisu_realloc`) with `old_size` and `align`.
-/// - `ptr` is not used after this call.
-#[expect(
-    unsafe_code,
-    reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
-)]
-#[cfg_attr(not(test), unsafe(no_mangle))]
-pub unsafe extern "C" fn sisu_realloc(
-    ptr: *mut u8,
-    old_size: usize,
-    align: usize,
-    new_size: usize,
-) -> *mut u8 {
-    let new_layout = checked_layout(new_size, align);
-    // SAFETY: the block was allocated with `old_size` and `align`, which `sisu_alloc` or an
-    // earlier `sisu_realloc` accepted as a valid layout.
-    let layout = unsafe { Layout::from_size_align_unchecked(old_size, align) };
-    // SAFETY: the caller upholds the `# Safety` contract above, and `new_size` is non-zero and
-    // valid with `align`, as `new_layout` proves.
-    let grown = unsafe { realloc(ptr, layout, new_size) };
-    if grown.is_null() {
-        alloc_oom(new_layout.size(), new_layout.align())
-    }
-    grown
-}
-
-/// Exit code for a reference-count check failure under `--rc-checks`.
-const RC_CHECK_EXIT: i32 = 102;
-
-/// Exits with code 102 when any object is still live. Programs compiled with
-/// `--rc-checks` call this on a normal exit to detect leaks.
-#[cfg_attr(
-    not(test),
-    expect(
-        unsafe_code,
-        reason = "generated code calls this function by its unmangled symbol name"
-    )
-)]
-#[cfg_attr(not(test), unsafe(no_mangle))]
-pub extern "C" fn sisu_rc_check_exit() {
-    let live = LIVE.load(Relaxed);
-    if live != 0 {
-        // The flush is a no-op here (`main` already flushed); the call ignores SIGPIPE.
-        flush_and_ignore_sigpipe();
-        eprint_fmt(format_args!(
-            "sisu: rc check: live objects at exit: {live}\n"
-        ));
-        os::exit(RC_CHECK_EXIT);
-    }
-}
-
-/// Reports a reference-count fault and exits with code 102. Kind 0 is a retain of an
-/// object whose count is 0, kind 1 a release of one, kind 2 a read of a local after it was
-/// moved. Codegen names the kinds `RC_FAULT_RETAIN`, `RC_FAULT_RELEASE` and `RC_FAULT_MOVED`
-/// in `crates/sisuc/src/codegen/abi.rs`.
-#[cfg_attr(
-    not(test),
-    expect(
-        unsafe_code,
-        reason = "generated code calls this function by its unmangled symbol name"
-    )
-)]
-#[cfg_attr(not(test), unsafe(no_mangle))]
-pub extern "C" fn sisu_rc_fault(kind: u32) -> ! {
-    flush_and_ignore_sigpipe();
-    match kind {
-        0 => eprint_fmt(format_args!(
-            "sisu: rc check: retain of an object whose count is 0\n"
-        )),
-        1 => eprint_fmt(format_args!(
-            "sisu: rc check: release of an object whose count is 0\n"
-        )),
-        2 => eprint_fmt(format_args!(
-            "sisu: rc check: read of a local after it was moved\n"
-        )),
-        other => eprint_fmt(format_args!("sisu: rc check: fault {other}\n")),
-    }
-    os::exit(RC_CHECK_EXIT)
-}
-
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::{
-        BUFFER_CAPACITY, RANGE_END_PAST_LENGTH, RANGE_HAS_END, RANGE_INCLUSIVE,
-        RANGE_INSIDE_CHARACTER, RANGE_NEGATIVE_START, RANGE_START_PAST_END, RANGE_STRING, RESERVED,
-        Sink, Stdout, alloc_oom, os, range_text, raw_text, sisu_alloc, sisu_eprint_bool,
-        sisu_eprint_f64, sisu_eprint_int, sisu_flush_stdout, sisu_free, sisu_panic_bounds,
-        sisu_panic_range, sisu_print_bool, sisu_print_f64, sisu_print_int, sisu_rc_check_exit,
-        sisu_rc_fault, sisu_realloc, with_stdout,
+        BUFFER_CAPACITY, IndentedLossyUtf8, LossyUtf8, RANGE_END_PAST_LENGTH, RANGE_HAS_END,
+        RANGE_INCLUSIVE, RANGE_INSIDE_CHARACTER, RANGE_NEGATIVE_START, RANGE_START_PAST_END,
+        RANGE_STRING, RESERVED, RangeText, Sink, Stdout, alloc_oom, os, raw_bytes,
+        rsplit_once_colon_space, sisu_alloc, sisu_eprint_bool, sisu_eprint_f64, sisu_eprint_int,
+        sisu_flush_stdout, sisu_free, sisu_panic_bounds, sisu_panic_range, sisu_print_bool,
+        sisu_print_f64, sisu_print_int, sisu_rc_check_exit, sisu_rc_fault, sisu_realloc,
+        with_stdout,
     };
     use crate::text::{sisu_eprint_char, sisu_eprint_str};
     use std::io::Read;
@@ -1113,7 +1114,7 @@ mod tests {
     /// bytes are checked here; the stderr bytes only by `eprint_writes_each_type_and_a_newline`.
     #[expect(unsafe_code, reason = "the test calls unsafe extern functions")]
     #[test]
-    fn str_output_reads_len_bytes() {
+    fn str_output_should_read_len_bytes() {
         let text = b"a\0b";
         // SAFETY: the pointer is non-null and readable for the length of `text`.
         unsafe { crate::text::sisu_print_str(text.as_ptr(), text.len()) };
@@ -1125,27 +1126,49 @@ mod tests {
         unsafe { sisu_eprint_str([].as_ptr(), 0) };
         // A terminal gets each line at once; otherwise both lines wait in the buffer.
         with_stdout(|out| {
-            let line_buffered = out.sink.as_ref().is_some_and(|sink| sink.line_buffered);
+            let line_buffered = out.sink.line_buffered;
             assert!(
-                line_buffered || out.buffer.ends_with(b"a\0b\n\n"),
+                line_buffered || out.buffer[..out.len].ends_with(b"a\0b\n\n"),
                 "{:?}",
-                out.buffer
+                &out.buffer[..out.len]
             );
         });
     }
 
-    /// `raw_text` reads exactly `len` bytes, for a nonempty and an empty message, and
-    /// replaces an ill-formed byte. Under Miri this checks the panic functions' reads.
+    /// `raw_bytes` and `LossyUtf8` read exactly `len` bytes, for a nonempty and an empty message,
+    /// and replace an ill-formed byte. Under Miri this checks the panic functions' reads.
     #[expect(unsafe_code, reason = "the test calls an unsafe function")]
     #[test]
-    fn raw_text_reads_len_bytes() {
+    fn raw_bytes_and_lossy_utf8_should_read_len_bytes() {
         let msg = b"f.sisu:3:7\xFF";
         // SAFETY: the pointer is non-null and readable for the length of `msg`.
-        let text = unsafe { raw_text(msg.as_ptr(), msg.len()) };
+        let raw = unsafe { raw_bytes(msg.as_ptr(), msg.len()) };
+        let text = format!("{}", LossyUtf8(raw));
         // SAFETY: the pointer is non-null, and the length is 0, so nothing is read.
-        let empty = unsafe { raw_text([].as_ptr(), 0) };
+        let empty_raw = unsafe { raw_bytes([].as_ptr(), 0) };
+        let empty = format!("{}", LossyUtf8(empty_raw));
         assert_eq!(text, "f.sisu:3:7\u{FFFD}");
         assert_eq!(empty, "");
+    }
+
+    #[test]
+    fn rsplit_once_colon_space_should_match_last_separator_on_raw_bytes() {
+        assert_eq!(
+            rsplit_once_colon_space(b"f.sisu:2:5: boom"),
+            Some((&b"f.sisu:2:5"[..], &b"boom"[..]))
+        );
+        assert_eq!(
+            rsplit_once_colon_space(b"a: : b"),
+            Some((&b"a: "[..], &b"b"[..]))
+        );
+        assert_eq!(
+            rsplit_once_colon_space(b"\xFF: \xFE"),
+            Some((&b"\xFF"[..], &b"\xFE"[..]))
+        );
+        assert_eq!(rsplit_once_colon_space(b": "), Some((&b""[..], &b""[..])));
+        assert_eq!(rsplit_once_colon_space(b"boom"), None);
+        assert_eq!(rsplit_once_colon_space(b""), None);
+        assert_eq!(rsplit_once_colon_space(b":"), None);
     }
 
     #[test]
@@ -1222,6 +1245,10 @@ mod tests {
     /// GIVEN each check of a range, with and without `..=`, with and without an end
     /// WHEN `range_text` gives its text, on an empty and a full value
     /// THEN each text is the spec's, with the bounds as the program wrote them
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single table covering every range panic variant"
+    )]
     #[test]
     fn range_text_should_give_each_kind_its_text() {
         let (inclusive, end, string) = (RANGE_INCLUSIVE, RANGE_HAS_END, RANGE_STRING);
@@ -1318,7 +1345,13 @@ mod tests {
             ),
         ];
         for (kind, (start, end, len), want) in table {
-            assert_eq!(range_text(kind, start, end, len), want, "kind {kind}");
+            let text = RangeText {
+                kind,
+                start,
+                end,
+                len,
+            };
+            assert_eq!(text.to_string(), want, "kind {kind}");
         }
     }
 
@@ -1596,29 +1629,83 @@ mod tests {
         assert!(out.stdout.windows(want.len()).any(|w| w == want));
     }
 
-    /// Bytes that fit, with their newline, join the buffer; longer ones go straight out, so
-    /// the buffer keeps its one allocation.
+    /// Bytes that fit, with their newline, join the fixed buffer; longer lines bypass it without
+    /// growing the buffer.
     #[test]
-    fn append_bytes_never_outgrows_the_buffer() {
+    fn append_bytes_should_never_outgrow_the_buffer() {
         let mut out = Stdout {
-            buffer: Vec::with_capacity(RESERVED),
-            sink: Some(Sink {
-                file: None,
-                line_buffered: false,
-            }),
+            buffer: [0; RESERVED],
+            len: 0,
+            opened: true,
+            sink: Sink::empty(),
         };
         out.append_bytes(b"ab").expect("a closed sink drops output");
-        assert_eq!(out.buffer, b"ab\n");
+        assert_eq!(&out.buffer[..out.len], b"ab\n");
         // One byte too many to fit beside the newline.
         out.append_bytes(&[b'x'; RESERVED - 3])
             .expect("a closed sink drops output");
-        assert_eq!(out.buffer, b"\n");
-        assert_eq!(out.buffer.capacity(), RESERVED);
+        assert_eq!(&out.buffer[..out.len], b"\n");
         // Fits, and takes the buffer past `BUFFER_CAPACITY`, which writes it out.
         out.append_bytes(&[b'x'; BUFFER_CAPACITY])
             .expect("a closed sink drops output");
-        assert_eq!(out.buffer, b"");
-        assert_eq!(out.buffer.capacity(), RESERVED);
+        assert_eq!(out.len, 0);
+    }
+
+    /// GIVEN an empty fixed `Stdout` buffer
+    /// WHEN a piece of length `RESERVED - 1`, a piece of length `RESERVED`, and a flush run
+    /// THEN exact-fit lines flush with the newline, oversized pieces bypass the buffer, and flush
+    /// clears `len`
+    #[test]
+    fn stdout_fixed_buffer_should_handle_exact_and_oversized_pieces() {
+        let (mut reader, writer) = std::io::pipe().expect("a pipe should open");
+        #[expect(
+            unsafe_code,
+            reason = "transfers ownership of a raw fd from `PipeWriter`"
+        )]
+        // SAFETY: `writer.into_raw_fd()` transfers unique ownership of an open pipe descriptor.
+        let fd = unsafe { os::OwnedFd::from_raw_fd(writer.into_raw_fd()) };
+        let mut out = Stdout {
+            buffer: [0; RESERVED],
+            len: 0,
+            opened: true,
+            sink: Sink {
+                file: Some(fd),
+                line_buffered: false,
+            },
+        };
+        let mut expected = Vec::new();
+        // Spawn a reader thread so writes larger than the pipe buffer never block.
+        let handle = std::thread::spawn(move || {
+            let mut got = Vec::new();
+            reader
+                .read_to_end(&mut got)
+                .expect("the pipe should return all written bytes");
+            got
+        });
+
+        let exact = [b'a'; RESERVED - 1];
+        out.append_bytes(&exact)
+            .expect("exact-fit line should write out");
+        assert_eq!(out.len, 0, "exact-fit line should flush the buffer");
+        expected.extend_from_slice(&exact);
+        expected.push(b'\n');
+
+        let full = [b'b'; RESERVED];
+        out.append_piece(&full)
+            .expect("full-size piece should bypass the buffer");
+        assert_eq!(out.len, 0, "bypassed piece should leave len at 0");
+        expected.extend_from_slice(&full);
+
+        out.append_piece(b"tail")
+            .expect("short piece should buffer");
+        assert_eq!(&out.buffer[..out.len], b"tail");
+        out.flush().expect("flush should drain buffered bytes");
+        assert_eq!(out.len, 0, "flush should clear len to 0");
+        expected.extend_from_slice(b"tail");
+
+        drop(out);
+        let got = handle.join().expect("reader thread should finish");
+        assert_eq!(got, expected, "stdout bytes should match in order");
     }
 
     /// On a terminal, each line is written out at once, not when the buffer is full.
@@ -1632,15 +1719,17 @@ mod tests {
         // SAFETY: `writer.into_raw_fd()` transfers unique ownership of an open pipe descriptor.
         let fd = unsafe { os::OwnedFd::from_raw_fd(writer.into_raw_fd()) };
         let mut out = Stdout {
-            buffer: Vec::with_capacity(RESERVED),
-            sink: Some(Sink {
+            buffer: [0; RESERVED],
+            len: 0,
+            opened: true,
+            sink: Sink {
                 file: Some(fd),
                 line_buffered: true,
-            }),
+            },
         };
         out.append_bytes(b"ab")
             .expect("the pipe should take a line");
-        assert_eq!(out.buffer, b"", "the line should have gone out");
+        assert_eq!(out.len, 0, "the line should have gone out");
         // The reader sees the end of the pipe, not a wait, when the line was lost.
         drop(out);
         let mut line = [0; 3];
@@ -1648,6 +1737,63 @@ mod tests {
             .read_exact(&mut line)
             .expect("the line should be in the pipe");
         assert_eq!(&line, b"ab\n");
+    }
+
+    /// GIVEN short (< 512 B) and long (> 512 B) formatted outputs
+    /// WHEN `eprint_fmt_to` writes them to a pipe
+    /// THEN all bytes arrive intact across multiple chunks without truncation
+    #[cfg(not(miri))]
+    #[test]
+    fn eprint_fmt_should_write_short_and_long_output_without_truncation() {
+        let short = "short line\n";
+        let long_body = "x".repeat(super::STDERR_BUF_CAPACITY * 2 + 37);
+        let expected = format!("{short}prefix:{long_body}:suffix\n");
+        let (mut reader, writer) = std::io::pipe().expect("a pipe should open");
+        let fd = writer.as_raw_fd();
+        let handle = std::thread::spawn(move || {
+            let mut got = Vec::new();
+            reader
+                .read_to_end(&mut got)
+                .expect("the pipe should return all formatted bytes");
+            got
+        });
+        super::eprint_fmt_to(fd, format_args!(""));
+        super::eprint_fmt_to(fd, format_args!("{short}"));
+        super::eprint_fmt_to(fd, format_args!("prefix:{long_body}:suffix\n"));
+        drop(writer);
+        let got = handle.join().expect("reader thread should finish");
+        assert_eq!(got, expected.as_bytes());
+    }
+
+    /// GIVEN byte slices below and at or above `EPRINT_LINE_CAP`
+    /// WHEN `eprint_bytes_to` writes them to a pipe
+    /// THEN each slice is delivered followed by a newline without heap allocation
+    #[cfg(not(miri))]
+    #[test]
+    fn eprint_bytes_should_write_short_and_long_lines_with_newline() {
+        let short = b"hello";
+        let boundary = vec![b'y'; super::EPRINT_LINE_CAP - 1];
+        let long = vec![b'z'; super::EPRINT_LINE_CAP + 123];
+        let mut expected = Vec::new();
+        for slice in [short.as_slice(), boundary.as_slice(), long.as_slice()] {
+            expected.extend_from_slice(slice);
+            expected.push(b'\n');
+        }
+        let (mut reader, writer) = std::io::pipe().expect("a pipe should open");
+        let fd = writer.as_raw_fd();
+        let handle = std::thread::spawn(move || {
+            let mut got = Vec::new();
+            reader
+                .read_to_end(&mut got)
+                .expect("the pipe should return all line bytes");
+            got
+        });
+        super::eprint_bytes_to(fd, short);
+        super::eprint_bytes_to(fd, &boundary);
+        super::eprint_bytes_to(fd, &long);
+        drop(writer);
+        let got = handle.join().expect("reader thread should finish");
+        assert_eq!(got, expected);
     }
 
     /// A standard output that is open but cannot be duplicated (EMFILE) is a failed write,
@@ -2035,10 +2181,20 @@ mod tests {
 
     #[test]
     fn indent_after_newlines_should_indent_continuations_by_nine_spaces() {
-        assert_eq!(super::indent_after_newlines("single"), "single");
+        assert_eq!(format!("{}", IndentedLossyUtf8(b"single")), "single");
         assert_eq!(
-            super::indent_after_newlines("a\nb\nc"),
+            format!("{}", IndentedLossyUtf8(b"a\nb\nc")),
             "a\n         b\n         c"
         );
+        assert_eq!(
+            format!("{}", IndentedLossyUtf8(b"\xFF\na")),
+            "\u{FFFD}\n         a"
+        );
+        assert_eq!(format!("{}", IndentedLossyUtf8(b"a\n")), "a\n         ");
+        assert_eq!(
+            format!("{}", IndentedLossyUtf8(b"a\xFF\nb")),
+            "a\u{FFFD}\n         b"
+        );
+        assert_eq!(format!("{}", IndentedLossyUtf8(b"")), "");
     }
 }

@@ -11,7 +11,6 @@ crates/runtime/src/lib.rs::alloc_aborts_on_zero_size
 crates/runtime/src/lib.rs::alloc_aborts_when_layout_overflows
 crates/runtime/src/lib.rs::alloc_and_free_round_trip
 crates/runtime/src/lib.rs::alloc_honours_an_alignment_above_the_allocator_default
-crates/runtime/src/lib.rs::append_bytes_never_outgrows_the_buffer
 crates/runtime/src/lib.rs::check_exit_passes_when_balanced
 crates/runtime/src/lib.rs::check_exit_reports_live_objects
 crates/runtime/src/lib.rs::check_exit_reports_when_stderr_is_a_closed_pipe
@@ -22,14 +21,12 @@ crates/runtime/src/lib.rs::panic_bounds_exits_101_when_stderr_fails
 crates/runtime/src/lib.rs::print_char_writes_utf8
 crates/runtime/src/lib.rs::print_panics_when_standard_output_cannot_be_duplicated
 crates/runtime/src/lib.rs::print_str_writes_bytes_in_order
-crates/runtime/src/lib.rs::raw_text_reads_len_bytes
 crates/runtime/src/lib.rs::rc_fault_exits_102
 crates/runtime/src/lib.rs::rc_fault_flushes_buffered_output
 crates/runtime/src/lib.rs::rc_fault_reports_when_the_stdout_flush_fails
 crates/runtime/src/lib.rs::realloc_aborts_on_zero_size
 crates/runtime/src/lib.rs::realloc_aborts_when_layout_overflows
 crates/runtime/src/lib.rs::realloc_keeps_bytes
-crates/runtime/src/lib.rs::str_output_reads_len_bytes
 crates/runtime/src/lib.rs::utf8_aborts_on_invalid_bytes
 crates/runtime/src/lib.rs::utf8_aborts_on_invalid_scalar
 crates/runtime/src/stdin.rs::lines_end_after_a_partial_line_is_sticky
@@ -41,7 +38,6 @@ crates/runtime/src/stdin.rs::lines_repair_an_invalid_byte
 crates/runtime/src/stdin.rs::lines_repair_whole_line
 crates/runtime/src/stdin.rs::lines_strip_endings
 crates/runtime/src/text.rs::pad
-crates/runtime/src/text.rs::repair_maximal_subparts
 crates/runtime/src/text.rs::str_compare_orders_bytes
 crates/runtime/src/text.rs::utf8_count_of_empty
 crates/runtime/src/text.rs::utf8_decode_values

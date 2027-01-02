@@ -194,10 +194,11 @@ impl<'ctx> Codegen<'ctx, '_> {
             return joined;
         }
         // The length is the sum here and not the one in `joined`, so that LLVM sees it: a length
-        // read from the result of the call is opaque. The sum cannot wrap, as in the helper.
+        // read from the result of the call is opaque. The sum cannot wrap signed or unsigned, as
+        // in the helper; `nsw` keeps signed bounds checks on non-negative indices foldable.
         let len = self
             .builder
-            .build_int_nuw_add(lhs_len, rhs_len, "needed")
+            .build_int_nsw_add(lhs_len, rhs_len, "needed")
             .expect(POSITIONED);
         self.make_value(self.value_block(joined), data, len)
     }
