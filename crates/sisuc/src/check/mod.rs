@@ -961,8 +961,6 @@ struct Checker<'src> {
     leaves: LeafAnswers,
     /// The classes and enums whose queries went past `CONFORMS_DEPTH_LIMIT` and were reported.
     too_deep: FxHashSet<Holder>,
-    /// The `FuncId` of `main` when it returns `unit | E`, so `check_with_mode` builds `$entry`.
-    failing_main: Option<tir::FuncId>,
     /// The language interfaces, found by name once the prelude's names are collected.
     lang: tir::LangInterfaces,
     /// The state of the root query of `conforms` that is open, if one is.
@@ -1730,7 +1728,7 @@ pub(crate) fn check_with_mode<'src>(
     for d in payload_limit::diagnostics(&checker.lowered_enums, &checker.lowered_structs, &[]) {
         checker.diagnostics.error(d);
     }
-    checker.check_main(&declared, &program.broken, mode, has_broken_test_attr);
+    let failing_main = checker.check_main(&declared, &program.broken, mode, has_broken_test_attr);
     checker.closures.reset(declared.len() + defaults.len());
     // Every body is checked, so this collects into a `Vec` before it gives up on a `None`.
     let mut functions: Vec<_> = (declared.iter().enumerate())
@@ -1802,7 +1800,7 @@ pub(crate) fn check_with_mode<'src>(
     diagnostics.extend(checker.unused_mut_selves());
     diagnostics.extend(checker.unused_mut_params());
     diagnostics.sort_by_key(order);
-    let failing_main_info = match (checker.failing_main, failed) {
+    let failing_main_info = match (failing_main, failed) {
         (Some(main_id), false) => functions[main_id.0]
             .as_ref()
             .and_then(|main_fn| checker.failing_main_info(main_fn.ret))
@@ -2004,7 +2002,6 @@ impl<'src> Checker<'src> {
             conformed: FxHashMap::default(),
             leaves: FxHashMap::default(),
             too_deep: FxHashSet::default(),
-            failing_main: None,
             lang: tir::LangInterfaces::default(),
             open: conformance::Open::default(),
             unbuilt: Vec::new(),
@@ -3429,13 +3426,15 @@ impl Checker<'_> {
     /// Reports a missing `main`, or one that takes anything but nothing or one `[string]`, or
     /// that returns a value. A `main` rejected as defined twice is not missing, and a type in
     /// its signature that did not resolve is not wrong: each error is reported already.
+    ///
+    /// Returns the `FuncId` of `main` when it returns `unit | E`.
     fn check_main(
         &mut self,
         declared: &[(&ast::Function, SelfType)],
         broken: &[ast::Broken],
         mode: tir::CompileMode,
         has_broken_test_attr: bool,
-    ) {
+    ) -> Option<tir::FuncId> {
         let has_test = self.signatures[..self.prelude.funcs]
             .iter()
             .any(|sig| sig.facts.test.is_some())
@@ -3451,17 +3450,18 @@ impl Checker<'_> {
                 if needed {
                     self.error(DiagnosticKind::NoMain);
                 }
+                None
             }
-            Some(Declared::Poisoned(_)) => {}
+            Some(Declared::Poisoned(_)) => None,
             Some(Declared::Known(id)) => {
                 let main = declared[id.0].0;
                 if !main.type_params.is_empty() {
                     self.main_type_params(main);
-                    return;
+                    return None;
                 }
                 let Signature { params, ret, .. } = &self.signatures[id.0];
                 if params.iter().any(Option::is_none) || ret.is_none() {
-                    return;
+                    return None;
                 }
                 let args = Some(Type::array(Type::STRING));
                 let takes = params.is_empty() || *params == [args];
@@ -3478,8 +3478,11 @@ impl Checker<'_> {
                         at,
                         form: MainForm::Signature { ret_wrong: takes },
                     });
+                    None
                 } else if *ret != Some(Type::UNIT) {
-                    self.failing_main = Some(id);
+                    Some(id)
+                } else {
+                    None
                 }
             }
         }
