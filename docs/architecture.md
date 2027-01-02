@@ -728,7 +728,8 @@ information, so `-Wl,-S` skips the runtime archive's own. `-Wl,--gc-sections`
 drops uncalled sections of that archive. The
 temporary files are removed whether or not the link succeeds.
 
-**Runtime** (`crates/runtime`). A Rust library with a C ABI. The two static
+**Runtime** (`crates/runtime`). A `#![no_std]` Rust library with a C ABI, built
+over `alloc` and direct libc calls. The two static
 archives `sisu-runtime-mimalloc` and `sisu-runtime-system` link it, and every
 program links one of them. Generated code calls it to print values, to read
 lines, to panic and to allocate and free boxes, arrays and strings:
