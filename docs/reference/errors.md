@@ -1,6 +1,6 @@
 # Errors and Result
 
-Parts of this page are built today: `Error`, `Convert`, `T | E`, `fail`, `?`, `?.` on results, and `??` on results. Plain values as one-layer `Ok` and `main() -> unit | E` work too. So do result patterns ([E0131](../diagnostics/E0131.md)), one-error-type checks ([E0207](../diagnostics/E0207.md), [E0208](../diagnostics/E0208.md)), unused results ([E0209](../diagnostics/E0209.md)), failure checks ([E0213](../diagnostics/E0213.md) to [E0216](../diagnostics/E0216.md)), and print warnings ([W0015](../diagnostics/W0015.md)). The `sisu pending` examples below still need `i64(string)`, `read_file`, `write_file`, `IoError`, `AnyError`, `.context()`, error return traces, or `@from`. See [Results today](types.md#results-today) for more examples that run today.
+Parts of this page are built today: `Error`, `Convert`, `T | E`, `fail`, `?`, `?.` on results, and `??` on results. Plain values as one-layer `Ok`, `main() -> unit | E`, `IoError`, `read_file`, `write_file`, and string-to-integer parsing work too. So do result patterns ([E0131](../diagnostics/E0131.md)), one-error-type checks ([E0207](../diagnostics/E0207.md), [E0208](../diagnostics/E0208.md)), unused results ([E0209](../diagnostics/E0209.md)), failure checks ([E0213](../diagnostics/E0213.md) to [E0216](../diagnostics/E0216.md)), and print warnings ([W0015](../diagnostics/W0015.md)). The `sisu pending` examples below still need `AnyError`, `.context()`, or `@from`. Error return traces are not built yet either. See [Results today](types.md#results-today) for more examples that run today.
 
 A function that can fail says so in its return type. The type `T | E` holds a *success* of the type `T`, or a *failure* of the *error type* `E`. A value of that type is a *result*.
 
@@ -288,14 +288,14 @@ fn main() {
 
 A result that the program does not use is an error ([E0209](../diagnostics/E0209.md)). It replaces the warning for an unused value ([W0004](../diagnostics/W0004.md)). To ignore a result on purpose, write `let _ = e`.
 
-```sisu pending
+```sisu
 fn save(path: string, text: string) -> unit | IoError {
     write_file(path, text)
 }
 
 fn main() {
     // The result of `save` may be a failure and is not used.
-    save("out.txt", "text")
+    save("out.txt", "text")            // error[E0209]
     // This ignores it on purpose.
     let _ = save("out.txt", "text")
 }

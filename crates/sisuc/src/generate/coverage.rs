@@ -258,10 +258,6 @@ const EXCLUDED: &[(&str, &str)] = &[
         "tir::FileOp::Reason",
         "a prelude-only intrinsic for host file I/O",
     ),
-    (
-        "tir::ExprKind::Lines",
-        "string `lines()` is not emitted by the random generator yet",
-    ),
 ];
 
 /// The receivers of the built-in methods `check/number.rs` does not list, by their typed
@@ -277,6 +273,7 @@ const RECEIVERS: &[(&str, &[&str])] = &[
         ],
     ),
     ("tir::ExprKind::Words", &["String"]),
+    ("tir::ExprKind::Lines", &["String"]),
     ("tir::ExprKind::FromChars", &["Array"]),
     // A range index, and a string's `get`, which is a `Slice` that cannot fail.
     ("tir::ExprKind::Slice", &["String", "Array"]),
@@ -1157,6 +1154,14 @@ fn universe() -> FxHashSet<String> {
             kind_name(rule.from),
             kind_name(rule.to)
         ));
+    }
+    for to in NumberType::ACTIVE {
+        if let NumberType::Int(to_int) = to {
+            universe.insert(format!(
+                "tir::ExprKind::Convert from String to {}",
+                kind_name(to_int.ty())
+            ));
+        }
     }
     for from in NumberType::ACTIVE {
         let NumberType::Int(from) = from else {
@@ -7982,13 +7987,14 @@ fn a_fill_counts_each_copy() {
 
 #[test]
 fn a_split_should_count_what_its_parts_can_take() {
-    // Of `n` chars, `chars` gives `n` chars, `bytes` up to `4 * n` bytes, `words` up to `n`
-    // chars in `n + 1` words at most.
+    // Of `n` chars, `chars` gives `n` and `bytes` up to `4 * n`. `words` gives up to `n + 1`
+    // words, and `lines` up to `n` lines.
     type Size = fn(u64) -> u64;
-    let splits: [(Ty, &str, Size); 3] = [
+    let splits: [(Ty, &str, Size); 4] = [
         (Ty::Char, "chars", |n| n),
         (Ty::Int(IntType::U8), "bytes", |n| 4 * n),
         (Ty::String, "words", |n| n + 1),
+        (Ty::String, "lines", |n| n),
     ];
     for (element, method, size_of) in splits {
         let mut seen = 0;

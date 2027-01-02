@@ -6234,3 +6234,147 @@ fn each_run_should_start_from_a_fresh_copy() {
         );
     }
 }
+
+struct TotalsCase {
+    args: &'static [&'static str],
+    exit: i32,
+    stderr: &'static str,
+    report: Option<(&'static str, &'static str)>,
+    absent: &'static str,
+}
+
+fn check_totals_output(label: &str, out: &Output, scratch: &Path, case: &TotalsCase, stderr: bool) {
+    let vg_stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(case.exit), "{label}: {vg_stderr}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "", "{label}");
+    if stderr {
+        assert_eq!(vg_stderr, case.stderr, "{label}");
+    }
+    if let Some((out_rel, out_content)) = case.report {
+        assert_eq!(
+            fs::read_to_string(scratch.join(out_rel)).expect("reads report file"),
+            out_content,
+            "{label}"
+        );
+    } else {
+        assert!(
+            !scratch.join(case.absent).exists(),
+            "{label}: `{}` should not exist",
+            case.absent
+        );
+    }
+}
+
+fn copy_totals_inputs(src: &Path, dst: &Path) {
+    for entry in fs::read_dir(src).expect("reads totals.files") {
+        let entry = entry.expect("reads totals.files entry");
+        fs::copy(entry.path(), dst.join(entry.file_name()))
+            .expect("copies input file into scratch directory");
+    }
+}
+
+/// GIVEN `tests/run/totals.sisu` and its input files in a fresh scratch directory
+/// WHEN the program runs with each argument list, with and without `-O2`, with `--rc-checks`,
+/// and under Valgrind
+/// THEN it exits with the expected code, writes the expected stderr, and creates or omits the
+/// report file as expected
+#[test]
+fn totals_should_report_each_case() {
+    const CASES: &[TotalsCase] = &[
+        TotalsCase {
+            args: &["r.txt", "a.txt", "b-good.txt"],
+            exit: 0,
+            stderr: "",
+            report: Some(("r.txt", "a.txt: 60\nb-good.txt: 15\n")),
+            absent: "r.txt",
+        },
+        TotalsCase {
+            args: &["r.txt", "a.txt", "empty.txt"],
+            exit: 0,
+            stderr: "",
+            report: Some(("r.txt", "a.txt: 60\nempty.txt: 0\n")),
+            absent: "r.txt",
+        },
+        TotalsCase {
+            args: &["r.txt", "missing.txt"],
+            exit: 1,
+            stderr: "error: cannot open \"missing.txt\": no such file or directory\n",
+            report: None,
+            absent: "r.txt",
+        },
+        TotalsCase {
+            args: &["r.txt", "a.txt", "b.txt"],
+            exit: 1,
+            stderr: "error: b.txt:3: \"12x\" is not a number\n",
+            report: None,
+            absent: "r.txt",
+        },
+        TotalsCase {
+            args: &["out/r.txt", "a.txt"],
+            exit: 1,
+            stderr: "error: cannot open \"out/r.txt\": no such file or directory\n",
+            report: None,
+            absent: "out",
+        },
+        TotalsCase {
+            args: &["r.txt"],
+            exit: 1,
+            stderr: "error: usage: totals <out> <in>...\n",
+            report: None,
+            absent: "r.txt",
+        },
+    ];
+
+    let run_dir = Path::new(RUN);
+    let files_dir = run_dir.join("totals.files");
+    let valgrind_o0 = compile_to_tmp(run_dir, "totals", false, support::VALGRIND_FLAGS);
+    let valgrind_o2 = compile_to_tmp(run_dir, "totals", true, support::VALGRIND_FLAGS);
+    let rc_checks = compile_to_tmp(run_dir, "totals", false, &["--rc-checks"]);
+    let builds: &[(&str, &Path, bool)] = &[
+        ("o0", &valgrind_o0, true),
+        ("o2", &valgrind_o2, true),
+        ("rc", &rc_checks, false),
+    ];
+
+    for (idx, case) in CASES.iter().enumerate() {
+        for &(label, exe, check_valgrind) in builds {
+            let scratch = empty_dir(&format!("totals_{idx}_{label}_native"));
+            copy_totals_inputs(&files_dir, &scratch);
+            let out = Command::new(exe)
+                .current_dir(&scratch)
+                .args(case.args)
+                .output()
+                .expect("runs totals");
+            check_totals_output(
+                &format!("case {idx} ({label} native)"),
+                &out,
+                &scratch,
+                case,
+                true,
+            );
+
+            if check_valgrind && cfg!(target_os = "linux") {
+                let vg_scratch = empty_dir(&format!("totals_{idx}_{label}_valgrind"));
+                copy_totals_inputs(&files_dir, &vg_scratch);
+                let vg = Command::new("valgrind")
+                    .current_dir(&vg_scratch)
+                    .args([
+                        "--leak-check=full",
+                        "--errors-for-leak-kinds=definite,indirect,possible",
+                        "--error-exitcode=99",
+                    ])
+                    .arg(exe)
+                    .args(case.args)
+                    .output()
+                    .expect("runs totals under valgrind");
+                check_totals_output(
+                    &format!("case {idx} ({label} valgrind)"),
+                    &vg,
+                    &vg_scratch,
+                    case,
+                    false,
+                );
+            }
+        }
+    }
+}

@@ -761,9 +761,7 @@ fn main() {
 
 ### Parsing a string
 
-This conversion is in development. `sisu` does not parse strings with `i64(s)` yet.
-
-`i64(s)` on a `string` will give an `i64?`. It follows the rule for a conversion that can fail: the result is `None`, not a panic.
+Every integer type (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`) parses a `string` with `T(s)` and gives a `T?`. It follows the rule for a conversion that can fail: the result is `None`, not a panic.
 
 ```sisu
 fn main() {
@@ -771,7 +769,11 @@ fn main() {
     print(i64("-7") ?? -1)             // -7
     print(i64("4 2") ?? -1)            // -1
     print(i64("+5") ?? -1)             // -1
+    print(i8("-128") ?? 0)             // -128
+    print(u8("255") ?? 0)              // 255
+    print(u8("-0") ?? 9)               // 9
+    print(u64("18446744073709551615") ?? 0) // 18446744073709551615
 }
 ```
 
-The result is `None` unless `s` is an optional `-` followed by one or more ASCII digits, and the value fits in an `i64`. A `+`, a space, an underscore or `0x` gives `None`.
+A signed integer type accepts an optional `-` and one or more ASCII digits that fit in `T`. An unsigned integer type accepts one or more ASCII digits that fit in `T`. So `"-0"` gives `Some(0)` for a signed type and `None` for an unsigned type. Any other text, such as a `+`, a space, an underscore or `0x`, gives `None`.

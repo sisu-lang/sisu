@@ -1329,13 +1329,15 @@ impl Gen<'_> {
         Info::of(&[open.info, rhs], open.info.size.max(rhs.size), true)
     }
 
-    /// `chars`, `bytes` or `words` of a `string`, as the array's element wants.
+    /// `chars`, `bytes`, `words` or `lines` of a `string`, as the array's element wants.
     fn split(&mut self, ty: &Ty, max: u64) -> Info {
         let element = ty.expect_array();
-        // A char is at most 4 bytes, and the words of `n` chars at most `n + 1` in size.
+        // A char is at most 4 bytes, the words of `n` chars at most `n + 1`, and the lines of `n`
+        // chars at most `n`.
         let (method, chars) = match *element {
             Ty::Char => ("chars", max),
             Ty::Int(IntType::U8) => ("bytes", max / 4),
+            _ if self.pick(2) == 0 => ("lines", max),
             _ => ("words", max - 1),
         };
         self.w.text("((");
@@ -1344,6 +1346,7 @@ impl Gen<'_> {
         let size = match *element {
             Ty::Char => receiver.size,
             Ty::Int(IntType::U8) => 4 * receiver.size,
+            _ if method == "lines" => receiver.size,
             _ => receiver.size + 1,
         };
         Info::of(&[receiver], size, true)
@@ -3835,7 +3838,11 @@ fn exact_sources(ty: &Ty) -> Vec<Ty> {
 }
 
 fn fallible_sources(ty: &Ty) -> Vec<Ty> {
-    conversion_sources(ty, true).collect()
+    let mut sources: Vec<Ty> = conversion_sources(ty, true).collect();
+    if matches!(ty, Ty::Int(_)) {
+        sources.push(Ty::String);
+    }
+    sources
 }
 
 /// The type of the member that `o?.m` reads to give `ty`, an optional: its payload, or `ty`

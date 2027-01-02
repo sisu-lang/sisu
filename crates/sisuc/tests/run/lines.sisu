@@ -1,6 +1,7 @@
 // GIVEN strings covering empty, trailing newline, lone CR, CRLF, and empty middle line
 // WHEN `lines()` and `lines().len()` run on each string
 // THEN each prints the expected array and length
+// r[verify strings.methods.line@c56a]
 fn main() {
     let tag = read_line() ?? "ok"
     let live = "live:" + tag
