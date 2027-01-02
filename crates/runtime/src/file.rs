@@ -28,8 +28,8 @@ impl FileState {
     }
 }
 
-// shortcut: process-global buffers assume one thread; move to per-thread storage
-// before ADR 0063 Stage 1.
+// shortcut: process-global buffers assume one thread and retain the last read copy (peak 2x file
+// size until the next read); use per-thread storage and clear after copy before ADR 0063 Stage 1.
 #[cfg(not(test))]
 static STATE: crate::sync::SpinLock<FileState> = crate::sync::SpinLock::new(FileState::new());
 

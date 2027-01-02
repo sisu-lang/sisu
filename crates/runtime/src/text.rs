@@ -661,15 +661,7 @@ fn parse_ascii_u64(bytes: &[u8]) -> Option<u64> {
 /// Parses an optional `-` followed by one or more ASCII decimal digits into an `i64`.
 fn parse_i64(bytes: &[u8]) -> Option<i64> {
     if let Some(rest) = bytes.strip_prefix(b"-") {
-        let mag = parse_ascii_u64(rest)?;
-        let min_mag = 1_u64 << 63;
-        if mag > min_mag {
-            return None;
-        }
-        if mag == min_mag {
-            return Some(i64::MIN);
-        }
-        return Some(-i64::try_from(mag).ok()?);
+        return 0_i64.checked_sub_unsigned(parse_ascii_u64(rest)?);
     }
     i64::try_from(parse_ascii_u64(bytes)?).ok()
 }

@@ -167,16 +167,21 @@ pub(crate) fn isatty(fd: i32) -> bool {
     res != 0
 }
 
-/// Opens `path` for reading.
+/// Opens `path` for reading, retrying `EINTR`.
 pub(crate) fn open_read(path: &CStr) -> Result<OwnedFd, OsError> {
     let flags = libc::O_RDONLY | libc::O_CLOEXEC;
-    // SAFETY: `path` is a valid NUL-terminated C string.
-    #[expect(unsafe_code, reason = "calls libc `open`")]
-    let fd = unsafe { libc::open(path.as_ptr(), flags) };
-    if fd < 0 {
-        Err(last_os_error())
-    } else {
-        Ok(OwnedFd(fd))
+    loop {
+        // SAFETY: `path` is a valid NUL-terminated C string.
+        #[expect(unsafe_code, reason = "calls libc `open`")]
+        let fd = unsafe { libc::open(path.as_ptr(), flags) };
+        if fd < 0 {
+            let err = last_os_error();
+            if err.0 == libc::EINTR {
+                continue;
+            }
+            return Err(err);
+        }
+        return Ok(OwnedFd(fd));
     }
 }
 
@@ -200,16 +205,21 @@ pub(crate) fn read_file_bytes(path: &CStr) -> Result<Vec<u8>, OsError> {
     Ok(out)
 }
 
-/// Opens `path` for writing, creating or truncating it.
+/// Opens `path` for writing, creating or truncating it, retrying `EINTR`.
 pub(crate) fn open_trunc(path: &CStr) -> Result<OwnedFd, OsError> {
     let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC | libc::O_CLOEXEC;
-    // SAFETY: `path` is a valid NUL-terminated C string and `O_CREAT` mode is passed as `c_uint`.
-    #[expect(unsafe_code, reason = "calls libc `open`")]
-    let fd = unsafe { libc::open(path.as_ptr(), flags, 0o666_u32) };
-    if fd < 0 {
-        Err(last_os_error())
-    } else {
-        Ok(OwnedFd(fd))
+    loop {
+        // SAFETY: `path` is a valid NUL-terminated C string and `O_CREAT` mode is `c_uint`.
+        #[expect(unsafe_code, reason = "calls libc `open`")]
+        let fd = unsafe { libc::open(path.as_ptr(), flags, 0o666_u32) };
+        if fd < 0 {
+            let err = last_os_error();
+            if err.0 == libc::EINTR {
+                continue;
+            }
+            return Err(err);
+        }
+        return Ok(OwnedFd(fd));
     }
 }
 

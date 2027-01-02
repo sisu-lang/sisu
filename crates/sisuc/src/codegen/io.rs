@@ -99,13 +99,12 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     /// `File { op, args }`: calls the runtime's `sisu_file_*` function. `Text` and `Reason`
-    /// copy the thread-local buffer immediately with `string_from_bytes`.
+    /// copy the process-global buffer immediately with `string_from_bytes`.
     pub(super) fn file_op(
         &self,
         op: FileOp,
         args: &[BasicValueEnum<'ctx>],
     ) -> BasicValueEnum<'ctx> {
-        let i64_type = self.context.i64_type();
         match op {
             FileOp::Read => {
                 let path = args[0];
@@ -138,25 +137,24 @@ impl<'ctx> Codegen<'ctx, '_> {
                     .basic()
                     .expect("`sisu_file_write` should return an `i64`")
             }
-            FileOp::Text | FileOp::Reason => {
-                let name = match op {
-                    FileOp::Text => "sisu_file_text",
-                    FileOp::Reason => "sisu_file_reason",
-                    FileOp::Read | FileOp::Write => unreachable!(),
-                };
-                let len_slot = self.entry_alloca(i64_type.into(), "len");
-                let bytes = self
-                    .builder
-                    .build_call(self.runtime(name), &[len_slot.into()], "file.bytes")
-                    .expect(POSITIONED)
-                    .try_as_basic_value()
-                    .basic()
-                    .expect("`sisu_file_text` and `sisu_file_reason` should return a pointer")
-                    .into_pointer_value();
-                let len = self.load(i64_type.into(), len_slot).into_int_value();
-                self.mark_len(len);
-                self.string_from_bytes(bytes, len)
-            }
+            FileOp::Text => self.file_bytes("sisu_file_text"),
+            FileOp::Reason => self.file_bytes("sisu_file_reason"),
         }
+    }
+
+    fn file_bytes(&self, name: &str) -> BasicValueEnum<'ctx> {
+        let i64_type = self.context.i64_type();
+        let len_slot = self.entry_alloca(i64_type.into(), "len");
+        let bytes = self
+            .builder
+            .build_call(self.runtime(name), &[len_slot.into()], "file.bytes")
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("`sisu_file_text` and `sisu_file_reason` should return a pointer")
+            .into_pointer_value();
+        let len = self.load(i64_type.into(), len_slot).into_int_value();
+        self.mark_len(len);
+        self.string_from_bytes(bytes, len)
     }
 }
