@@ -1773,6 +1773,11 @@ impl<'src> Checker<'src> {
         let queued = self.queued();
         let head_len = head.len();
         let at = first + head_len;
+        debug_assert_eq!(
+            at + params.len(),
+            self.body.types.type_params.len(),
+            "declare_bounds indices should align with body.types.type_params"
+        );
         let mut found: Vec<Vec<Option<Bound>>> = (params.iter())
             .map(|param| vec![None; param.bounds.len()])
             .collect();
