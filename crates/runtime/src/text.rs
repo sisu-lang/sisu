@@ -588,7 +588,7 @@ fn line_step(bytes: &[u8], at: usize) -> Option<(usize, usize, usize)> {
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_lines_count(bytes: *const u8, len: usize) -> usize {
     // SAFETY: the caller promises `len` readable bytes at `bytes`.
-    let bytes = unsafe { std::slice::from_raw_parts(bytes, len) };
+    let bytes = unsafe { core::slice::from_raw_parts(bytes, len) };
     debug_assert!(
         core::str::from_utf8(bytes).is_ok(),
         "a string's bytes should be valid UTF-8"
@@ -626,13 +626,13 @@ pub unsafe extern "C" fn sisu_line_next(
     out_len: *mut usize,
 ) -> *const u8 {
     // SAFETY: the caller promises `len` readable bytes at `bytes`.
-    let raw = unsafe { std::slice::from_raw_parts(bytes, len) };
+    let raw = unsafe { core::slice::from_raw_parts(bytes, len) };
     // SAFETY: the caller promises `at` is non-null, aligned, and readable/writable.
     let pos = unsafe { at.read() };
     let Some((start, end, next_at)) = line_step(raw, pos) else {
         // SAFETY: the caller promises `out_len` is non-null, aligned, and writable.
         unsafe { out_len.write(0) };
-        return std::ptr::null();
+        return core::ptr::null();
     };
     let ptr = raw[start..].as_ptr();
     // SAFETY: the caller promises `at` is non-null, aligned, and writable.
@@ -690,7 +690,7 @@ fn parse_i64(bytes: &[u8]) -> Option<i64> {
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_parse_i64(bytes: *const u8, len: usize, out: *mut i64) -> bool {
     // SAFETY: the caller promises `len` readable bytes at `bytes`.
-    let raw = unsafe { std::slice::from_raw_parts(bytes, len) };
+    let raw = unsafe { core::slice::from_raw_parts(bytes, len) };
     let Some(value) = parse_i64(raw) else {
         return false;
     };
@@ -714,7 +714,7 @@ pub unsafe extern "C" fn sisu_parse_i64(bytes: *const u8, len: usize, out: *mut 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub unsafe extern "C" fn sisu_parse_u64(bytes: *const u8, len: usize, out: *mut u64) -> bool {
     // SAFETY: the caller promises `len` readable bytes at `bytes`.
-    let raw = unsafe { std::slice::from_raw_parts(bytes, len) };
+    let raw = unsafe { core::slice::from_raw_parts(bytes, len) };
     let Some(value) = parse_ascii_u64(raw) else {
         return false;
     };

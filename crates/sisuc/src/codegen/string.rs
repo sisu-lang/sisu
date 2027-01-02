@@ -591,7 +591,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             self.value_len(string),
         );
         let count = self.len_lines(string);
-        let array = self.alloc_array(Type::STRING, count, None);
+        let array = self.alloc_array(Type::STRING, count);
         let data = self.array_data(Type::STRING, array);
         let zero = self.int_compare(IntPredicate::EQ, count, i64_type.const_zero());
         let retain = self.context.append_basic_block(function, "lines.retain");
