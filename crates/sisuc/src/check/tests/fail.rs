@@ -70,6 +70,12 @@ enum W<T>: Error {{
     Inner(T)
     Empty
 }}
+struct S<T>: Error {{
+    x: T
+    fn to_string(self) -> string {{ \"s\" }}
+}}
+type WAlias<T> = W<T>
+type SAlias<T> = S<T>
 interface Shape {{
     fn n(self) -> i64
 }}
@@ -165,6 +171,22 @@ fn id_err<T>(x: T) -> T {{ x }}
         (
             "row 20h: generic error variant wraps array elements in optional",
             "fn f() -> i64 | W<[i64?]> {\n    fail W.Inner([1])\n}\n",
+        ),
+        (
+            "row 20i: generic enum alias wraps payload in optional",
+            "fn f() -> i64 | W<i64?> {\n    fail WAlias.Inner(1)\n}\n",
+        ),
+        (
+            "row 20j: generic struct alias wraps payload in optional",
+            "fn f() -> i64 | S<i64?> {\n    fail SAlias(x: 1)\n}\n",
+        ),
+        (
+            "row 20k: match returning generic error variant",
+            "fn f(c: bool) -> i64 | W<i64?> {\n    fail match c {\n        true => W.Inner(1)\n        false => W.Empty\n    }\n}\n",
+        ),
+        (
+            "row 20l: if with diverging branch returning generic error variant",
+            "fn f(c: bool) -> i64 | W<i64?> {\n    fail if c { W.Inner(1) } else { fail W.Empty }\n}\n",
         ),
         (
             "row 23: rule 1 with type parameter",
