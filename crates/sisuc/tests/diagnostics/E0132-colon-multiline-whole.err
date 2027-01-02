@@ -1,0 +1,14 @@
+error[E0132]: remove `[:]` to keep the whole value
+ --> E0132-colon-multiline-whole.sisu:7:9
+  |
+7 |     """[:]
+  |         ^
+  |
+help: remove the `[:]`
+  |
+7 -     """[:]
+7 +     """
+  |
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0132

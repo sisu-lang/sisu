@@ -72,14 +72,6 @@ error[E0032]: expected `i64`, found `u8`
    |
    = help: if the types are right, convert it with `i64(v)`
 
-warning[W0015]: `x` can be `None`, and then this writes the word "None"
-  --> E0032-hint-names-siblings.sisu:89:11
-   |
-89 |     print(x)
-   |           ^
-   |
-   = help: use `if let`, give a default with `??`, or call `x.to_string()` to write "None" on purpose
-
 error[E0032]: expected `i64?`, found `u8`
   --> E0032-hint-names-siblings.sisu:94:19
    |
@@ -88,14 +80,6 @@ error[E0032]: expected `i64?`, found `u8`
    |            |
    |            declared as `i64?` here
 
-warning[W0015]: `x` can be `None`, and then this writes the word "None"
-  --> E0032-hint-names-siblings.sisu:95:11
-   |
-95 |     print(x)
-   |           ^
-   |
-   = help: use `if let`, give a default with `??`, or call `x.to_string()` to write "None" on purpose
-
 error[E0032]: the operands of this comparison have different types
    --> E0032-hint-names-siblings.sisu:101:15
     |
@@ -103,6 +87,22 @@ error[E0032]: the operands of this comparison have different types
     |             - ^^              - `u8?`
     |             |
     |             `i64`
+
+warning[W0015]: `x` can be `None`, and then this writes the word "None"
+  --> E0032-hint-names-siblings.sisu:89:11
+   |
+89 |     print(x)
+   |           ^
+   |
+   = help: use `if let`, give a default with `??`, or call `x.to_string()` to write "None" on purpose
+
+warning[W0015]: `x` can be `None`, and then this writes the word "None"
+  --> E0032-hint-names-siblings.sisu:95:11
+   |
+95 |     print(x)
+   |           ^
+   |
+   = help: use `if let`, give a default with `??`, or call `x.to_string()` to write "None" on purpose
 
 sisu: 12 errors, 2 warnings
 sisu: for more on a code, run `sisu explain <code>`: E0032, W0015

@@ -1,6 +1,4 @@
-error[E0132]: write `"""
-                  a
-                  """[0..1]`
+error[E0132]: use `..` for a range slice, not `:`
  --> E0132-colon-multiline.sisu:7:10
   |
 7 |     """[0:1]
@@ -12,5 +10,23 @@ help: write `..`
 7 +     """[0..1]
   |
 
-sisu: 1 error
+error[E0132]: Sisu has no negative index
+  --> E0132-colon-multiline.sisu:10:9
+   |
+10 |     """[-1:]
+   |         ^^
+
+error[E0132]: use `..` for a range slice, not `:`
+  --> E0132-colon-multiline.sisu:15:17
+   |
+15 |     } else { 1 }:2]
+   |                 ^
+   |
+help: write `..`
+   |
+15 -     } else { 1 }:2]
+15 +     } else { 1 }..2]
+   |
+
+sisu: 3 errors
 sisu: for more on a code, run `sisu explain <code>`: E0132

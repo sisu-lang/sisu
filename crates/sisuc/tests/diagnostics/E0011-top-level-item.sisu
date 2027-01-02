@@ -1,0 +1,4 @@
+// GIVEN a file that starts a top-level item with `let` at 4:1
+// WHEN `sisu check` runs on it
+// THEN it reports E0011 at 4:1 without listing removed `class`
+let x = 1

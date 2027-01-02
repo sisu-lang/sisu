@@ -651,6 +651,13 @@ impl<'a> Parser<'a> {
         self.source.line_text(span, self.comments, &newlines)
     }
 
+    /// `span` as one line, to quote in a diagnostic message. Returns `None` when a line break
+    /// stays, such as in a multiline string literal or block with statements.
+    fn quote(&self, span: Span) -> Option<String> {
+        let text = self.line_text(span);
+        (!text.contains('\n')).then(|| text.into_owned())
+    }
+
     /// Where the code before the next token ends: the `}` of the statement before it.
     fn last_code_end(&self) -> usize {
         self.tokens[..self.pos]

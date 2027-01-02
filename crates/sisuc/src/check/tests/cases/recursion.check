@@ -539,8 +539,8 @@ fn f(n: i64) -> i64 {
 }$
 fn main() {}
 === expect front-end-codes ===
-W0010
 E0010
+W0010
 === case function_should_warn_when_it_calls_itself_with_a_mut_argument ===
 === source ===
 fn f(n: i64, mut xs: [i64]) -> i64 {

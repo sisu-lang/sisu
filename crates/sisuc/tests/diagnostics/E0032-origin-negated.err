@@ -113,14 +113,6 @@ error[E0032]: expected `i64`, found `string`
 68 |     let b: i64? = -"x"
    |                    ^^^
 
-warning[W0015]: `b` can be `None`, and then this writes the word "None"
-  --> E0032-origin-negated.sisu:69:11
-   |
-69 |     print(b)
-   |           ^
-   |
-   = help: use `if let`, give a default with `??`, or call `b.to_string()` to write "None" on purpose
-
 error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `string`
   --> E0032-origin-negated.sisu:72:19
    |
@@ -150,6 +142,14 @@ error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `string`
    |
 87 |     let a = match k { 0 => 1; _ => -"x" }
    |                                     ^^^
+
+warning[W0015]: `b` can be `None`, and then this writes the word "None"
+  --> E0032-origin-negated.sisu:69:11
+   |
+69 |     print(b)
+   |           ^
+   |
+   = help: use `if let`, give a default with `??`, or call `b.to_string()` to write "None" on purpose
 
 sisu: 19 errors, 1 warning
 sisu: for more on a code, run `sisu explain <code>`: E0032, W0015

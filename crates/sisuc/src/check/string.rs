@@ -509,7 +509,7 @@ impl Checker<'_> {
                 if let Some(&reported) = self.rejected_methods.get(&method.name) {
                     return self.call_of_rejected_method(method, args, reported);
                 }
-                let owner = self.type_name(Type::STRING);
+                let owner = self.type_name(dot.owner(Type::STRING));
                 let d = no_member(
                     Definition::Method,
                     owner,

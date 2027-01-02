@@ -3,12 +3,6 @@ error[E0063]: `Shape.Rect` has no field `x`
   |
 6 |     let _ = Shape.Rect(w: 2, x: 3)
   |                              ^
-  |
-help: a field with a similar name exists: `h`
-  |
-6 -     let _ = Shape.Rect(w: 2, x: 3)
-6 +     let _ = Shape.Rect(w: 2, h: 3)
-  |
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0063

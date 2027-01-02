@@ -1,0 +1,8 @@
+// GIVEN a whole colon slice `[:]` on a multiline string literal at 7:9
+// WHEN `sisu check` runs on it
+// THEN E0132 stays on one line and offers the safe removal fix
+fn main() {
+    let _ = """
+    a
+    """[:]
+}

@@ -3,12 +3,6 @@ error[E0118]: `F` has no variant `Z`
   |
 5 |         F.Z => 0
   |           ^
-  |
-help: a variant with a similar name exists: `A`
-  |
-5 -         F.Z => 0
-5 +         F.A => 0
-  |
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0118

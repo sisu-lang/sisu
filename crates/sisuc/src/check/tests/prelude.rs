@@ -256,8 +256,8 @@ fn a_generic_call_of_a_poisoned_name_should_give_no_second_error() {
         "enum i64 { A }\n\nfn main() {\n    i64<i64>(1)\n}",
         &[
             (Code::BuiltInName, (1, 6)),
-            (Code::UnusedValue, (4, 5)),
             (Code::TypeArguments, (4, 8)),
+            (Code::UnusedValue, (4, 5)),
         ],
     );
     front_end_row(
@@ -1169,8 +1169,8 @@ fn a_local_that_is_a_value_should_keep_its_type_argument_error() {
             "enum Foo\n{ A }\n\nfn f(mut Foo: i64) {\n    let _a = Foo<i64>(1)\n}\nfn main() {}\n",
             &[
                 (Code::BraceOnNewLine, (2, 1)),
-                (Code::NeverReassigned, (4, 10)),
                 (Code::TypeArguments, (5, 14)),
+                (Code::NeverReassigned, (4, 10)),
             ][..],
         ),
         (
@@ -1178,9 +1178,9 @@ fn a_local_that_is_a_value_should_keep_its_type_argument_error() {
             "enum Foo\n{ A }\n\nfn f() {\n    let mut Foo = zz\n    let _a = Foo<i64>(1)\n}\nfn main() {}\n",
             &[
                 (Code::BraceOnNewLine, (2, 1)),
-                (Code::NeverReassigned, (5, 13)),
                 (Code::BindingNotFound, (5, 19)),
                 (Code::TypeArguments, (6, 14)),
+                (Code::NeverReassigned, (5, 13)),
             ][..],
         ),
         (
@@ -1258,9 +1258,9 @@ fn a_local_that_is_a_value_should_keep_its_type_argument_error() {
             "enum Foo\n{ A }\n\nfn f(mut Foo: Zzz) {\n    let _a = Foo<i64>(1)\n}\nfn main() {}\n",
             &[
                 (Code::BraceOnNewLine, (2, 1)),
-                (Code::NeverReassigned, (4, 10)),
                 (Code::UnknownType, (4, 15)),
                 (Code::TypeArguments, (5, 14)),
+                (Code::NeverReassigned, (4, 10)),
             ][..],
         ),
         (
@@ -1268,8 +1268,8 @@ fn a_local_that_is_a_value_should_keep_its_type_argument_error() {
             "enum Foo\n{ A }\n\nfn f(mut Foo: Foo) {\n    let _a = Foo<i64>(1)\n}\nfn main() {}\n",
             &[
                 (Code::BraceOnNewLine, (2, 1)),
-                (Code::NeverReassigned, (4, 10)),
                 (Code::TypeArguments, (5, 14)),
+                (Code::NeverReassigned, (4, 10)),
             ][..],
         ),
         (
@@ -1304,9 +1304,9 @@ fn a_local_that_is_a_value_should_keep_its_type_argument_error() {
             "const print = 1\n\nfn f(mut print: Zzz) {\n let _a = print<i64>.x(1)\n}\nfn main() {}\n",
             &[
                 (Code::DefinedTwice, (1, 7)),
-                (Code::NeverReassigned, (3, 10)),
                 (Code::UnknownType, (3, 17)),
                 (Code::TypeArguments, (4, 11)),
+                (Code::NeverReassigned, (3, 10)),
             ][..],
         ),
     ] {

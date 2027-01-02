@@ -277,17 +277,16 @@ impl Parser<'_> {
                     }
                     .into());
                 }
-                Err(p.expected(
-                    "`fn`, `class`, `struct`, `enum`, `interface`, `extend`, `const` or `type`",
-                ))
+                Err(p.expected("`fn`, `struct`, `enum`, `interface`, `extend`, `const` or `type`"))
             }),
         }
     }
 
     /// The name and kind of the item that starts at `start`, when its header is intact: `fn`,
-    /// `class`, `enum`, `interface` or `const`, then a name, with no lexer diagnostic before the
-    /// token after the name. `fn to$tal` lexes as `fn to tal`, so its name is not `to`. An
-    /// `extend` block is named by its target: the name after `extend` and its `<...>`, if any.
+    /// `struct`, `enum`, `interface`, `extend`, `const` or `type`, then a name, with no lexer
+    /// diagnostic before the token after the name. `fn to$tal` lexes as `fn to tal`, so its name
+    /// is not `to`. An `extend` block is named by its target: the name after `extend` and its
+    /// `<...>`, if any.
     pub(super) fn header(&self, start: usize) -> Option<Broken> {
         let kind = match self.tokens[start].kind {
             TokenKind::Fn => BrokenKind::Function,
@@ -391,7 +390,7 @@ impl Parser<'_> {
         unreachable!("the tokens should end with `Eof`")
     }
 
-    /// Whether token `i` is `@`, `fn`, `class`, `struct`, `const`, `type`, `enum`, `interface` or
+    /// Whether token `i` is `@`, `fn`, `struct`, `const`, `type`, `enum`, `interface` or
     /// `extend` and the first token on its line. These tokens only start an item, a member or an
     /// attribute list. So one at the start of a line starts the next one. This is true also when
     /// a token that cannot end a line, such as `+`, leaves no `Newline` before it.

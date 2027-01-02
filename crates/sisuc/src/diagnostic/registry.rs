@@ -3207,7 +3207,7 @@ pub(crate) enum ForeignRange {
     /// of `base[:]`, which the fix removes. `base_place` is true when `base` is a place that starts
     /// at a name or `self`, so that to count from `base.len()` reads the same place.
     Colon {
-        base: String,
+        base: Option<String>,
         base_place: bool,
         start: Option<ColonBound>,
         end: Option<ColonBound>,
@@ -3218,8 +3218,8 @@ pub(crate) enum ForeignRange {
 /// A bound of `base[start:end]`. Python counts a negative one from the end of `base`; Sisu has no
 /// negative index.
 pub(crate) enum ColonBound {
-    /// The text of a bound that is not negative.
-    Plain(String),
+    /// The one-line text of a bound that is not negative, or `None` when a line break stays.
+    Plain(Option<String>),
     /// A bound that starts with a minus, as `-1`, `-a * b` or `--1`.
     Negative,
 }
@@ -3378,8 +3378,8 @@ impl RangeForm {
 /// A range index in the target of an assignment, as written: the source text of its parts, which
 /// the help repeats so that a reader can copy it.
 pub(crate) struct RangeTarget {
-    /// The base of the range index.
-    pub(crate) base: String,
+    /// The base of the range index, or `None` when a line break stays.
+    pub(crate) base: Option<String>,
     /// The start, `None` when missing.
     pub(crate) start: Option<String>,
     /// The end that `..end` writes: for `..=b`, the next value, `b + 1`. `None` when missing.
@@ -3391,12 +3391,12 @@ pub(crate) struct RangeTarget {
 pub(crate) enum RangeWrite {
     /// `xs[a..b] op v` on an array.
     Array,
-    /// `xs[a..b][i]tail op v` on an array, or `xs[a..b][i]tail.push(v)`: `index` is the index
-    /// into `xs` that `i` stands for, `a + i`, or `i` when there is no `a`, and `tail` the indexes
-    /// after it, if any. `store` is what follows: ` = v`, ` += v`, or `.push(v)`.
+    /// `xs[a..b][i]tail op v` on an array, or `xs[a..b][i]tail.push(v)`. `index` is the index
+    /// into `xs` (`a + i` or `i`), and `tail` holds later indexes. Either is `None` when a line
+    /// break stays. `store` is what follows: ` = v`, ` += v`, or `.push(v)`.
     Element {
-        index: String,
-        tail: String,
+        index: Option<String>,
+        tail: Option<String>,
         store: String,
     },
     /// `s[a..b] = t` on a string: `value` is `t`, in parentheses if it is more than one term.
@@ -3416,8 +3416,8 @@ pub(crate) enum RangeWrite {
 
 /// The range index in the receiver of a `push` that is no place.
 pub(crate) enum RangePush {
-    /// The receiver is the range index: the source text of it.
-    Slice(String),
+    /// The receiver is the range index: its one-line source text, or `None` when multiline.
+    Slice(Option<String>),
     /// The receiver is an element of the range index.
     Element(RangeTarget),
 }
@@ -3441,29 +3441,50 @@ impl RangeTarget {
             write,
         } = self;
         Some(match write {
-            RangeWrite::Array => format!("assign to each element, `{base}[i] = ...`, in a loop"),
-            RangeWrite::Element { index, tail, store } => {
-                format!("write `{base}[{index}]{tail}{store}`; a range index counts from its start")
-            }
-            RangeWrite::Replace { value } => {
-                let before = start.map(|start| format!("{base}[..{start}] + "));
-                let after = end.map(|end| format!(" + {base}[{end}..]"));
-                format!(
-                    "build the new string, such as `{base} = {}{value}{}`",
-                    before.unwrap_or_default(),
-                    after.unwrap_or_default()
-                )
-            }
-            RangeWrite::Append { value, grouped } => match end {
-                Some(end) => format!(
+            RangeWrite::Array => match base {
+                Some(base) => format!("assign to each element, `{base}[i] = ...`, in a loop"),
+                None => "assign to each element in a loop".to_string(),
+            },
+            RangeWrite::Element { index, tail, store } => match (base, index, tail) {
+                (Some(base), Some(index), Some(tail)) => {
+                    format!(
+                        "write `{base}[{index}]{tail}{store}`; a range index counts from its start"
+                    )
+                }
+                _ => {
+                    "assign to an element of the base directly; a range index counts from its start"
+                        .to_string()
+                }
+            },
+            RangeWrite::Replace { value } => match base {
+                Some(base) => {
+                    let before = start.map(|start| format!("{base}[..{start}] + "));
+                    let after = end.map(|end| format!(" + {base}[{end}..]"));
+                    format!(
+                        "build the new string, such as `{base} = {}{value}{}`",
+                        before.unwrap_or_default(),
+                        after.unwrap_or_default()
+                    )
+                }
+                None => "build the new string from slices".to_string(),
+            },
+            RangeWrite::Append { value, grouped } => match (base, end) {
+                (Some(base), Some(end)) => format!(
                     "build the new string, such as `{base} = {base}[..{end}] + {grouped} + {base}[{end}..]`"
                 ),
-                None => format!("write `{base} += {value}`"),
+                (Some(base), None) => format!("write `{base} += {value}`"),
+                (None, _) => "build the new string from slices".to_string(),
             },
             RangeWrite::ArrayValue => "assign each element in a loop".to_string(),
-            RangeWrite::StringValue => format!("build the new string from slices of {base}"),
+            RangeWrite::StringValue => match base {
+                Some(base) => format!("build the new string from slices of {base}"),
+                None => "build the new string from slices".to_string(),
+            },
             RangeWrite::Other => return None,
-            RangeWrite::Temporary => format!("store `{base}` in a `let mut` variable first"),
+            RangeWrite::Temporary => match base {
+                Some(base) => format!("store `{base}` in a `let mut` variable first"),
+                None => "store the value in a `let mut` variable first".to_string(),
+            },
         })
     }
 }
@@ -6766,9 +6787,15 @@ impl From<DiagnosticKind> for Diagnostic {
                             Some(m) => format!("t.{m}(...)"),
                             None => "t.push(...)".to_string(),
                         };
-                        d.with_help(format!(
-                            "keep the slice in a variable first: `let mut t = {range}`, then `{tail}`"
-                        ))
+                        let help = match range {
+                            Some(range) => format!(
+                                "keep the slice in a variable first: `let mut t = {range}`, then `{tail}`"
+                            ),
+                            None => format!(
+                                "keep the slice in a `let mut` variable first, then call `{tail}`"
+                            ),
+                        };
+                        d.with_help(help)
                     }
                     RangePush::Element(target) => match target.help() {
                         Some(help) => d.with_help(help),
@@ -9507,22 +9534,29 @@ impl From<DiagnosticKind> for Diagnostic {
                         // No fix and no rewrite: the parser cannot see the type of `base`, which
                         // counts bytes for a string, and a bound can change `base`.
                         let head = "Sisu has no negative index";
-                        let message = if base_place {
-                            format!("{head}: count from `{base}.len()`")
-                        } else {
-                            head.to_string()
+                        let message = match base.filter(|_| base_place) {
+                            Some(base) => format!("{head}: count from `{base}.len()`"),
+                            None => head.to_string(),
                         };
                         Diagnostic::coded(code, at, message)
                     } else {
                         let text = |b: Option<ColonBound>| match b {
-                            Some(ColonBound::Plain(text)) => text,
-                            _ => String::new(),
+                            Some(ColonBound::Plain(Some(text))) => Some(text),
+                            Some(ColonBound::Plain(None)) => None,
+                            _ => Some(String::new()),
                         };
-                        let written = match (start, end) {
-                            (None, None) => base,
-                            (start, end) => format!("{base}[{}..{}]", text(start), text(end)),
+                        let message = match (base, start, end) {
+                            (Some(base), None, None) => format!("write `{base}`"),
+                            (None, None, None) => {
+                                "remove `[:]` to keep the whole value".to_string()
+                            }
+                            (Some(base), start, end) => match (text(start), text(end)) {
+                                (Some(s), Some(e)) => format!("write `{base}[{s}..{e}]`"),
+                                _ => "use `..` for a range slice, not `:`".to_string(),
+                            },
+                            (None, _, _) => "use `..` for a range slice, not `:`".to_string(),
                         };
-                        let d = Diagnostic::coded(code, at, format!("write `{written}`"));
+                        let d = Diagnostic::coded(code, at, message);
                         match whole {
                             Some(whole) => d.with_fix(safe_fix("remove the `[:]`", whole, "")),
                             // The parser cannot see the type of `base`: on a string, `..` counts

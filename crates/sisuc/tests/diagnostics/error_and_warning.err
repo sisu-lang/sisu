@@ -1,3 +1,9 @@
+error[E0033]: cannot find binding `missing`
+ --> error_and_warning.sisu:3:11
+  |
+3 |     print(missing)
+  |           ^^^^^^^
+
 warning[W0002]: `count` is never reassigned
  --> error_and_warning.sisu:2:13
   |
@@ -9,12 +15,6 @@ help: declare it with `let`
 2 -     let mut count = 0
 2 +     let count = 0
   |
-
-error[E0033]: cannot find binding `missing`
- --> error_and_warning.sisu:3:11
-  |
-3 |     print(missing)
-  |           ^^^^^^^
 
 sisu: 1 error, 1 warning
 sisu: for more on a code, run `sisu explain <code>`: E0033, W0002

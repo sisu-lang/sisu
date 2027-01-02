@@ -71,6 +71,8 @@ pub(super) struct CaptureFrame {
     pub(super) outer_locals: Vec<tir::Local>,
     /// Outer `self` type and mode when enclosing body is a method (`None` inside nested closures).
     pub(super) outer_self: Option<(Type, ParamMode)>,
+    /// Whether a closure attempted to mutate outer `self` (suppresses false W0002 on `mut self`).
+    pub(super) outer_self_written: bool,
     /// Span of this closure's parameter list through `=>`, used as secondary label on E0202.
     pub(super) closure_at: Span,
     /// Captures recorded by this closure frame, in first-read order.
@@ -373,6 +375,34 @@ impl Checker<'_> {
         self.body.state.captures.get(&name)
     }
 
+    /// Marks the enclosing binding of `name` as reassigned after a rejected closure write. This
+    /// keeps W0002 off the binding alongside E0202.
+    pub(super) fn mark_capture_written(&mut self, name: Symbol) {
+        for frame in self.table_state.capture_frames.iter_mut().rev() {
+            if let Some(b) = frame
+                .outer_scopes
+                .iter_mut()
+                .rev()
+                .find_map(|s| s.get_mut(&name))
+            {
+                b.reassigned |= b.kind == BindingKind::Var || b.mut_param;
+                return;
+            }
+        }
+    }
+
+    /// Marks the enclosing method's `mut self` as written after a rejected closure write. This
+    /// keeps W0002 off `mut self` alongside E0202.
+    pub(super) fn mark_capture_self_written(&mut self) {
+        self.table_state
+            .capture_frames
+            .iter_mut()
+            .rev()
+            .find(|frame| frame.outer_self.is_some())
+            .expect("resolve_capture_self should have found an enclosing self frame")
+            .outer_self_written = true;
+    }
+
     /// Looks up `name` in enclosing capture frames. Captures it into each intermediate frame on
     /// first read using real `LocalId`s. Returns the innermost closure's `Binding` info if found.
     pub(super) fn resolve_capture(
@@ -587,6 +617,7 @@ impl Checker<'_> {
             outer_captures,
             outer_locals,
             outer_self,
+            outer_self_written: false,
             closure_at,
             captured: Vec::new(),
             by_local: FxHashMap::default(),
@@ -751,6 +782,9 @@ impl Checker<'_> {
         self.body.state.scopes = frame.outer_scopes;
         self.body.state.captures = frame.outer_captures;
         self.body.state.locals = frame.outer_locals;
+        if frame.outer_self_written {
+            self.body.state.self_written = self.write_stamp();
+        }
 
         let captures: Vec<tir::Capture> = frame
             .captured

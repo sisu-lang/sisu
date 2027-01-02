@@ -185,7 +185,7 @@ fn main() {
 
 ```sisu
 fn main() {
-    let mut total = 0  // warning[W0002]
+    let mut total = 0
     // The closure cannot change `total`.
     let add = (x: i64) => total += x  // error[E0202]
     add(2)

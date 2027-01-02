@@ -35,12 +35,15 @@ pub(crate) fn alias(name: &str) -> Option<&'static str> {
 }
 
 /// The candidate nearest to `name`: within `max(1, len / 3)` edits of it, or equal to it
-/// ignoring ASCII case. A tie goes to the alphabetically first. `name` itself never qualifies.
+/// ignoring ASCII case. A non-case match must keep at least one character in common (so unrelated
+/// 1-letter names such as `y` and `x` never match). A tie goes to the alphabetically first. `name`
+/// itself never qualifies.
 pub(crate) fn closest<'a>(
     name: &str,
     candidates: impl IntoIterator<Item = &'a str>,
 ) -> Option<&'a str> {
-    let cutoff = (name.chars().count() / 3).max(1);
+    let name_len = name.chars().count();
+    let cutoff = (name_len / 3).max(1);
     candidates
         .into_iter()
         .filter(|&candidate| candidate != name)
@@ -50,7 +53,9 @@ pub(crate) fn closest<'a>(
             } else {
                 edit_distance(name, candidate)
             };
-            (distance <= cutoff).then_some((distance, candidate))
+            let max_len = name_len.max(candidate.chars().count());
+            let ok = distance == 0 || (distance <= cutoff && distance < max_len);
+            ok.then_some((distance, candidate))
         })
         .min()
         .map(|(_, candidate)| candidate)
@@ -81,9 +86,11 @@ mod tests {
     use super::closest;
 
     #[test]
-    fn close_names_qualify() {
+    fn closest_should_match_close_names_and_reject_unrelated_single_letter_names() {
         assert_eq!(closest("totl", ["total"]), Some("total"));
-        assert_eq!(closest("x", ["y"]), Some("y"));
+        assert_eq!(closest("x", ["xs"]), Some("xs"));
+        assert_eq!(closest("x", ["X"]), Some("X"));
+        assert_eq!(closest("x", ["y"]), None);
     }
 
     #[test]
@@ -123,9 +130,9 @@ mod tests {
     }
 
     #[test]
-    fn distance_counts_chars() {
-        // One substitution, not two bytes.
-        assert_eq!(closest("é", ["e"]), Some("e"));
+    fn distance_should_count_chars_not_bytes() {
+        // Non-ASCII text, so byte offsets and char counts differ.
+        assert_eq!(closest("éa", ["ea"]), Some("ea"));
         assert_eq!(closest("naïve", ["naive"]), Some("naive"));
         // The cutoff counts chars too: 3 chars allow 1 edit, not the 2 a byte count would.
         assert_eq!(closest("ééé", ["aaé"]), None);

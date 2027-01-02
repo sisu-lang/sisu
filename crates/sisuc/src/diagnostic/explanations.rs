@@ -422,10 +422,12 @@ fn spans_should_lie_on_char_bounds_after_a_multibyte_comment() {
             continue;
         };
         let lines = source.match_indices('\n').map(|(i, _)| i + 1);
-        let starts = diagnostics(&source)
+        let mut starts: Vec<usize> = diagnostics(&source)
             .iter()
             .map(|d| d.span().start())
             .collect();
+        starts.sort_unstable();
+        starts.dedup();
         let variants: [(&str, Vec<usize>); 3] = [
             (
                 "before every line",

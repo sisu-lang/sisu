@@ -87,7 +87,7 @@ impl Checker<'_> {
         args: &[ast::Arg],
     ) -> Checked {
         let mut reported = self.labels(args);
-        let base = base.map(|base| self.source.line_text(base.span));
+        let base = base.and_then(|base| self.source.quote(base.span));
         for arg in args {
             if let ExprKind::Range(range) = &arg.value.kind {
                 let error = self.error(DiagnosticKind::ArrayGetTakesIndex {
@@ -368,7 +368,7 @@ impl Checker<'_> {
         let d = DiagnosticKind::AssignToExpression {
             at: target_span,
             range: Some(RangeTarget {
-                base: self.source.line_text(base.span),
+                base: self.source.quote(base.span),
                 start: None,
                 end: None,
                 write,
@@ -650,7 +650,11 @@ impl Checker<'_> {
             (TypeKind::Array(_), None) => RangeWrite::Array,
             (TypeKind::Array(_), Some(parent)) => {
                 let op = op.map_or_else(|| "=".to_string(), |op| format!("{op}="));
-                let store = format!(" {op} {}", self.source.line_text(value.span));
+                let rhs = self
+                    .source
+                    .quote(value.span)
+                    .unwrap_or_else(|| "...".to_string());
+                let store = format!(" {op} {rhs}");
                 self.range_element(found, (parent, target), store)
             }
             _ if ty == Type::STRING && found.parent.is_none() => match op {
@@ -658,7 +662,10 @@ impl Checker<'_> {
                     value: self.term(value),
                 },
                 Some(ast::BinaryOp::Add) => RangeWrite::Append {
-                    value: self.source.line_text(value.span),
+                    value: self
+                        .source
+                        .quote(value.span)
+                        .unwrap_or_else(|| "...".to_string()),
                     grouped: self.term(value),
                 },
                 Some(_) => RangeWrite::Other,
@@ -706,25 +713,40 @@ impl Checker<'_> {
         let ExprKind::Index { index, .. } = &parent.kind else {
             unreachable!("the parent of a range index should be an index")
         };
-        RangeWrite::Element {
-            index: found.range.start.as_deref().map_or_else(
-                || self.source.line_text(index.span),
-                |start| format!("{} + {}", self.term(start), self.term(index)),
-            ),
-            tail: self
-                .source
-                .line_text(Span::new(parent.span.end(), target.span.end())),
-            store,
-        }
+        let index = match found.range.start.as_deref() {
+            None => self.source.quote(index.span),
+            Some(start) => self
+                .quote_term(start)
+                .zip(self.quote_term(index))
+                .map(|(s, i)| format!("{s} + {i}")),
+        };
+        let tail = self
+            .source
+            .quote(Span::new(parent.span.end(), target.span.end()));
+        RangeWrite::Element { index, tail, store }
     }
 
     /// The parts of `found` for the help: `write` says what the help does with them, and `place`
     /// whether its base is one, else no write to the base is allowed.
     fn range_target(&self, found: &RangeIndex<'_>, write: RangeWrite, place: bool) -> RangeTarget {
+        let start_quoted = found
+            .range
+            .start
+            .as_deref()
+            .map(|start| self.source.quote(start.span));
+        let end_quoted = found
+            .range
+            .end
+            .as_deref()
+            .map(|end| self.end_text(found.range, end));
+        let multiline_bound =
+            matches!(start_quoted, Some(None)) || matches!(end_quoted, Some(None));
         RangeTarget {
-            base: self.source.line_text(found.base.span),
-            start: (found.range.start.as_deref()).map(|start| self.source.line_text(start.span)),
-            end: (found.range.end.as_deref()).map(|end| self.end_text(found.range, end)),
+            base: (!multiline_bound)
+                .then(|| self.source.quote(found.base.span))
+                .flatten(),
+            start: start_quoted.flatten(),
+            end: end_quoted.flatten(),
             write: if place { write } else { RangeWrite::Temporary },
         }
     }
@@ -740,14 +762,17 @@ impl Checker<'_> {
     ) -> Option<RangePush> {
         let found = range_index(receiver)?;
         let Some(parent) = found.parent else {
-            return Some(RangePush::Slice(self.source.line_text(receiver.span)));
+            return Some(RangePush::Slice(self.source.quote(receiver.span)));
         };
         let place = is_place(found.base) && self.rooted_place(found.base);
         let suffix = if method.is_some_and(|m| m.as_str() == "pop") {
             ".pop()".to_string()
         } else {
             let arg = match args {
-                [arg] => self.source.line_text(arg.value.span),
+                [arg] => self
+                    .source
+                    .quote(arg.value.span)
+                    .unwrap_or_else(|| "...".to_string()),
                 _ => "...".to_string(),
             };
             format!(".push({arg})")
@@ -756,23 +781,28 @@ impl Checker<'_> {
         Some(RangePush::Element(self.range_target(&found, write, place)))
     }
 
-    /// `e` as the help writes a part that it adds to: in parentheses when it is more than one
-    /// term.
-    fn term(&self, e: &ast::Expr) -> String {
-        let text = self.source.line_text(e.span);
-        if single_term(e) {
+    /// `e` as one line for an arithmetic term, or `None` when a line break stays.
+    fn quote_term(&self, e: &ast::Expr) -> Option<String> {
+        let text = self.source.quote(e.span)?;
+        Some(if single_term(e) {
             text
         } else {
             format!("({text})")
-        }
+        })
+    }
+
+    /// `e` as the help writes a part that it adds to: in parentheses when it is more than one
+    /// term, or `...` when a line break stays.
+    fn term(&self, e: &ast::Expr) -> String {
+        self.quote_term(e).unwrap_or_else(|| "...".to_string())
     }
 
     /// The text of the end that `..end` writes for the same range: `b + 1` for `..=b`, computed
-    /// when `b` is an integer literal.
-    fn end_text(&self, range: &ast::Range, end: &ast::Expr) -> String {
-        let text = self.source.line_text(end.span);
+    /// when `b` is an integer literal. Returns `None` when a line break stays.
+    fn end_text(&self, range: &ast::Range, end: &ast::Expr) -> Option<String> {
+        let text = self.source.quote(end.span)?;
         if !range.inclusive {
-            return text;
+            return Some(text);
         }
         if let ExprKind::Int {
             magnitude,
@@ -782,13 +812,13 @@ impl Checker<'_> {
             && let Some(value) = ast::signed_int(magnitude, negative)
             && value < i128::from(i64::MAX)
         {
-            return (value + 1).to_string();
+            return Some((value + 1).to_string());
         }
-        if single_term(end) {
+        Some(if single_term(end) {
             format!("{text} + 1")
         } else {
             format!("({text}) + 1")
-        }
+        })
     }
 }
 

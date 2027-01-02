@@ -847,7 +847,7 @@ fn emit_ast_should_exit_1_with_e0011_when_a_top_level_item_is_a_let() {
     assert!(at_severity(&stderr, "error") == Some(0), "{stderr}");
     assert!(
         stderr.contains(
-            "error[E0011]: expected `fn`, `class`, `struct`, `enum`, `interface`, `extend`, `const` or `type`, found `let`\n --> parse_error_exits_1.sisu:1:1"
+            "error[E0011]: expected `fn`, `struct`, `enum`, `interface`, `extend`, `const` or `type`, found `let`\n --> parse_error_exits_1.sisu:1:1"
         ),
         "{stderr}"
     );
@@ -926,9 +926,9 @@ fn check_should_print_nothing_for_the_generics_demo() {
 
 /// GIVEN a file with an unused `let mut` and an unknown name
 /// WHEN `sisu check` runs on it
-/// THEN it exits 1 and the warning comes before the error on stderr
+/// THEN it exits 1 and the error comes before the warning on stderr
 #[test]
-fn check_should_print_the_warning_before_the_error_and_exit_1_when_the_file_has_both() {
+fn check_should_print_the_error_before_the_warning_and_exit_1_when_the_file_has_both() {
     let out = check(
         "check_warning_and_error_exits_1",
         "fn f() { let mut x = 0 }\nfn main() { print(missing) }\n",
@@ -937,7 +937,7 @@ fn check_should_print_the_warning_before_the_error_and_exit_1_when_the_file_has_
     let stderr = String::from_utf8_lossy(&out.stderr);
     let warning = at_severity(&stderr, "warning").expect("a warning");
     let error = at_severity(&stderr, "error").expect("an error");
-    assert!(warning < error, "{stderr}");
+    assert!(error < warning, "{stderr}");
 }
 
 /// GIVEN the code `E0001` written as `E0001` and as `e0001`

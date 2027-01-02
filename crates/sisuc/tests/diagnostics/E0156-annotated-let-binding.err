@@ -14,18 +14,6 @@ error[E0156]: `name` on `Circle` could come from `Label` or `Code`
    |
    = help: `Label` gives `string` and `Code` gives `i64`; write the type of the result to pick one
 
-warning[W0002]: `m` is never reassigned
-  --> E0156-annotated-let-binding.sisu:48:13
-   |
-48 |     let mut m: [i64] = c.name()
-   |             ^
-   |
-help: declare it with `let`
-   |
-48 -     let mut m: [i64] = c.name()
-48 +     let m: [i64] = c.name()
-   |
-
 error[E0156]: `name` on `Circle` could come from `Label` or `Code`
   --> E0156-annotated-let-binding.sisu:48:26
    |
@@ -50,18 +38,6 @@ error[E0156]: `first` on `Tag` could come from `Pair2<i64, bool>`, `Pair2<i64, c
    |
    = help: annotate the result: `let p: string = t.first()`
 
-warning[W0002]: `q` is never reassigned
-  --> E0156-annotated-let-binding.sisu:53:13
-   |
-53 |     let mut q: [bool] = t.first()
-   |             ^
-   |
-help: declare it with `let`
-   |
-53 -     let mut q: [bool] = t.first()
-53 +     let q: [bool] = t.first()
-   |
-
 error[E0156]: `first` on `Tag` could come from `Pair2<i64, bool>`, `Pair2<i64, char>` or `Pair2<string, bool>`
   --> E0156-annotated-let-binding.sisu:53:27
    |
@@ -77,6 +53,30 @@ error[E0156]: `first` on `Tag` could come from `Pair2<i64, bool>`, `Pair2<i64, c
    |                     ^^^^^
    |
    = help: annotate the result: `let x: string = t.first()`
+
+warning[W0002]: `m` is never reassigned
+  --> E0156-annotated-let-binding.sisu:48:13
+   |
+48 |     let mut m: [i64] = c.name()
+   |             ^
+   |
+help: declare it with `let`
+   |
+48 -     let mut m: [i64] = c.name()
+48 +     let m: [i64] = c.name()
+   |
+
+warning[W0002]: `q` is never reassigned
+  --> E0156-annotated-let-binding.sisu:53:13
+   |
+53 |     let mut q: [bool] = t.first()
+   |             ^
+   |
+help: declare it with `let`
+   |
+53 -     let mut q: [bool] = t.first()
+53 +     let q: [bool] = t.first()
+   |
 
 sisu: 7 errors, 2 warnings
 sisu: for more on a code, run `sisu explain <code>`: E0156, W0002

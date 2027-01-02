@@ -771,6 +771,7 @@ impl Checker<'_> {
     pub(super) fn array_method(
         &mut self,
         span: Span,
+        dot: super::call::Dot,
         (receiver, receiver_expr): (Checked, &ast::Expr),
         ty: Type,
         method: &ast::Ident,
@@ -806,11 +807,12 @@ impl Checker<'_> {
                 .into()
             } else {
                 let names = METHODS.iter().map(|&(m, _)| m).chain(prelude);
-                let (d, suggested) =
-                    no_member_suggested(Definition::Method, self.type_name(ty), method, names);
-                if let Some(suggested) = suggested {
-                    self.stamp_mutating_method(ty, receiver_expr, suggested);
-                }
+                let owner = self.type_name(dot.owner(ty));
+                let (d, suggested) = no_member_suggested(Definition::Method, owner, method, names);
+                // Known read-only suggestions (`len`) keep W0002; unknown methods (`append`)
+                // treat the call as an attempted mutation on a place array to suppress false W0002.
+                let target = suggested.unwrap_or_else(|| crate::symbol::Symbol::intern("push"));
+                self.stamp_mutating_method(ty, receiver_expr, target);
                 d
             };
             return self.rejected_lookup(d, method, args);

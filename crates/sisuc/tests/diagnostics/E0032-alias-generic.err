@@ -7,14 +7,6 @@ error[E0032]: expected `M`, found `string`
 17 |     "x"
    |     ^^^
 
-warning[W0015]: `n` can be `None`, and then this writes the word "None"
-  --> E0032-alias-generic.sisu:29:11
-   |
-29 |     print(n)
-   |           ^
-   |
-   = help: use `if let`, give a default with `??`, or call `n.to_string()` to write "None" on purpose
-
 error[E0032]: expected `M`, found `string`
   --> E0032-alias-generic.sisu:37:11
    |
@@ -184,6 +176,14 @@ error[E0032]: expected `[U]`, found `string`
     |                -  ^^^
     |                |
     |                this argument gives `U` the type `U`
+
+warning[W0015]: `n` can be `None`, and then this writes the word "None"
+  --> E0032-alias-generic.sisu:29:11
+   |
+29 |     print(n)
+   |           ^
+   |
+   = help: use `if let`, give a default with `??`, or call `n.to_string()` to write "None" on purpose
 
 sisu: 19 errors, 1 warning
 sisu: for more on a code, run `sisu explain <code>`: E0032, W0015

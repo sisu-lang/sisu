@@ -267,12 +267,6 @@ error[E0043]: expression has no value
 165 |     let _s: string = panic("a", "b")
     |                      ^^^^^^^^^^^^^^^ never finishes
 
-warning[W0003]: `todo` panics when it runs
-   --> E0032-failed-call-result.sisu:168:22
-    |
-168 |     let _s: string = todo("a", "b")
-    |                      ^^^^
-
 error[E0053]: `todo` takes 1 argument, found 2
    --> E0032-failed-call-result.sisu:168:22
     |
@@ -750,12 +744,6 @@ error[E0055]: this call takes no labels on its arguments
     |
     = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
-warning[W0003]: `todo` panics when it runs
-   --> E0032-failed-call-result.sisu:285:22
-    |
-285 |     let _s: string = todo(n: "x")
-    |                      ^^^^
-
 error[E0043]: expression has no value
    --> E0032-failed-call-result.sisu:285:22
     |
@@ -811,12 +799,6 @@ error[E0063]: `B` has no field `w`
     |
 294 |     let _s: string = B<i64>(w: 1)
     |                             ^
-    |
-help: a field with a similar name exists: `v`
-    |
-294 -     let _s: string = B<i64>(w: 1)
-294 +     let _s: string = B<i64>(v: 1)
-    |
 
 error[E0032]: expected `string`, found `B<i64>`
    --> E0032-failed-call-result.sisu:297:22
@@ -1170,6 +1152,18 @@ help: remove the labels
 366 -     let _s: string = MM<i64>.Some(n: Some(1))
 366 +     let _s: string = MM<i64>.Some(Some(1))
     |
+
+warning[W0003]: `todo` panics when it runs
+   --> E0032-failed-call-result.sisu:168:22
+    |
+168 |     let _s: string = todo("a", "b")
+    |                      ^^^^
+
+warning[W0003]: `todo` panics when it runs
+   --> E0032-failed-call-result.sisu:285:22
+    |
+285 |     let _s: string = todo(n: "x")
+    |                      ^^^^
 
 sisu: 156 errors, 2 warnings
 sisu: for more on a code, run `sisu explain <code>`: E0021, E0030, E0032, E0033, E0043, E0053, E0055, E0056, E0059, E0062, E0063, E0064, E0065, E0124, E0130, E0137, E0138, E0154, W0003

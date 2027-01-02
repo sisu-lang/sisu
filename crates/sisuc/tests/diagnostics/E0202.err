@@ -1,15 +1,3 @@
-warning[W0002]: `total` is never reassigned
- --> E0202.sisu:5:13
-  |
-5 |     let mut total = 0
-  |             ^^^^^
-  |
-help: declare it with `let`
-  |
-5 -     let mut total = 0
-5 +     let total = 0
-  |
-
 error[E0202]: `total` is captured by value; a closure cannot change it
  --> E0202.sisu:6:22
   |
@@ -20,5 +8,5 @@ error[E0202]: `total` is captured by value; a closure cannot change it
   |
   = help: pass it as a mut parameter, or return the new value from the closure
 
-sisu: 1 error, 1 warning
-sisu: for more on a code, run `sisu explain <code>`: E0202, W0002
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0202

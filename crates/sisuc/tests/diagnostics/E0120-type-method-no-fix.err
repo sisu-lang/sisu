@@ -81,12 +81,6 @@ error[E0118]: `E` has no variant `k`
    |
 75 |     E.k(e)
    |       ^
-   |
-help: a variant with a similar name exists: `A`
-   |
-75 -     E.k(e)
-75 +     E.A(e)
-   |
 
 error[E0120]: `bm` is a method of `Tree`; call it on a value
   --> E0120-type-method-no-fix.sisu:79:10
