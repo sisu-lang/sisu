@@ -1,0 +1,152 @@
+// GIVEN generic interface extensions with bounded type parameters, sibling bounds, and self-referential bounds
+// WHEN `main` builds runtime-seeded values and calls each interface extension method
+// THEN each call compiles without warnings and prints the expected result
+interface Source {
+    type Val
+    fn get(self) -> Self.Val
+}
+
+struct Good: Source {
+    type Val = i64
+    n: i64
+    fn get(self) -> i64 {
+        self.n
+    }
+}
+
+interface HasOne<U: Source> {
+    fn item(self) -> U
+}
+
+struct BoxGood: HasOne<Good> {
+    g: Good
+    fn item(self) -> Good {
+        self.g
+    }
+}
+
+extend<T: Source> HasOne<T> {
+    fn extra_one(self) -> T.Val {
+        self.item().get()
+    }
+}
+
+interface Sink<X> {
+    fn put(self, x: X) -> i64
+}
+
+struct AddOne: Sink<i64> {
+    fn put(self, x: i64) -> i64 {
+        x + 1
+    }
+}
+
+interface HasSink<A, B> {
+    fn a(self) -> A
+    fn b(self) -> B
+}
+
+struct SinkPair: HasSink<Good, AddOne> {
+    g: Good
+    s: AddOne
+    fn a(self) -> Good {
+        self.g
+    }
+    fn b(self) -> AddOne {
+        self.s
+    }
+}
+
+extend<T: Source<Val = i64>, U: Sink<T.Val>> HasSink<T, U> {
+    fn extra_sink(self) -> i64 {
+        self.b().put(self.a().get())
+    }
+}
+
+struct SourceBox<A: Source> {
+    v: A
+}
+
+interface HasItem {
+    type Item
+    fn get(self) -> Self.Item
+}
+
+struct Holder: HasItem {
+    type Item = SourceBox<Good>
+    b: SourceBox<Good>
+    fn get(self) -> SourceBox<Good> {
+        self.b
+    }
+}
+
+extend<T: Source> HasItem<Item = SourceBox<T>> {
+    fn extra_item(self) -> T.Val {
+        self.get().v.get()
+    }
+}
+
+interface HasTwo<A: Source, B: Source> {
+    fn first(self) -> A
+    fn second(self) -> B
+}
+
+struct TwoPair: HasTwo<Good, Good> {
+    x: Good
+    y: Good
+    fn first(self) -> Good {
+        self.x
+    }
+    fn second(self) -> Good {
+        self.y
+    }
+}
+
+extend<T: Source, U: Source> HasTwo<T, U> {
+    fn extra_two(self) -> T.Val {
+        let _ = self.second().get()
+        self.first().get()
+    }
+}
+
+interface Same<X> {
+    fn same(self, other: X) -> bool
+}
+
+struct Num: Same<Num> {
+    n: i64
+    fn same(self, other: Num) -> bool {
+        self.n == other.n
+    }
+}
+
+interface HasSame<U: Same<U>> {
+    fn left(self) -> U
+    fn right(self) -> U
+}
+
+struct SamePair: HasSame<Num> {
+    a: Num
+    b: Num
+    fn left(self) -> Num {
+        self.a
+    }
+    fn right(self) -> Num {
+        self.b
+    }
+}
+
+extend<T: Same<T>> HasSame<T> {
+    fn extra_same(self) -> bool {
+        self.left().same(self.right())
+    }
+}
+
+fn main() {
+    let seed = (read_line() ?? "").len()
+    print(BoxGood(g: Good(n: 7 + seed)).extra_one()) // 7
+    print(SinkPair(g: Good(n: 7 + seed), s: AddOne()).extra_sink()) // 8
+    print(Holder(b: SourceBox(v: Good(n: 1 + seed))).extra_item()) // 1
+    print(TwoPair(x: Good(n: 7 + seed), y: Good(n: 2 + seed)).extra_two()) // 7
+    print(SamePair(a: Num(n: 3 + seed), b: Num(n: 3 + seed)).extra_same()) // true
+}

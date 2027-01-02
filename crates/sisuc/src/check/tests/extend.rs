@@ -1464,3 +1464,278 @@ fn main() {
         assert_eq!(got, want, "err row `{row}`: {ds:?}");
     }
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single table covering six aligned interface extension bound cases"
+)]
+fn interface_extension_bounds_should_align_with_type_params() {
+    let cases = [
+        (
+            "bounded_iface_param",
+            "\
+interface Source { type Val; fn get(self) -> Self.Val }
+interface Has<U: Source> { fn item(self) -> U }
+struct Good: Source { type Val = i64; n: i64; fn get(self) -> i64 { self.n } }
+struct BoxGood: Has<Good> { g: Good; fn item(self) -> Good { self.g } }
+extend<T: Source> Has<T> {
+    fn extra(self) -> T.Val { self.item().get() }
+}
+fn main() {
+    print(BoxGood(g: Good(n: 7)).extra())
+}",
+        ),
+        (
+            "sibling_param_bound_assoc",
+            "\
+interface Source { type Val; fn get(self) -> Self.Val }
+interface Sink<X> { fn put(self, x: X) -> i64 }
+interface Has<A, B> { fn a(self) -> A; fn b(self) -> B }
+extend<T: Source, U: Sink<T.Val>> Has<T, U> {
+    fn extra(self) -> i64 { self.b().put(self.a().get()) }
+}
+fn main() {}",
+        ),
+        (
+            "param_bound_binding_reduced",
+            "\
+interface Source { type Val; fn get(self) -> Self.Val }
+interface Sink<X> { fn put(self, x: X) -> i64 }
+interface Has<A, B> { fn a(self) -> A; fn b(self) -> B }
+struct Good: Source { type Val = i64; n: i64; fn get(self) -> i64 { self.n } }
+struct AddOne: Sink<i64> { fn put(self, x: i64) -> i64 { x + 1 } }
+struct Pair: Has<Good, AddOne> {
+    g: Good
+    s: AddOne
+    fn a(self) -> Good { self.g }
+    fn b(self) -> AddOne { self.s }
+}
+extend<T: Source<Val = i64>, U: Sink<T.Val>> Has<T, U> {
+    fn extra(self) -> i64 { self.b().put(self.a().get()) }
+}
+fn main() {
+    print(Pair(g: Good(n: 7), s: AddOne()).extra())
+}",
+        ),
+        (
+            "binding_bounded_struct",
+            "\
+interface Source { type Val; fn get(self) -> Self.Val }
+struct Box<A: Source> { v: A }
+interface Has { type Item; fn get(self) -> Self.Item }
+struct Good: Source { type Val = i64; n: i64; fn get(self) -> i64 { self.n } }
+struct Holder: Has {
+    type Item = Box<Good>
+    b: Box<Good>
+    fn get(self) -> Box<Good> { self.b }
+}
+extend<T: Source> Has<Item = Box<T>> {
+    fn extra(self) -> T.Val { self.get().v.get() }
+}
+fn main() {
+    print(Holder(b: Box(v: Good(n: 1))).extra())
+}",
+        ),
+        (
+            "two_params_bounded_iface",
+            "\
+interface Source { type Val; fn get(self) -> Self.Val }
+interface Has<A: Source, B: Source> { fn a(self) -> A; fn b(self) -> B }
+struct Good: Source { type Val = i64; n: i64; fn get(self) -> i64 { self.n } }
+struct Pair: Has<Good, Good> {
+    x: Good
+    y: Good
+    fn a(self) -> Good { self.x }
+    fn b(self) -> Good { self.y }
+}
+extend<T: Source, U: Source> Has<T, U> {
+    fn extra(self) -> T.Val {
+        let _ = self.b().get()
+        self.a().get()
+    }
+}
+fn main() {
+    print(Pair(x: Good(n: 7), y: Good(n: 2)).extra())
+}",
+        ),
+        (
+            "self_ref_param_bound",
+            "\
+interface Same<X> { fn same(self, other: X) -> bool }
+interface Has<U: Same<U>> { fn first(self) -> U; fn second(self) -> U }
+struct Num: Same<Num> {
+    n: i64
+    fn same(self, other: Num) -> bool { self.n == other.n }
+}
+struct Pair: Has<Num> {
+    a: Num
+    b: Num
+    fn first(self) -> Num { self.a }
+    fn second(self) -> Num { self.b }
+}
+extend<T: Same<T>> Has<T> {
+    fn extra(self) -> bool { self.first().same(self.second()) }
+}
+fn main() {
+    print(Pair(a: Num(n: 3), b: Num(n: 3)).extra())
+}",
+        ),
+    ];
+    for (row, src) in cases {
+        clean_row(row, src);
+    }
+}
+
+#[test]
+fn interface_extension_bounds_should_reject_unsound_and_assoc_targets() {
+    let cases: &[(&str, &str, &[Wanted])] = &[
+        (
+            "unsound_shifted_second_param",
+            "\
+interface Source { type Val; fn get(self) -> Self.Val }
+interface Has<A, B: Source> { fn a(self) -> A; fn b(self) -> B }
+extend<T: Source, U> Has<T, U> {
+    fn extra(self) -> i64 { 1 }
+}
+fn main() {}",
+            &[(Code::NotConform, (3, 29))],
+        ),
+        (
+            "concrete_assoc_alias_target",
+            "\
+interface Source { type Val }
+interface Has<U> { fn tag(self) -> U }
+type It<T> = T.Val
+struct Good: Source { type Val = i64; n: i64 }
+struct Box64: Has<i64> { fn tag(self) -> i64 { 7 } }
+extend Has<It<Good>> {
+    fn extra(self) -> i64 { self.tag() }
+}
+fn main() {
+    print(Box64().extra())
+}",
+            &[(Code::CannotExtend, (6, 8))],
+        ),
+        (
+            "nested_concrete_assoc_alias_target",
+            "\
+interface Source { type Val }
+interface Has<U> { fn tag(self) -> U }
+type It<T> = T.Val
+struct Good: Source { type Val = i64; n: i64 }
+extend Has<[It<Good>]> {
+    fn extra(self) -> i64 { 1 }
+}
+fn main() {}",
+            &[(Code::CannotExtend, (5, 8))],
+        ),
+        (
+            "param_assoc_target",
+            "\
+interface Source { type Val }
+interface Has<U> { fn tag(self) -> U }
+extend<T: Source> Has<T.Val> {
+    fn extra(self) -> i64 { 1 }
+}
+fn main() {}",
+            &[(Code::CannotExtend, (3, 19))],
+        ),
+        (
+            "param_assoc_alias_target",
+            "\
+interface Source { type Val }
+interface Has<U> { fn tag(self) -> U }
+type It<T> = T.Val
+extend<T: Source> Has<It<T>> {
+    fn extra(self) -> i64 { 1 }
+}
+fn main() {}",
+            &[(Code::CannotExtend, (4, 19))],
+        ),
+        (
+            "nested_param_assoc_target",
+            "\
+interface Source { type Val }
+interface Has<U> { fn tag(self) -> U }
+struct Box<X> { v: X }
+extend<T: Source> Has<Box<T.Val>> {
+    fn extra(self) -> i64 { 1 }
+}
+fn main() {}",
+            &[(Code::CannotExtend, (4, 19))],
+        ),
+        (
+            "assoc_binding_projection",
+            "\
+interface Source { type Val }
+interface Has { type Item }
+extend<T: Source> Has<Item = T.Val> {
+    fn extra(self) -> i64 { 1 }
+}
+fn main() {}",
+            &[(Code::ProjectionInBinding, (3, 30))],
+        ),
+    ];
+    for &(row, src, expected) in cases {
+        codes_row(row, src, expected);
+    }
+}
+
+#[test]
+fn interface_extension_bounds_controls_should_keep_existing_behavior() {
+    clean_row(
+        "param_bound_binding_single, unchanged",
+        "\
+interface Source { type Val; fn get(self) -> Self.Val }
+interface Has<U> { fn item(self) -> U }
+struct Good: Source { type Val = i64; n: i64; fn get(self) -> i64 { self.n } }
+struct BoxGood: Has<Good> { g: Good; fn item(self) -> Good { self.g } }
+extend<T: Source<Val = i64>> Has<T> {
+    fn extra(self) -> i64 { self.item().get() + 1 }
+}
+fn main() {
+    print(BoxGood(g: Good(n: 7)).extra())
+}",
+    );
+    let err_cases: &[(&str, &str, &[Wanted])] = &[
+        (
+            "unused_param_without_binding_error, unchanged",
+            "\
+interface Has<U> {}
+extend<T> Has<i64> {
+    fn extra(self) -> i64 { 1 }
+}
+fn main() {}",
+            &[(Code::CannotExtend, (2, 8))],
+        ),
+        (
+            "concrete_assoc_binding_e0197, unchanged",
+            "\
+interface Source { type Val }
+interface Has { type Item }
+type It<T> = T.Val
+struct Good: Source { type Val = i64 }
+extend Has<Item = It<Good>> {
+    fn extra(self) -> i64 { 1 }
+}
+fn main() {}",
+            &[(Code::ProjectionInBinding, (5, 19))],
+        ),
+        (
+            "conformance_extend_assoc_e0155, unchanged",
+            "\
+interface Source { type Val }
+interface Has<U> {}
+type It<T> = T.Val
+struct Good: Source { type Val = i64 }
+struct Box<T> { v: T }
+extend<T: Source> Box<T>: Has<It<Good>> {}
+fn main() {}",
+            &[(Code::CannotExtend, (6, 27))],
+        ),
+    ];
+    for &(row, src, expected) in err_cases {
+        codes_row(row, src, expected);
+    }
+}
