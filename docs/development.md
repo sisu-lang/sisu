@@ -17,8 +17,9 @@ are skipped, and `make coverage`, `make mutation-test`, `make fuzz`,
 - On Ubuntu: `libzstd-dev`, `libxml2-dev` and `zlib1g-dev`, which LLVM links
   against, and on ARM64 also `libffi-dev`. On macOS: Homebrew's `zstd`; LLVM
   looks for it in `/opt/homebrew/lib`.
-- Optional on Linux: `mold`. When `cc` finds `mold` and `RUSTFLAGS` sets no
-  linker, `crates/sisuc/build.rs` links `sisu` and its tests with `mold`.
+- Optional on Linux: `mold`. When the C compiler that links `sisu` finds `mold`
+  and `RUSTFLAGS` sets no linker, `crates/sisuc/build.rs` links `sisu` and its
+  tests with `mold`.
 - [prek](https://prek.j178.dev) for the Git hooks, with
   [typos](https://github.com/crate-ci/typos),
   [cargo-shear](https://github.com/Boshen/cargo-shear) and `shellcheck`,

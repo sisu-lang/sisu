@@ -1,5 +1,5 @@
-//! Sets `SISU_COMMIT`, the short hash of the commit being built, for `sisu --version --verbose`,
-//! and uses `mold` on Linux when `cc` can run it.
+//! Sets `SISU_COMMIT`, the short hash of the commit being built, for `sisu --version --verbose`.
+//! On Linux, also links `sisu` and its tests with `mold` when the C compiler finds it.
 
 use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt as _;
@@ -36,24 +36,17 @@ fn main() {
     }
 }
 
-/// Uses `mold` for Linux binaries and tests when the caller sets no linker and `cc` finds `mold`.
+/// Uses `mold` for Linux binaries and tests when the caller sets no linker and the C compiler
+/// finds `mold`.
 fn configure_mold() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
         return;
     }
-    println!("cargo::rerun-if-env-changed=PATH");
     println!("cargo::rerun-if-env-changed=CARGO_ENCODED_RUSTFLAGS");
-    let target_linker_var = target_linker_env_var();
-    if let Some(ref var) = target_linker_var {
-        println!("cargo::rerun-if-env-changed={var}");
-    }
     if rustflags_select_linker() {
         return;
     }
-    let driver = target_linker_var
-        .as_deref()
-        .and_then(std::env::var_os)
-        .filter(|value| !value.is_empty());
+    let driver = std::env::var_os("RUSTC_LINKER").filter(|value| !value.is_empty());
     if driver.is_none() && std::env::var_os("HOST") != std::env::var_os("TARGET") {
         return;
     }
@@ -65,17 +58,17 @@ fn configure_mold() {
     if !ok {
         return;
     }
+    // Pin `ld.mold`'s directory with `-B` so a later `PATH` change keeps linking without watching
+    // `PATH` (which would rebuild `sisuc` on git hooks and shell switches).
     if let Some(ld_mold) = find_on_path("ld.mold") {
         println!("cargo::rerun-if-changed={}", ld_mold.display());
+        if let Some(dir) = ld_mold.parent().and_then(Path::to_str)
+            && !dir.is_empty()
+        {
+            println!("cargo::rustc-link-arg=-B{dir}");
+        }
     }
     println!("cargo::rustc-link-arg=-fuse-ld=mold");
-}
-
-/// Returns `CARGO_TARGET_<TRIPLE>_LINKER` for the build's target triple.
-fn target_linker_env_var() -> Option<String> {
-    let target = std::env::var("TARGET").ok()?;
-    let upper = target.to_ascii_uppercase().replace(['-', '.'], "_");
-    Some(format!("CARGO_TARGET_{upper}_LINKER"))
 }
 
 /// Returns whether `CARGO_ENCODED_RUSTFLAGS` already chooses a linker.
@@ -86,10 +79,8 @@ fn rustflags_select_linker() -> bool {
     flags.split('\x1f').any(|flag| {
         flag.contains("-fuse-ld=")
             || flag.contains("--ld-path=")
-            || flag.starts_with("linker=")
-            || flag.starts_with("-Clinker=")
-            || flag.starts_with("linker-flavor=")
-            || flag.starts_with("-Clinker-flavor=")
+            || flag.contains("linker=")
+            || flag.contains("linker-flavor=")
     })
 }
 
