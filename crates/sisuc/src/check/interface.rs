@@ -18,8 +18,8 @@ use crate::ast;
 use crate::conformance::{CHOICE_DEPTH_LIMIT, Entered, Generated, ensure_stack, find, generated};
 use crate::diagnostic::{
     AddBound, BlockNeed, BoundLabel, BoundSite, Definition as Kind, DiagnosticKind, ErrorSide,
-    Implied, Make, NoCopyReason, NoOperatorForm, NotConformForm, NotInterface,
-    ProjectionInBindingForm, UnknownForm, WideKind,
+    Implied, InheritedArgumentForm, Make, NoCopyReason, NoOperatorForm, NotConformForm,
+    NotInterface, ProjectionInBindingForm, UnknownForm, WideKind,
 };
 use crate::graph::{components, cycle_through};
 use crate::lang::Dispatch;
@@ -969,6 +969,10 @@ impl<'src> Checker<'src> {
                         reason: NoCopyReason::InterfaceInherit,
                     });
                 } else {
+                    debug_assert!(
+                        !bound.args.has_assoc(),
+                        "an inherited interface should hold no associated type in its arguments"
+                    );
                     inherits.push(bound);
                     inherits_at.push(ty.span);
                 }
@@ -1002,6 +1006,7 @@ impl<'src> Checker<'src> {
                         arg: written.to_string(),
                         interface: interface.name.name.to_string(),
                         at: written.span,
+                        form: InheritedArgumentForm::BuiltParam,
                     });
                 }
             }
@@ -2619,8 +2624,8 @@ impl<'src> Checker<'src> {
     }
 
     /// The interface that `ty`, in the inheritance list of `interface`, names. An argument that is
-    /// neither a parameter of `interface` nor free of parameters is reported, and so the
-    /// inheritance is dropped: the closure of a bound copies arguments and never builds one.
+    /// built from a type parameter or names an associated type is reported, and so the inheritance
+    /// is dropped: the closure of a bound copies arguments and never expands associated types.
     fn inherited(&mut self, ty: &ast::TypeExpr, interface: &ast::Interface) -> Option<Bound> {
         let bound = self.bound(ty, self.body.types.self_type.known())?;
         let ast::TypeKind::Applied(applied) = &ty.kind else {
@@ -2628,11 +2633,20 @@ impl<'src> Checker<'src> {
         };
         let mut fits = true;
         for (written, &arg) in applied.args.iter().zip(bound.args.get()) {
-            if !matches!(arg.kind(), TypeKind::Param(..)) && arg.has_param() {
+            let built_param = !matches!(arg.kind(), TypeKind::Param(..)) && arg.has_param();
+            if built_param || arg.has_assoc() {
+                let form = if built_param {
+                    InheritedArgumentForm::BuiltParam
+                } else if interface.type_params.is_empty() {
+                    InheritedArgumentForm::Assoc
+                } else {
+                    InheritedArgumentForm::AssocGeneric
+                };
                 self.error(DiagnosticKind::InheritedArgument {
                     arg: written.to_string(),
                     interface: interface.name.name.to_string(),
                     at: written.span,
+                    form,
                 });
                 fits = false;
             }

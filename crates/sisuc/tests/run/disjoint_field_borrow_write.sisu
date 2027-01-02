@@ -1,0 +1,626 @@
+// GIVEN programs that borrow a field or constant element while writing a disjoint place.
+// WHEN each case runs under live borrows across fields, options, boxes, arrays, and calls.
+// THEN every case runs without a certifier panic and prints the expected values.
+
+struct Handle: NoCopy {
+    s: string
+}
+
+enum OptStr {
+    Full(Handle, string)
+    Empty
+}
+
+enum SwapOpt {
+    First(Handle, string)
+    Second(string, Handle)
+    Empty
+}
+
+enum NodeTag {
+    Leaf(i64)
+    Pair(i64, i64)
+}
+
+struct Pair {
+    opt: OptStr
+    n: i64
+}
+
+struct TaggedPair {
+    opt: OptStr
+    n: i64
+    tag: string
+    other: Handle?
+    xs: [string]
+}
+
+struct S: NoCopy {
+    name: string
+}
+
+extend S {
+    fn step(self, mut other: S) -> i64 {
+        other.name = other.name + "!"
+        self.name.len() + other.name.len()
+    }
+
+    fn step_opt(self, mut other: S?) -> i64 {
+        let len = if let o = other { o.name.len() } else { 0 }
+        other = S(name: self.name + "!")
+        self.name.len() + len
+    }
+
+    fn eat(self, move other: S) -> i64 {
+        self.name.len() + other.name.len()
+    }
+
+    fn bump(mut self, mut other: S) -> i64 {
+        self.name = self.name + "+"
+        other.name = other.name + "!"
+        self.name.len() + other.name.len()
+    }
+
+    fn mark(mut self) {
+        self.name = self.name + "*"
+    }
+}
+
+struct CopyItem {
+    name: string
+}
+
+extend CopyItem {
+    fn step(self, mut other: CopyItem) -> i64 {
+        other.name = other.name + "!"
+        self.name.len() + other.name.len()
+    }
+}
+
+struct CopyPair {
+    a: CopyItem?
+    b: CopyItem
+}
+
+struct SPair {
+    a: S?
+    b: S
+}
+
+struct TwoOpt {
+    a: S?
+    b: S?
+    n: i64
+}
+
+struct SWithInt {
+    a: S?
+    b: S
+    n: i64
+    xs: [string]
+}
+
+struct LoopBag {
+    xs: [S]
+    ys: [string]
+    tag: string
+    n: i64
+}
+
+struct OuterPair {
+    left: Pair
+    right: i64
+}
+
+struct MidStep {
+    b: S?
+}
+
+struct ChainStep {
+    a: MidStep?
+    c: S
+}
+
+enum MidEnum {
+    Wrap(OptStr)
+    Nil
+}
+
+struct TopEnum {
+    e: MidEnum
+    n: i64
+}
+
+struct InnerBox: NoCopy {
+    h: S?
+    _back: OuterBox?
+    n: i64
+}
+
+struct OuterBox: NoCopy {
+    inner: InnerBox
+    m: i64
+}
+
+struct RecNode: NoCopy {
+    h: S?
+    other: S
+    next: RecNode?
+    n: i64
+}
+
+struct AliasedBox {
+    h: S?
+    xs: [string]
+}
+
+struct HoistBox {
+    opt: OptStr
+    xs: [i64]
+}
+
+struct TripleS {
+    a: S?
+    b: S
+    c: S
+}
+
+interface Named {
+    fn label(self) -> string
+}
+
+struct LabelA: Named {
+    text: string
+
+    fn label(self) -> string {
+        self.text
+    }
+}
+
+struct LabelB: Named {
+    text: string
+
+    fn label(self) -> string {
+        self.text + "?"
+    }
+}
+
+struct DynHolder {
+    h: S?
+    item: any Named
+    n: i64
+}
+
+struct FbipHolder {
+    h: S?
+    tag: NodeTag
+}
+
+struct SwapHolder {
+    opt: SwapOpt
+    n: i64
+}
+
+struct FieldArray {
+    xs: [S?]
+}
+
+struct NestedStep {
+    mid: SPair
+}
+
+fn bump_int(mut n: i64) -> bool {
+    n = n + 1
+    n > 0
+}
+
+fn swap_names(mut left: S, mut right: S) {
+    let old = left.name
+    left.name = right.name + "!"
+    right.name = old + "?"
+}
+
+fn case_let_else_primary(seed: string) -> OptStr {
+    let h = Handle(s: seed + "hello")
+    print(h.s) // okhello
+    let mut b = Pair(opt: OptStr.Full(move h, seed + "tag"), n: 1)
+    let OptStr.Full(_, t) = b.opt else { return OptStr.Empty }
+    b.n = 2
+    print(b.n) // 2
+    print(t) // oktag
+    OptStr.Empty
+}
+
+fn run_safe_step(mut p: SPair) -> i64? {
+    p.a?.step(mut p.b)
+}
+
+fn case_safe_call_primary(seed: string) {
+    let mut p = SPair(a: S(name: seed + "hi"), b: S(name: seed + "yo"))
+    print(run_safe_step(mut p) ?? -1) // 9
+    print(p.b.name) // okyo!
+    let mut none_p = SPair(a: None, b: S(name: seed + "b"))
+    print(run_safe_step(mut none_p) ?? -1) // -1
+    print(none_p.b.name) // okb
+}
+
+fn case_match_and_move_out(seed: string) {
+    let mut b = TaggedPair(
+        opt: OptStr.Full(Handle(s: seed + "h"), seed + "tag"),
+        n: 1,
+        tag: seed + "old",
+        other: Handle(s: seed + "yo"),
+        xs: [seed + "0"]
+    )
+    match b.opt {
+        OptStr.Full(_, t) => {
+            b.n = 2
+            print(b.n) // 2
+            print(t) // oktag
+        }
+        OptStr.Empty => {}
+    }
+    match b.opt {
+        OptStr.Full(_, t) => {
+            b.tag = seed + "new!"
+            print(b.tag) // oknew!
+            print(t) // oktag
+        }
+        OptStr.Empty => {}
+    }
+    let OptStr.Full(_, t) = b.opt else { return }
+    let moved = move b.other
+    if let m = moved {
+        print(m.s) // okyo
+    }
+    b.xs.push(seed + "1")
+    print(b.xs.len()) // 2
+    print(t) // oktag
+}
+
+fn case_if_let_and_methods(seed: string) {
+    let mut p = SWithInt(
+        a: S(name: seed + "hi"),
+        b: S(name: seed + "yo"),
+        n: 1,
+        xs: [seed + "x", seed + "y"]
+    )
+    if let x = p.a {
+        p.n = 2
+        print(p.n) // 2
+        print(x.name) // okhi
+    }
+    if let x = p.a {
+        let old = exchange(mut p.b, S(name: seed + "ex"))
+        print(old.name) // okyo
+        print(x.name) // okhi
+    }
+    if let x = p.a {
+        p.b.mark()
+        print(p.b.name) // okex*
+        print(x.name) // okhi
+    }
+    if let x = p.a {
+        let popped = p.xs.pop()
+        print(popped ?? "none") // oky
+        print(x.name) // okhi
+    }
+    while let x = p.a {
+        p.n = p.n + 1
+        if p.n >= 4 {
+            print(p.n) // 4
+            print(x.name) // okhi
+            break
+        }
+    }
+}
+
+fn case_for_loop_writes(seed: string) {
+    let mut bag = LoopBag(
+        xs: [S(name: seed + "1"), S(name: seed + "2")],
+        ys: [],
+        tag: seed + "0",
+        n: 0
+    )
+    for h in bag.xs {
+        bag.n = bag.n + 1
+        bag.tag = h.name + "!"
+        bag.ys.push(h.name)
+    }
+    print(bag.n) // 2
+    print(bag.tag) // ok2!
+    print(bag.ys.len()) // 2
+}
+
+fn case_nested_and_chained(seed: string) {
+    let mut o = OuterPair(
+        left: Pair(opt: OptStr.Full(Handle(s: seed + "h"), seed + "nest"), n: 1),
+        right: 10
+    )
+    let OptStr.Full(_, t) = o.left.opt else { return }
+    o.left.n = 2
+    o.right = 20
+    print(o.left.n) // 2
+    print(o.right) // 20
+    print(t) // oknest
+
+    let mut cs = ChainStep(
+        a: MidStep(b: S(name: seed + "m")),
+        c: S(name: seed + "c")
+    )
+    print(cs.a?.b?.step(mut cs.c) ?? -1) // 7
+    print(cs.c.name) // okc!
+
+    let top_enum = if seed.len() > 0 {
+        MidEnum.Wrap(OptStr.Full(Handle(s: seed + "t"), seed + "deep"))
+    } else {
+        MidEnum.Nil
+    }
+    let mut top = TopEnum(e: move top_enum, n: 1)
+    let MidEnum.Wrap(mid) = top.e else { return }
+    let OptStr.Full(_, dt) = mid else { return }
+    top.n = 20
+    print(top.n) // 20
+    print(dt) // okdeep
+
+    match top.e {
+        MidEnum.Wrap(outer_m) => {
+            match outer_m {
+                OptStr.Full(_, inner_t) => {
+                    top.n = 30
+                    print(top.n) // 30
+                    print(inner_t) // okdeep
+                }
+                OptStr.Empty => {}
+            }
+        }
+        MidEnum.Nil => {}
+    }
+
+    let sp = SPair(a: S(name: seed + "e"), b: S(name: seed + "f"))
+    print(sp.a?.eat(move sp.b) ?? -1) // 6
+
+    let mut gp = Pair(opt: OptStr.Full(Handle(s: seed + "g"), seed + "guard"), n: 0)
+    match gp.opt {
+        OptStr.Full(_, gt) if bump_int(mut gp.n) => {
+            print(gp.n) // 1
+            print(gt) // okguard
+        }
+        _ => {}
+    }
+}
+
+fn case_boxed_and_recursive(seed: string) {
+    let mut o = OuterBox(
+        inner: InnerBox(h: S(name: seed + "h"), _back: None, n: 1),
+        m: 2
+    )
+    if let h = o.inner.h {
+        o.m = 20
+        o.inner.n = 10
+        print(h.name) // okh
+        print(o.m) // 20
+        print(o.inner.n) // 10
+    }
+
+    let mut node = RecNode(
+        h: S(name: seed + "root"),
+        other: S(name: seed + "out"),
+        next: RecNode(
+            h: S(name: seed + "next"),
+            other: S(name: seed + "in"),
+            next: None,
+            n: 1
+        ),
+        n: 2
+    )
+    if let h = node.h {
+        node.n = 20
+        print(h.name) // okroot
+        print(node.n) // 20
+    }
+    if let nxt = node.next {
+        node.n = 25
+        print(nxt.n) // 1
+        print(node.n) // 25
+    }
+    print(node.next?.h?.step(mut node.other) ?? -1) // 12
+    print(node.other.name) // okout!
+}
+
+fn case_cow_hoist_multi_dyn_fbip(seed: string) {
+    let mut ab = AliasedBox(h: S(name: seed + "h"), xs: [seed + "0"])
+    let alias = ab.xs
+    if let h = ab.h {
+        ab.xs[0] = seed + "new"
+        ab.xs.push(seed + "2")
+        print(h.name) // okh
+        print(ab.xs[0]) // oknew
+        print(ab.xs[1]) // ok2
+        print(alias[0]) // ok0
+    }
+
+    let mut hb = HoistBox(
+        opt: OptStr.Full(Handle(s: seed + "hoist"), seed + "tag"),
+        xs: [10, 12]
+    )
+    if let OptStr.Full(_, t) = hb.opt {
+        let mut i = 0
+        while i < hb.xs.len() {
+            hb.xs[i] = hb.xs[i] + 1
+            i = i + 1
+        }
+        print(hb.xs[0]) // 11
+        print(hb.xs[1]) // 13
+        print(t) // oktag
+    }
+
+    let mut tr = TripleS(
+        a: S(name: seed + "a"),
+        b: S(name: seed + "b"),
+        c: S(name: seed + "c")
+    )
+    if let a = tr.a {
+        swap_names(mut tr.b, mut tr.c)
+        print(a.name) // oka
+        print(tr.b.name) // okc!
+        print(tr.c.name) // okb?
+    }
+
+    let item: any Named = if seed.len() > 0 {
+        LabelA(text: seed + "t")
+    } else {
+        LabelB(text: seed + "t")
+    }
+    let mut dh = DynHolder(h: S(name: seed + "h"), item: item, n: 1)
+    if let h = dh.h {
+        dh.n = 7
+        print(dh.item.label()) // okt
+        print(dh.n) // 7
+        print(h.name) // okh
+    }
+
+    let mut fh = FbipHolder(h: S(name: seed + "h"), tag: NodeTag.Pair(2, 4))
+    if let h = fh.h {
+        fh.tag = match fh.tag {
+            NodeTag.Pair(x, y) => NodeTag.Leaf(x + y)
+            NodeTag.Leaf(x) => NodeTag.Leaf(x)
+        }
+        print(h.name) // okh
+        match fh.tag {
+            NodeTag.Leaf(v) => print(v) // 6
+            NodeTag.Pair(x, _) => print(x)
+        }
+    }
+}
+
+fn case_cover_or_loop_and_two_borrows(seed: string) {
+    let mut p = Pair(opt: OptStr.Full(Handle(s: seed + "c"), seed + "cov"), n: 1)
+    if let OptStr.Full(_, t) = p.opt {
+        if seed.len() > 0 {
+            p.n = 2
+        }
+        print(p.n) // 2
+        print(t) // okcov
+    }
+
+    let first_opt = if seed.len() > 0 {
+        SwapOpt.First(Handle(s: seed + "s"), seed + "tag1")
+    } else {
+        SwapOpt.Empty
+    }
+    let mut sw1 = SwapHolder(opt: move first_opt, n: 1)
+    match sw1.opt {
+        SwapOpt.First(_, t) | SwapOpt.Second(t, _) => {
+            sw1.n = 2
+            print(sw1.n) // 2
+            print(t) // oktag1
+        }
+        SwapOpt.Empty => {}
+    }
+
+    let mut sw2 = SwapHolder(
+        opt: SwapOpt.Second(seed + "tag2", Handle(s: seed + "s")),
+        n: 1
+    )
+    match sw2.opt {
+        SwapOpt.First(_, t) | SwapOpt.Second(t, _) => {
+            sw2.n = 2
+            print(sw2.n) // 2
+            print(t) // oktag2
+        }
+        SwapOpt.Empty => {}
+    }
+
+    let mut two = TwoOpt(
+        a: S(name: seed + "ta"),
+        b: S(name: seed + "tb"),
+        n: 1
+    )
+    if let a = two.a {
+        if let b = two.b {
+            two.n = 2
+            print(a.name) // okta
+            print(b.name) // oktb
+            print(two.n) // 2
+        }
+    }
+}
+
+fn case_loop_reborrow_and_early_return(seed: string) -> string {
+    let mut p = TaggedPair(
+        opt: OptStr.Full(Handle(s: seed + "0"), seed + "t"),
+        n: 0,
+        tag: seed + "1",
+        other: Handle(s: seed + "2"),
+        xs: []
+    )
+    let mut i = 0
+    while i < 2 {
+        let OptStr.Full(_, t) = p.opt else { return "empty" }
+        p.n = p.n + 1
+        if i == 1 {
+            let old = move p.other
+            p.other = Handle(s: seed + "3")
+            if let h = old {
+                return t + ":" + h.s + "!"
+            }
+        }
+        i = i + 1
+    }
+    "done"
+}
+
+fn case_const_index_arrays_and_nested(seed: string) {
+    let mut xs: [S?] = [S(name: seed + "0"), S(name: seed + "1")]
+    print(xs[0]?.step_opt(mut xs[1]) ?? -1) // 6
+    if let x1 = xs[1] {
+        print(x1.name) // ok0!
+    }
+
+    let mut fa = FieldArray(xs: [S(name: seed + "fa"), S(name: seed + "fb")])
+    print(fa.xs[0]?.step_opt(mut fa.xs[1]) ?? -1) // 8
+    if let f1 = fa.xs[1] {
+        print(f1.name) // okfa!
+    }
+
+    let mut grid: [[S?]] = [
+        [S(name: seed + "g00"), S(name: seed + "g01")],
+        [S(name: seed + "g10"), S(name: seed + "g11")]
+    ]
+    print(grid[0][0]?.step_opt(mut grid[0][1]) ?? -1) // 10
+    if let g01 = grid[0][1] {
+        print(g01.name) // okg00!
+    }
+    print(grid[0][0]?.step_opt(mut grid[1][0]) ?? -1) // 10
+    if let g10 = grid[1][0] {
+        print(g10.name) // okg00!
+    }
+
+    let mut ns = NestedStep(mid: SPair(a: S(name: seed + "na"), b: S(name: seed + "nb")))
+    print(ns.mid.a?.step(mut ns.mid.b) ?? -1) // 9
+    print(ns.mid.b.name) // oknb!
+
+    let mut cp = CopyPair(a: CopyItem(name: seed + "ca"), b: CopyItem(name: seed + "cb"))
+    print(cp.a?.step(mut cp.b) ?? -1) // 9
+    print(cp.b.name) // okcb!
+
+    let mut mut_p = SPair(a: S(name: seed + "ma"), b: S(name: seed + "mb"))
+    print(mut_p.a?.bump(mut mut_p.b) ?? -1) // 10
+    print(mut_p.b.name) // okmb!
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let _ = case_let_else_primary(seed)
+    case_safe_call_primary(seed)
+    case_match_and_move_out(seed)
+    case_if_let_and_methods(seed)
+    case_for_loop_writes(seed)
+    case_nested_and_chained(seed)
+    case_boxed_and_recursive(seed)
+    case_cow_hoist_multi_dyn_fbip(seed)
+    case_cover_or_loop_and_two_borrows(seed)
+    print(case_loop_reborrow_and_early_return(seed)) // okt:ok2!
+    case_const_index_arrays_and_nested(seed)
+}

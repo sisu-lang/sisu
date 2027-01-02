@@ -478,7 +478,7 @@ fn main() {
 - `Self` in an interface is the type that conforms to it, as in `fn eq(self, other: Self) -> bool`.
 - An interface can require other interfaces: `interface Shape: Display`. A type that conforms to `Shape` conforms to `Display` too.
 - An interface cannot inherit from itself, directly or through other interfaces. [E0150](../diagnostics/E0150.md)
-- Each type argument of an inherited generic interface is a bare type parameter of the inheriting interface, or a concrete type with no type parameters. [E0151](../diagnostics/E0151.md)
+- Each type argument of an inherited generic interface is a bare type parameter of the inheriting interface, or a concrete type with no type parameters. An inherited argument cannot hold an associated type, directly or through a type alias. [E0151](../diagnostics/E0151.md)
 - A method in an interface can have type parameters of its own. Such an interface can be a bound, but not an `any` type. [E0164](../diagnostics/E0164.md)
 - A requirement cannot take `move self` ([Ownership and move-only values](ownership.md#parameters)). [E0189](../diagnostics/E0189.md)
 - A requirement can take `mut self`: `fn bump(mut self)`. A struct or an enum meets it with `mut self` or with plain `self`. A method with `mut self` does not meet a requirement with plain `self`. [E0152](../diagnostics/E0152.md)
