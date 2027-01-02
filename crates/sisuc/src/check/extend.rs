@@ -409,7 +409,7 @@ impl<'a> Checker<'_> {
         self.body.types.set_type_params(&params);
         self.body.types.self_type = SelfType::Known(self_param);
         let mut bounds = self.declare_bounds(
-            1,
+            0,
             vec![Bounds::default()],
             &extend.type_params,
             super::interface::NoCopySite::Allowed,
@@ -431,6 +431,12 @@ impl<'a> Checker<'_> {
         } else {
             self.bound(ty, Some(self_param))
         };
+        if let Some(b) = &bound
+            && b.args.has_assoc()
+        {
+            self.cannot_extend_assoc(ty);
+            bound = None;
+        }
         let mut failed = forbidden || bound.is_none();
         if let Some(b) = &mut bound
             && let ast::TypeKind::Applied(applied) = &ty.kind
@@ -452,7 +458,9 @@ impl<'a> Checker<'_> {
                 list: vec![b.clone()],
                 ..Bounds::default()
             };
-            failed |= self.unused_interface_params(extend, b, params.len());
+            if !failed {
+                failed = self.unused_interface_params(extend, b, params.len());
+            }
         }
         let usable_bound = bound.filter(|_| !failed);
         let receiver = usable_bound
@@ -520,6 +528,10 @@ impl<'a> Checker<'_> {
                 self.broken_extension_methods
                     .insert((Holder::Interface(id), method.name), reported);
             }
+            debug_assert!(
+                !b.args.has_assoc(),
+                "interface extension target args should not hold an associated type"
+            );
             self.extensions.push(Extension {
                 holder: Holder::Interface(id),
                 header: extend.keyword.to(extend.target.bare),
