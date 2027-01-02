@@ -9888,3 +9888,134 @@ fn certify_should_report_earliest_block_across_write_and_make_unique_tries() {
     rejects(&neg, 1, x, Rule::Borrow);
     assert_eq!(certify(&cover_order(true).0), Ok(()));
 }
+
+#[test]
+fn set_out_should_accept_own_mut_param_move_and_read() {
+    let mut b = Builder::new("f_move");
+    let p = b.param("p", Type::STRING);
+    b.block(
+        vec![Statement::Assign {
+            dest: None,
+            value: Rvalue::SetOut {
+                index: 0,
+                value: Operand::Move(p),
+            },
+        }],
+        ret(),
+    );
+    let mut f_move = b.finish();
+    f_move.muts[0] = true;
+    assert_eq!(certify(&f_move), Ok(()));
+
+    let mut b = Builder::new("f_read");
+    let n = b.param("n", Type::I64);
+    b.block(
+        vec![Statement::Assign {
+            dest: None,
+            value: Rvalue::SetOut {
+                index: 0,
+                value: read(n),
+            },
+        }],
+        ret(),
+    );
+    let mut f_read = b.finish();
+    f_read.muts[0] = true;
+    assert_eq!(certify(&f_read), Ok(()));
+}
+
+#[test]
+fn set_out_should_reject_invalid_forms() {
+    let set_out = |dest, index, value| Statement::Assign {
+        dest,
+        value: Rvalue::SetOut { index, value },
+    };
+    let mut_fn =
+        |name, ty, mutable, build_stmts: &dyn Fn(&mut Builder, LocalId) -> Vec<Statement>| {
+            let mut b = Builder::new(name);
+            let p = b.param("p", ty);
+            let stmts = build_stmts(&mut b, p);
+            b.block(stmts, ret());
+            let mut f = b.finish();
+            f.muts[0] = mutable;
+            (f, p)
+        };
+
+    // Positive twin: `set_out 0 move p` with `muts[0] == true`.
+    let (valid, _) = mut_fn("valid_move", Type::STRING, true, &|_, p| {
+        vec![set_out(None, 0, Operand::Move(p))]
+    });
+    assert_eq!(certify(&valid), Ok(()));
+
+    // Different local (`#1078` shape): `set_out 0 move tmp`.
+    let mut b = Builder::new("other_local");
+    let p = b.param("p", Type::STRING);
+    let tmp = b.local("tmp", Type::STRING);
+    b.block(
+        vec![
+            assign(tmp, Rvalue::Copy(whole(p))),
+            set_out(None, 0, Operand::Move(tmp)),
+            Statement::Release(p),
+        ],
+        ret(),
+    );
+    let mut f = b.finish();
+    f.muts[0] = true;
+    rejects(&f, 0, tmp, Rule::SetOut);
+
+    // Projected read, non-`mut` parameter, out-of-bounds index, destination, `Use`, and `Const`.
+    let (f, p) = mut_fn("projected_read", Type::I64, true, &|_, p| {
+        vec![set_out(None, 0, Operand::Read(field_at(p, 0)))]
+    });
+    rejects(&f, 0, p, Rule::SetOut);
+
+    let (f, p) = mut_fn("non_mut_param", Type::STRING, false, &|_, p| {
+        vec![set_out(None, 0, Operand::Move(p))]
+    });
+    rejects(&f, 0, p, Rule::SetOut);
+
+    let (f, p) = mut_fn("oob_index_move", Type::STRING, true, &|_, p| {
+        vec![set_out(None, 5, Operand::Move(p))]
+    });
+    rejects(&f, 0, p, Rule::SetOut);
+
+    let (f, p) = mut_fn("oob_index_const", Type::I64, true, &|_, _| {
+        vec![set_out(None, 5, Operand::Const(Const::Int(1, Type::I64)))]
+    });
+    rejects(&f, 0, p, Rule::SetOut);
+
+    let (f, p) = mut_fn("with_dest", Type::STRING, true, &|b, p| {
+        let tmp = b.local("tmp", Type::I64);
+        vec![set_out(Some(tmp), 0, Operand::Move(p))]
+    });
+    rejects(&f, 0, p, Rule::SetOut);
+
+    let (f, p) = mut_fn("use_operand", Type::STRING, true, &|_, p| {
+        vec![set_out(None, 0, Operand::Use(p))]
+    });
+    rejects(&f, 0, p, Rule::SetOut);
+
+    let (f, p) = mut_fn("const_operand", Type::I64, true, &|_, _| {
+        vec![set_out(None, 0, Operand::Const(Const::Int(1, Type::I64)))]
+    });
+    rejects(&f, 0, p, Rule::SetOut);
+
+    // `SetOut` clears `call`, so `s = out 0` after `set_out` still fails `Rule::Out`.
+    let (f, s) = mut_fn("out_after_set_out", Type::STRING, true, &|_, s| {
+        vec![
+            call(vec![Operand::Move(s)], vec![false]),
+            set_out(None, 0, Operand::Move(s)),
+            out(s, 0),
+        ]
+    });
+    rejects(&f, 0, s, Rule::Out);
+
+    let (f, _) = mut_fn("out_before_set_out", Type::STRING, true, &|_, s| {
+        vec![
+            call(vec![Operand::Move(s)], vec![false]),
+            out(s, 0),
+            set_out(None, 0, Operand::Move(s)),
+        ]
+    });
+    assert_eq!(certify(&f), Ok(()));
+}
