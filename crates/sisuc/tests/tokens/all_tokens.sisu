@@ -34,6 +34,8 @@ fn operators() {
     a = (b, c) -> d => e | f
     a.b..c..=d[e]
     a?.b ?? c ? d
+    a?..b
+    a?..=b
     a: b
     // `**=` is `**` then `=`: the longest match takes two chars, and `=` starts the next token.
     a **= b

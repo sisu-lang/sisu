@@ -1796,3 +1796,40 @@ fn postfix_index_and_slice_after_question_should_parse_as_try() {
         })
     ));
 }
+
+/// GIVEN `start()?..end()?` and `start()?..=end()?`
+/// WHEN the parser reads each expression
+/// THEN `?` parses as postfix `Try` on the range bounds instead of `?.`
+#[test]
+fn postfix_question_before_range_should_parse_as_try_range() {
+    for (src, inclusive) in [
+        ("fn f() { start()?..end()? }", false),
+        ("fn f() { start()?..=end()? }", true),
+    ] {
+        let f = first_fn(src);
+        let [StmtKind::Expr(value)] = f.body.stmts.iter().map(|s| &s.kind).collect::<Vec<_>>()[..]
+        else {
+            panic!("expected one expression statement for {src}");
+        };
+        let ExprKind::Range(range) = &value.kind else {
+            panic!("expected Range for {src}, found {:?}", value.kind);
+        };
+        assert_eq!(range.inclusive, inclusive, "{src}");
+        assert!(
+            matches!(
+                range.start.as_deref().map(|e| &e.kind),
+                Some(ExprKind::Try { .. })
+            ),
+            "expected Try start for {src}, found {:?}",
+            range.start
+        );
+        assert!(
+            matches!(
+                range.end.as_deref().map(|e| &e.kind),
+                Some(ExprKind::Try { .. })
+            ),
+            "expected Try end for {src}, found {:?}",
+            range.end
+        );
+    }
+}

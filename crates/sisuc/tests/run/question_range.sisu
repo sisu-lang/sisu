@@ -1,0 +1,25 @@
+// GIVEN result-returning range bounds
+// WHEN `?` appears immediately before `..` and `..=`
+// THEN each range iterates or slices with the unwrapped bounds
+fn start() -> i64 | string { Ok(0) }
+fn end() -> i64 | string { Ok(3) }
+fn lo() -> i64 | string { Ok(1) }
+fn hi() -> i64 | string { Ok(3) }
+
+fn f() -> unit | string {
+    for i in start()?..end()? {
+        print(i)
+    }
+    let xs = [10, 20, 30, 40]
+    let sub = xs[lo()?..hi()?]
+    for x in sub {
+        print(x)
+    }
+    for j in start()?..=lo()? {
+        print(j)
+    }
+}
+
+fn main() {
+    let _ = f()
+}

@@ -70,6 +70,13 @@ enum W<T>: Error {{
     Inner(T)
     Empty
 }}
+interface Shape {{
+    fn n(self) -> i64
+}}
+struct Sq: Shape {{
+    a: i64
+    fn n(self) -> i64 {{ self.a }}
+}}
 struct BoxErr {{
     a: IoError
 }}
@@ -146,6 +153,18 @@ fn id_err<T>(x: T) -> T {{ x }}
         (
             "row 20e: if returning generic error variant",
             "fn f(c: bool) -> i64 | W<i64> {\n    fail if c { W.Empty } else { W.Empty }\n}\n",
+        ),
+        (
+            "row 20f: generic error variant converts payload to trait object",
+            "fn f() -> i64 | W<any Shape> {\n    fail W.Inner(Sq(a: 1))\n}\n",
+        ),
+        (
+            "row 20g: generic error variant wraps payload in optional",
+            "fn f() -> i64 | W<i64?> {\n    fail W.Inner(1)\n}\n",
+        ),
+        (
+            "row 20h: generic error variant wraps array elements in optional",
+            "fn f() -> i64 | W<[i64?]> {\n    fail W.Inner([1])\n}\n",
         ),
         (
             "row 23: rule 1 with type parameter",
@@ -958,6 +977,12 @@ fn make_io() -> IoError {{
             "move-only source has no extend help",
             "fn f() -> i64 | ConfigError {\n    fail MoveErr()\n}\n",
             "MoveErr()",
+            false,
+        ),
+        (
+            "move-only target has no extend help",
+            "fn f() -> i64 | MoveErr {\n    fail MyError()\n}\n",
+            "MyError()",
             false,
         ),
         (

@@ -2931,6 +2931,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn question_before_range_should_lex_as_question_and_dot_dot() {
+        // GIVEN `?` followed directly by `..` or `..=`
+        use TokenKind::{DotDot, DotDotEq, Eof, Question};
+        // WHEN the lexer tokenizes each source
+        // THEN it emits `Question` followed by the range token instead of `QuestionDot`
+        for (src, expected) in [
+            ("a?..b", vec![ident("a"), Question, DotDot, ident("b"), Eof]),
+            (
+                "a?..=b",
+                vec![ident("a"), Question, DotDotEq, ident("b"), Eof],
+            ),
+        ] {
+            assert_eq!(kinds(src), expected, "{src}");
+        }
+    }
+
     /// Each error is at its text, which the last column measures; the lexer goes on after it.
     #[test]
     fn float_errors() {
