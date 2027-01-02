@@ -1170,6 +1170,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             | Helper::Trim
             | Helper::Concat
             | Helper::Words
+            | Helper::Lines
             | Helper::Fill
             | Helper::Pop => {
                 unreachable!(

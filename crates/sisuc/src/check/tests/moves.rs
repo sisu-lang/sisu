@@ -3083,6 +3083,8 @@ fn every_multi_operand_read_expr_kind_should_be_classified_for_held_overlap() {
             | ExprKind::ToBytes { .. }
             | ExprKind::FromBytes { .. }
             | ExprKind::Words(_)
+            | ExprKind::Lines(_)
+            | ExprKind::File { .. }
             | ExprKind::FromChars(_)
             | ExprKind::Unary { .. }
             | ExprKind::Move { .. }

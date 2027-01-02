@@ -4,7 +4,7 @@ Parts of this page are built today: `Error`, `Convert`, `T | E`, `fail`, `?`, `?
 
 A function that can fail says so in its return type. The type `T | E` holds a *success* of the type `T`, or a *failure* of the *error type* `E`. A value of that type is a *result*.
 
-```sisu pending
+```sisu
 fn parse(text: string) -> i64 | string {
     i64(text) ?? fail "not a number: {text}"
 }
@@ -26,7 +26,7 @@ A failure passes up one visible step at a time: `fail` makes it, `?` passes it o
 
 `T | E` is short for the type `Result<T, E>` ([Option and Result](types.md#option-and-result)). Both spellings are the same type. A message from `sisu` writes the type with `|`.
 
-```sisu pending
+```sisu
 enum PortError: Error {
     Empty
     NotANumber(text: string)
@@ -53,6 +53,9 @@ fn save(path: string, text: string) -> unit | IoError {
 fn main() {
     let ports: [i64 | PortError] = [port("80"), port("")]
     print(ports.len())                 // 2
+    if ports.len() == 0 {
+        let _ = save("port.txt", "80")
+    }
 }
 ```
 
@@ -183,7 +186,7 @@ fn main() {
 
 `x?` passes a failure up. When `x` is a `T | E` that holds a success, `x?` is the value of type `T`. When `x` holds a failure, the enclosing function returns that failure.
 
-```sisu pending
+```sisu no-run
 fn length(path: string) -> i64 | IoError {
     let text = read_file(path)?
     text.len()
@@ -226,7 +229,7 @@ fn main() -> unit | IoError {
 
 In a closure, `fail` and `?` act on the return type of the closure, as `return` does. A failure ends the closure, and the function around it goes on.
 
-```sisu pending
+```sisu
 fn parse(text: string) -> i64 | string {
     i64(text) ?? fail "not a number: {text}"
 }
@@ -332,7 +335,7 @@ Error return traces are not built yet. When they land, setting `SISU_BACKTRACE` 
 
 `read_file` and `write_file` read and write a whole file. A failure names the path.
 
-```sisu pending
+```sisu no-run
 fn main() -> unit | IoError {
     let text = read_file("notes.txt")?
     write_file("copy.txt", text)

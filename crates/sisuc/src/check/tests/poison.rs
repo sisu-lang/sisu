@@ -132,9 +132,8 @@ fn main() {
 #[test]
 fn rejected_failure_should_report_once() {
     type PoisonRow<'a> = (&'a str, &'a str, &'a [(Code, (usize, usize))]);
-    // GIVEN the standard prelude and `IoError` stand-ins
+    // GIVEN the standard prelude
     with_prelude();
-    let stand_ins = results::STAND_INS.join("\n");
     let rows: &[PoisonRow<'_>] = &[
         (
             "row 1: calls of poisoned return type",
@@ -177,15 +176,9 @@ fn g() -> i64 | IoError {\n    let _ = f()?\n    let _ = f()\n    f() ?? 0\n}\nf
     // WHEN each program is checked
     // THEN each reports only the expected codes and positions
     for &(name, body, want) in rows {
-        let src = format!("{stand_ins}\n{body}");
-        let (_, ds) = checked(&src);
+        let (_, ds) = checked(body);
         let got: Vec<(Code, (usize, usize))> =
-            ds.iter().map(|d| (d.code(), at(&src, d.span()))).collect();
-        let offset = stand_ins.lines().count() + 1;
-        let shifted: Vec<(Code, (usize, usize))> = want
-            .iter()
-            .map(|&(c, (l, col))| (c, (l + offset, col)))
-            .collect();
-        assert_eq!(got, shifted, "{name}: {ds:?}");
+            ds.iter().map(|d| (d.code(), at(body, d.span()))).collect();
+        assert_eq!(got, want, "{name}: {ds:?}");
     }
 }

@@ -765,7 +765,7 @@ This conversion is in development. `sisu` does not parse strings with `i64(s)` y
 
 `i64(s)` on a `string` will give an `i64?`. It follows the rule for a conversion that can fail: the result is `None`, not a panic.
 
-```sisu pending
+```sisu
 fn main() {
     print(i64("42") ?? -1)             // 42
     print(i64("-7") ?? -1)             // -7

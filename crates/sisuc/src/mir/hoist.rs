@@ -314,9 +314,11 @@ impl Walk {
             | Rvalue::ToBytes { value: operand, .. }
             | Rvalue::FromBytes { bytes: operand, .. }
             | Rvalue::Words(operand)
+            | Rvalue::Lines(operand)
             | Rvalue::FromChars(operand)
             | Rvalue::Len(operand)
             | Rvalue::LenWords(operand)
+            | Rvalue::LenLines(operand)
             | Rvalue::Convert { operand, .. }
             | Rvalue::Unary { operand, .. }
             | Rvalue::Print { operand, .. }
@@ -324,6 +326,11 @@ impl Walk {
             Rvalue::MainFailed { lines, left_out } => {
                 self.operand(lines);
                 self.operand(left_out);
+            }
+            Rvalue::File { args, .. } => {
+                for operand in args {
+                    self.operand(operand);
+                }
             }
             Rvalue::CallValue {
                 callee,

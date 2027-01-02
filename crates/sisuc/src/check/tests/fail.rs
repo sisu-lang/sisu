@@ -1,6 +1,5 @@
 //! Tests for type-checking `fail`, `?`, `?.` on results, closures (ADR 0061), and move-only rules.
 
-use super::results::STAND_INS;
 use super::*;
 use crate::diagnostic::Code;
 
@@ -45,7 +44,7 @@ fn fail_should_report_its_row() {
     type FailErrRow<'a> = (&'a str, &'a str, Code, &'a str, Option<&'a str>, bool);
     // GIVEN the standard prelude, `IoError` stand-ins, and user error types
     with_prelude();
-    let stand_ins = STAND_INS.join("\n");
+    let stand_ins = "";
     let header = format!(
         "{stand_ins}
 struct ConfigError: Error {{
@@ -355,7 +354,7 @@ fn question_should_report_its_row() {
     type TryErrRow<'a> = (&'a str, &'a str, Code, &'a str, Option<&'a str>, bool, bool);
     // GIVEN the standard prelude, `IoError` stand-ins, and user error/move-only types
     with_prelude();
-    let stand_ins = STAND_INS.join("\n");
+    let stand_ins = "";
     let header = format!(
         "{stand_ins}
 struct ConfigError: Error {{
@@ -606,7 +605,7 @@ enum W<T>: Error {{
 fn closure_fail_and_question_should_target_closure_return_type() {
     // GIVEN the standard prelude, `IoError` stand-ins, and `ParseError`/`parse`
     with_prelude();
-    let stand_ins = STAND_INS.join("\n");
+    let stand_ins = "";
     let header = format!(
         "{stand_ins}
 struct ParseError: Error {{
@@ -776,23 +775,18 @@ fn move_required_fix_on_try_and_qdot_should_wrap_in_parens() {
 
 #[test]
 fn question_dot_on_a_result_should_pass_the_failure_up() {
-    // GIVEN the standard prelude and `IoError` stand-ins
+    // GIVEN the standard prelude
     with_prelude();
-    let stand_ins = STAND_INS.join("\n");
     // WHEN `read_file(p)?.len()` is compared with `(read_file(p)?).len()`
-    let a = format!(
-        "{stand_ins}\nfn f(p: string) -> i64 | IoError {{\n    read_file(p)?.len()\n}}\nfn main() {{}}\n"
-    );
-    let b = format!(
-        "{stand_ins}\nfn f(p: string) -> i64 | IoError {{\n    (read_file(p)?).len()\n}}\nfn main() {{}}\n"
-    );
+    let a = "fn f(p: string) -> i64 | IoError {\n    read_file(p)?.len()\n}\nfn main() {}\n";
+    let b = "fn f(p: string) -> i64 | IoError {\n    (read_file(p)?).len()\n}\nfn main() {}\n";
     // THEN both check cleanly and produce the same lowered TIR
-    let (pa, da) = checked(&a);
-    let (pb, db) = checked(&b);
+    let (pa, da) = checked(a);
+    let (pb, db) = checked(b);
     assert!(da.is_empty(), "{da:?}");
     assert!(db.is_empty(), "{db:?}");
     assert!(pa.is_some() && pb.is_some());
-    assert_eq!(lowered(&a), lowered(&b));
+    assert_eq!(lowered(a), lowered(b));
 }
 
 #[test]
@@ -995,7 +989,7 @@ fn make_int_w<T>(x: T) -> i64 | WrapErr<T> {
 fn fail_no_conversion_help_and_targets_should_match_each_error_shape() {
     // GIVEN user error structs, a move-only error, and generic/labeled target enums
     with_prelude();
-    let stand_ins = STAND_INS.join("\n");
+    let stand_ins = "";
     let header = format!(
         "{stand_ins}
 struct ConfigError: Error {{
@@ -1073,7 +1067,7 @@ fn make_io() -> IoError {{
 fn annotated_closure_fail_and_question_should_report_expected_codes() {
     // GIVEN the standard prelude and `IoError` stand-ins
     with_prelude();
-    let stand_ins = STAND_INS.join("\n");
+    let stand_ins = "";
     let header = format!(
         "{stand_ins}
 struct ConfigError: Error {{

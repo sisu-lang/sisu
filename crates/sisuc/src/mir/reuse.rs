@@ -73,9 +73,12 @@ pub(super) fn reuse(function: &mut Function, program: &tir::Program) {
                     | Rvalue::ToBytes { .. }
                     | Rvalue::FromBytes { .. }
                     | Rvalue::Words(_)
+                    | Rvalue::Lines(_)
+                    | Rvalue::File { .. }
                     | Rvalue::FromChars(_)
                     | Rvalue::Len(_)
                     | Rvalue::LenWords(_)
+                    | Rvalue::LenLines(_)
                     | Rvalue::Convert { .. }
                     | Rvalue::Math { .. }
                     | Rvalue::Unary { .. }
@@ -183,9 +186,12 @@ fn step(set: &mut Vec<LocalId>, stmt: &Statement, locals: &[Local], program: &ti
             | Rvalue::ToBytes { .. }
             | Rvalue::FromBytes { .. }
             | Rvalue::Words(_)
+            | Rvalue::Lines(_)
+            | Rvalue::File { .. }
             | Rvalue::FromChars(_)
             | Rvalue::Len(_)
             | Rvalue::LenWords(_)
+            | Rvalue::LenLines(_)
             | Rvalue::Convert { .. }
             | Rvalue::Math { .. }
             | Rvalue::Unary { .. }

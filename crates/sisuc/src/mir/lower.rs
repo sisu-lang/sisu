@@ -2594,6 +2594,8 @@ impl<'a> Lowering<'a> {
             | ExprKind::ToBytes { .. }
             | ExprKind::FromBytes { .. }
             | ExprKind::Words(_)
+            | ExprKind::Lines(_)
+            | ExprKind::File { .. }
             | ExprKind::FromChars(_)
             | ExprKind::Unary { .. }
             | ExprKind::ToAny(_)
@@ -2764,10 +2766,13 @@ impl<'a> Lowering<'a> {
                 }
             }
             ExprKind::Wrap(operand) => Rvalue::Wrap(self.operand(operand)?),
-            ExprKind::Convert { operand, wrapping } => Rvalue::Convert {
-                operand: self.operand(operand)?,
-                wrapping: *wrapping,
-            },
+            ExprKind::Convert { operand, wrapping } => {
+                let wrapping = *wrapping;
+                return self.borrowing(e, operand, dest, |operand| Rvalue::Convert {
+                    operand,
+                    wrapping,
+                });
+            }
             ExprKind::Print { stream, operand } => {
                 let printed = operand.ty;
                 let (ops, temps) = self.borrowed(&[operand])?;
@@ -2881,6 +2886,9 @@ impl<'a> Lowering<'a> {
                 if let ExprKind::Words(string) = &base.kind {
                     return self.borrowing(e, string, dest, Rvalue::LenWords);
                 }
+                if let ExprKind::Lines(string) = &base.kind {
+                    return self.borrowing(e, string, dest, Rvalue::LenLines);
+                }
                 return self.borrowing(e, base, dest, Rvalue::Len);
             }
             ExprKind::Chars(base) => return self.borrowing(e, base, dest, Rvalue::Chars),
@@ -2902,6 +2910,16 @@ impl<'a> Lowering<'a> {
                 });
             }
             ExprKind::Words(base) => return self.borrowing(e, base, dest, Rvalue::Words),
+            ExprKind::Lines(base) => return self.borrowing(e, base, dest, Rvalue::Lines),
+            ExprKind::File { op, args } => {
+                let op = *op;
+                let (ops, temps) = self.borrowed(&args.iter().collect::<Vec<_>>())?;
+                let dest = self.assign(e.ty, dest, Rvalue::File { op, args: ops });
+                for temp in temps {
+                    self.release(Some(temp));
+                }
+                return Some(dest);
+            }
             ExprKind::FromChars(base) => return self.borrowing(e, base, dest, Rvalue::FromChars),
             ExprKind::Math { op, operands } => Rvalue::Math {
                 op: *op,
@@ -4768,6 +4786,7 @@ fn reset_expr_let_scopes(locals: &mut [Local], expr: &Expr, scope: BlockId) {
         | ExprKind::Panic(_)
         | ExprKind::Assert { .. }
         | ExprKind::ReadLine
+        | ExprKind::File { .. }
         | ExprKind::MainFailed { .. }
         | ExprKind::TypeName(_)
         | ExprKind::ArrayLit(_)
@@ -4780,6 +4799,7 @@ fn reset_expr_let_scopes(locals: &mut [Local], expr: &Expr, scope: BlockId) {
         | ExprKind::ToBytes { .. }
         | ExprKind::FromBytes { .. }
         | ExprKind::Words(_)
+        | ExprKind::Lines(_)
         | ExprKind::FromChars(_)
         | ExprKind::Math { .. }
         | ExprKind::Unary { .. }
@@ -4834,6 +4854,7 @@ fn leaves_locals(expr: &Expr) -> bool {
         | ExprKind::Panic(_)
         | ExprKind::Assert { .. }
         | ExprKind::ReadLine
+        | ExprKind::File { .. }
         | ExprKind::MainFailed { .. }
         | ExprKind::TypeName(_)
         | ExprKind::ArrayLit(_)
@@ -4845,6 +4866,7 @@ fn leaves_locals(expr: &Expr) -> bool {
         | ExprKind::ToBytes { .. }
         | ExprKind::FromBytes { .. }
         | ExprKind::Words(_)
+        | ExprKind::Lines(_)
         | ExprKind::FromChars(_)
         | ExprKind::Math { .. }
         | ExprKind::Interpolate { .. }
@@ -5064,6 +5086,7 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
         | ExprKind::DynCall { args, .. }
         | ExprKind::Struct { args, .. }
         | ExprKind::Variant { args, .. }
+        | ExprKind::File { args, .. }
         | ExprKind::ArrayLit(args)
         | ExprKind::Interpolate { parts: args, .. }
         | ExprKind::Math { operands: args, .. }
@@ -5079,6 +5102,7 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
         | ExprKind::ToBytes { value: operand, .. }
         | ExprKind::FromBytes { bytes: operand, .. }
         | ExprKind::Words(operand)
+        | ExprKind::Lines(operand)
         | ExprKind::FromChars(operand)
         | ExprKind::Wrap(operand)
         | ExprKind::ToAny(operand)

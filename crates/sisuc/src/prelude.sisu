@@ -358,3 +358,48 @@ fn exchange<T: NoCopy>(mut place: T, move with: T) -> T {
     place = move with
     old
 }
+
+// An error returned by `read_file` or `write_file`.
+enum IoError: Error {
+    NotFound(path: string)
+    PermissionDenied(path: string)
+    NotUtf8(path: string)
+    Other(path: string, reason: string)
+
+    fn to_string(self) -> string {
+        match self {
+            IoError.NotFound(path) => "cannot open \"{path}\": no such file or directory"
+            IoError.PermissionDenied(path) => "cannot open \"{path}\": permission denied"
+            IoError.NotUtf8(path) => "\"{path}\" is not valid UTF-8"
+            IoError.Other(path, reason) => "\"{path}\": {reason}"
+        }
+    }
+}
+
+extend IoError: Convert<string> {
+    fn convert(self) -> string {
+        self.to_string()
+    }
+}
+
+// Reads the whole UTF-8 file at `path`.
+fn read_file(path: string) -> string | IoError {
+    match file_read(path) {
+        0 => file_text()
+        1 => fail IoError.NotFound(path: path)
+        2 => fail IoError.PermissionDenied(path: path)
+        3 => fail IoError.NotUtf8(path: path)
+        _ => fail IoError.Other(path: path, reason: file_reason())
+    }
+}
+
+// Creates or truncates the file at `path` and writes all of `text`.
+fn write_file(path: string, text: string) -> unit | IoError {
+    match file_write(path, text) {
+        0 => {}
+        1 => fail IoError.NotFound(path: path)
+        2 => fail IoError.PermissionDenied(path: path)
+        3 => fail IoError.NotUtf8(path: path)
+        _ => fail IoError.Other(path: path, reason: file_reason())
+    }
+}

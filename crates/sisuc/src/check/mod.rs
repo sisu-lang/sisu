@@ -3011,7 +3011,9 @@ impl Checker<'_> {
         let kind = if built_in_type(name.name.as_str()).is_some() {
             Some(BuiltIn::Type)
         } else if !name.span.in_prelude() {
-            self.names.lang_name(name.name)
+            self.names
+                .lang_name(name.name)
+                .or_else(|| (name.name.as_str() == "IoError").then_some(BuiltIn::Type))
         } else {
             None
         };

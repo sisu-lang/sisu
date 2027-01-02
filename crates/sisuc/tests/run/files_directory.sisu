@@ -8,7 +8,7 @@ fn main() {
         Ok(text) => print(text)
         Err(err) => {
             let msg = err.to_string()
-            print(msg.get(0..5) ?? "missing") // "d": 
+            print(msg.get(0..5) ?? "missing") // "\"d\": "
             print(msg.len() > 5) // true
             match err {
                 IoError.Other(path, reason) => {

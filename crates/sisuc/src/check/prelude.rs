@@ -50,6 +50,54 @@ impl Checker<'_> {
         typed(span, Type::STRING, false, Ok(tir::ExprKind::TypeName(ty)))
     }
 
+    /// Prelude-only file intrinsics (`file_read`, `file_write`, `file_text`, `file_reason`).
+    pub(super) fn prelude_file_intrinsic(
+        &mut self,
+        span: Span,
+        callee: &ast::Ident,
+        args: &[ast::Arg],
+    ) -> Option<Checked> {
+        let (op, ret, want) = match callee.name.as_str() {
+            "file_read" => (tir::FileOp::Read, Type::I64, 1),
+            "file_write" => (tir::FileOp::Write, Type::I64, 2),
+            "file_text" => (tir::FileOp::Text, Type::STRING, 0),
+            "file_reason" => (tir::FileOp::Reason, Type::STRING, 0),
+            _ => return None,
+        };
+        debug_assert!(
+            callee.span.in_prelude(),
+            "file intrinsic `{}` is only callable from prelude",
+            callee.name
+        );
+        debug_assert_eq!(
+            args.len(),
+            want,
+            "file intrinsic `{}` expects {want} arguments",
+            callee.name
+        );
+        let mut checked = Vec::with_capacity(args.len());
+        for arg in args {
+            let expr = self
+                .value(
+                    &arg.value,
+                    Expectation::Required(Type::STRING, Origin::None),
+                )
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "internal compiler error: prelude `{}` argument failed",
+                        callee.name
+                    )
+                });
+            checked.push(expr);
+        }
+        Some(typed(
+            span,
+            ret,
+            false,
+            Ok(tir::ExprKind::File { op, args: checked }),
+        ))
+    }
+
     /// A call of the prelude function `callee`; `None` when `callee` names none.
     pub(super) fn prelude_call(
         &mut self,

@@ -2147,7 +2147,7 @@ fn read_line_should_return_none_when_stdin_is_closed() {
 /// THEN it exits 0 and prints the full length and boundary bytes
 #[test]
 fn read_file_should_read_one_mebibyte() {
-    let dir = empty_dir("read_file_one_mib");
+    let dir = empty_dir("read_file_one_mib_dir");
     let mut data = generated_lines(1 << 20);
     data.resize(1 << 20, b'a');
     assert_eq!(data.len(), 1 << 20);
@@ -2188,11 +2188,10 @@ fn read_file_should_report_permission_denied() {
     if String::from_utf8_lossy(&id_out.stdout).trim() == "0" {
         return;
     }
-    let dir = empty_dir("read_file_permission_denied");
+    let dir = empty_dir("read_file_permission_denied_dir");
     let path = dir.join("secret.txt");
     fs::write(&path, "hidden").expect("writes the fixture file");
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o000))
-        .expect("removes read permission");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).expect("removes read permission");
     let source = "\
 fn main() {
     match read_file(\"secret.txt\") {
@@ -2216,7 +2215,10 @@ fn main() {
             assert_eq!(String::from_utf8_lossy(&out.stderr), "");
         }
     }));
-    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    drop(fs::set_permissions(
+        &path,
+        fs::Permissions::from_mode(0o600),
+    ));
     if let Err(payload) = result {
         panic::resume_unwind(payload);
     }

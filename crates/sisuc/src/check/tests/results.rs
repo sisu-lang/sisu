@@ -3,31 +3,30 @@
 use super::*;
 use crate::diagnostic::Code;
 
-/// Stand-ins used by later milestone 12 tasks until `IoError`, `read_file`, and `write_file`
-/// land in the prelude.
-pub(super) const STAND_INS: &[&str] = &[
-    "enum IoError: Error {\n    NotFound(path: string)\n}\n",
-    "extend IoError: Convert<string> {\n    fn convert(self) -> string {\n        self.to_string()\n    }\n}\n",
-    "fn read_file(path: string) -> string | IoError {\n    Err(IoError.NotFound(path: path))\n}\n",
-    "fn write_file(path: string, text: string) -> unit | IoError {\n    Err(IoError.NotFound(path: path))\n}\n",
-];
-
 #[test]
 fn language_name_should_be_reserved() {
     // GIVEN top-level declarations using `Error`, `Convert`, `IoError`, or `read_file`
     // WHEN each program is checked
-    // THEN each reports E0026 or E0034 at the declared name, while a variant named `IoError` stays valid
+    // THEN each reports E0026 or E0034 at the declared name; variant `IoError` stays valid
     with_prelude();
     let rows = [
-        ("interface Error {}\nfn main() {}\n", Code::BuiltInName, (1, 11)),
+        (
+            "interface Error {}\nfn main() {}\n",
+            Code::BuiltInName,
+            (1, 11),
+        ),
         (
             "interface Convert<T> { fn convert(self) -> T }\nfn main() {}\n",
             Code::BuiltInName,
             (1, 11),
         ),
-        ("enum Error { A }\nfn main() {}\n", Code::BuiltInName, (1, 6)),
         (
-            "enum IoError {}\nfn main() {}\n",
+            "enum Error { A }\nfn main() {}\n",
+            Code::BuiltInName,
+            (1, 6),
+        ),
+        (
+            "enum IoError { A }\nfn main() {}\n",
             Code::BuiltInName,
             (1, 6),
         ),
@@ -195,16 +194,11 @@ fn default_body_in_prelude_outside_lang_should_report_interface_body() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one table covers every valid and rejected result-type row"
-)]
 fn result_type_should_report_its_row() {
-    // GIVEN the standard prelude and the `IoError` stand-in
+    // GIVEN the standard prelude
     with_prelude();
-    let stand_ins = STAND_INS.join("\n");
     let wrap = |decls: &str, ret: &str| {
-        format!("{stand_ins}\n{decls}fn f() -> {ret} {{ panic(\"no\") }}\nfn main() {{}}\n")
+        format!("{decls}fn f() -> {ret} {{ panic(\"no\") }}\nfn main() {{}}\n")
     };
     let clean_rows = [
         ("", "i64 | string"),
@@ -229,8 +223,7 @@ fn result_type_should_report_its_row() {
 
     // WHEN a generic function uses `T | E` with `E: Error`
     // THEN it checks without diagnostics
-    let generic_ok =
-        format!("{stand_ins}\nfn f<T, E: Error>() -> T | E {{ panic(\"no\") }}\nfn main() {{}}\n");
+    let generic_ok = "fn f<T, E: Error>() -> T | E { panic(\"no\") }\nfn main() {}\n".to_string();
     let (_, ds) = checked(&generic_ok);
     assert!(ds.is_empty(), "{ds:?}");
 
@@ -306,8 +299,7 @@ fn result_type_should_report_its_row() {
 
     // WHEN `T | E` uses an unbounded type parameter `E`
     // THEN it reports `NotConform` at `E` with a help
-    let unbounded =
-        format!("{stand_ins}\nfn f<T, E>() -> T | E {{ panic(\"no\") }}\nfn main() {{}}\n");
+    let unbounded = "fn f<T, E>() -> T | E { panic(\"no\") }\nfn main() {}\n".to_string();
     let (_, ds) = checked(&unbounded);
     assert_eq!(ds.len(), 1, "{ds:?}");
     assert_eq!(ds[0].code(), Code::NotConform);
@@ -317,23 +309,25 @@ fn result_type_should_report_its_row() {
 
 #[test]
 fn bar_should_bind_tighter_than_an_arrow() {
-    // GIVEN the standard prelude and the `IoError` stand-in
+    // GIVEN the standard prelude
     with_prelude();
-    let stand_ins = STAND_INS.join("\n");
     // WHEN a function type writes `() -> unit | IoError` and a multi-line generic bound holds
     // `T | E`
     // THEN `|` binds tighter than `->` and the multi-line bound checks cleanly
-    let src = format!(
-        "{stand_ins}\n\
-fn ok_task() -> unit | IoError {{ Ok(print(\"ok\")) }}\n\
-fn run_cb(cb: () -> unit | IoError) -> unit | IoError {{ cb() }}\n\
-fn use_bound<T:\n    Convert<i64\n    | string>>(x: T) -> i64 | string {{\n\
-    x.convert()\n}}\n\
-fn main() {{\n\
-    let r: unit | IoError = run_cb(ok_task)\n\
-    r ?? print(\"err\")\n}}\n"
-    );
-    let (_, ds) = checked(&src);
+    let src = "\
+fn ok_task() -> unit | IoError { Ok(print(\"ok\")) }
+fn run_cb(cb: () -> unit | IoError) -> unit | IoError { cb() }
+fn use_bound<T:
+    Convert<i64
+    | string>>(x: T) -> i64 | string {
+    x.convert()
+}
+fn main() {
+    let r: unit | IoError = run_cb(ok_task)
+    r ?? print(\"err\")
+}
+";
+    let (_, ds) = checked(src);
     assert!(ds.is_empty(), "{ds:?}");
 }
 
@@ -352,9 +346,8 @@ fn bar_chain_of_300_should_report_one_error() {
 
 #[test]
 fn type_argument_list_should_hold_a_result() {
-    // GIVEN `fn id<T>(x: T) -> T { x }` and the standard prelude with the `IoError` stand-in
+    // GIVEN `fn id<T>(x: T) -> T { x }` and the standard prelude
     with_prelude();
-    let stand_ins = STAND_INS.join("\n");
     let id = "fn id<T>(x: T) -> T { x }\n";
     let clean_rows = [
         "print(id<i64 | string>(Ok(1)) ?? 0)",
@@ -365,7 +358,7 @@ fn type_argument_list_should_hold_a_result() {
     // WHEN a valid result type is written in a type-argument list
     // THEN each row checks without diagnostics
     for body in clean_rows {
-        let src = format!("{stand_ins}\n{id}fn main() {{\n    {body}\n}}\n");
+        let src = format!("{id}fn main() {{\n    {body}\n}}\n");
         let (_, ds) = checked(&src);
         assert!(ds.is_empty(), "{body}: {ds:?}");
     }
@@ -373,7 +366,7 @@ fn type_argument_list_should_hold_a_result() {
     // WHEN `id<i64 | A | B>(Ok(1))` chains two error types in a type-argument list
     // THEN it reports `OneErrorType` at the second `|`
     let chain_src = format!(
-        "{stand_ins}\n{id}\
+        "{id}\
 enum A: Error {{ X }}\n\
 enum B: Error {{ Y }}\n\
 fn main() {{\n    let _r = id<i64 | A | B>(Ok(1))\n}}\n"
@@ -949,9 +942,8 @@ fn main() {
     reason = "one table covers every result pattern row"
 )]
 fn pattern_on_a_result_should_report_its_row() {
-    // GIVEN the standard prelude and the `IoError` stand-in
+    // GIVEN the standard prelude
     with_prelude();
-    let stand_ins = STAND_INS.join("\n");
     let clean_rows = [
         (
             "if let Ok",
@@ -981,7 +973,7 @@ fn f(r: string | IoError) -> unit | E {\n    let Ok(t) = r else { fail E.Missing
     // WHEN a pattern handles `Ok(...)` (or `Ok(Some(...))`) on a result
     // THEN each row checks without diagnostics
     for (name, body) in clean_rows {
-        let src = format!("{stand_ins}\n{body}fn main() {{}}\n");
+        let src = format!("{body}fn main() {{}}\n");
         let (_, ds) = checked(&src);
         assert!(ds.is_empty(), "{name}: {ds:?}");
     }
@@ -1020,7 +1012,7 @@ fn f() -> unit | IoError {\n    while let t = next() {\n        let _ = t\n    }
         ),
     ];
     for (name, body, pat, op, replacement) in plain_rows {
-        let src = format!("{stand_ins}\n{body}fn main() {{}}\n");
+        let src = format!("{body}fn main() {{}}\n");
         let (_, ds) = checked(&src);
         assert_eq!(ds.len(), 1, "{name}: {ds:?}");
         let d = &ds[0];
@@ -1044,10 +1036,8 @@ fn f() -> unit | IoError {\n    while let t = next() {\n        let _ = t\n    }
 
     // WHEN a short pattern binds an optional-success result
     // THEN E0131 points at the pattern with the operand secondary span, prose help, and no fix
-    let opt_src = format!(
-        "{stand_ins}\nfn f(r: string? | IoError) {{\n    if let t = r {{\n        let _ = t\n    }}\n}}\nfn main() {{}}\n"
-    );
-    let (_, ds) = checked(&opt_src);
+    let opt_src = "fn f(r: string? | IoError) {\n    if let t = r {\n        let _ = t\n    }\n}\nfn main() {}\n";
+    let (_, ds) = checked(opt_src);
     assert_eq!(ds.len(), 1, "{ds:?}");
     let d = &ds[0];
     assert_eq!(d.code(), Code::AlwaysMatches);
@@ -1079,7 +1069,7 @@ fn f() {\n    let mut x = load_opt() else { return }\n    x = Ok(None)\n    let 
         ),
     ];
     for (name, body, pat, op) in mut_rows {
-        let src = format!("{stand_ins}\n{body}fn main() {{}}\n");
+        let src = format!("{body}fn main() {{}}\n");
         let (_, ds) = checked(&src);
         assert_eq!(ds.len(), 1, "{name}: {ds:?}");
         let d = &ds[0];
@@ -1098,10 +1088,9 @@ fn f() {\n    let mut x = load_opt() else { return }\n    x = Ok(None)\n    let 
 
     // WHEN an or-pattern covers both `Ok` and `Err` in `if let`
     // THEN E0131 offers `match` help and no broken `Ok(...)` fix
-    let or_src = format!(
-        "{stand_ins}\nfn f(r: string | IoError) {{\n    if let Ok(_) | Err(_) = r {{\n    }}\n}}\nfn main() {{}}\n"
-    );
-    let (_, ds) = checked(&or_src);
+    let or_src =
+        "fn f(r: string | IoError) {\n    if let Ok(_) | Err(_) = r {\n    }\n}\nfn main() {}\n";
+    let (_, ds) = checked(or_src);
     assert_eq!(ds.len(), 1, "{ds:?}");
     assert_eq!(ds[0].code(), Code::AlwaysMatches);
     assert!(ds[0].fixes().is_empty(), "{ds:?}");
@@ -1109,10 +1098,8 @@ fn f() {\n    let mut x = load_opt() else { return }\n    x = Ok(None)\n    let 
 
     // WHEN `if let t = r` runs inside a result-returning function with plain success
     // THEN E0131 offers both the safe `Ok(t)` fix and a `?` prose help
-    let row10 = format!(
-        "{stand_ins}\nfn f(r: string | IoError) -> unit | IoError {{\n    if let t = r {{\n        let _ = t\n    }}\n    Ok(print(\"x\"))\n}}\nfn main() {{}}\n"
-    );
-    let (_, ds) = checked(&row10);
+    let row10 = "fn f(r: string | IoError) -> unit | IoError {\n    if let t = r {\n        let _ = t\n    }\n    Ok(print(\"x\"))\n}\nfn main() {}\n";
+    let (_, ds) = checked(row10);
     assert_eq!(ds.len(), 1, "row 10: {ds:?}");
     assert_eq!(ds[0].code(), Code::AlwaysMatches, "row 10: {ds:?}");
     assert!(ds[0].help().is_some(), "row 10: {ds:?}");
@@ -1131,7 +1118,7 @@ fn f() {\n    let mut x = load_opt() else { return }\n    x = Ok(None)\n    let 
             "fn f(r: string? | IoError) -> unit | IoError {\n    let t = r else { return }\n    let _ = t\n}\n",
         ),
     ] {
-        let src = format!("{stand_ins}\n{body}fn main() {{}}\n");
+        let src = format!("{body}fn main() {{}}\n");
         let (_, ds) = checked(&src);
         assert_eq!(ds.len(), 1, "{name}: {ds:?}");
         assert_eq!(ds[0].code(), Code::AlwaysMatches, "{name}: {ds:?}");
@@ -1141,10 +1128,8 @@ fn f() {\n    let mut x = load_opt() else { return }\n    x = Ok(None)\n    let 
 
     // WHEN `let Ok(t) = r else { 0 }` runs in a result-returning function
     // THEN E0172 reports at `}` with help naming `fail` (text pinned in `E0172-result.err`)
-    let row14 = format!(
-        "{stand_ins}\nfn f(r: string | IoError) -> unit | IoError {{\n    let Ok(t) = r else {{ 0 }}\n    let _ = t\n}}\nfn main() {{}}\n"
-    );
-    let (_, ds) = checked(&row14);
+    let row14 = "fn f(r: string | IoError) -> unit | IoError {\n    let Ok(t) = r else { 0 }\n    let _ = t\n}\nfn main() {}\n";
+    let (_, ds) = checked(row14);
     assert!(
         ds.iter()
             .any(|d| d.code() == Code::LetElseCanFinish && d.help().is_some()),
@@ -1153,10 +1138,8 @@ fn f() {\n    let mut x = load_opt() else { return }\n    x = Ok(None)\n    let 
 
     // WHEN a `match` on `string? | IoError` leaves out `Ok(None)`
     // THEN it reports `NonExhaustive`
-    let match_src = format!(
-        "{stand_ins}\nfn f(r: string? | IoError) {{\n    match r {{\n        Ok(Some(t)) => {{ let _ = t }}\n        Err(e) => {{ let _ = e }}\n    }}\n}}\nfn main() {{}}\n"
-    );
-    let (_, ds) = checked(&match_src);
+    let match_src = "fn f(r: string? | IoError) {\n    match r {\n        Ok(Some(t)) => { let _ = t }\n        Err(e) => { let _ = e }\n    }\n}\nfn main() {}\n";
+    let (_, ds) = checked(match_src);
     assert_eq!(ds.len(), 1, "{ds:?}");
     assert_eq!(ds[0].code(), Code::NonExhaustive);
 }
