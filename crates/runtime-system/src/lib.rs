@@ -372,5 +372,71 @@ mod tests {
             // SAFETY: `shrunk` came from `alloc.realloc` with `shrunk_layout`.
             unsafe { alloc.dealloc(shrunk, shrunk_layout) };
         }
+
+        // C17 DR 445 allows `malloc`/`calloc`/`realloc` to under-align when `size < align`.
+        for align in [1, 2, 4, 8] {
+            assert_small_align(&alloc, align);
+        }
+    }
+
+    #[expect(
+        unsafe_code,
+        reason = "directly exercises `SystemAlloc` with `size < align`"
+    )]
+    fn assert_small_align(alloc: &SystemAlloc, align: usize) {
+        let small = Layout::from_size_align(1, align).expect("valid layout");
+        // SAFETY: `small` has non-zero size.
+        let ptr = unsafe { alloc.alloc(small) };
+        assert!(!ptr.is_null(), "small alloc failed for align {align}");
+        assert!(
+            (ptr as usize).is_multiple_of(align),
+            "small alloc returned misaligned pointer for align {align}"
+        );
+        // SAFETY: `ptr` came from `alloc.alloc(small)` and is not used again.
+        unsafe { alloc.dealloc(ptr, small) };
+
+        // SAFETY: `small` has non-zero size.
+        let zeroed = unsafe { alloc.alloc_zeroed(small) };
+        assert!(
+            !zeroed.is_null(),
+            "small alloc_zeroed failed for align {align}"
+        );
+        assert!(
+            (zeroed as usize).is_multiple_of(align),
+            "small alloc_zeroed returned misaligned pointer for align {align}"
+        );
+        // SAFETY: `zeroed` points to 1 initialized byte.
+        let first_zero = unsafe { zeroed.read() };
+        assert_eq!(
+            first_zero, 0,
+            "small alloc_zeroed returned non-zero byte for align {align}"
+        );
+        // SAFETY: `zeroed` came from `alloc.alloc_zeroed(small)` and is not used again.
+        unsafe { alloc.dealloc(zeroed, small) };
+
+        let wide = Layout::from_size_align(64, align).expect("valid layout");
+        // SAFETY: `wide` has non-zero size.
+        let buf = unsafe { alloc.alloc(wide) };
+        assert!(!buf.is_null(), "wide alloc failed for align {align}");
+        // SAFETY: `buf` points to 64 writable bytes.
+        unsafe { buf.write(0x5A) };
+        // SAFETY: `buf` came from `alloc.alloc(wide)` and new size 1 is non-zero.
+        let shrunk = unsafe { alloc.realloc(buf, wide, 1) };
+        assert!(
+            !shrunk.is_null(),
+            "shrink-to-1 realloc failed for align {align}"
+        );
+        assert!(
+            (shrunk as usize).is_multiple_of(align),
+            "shrink-to-1 realloc returned misaligned pointer for align {align}"
+        );
+        // SAFETY: `shrunk` preserves the first byte written before `realloc`.
+        let first_shrunk = unsafe { shrunk.read() };
+        assert_eq!(
+            first_shrunk, 0x5A,
+            "shrink-to-1 realloc lost first byte for align {align}"
+        );
+        // SAFETY: `shrunk` came from `alloc.realloc` with size 1 and `align`.
+        unsafe { alloc.dealloc(shrunk, small) };
     }
 }

@@ -5820,3 +5820,49 @@ fn boxed_optional_and_struct_rewrites_should_allocate_zero_boxes_when_unique() {
         );
     }
 }
+
+/// GIVEN a program that builds a 100,000-node chain and prints it, built with
+///   `--allocator system`
+/// WHEN it runs under a 20,000 KiB virtual address-space limit
+/// THEN it aborts with signal 6 and reports the failed stack-segment allocation on stderr
+#[cfg(target_os = "linux")]
+#[test]
+fn stack_grow_oom_should_report_allocation_failure_under_address_space_limit() {
+    let source = "\
+struct Node {
+    v: i64
+    kids: [Node]
+}
+fn main(args: [string]) {
+    let mut n = 1
+    for _ in 1..args.len() { n *= 10 }
+    let mut a = Node(v: 1, kids: [])
+    for i in 0..n { a = Node(v: i, kids: [a]) }
+    print(a)
+}
+";
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let name = "stack_grow_oom_system";
+    fs::write(dir.join(format!("{name}.sisu")), source).expect("source should write");
+    let exe = dir.join(name);
+    support::compile(dir, name, &exe, &["-O2", "--allocator", "system"]);
+
+    let out = Command::new("sh")
+        .args([
+            "-c",
+            r#"ulimit -c 0 && ulimit -v 20000 && exec "$0" a a a a a a"#,
+        ])
+        .arg(&exe)
+        .output()
+        .expect("sh should start");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.stdout.is_empty(),
+        "printing should start before stack segment mmap fails"
+    );
+    assert_eq!(out.status.signal(), Some(6), "status: {:?}", out.status);
+    assert!(
+        stderr.contains("memory allocation of ") && stderr.contains(" bytes failed"),
+        "stderr should report stack allocation failure, got: {stderr:?}"
+    );
+}

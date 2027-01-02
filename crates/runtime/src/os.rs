@@ -213,3 +213,36 @@ pub(crate) fn abort() -> ! {
         libc::abort()
     }
 }
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::{OsError, dup, open_trunc, read_fd, write_file_bytes};
+
+    #[test]
+    fn os_error_should_format_known_and_unknown_errno() {
+        let known = format!("{}", OsError(libc::ENOENT));
+        assert!(
+            known.contains("No such file or directory") && known.contains("os error 2"),
+            "unexpected ENOENT format: {known}"
+        );
+        let unknown = format!("{}", OsError(999_999));
+        assert!(
+            unknown.contains("Unknown error") && unknown.contains("os error 999999"),
+            "unexpected unknown errno format: {unknown}"
+        );
+    }
+
+    #[cfg(not(miri))]
+    #[test]
+    fn os_helpers_should_report_errors_for_invalid_fd_and_empty_path() {
+        assert_eq!(dup(-1).unwrap_err(), OsError(libc::EBADF));
+        let mut buf = [0_u8; 8];
+        assert_eq!(read_fd(-1, &mut buf).unwrap_err(), OsError(libc::EBADF));
+        assert_eq!(open_trunc(c"").unwrap_err(), OsError(libc::ENOENT));
+        assert_eq!(
+            write_file_bytes(c"", b"x").unwrap_err(),
+            OsError(libc::ENOENT)
+        );
+    }
+}

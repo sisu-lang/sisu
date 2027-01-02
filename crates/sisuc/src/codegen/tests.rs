@@ -8888,6 +8888,10 @@ fn main() {}
         if let Some(cast) = bitcast {
             assert!(body.contains(cast), "{symbol}: missing {cast:?} in\n{body}");
         }
+        assert!(
+            body.contains("icmp uge i64") && body.contains(", 131072"),
+            "{symbol}: missing 128 KiB size threshold guard in\n{body}"
+        );
         let (_, after_zero) = body
             .split_once("fill.zero:")
             .unwrap_or_else(|| panic!("{symbol}: missing fill.zero block in\n{body}"));
@@ -8932,6 +8936,48 @@ fn main() {}
         )
         .contains("call ptr @sisu_alloc("),
         "{checked}"
+    );
+}
+
+/// GIVEN constant small zero fill `[0; 10]`, large zero fill `[0; 20_000]`, and large
+///   negative-zero fill `[-0.0; 20_000]`
+/// WHEN optimized at `-O2`
+/// THEN the small fill calls `@sisu_alloc_fast` and not `@sisu_alloc_zeroed`.
+/// The large zero fill calls `@sisu_alloc_zeroed` without `memset`.
+/// The large `-0.0` fill does not call `@sisu_alloc_zeroed`.
+#[test]
+fn zeroed_array_fill_should_gate_alloc_zeroed_by_size_at_o2() {
+    let context = Context::create();
+    let optimize_src = |src: &str| {
+        optimized_at(&context, src, OptLevel::O2)
+            .print_to_string()
+            .to_string()
+    };
+
+    let small = optimize_src("fn main() { print([0; 10]) }");
+    assert!(
+        !small.contains("@sisu_alloc_zeroed("),
+        "small zero fill should not call @sisu_alloc_zeroed at -O2:\n{small}"
+    );
+    assert!(
+        small.contains("@sisu_alloc_fast("),
+        "small zero fill should call @sisu_alloc_fast at -O2:\n{small}"
+    );
+
+    let large = optimize_src("fn main() { print([0; 20_000]) }");
+    assert!(
+        large.contains("@sisu_alloc_zeroed("),
+        "large zero fill should call @sisu_alloc_zeroed at -O2:\n{large}"
+    );
+    assert!(
+        !large.contains("llvm.memset"),
+        "large zero fill should not emit memset at -O2:\n{large}"
+    );
+
+    let neg = optimize_src("fn main() { print([-0.0; 20_000]) }");
+    assert!(
+        !neg.contains("@sisu_alloc_zeroed("),
+        "large -0.0 fill should not call @sisu_alloc_zeroed at -O2:\n{neg}"
     );
 }
 

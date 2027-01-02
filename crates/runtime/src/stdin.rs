@@ -359,4 +359,13 @@ mod tests {
         assert_eq!(lines.next(&mut fd_reader).expect("EOF should read"), None);
         handle.join().expect("writer thread should finish");
     }
+
+    #[cfg(not(miri))]
+    #[test]
+    fn fd_buf_reader_should_treat_ebadf_as_end_of_input() {
+        let mut fd_reader = super::FdBufReader::new(-1);
+        let mut out = Vec::new();
+        assert_eq!(fd_reader.read_until(b'\n', &mut out), Ok(0));
+        assert_eq!(out, []);
+    }
 }
